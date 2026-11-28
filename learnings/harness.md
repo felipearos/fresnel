@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### delegate.sh exits 4 for every slice: Codex usage limit (2026-11-28)
+<!-- learning: codex-executor-usage-limit -->
+- **Seen:** loggd PR #4012 (ticket #3374), 2026-11-28: the one delegate.sh call exited 4 with a Codex usage limit lasting until 2026-12-22 23:32, and produced no diff.
+- **Workaround:** until the limit lifts, implement the slice by hand in the orchestrating session after the first exit 4, and say so in the journal.
+- **Fix:** https://github.com/felipearos/software-factory/issues/78
+
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
 - **Seen:** loggd #2013 / PR #2182, 2026-10-06. Build 3191 failed only `show detail at 1280px` (`e2e/poster-sizing.spec.ts:324`) on a deliberate desktop layout change. The fix is to commit the run's `-actual.png` as the new baseline, but `RALPH_BUILDKITE_READ_TOKEN` carries only `read_builds` and `read_build_logs`. The artifacts API answers "Your access token doesn't have the read_artifacts scope", so rulo blocked the ticket for a human.
