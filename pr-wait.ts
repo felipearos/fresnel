@@ -22,6 +22,12 @@
  *   merge  the queue, exactly as `merge-wait.ts` judges it — this reuses its
  *          `judge`, so the two cannot disagree about what `dequeued` means.
  *
+ * A CI wait that reaches its deadline with a required check still pending
+ * asks Buildkite once whether that check's build has a running job
+ * (`ci-queue.ts`). When none is running and its jobs wait for an agent slot or
+ * a concurrency group, the outcome is `queued`, naming the builds ahead of it,
+ * rather than `timeout`. Anything the probe cannot answer leaves `timeout`.
+ *
  * `--head <sha>` is the commit the session pushed. For a minute after a push
  * GitHub can still report the previous head, whose checks are green; a wait
  * that read those would hand the next session a false green. A head that
@@ -63,6 +69,7 @@ import {
   type Progress,
 } from "./merge-wait";
 import { MERGE_METHODS, type MergeMethod } from "./project-config";
+import { describeQueue, type QueueProbe, type QueueReport } from "./ci-queue";
 
 export type Mode = "ci" | "merge";
 export type Outcome =
@@ -74,6 +81,7 @@ export type Outcome =
   | "dequeued"
   | "closed"
   | "timeout"
+  | "queued"
   | "unreadable";
 
 export type CheckState = "pass" | "fail" | "pending" | "skip";
@@ -112,6 +120,8 @@ export interface WaitResult {
   detail: string;
   /** When GitHub's GraphQL quota resets, if an exhausted quota is why the PR went unreadable. */
   resetAt?: string;
+  /** On `queued`: the build waiting for an agent, and the builds ahead of it. */
+  queue?: QueueReport;
 }
 
 export const DEFAULT_CI_TIMEOUT_SECONDS = 1500;
@@ -497,7 +507,14 @@ function readPrSnapshot(pr: string, repo: string | null, gh: Gh): Read {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function wait(options: Options, read: typeof readSnapshot = readSnapshot): Promise<WaitResult> {
+/** A probe that never answers: the wait's outcomes as they were before `queued`. */
+const noProbe: QueueProbe = async () => null;
+
+export async function wait(
+  options: Options,
+  read: typeof readSnapshot = readSnapshot,
+  probe: QueueProbe = noProbe,
+): Promise<WaitResult> {
   const method: MergeMethod = options.method ?? "mergify";
   const started = Date.now();
   let mode: Mode = options.mode;
@@ -596,6 +613,19 @@ export async function wait(options: Options, read: typeof readSnapshot = readSna
     }
 
     if (Date.now() >= deadline) {
+      // A CI deadline with checks still pending is either a slow build or one
+      // no agent has started. The second is the host's queue, not this PR,
+      // and saying so here spares the next session reading `docker logs` for
+      // it. A probe that cannot tell answers null, and the outcome stays
+      // `timeout` as before.
+      if (mode === "ci" && last !== null) {
+        const pending = relevantChecks(last.checks, options.required).filter((check) => check.state === "pending");
+        const report = pending.length > 0 ? await probe(pending).catch(() => null) : null;
+        if (report !== null) {
+          console.error(`pr-wait: #${options.pr} build ${report.build} is queued behind ${report.ahead.length} build(s)`);
+          return { ...result("queued", describeQueue(report, elapsed())), queue: report };
+        }
+      }
       return result(
         "timeout",
         mode === "ci"
@@ -613,7 +643,11 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`pr-wait: ${options}\n${USAGE}`);
     return 64;
   }
-  console.log(JSON.stringify(await wait(options)));
+  // Loaded here, not at the top: the probe reads Buildkite through `bk-log.ts`,
+  // which imports this file, and every other importer of this file (the
+  // supervisor's helpers among them) should not load the Buildkite client.
+  const { buildkiteQueueProbe } = await import("./ci-queue-probe");
+  console.log(JSON.stringify(await wait(options, readSnapshot, buildkiteQueueProbe())));
   return 0;
 }
 

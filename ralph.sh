@@ -2028,7 +2028,9 @@ await_pr() {
       outcome="$(grep -o '"outcome":"[a-z-]*"' "$result" | head -n 1 | cut -d'"' -f4)"
       # CI only: a queue timeout (3600 s) extended twice would leave a stuck
       # queue, a stale `-conflict` say, unattended for three hours.
-      [ "$outcome" = "timeout" ] && ! grep -q '"mode":"merge"' "$result" &&
+      # `queued` is a CI timeout whose build no agent has started yet: just as
+      # nothing for a model to do, so it is extended the same way.
+      { [ "$outcome" = "timeout" ] || [ "$outcome" = "queued" ]; } && ! grep -q '"mode":"merge"' "$result" &&
         [ "$extensions" -lt "$RALPH_PR_WAIT_EXTENSIONS" ] || break
       extensions=$((extensions + 1))
       # Kept in the history, so the session that does start sees how long it

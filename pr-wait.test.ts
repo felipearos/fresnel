@@ -210,6 +210,61 @@ describe("waiting", () => {
   });
 });
 
+describe("a CI deadline with a build no agent has started", () => {
+  const pending = snapshot({
+    checks: [{ name: "buildkite/acme", state: "pending", url: "https://buildkite.com/acme-org/acme/builds/4089" }],
+  });
+  const report = {
+    build: 4089,
+    url: null,
+    waiting: { scheduled: 9 },
+    ahead: [{ number: 4085, pipeline: "acme", branch: "rafa/1-x", holds: "running" as const, url: null }],
+  };
+
+  it("reports queued, naming the builds ahead, when the probe finds the build waiting", async () => {
+    const seen: string[][] = [];
+    const result = await wait(options({ ciTimeoutSeconds: 0, required: ["buildkite/acme"] }), sequence([pending]), async (checks) => {
+      seen.push(checks.map((check) => check.name));
+      return report;
+    });
+    expect(result.outcome).toBe("queued");
+    expect(result.detail).toContain("build 4089 has no running job");
+    expect(result.detail).toContain("4085 (rafa/1-x, running)");
+    expect(result.queue).toEqual(report);
+    // Only the pending required checks are handed to the probe.
+    expect(seen).toEqual([["buildkite/acme"]]);
+  });
+
+  it("stays a timeout when the probe cannot tell, or throws", async () => {
+    const opts = options({ ciTimeoutSeconds: 0 });
+    expect((await wait(opts, sequence([pending]), async () => null)).outcome).toBe("timeout");
+    expect(
+      (
+        await wait(opts, sequence([pending]), async () => {
+          throw new Error("boom");
+        })
+      ).outcome,
+    ).toBe("timeout");
+    // No probe given: the outcomes from before `queued`.
+    expect((await wait(opts, sequence([pending]))).outcome).toBe("timeout");
+  });
+
+  it("never probes a settled check or a merge-queue timeout", async () => {
+    let calls = 0;
+    const probe = async () => {
+      calls += 1;
+      return report;
+    };
+    const red = snapshot({ checks: [{ name: "buildkite/acme", state: "fail", url: null }] });
+    expect((await wait(options({ ciTimeoutSeconds: 0 }), sequence([red]), probe)).outcome).toBe("red");
+    const queuedPr = snapshot({ labels: ["queued"] });
+    expect((await wait(options({ mode: "merge", queueTimeoutSeconds: 0 }), sequence([queuedPr]), probe)).outcome).toBe(
+      "timeout",
+    );
+    expect(calls).toBe(0);
+  });
+});
+
 const RATE_LIMITED = "GraphQL: API rate limit already exceeded for user ID 1.";
 
 /**

@@ -58,6 +58,19 @@ describe("what the preamble says to do", () => {
     expect(nextStep({ outcome, pr: "7" }, 1, 4)).toContain(phrase);
   });
 
+  it("tells a queued build's session it is not red, to read no host logs, and to hand off", () => {
+    const step = nextStep({ outcome: "queued", pr: "7" }, 1, 4);
+    expect(step).toContain("not red");
+    expect(step).toContain("do not read `docker logs`");
+    expect(step).toContain("never push an empty commit");
+    expect(step).toContain("<ralph>RETRY_LATER</ralph>");
+    expect(step).toContain("`<ralph>AWAIT_PR 7 ci</ralph>`");
+    expect(nextStep({ outcome: "queued", pr: "7" }, 4, 4)).not.toContain("AWAIT_PR 7 ci");
+    const medic = nextStep({ outcome: "queued", pr: "7" }, 1, 4, "pr-medic");
+    expect(medic).toContain("**queued**");
+    expect(medic).toContain("Never merge");
+  });
+
   it("hands a re-queued PR back as the merge wait", () => {
     expect(nextStep({ outcome: "dequeued", pr: "7" }, 1, 4)).toContain("`<ralph>AWAIT_PR 7 merge</ralph>`");
   });

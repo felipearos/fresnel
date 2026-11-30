@@ -212,6 +212,9 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // Every wait between iterations asks it whether the project sleeps.
     'project-sleep.ts',
     'pr-wait.ts',
+    // Its queued-build judgement, imported at load (#3451's learning); the
+    // Buildkite probe beside it loads only when pr-wait runs as the CLI.
+    'ci-queue.ts',
     'merge-wait.ts',
     'host-lease.ts',
     // The heartbeat renews the lease store the loop's ROLE owns (#138), so the
@@ -4996,6 +4999,23 @@ describe('waiting on a PR without a model', () => {
       expect(waits(run)).toHaveLength(3);
       expect(turns(run)).toHaveLength(2);
       expect(turns(run)[1]).toContain('Outcome: **timeout**');
+    });
+
+    it('extends a queued CI wait as it extends a timeout, and hands the last one to the session', () => {
+      const QUEUED =
+        '{"outcome":"queued","mode":"ci","pr":"7","detail":"build 4089 has no running job after 1500s — waiting for an agent (9 scheduled); ahead of it: 4085 (acme/1, running)"}';
+      const work = scratchWorktree();
+      const run = runSupervisor(work, ['1'], {
+        FAKE_FIRST_SIGIL: '<ralph>AWAIT_PR 7 ci</ralph>',
+        FAKE_RECOVERY_SIGIL: '<ralph>DONE</ralph>',
+        FAKE_PR_WAIT_SEQUENCE: sequence(work, [QUEUED, TIMEOUT, QUEUED, GREEN]),
+      });
+
+      expect(run.status, run.stdout).toBe(0);
+      expect(waits(run)).toHaveLength(3);
+      expect(turns(run)).toHaveLength(2);
+      expect(turns(run)[1]).toContain('Outcome: **queued**');
+      expect(turns(run)[1]).toContain('ahead of it: 4085');
     });
 
     it('keeps the old one-wait behaviour at RALPH_PR_WAIT_EXTENSIONS=0', () => {
