@@ -86,7 +86,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 
 import {
   CLAUDE_ACCOUNT_NAME,
@@ -623,17 +623,20 @@ export const loginLine = (configDir: string): string => `CLAUDE_CONFIG_DIR=${she
  * The terminals tried after $TERMINAL, in order, with the arguments that put
  * a command after them: Fedora's and GNOME's own first, then the common ones.
  */
-const TERMINALS: readonly { name: string; before: readonly string[] }[] = [
-  { name: "ptyxis", before: ["--new-window", "--"] },
-  { name: "gnome-terminal", before: ["--"] },
-  { name: "konsole", before: ["-e"] },
-  { name: "kitty", before: [] },
-  { name: "alacritty", before: ["-e"] },
-  { name: "wezterm", before: ["start", "--"] },
-  { name: "foot", before: [] },
-  { name: "x-terminal-emulator", before: ["-e"] },
-  { name: "xterm", before: ["-e"] },
+const TERMINALS: readonly { name: string; argsBeforeCommand: readonly string[] }[] = [
+  { name: "ptyxis", argsBeforeCommand: ["--new-window", "--"] },
+  { name: "gnome-terminal", argsBeforeCommand: ["--"] },
+  { name: "konsole", argsBeforeCommand: ["-e"] },
+  { name: "kitty", argsBeforeCommand: [] },
+  { name: "alacritty", argsBeforeCommand: ["-e"] },
+  { name: "wezterm", argsBeforeCommand: ["start", "--"] },
+  { name: "foot", argsBeforeCommand: [] },
+  { name: "x-terminal-emulator", argsBeforeCommand: ["-e"] },
+  { name: "xterm", argsBeforeCommand: ["-e"] },
 ];
+
+/** Shells that read `VAR=value command` the POSIX way; any other login shell is passed over for /bin/sh. */
+const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]);
 
 export type TerminalLaunch = { command: string; args: string[]; terminal: string } | { problem: string };
 
@@ -653,13 +656,18 @@ export function terminalLaunch(line: string, platform: NodeJS.Platform, env: Nod
     };
   }
   if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return { problem: "no graphical session to open a terminal in (DISPLAY and WAYLAND_DISPLAY are unset)" };
-  const shell = env.SHELL?.trim() || "/bin/sh";
-  const run = [shell, "-lc", line];
+  const loginShell = env.SHELL?.trim();
+  const shell = loginShell && POSIX_SHELLS.has(basename(loginShell)) ? loginShell : "/bin/sh";
+  const shellArgv = [shell, "-lc", line];
   const chosen = env.TERMINAL?.trim();
-  if (chosen) return { command: chosen, args: ["-e", ...run], terminal: chosen };
+  if (chosen) {
+    // A terminal this list knows takes its own arguments; any other gets xterm's `-e`.
+    const known = TERMINALS.find((terminal) => terminal.name === basename(chosen));
+    return { command: chosen, args: [...(known?.argsBeforeCommand ?? ["-e"]), ...shellArgv], terminal: chosen };
+  }
   const known = TERMINALS.find((terminal) => onPath(terminal.name));
   if (known === undefined) return { problem: `no terminal found on PATH (tried ${TERMINALS.map((terminal) => terminal.name).join(", ")}); set $TERMINAL` };
-  return { command: known.name, args: [...known.before, ...run], terminal: known.name };
+  return { command: known.name, args: [...known.argsBeforeCommand, ...shellArgv], terminal: known.name };
 }
 
 const onPathOf =
@@ -675,9 +683,10 @@ function login(args: string[]): number {
     return 1;
   }
   const line = loginLine(account.configDir);
+  const byHand = `Run it yourself: ${line}, then /login`;
   const launch = terminalLaunch(line, process.platform, process.env, onPathOf(process.env));
   if ("problem" in launch) {
-    console.error(`${launch.problem}. Run it yourself: ${line}, then /login`);
+    console.error(`${launch.problem}. ${byHand}`);
     return 1;
   }
   // Detached and unwaited: the window outlives this command, and the page
@@ -685,7 +694,7 @@ function login(args: string[]): number {
   const child = spawn(launch.command, launch.args, { detached: true, stdio: "ignore" });
   child.on("error", () => {});
   if (child.pid === undefined) {
-    console.error(`could not start ${launch.terminal}. Run it yourself: ${line}, then /login`);
+    console.error(`could not start ${launch.terminal}. ${byHand}`);
     return 1;
   }
   child.unref();

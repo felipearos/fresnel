@@ -41,19 +41,19 @@ import {
   attentionCount,
   choiceLine,
   defaultDir,
-  ENV,
   formAfterAccountPick,
   formChanged,
   formFromTarget,
   foundWho,
-  INHERIT,
   inheritedPolicyLine,
   isLimited,
+  isPicked,
   limitOptions,
   loginCommand,
   normalizeName,
   removalImpact,
   requestFromForm,
+  restoreRequest,
   savedLine,
   sourceLabel,
   spentAlerts,
@@ -108,6 +108,8 @@ const TabCount = ({ count }: { count: number }) =>
 export function ClaudeAccounts({ project, id, className }: { project: string; id?: string; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
   const [picked, setPicked] = useState<Tab | null>(null);
+  // The tab a first visit opens on, fixed at the first read: registering the first account must not move the operator off Accounts mid-setup.
+  const opening = useRef<Tab | null>(null);
   // Loading, the remote page (which reads nothing), or a server without the route.
   if (read.state === "loading") return null;
   if (read.state === "error" && read.status === 404) return null;
@@ -115,7 +117,8 @@ export function ClaudeAccounts({ project, id, className }: { project: string; id
   const view: ClaudeAccountsView | null = read.data;
   const now = Date.now();
   // Nothing can be assigned before an account exists, so a first visit opens on Accounts.
-  const tab: Tab = picked ?? (view !== null && view.accounts.length === 0 ? "accounts" : "agents");
+  if (opening.current === null && view !== null && view.problem === null) opening.current = view.accounts.length === 0 ? "accounts" : "agents";
+  const tab: Tab = picked ?? opening.current ?? "agents";
   return (
     <FormSection
       id={id}
@@ -196,7 +199,17 @@ function SpentAlertCard({ project, alert, now, refresh, onOpenAccounts }: { proj
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {alert.switchTo !== null ? (
-          <Button size="sm" variant="outline" disabled={busy} title={command.why ?? undefined} onClick={() => void command.runAll(alert.requests).then(setSaid)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            title={command.why ?? undefined}
+            onClick={() =>
+              void command
+                .runAll(alert.requests)
+                .then((answer) => setSaid(answer?.ok ? { ok: true, text: `Saved · ${alert.loops.join(", ")} move to ${alert.switchTo} from their next iteration` } : answer))
+            }
+          >
             {command.pending ? "Switching…" : `Switch ${alert.loops.length === 1 ? "it" : "them"} to ${alert.switchTo}`}
           </Button>
         ) : (
@@ -275,8 +288,8 @@ function AssignmentRow({
   const initial = formFromTarget(state, loop, own, accounts);
   const [form, setForm] = useState<RowForm>(initial);
   const [said, setSaid] = useState<Said>(null);
-  /** The form before the last saved change, for Undo while the "Saved" line shows. */
-  const [undo, setUndo] = useState<RowForm | null>(null);
+  /** The request that restores the rule as it was before the last saved change, for Undo while the "Saved" line shows. */
+  const [undo, setUndo] = useState<ClaudeAccountsRequest | null>(null);
   const command = useAccountsCommand(project, refresh);
   const key = `${initial.account}|${initial.onLimit}`;
   // Seeded per read, so a pick shows at once and the next read confirms it.
@@ -293,25 +306,26 @@ function AssignmentRow({
     return () => clearTimeout(timer);
   }, [said]);
 
-  const save = async (next: RowForm, undoing = false) => {
+  const save = async (next: RowForm) => {
     setForm(next);
     if (!formChanged(initial, next)) return;
-    const before = initial;
+    const restore = restoreRequest(target, state, loop, own);
     setSaid(null);
     setUndo(null);
     const answer = await command.run(requestFromForm(target, next, accounts));
-    if (answer !== null && answer.ok) {
-      setSaid({ ok: true, text: undoing ? "Undone" : savedLine(label, next, view.project) });
-      setUndo(undoing ? null : before);
-    } else {
-      setSaid(answer);
-    }
+    setSaid(answer !== null && answer.ok ? { ok: true, text: savedLine(target, next, view.project) } : answer);
+    if (answer !== null && answer.ok) setUndo(restore);
   };
-  const picked = form.account !== INHERIT && form.account !== ENV;
+  const undoLast = async (request: ClaudeAccountsRequest) => {
+    setUndo(null);
+    const answer = await command.run(request);
+    setSaid(answer !== null && answer.ok ? { ok: true, text: "Undone" } : answer);
+  };
+  const picked = isPicked(form);
   // A short local time: the full one is the line's title, and the Accounts tab says how long is left.
   const current = state === null ? null : choiceLine(state.choice, (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   const disabled = command.disabled || command.pending;
-  const options = accountOptions(accounts, loop, { project: view.project, detected: view.detected, now });
+  const options = accountOptions(accounts, loop, { project: view.project, self: state, detected: view.detected, now });
   return (
     <TableRow>
       <TableCell className="align-top font-medium">
@@ -355,13 +369,13 @@ function AssignmentRow({
               </SelectContent>
             </Select>
           ) : (
-            <span className="whitespace-normal">{inheritedPolicyLine(loop, view.project, accounts, form)}</span>
+            <span className="whitespace-normal">{inheritedPolicyLine(loop, view.project, accounts, form, state)}</span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1 whitespace-normal">
           <SaidLine said={said} />
           {undo !== null && said?.ok === true && (
-            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" disabled={disabled} onClick={() => void save(undo, true)}>
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" disabled={disabled} onClick={() => void undoLast(undo)}>
               <Undo2 className="size-3" />
               Undo
             </Button>
@@ -428,8 +442,8 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
   const command = useAccountsCommand(project, refresh);
   const [said, setSaid] = useState<Said>(null);
   const [name, setName] = useState(entry.suggestedName);
-  const typed = normalizeName(name);
-  const nameOk = CLAUDE_ACCOUNT_NAME_PATTERN.test(typed) && !taken.has(typed);
+  const normalized = normalizeName(name);
+  const nameOk = CLAUDE_ACCOUNT_NAME_PATTERN.test(normalized) && !taken.has(normalized);
   return (
     <TableRow className="text-muted-foreground">
       <TableCell className="align-top">
@@ -450,7 +464,7 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
           variant="outline"
           disabled={!nameOk || command.disabled || command.pending}
           title={command.why ?? undefined}
-          onClick={() => void command.run({ action: "add", name: typed, dir: entry.configDir }).then(setSaid)}
+          onClick={() => void command.run({ action: "add", name: normalized, dir: entry.configDir }).then(setSaid)}
         >
           <Plus className="size-3.5" />
           {command.pending ? "Registering…" : "Register"}
@@ -466,14 +480,41 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
 function AccountRow({ project, account, view, now, refresh }: { project: string; account: ClaudeAccountView; view: ClaudeAccountsView; now: number; refresh: () => void }) {
   const command = useAccountsCommand(project, refresh);
   const [said, setSaid] = useState<Said>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  /** A terminal was opened (or the line copied) for this account: the page now waits for the login to land. */
+  const [awaiting, setAwaiting] = useState(false);
   const limited = isLimited(account, now);
+  const line = loginCommand(account.configDir);
   // Say so when a login finishes in the terminal: the next read flips the row, and nothing else would.
   const wasLoggedIn = useRef(account.loggedIn);
   useEffect(() => {
-    if (!wasLoggedIn.current && account.loggedIn) setSaid({ ok: true, text: `Logged in${account.email === null ? "" : ` as ${account.email}`}` });
+    if (!wasLoggedIn.current && account.loggedIn) {
+      setSaid({ ok: true, text: `${account.name} is logged in${account.email === null ? "" : ` as ${account.email}`}` });
+      setAwaiting(false);
+    }
     wasLoggedIn.current = account.loggedIn;
-  }, [account.loggedIn, account.email]);
+  }, [account.loggedIn, account.email, account.name]);
+  // A success line fades, as the assignments' do; a refusal stays.
+  useEffect(() => {
+    if (said === null || !said.ok) return;
+    const timer = setTimeout(() => setSaid(null), SAVED_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = () => {
+    if (navigator.clipboard === undefined) return setCopied(false);
+    navigator.clipboard.writeText(line).then(
+      () => {
+        setCopied(true);
+        setAwaiting(true);
+      },
+      () => setCopied(false),
+    );
+  };
   const waiting = limited ? waitingOn(view, account.name) : [];
   const impact = removalImpact(view, account.name);
   const busy = command.disabled || command.pending;
@@ -492,28 +533,34 @@ function AccountRow({ project, account, view, now, refresh }: { project: string;
           <>
             <div className={TONE_TEXT.warn}>Not logged in</div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="sm" disabled={busy} title={command.why ?? undefined} onClick={() => void command.run({ action: "login", name: account.name }).then(setSaid)}>
+              <Button
+                size="sm"
+                disabled={busy}
+                title={command.why ?? undefined}
+                onClick={() =>
+                  void command.run({ action: "login", name: account.name }).then((answer) => {
+                    setSaid(answer);
+                    if (answer?.ok) setAwaiting(true);
+                  })
+                }
+              >
                 <SquareTerminal className="size-3.5" />
                 {command.pending ? "Opening…" : "Log in…"}
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                title={`Copy: ${loginCommand(account.configDir)}`}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(loginCommand(account.configDir)).then(() => setCopied(true));
-                }}
-              >
+              <Button size="sm" variant="ghost" onClick={copy}>
                 <Copy className="size-3.5" />
-                {copied ? "Copied" : "Copy command"}
+                {copied === true ? "Copied" : copied === false ? "Copy failed" : "Copy command"}
               </Button>
             </div>
-            <div className="flex items-center gap-1 text-muted-foreground">
-              <LoaderCircle className="size-3 shrink-0 animate-spin" />
-              <span>
-                Then type <code className="rounded bg-muted px-1">/login</code>; this page updates by itself.
-              </span>
+            <div className="text-muted-foreground">
+              Or run <code className="rounded bg-muted px-1 break-all">{line}</code> in a terminal. Then type <code className="rounded bg-muted px-1">/login</code>.
             </div>
+            {awaiting && (
+              <div className="flex items-center gap-1 text-muted-foreground">
+                <LoaderCircle className="size-3 shrink-0 animate-spin" />
+                Waiting for the login; this page updates by itself.
+              </div>
+            )}
           </>
         ) : limited ? (
           <>
@@ -570,9 +617,19 @@ function RemovalDetails({ name, configDir, impact }: { name: string; configDir: 
         <ul className="space-y-0.5">
           {impact.map((entry) => (
             <li key={entry.who}>
-              <span className="font-mono text-foreground">{entry.who}</span> moves to{" "}
-              <span className={entry.toMachine ? TONE_TEXT.warn : "text-foreground"}>{entry.fallsTo}</span>
-              {entry.toMachine && " (nothing else in its rule)"}
+              <span className="font-mono text-foreground">{entry.who}</span>
+              {entry.keeps ? (
+                <>
+                  {" "}
+                  keeps running on <span className="text-foreground">{entry.fallsTo}</span> and loses {name} as a fallback
+                </>
+              ) : (
+                <>
+                  {" "}
+                  moves to <span className={entry.toMachine ? TONE_TEXT.warn : "text-foreground"}>{entry.fallsTo}</span>
+                  {entry.toMachine && " (nothing else in its rule)"}
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -591,10 +648,10 @@ function NewAccount({ project, refresh }: { project: string; refresh: () => void
   const [said, setSaid] = useState<Said>(null);
   const normalized = normalizeName(name);
   const nameOk = CLAUDE_ACCOUNT_NAME_PATTERN.test(normalized);
-  const target = custom && typedDir.trim() !== "" ? typedDir.trim() : nameOk ? defaultDir(normalized) : "";
+  const dir = custom && typedDir.trim() !== "" ? typedDir.trim() : nameOk ? defaultDir(normalized) : "";
   const submit = async () => {
     setSaid(null);
-    const answer = await command.run({ action: "add", name: normalized, dir: target });
+    const answer = await command.run({ action: "add", name: normalized, dir });
     setSaid(answer?.ok ? { ok: true, text: `Added ${normalized}. Log it in from its row above.` } : answer);
     if (answer?.ok) {
       setName("");
@@ -607,7 +664,7 @@ function NewAccount({ project, refresh }: { project: string; refresh: () => void
       className="space-y-1.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (nameOk && target !== "") void submit();
+        if (nameOk && dir !== "") void submit();
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -629,7 +686,7 @@ function NewAccount({ project, refresh }: { project: string; refresh: () => void
             onChange={(event) => setTypedDir(event.target.value)}
           />
         )}
-        <Button type="submit" size="sm" disabled={!nameOk || target === "" || command.disabled || command.pending} title={command.why ?? undefined}>
+        <Button type="submit" size="sm" disabled={!nameOk || dir === "" || command.disabled || command.pending} title={command.why ?? undefined}>
           <Plus className="size-3.5" />
           {command.pending ? "Adding…" : "New account"}
         </Button>

@@ -68,6 +68,15 @@ its `start.sh` wrapper, and must not be the dashboard's own. Every refusal and
 signal is recorded in the checkout's `.ralph/control/signals.jsonl` before
 anything is sent. No other module sends a signal.
 
+It starts one other kind of process on the host, for the Claude accounts'
+**Log in…**: `claude-account.ts login` opens a terminal window on the host's
+desktop running `CLAUDE_CONFIG_DIR=<dir> claude`, for the operator to type
+`/login` in. The window opens on the host, so a page reached over the tailnet
+can open it too; the login itself still happens at the host's screen. It needs
+the dashboard's environment to name a display (`DISPLAY` or `WAYLAND_DISPLAY`,
+which a systemd user service has once the graphical session has imported
+them), and is refused otherwise with the line to run by hand.
+
 ## Run it
 
 ```bash

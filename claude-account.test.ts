@@ -239,6 +239,7 @@ describe("terminalLaunch", () => {
       args: ["-e", "/bin/zsh", "-lc", line],
       terminal: "myterm",
     });
+    expect(terminalLaunch(line, "linux", { ...display, TERMINAL: "/usr/bin/wezterm" }, () => true)).toMatchObject({ args: ["start", "--", "/bin/zsh", "-lc", line] });
     expect(terminalLaunch(line, "linux", display, (command) => command === "kitty" || command === "xterm")).toEqual({
       command: "kitty",
       args: ["/bin/zsh", "-lc", line],
@@ -247,6 +248,10 @@ describe("terminalLaunch", () => {
     expect(terminalLaunch(line, "linux", { WAYLAND_DISPLAY: "wayland-0" }, (command) => command === "ptyxis")).toMatchObject({
       args: ["--new-window", "--", "/bin/sh", "-lc", line],
     });
+  });
+
+  it("runs a login shell that is not POSIX-like under /bin/sh instead", () => {
+    expect(terminalLaunch(line, "linux", { DISPLAY: ":0", SHELL: "/usr/bin/nu" }, (command) => command === "kitty")).toMatchObject({ args: ["/bin/sh", "-lc", line] });
   });
 
   it("says why when there is no display or no terminal", () => {
@@ -322,7 +327,8 @@ describe("the CLI", () => {
     expect(cli(where, ["pick", "--loop", "ralph"]).stdout).toMatch(/^run\tacme-b\t/);
   });
 
-  it("opens a terminal running the login line, or says what to run by hand", async () => {
+  // Linux only: on macOS the verb drives Terminal.app through osascript, which a test must not open.
+  it.skipIf(process.platform !== "linux")("opens a terminal running the login line, or says what to run by hand", async () => {
     const where = scratch();
     const dir = join(where.root, "acme-a");
     expect(cli(where, ["add", "--name", "acme-a", "--dir", dir]).status).toBe(0);
@@ -334,8 +340,9 @@ describe("the CLI", () => {
     const opened = cli(where, ["login", "--account", "acme-a"], { DISPLAY: ":0", TERMINAL: fake, SHELL: "/bin/sh" });
     expect(opened.status).toBe(0);
     expect(opened.stdout).toContain("type /login there");
-    await vi.waitFor(() => expect(existsSync(seen)).toBe(true));
-    await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe(`-e\n/bin/sh\n-lc\nCLAUDE_CONFIG_DIR=${dir} claude\n`));
+    // The fake terminal is detached and starts on its own time: wait for its file, generously, on a loaded host.
+    const patient = { timeout: 10_000, interval: 50 };
+    await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe(`-e\n/bin/sh\n-lc\nCLAUDE_CONFIG_DIR=${dir} claude\n`), patient);
 
     const headless = cli(where, ["login", "--account", "acme-a"], { DISPLAY: "", WAYLAND_DISPLAY: "", TERMINAL: fake });
     expect(headless.status).toBe(1);

@@ -19,6 +19,7 @@ import {
   normalizeName,
   removalImpact,
   requestFromForm,
+  restoreRequest,
   savedLine,
   spentAlerts,
   timeLeft,
@@ -56,10 +57,13 @@ describe("the dropdown options", () => {
     const found = [{ configDir: "/home/dev/.claude", suggestedName: "claude", loggedIn: true, email: "dev@example.org", organization: null, registeredAs: null }];
     const loopOptions = accountOptions(TWO, true, { project, detected: found, now: NOW });
     expect(loopOptions[0]!.label).toBe("Same as All agents (acme-b)");
-    expect(loopOptions[1]!.label).toBe("Machine login · dev@example.org");
+    expect(loopOptions[1]!.label).toBe("Machine login · /home/dev/.claude · dev@example.org");
     expect(accountOptions(TWO, false, context(project))[0]!.label).toBe("Project config (acme-b)");
     expect(accountOptions(TWO, false, context(null))[0]!.label).toBe("Machine login");
     expect(accountOptions(TWO, true, context(null))[0]!.label).toBe("Same as All agents (machine login)");
+    const ownConfig = { rule: { use: ["acme-a"], onLimit: "stop" as const }, source: "config-loop" as const, choice: run };
+    expect(accountOptions(TWO, true, { ...context(project), self: ownConfig })[0]!.label).toBe("Project config (acme-a)");
+    expect(inheritedPolicyLine(true, project, TWO, { account: INHERIT, onLimit: "wait" }, ownConfig)).toBe("From project config: stop");
   });
 
   it("disables an account that is not logged in and marks a spent one", () => {
@@ -81,6 +85,11 @@ describe("the default policy", () => {
     expect(defaultOnLimit([A], "acme-a")).toBe("wait");
     expect(defaultOnLimit(TWO, "acme-a")).toBe("next:acme-b");
     expect(defaultOnLimit(THREE, "acme-a")).toBe(NEXT_ANY);
+  });
+
+  it("never defaults to switching to an account that is not logged in", () => {
+    expect(defaultOnLimit([A, { ...B, loggedIn: false }], "acme-a")).toBe("wait");
+    expect(defaultOnLimit([A, B, { ...C, loggedIn: false }], "acme-a")).toBe("next:acme-b");
   });
 
   it("applies to a fresh pick, and a change between accounts keeps the policy set", () => {
@@ -170,7 +179,7 @@ describe("found accounts", () => {
 describe("feedback and small helpers", () => {
   it("says what a saved change does and when", () => {
     expect(savedLine("ralph", { account: "acme-a", onLimit: "wait" }, null)).toBe("Saved · ralph runs on acme-a from its next iteration");
-    expect(savedLine("All agents", { account: "acme-a", onLimit: "wait" }, null)).toBe("Saved · Every agent runs on acme-a from its next iteration");
+    expect(savedLine("*", { account: "acme-a", onLimit: "wait" }, null)).toBe("Saved · Every agent runs on acme-a from its next iteration");
     expect(savedLine("ralph", { account: INHERIT, onLimit: "wait" }, { ...target(null, "config"), choice: { ...run, account: "acme-b" } })).toBe(
       "Saved · ralph follows All agents (acme-b) from its next iteration",
     );
@@ -185,8 +194,18 @@ describe("feedback and small helpers", () => {
     expect(timeLeft("2026-11-25T12:00:10Z", NOW)).toBe("under a minute");
   });
 
-  it("copies the same login line it shows", () => {
+  it("shows and copies the login line quoted as the CLI quotes it", () => {
     expect(loginCommand("/home/dev/.claude-work")).toBe("CLAUDE_CONFIG_DIR=/home/dev/.claude-work claude");
+    expect(loginCommand("/home/dev/my claude")).toBe("CLAUDE_CONFIG_DIR='/home/dev/my claude' claude");
+    expect(loginCommand("/home/dev/it's")).toBe("CLAUDE_CONFIG_DIR='/home/dev/it'\\''s' claude");
+  });
+
+  it("restores a row's rule exactly as it was read, not as the form folds it", () => {
+    const long = target({ use: ["acme-a", "acme-c"], onLimit: "next" }, "override");
+    expect(restoreRequest("ralph", long, true, true)).toEqual({ action: "assign", target: "ralph", use: ["acme-a", "acme-c"], onLimit: "next" });
+    expect(restoreRequest("ralph", long, true, false)).toEqual({ action: "unassign", target: "ralph" });
+    expect(restoreRequest("ralph", target(null, "override"), true, true)).toEqual({ action: "assign-env", target: "ralph" });
+    expect(restoreRequest("*", target({ use: ["acme-a"], onLimit: "wait" }, "config"), false, false)).toEqual({ action: "unassign", target: "*" });
   });
 
   it("lowercases a typed name and joins its words", () => {
@@ -225,11 +244,12 @@ describe("a spent account", () => {
       loop("coder", false, project.rule, waiting("acme-a")),
       loop("triager", true, { use: ["acme-a"], onLimit: "wait" }, waiting("acme-a")),
       loop("medic", true, { use: ["acme-c"], onLimit: "wait" }, run),
+      { ...loop("reviewer", false, { use: ["acme-a"], onLimit: "wait" }, waiting("acme-a")), source: "config-loop" as const },
     ];
     const [alert, ...rest] = spentAlerts(view(project, loops), NOW);
     expect(rest).toEqual([]);
-    expect(alert).toMatchObject({ account: "acme-a", loops: ["coder", "triager"], switchTo: "acme-b" });
-    expect(alert!.requests.map((request) => ("target" in request ? request.target : null))).toEqual(["*", "triager"]);
+    expect(alert).toMatchObject({ account: "acme-a", loops: ["coder", "triager", "reviewer"], switchTo: "acme-b" });
+    expect(alert!.requests.map((request) => ("target" in request ? request.target : null))).toEqual(["*", "triager", "reviewer"]);
   });
 
   it("raises nothing when nobody waits on it", () => {
@@ -246,9 +266,10 @@ describe("removing an account", () => {
       loop("medic", true, { use: ["acme-c"], onLimit: "wait" }, run),
     ];
     expect(removalImpact({ accounts: THREE, project, loops }, "acme-a")).toEqual([
-      { who: "All agents", fallsTo: "acme-b", toMachine: false },
-      { who: "triager", fallsTo: "machine login", toMachine: true },
+      { who: "All agents (coder)", fallsTo: "acme-b", toMachine: false, keeps: false },
+      { who: "triager", fallsTo: "machine login", toMachine: true, keeps: false },
     ]);
+    expect(removalImpact({ accounts: THREE, project, loops }, "acme-b")).toEqual([{ who: "All agents (coder)", fallsTo: "acme-a", toMachine: false, keeps: true }]);
     expect(removalImpact({ accounts: THREE, project, loops }, "acme-x")).toEqual([]);
   });
 });

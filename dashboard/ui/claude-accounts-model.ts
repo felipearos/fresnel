@@ -50,6 +50,18 @@ export interface RowForm {
 
 const isOverride = (source: ClaudeAccountsSource): boolean => source === "override" || source === "override-project";
 
+/** A form that names an account of its own, rather than inheriting or running on the machine login. */
+export const isPicked = (form: RowForm): boolean => form.account !== INHERIT && form.account !== ENV;
+
+/** Whether `rest` is every account but `primary`: the rule "Switch to any other account" writes. */
+function isAnyOther(rest: readonly string[], primary: string | undefined, accounts: readonly ClaudeAccountView[]): boolean {
+  const others = accounts.filter((account) => account.name !== primary).map((account) => account.name);
+  return rest.length > 1 && rest.length === others.length && rest.every((name) => others.includes(name));
+}
+
+/** Whether a choice is held up by `name`: waiting for it to reset, or stopped by it. */
+const heldBy = (choice: ClaudeAccountChoiceView, name: string): boolean => (choice.verdict === "wait" || choice.verdict === "stop") && choice.account === name;
+
 /** "work · someone@example.org", or the bare name when the profile says nothing. */
 export function accountLabel(account: Pick<ClaudeAccountView, "name" | "email">): string {
   return account.email === null ? account.name : `${account.name} · ${account.email}`;
@@ -78,17 +90,19 @@ export function machineLogin(detected: readonly ClaudeAccountDetectedView[]): Cl
 }
 
 const machineLabel = (machine: ClaudeAccountDetectedView | null): string =>
-  machine === null ? MACHINE_LOGIN : `${MACHINE_LOGIN} · ${machine.email ?? machine.configDir}`;
+  machine === null ? MACHINE_LOGIN : [MACHINE_LOGIN, machine.configDir, ...(machine.email === null ? [] : [machine.email])].join(" · ");
 
 /** The account the project row resolves to now, in a word: an account's name or "machine login". */
 export function projectResolves(project: ClaudeAccountsTargetView | null): string {
-  if (project === null || project.choice.account === null) return "machine login";
+  if (project === null || project.choice.account === null) return MACHINE_LOGIN.toLowerCase();
   return project.choice.account;
 }
 
 export interface OptionContext {
   /** The project row, to name what "Same as All agents" lands on. */
   project: ClaudeAccountsTargetView | null;
+  /** The row itself: a loop whose committed config gives it a rule of its own inherits that, not the project's. */
+  self?: ClaudeAccountsTargetView | null;
   detected: readonly ClaudeAccountDetectedView[];
   now: number;
 }
@@ -103,9 +117,10 @@ export function accountOption(account: ClaudeAccountView, now: number): Option {
 /** The account dropdown's options for the project row (`loop` false) or a loop's. */
 export function accountOptions(accounts: readonly ClaudeAccountView[], loop: boolean, context: OptionContext): Option[] {
   const machine = machineLabel(machineLogin(context.detected));
+  const ownConfig = loop && context.self?.source === "config-loop" ? context.self.rule?.use[0] : undefined;
   const head: Option[] = loop
     ? [
-        { value: INHERIT, label: `Same as ${ALL_AGENTS} (${projectResolves(context.project)})` },
+        { value: INHERIT, label: ownConfig === undefined ? `Same as ${ALL_AGENTS} (${projectResolves(context.project)})` : `Project config (${ownConfig})` },
         { value: ENV, label: machine },
       ]
     : [{ value: INHERIT, label: projectInheritLabel(context.project, machine) }];
@@ -120,7 +135,7 @@ export function accountOptions(accounts: readonly ClaudeAccountView[], loop: boo
  */
 function projectInheritLabel(project: ClaudeAccountsTargetView | null, machine: string): string {
   if (project === null || project.source === "none") return machine;
-  if (project.source === "config" || project.source === "config-loop") {
+  if (project.source === "config") {
     const first = project.rule?.use[0];
     return first === undefined ? "Project config" : `Project config (${first})`;
   }
@@ -144,8 +159,9 @@ export function limitOptions(accounts: readonly ClaudeAccountView[], primary: st
  * a wait can leave an agent idle for hours while another account has usage.
  */
 export function defaultOnLimit(accounts: readonly ClaudeAccountView[], primary: string): string {
-  const others = accounts.filter((account) => account.name !== primary);
-  if (others.length > 1) return NEXT_ANY;
+  // Only an account that can run is worth switching to; the menu greys the others out too.
+  const others = accounts.filter((account) => account.name !== primary && account.loggedIn);
+  if (others.length > 1 && others.length === accounts.filter((account) => account.name !== primary).length) return NEXT_ANY;
   if (others.length === 1) return `next:${others[0]!.name}`;
   return "wait";
 }
@@ -155,8 +171,7 @@ export function policyText(rule: ClaudeAccountsRuleView | null, accounts: readon
   if (rule === null) return "wait";
   if (rule.onLimit !== "next") return rule.onLimit;
   const [primary, ...rest] = rule.use;
-  const others = accounts.filter((account) => account.name !== primary).map((account) => account.name);
-  if (rest.length > 1 && rest.length === others.length && rest.every((name) => others.includes(name))) return "switch to any other";
+  if (isAnyOther(rest, primary, accounts)) return "switch to any other";
   return rest[0] === undefined ? "wait" : `switch to ${rest[0]}`;
 }
 
@@ -164,9 +179,17 @@ export function policyText(rule: ClaudeAccountsRuleView | null, accounts: readon
  * The policy cell of a row with no dropdown of its own: what it follows, so
  * an inheriting agent never shows a bare dash while a policy applies to it.
  */
-export function inheritedPolicyLine(loop: boolean, project: ClaudeAccountsTargetView | null, accounts: readonly ClaudeAccountView[], form: RowForm): string {
-  if (form.account === ENV) return "Machine login: no switching";
-  if (!loop) return project !== null && project.rule !== null ? `From project config: ${policyText(project.rule, accounts)}` : "Machine login: no switching";
+export function inheritedPolicyLine(
+  loop: boolean,
+  project: ClaudeAccountsTargetView | null,
+  accounts: readonly ClaudeAccountView[],
+  form: RowForm,
+  self: ClaudeAccountsTargetView | null = null,
+): string {
+  const machine = `${MACHINE_LOGIN}: no switching`;
+  if (form.account === ENV) return machine;
+  if (loop && self?.source === "config-loop" && self.rule !== null) return `From project config: ${policyText(self.rule, accounts)}`;
+  if (!loop) return project !== null && project.rule !== null ? `From project config: ${policyText(project.rule, accounts)}` : machine;
   if (project === null || project.rule === null) return `Same as ${ALL_AGENTS}: no switching`;
   return `Same as ${ALL_AGENTS}: ${policyText(project.rule, accounts)}`;
 }
@@ -185,9 +208,7 @@ export function formFromTarget(target: ClaudeAccountsTargetView | null, loop: bo
   const [primary, ...rest] = target.rule.use;
   if (primary === undefined) return fallback;
   if (target.rule.onLimit !== "next") return { account: primary, onLimit: target.rule.onLimit };
-  const others = accounts.filter((account) => account.name !== primary).map((account) => account.name);
-  const any = rest.length > 1 && rest.length === others.length && rest.every((name) => others.includes(name));
-  return { account: primary, onLimit: any ? NEXT_ANY : rest[0] === undefined ? "wait" : `next:${rest[0]}` };
+  return { account: primary, onLimit: isAnyOther(rest, primary, accounts) ? NEXT_ANY : rest[0] === undefined ? "wait" : `next:${rest[0]}` };
 }
 
 /**
@@ -196,8 +217,7 @@ export function formFromTarget(target: ClaudeAccountsTargetView | null, loop: bo
  * the one set unless it named the account just picked as its fallback.
  */
 export function formAfterAccountPick(before: RowForm, account: string, accounts: readonly ClaudeAccountView[]): RowForm {
-  const wasPicked = before.account !== INHERIT && before.account !== ENV;
-  if (!wasPicked || before.onLimit === "") return { account, onLimit: defaultOnLimit(accounts, account) };
+  if (!isPicked(before) || before.onLimit === "") return { account, onLimit: defaultOnLimit(accounts, account) };
   if (before.onLimit === `next:${account}`) return { account, onLimit: defaultOnLimit(accounts, account) };
   return { account, onLimit: before.onLimit };
 }
@@ -213,30 +233,42 @@ export function requestFromForm(target: string, form: RowForm, accounts: readonl
   return { action: "assign", target, use: [form.account, ...fallback.filter((name) => name !== form.account)], onLimit: "next" };
 }
 
+/**
+ * The request that puts a row back exactly as it was: its own rule as read,
+ * never the form, which folds a longer `use` list into one fallback.
+ */
+export function restoreRequest(target: string, state: ClaudeAccountsTargetView | null, loop: boolean, own: boolean): ClaudeAccountsRequest {
+  const overridden = state !== null && (loop ? own : isOverride(state.source));
+  if (!overridden) return { action: "unassign", target };
+  if (state.rule === null) return loop ? { action: "assign-env", target } : { action: "unassign", target };
+  return { action: "assign", target, use: [...state.rule.use], onLimit: state.rule.onLimit };
+}
+
 /** Whether a form says something other than what the row opened with. */
 export function formChanged(before: RowForm, after: RowForm): boolean {
-  return before.account !== after.account || (after.account !== INHERIT && after.account !== ENV && before.onLimit !== after.onLimit);
+  return before.account !== after.account || (isPicked(after) && before.onLimit !== after.onLimit);
 }
 
 /**
  * The line a saved change leaves on its row: what it did and when it takes
  * effect, since nothing restarts and the agent only picks it up later.
  */
-export function savedLine(label: string, form: RowForm, project: ClaudeAccountsTargetView | null): string {
-  const who = label === ALL_AGENTS ? "Every agent" : label;
+export function savedLine(target: string, form: RowForm, project: ClaudeAccountsTargetView | null): string {
+  const isProject = target === CLAUDE_ACCOUNTS_PROJECT_TARGET;
+  const who = isProject ? "Every agent" : target;
   const lands =
     form.account === INHERIT
-      ? label === ALL_AGENTS
+      ? isProject
         ? "goes back to the project config or the machine login"
         : `follows ${ALL_AGENTS} (${projectResolves(project)})`
       : form.account === ENV
-        ? "runs on the machine login"
+        ? `runs on the ${MACHINE_LOGIN.toLowerCase()}`
         : `runs on ${form.account}`;
   return `Saved · ${who} ${lands} from its next iteration`;
 }
 
 /** Where the rule in effect comes from, in a few words; for the project row its own override is "set here". */
-export function sourceLabel(source: ClaudeAccountsSource, loop = true): string {
+export function sourceLabel(source: ClaudeAccountsSource, loop: boolean): string {
   switch (source) {
     case "override":
       return "set here";
@@ -246,7 +278,7 @@ export function sourceLabel(source: ClaudeAccountsSource, loop = true): string {
     case "config":
       return "from project config";
     case "none":
-      return "machine login";
+      return MACHINE_LOGIN.toLowerCase();
   }
 }
 
@@ -285,7 +317,12 @@ export function foundWho(entry: ClaudeAccountDetectedView): string {
  * copies it; `/login` is typed inside Claude afterwards.
  */
 export function loginCommand(configDir: string): string {
-  return `CLAUDE_CONFIG_DIR=${configDir} claude`;
+  return `CLAUDE_CONFIG_DIR=${shellQuote(configDir)} claude`;
+}
+
+/** Quote one word for a POSIX shell, the way `claude-account.ts login` does, so both print the same line. */
+export function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./~-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 /** The directory a new account named `name` gets when the operator leaves it blank. */
@@ -305,7 +342,7 @@ export function attentionCount(accounts: readonly ClaudeAccountView[], now: numb
 
 /** The loops waiting on (or stopped by) `name` right now. */
 export function waitingOn(view: Pick<ClaudeAccountsView, "loops">, name: string): string[] {
-  return view.loops.filter((loop) => (loop.choice.verdict === "wait" || loop.choice.verdict === "stop") && loop.choice.account === name).map((loop) => loop.loop);
+  return view.loops.filter((loop) => heldBy(loop.choice, name)).map((loop) => loop.loop);
 }
 
 /** The best account to move agents to: logged in, not spent, not `except`; the first registered wins. */
@@ -341,11 +378,13 @@ export function spentAlerts(view: ClaudeAccountsView, now: number): SpentAlert[]
       const requests: ClaudeAccountsRequest[] = [];
       if (free !== null) {
         const form = { account: free.name, onLimit: defaultOnLimit(view.accounts, free.name) };
-        const projectSpent = view.project !== null && (view.project.choice.verdict === "wait" || view.project.choice.verdict === "stop") && view.project.choice.account === account.name;
+        const projectSpent = view.project !== null && heldBy(view.project.choice, account.name);
         if (projectSpent) requests.push(requestFromForm(CLAUDE_ACCOUNTS_PROJECT_TARGET, form, view.accounts));
         for (const loop of view.loops) {
           if (!loops.includes(loop.loop)) continue;
-          if (loop.own || !projectSpent) requests.push(requestFromForm(loop.loop, form, view.accounts));
+          // Moving the project moves only the loops that follow it; one with a rule of its own (here, or committed) needs its own.
+          const followsProject = !loop.own && loop.source !== "config-loop";
+          if (!projectSpent || !followsProject) requests.push(requestFromForm(loop.loop, form, view.accounts));
         }
       }
       return { account: account.name, until: account.limitedUntil!, loops, switchTo: free?.name ?? null, requests };
@@ -354,12 +393,14 @@ export function spentAlerts(view: ClaudeAccountsView, now: number): SpentAlert[]
 }
 
 export interface RemovalImpact {
-  /** "All agents" or a loop's name. */
+  /** "All agents" (with the loops that follow it) or a loop's name. */
   who: string;
   /** What it runs on once the account is gone: another account in its rule, or the machine login. */
   fallsTo: string;
   /** True when nothing in its rule is left and it lands on the machine login. */
   toMachine: boolean;
+  /** True when the account was only a fallback: the agent keeps running on `fallsTo`, its first account. */
+  keeps: boolean;
 }
 
 /**
@@ -373,9 +414,12 @@ export function removalImpact(view: Pick<ClaudeAccountsView, "accounts" | "proje
   const impact = (who: string, rule: ClaudeAccountsRuleView | null): RemovalImpact | null => {
     if (rule === null || !rule.use.includes(name)) return null;
     const next = rule.use.find((account) => account !== name && registered.has(account));
-    return next === undefined ? { who, fallsTo: "machine login", toMachine: true } : { who, fallsTo: next, toMachine: false };
+    if (next === undefined) return { who, fallsTo: MACHINE_LOGIN.toLowerCase(), toMachine: true, keeps: false };
+    return { who, fallsTo: next, toMachine: false, keeps: rule.use[0] !== name };
   };
-  const project = view.project === null ? null : impact(ALL_AGENTS, view.project.rule);
+  const followers = view.loops.filter((loop) => !loop.own && loop.source !== "config-loop").map((loop) => loop.loop);
+  const projectWho = followers.length === 0 ? ALL_AGENTS : `${ALL_AGENTS} (${followers.join(", ")})`;
+  const project = view.project === null ? null : impact(projectWho, view.project.rule);
   const loops = view.loops.filter((loop) => loop.own || loop.source === "config-loop").map((loop) => impact(loop.loop, loop.rule));
   return [project, ...loops].filter((entry): entry is RemovalImpact => entry !== null);
 }
