@@ -18,7 +18,6 @@ import { json } from "../command-requests";
 import type {
   AgentsView,
   ControlsView,
-  HistoryView,
   NotificationsView,
   ProjectSetupView,
   ProjectSleepView,
@@ -29,6 +28,7 @@ import type {
 import type { ControlStatusRead } from "../control-adapter";
 import { composeControlView, composeControlViews } from "../control-view";
 import { readProjectHealth } from "../health";
+import { historyView, mergeFeeds, type RawHistory } from "../records";
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { advance, createWorld, DEMO_SEED, DEMO_SPEED, factsOf, type DemoProjectFacts } from "./world";
@@ -82,8 +82,19 @@ interface Origin {
   origin: number;
 }
 
-/** The stored origin, or null when it is missing, malformed or unreadable: a fresh world is never an error. */
-function loadOrigin(store: DemoStore | undefined): Origin | null {
+/**
+ * How old a stored world may be before a visit starts afresh. Every read
+ * replays the world from its origin, so an unbounded age is unbounded work
+ * per poll; a day of real time is ten simulated days at the default speed.
+ */
+export const DEMO_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The stored origin, or null when it is missing, malformed, unreadable, in
+ * the future (a clock since corrected would freeze the world) or older than
+ * `DEMO_MAX_AGE_MS`: a fresh world is never an error.
+ */
+function loadOrigin(store: DemoStore | undefined, nowMs: number): Origin | null {
   if (store === undefined) return null;
   try {
     const raw = store.load();
@@ -93,6 +104,7 @@ function loadOrigin(store: DemoStore | undefined): Origin | null {
     const { seed, origin } = parsed as Record<string, unknown>;
     if (typeof seed !== "number" || !Number.isFinite(seed)) return null;
     if (typeof origin !== "number" || !Number.isFinite(origin)) return null;
+    if (origin > nowMs || nowMs - origin > DEMO_MAX_AGE_MS) return null;
     return { seed, origin };
   } catch {
     return null;
@@ -115,6 +127,19 @@ function clearStore(store: DemoStore | undefined): void {
     store.clear();
   } catch {
     // As saveOrigin: the fresh origin saved next overwrites it where it can.
+  }
+}
+
+/**
+ * The route-table match, or null for a path it cannot decode: `matchRoute`
+ * decodes its path segments, and a malformed `%` escape is a 404, never a
+ * rejected request (which the shell would read as the network failing).
+ */
+function routeOf(pathname: string, scope: "global" | "project"): RouteMatch | null {
+  try {
+    return matchRoute(pathname, scope);
+  } catch {
+    return null;
   }
 }
 
@@ -144,30 +169,33 @@ function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealth
   });
 }
 
-/** No loop has raised an alert in the demo: each roster loop's feed is empty, not invented. */
+/** No loop has raised an alert in the demo: each roster loop's feed is empty, merged by the live fold. */
 function notificationsOf(facts: DemoProjectFacts, generatedAt: string): NotificationsView {
-  return {
+  return mergeFeeds(
+    facts.snapshot.roster.map(({ name }) => ({ loop: name, notifications: [], unread: 0, readThrough: null, problem: null })),
     generatedAt,
-    loops: facts.snapshot.roster.map(({ name }) => ({ loop: name, notifications: [], unread: 0, readThrough: null, problem: null })),
-    recent: [],
-    unread: 0,
-  };
+  );
 }
+
+/** No command, signal or repair recorded: the live history view over empty, readable records. */
+const NO_RECORDS: RawHistory = {
+  commands: { state: "read", files: [] },
+  signals: { state: "read", text: "" },
+  repairs: { state: "read", text: "" },
+};
 
 export function createDemoRouter(options: DemoRouterOptions): (request: Request) => Promise<Response> {
   const { now, store } = options;
   const speed = options.speed ?? DEMO_SPEED;
   const fresh = (): Origin => ({ seed: options.seed ?? DEMO_SEED, origin: now() });
 
-  let start = loadOrigin(store);
-  if (start === null) {
-    start = fresh();
-    saveOrigin(store, start);
-  }
+  const loaded = loadOrigin(store, now());
+  let start: Origin = loaded ?? fresh();
+  if (loaded === null) saveOrigin(store, start);
 
   /** The world's facts at real time `nowMs`: replayed from the origin, never run backwards. */
   const factsAt = (nowMs: number): DemoProjectFacts[] =>
-    factsOf(advance(createWorld(start!.seed), Math.max(0, nowMs - start!.origin) * speed), nowMs);
+    factsOf(advance(createWorld(start.seed), Math.max(0, nowMs - start.origin) * speed), nowMs);
 
   /** One project-scoped row, answered from that project's facts. */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, search: URLSearchParams, nowMs: number): Promise<Response> => {
@@ -187,7 +215,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         return view === null ? noLoop(loop) : json(view);
       }
       case "/api/loops/<loop>/history":
-        return inRoster ? json({ loop, generatedAt, entries: [], problems: [] } satisfies HistoryView) : noLoop(loop);
+        return inRoster ? json(historyView(loop, NO_RECORDS, generatedAt)) : noLoop(loop);
       case "/api/notifications":
         return json(notificationsOf(facts, generatedAt));
       case "/api/setup":
@@ -251,6 +279,11 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       return json({ ok: true });
     }
 
+    // A tab left open past the age cap (or a clock set back) starts afresh, as a visit would.
+    if (nowMs < start.origin || nowMs - start.origin > DEMO_MAX_AGE_MS) {
+      start = fresh();
+      saveOrigin(store, start);
+    }
     const all = factsAt(nowMs);
     const scoped = SCOPED_API_PATH.exec(pathname);
     if (scoped !== null) {
@@ -262,19 +295,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       }
       const facts = all.find((entry) => entry.project.id === id);
       if (facts === undefined) return json({ error: "UnknownProject", message: `no project '${id}' in the demo` }, 404);
-      const match = matchRoute(`/api${scoped[2] ?? ""}`, "project");
+      const match = routeOf(`/api${scoped[2] ?? ""}`, "project");
       if (match === null) return notFound();
       const row = pick(request, match);
       return row instanceof Response ? row : projectRow(facts, row, match, search, nowMs);
     }
 
-    const global = matchRoute(pathname, "global");
+    const global = routeOf(pathname, "global");
     if (global !== null) {
       const row = pick(request, global);
       return row instanceof Response ? row : globalRow(all, row, search, nowMs);
     }
     // An unscoped project path means the first project, as the preview reads it.
-    const match = matchRoute(pathname, "project");
+    const match = routeOf(pathname, "project");
     if (match === null) return notFound();
     const row = pick(request, match);
     return row instanceof Response ? row : projectRow(all[0]!, row, match, search, nowMs);

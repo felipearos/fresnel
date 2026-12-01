@@ -30,17 +30,21 @@ const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
  * Vite's root, and get nothing. So in dev those links go through `/@fs/`,
  * the way Vite serves a file outside its root.
  */
+export function linkShellOutsideRoot(html: string, uiRoot: string = UI_ROOT): string {
+  return html.replaceAll('"../ui/', `"/@fs${uiRoot}/`);
+}
+
 function shellOutsideRoot(): Plugin {
   return {
     name: "demo-shell-outside-root",
     transformIndexHtml: {
       order: "pre",
-      handler: (html) => html.replaceAll('"../ui/', `"/@fs${UI_ROOT}/`),
+      handler: (html) => linkShellOutsideRoot(html),
     },
   };
 }
 
-function portFrom(value: string | undefined): number {
+export function portFrom(value: string | undefined): number {
   if (value === undefined || value === "") return DEFAULT_DEMO_PORT;
   const port = Number(value);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`${DEMO_ENV.port} must be a port number; got '${value}'`);

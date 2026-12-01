@@ -60,6 +60,10 @@ const INITIAL_BACKLOG = 5;
 const READY_FLOOR = 4;
 /** How long a lease reads as held past now: well beyond one phase. */
 const LEASE_MS = 25 * MINUTE;
+/** How many journal entries the facts carry: the live adapter's window (`JOURNAL_WINDOW` in adapter.ts). */
+const JOURNAL_WINDOW = 100;
+/** Where journal file names count simulated time from, so a merged ticket's file name never changes. */
+const NAME_EPOCH_MS = Date.UTC(2026, 0, 1);
 /** How many past outcomes the presence keeps, like observe's own short history. */
 const HISTORY_LIMIT = 8;
 
@@ -215,8 +219,8 @@ const slugOf = (title: string): string =>
 const pad = (value: number): string => String(value).padStart(2, "0");
 
 /** A journal file name the way loops write them: dated, then the issue, so names sort newest last. */
-function journalName(iso: string, issue: number): string {
-  const date = new Date(iso);
+function journalName(atMs: number, issue: number): string {
+  const date = new Date(atMs);
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}-${issue}.md`;
 }
 
@@ -268,9 +272,12 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
       })),
   ].slice(0, HISTORY_LIMIT);
 
-  const journal: JournalEntryView[] = merged.map((run) => {
+  // The newest entries only, as the live adapter reads no more than its window of journal files.
+  const journal: JournalEntryView[] = merged.slice(-JOURNAL_WINDOW).map((run) => {
     const at = stamp(run.mergeAt);
-    return { name: journalName(at, run.issue), at, issue: run.issue, loop: LOOP, title: run.title, outcome: "merged" };
+    // Named from simulated time on a fixed epoch, not from the drifting stamp:
+    // a live journal file keeps its name, and the page keys rows by it.
+    return { name: journalName(NAME_EPOCH_MS + run.mergeAt, run.issue), at, issue: run.issue, loop: LOOP, title: run.title, outcome: "merged" };
   });
 
   const lastEvent =

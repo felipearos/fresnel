@@ -1,3 +1,9 @@
+/**
+ * The demo world (#99), read the way the dashboard reads it: through
+ * `aggregateDashboard` over its facts, never its internals. Pins that a ticket
+ * ships through every phase, and that the world is the same for a seed and an
+ * elapsed time however the clock was stepped (the browser steps irregularly).
+ */
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import type { Phase } from "../contracts";

@@ -4,7 +4,7 @@
  * on) and an in-memory store standing in for the visitor's storage.
  */
 import { describe, expect, it } from "vitest";
-import { createDemoRouter, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { createDemoRouter, DEMO_MAX_AGE_MS, DEMO_RESET_PATH, type DemoStore } from "./router";
 
 const BASE = "http://demo.local";
 /** A fixed real instant the demo's clock starts from. */
@@ -191,5 +191,31 @@ describe("the demo router", () => {
     expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli"]);
     const selected = JSON.parse((await read(router, "/api/projects/health?selected=tiny-cli")).body);
     expect(selected).toEqual({ selected: "tiny-cli", projects: [] });
+  });
+
+  it("starts fresh over a stored world from the future or past the age cap", async () => {
+    const time = clock(T0 + 10 * 60 * SECOND);
+    const fresh = await panel(createDemoRouter({ now: time.now, store: memoryStore() }));
+    for (const origin of [time.now() + 60 * SECOND, time.now() - DEMO_MAX_AGE_MS - SECOND, 0]) {
+      const store = memoryStore(JSON.stringify({ seed: 1, origin }));
+      const router = createDemoRouter({ now: time.now, store });
+      expect(await panel(router)).toEqual(fresh);
+      expect(JSON.parse(store.value!).origin).toBe(time.now());
+    }
+  });
+
+  it("starts afresh when a tab stays open past the age cap", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const router = createDemoRouter({ now: time.now, store });
+    time.set(T0 + DEMO_MAX_AGE_MS + SECOND);
+    await read(router, "/api/p/tiny-cli/loops");
+    expect(JSON.parse(store.value!).origin).toBe(T0 + DEMO_MAX_AGE_MS + SECOND);
+  });
+
+  it("answers a malformed escape with a 404, not a rejected request", async () => {
+    const router = createDemoRouter({ now: clock().now, store: memoryStore() });
+    expect((await read(router, "/api/p/tiny-cli/loops/%E0%A4/control")).status).toBe(404);
+    expect((await read(router, "/api/p/%E0%A4/loops")).status).toBe(404);
   });
 });

@@ -5,13 +5,14 @@
  * browser with no server, at `/` and at any deep link.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-timeouts";
+import { safeToEmpty } from "./build";
 
 subprocessSuite("bundles the demo shell with bun", 120_000);
 
@@ -55,5 +56,26 @@ describe("bun dashboard/demo/build.ts", () => {
     const all = css.join("\n");
     expect(all.length).toBeGreaterThan(10_000);
     expect(all).toContain("bg-sidebar");
+  });
+});
+
+describe("the folder the build empties", () => {
+  it("refuses a non-empty folder that holds no earlier demo build, and leaves it alone", () => {
+    const theirs = join(scratch, "someone-elses");
+    mkdirSync(theirs);
+    writeFileSync(join(theirs, "notes.txt"), "keep me");
+    expect(() => execFileSync(bunPath(), [join(DEMO, "build.ts"), theirs], { stdio: "pipe" })).toThrow(/holds no earlier demo build/);
+    expect(readFileSync(join(theirs, "notes.txt"), "utf8")).toBe("keep me");
+  });
+
+  it("may empty a missing folder, an empty one, or an earlier demo build", async () => {
+    const empty = join(scratch, "empty");
+    mkdirSync(empty);
+    expect(await safeToEmpty(join(scratch, "missing"))).toBe(true);
+    expect(await safeToEmpty(empty)).toBe(true);
+    const earlier = join(scratch, "earlier");
+    mkdirSync(earlier);
+    writeFileSync(join(earlier, "index.html"), `<html><head>${DEMO_META}</head></html>`);
+    expect(await safeToEmpty(earlier)).toBe(true);
   });
 });
