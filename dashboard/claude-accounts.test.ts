@@ -90,6 +90,7 @@ describe("the accounts adapter", () => {
     [{ action: "add", name: "acme-work", dir: "~/.claude-work" }, ["add", "--name", "acme-work", "--dir", "~/.claude-work"]],
     [{ action: "remove", name: "acme-work" }, ["remove", "--name", "acme-work"]],
     [{ action: "clear-limit", name: "acme-work" }, ["clear", "--account", "acme-work"]],
+    [{ action: "login", name: "acme-work" }, ["login", "--account", "acme-work"]],
     [
       { action: "assign", target: "*", use: ["acme-work", "acme-home"], onLimit: "next" },
       ["assign", "--target", "*", "--use", "acme-work,acme-home", "--on-limit", "next"],
@@ -116,7 +117,8 @@ describe("the accounts adapter", () => {
 describe("the accounts request", () => {
   it.each([
     ["no action", {}],
-    ["an unknown action", { action: "login" }],
+    ["an unknown action", { action: "logout" }],
+    ["a login without a name", { action: "login" }],
     ["a bad name", { action: "add", name: "Work", dir: "~/.claude-work" }],
     ["a relative dir", { action: "add", name: "work", dir: "claude-work" }],
     ["a two-line dir", { action: "add", name: "work", dir: "/a\n/b" }],
@@ -138,6 +140,7 @@ describe("the accounts request", () => {
       onLimit: "next",
     });
     expect(parseClaudeAccountsRequest({ action: "unassign", target: "*" })).toEqual({ action: "unassign", target: "*" });
+    expect(parseClaudeAccountsRequest({ action: "login", name: "work" })).toEqual({ action: "login", name: "work" });
   });
 });
 

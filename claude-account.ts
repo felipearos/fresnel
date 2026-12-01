@@ -62,6 +62,12 @@
  *   claude-account.ts remove --name <name>
  *       edit the registry. Log an account in once with
  *       `CLAUDE_CONFIG_DIR=<configDir> claude` and `/login`.
+ *   claude-account.ts login --account <name>
+ *       open a terminal window on this host running
+ *       `CLAUDE_CONFIG_DIR=<configDir> claude`, where the operator types
+ *       `/login`; the dashboard's "Log in…" button. $TERMINAL wins, then the
+ *       first known terminal on PATH (Terminal.app on macOS). Exit 1, with
+ *       the line to run by hand, when there is no terminal or no display.
  *   claude-account.ts clear --account <name>
  *       forget the account's limit mark (it was lifted early, or was wrong).
  *   claude-account.ts detect [--json]
@@ -77,10 +83,10 @@
  *
  * RALPH_USAGE_NOW_MS overrides the clock (tests only).
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 
 import {
   CLAUDE_ACCOUNT_NAME,
@@ -607,6 +613,114 @@ function clear(args: string[]): number {
   return 0;
 }
 
+/** Quote one word for a POSIX shell. */
+const shellQuote = (word: string): string => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** The line that logs an account in: Claude on its directory, where `/login` is typed. */
+export const loginLine = (configDir: string): string => `CLAUDE_CONFIG_DIR=${shellQuote(configDir)} claude`;
+
+/**
+ * The terminals tried after $TERMINAL, in order, with the arguments that put
+ * a command after them: Fedora's and GNOME's own first, then the common ones.
+ */
+const TERMINALS: readonly { name: string; argsBeforeCommand: readonly string[] }[] = [
+  { name: "ptyxis", argsBeforeCommand: ["--new-window", "--"] },
+  { name: "gnome-terminal", argsBeforeCommand: ["--"] },
+  { name: "konsole", argsBeforeCommand: ["-e"] },
+  { name: "kitty", argsBeforeCommand: [] },
+  { name: "alacritty", argsBeforeCommand: ["-e"] },
+  { name: "wezterm", argsBeforeCommand: ["start", "--"] },
+  { name: "foot", argsBeforeCommand: [] },
+  { name: "x-terminal-emulator", argsBeforeCommand: ["-e"] },
+  { name: "xterm", argsBeforeCommand: ["-e"] },
+];
+
+/** Shells that read `VAR=value command` the POSIX way; any other login shell is passed over for /bin/sh. */
+const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]);
+
+export type TerminalLaunch = { command: string; args: string[]; terminal: string } | { problem: string };
+
+/**
+ * How to open a terminal running `line`, from what this host has: a pure
+ * choice, so every branch is tested without opening a window. The line runs
+ * under the operator's login shell so `claude` is on its PATH even when the
+ * caller (the dashboard's service) has a short one.
+ */
+export function terminalLaunch(line: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv, onPath: (command: string) => boolean): TerminalLaunch {
+  const loginShell = env.SHELL?.trim();
+  const shell = loginShell && POSIX_SHELLS.has(basename(loginShell)) ? loginShell : "/bin/sh";
+  const shellArgv = [shell, "-lc", line];
+  // macOS always has a window server; elsewhere a terminal needs a display to open on.
+  if (platform !== "darwin" && !env.DISPLAY && !env.WAYLAND_DISPLAY) return { problem: "no graphical session to open a terminal in (DISPLAY and WAYLAND_DISPLAY are unset)" };
+  const chosen = env.TERMINAL?.trim();
+  // The operator's own terminal wins on every platform; a known one takes its own arguments, any other xterm's `-e`.
+  if (chosen) {
+    const known = TERMINALS.find((terminal) => terminal.name === basename(chosen));
+    return { command: chosen, args: [...(known?.argsBeforeCommand ?? ["-e"]), ...shellArgv], terminal: chosen };
+  }
+  if (platform === "darwin") {
+    const script = line.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    return {
+      command: "osascript",
+      args: ["-e", `tell application "Terminal" to do script "${script}"`, "-e", 'tell application "Terminal" to activate'],
+      terminal: "Terminal",
+    };
+  }
+  const known = TERMINALS.find((terminal) => onPath(terminal.name));
+  if (known === undefined) return { problem: `no terminal found on PATH (tried ${TERMINALS.map((terminal) => terminal.name).join(", ")}); set $TERMINAL` };
+  return { command: known.name, args: [...known.argsBeforeCommand, ...shellArgv], terminal: known.name };
+}
+
+const onPathOf =
+  (env: NodeJS.ProcessEnv) =>
+  (command: string): boolean =>
+    (env.PATH ?? "").split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, command)));
+
+/**
+ * How long `login` watches a terminal it started before calling it open. Most
+ * terminals hand the window to a server and exit 0 at once, so only a quick
+ * non-zero exit (no display, a bad invocation) counts as a failure.
+ */
+const LOGIN_SETTLE_MS = 1_500;
+
+async function login(args: string[]): Promise<number> {
+  const name = flag(args, "--account");
+  const account = readRegistry().accounts.find((entry) => entry.name === name);
+  if (account === undefined) {
+    console.error(`no account '${name ?? ""}' in ${registryPath()}`);
+    return 1;
+  }
+  const line = loginLine(account.configDir);
+  const byHand = `Run it yourself: ${line}, then /login`;
+  const launch = terminalLaunch(line, process.platform, process.env, onPathOf(process.env));
+  if ("problem" in launch) {
+    console.error(`${launch.problem}. ${byHand}`);
+    return 1;
+  }
+  // Detached and unwaited: the window outlives this command, and the page
+  // learns of the login from its next read of the account's directory.
+  const child = spawn(launch.command, launch.args, { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  if (child.pid === undefined) {
+    console.error(`could not start ${launch.terminal}. ${byHand}`);
+    return 1;
+  }
+  const early = await new Promise<number | null>((settle) => {
+    const timer = setTimeout(() => settle(null), LOGIN_SETTLE_MS);
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      settle(code ?? (signal === null ? 0 : 1));
+    });
+  });
+  child.unref();
+  if (early !== null && early !== 0) {
+    console.error(`${launch.terminal} exited with status ${early} before opening a window. ${byHand}`);
+    return 1;
+  }
+  console.log(`opened ${launch.terminal} running ${line}: type /login there`);
+  return 0;
+}
+
 function detectCommand(args: string[]): number {
   const rows = detect(readRegistry().accounts);
   if (args.includes("--json")) {
@@ -722,7 +836,7 @@ function assign(args: string[], drop: boolean): number {
   return 0;
 }
 
-export function main(args: string[]): number {
+export function main(args: string[]): number | Promise<number> {
   const [command, ...rest] = args;
   // `pick` and `mark` run inside a loop: they never throw at it.
   if (command === "pick") return pick(rest);
@@ -739,6 +853,10 @@ export function main(args: string[]): number {
     if (command === "add") return add(rest);
     if (command === "remove") return remove(rest);
     if (command === "clear") return clear(rest);
+    if (command === "login") return login(rest).catch((error: unknown) => {
+      console.error((error as Error).message);
+      return 1;
+    });
     if (command === "detect") return detectCommand(rest);
     if (command === "view") return view();
     if (command === "assign") return assign(rest, false);
@@ -747,10 +865,12 @@ export function main(args: string[]): number {
     console.error((error as Error).message);
     return 1;
   }
-  console.error("usage: claude-account.ts pick|mark|show|list|add|remove|clear|detect|view|assign|unassign …");
+  console.error("usage: claude-account.ts pick|mark|show|list|add|remove|clear|login|detect|view|assign|unassign …");
   return 2;
 }
 
 if (import.meta.main) {
-  process.exitCode = main(process.argv.slice(2));
+  void Promise.resolve(main(process.argv.slice(2))).then((code) => {
+    process.exitCode = code;
+  });
 }

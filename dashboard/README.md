@@ -68,6 +68,15 @@ its `start.sh` wrapper, and must not be the dashboard's own. Every refusal and
 signal is recorded in the checkout's `.ralph/control/signals.jsonl` before
 anything is sent. No other module sends a signal.
 
+It starts one other kind of process on the host, for the Claude accounts'
+**Log in…**: `claude-account.ts login` opens a terminal window on the host's
+desktop running `CLAUDE_CONFIG_DIR=<dir> claude`, for the operator to type
+`/login` in. The window opens on the host, so a page reached over the tailnet
+can open it too; the login itself still happens at the host's screen. It needs
+the dashboard's environment to name a display (`DISPLAY` or `WAYLAND_DISPLAY`,
+which a systemd user service has once the graphical session has imported
+them), and is refused otherwise with the line to run by hand.
+
 ## Run it
 
 ```bash
@@ -515,12 +524,15 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   found but not registered, and the rule and current account of the project
   and each loop. Local only; a CLI failure is a view with `problem`.
 - `POST /api/claude-accounts` — one of `{ action: "add", name, dir }`,
-  `{ action: "remove" | "clear-limit", name }`,
+  `{ action: "remove" | "clear-limit" | "login", name }`,
   `{ action: "assign", target: "*" | <loop>, use, onLimit }`,
   `{ action: "assign-env", target }`, `{ action: "unassign", target }` →
   `{ ok, message, view }`; 400 on a malformed body. Each runs one verb of
   `claude-account.ts`; the assignments are the host override loops read
-  before their next iteration. Local only.
+  before their next iteration, and `login` opens a terminal on the host
+  running `CLAUDE_CONFIG_DIR=<dir> claude` for the operator to type `/login`
+  (refused, with the line to run by hand, without a display or a terminal).
+  Local only.
 
 ### Agents
 

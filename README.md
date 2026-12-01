@@ -2403,6 +2403,7 @@ each one in:
 bun ~/ralph/claude-account.ts add --name personal --dir ~/.claude
 bun ~/ralph/claude-account.ts add --name work     --dir ~/.claude-work
 CLAUDE_CONFIG_DIR=~/.claude-work claude          # then /login, once per account
+bun ~/ralph/claude-account.ts login --account work  # or: open that in a new terminal window
 bun ~/ralph/claude-account.ts list               # logged in? at its limit until when?
 ```
 
