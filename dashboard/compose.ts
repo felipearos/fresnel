@@ -20,6 +20,7 @@ import { ChatSessions, createChatRunner } from "./chat";
 import { createHandbackAdapter } from "./chat-handback-adapter";
 import type { HandbackFactory } from "./chat-routes";
 import type { DashboardConfig } from "./config";
+import type { ProjectSleepView } from "./contracts";
 import { createRalphControlAdapter, type ControlStatusRead } from "./control-adapter";
 import type { Executor } from "./executor";
 import type { ControlsFactory } from "./control-routes";
@@ -231,11 +232,31 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     // 30s: its health for the switcher, its plan reading for the account.
     // `healthProducer` is the change stream's cheap read of the same health
     // (#729): another project's page hears it move within a second.
+    // One marker per repo, so the registered checkout speaks for every
+    // worktree and loop of the project.
+    const sleepCli = createProjectSleepAdapter({
+      cliDir: harness,
+      root: project.path,
+      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+      exec: sleepExecutor,
+    });
+    // The rail's moon reads the sleep with the health, at most every 30s; the
+    // marker rarely changes, and every read or write the page makes primes it.
+    const sleepStatus = cachedRead(() => sleepCli.status(), HEALTH_TTL_MS);
     const { health, producer: healthProducer } = liveHealth({
       project: project.id,
       local: () => adapter.readLocal(),
       controlStatus,
+      sleep: sleepStatus,
     });
+    // A sleep or wake from the page shows on the rail at the next health read,
+    // not up to 30s later.
+    const primed = async (view: Promise<ProjectSleepView>, changed: boolean): Promise<ProjectSleepView> => {
+      const answer = await view;
+      if (answer.problem === null) sleepStatus.prime(answer);
+      if (changed) health.invalidate();
+      return answer;
+    };
     const summary = cachedRead(async () => {
       const report = await usage();
       return { plan: report.plan, spend: { spend: report.spend, daily: report.daily } };
@@ -266,14 +287,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
         project: { root: project.path },
         exec: cliExecutor,
       }),
-      // One marker per repo, so the registered checkout speaks for every
-      // worktree and loop of the project.
-      sleep: createProjectSleepAdapter({
-        cliDir: harness,
-        root: project.path,
-        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: sleepExecutor,
-      }),
+      sleep: {
+        status: () => primed(sleepCli.status(), false),
+        sleep: (why: string | null) => primed(sleepCli.sleep(why), true),
+        wake: () => primed(sleepCli.wake(), true),
+      },
       // The registry is the host's; the registered checkout gives the roster,
       // the committed rule and the git common dir the override lives in.
       claudeAccounts: createClaudeAccountsAdapter({

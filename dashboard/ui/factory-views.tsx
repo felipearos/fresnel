@@ -38,6 +38,7 @@ import {
   tracks,
 } from "./factory-views-model";
 import { InAppLink } from "./in-app-link";
+import { ProjectSleepButton } from "./project-sleep";
 import { Tip } from "./tip";
 
 export const ROLE_TITLE: Record<LoopRole, string> = {
@@ -437,7 +438,8 @@ function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: numbe
             {project.id}
           </InAppLink>
         </CardTitle>
-        <CardAction>
+        <CardAction className="flex items-center gap-2">
+          <ProjectSleepButton project={project.id} />
           <Badge variant="secondary" className="tabular-nums">
             {project.busy} / {project.agents.length} busy
           </Badge>

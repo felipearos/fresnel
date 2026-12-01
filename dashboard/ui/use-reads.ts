@@ -24,6 +24,7 @@ import type {
   DashboardOverview,
   FrontierRead,
   GithubReposView,
+  ProjectSourcesView,
   GuideView,
   HistoryView,
   IntakeMetricsView,
@@ -83,6 +84,7 @@ import {
   frontierRead,
   fullDashboardRead,
   githubReposRead,
+  projectSourcesRead,
   intakeMetricsRead,
   intakeRead,
   intakeSessionRead,
@@ -552,6 +554,9 @@ export const useAgentGuide = (): OneShot<GuideView> => useOneShot(agentGuideRead
 /** The defaults come from the checkout the PR is opened from; the remote page has neither. */
 export const useSetupDefaults = (): OneShot<SetupDefaultsView> =>
   useOneShot(isRemote() ? null : setupDefaultsRead(shellProject()));
+/** Read while the add dialog is open; the remote page never opens it, since adding is local only. */
+export const useProjectSources = (enabled: boolean): OneShot<ProjectSourcesView> =>
+  useOneShot(enabled ? projectSourcesRead() : null);
 /** Listed only while the GitHub picker is open; `busy` so a retry after a failure shows it is asking. */
 export function useGithubRepos(enabled: boolean): OneShot<GithubReposView> & { busy: boolean } {
   const target = enabled ? githubReposRead() : null;

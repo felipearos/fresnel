@@ -20,6 +20,7 @@ import type {
   NeedsYouReason,
   ProjectHealth,
   ProjectHealthView,
+  ProjectSleepView,
   Stage,
 } from "./contracts";
 import type { ControlStatusRead } from "./control-adapter";
@@ -98,6 +99,22 @@ export function unknownHealth(
   return { project, readAt, health: "unknown", needsYou: 0, needs: [], loops: 0, running: 0, problem, problemKind };
 }
 
+/** A sleep read as the health carries it: absent when it could not be read, null while awake. */
+export function healthSleep(view: ProjectSleepView): ProjectHealthView["sleep"] {
+  if (view.problem !== null) return undefined;
+  if (!view.asleep) return null;
+  // Asleep with no "since" is a marker the page cannot read: unknown, not awake.
+  return view.since === null ? undefined : { since: view.since, why: view.why };
+}
+
+/** The health with its sleep attached, when one was read; a sleep that fails costs only the moon. */
+async function withSleep(view: ProjectHealthView, sleep: (() => Promise<ProjectSleepView>) | undefined): Promise<ProjectHealthView> {
+  if (sleep === undefined) return view;
+  const read = await sleep().catch(() => null);
+  const carried = read === null ? undefined : healthSleep(read);
+  return carried === undefined ? view : { ...view, sleep: carried };
+}
+
 /**
  * Read one project's health: its local snapshot, then the control record of
  * each roster loop's checkout. Checkouts git reports gone or prunable are
@@ -107,11 +124,14 @@ export async function readProjectHealth({
   project,
   local,
   controlStatus,
+  sleep,
   now = () => Date.now(),
 }: {
   project: string;
   local: () => Promise<LocalSnapshot>;
   controlStatus: (worktree: string) => Promise<ControlStatusRead>;
+  /** The project's sleep, for the rail's moon; cached by the caller, since the marker rarely changes. */
+  sleep?: () => Promise<ProjectSleepView>;
   now?: () => number;
 }): Promise<ProjectHealthView> {
   let snapshot: LocalSnapshot;
@@ -145,13 +165,17 @@ export async function readProjectHealth({
       )),
     );
   }
-  return projectHealth(project, loops, new Date(now()).toISOString());
+  return withSleep(projectHealth(project, loops, new Date(now()).toISOString()), sleep);
 }
 
 /** A cached read, and a way to hand it a fresher value read elsewhere. */
 export type CachedRead<T> = (() => Promise<T>) & {
   /** Serve `value` as if just read: a fresh TTL from now. */
   prime(value: T): void;
+  /** Forget the cached answer: the next caller reads afresh (a write this page made). */
+  invalidate(): void;
+  /** Bumped by every prime and invalidate: a value read before a bump is older than what the cache knows. */
+  version(): number;
 };
 
 /**
@@ -167,23 +191,34 @@ export function cachedRead<T>(read: () => Promise<T>, ttlMs: number, now: () => 
   let primed = 0;
   const served = () => {
     if (cached !== null && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
+    if (inFlight !== null) return inFlight;
     const primedAtStart = primed;
-    inFlight ??= read()
+    const mine: Promise<T> = read()
       .then((value) => {
         // A prime while this read was out is newer than it: keep the prime.
         if (primed === primedAtStart) cached = { at: now(), value };
         return value;
       })
       .finally(() => {
-        inFlight = null;
+        // An invalidate may have let a newer read start meanwhile: leave that one.
+        if (inFlight === mine) inFlight = null;
       });
-    return inFlight;
+    inFlight = mine;
+    return mine;
   };
   return Object.assign(served, {
     prime(value: T): void {
       primed += 1;
       cached = { at: now(), value };
     },
+    invalidate(): void {
+      // Counted like a prime, so a read already out cannot cache its older answer.
+      primed += 1;
+      cached = null;
+      // A read already out predates the write: the next caller starts its own.
+      inFlight = null;
+    },
+    version: () => primed,
   });
 }
 
@@ -203,6 +238,7 @@ export function liveHealth({
   project,
   local,
   controlStatus,
+  sleep,
   ttlMs = HEALTH_TTL_MS,
   minIntervalMs = HEALTH_PRODUCER_MIN_MS,
   now = () => Date.now(),
@@ -210,6 +246,7 @@ export function liveHealth({
   project: string;
   local: () => Promise<LocalSnapshot>;
   controlStatus: (worktree: string) => Promise<ControlStatusRead>;
+  sleep?: () => Promise<ProjectSleepView>;
   ttlMs?: number;
   minIntervalMs?: number;
   now?: () => number;
@@ -220,7 +257,7 @@ export function liveHealth({
     minIntervalMs: number;
   };
 } {
-  const health = cachedRead(() => readProjectHealth({ project, local, controlStatus, now }), ttlMs, now);
+  const health = cachedRead(() => readProjectHealth({ project, local, controlStatus, sleep, now }), ttlMs, now);
   return {
     health,
     producer: {
@@ -228,9 +265,12 @@ export function liveHealth({
       // a busy project's health is re-read no oftener than the old poll did.
       minIntervalMs,
       compute: async () => {
+        const startedAt = health.version();
         const snapshot = await local();
-        const view = await readProjectHealth({ project, local: async () => snapshot, controlStatus, now });
-        health.prime(view);
+        const view = await readProjectHealth({ project, local: async () => snapshot, controlStatus, sleep, now });
+        // A sleep or wake while this read was out invalidated the cache: what
+        // was read may predate it, so it is not primed over the change.
+        if (health.version() === startedAt) health.prime(view);
         return { health: view, loops: snapshot.loops.map((loop) => ({ worktree: loop.worktree })) };
       },
     },

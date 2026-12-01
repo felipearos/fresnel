@@ -10,8 +10,8 @@
  * click opens a menu of its pages and settings, and puts the project to sleep
  * or wakes it.
  */
-import { LayoutGrid, Plus } from "lucide-react";
-import { useState } from "react";
+import { LayoutGrid, Moon, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from "react";
 
 import {
@@ -23,7 +23,6 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
@@ -32,7 +31,7 @@ import { useCommandAvailability } from "./command";
 import type { AgentState } from "./factory-model";
 import { pagePath, type HealthTone } from "./project-model";
 import type { RailTile, RailView } from "./project-rail-model";
-import { ProjectSleepDialog, ProjectSleepMenuItems, wakeProject } from "./project-sleep";
+import { ProjectSleepDialog, ProjectSleepMenuItems, useProjectSleeps, wakeProject } from "./project-sleep";
 import { usePreloadHref } from "./in-app-link";
 
 /** A page of a project, as the sidebar lists it: what a tile's menu offers. */
@@ -40,6 +39,43 @@ export interface RailPage {
   title: string;
   path: string;
   icon: ComponentType<{ className?: string }>;
+}
+
+/** The key that opens Add project from anywhere on the page, shown in the tile's hover text. */
+export const ADD_PROJECT_KEY = "a";
+
+/** Whether a key press belongs to something being typed into, or to a dialog or menu already open. */
+function typingOrBusy(event: KeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) return true;
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return true;
+  return document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"], [role="listbox"]') !== null;
+}
+
+/**
+ * The floor's labelled way in to Add project, beside the rail's tile. It
+ * holds its own dialog: on a phone the rail sits in a sheet that is not
+ * mounted while closed, so it cannot be asked to open one.
+ */
+export function AddProjectButton({ go }: { go: (path: string) => void }) {
+  const addLock = useCommandAvailability("/api/projects");
+  const [adding, setAdding] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={addLock.disabled} title={addLock.why ?? undefined} onClick={() => setAdding(true)}>
+        <Plus className="size-3.5" />
+        Add project
+      </Button>
+      <AddProjectDialog
+        open={adding}
+        onOpenChange={setAdding}
+        onAdded={(result) => {
+          setAdding(false);
+          go(pagePath(result.project.id, "/"));
+        }}
+      />
+    </>
+  );
 }
 
 /** A modified click keeps the browser's own meaning (new tab, new window), so it does not navigate in place. */
@@ -71,6 +107,7 @@ function RailItem({
   onClick,
   dim,
   disabled,
+  dashed,
   ariaLabel,
   children,
   below,
@@ -80,6 +117,8 @@ function RailItem({
 }: {
   label: ReactNode;
   disabled?: boolean;
+  /** An empty slot rather than a project: the add tile. */
+  dashed?: boolean;
   /** The accessible name, where the hover text is not plain words. */
   ariaLabel?: string;
   active: boolean;
@@ -115,6 +154,7 @@ function RailItem({
       <span
         className={cn(
           "relative flex size-8 items-center justify-center border border-sidebar-border transition-colors",
+          dashed && "border-dashed border-sidebar-foreground/40",
           "group-hover/tile:bg-sidebar-accent group-focus-visible/tile:ring-2 group-focus-visible/tile:ring-sidebar-ring",
           active && "bg-sidebar-accent",
         )}
@@ -164,7 +204,7 @@ function ProjectTile({
 }) {
   // Held here, not in the menu: the menu closes on a pick and unmounts its items.
   const [sleeping, setSleeping] = useState(false);
-  const [wakeFailure, setWakeFailure] = useState<string | null>(null);
+  const sleeps = useProjectSleeps();
   const preloadHref = usePreloadHref();
   // The active project is already being read; another one's page is preloaded
   // ahead of the click (its route loader reads all the page shows), so it opens
@@ -230,7 +270,12 @@ function ProjectTile({
             <ProjectSleepMenuItems
               project={tile.id}
               onSleep={() => setSleeping(true)}
-              onWake={(refresh) => void wakeProject(tile.id, refresh).then(setWakeFailure)}
+              onWake={(refresh) =>
+                void wakeProject(tile.id, () => {
+                  refresh();
+                  sleeps.refresh();
+                })
+              }
             />
           </>
         }
@@ -252,24 +297,22 @@ function ProjectTile({
         >
           {tile.mark}
         </span>
-        {tile.tone !== null && (
-          <span aria-hidden className={cn("absolute -right-1 -bottom-1 size-2 rounded-full border-2 border-sidebar", TONE_DOT[tile.tone])} />
+        {/* Asleep, the moon stands where the health dot would: a sleeping project's quiet is the operator's doing. */}
+        {tile.asleep !== null ? (
+          <span
+            aria-hidden
+            data-asleep
+            className="absolute -right-1.5 -bottom-1.5 flex size-3.5 items-center justify-center rounded-full border border-status-info bg-sidebar text-status-info"
+          >
+            <Moon className="size-2" />
+          </span>
+        ) : (
+          tile.tone !== null && (
+            <span aria-hidden className={cn("absolute -right-1 -bottom-1 size-2 rounded-full border-2 border-sidebar", TONE_DOT[tile.tone])} />
+          )
         )}
       </RailItem>
-      {sleeping && <ProjectSleepDialog project={tile.id} open onOpenChange={setSleeping} />}
-      <Dialog open={wakeFailure !== null} onOpenChange={(open) => !open && setWakeFailure(null)}>
-        <DialogContent className="gap-4 sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{tile.id} did not wake</DialogTitle>
-            <DialogDescription>{wakeFailure}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setWakeFailure(null)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {sleeping && <ProjectSleepDialog project={tile.id} open onOpenChange={setSleeping} onSettled={sleeps.refresh} />}
     </>
   );
 }
@@ -299,6 +342,26 @@ export function ProjectRail({
     go(path);
     if (isMobile) setOpenMobile(false);
   };
+  const add = (): void => {
+    if (addLock.disabled) return;
+    setAdding(true);
+    if (isMobile) setOpenMobile(false);
+  };
+  // The `a` key opens the same dialog as the tile. Listened for once; the
+  // ref holds this render's `add`.
+  const addRef = useRef(add);
+  addRef.current = add;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.key !== ADD_PROJECT_KEY || typingOrBusy(event)) return;
+      event.preventDefault();
+      addRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
   return (
     <nav aria-label="Projects" className="flex h-full flex-col items-center gap-1 overflow-y-auto py-2">
       <RailItem
@@ -324,19 +387,27 @@ export function ProjectRail({
       {view.dormant.map((tile) => (
         <ProjectTile key={tile.id} tile={tile} go={travel} pages={pages} dim />
       ))}
-      <span className="flex-1" />
+      {/* Right after the projects, where the list ends, rather than pinned to the rail's foot. */}
       <RailItem
-        label={addLock.disabled ? `Add project · ${addLock.why}` : "Add project"}
+        label={
+          addLock.disabled ? (
+            `Add project · ${addLock.why}`
+          ) : (
+            <span className="flex items-center gap-2">
+              Add project
+              <kbd className="border px-1 font-mono text-[10px] uppercase opacity-70">{ADD_PROJECT_KEY}</kbd>
+            </span>
+          )
+        }
         ariaLabel={addLock.disabled ? `Add project · ${addLock.why}` : "Add project"}
         active={false}
         disabled={addLock.disabled}
-        onClick={() => {
-          setAdding(true);
-          if (isMobile) setOpenMobile(false);
-        }}
+        dashed
+        onClick={add}
       >
-        <Plus className="size-4 text-muted-foreground" />
+        <Plus className="size-4" />
       </RailItem>
+      <span className="flex-1" />
       <AddProjectDialog
         open={adding}
         onOpenChange={setAdding}

@@ -16,6 +16,7 @@ import type {
   DashboardOverview,
   FrontierRead,
   GithubReposView,
+  ProjectSourcesView,
   GuideView,
   HistoryView,
   IntakeMetricsView,
@@ -346,6 +347,11 @@ export function agentGuideRead(project: string | null): ReadTarget<GuideView> {
 
 export function setupDefaultsRead(project: string | null): ReadTarget<SetupDefaultsView> {
   return oneShot(scoped(project, "/api/setup/defaults"));
+}
+
+/** Unscoped: the host's checkouts and its default clone folder, read each time the add dialog opens. */
+export function projectSourcesRead(): ReadTarget<ProjectSourcesView> {
+  return oneShot("/api/projects/sources");
 }
 
 /** Unscoped: the repos are the operator's on GitHub, not a project's, and add-project reads the bare path. */

@@ -4,6 +4,9 @@
  *
  *   - `POST /api/projects` with `{ source: "local", path }` or
  *     `{ source: "github", repo }` adds a project;
+ *   - `GET /api/projects/sources` lists the checkouts found on this host and
+ *     the folder a clone lands in by default; `{ source: "github" }` may
+ *     carry `parent`, the folder to clone into;
  *   - `GET /api/github/repos` lists the operator's repos to pick from;
  *   - `POST /api/projects/pick-folder` opens the host's folder dialog and
  *     answers the folder chosen, for the local checkout's Browse button;
@@ -32,6 +35,7 @@ import type {
   GithubReposView,
   OnboardingRefusal,
   ProjectSetupView,
+  ProjectSourcesView,
   ProjectView,
   SetupDefaultsView,
   SetupSubmitResult,
@@ -42,6 +46,7 @@ import type {
 import { OnboardingError, type Onboarding } from "./onboarding";
 
 export const PROJECTS_PATH = "/api/projects";
+export const PROJECT_SOURCES_PATH = "/api/projects/sources";
 export const GITHUB_REPOS_PATH = "/api/github/repos";
 export const PICK_FOLDER_PATH = "/api/projects/pick-folder";
 export const SETUP_PATH = "/api/setup";
@@ -80,7 +85,7 @@ function refusal(error: OnboardingError): Response {
   return json(body, error.status);
 }
 
-/** Answer `POST /api/projects`, `GET /api/github/repos` or `POST /api/projects/pick-folder`, or return null for any other path. */
+/** Answer `POST /api/projects`, `GET /api/projects/sources`, `GET /api/github/repos` or `POST /api/projects/pick-folder`, or return null for any other path. */
 export async function handleProjectsRoute(
   request: Request,
   pathname: string,
@@ -91,6 +96,10 @@ export async function handleProjectsRoute(
       if (request.method !== "GET") return methodNotAllowed("GET");
       return json({ repos: await onboarding.githubRepos() } satisfies GithubReposView);
     }
+    if (pathname === PROJECT_SOURCES_PATH) {
+      if (request.method !== "GET") return methodNotAllowed("GET");
+      return json((await onboarding.sources()) satisfies ProjectSourcesView);
+    }
     if (pathname === PICK_FOLDER_PATH) {
       // POST: it opens a window on the host, which a prefetch must not do.
       if (request.method !== "POST") return methodNotAllowed("POST");
@@ -100,7 +109,10 @@ export async function handleProjectsRoute(
       const body = await readBody(request);
       const source = body.source;
       if (source === "local") return json((await onboarding.addLocal(text(body, "path"))) satisfies AddProjectResult, 201);
-      if (source === "github") return json((await onboarding.addFromGithub(text(body, "repo"))) satisfies AddProjectResult, 201);
+      if (source === "github") {
+        const parent = body.parent === undefined || body.parent === null ? null : text(body, "parent");
+        return json((await onboarding.addFromGithub(text(body, "repo"), parent)) satisfies AddProjectResult, 201);
+      }
       throw invalid("'source' must be 'local' or 'github'");
     }
     return null;

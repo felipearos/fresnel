@@ -115,6 +115,7 @@ const NOT_PREVIEWED: Record<string, string> = {
   "/api/labels": "reads the tracker's real labels",
   "/api/commands/<id>": "remote-only: a relayed command's status lives on the hosted function",
   "/api/github/repos": "lists real GitHub repositories through gh",
+  "/api/projects/sources": "scans the real host's folders for git checkouts",
 };
 
 describe("the preview covers the route table", () => {

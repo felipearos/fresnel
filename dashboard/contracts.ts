@@ -2600,6 +2600,11 @@ export interface ProjectHealthView {
   running: number;
   /** Each roster loop's marks, for the project rail; absent from a bridge that predates it. */
   agents?: HealthAgentView[];
+  /**
+   * The project's sleep, for the rail's moon: null while awake, absent when
+   * it was not read (a bridge that predates it, or a sleep CLI that failed).
+   */
+  sleep?: { since: string; why: string | null } | null;
   /** Why the project could not be read; null when it was. */
   problem: string | null;
   /**
@@ -2713,6 +2718,19 @@ export interface GithubReposView {
  */
 export interface FolderPickResult {
   path: string | null;
+}
+
+/**
+ * `GET /api/projects/sources`: what the Add project dialog offers before
+ * anything is typed. `checkouts` are the main git checkouts a bounded scan of
+ * the host found (`registered` names the project one already is), and
+ * `cloneParent` is the folder a GitHub clone lands in unless the operator
+ * changes it: the one most registered projects sit in, else `home`.
+ */
+export interface ProjectSourcesView {
+  home: string;
+  cloneParent: string;
+  checkouts: { path: string; registered: string | null }[];
 }
 
 /** `POST /api/projects`: the project registered, and where it stands. */

@@ -15,30 +15,82 @@ import type { CommandError } from "./command-model";
 
 export type AddTab = "local" | "github";
 
+/**
+ * A checkout path as typed or pasted: trimmed, a `file://` prefix and
+ * trailing slashes dropped. `~` is left for the server, which knows the
+ * host's home.
+ */
+export function pathOf(input: string): string {
+  const value = input.trim().replace(/^file:\/\//, "");
+  return value.length > 1 ? value.replace(/\/+$/, "") || "/" : value;
+}
+
+/**
+ * A GitHub repo as typed or pasted, read as `owner/name` when it plainly is
+ * one: a github.com URL (with or without a path after the name), an SSH
+ * remote, or a `.git` suffix. Anything else comes back trimmed, for the
+ * owner/name check to name.
+ */
+export function repoOf(input: string): string {
+  const value = input.trim();
+  const url = /^(?:https?:\/\/)?(?:www\.)?github\.com[/:]([^/\s]+)\/([^/\s#?]+)/i.exec(value)
+    ?? /^git@github\.com:([^/\s]+)\/([^/\s]+)$/i.exec(value);
+  const [owner, name] = url === null ? value.split("/") : [url[1]!, url[2]!];
+  if (url === null && value.split("/").length !== 2) return value.replace(/\/+$/, "");
+  return `${owner}/${(name ?? "").replace(/\.git$/i, "").replace(/\/+$/, "")}`;
+}
+
+/**
+ * What the input will be sent as, when that differs from what was typed and
+ * is valid: the dialog says "Read as acme/widget" under a pasted URL rather
+ * than refusing it. Null when there is nothing to point out.
+ */
+export function readAs(tab: AddTab, input: string): string | null {
+  const typed = input.trim();
+  const value = tab === "local" ? pathOf(input) : repoOf(input);
+  if (value === typed || value === "") return null;
+  if (tab === "github" && !GITHUB_REPO.test(value)) return null;
+  return value;
+}
+
 /** The body `POST /api/projects` takes, or why the input cannot be sent yet. */
 export function addRequest(
   tab: AddTab,
   input: string,
-): { body: { source: "local"; path: string } | { source: "github"; repo: string } } | { error: string } {
-  const value = input.trim();
+  parent: string | null = null,
+):
+  | { body: { source: "local"; path: string } | { source: "github"; repo: string; parent?: string } }
+  | { error: string } {
   if (tab === "local") {
-    if (value === "") return { error: "Enter the checkout's absolute path." };
-    if (!value.startsWith("/")) return { error: "The path must be absolute, starting with /." };
+    const value = pathOf(input);
+    if (value === "") return { error: "Enter the checkout's path, or pick one above." };
+    if (!value.startsWith("/") && value !== "~" && !value.startsWith("~/")) {
+      return { error: "Use a full path, starting with / or ~/." };
+    }
     return { body: { source: "local", path: value } };
   }
+  const value = repoOf(input);
   if (value === "") return { error: "Pick a repository or paste owner/name." };
-  if (!GITHUB_REPO.test(value)) return { error: "Use the owner/name form, e.g. acme/widget." };
-  return { body: { source: "github", repo: value } };
+  if (!GITHUB_REPO.test(value)) return { error: "Use the owner/name form, e.g. acme/widget, or paste its GitHub URL." };
+  const folder = parent?.trim() ?? "";
+  return { body: folder === "" ? { source: "github", repo: value } : { source: "github", repo: value, parent: folder } };
+}
+
+/** `path` with the host's home written as `~`, the way the dialog shows folders. */
+export function tildify(path: string, home: string | null): string {
+  if (home === null || home === "/" || home === "") return path;
+  if (path === home) return "~";
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 /**
- * Where a GitHub add will clone, as the footer names it: the server clones
- * `owner/name` into `~/<name>`. Null until the input is a whole `owner/name`.
+ * Where a GitHub add will clone, as the footer names it: `owner/name` into
+ * `<parent>/<name>`. Null until the input reads as a whole `owner/name`.
  */
-export function cloneTarget(input: string): { repo: string; folder: string } | null {
-  const repo = input.trim();
+export function cloneTarget(input: string, parent = "~"): { repo: string; folder: string } | null {
+  const repo = repoOf(input);
   if (!GITHUB_REPO.test(repo)) return null;
-  return { repo, folder: `~/${repo.slice(repo.indexOf("/") + 1)}` };
+  return { repo, folder: `${parent.replace(/\/+$/, "")}/${repo.slice(repo.indexOf("/") + 1)}` };
 }
 
 /**
@@ -70,8 +122,24 @@ export function refusalView(error: CommandError): RefusalView {
   return { error, registerLocal: error.kind === "CloneTargetExists" && error.path !== undefined ? error.path : null };
 }
 
-/** An input the dialog refuses before sending, shaped like the server's refusals so one notice shows both. */
-export const inputRefusal = (message: string): RefusalView => refusalView({ kind: "Invalid", message, status: null });
+/**
+ * A server refusal about what was typed, shown under the field rather than
+ * in the dialog's alert: the path is wrong, not the host. Null for every
+ * other refusal, which keeps the alert (and `CloneTargetExists` its offer).
+ */
+export function fieldRefusal(error: CommandError): string | null {
+  switch (error.kind) {
+    case "RelativePath":
+    case "NoSuchDirectory":
+    case "NotAGitRepository":
+    case "InvalidRepo":
+    case "AlreadyRegistered":
+      return error.message;
+    default:
+      return null;
+  }
+}
+
 
 /** What stands in for the agents grid: nothing when ready, else the form or the pending PR. */
 export type SetupPanel =

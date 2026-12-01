@@ -6,6 +6,7 @@ import { isIntakeSurface } from "./api";
 import { initializeIntakeTheme } from "./intake-theme";
 import { shellPage } from "./project-model";
 import { router } from "./router";
+import { Toaster } from "./toast";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("dashboard shell has no #root");
@@ -21,5 +22,6 @@ if (page.kind !== "dashboard") initializeIntakeTheme();
 createRoot(root).render(
   <StrictMode>
     <RouterProvider router={router} />
+    <Toaster />
   </StrictMode>,
 );

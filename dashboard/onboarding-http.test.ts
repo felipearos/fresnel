@@ -348,6 +348,14 @@ describe("adding a local project", () => {
     expect(added.body.project).toMatchObject({ path: other });
   });
 
+  it("reads a ~ path against the host's home", async () => {
+    const m = machine("local-tilde");
+    git(m.home, "clone", "--quiet", m.origin, "widget");
+    const added = await m.request("POST", "/api/projects", { source: "local", path: "~/widget" });
+    expect(added.status).toBe(201);
+    expect(added.body.project).toMatchObject({ id: "widget", path: join(m.home, "widget") });
+  });
+
   it("registers a project whose config is already on its base as ready", async () => {
     const m = machine("local-ready");
     const seed = m.localClone("seed-ready");
@@ -396,6 +404,42 @@ describe("adding a project from GitHub", () => {
     const local = await m.request("POST", "/api/projects", { source: "local", path: again.body.path });
     expect(local.status).toBe(201);
     expect(local.body).toMatchObject({ project: { path: target, source: "local" } });
+  });
+
+  it("clones into the folder asked for, and refuses one that is not there", async () => {
+    const m = machine("github-parent");
+    mkdirSync(join(m.home, "src"));
+    const added = await m.request("POST", "/api/projects", { source: "github", repo: "acme/widget", parent: "~/src" });
+    expect(added.status).toBe(201);
+    expect(added.body.project).toMatchObject({ path: join(m.home, "src", "widget") });
+
+    m.registry.remove("widget");
+    const missing = await m.request("POST", "/api/projects", { source: "github", repo: "acme/widget", parent: "~/nope" });
+    expect(missing.status).toBe(422);
+    expect(missing.body).toMatchObject({ error: "NoSuchDirectory", message: expect.stringContaining("to clone into") });
+    expect(m.ghCalls().filter((call) => call[1] === "clone")).toHaveLength(1);
+  });
+
+  it("clones beside the registered projects by default, and lists the host's checkouts", async () => {
+    const m = machine("github-sources");
+    mkdirSync(join(m.home, "Projects"));
+    git(join(m.home, "Projects"), "clone", "--quiet", m.origin, "gadget");
+    git(join(m.home, "Projects"), "clone", "--quiet", m.origin, "sprocket");
+    await m.request("POST", "/api/projects", { source: "local", path: join(m.home, "Projects", "gadget") });
+
+    const sources = await m.request("GET", "/api/projects/sources");
+    expect(sources.status).toBe(200);
+    expect(sources.body).toEqual({
+      home: m.home,
+      cloneParent: join(m.home, "Projects"),
+      checkouts: [
+        { path: join(m.home, "Projects", "gadget"), registered: "gadget" },
+        { path: join(m.home, "Projects", "sprocket"), registered: null },
+      ],
+    });
+
+    const added = await m.request("POST", "/api/projects", { source: "github", repo: "acme/widget" });
+    expect(added.body.project).toMatchObject({ path: join(m.home, "Projects", "widget") });
   });
 
   it("never offers the harness as the existing checkout to register", async () => {

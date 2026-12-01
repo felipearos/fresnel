@@ -4,7 +4,7 @@
  * `onboarding-model.ts`; every rule is the server's.
  */
 import { Check, CircleAlert, CloudDownload, FolderGit2, FolderOpen, Loader2, Lock, Plus, type LucideIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,20 +12,32 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import type { AddProjectResult, FolderPickResult, GithubReposView } from "../contracts";
+import type { AddProjectResult, FolderPickResult, GithubReposView, ProjectSourcesView } from "../contracts";
 import { CommandNotice, send, useCommandAvailability } from "./command";
 import { EMPTY_ANSWER } from "./command-model";
-import { addRequest, cloneTarget, filterRepos, inputRefusal, refusalView, type AddTab, type RefusalView } from "./onboarding-model";
+import {
+  addRequest,
+  cloneTarget,
+  fieldRefusal,
+  filterRepos,
+  pathOf,
+  readAs,
+  refusalView,
+  tildify,
+  type AddTab,
+  type RefusalView,
+} from "./onboarding-model";
 import { HelpTip } from "./help-tip";
 import { TrackerMark } from "./tracker-marks";
-import { useGithubRepos } from "./use-reads";
+import { toast } from "./toast";
+import { useGithubRepos, useProjectSources } from "./use-reads";
 
 /** Each source says what adding from it does, so the choice is made knowing the outcome. */
 const SOURCES: readonly { id: AddTab; title: string; blurb: ReactNode; icon: LucideIcon | "github" }[] = [
   {
     id: "local",
     title: "Local checkout",
-    blurb: "A git checkout already on this host. Ralph registers its main checkout.",
+    blurb: "A git checkout already on this host. Pick one Ralph found, or give its path.",
     icon: FolderGit2,
   },
   {
@@ -33,8 +45,8 @@ const SOURCES: readonly { id: AddTab; title: string; blurb: ReactNode; icon: Luc
     title: "Clone from GitHub",
     blurb: (
       <>
-        Cloned with <code className="font-mono">gh</code> into <code className="font-mono">~/&lt;name&gt;</code>, then
-        added like a local checkout.
+        Cloned with <code className="font-mono">gh</code> next to your other projects, then added like a local
+        checkout.
       </>
     ),
     icon: "github",
@@ -172,6 +184,112 @@ function RepoList({
   );
 }
 
+type Sources = { state: "loading" } | { state: "ready"; data: ProjectSourcesView } | { state: "error"; message: string };
+
+/**
+ * The checkouts the server found on this host, so adding one is a click. A
+ * project already added is shown, marked and not pickable, so a checkout that
+ * seems missing is explained rather than absent. A failed scan only hides the
+ * list: the path field and Browse stand beside it.
+ */
+function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: string; onPick: (path: string) => void }) {
+  if (sources.state === "error") return null;
+  const home = sources.state === "ready" ? sources.data.home : null;
+  const checkouts = sources.state === "ready" ? sources.data.checkouts : [];
+  if (sources.state === "ready" && checkouts.length === 0) return null;
+  const free = checkouts.filter((checkout) => checkout.registered === null).length;
+  return (
+    <div className="border">
+      <div className="flex justify-between border-b px-3 py-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+        <span>Found on this machine</span>
+        <span aria-live="polite" className="text-foreground">
+          {sources.state === "loading" ? "…" : free}
+        </span>
+      </div>
+      <div className="max-h-48 overflow-y-auto">
+        {sources.state === "loading" ? (
+          <div className="grid gap-2 p-3" role="status" aria-label="Looking for checkouts">
+            <Skeleton className="h-6" />
+            <Skeleton className="h-6 opacity-60" />
+          </div>
+        ) : (
+          <ul>
+            {checkouts.map(({ path, registered }) => {
+              const shown = tildify(path, home);
+              const slash = shown.lastIndexOf("/");
+              const chosen = pathOf(picked) === path || pathOf(picked) === shown;
+              return (
+                <li key={path} className="border-b border-border/50 last:border-b-0">
+                  <button
+                    type="button"
+                    aria-pressed={chosen}
+                    disabled={registered !== null}
+                    title={registered === null ? path : `Already added as ${registered}`}
+                    onClick={() => onPick(shown)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent",
+                      chosen && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
+                    )}
+                  >
+                    <span className={cn("min-w-0 flex-1 truncate font-mono text-xs", registered !== null && "opacity-50")}>
+                      <span className="text-muted-foreground">{shown.slice(0, slash + 1)}</span>
+                      <span className="font-semibold">{shown.slice(slash + 1)}</span>
+                    </span>
+                    {registered !== null ? (
+                      <span className="shrink-0 text-xs text-muted-foreground">already added</span>
+                    ) : (
+                      chosen && <Check aria-hidden className="size-3.5 shrink-0" />
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Under a field: what it will be sent as, or why it was refused. */
+function FieldNote({ id, error, readAs }: { id: string; error: string | null; readAs: string | null }) {
+  // Always drawn, empty when there is nothing to say: the field's
+  // aria-describedby names this id.
+  if (error !== null) {
+    return (
+      <p id={id} className="text-xs text-status-bad">
+        {error}
+      </p>
+    );
+  }
+  return (
+    <p id={id} className={cn("flex items-center gap-1 text-xs text-status-good", readAs === null && "hidden")}>
+      {readAs !== null && (
+        <>
+          <Check aria-hidden className="size-3" />
+          Read as <code className="font-mono">{readAs}</code>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Seconds since `busy` turned on, for a clone that takes a while; null while idle. */
+function useElapsed(busy: boolean): number | null {
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  useEffect(() => {
+    if (!busy) {
+      setElapsed(null);
+      return;
+    }
+    const start = Date.now();
+    setElapsed(0);
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+  return elapsed;
+}
+
 /** The button on the right, and on the left what pressing it will do. */
 function FormFooter({ note, children }: { note: ReactNode; children: ReactNode }) {
   return (
@@ -182,24 +300,82 @@ function FormFooter({ note, children }: { note: ReactNode; children: ReactNode }
   );
 }
 
+/**
+ * The first-run screen's two ways in, each opening the add dialog with its
+ * source already picked: one click to the form, instead of a generic Add
+ * button and then the same choice again inside the dialog.
+ */
+export function FirstProjectSources({ disabled, onPick }: { disabled: boolean; onPick: (source: AddTab) => void }) {
+  const cards: { id: AddTab; title: string; blurb: string; icon: LucideIcon | "github" }[] = [
+    { id: "local", title: "On this machine", blurb: "Pick a folder you've already cloned", icon: FolderGit2 },
+    { id: "github", title: "On GitHub", blurb: "Ralph clones it for you", icon: "github" },
+  ];
+  return (
+    <div className="grid gap-2" role="group" aria-label="Where is the repo?">
+      {cards.map(({ id, title, blurb, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          disabled={disabled}
+          onClick={() => onPick(id)}
+          className="flex items-center gap-3 border px-3.5 py-3 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {Icon === "github" ? (
+            <TrackerMark kind="github" className="size-5 shrink-0" />
+          ) : (
+            <Icon aria-hidden className="size-5 shrink-0" />
+          )}
+          <span className="grid min-w-0 flex-1">
+            <span className="text-sm font-semibold">{title}</span>
+            <span className="text-xs text-muted-foreground">{blurb}</span>
+          </span>
+          <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 type Repos = { state: "loading" } | { state: "ready"; data: GithubReposView } | { state: "error"; message: string };
 
 export function AddProjectDialog({
   open,
   onOpenChange,
   onAdded,
+  initialTab = "local",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Called with the registered project once the server accepts it. */
   onAdded: (result: AddProjectResult) => void;
+  /** The source picked when the dialog opens: the empty state opens it on the card that was clicked. */
+  initialTab?: AddTab;
 }) {
-  const [tab, setTab] = useState<AddTab>("local");
+  const [tab, setTab] = useState<AddTab>(initialTab);
   const [path, setPath] = useState("");
   const [repo, setRepo] = useState("");
+  // Null until the operator asks to change it: the server's default is used.
+  const [parent, setParent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [refusal, setRefusal] = useState<RefusalView | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [parentError, setParentError] = useState<string | null>(null);
+  const parentInput = useRef<HTMLInputElement>(null);
+  const elapsed = useElapsed(busy && tab === "github");
+  // Read each time the dialog opens: a clone made since then is listed.
+  const sourcesRead = useProjectSources(open).read;
+  const sources: Sources =
+    sourcesRead.state === "ready"
+      ? { state: "ready", data: sourcesRead.data }
+      : sourcesRead.state === "error"
+        ? { state: "error", message: sourcesRead.message }
+        : { state: "loading" };
+  const home = sources.state === "ready" ? sources.data.home : null;
+  const defaultParent = sources.state === "ready" ? tildify(sources.data.cloneParent, home) : "~";
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
   // Listed once per open: the repo list does not change while picking. The
   // read is held from the first time the GitHub tab shows until the dialog
   // closes, so switching tabs does not list again; closing lets the store
@@ -228,12 +404,16 @@ export function AddProjectDialog({
         ? { state: "error", message: reposRead.message }
         : { state: "loading" };
 
-  const target = cloneTarget(repo);
+  // A blank Clone into means the default, in the preview as in the request.
+  const target = cloneTarget(repo, parent === null || parent.trim() === "" ? defaultParent : parent.trim());
 
   const reset = () => {
     setPath("");
     setRepo("");
+    setParent(null);
     setRefusal(null);
+    setFieldError(null);
+    setParentError(null);
     setBusy(false);
   };
 
@@ -245,6 +425,7 @@ export function AddProjectDialog({
   const browse = async () => {
     setPicking(true);
     setRefusal(null);
+    setFieldError(null);
     const answer = await send<FolderPickResult>("/api/projects/pick-folder");
     setPicking(false);
     if (!answer.ok) {
@@ -260,23 +441,39 @@ export function AddProjectDialog({
   };
 
   const submit = async (as: AddTab, input: string) => {
-    const request = addRequest(as, input);
+    const request = addRequest(as, input, as === "github" ? parent : null);
+    setRefusal(null);
     if ("error" in request) {
-      setRefusal(inputRefusal(request.error));
+      setFieldError(request.error);
       return;
     }
     setBusy(true);
-    setRefusal(null);
+    setFieldError(null);
+    setParentError(null);
     const answer = await send<AddProjectResult>("/api/projects", request.body);
     setBusy(false);
     if (!answer.ok) {
-      setRefusal(refusalView(answer.error));
+      // A refusal about what was typed goes under the field; the rest, and
+      // the clone-target offer, in the alert.
+      const onField = fieldRefusal(answer.error);
+      // A missing or relative folder on a clone is the Clone into field's, when it is shown.
+      const aboutParent = as === "github" && parent !== null && /RelativePath|NoSuchDirectory/.test(answer.error.kind);
+      if (onField !== null && aboutParent) setParentError(onField);
+      else if (onField !== null) setFieldError(onField);
+      else setRefusal(refusalView(answer.error));
       return;
     }
     if (answer.value === null) {
       setRefusal(refusalView(EMPTY_ANSWER));
       return;
     }
+    const { project } = answer.value;
+    toast({
+      tone: "success",
+      title: `Added ${project.id}`,
+      description: `From ${tildify(project.path, home)}`,
+      key: `add:${project.id}`,
+    });
     reset();
     onAdded(answer.value);
   };
@@ -294,7 +491,7 @@ export function AddProjectDialog({
         <DialogHeader>
           <DialogTitle>Add project</DialogTitle>
           <DialogDescription>
-            Pick a checkout on this machine, or clone one of your GitHub repos.
+            Pick a checkout on this machine, or clone one of your GitHub repos next to your other projects.
           </DialogDescription>
         </DialogHeader>
 
@@ -303,6 +500,7 @@ export function AddProjectDialog({
           onPick={(next) => {
             setTab(next);
             setRefusal(null);
+            setFieldError(null);
           }}
         />
 
@@ -314,21 +512,35 @@ export function AddProjectDialog({
               void submit("local", path);
             }}
           >
+            <CheckoutList
+              sources={sources}
+              picked={path}
+              onPick={(next) => {
+                setPath(next);
+                setFieldError(null);
+                setRefusal(null);
+              }}
+            />
             <div className="grid gap-1.5">
               <span className="flex items-center gap-1.5">
                 <Label htmlFor="add-project-path">Checkout path</Label>
                 <HelpTip label="About the checkout path">
-                  An absolute path to any folder in the repo, a worktree included. Ralph adds the repo's main checkout and names
-                  the project after its folder.
+                  A full path to any folder in the repo, a worktree included; <code className="font-mono">~/</code> means your
+                  home folder. Ralph adds the repo's main checkout and names the project after its folder.
                 </HelpTip>
               </span>
               <div className="flex gap-2">
                 <Input
                   id="add-project-path"
                   className="font-mono"
-                  placeholder="/home/you/widget"
+                  placeholder="~/… or /…"
                   value={path}
-                  onChange={(event) => setPath(event.target.value)}
+                  aria-invalid={fieldError !== null}
+                  aria-describedby="add-project-path-note"
+                  onChange={(event) => {
+                    setPath(event.target.value);
+                    setFieldError(null);
+                  }}
                   autoFocus
                 />
                 {!picker.disabled && (
@@ -338,15 +550,9 @@ export function AddProjectDialog({
                   </Button>
                 )}
               </div>
+              <FieldNote id="add-project-path-note" error={fieldError} readAs={readAs("local", path)} />
             </div>
-            <FormFooter
-              note={
-                <>
-                  Without a committed <code className="font-mono">.ralph/config.json</code> it's added as needing setup, and you
-                  set it up next.
-                </>
-              }
-            >
+            <FormFooter note="Next you'll choose its checks and loops, unless the repo already has a Ralph config.">
               <Button type="submit" disabled={busy}>
                 {busy ? <Loader2 className="animate-spin" /> : <Plus />}
                 Add project
@@ -372,28 +578,74 @@ export function AddProjectDialog({
               <Input
                 id="add-project-repo"
                 className="font-mono"
-                placeholder="owner/name, or filter the list"
+                placeholder="owner/name, a GitHub URL, or filter the list"
                 value={repo}
-                onChange={(event) => setRepo(event.target.value)}
+                aria-invalid={fieldError !== null}
+                aria-describedby="add-project-repo-note"
+                onChange={(event) => {
+                  setRepo(event.target.value);
+                  setFieldError(null);
+                }}
                 autoFocus
               />
+              <FieldNote id="add-project-repo-note" error={fieldError} readAs={readAs("github", repo)} />
             </div>
             <RepoList repos={repos} query={repo} onPick={setRepo} onRetry={reloadRepos} />
+            {parent !== null && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="add-project-parent">Clone into</Label>
+                <Input
+                  id="add-project-parent"
+                  ref={parentInput}
+                  className="font-mono"
+                  value={parent}
+                  disabled={busy}
+                  aria-invalid={parentError !== null}
+                  aria-describedby="add-project-parent-note"
+                  onChange={(event) => {
+                    setParent(event.target.value);
+                    setParentError(null);
+                  }}
+                />
+                <FieldNote id="add-project-parent-note" error={parentError} readAs={null} />
+              </div>
+            )}
             <FormFooter
               note={
-                target === null ? (
-                  "Pick a repo or paste owner/name."
+                busy && elapsed !== null ? (
+                  <span role="status" className="text-foreground">
+                    Cloning {target?.repo ?? "the repo"} into <code className="font-mono">{target?.folder}</code>… {elapsed} s
+                  </span>
+                ) : target === null ? (
+                  "Pick a repo, or paste owner/name or its GitHub URL."
                 ) : (
                   <>
                     Clones <span className="font-medium text-foreground">{target.repo}</span> into{" "}
                     <code className="font-mono">{target.folder}</code>, then adds it.
+                    {/* Offered once the default is known, so Change never starts from a guess. */}
+                    {parent === null && sources.state !== "loading" && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="text-foreground underline underline-offset-2"
+                          onClick={() => {
+                            setParent(defaultParent);
+                            // Focused once it is drawn.
+                            setTimeout(() => parentInput.current?.focus(), 0);
+                          }}
+                        >
+                          Change
+                        </button>
+                      </>
+                    )}
                   </>
                 )
               }
             >
               <Button type="submit" disabled={busy}>
                 {busy ? <Loader2 className="animate-spin" /> : <CloudDownload />}
-                Clone and add
+                {busy ? "Cloning…" : "Clone and add"}
               </Button>
             </FormFooter>
           </form>
@@ -414,7 +666,13 @@ export function AddProjectDialog({
                   variant="outline"
                   className="mt-2.5"
                   disabled={busy}
-                  onClick={() => void submit("local", refusal.registerLocal!)}
+                  onClick={() => {
+                    // A local add from here on: the Local tab shows the path and any refusal of it.
+                    const checkout = refusal.registerLocal!;
+                    setTab("local");
+                    setPath(checkout);
+                    void submit("local", checkout);
+                  }}
                 >
                   <FolderGit2 />
                   Add {refusal.registerLocal} as a local checkout
