@@ -1311,7 +1311,7 @@ function LoopDetail({
             </Alert>
           )}
 
-          {entry.present && <PluginDoctor loop={entry.loop} />}
+          {entry.present && <PluginDoctor loop={entry.loop} plugins={dashboard.state === "loading" ? null : (dashboard.data?.plugins ?? null)} />}
 
           {entry.present && entry.presence && (
             <Card className="gap-4 py-5 shadow-none">

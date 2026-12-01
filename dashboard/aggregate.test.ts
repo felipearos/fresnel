@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { pluginsOf } from "./adapter";
 import { aggregateDashboard } from "./aggregate";
 import type {
   ActorView,
@@ -593,5 +594,19 @@ describe("attributing the current issue and branch", () => {
       { worktree: "/checkout/moved", owner: null, loopStatus: "unknown", stateProblem: "foreign" },
       { worktree: "/checkout/renovate", owner: "renovate", loopStatus: "running", stateProblem: null },
     ]);
+  });
+});
+
+describe("the plugins a project enables", () => {
+  it("reads them off the config, and none when it names none or cannot be read", () => {
+    expect(pluginsOf({ plugins: ["orca"] })).toEqual(["orca"]);
+    expect(pluginsOf({ plugins: ["orca", 3, ""] })).toEqual(["orca"]);
+    expect(pluginsOf({ repo: "acme/widgets" })).toEqual([]);
+    expect(pluginsOf(null)).toEqual([]);
+  });
+
+  it("carries them on the snapshot, and null when no adapter said", () => {
+    expect(aggregateDashboard(runtime({ plugins: ["orca"] }), clock).plugins).toEqual(["orca"]);
+    expect(aggregateDashboard(runtime(), clock).plugins).toBeNull();
   });
 });

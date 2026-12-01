@@ -590,6 +590,8 @@ export interface RuntimeSnapshot {
   following?: FollowingRead;
   /** Where the project's tickets link and how they are spelt. Optional: absent reads as GitHub issues. */
   tracker?: TrackerLinkView;
+  /** The plugins the project's config enables. Optional: absent means the adapter did not say. */
+  plugins?: string[];
 }
 
 /**
@@ -1125,6 +1127,12 @@ export interface Dashboard {
   following: FollowingRead | null;
   /** Where tickets link and how they are spelt; null or absent when no adapter said, which reads as GitHub issues. */
   tracker?: TrackerLinkView | null;
+  /**
+   * The plugins the project's config enables, so a page that cannot ask the
+   * plugin doctor (the remote one) still knows whether there is one to ask.
+   * Null or absent when no adapter said.
+   */
+  plugins?: string[] | null;
 }
 
 /* --------------------------------------------------------------- overview */

@@ -9,7 +9,7 @@
  * read the metrics; this page only asks, and shows the password form when the
  * answer is no.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -20,7 +20,7 @@ import {
   type PaginationState,
   type SortingState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, GitBranch, Inbox, Kanban } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, GitBranch, Inbox, Kanban, Lock, LogOut } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -77,9 +77,15 @@ import {
   valuableRate,
   type IntakeFilters,
   type IntakeTab,
+  computedAtLabel,
+  LOGOUT_PROBLEM,
+  loginProblem,
+  metricsLocked,
+  rateLimitSeconds,
+  waitLabel,
 } from "./intake-model";
 import { pagePath } from "./project-model";
-import { CommandNotice, send } from "./command";
+import { send } from "./command";
 import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
 import { TrailEntryItem } from "./trail-entry";
@@ -642,9 +648,6 @@ function MetricsTables({ view }: { view: IntakeMetricsView }) {
   }
   return (
     <Tabs defaultValue="reporter" className="min-h-0 flex-1 overflow-hidden">
-      <p className="text-xs text-muted-foreground">
-        Métricas calculadas: {chileDateTime(view.generatedAt)} ({CHILE_TIME_LABEL})
-      </p>
       <TabsList className="max-w-full shrink-0 overflow-x-auto">
         <TabsTrigger value="reporter">Por reportero</TabsTrigger>
         <TabsTrigger value="app">Por app</TabsTrigger>
@@ -679,6 +682,27 @@ function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<CommandError | null>(null);
+  // When a rate limit lifts (ms since epoch); the button counts down to it.
+  const [waitUntil, setWaitUntil] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const field = useRef<HTMLInputElement>(null);
+  const waiting = waitUntil !== null && waitUntil > nowMs;
+
+  useEffect(() => {
+    if (waitUntil === null) return;
+    const tick = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= waitUntil) {
+        setWaitUntil(null);
+        // The wait is over, so "too many tries" no longer is.
+        setProblem(null);
+        field.current?.focus();
+      }
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [waitUntil]);
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -688,6 +712,13 @@ function Login({ onDone }: { onDone: () => void }) {
     setBusy(false);
     if (!answer.ok) {
       setProblem(answer.error);
+      if (answer.error.kind === "RateLimited") {
+        const now = Date.now();
+        setNowMs(now);
+        setWaitUntil(now + rateLimitSeconds(answer.error) * 1000);
+      }
+      // Selected, so the next try overwrites the wrong one instead of appending to it.
+      requestAnimationFrame(() => field.current?.select());
       return;
     }
     setPassword("");
@@ -701,18 +732,77 @@ function Login({ onDone }: { onDone: () => void }) {
       </CardHeader>
       <CardContent>
         <form className="flex flex-col gap-3" onSubmit={submit}>
-          <Input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Contraseña" />
+          <Input
+            ref={field}
+            type="password"
+            autoComplete="current-password"
+            autoFocus
+            aria-invalid={problem !== null}
+            aria-describedby={problem === null ? undefined : "login-problem"}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Contraseña"
+          />
           {problem !== null && (
-            <div className="text-sm text-destructive">
-              <CommandNotice error={problem} />
-            </div>
+            <p id="login-problem" role="alert" className="text-sm text-destructive">
+              {loginProblem(problem)}
+            </p>
           )}
-          <Button type="submit" disabled={busy || password === ""}>
-            {busy ? "Verificando..." : "Entrar"}
+          <Button type="submit" disabled={busy || waiting || password === ""}>
+            {busy ? "Verificando..." : waiting ? waitLabel((waitUntil - nowMs) / 1000) : "Entrar"}
           </Button>
         </form>
       </CardContent>
     </Card>
+  );
+}
+
+/** Who may see the numbers, the time they were computed, and the way out: one line above the tables. */
+function SessionLine({
+  access,
+  generatedAt,
+  onLogout,
+}: {
+  access: "local" | "unlocked";
+  generatedAt: string | null;
+  /** Null when the logout went through; the refusal otherwise. */
+  onLogout: () => Promise<CommandError | null>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (access === "local" && generatedAt === null) return null;
+  const pieces = [
+    ...(access === "unlocked" ? ["Sesión abierta"] : []),
+    ...(generatedAt === null ? [] : [`Métricas calculadas ${computedAtLabel(generatedAt, Date.now())} (${CHILE_TIME_LABEL})`]),
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {access === "unlocked" && <span aria-hidden="true" className="size-2 rounded-full bg-status-good" />}
+      <span>{pieces.join(" · ")}</span>
+      {failed && (
+        <span role="alert" className="text-destructive">
+          {LOGOUT_PROBLEM}
+        </span>
+      )}
+      {access === "unlocked" && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setFailed(false);
+            const problem = await onLogout();
+            setBusy(false);
+            setFailed(problem !== null);
+          }}
+        >
+          <LogOut />
+          {busy ? "Cerrando..." : "Cerrar sesión"}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -746,8 +836,9 @@ function Metrics({ project }: { project: string }) {
   if (access === "unconfigured") {
     return (
       <Alert>
-        <AlertTitle>Métricas bloqueadas</AlertTitle>
-        <AlertDescription>Este despliegue no tiene contraseña de métricas configurada, así que nadie puede verlas.</AlertDescription>
+        <Lock />
+        <AlertTitle>Métricas no disponibles</AlertTitle>
+        <AlertDescription>Pídele al operador que configure la contraseña.</AlertDescription>
       </Alert>
     );
   }
@@ -760,21 +851,16 @@ function Metrics({ project }: { project: string }) {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
-      {access === "unlocked" && (
-        <div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={async () => {
-              // A failed logout is not shown: the session re-read says whether it is still open.
-              await send("/api/intake/logout");
-              again();
-            }}
-          >
-            Cerrar sesión
-          </Button>
-        </div>
-      )}
+      <SessionLine
+        access={access === "unlocked" ? "unlocked" : "local"}
+        generatedAt={metricsView?.available ? metricsView.generatedAt : null}
+        onLogout={async () => {
+          const answer = await send("/api/intake/logout");
+          // Re-read either way: the session's answer says whether it is still open.
+          again();
+          return answer.ok ? null : answer.error;
+        }}
+      />
       <Stale read={session} />
       {!refused && <Stale read={metrics} />}
       {metricsView !== null ? (
@@ -812,11 +898,14 @@ function IntakeSidebar({
   onNavigate,
   title,
   links,
+  metricsNeedPassword,
 }: {
   section: IntakeSection;
   onNavigate: (section: IntakeSection) => void;
   title: string | null;
   links: readonly IntakeLinkView[];
+  /** The metrics need a password this browser has not given (or none is set): the item says so before the click. */
+  metricsNeedPassword: boolean;
 }) {
   const { setOpenMobile } = useSidebar();
   const navigate = (next: IntakeSection) => {
@@ -850,6 +939,7 @@ function IntakeSidebar({
                     >
                       <item.icon />
                       <span>{item.label}</span>
+                      {item.id === "metrics" && metricsNeedPassword && <Lock aria-label="protegidas con contraseña" className="ml-auto size-3.5 text-muted-foreground" />}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -919,12 +1009,20 @@ export function IntakePage({ project }: { project: string }) {
   const tickets = useIntake(project).read;
   const view = shown(tickets);
   const [section, setSection] = useState<IntakeSection>("tickets");
+  // The same read the Métricas section makes (one query per URL), for the sidebar's lock.
+  const access = shown(useIntakeSession(project).read)?.access ?? null;
   useEffect(() => {
     document.title = "Intake de reportes";
   }, []);
   return (
     <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-      <IntakeSidebar section={section} onNavigate={setSection} title={view?.title ?? null} links={view?.links ?? []} />
+      <IntakeSidebar
+        section={section}
+        onNavigate={setSection}
+        title={view?.title ?? null}
+        links={view?.links ?? []}
+        metricsNeedPassword={metricsLocked(access)}
+      />
       <SidebarInset className="h-dvh overflow-hidden">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
           <SidebarTrigger aria-label="Mostrar u ocultar menú" />

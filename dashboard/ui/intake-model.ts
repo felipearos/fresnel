@@ -3,8 +3,10 @@
  * tickets each tab holds, what the filters offer and keep, and how numbers
  * read. Spanish throughout: the page is the team's, as the canvas is.
  */
+import { chileDate, chileDateTime, chileTime } from "./chile-time";
+import type { CommandError } from "./command-model";
 import { workflowState } from "./intake-signal-model";
-import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeTicketView, IntakeView } from "../contracts";
+import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeSessionView, IntakeTicketView, IntakeView } from "../contracts";
 
 export type IntakeTab = "recientes" | "backlog" | "por-decidir" | "no-se-hace" | "historial" | "todos";
 
@@ -206,4 +208,46 @@ export function testReports(view: Pick<IntakeMetricsView, "modes">): string | nu
   if (shadow + quiet === 0) return null;
   const parts = [...(quiet > 0 ? [`${quiet} en modo quiet`] : []), ...(shadow > 0 ? [`${shadow} en modo shadow`] : [])];
   return `Incluye reportes de prueba: ${parts.join(" y ")}, de ${live + shadow + quiet} en total. Solo los del equipo: bun clerk-metrics.ts --mode live.`;
+}
+
+/**
+ * What a failed metrics login says, in the page's Spanish: never the
+ * server's machine kind (`WrongPassword:`) in front. The rate limit's wait is
+ * the button's countdown, so its sentence only says why.
+ */
+export function loginProblem(error: CommandError): string {
+  switch (error.kind) {
+    case "WrongPassword":
+      return "Contraseña incorrecta. Inténtalo de nuevo.";
+    case "RateLimited":
+      return "Demasiados intentos. Espera antes de volver a intentarlo.";
+    case "Network":
+      return "No hubo conexión con el servidor. Inténtalo de nuevo.";
+    default:
+      // The server's other refusals are an operator's English: the team gets a sentence of its own.
+      return "No se pudo iniciar sesión. Inténtalo de nuevo.";
+  }
+}
+
+/** What a failed logout says; the session's re-read then shows whether it is still open. */
+export const LOGOUT_PROBLEM = "No se pudo cerrar la sesión. Inténtalo de nuevo.";
+
+/** How long a rate limit holds, in seconds: the server's `retry-after`, else a minute (its own default). */
+export const rateLimitSeconds = (error: CommandError): number => error.retryAfterSeconds ?? 60;
+
+/** The metrics need a password this browser has not given, or none is set: the sidebar item carries a lock. */
+export const metricsLocked = (access: IntakeSessionView["access"] | null): boolean => access === "locked" || access === "unconfigured";
+
+/**
+ * When the numbers were computed, in Chile time: the hour alone for today,
+ * the date too for an older computation, so a stale table never reads as fresh.
+ */
+export function computedAtLabel(generatedAt: string, nowMs: number): string {
+  return chileDate(generatedAt) === chileDate(nowMs) ? chileTime(generatedAt) : chileDateTime(generatedAt);
+}
+
+/** The login button while a rate limit holds: `Espera 0:47`. */
+export function waitLabel(seconds: number): string {
+  const whole = Math.max(0, Math.ceil(seconds));
+  return `Espera ${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }

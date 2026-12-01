@@ -534,5 +534,6 @@ export function aggregateDashboard(runtime: RuntimeSnapshot, clock: Clock): Dash
     following: runtime.following ?? null,
     learnings: runtime.learnings ?? null,
     tracker: runtime.tracker ?? null,
+    plugins: runtime.plugins ?? null,
   };
 }

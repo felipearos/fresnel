@@ -24,6 +24,8 @@ export interface CommandError {
   problems?: string[];
   /** A refusal's `path`: the checkout already at the clone target, on `CloneTargetExists`. */
   path?: string;
+  /** A refusal's `retry-after` header in seconds, when it sent one: how long a rate limit holds. */
+  retryAfterSeconds?: number;
 }
 
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
@@ -193,6 +195,8 @@ export async function decodeAnswer<T>(response: Response, signal?: AbortSignal):
     error.problems = refusal.problems.filter((entry): entry is string => typeof entry === "string");
   }
   if (typeof refusal.path === "string") error.path = refusal.path;
+  const retryAfter = Number(response.headers.get("retry-after") ?? "");
+  if (response.headers.has("retry-after") && Number.isFinite(retryAfter) && retryAfter >= 0) error.retryAfterSeconds = retryAfter;
   return { ok: false, error };
 }
 
@@ -301,3 +305,11 @@ export const EMPTY_ANSWER: CommandError = { kind: "Malformed", message: "the ser
 
 /** The one line a notice shows for a failed command. */
 export const noticeText = (error: CommandError): string => (error.message === "" ? error.kind : `${error.kind}: ${error.message}`);
+
+/**
+ * A refusal as a sentence for a page that is not an operator's console: the
+ * message alone, without the machine kind in front. The kind stands in only
+ * when the server sent no message.
+ */
+export const plainNotice = (error: CommandError): string =>
+  error.message === "" ? error.kind : `${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}`;
