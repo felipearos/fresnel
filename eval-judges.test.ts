@@ -3,11 +3,11 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { codexJudge } from "./eval-judges";
+import { codexJudge, opencodeJudge } from "./eval-judges";
 import { scratchDir } from "./test-scratch";
 import { subprocessSuite } from "./test-timeouts";
 
-subprocessSuite("runs judge-codex.sh under bash and bubblewrap with a stub codex");
+subprocessSuite("runs judge-codex.sh and judge-opencode.sh under bash and bubblewrap with stub runners");
 
 const bwrapUsable = (): boolean =>
   spawnSync("bwrap", ["--unshare-user", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], { encoding: "utf8" }).status === 0;
@@ -53,7 +53,10 @@ describe.skipIf(!bwrapUsable())("codexJudge", () => {
   it("is a failed call, never a throw, when the sandbox has no auth to mount", async () => {
     const { dir, env } = fixture();
     const call = codexJudge({ model: "m", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env: { ...env, CODEX_HOME: join(dir, "nowhere") } });
-    expect(await call("p")).toEqual({ ok: false, reason: "judge run failed: exit 2 (no sandbox: see the judge log)" });
+    expect(await call("p")).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/^judge run failed: exit 2 \(no sandbox: judge-codex: .* has no auth\.json to mount\)$/),
+    });
     expect(readFileSync(join(dir, "judge.log"), "utf8")).toMatch(/has no auth\.json/);
   });
 
@@ -61,6 +64,86 @@ describe.skipIf(!bwrapUsable())("codexJudge", () => {
     const { dir, env } = fixture();
     writeFileSync(join(dir, "bin", "codex"), "#!/usr/bin/env bash\nsleep 30\n");
     const call = codexJudge({ model: "m", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 500, env });
+    expect(await call("p")).toEqual({ ok: false, reason: "judge timed out after 1s" });
+  });
+});
+
+/**
+ * A stub `opencode` that answers, as a JSON-lines event stream, with the
+ * prompt's first line, whether it could read a file outside the sandbox, and
+ * what it found in HOME: a judge that could read the scoring clone could tell
+ * the human's diff from the agents'.
+ */
+function opencodeFixture(provider = "opencode-go") {
+  const dir = scratchDir("judge-opencode-");
+  const bin = join(dir, "bin");
+  const dataHome = join(dir, "data");
+  const secret = join(dir, "scoring-clone", "AUTHORS");
+  mkdirSync(bin);
+  mkdirSync(join(dataHome, "opencode"), { recursive: true });
+  mkdirSync(join(dir, "scoring-clone"));
+  writeFileSync(join(dataHome, "opencode", "auth.json"), JSON.stringify({ [provider]: { type: "api", key: "sk-test" } }));
+  writeFileSync(secret, "the human wrote candidate 2\n");
+  writeFileSync(join(bin, "opencode"), [
+    "#!/usr/bin/env bash",
+    "first=\"$(head -1)\"",
+    "if cat \"$SECRET_PATH\" >/dev/null 2>&1; then seen=read; else seen=unreadable; fi",
+    "auth=\"$(test -f \"$XDG_DATA_HOME/opencode/auth.json\" && echo mounted || echo missing)\"",
+    "export first seen auth",
+    // python3 writes the events, so the stub never hand-escapes JSON inside JSON.
+    "python3 -I -c '",
+    "import json, os",
+    "text = json.dumps({\"first\": os.environ[\"first\"], \"secret\": os.environ[\"seen\"], \"cwd\": os.getcwd(),",
+    "                   \"home\": sorted(os.listdir(os.environ[\"HOME\"])), \"auth\": os.environ[\"auth\"]})",
+    "print(json.dumps({\"type\": \"step_start\", \"part\": {\"messageID\": \"m1\"}}))",
+    "print(json.dumps({\"type\": \"text\", \"part\": {\"messageID\": \"m1\", \"type\": \"text\", \"text\": text}}))",
+    "'",
+    "",
+  ].join("\n"));
+  chmodSync(join(bin, "opencode"), 0o755);
+  const env = { ...process.env, RALPH_OPENCODE_BIN: join(bin, "opencode"), XDG_DATA_HOME: dataHome, SECRET_PATH: secret, GH_TOKEN: "ghp_secret" };
+  return { dir, env };
+}
+
+describe.skipIf(!bwrapUsable())("opencodeJudge", () => {
+  it("returns the answer of a sandboxed run that cannot read outside its empty directory", async () => {
+    const { dir, env } = opencodeFixture();
+    const call = opencodeJudge({ model: "opencode-go/kimi-k3", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env });
+    const answer = await call("You are judging candidate changes.\nmore");
+    expect(answer).toEqual({ ok: true, text: expect.any(String) });
+    if (answer.ok) {
+      expect(JSON.parse(answer.text)).toEqual({
+        first: "You are judging candidate changes.", secret: "unreadable", cwd: "/tmp/judge", home: [], auth: "mounted",
+      });
+    }
+  });
+
+  it("is a failed call that says why, never a throw, when auth.json has no key for the model's provider", async () => {
+    const { dir, env } = opencodeFixture("anthropic");
+    const call = opencodeJudge({ model: "opencode-go/x", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env });
+    const answer = await call("p");
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.reason).toMatch(/exit 2 .*no .*opencode-go/);
+  });
+
+  it("is a failed call that carries the error when the credential is refused at run time", async () => {
+    const { dir, env } = opencodeFixture();
+    writeFileSync(join(dir, "bin", "opencode"), [
+      "#!/usr/bin/env bash",
+      "cat >/dev/null",
+      "echo '{\"type\":\"error\",\"error\":{\"name\":\"ProviderAuthError\",\"data\":{\"message\":\"invalid api key\"}}}'",
+      "",
+    ].join("\n"));
+    const call = opencodeJudge({ model: "opencode-go/x", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env });
+    const answer = await call("p");
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.reason).toContain("invalid api key");
+  });
+
+  it("kills a judge that outlives its timeout", async () => {
+    const { dir, env } = opencodeFixture();
+    writeFileSync(join(dir, "bin", "opencode"), "#!/usr/bin/env bash\nsleep 30\n");
+    const call = opencodeJudge({ model: "opencode-go/x", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 500, env });
     expect(await call("p")).toEqual({ ok: false, reason: "judge timed out after 1s" });
   });
 });

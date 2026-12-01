@@ -1,7 +1,8 @@
 /**
  * The judge calls a panel (#801) is built from: `claudeJudge` (#535) for the
- * Claude family and `codexJudge` for Codex, each a no-tool or sandboxed call
- * that reads the prompt on stdin and returns the model's last message.
+ * Claude family, `codexJudge` for Codex and `opencodeJudge` for OpenCode, each
+ * a no-tool or sandboxed call that reads the prompt on stdin and returns the
+ * model's last message.
  */
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -21,17 +22,46 @@ export interface JudgeCallOptions { cwd: string; logPath: string; timeoutMs: num
  * process group so a timeout or abort reaches everything it started.
  */
 export function codexJudge(opts: JudgeCallOptions & { model: string; script?: string }): JudgeCall {
+  return sandboxedJudge(opts.script ?? join(HERE, "judge-codex.sh"), opts);
+}
+
+/**
+ * One OpenCode judge through `judge-opencode.sh`: the same bubblewrap wall over
+ * an empty directory, with only OpenCode's auth.json mounted, and the same
+ * contract as `codexJudge`. The model is `provider/model`, as OpenCode names it.
+ */
+export function opencodeJudge(opts: JudgeCallOptions & { model: string; script?: string }): JudgeCall {
+  return sandboxedJudge(opts.script ?? join(HERE, "judge-opencode.sh"), opts);
+}
+
+/** The scripts' own refusal, `judge-<runner>: <why>`, so an abstaining judge says why. */
+function lastJudgeLine(stderr: string): string | null {
+  const lines = stderr.split("\n").map((line) => line.trim()).filter((line) => /^judge-[\w-]+: /.test(line));
+  return lines.at(-1) ?? null;
+}
+
+// Only the tail is kept: the refusal line is the script's last word, and a
+// chatty event stream must not grow without bound in memory.
+const STDERR_TAIL = 64 * 1024;
+
+/**
+ * Runs one `judge-<runner>.sh <model> <answer-file>` with the prompt on stdin.
+ * Never throws: a spawn error, timeout, abort, non-zero exit or missing answer
+ * is a failed call with its reason.
+ */
+function sandboxedJudge(script: string, opts: JudgeCallOptions & { model: string }): JudgeCall {
   return (prompt) => new Promise((done) => {
     const env: NodeJS.ProcessEnv = { ...(opts.env ?? process.env) };
     delete env.GH_TOKEN;
     delete env.GITHUB_TOKEN;
     mkdirSync(dirname(opts.logPath), { recursive: true });
     writeFileSync(opts.logPath, "");
-    const scratch = mkdtempSync(join(tmpdir(), "judge-codex-"));
+    const scratch = mkdtempSync(join(tmpdir(), "judge-"));
     const answer = join(scratch, "answer.txt");
     let settled = false;
     let why: string | null = null;
-    const child = spawn("bash", [opts.script ?? join(HERE, "judge-codex.sh"), opts.model, answer], {
+    let stderr = "";
+    const child = spawn("bash", [script, opts.model, answer], {
       cwd: opts.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"],
     });
     const kill = (reason: string) => {
@@ -50,15 +80,22 @@ export function codexJudge(opts: JudgeCallOptions & { model: string; script?: st
       rmSync(scratch, { recursive: true, force: true });
       done(result);
     };
-    // Codex's event stream is diagnosis only; drained so a chatty child never blocks on a full pipe.
+    // The event stream is diagnosis only; drained so a chatty child never blocks on a full pipe.
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => appendFileSync(opts.logPath, chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => appendFileSync(opts.logPath, chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      appendFileSync(opts.logPath, chunk);
+      stderr = (stderr + chunk).slice(-STDERR_TAIL);
+    });
     child.stdin.on("error", () => {});
     child.stdin.end(prompt);
     child.on("error", (error) => finish({ ok: false, reason: `judge run failed: ${error.message}` }));
     child.on("close", (code) => {
       if (why !== null) return finish({ ok: false, reason: why });
-      if (code !== 0) return finish({ ok: false, reason: `judge run failed: exit ${code}${code === 2 ? " (no sandbox: see the judge log)" : ""}` });
+      if (code !== 0) {
+        const line = lastJudgeLine(stderr);
+        const detail = code === 2 ? ` (no sandbox: ${line ?? "see the judge log"})` : line === null ? "" : ` (${line})`;
+        return finish({ ok: false, reason: `judge run failed: exit ${code}${detail}` });
+      }
       if (!existsSync(answer)) return finish({ ok: false, reason: "judge wrote no answer" });
       finish({ ok: true, text: readFileSync(answer, "utf8") });
     });
