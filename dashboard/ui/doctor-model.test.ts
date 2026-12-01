@@ -6,6 +6,7 @@ import {
   checkRepairs,
   disableOffer,
   doctorPresence,
+  fixAllCount,
   fixAllLabel,
   mergeDoctorView,
   repairHistory,
@@ -100,9 +101,15 @@ describe("what one check offers", () => {
     expect(disableOffer(orca([failing("cli", [])]))).toBeNull();
   });
 
-  it("says how many checks Fix all takes on", () => {
+  it("says how many checks Fix all takes on: those with a default repair", () => {
     expect(fixAllLabel(1)).toBe("Fix 1 check");
     expect(fixAllLabel(3)).toBe("Fix 3 checks");
+    const plugin = orca([
+      failing("cli", [{ id: DOCTOR_DISABLE_REPAIR, label: "Disable", default: false }]),
+      failing("runtime", [{ id: "serve", label: "Serve", default: true }]),
+      { ...failing("run", []), status: "skipped" },
+    ]);
+    expect(fixAllCount(plugin)).toBe(1);
   });
 });
 
@@ -118,7 +125,7 @@ describe("what a repair did, on its check", () => {
       ],
       labels,
     );
-    expect(outcomes.get("runtime")).toEqual({ tone: "good", text: "Fixed just now · Start Orca headless" });
+    expect(outcomes.get("runtime")).toEqual({ tone: "good", text: "Fixed · Start Orca headless" });
     expect(outcomes.get("run")).toEqual({ tone: "bad", text: "Repair failed: no terminal for this loop" });
     expect(outcomes.get("backoff")).toEqual({ tone: "warn", text: "Can't be repaired from here: needs the runtime" });
   });
@@ -145,26 +152,39 @@ describe("the repair history, repairs first", () => {
       ["Fix all", "stopped", "50m ago"],
       ["Start Orca headless", "repaired", "1h ago"],
     ]);
+    expect(history.count).toBe(2);
     expect(history.checkups).toEqual({ count: 2, last: "4m ago" });
   });
 
-  it("falls back to the repair's id when no label was ever seen", () => {
-    const history = repairHistory([entry({ kind: "repair", via: "fix-all", check: "run", action: "register", result: "failed" })], "orca", new Map(), now);
-    expect(history.rows[0]?.what).toBe("register (Fix all)");
+  it("nests a Fix all's own repairs under it, counting the run once, and names a repair by its id when no label was seen", () => {
+    const history = repairHistory(
+      [
+        entry({ kind: "repair", via: "fix-all", check: "run", action: "register", result: "failed" }),
+        entry({ kind: "fix-all", result: "stopped" }),
+      ],
+      "orca",
+      new Map(),
+      now,
+    );
+    expect(history.rows.map((row) => [row.what, row.nested])).toEqual([
+      ["Fix all", false],
+      ["register", true],
+    ]);
+    expect(history.count).toBe(1);
     expect(history.checkups).toBeNull();
   });
 });
 
 describe("whether the panel shows at all", () => {
   it("asks the doctor locally, and shows a placeholder only when the project names a plugin", () => {
-    expect(doctorPresence(["orca"], false)).toEqual({ kind: "ask", placeholder: "Checking the orca plugin…" });
-    expect(doctorPresence([], false)).toEqual({ kind: "ask", placeholder: null });
-    expect(doctorPresence(null, false)).toEqual({ kind: "ask", placeholder: null });
+    expect(doctorPresence(["orca"], true)).toEqual({ kind: "ask", placeholder: "Checking the orca plugin…" });
+    expect(doctorPresence([], true)).toEqual({ kind: "ask", placeholder: null });
+    expect(doctorPresence(null, true)).toEqual({ kind: "ask", placeholder: null });
   });
 
   it("shows nothing remotely unless the project enables a plugin", () => {
-    expect(doctorPresence([], true)).toEqual({ kind: "hidden" });
-    expect(doctorPresence(null, true)).toEqual({ kind: "hidden" });
-    expect(doctorPresence(["orca", "board"], true)).toEqual({ kind: "remote", plugins: "orca, board" });
+    expect(doctorPresence([], false)).toEqual({ kind: "hidden" });
+    expect(doctorPresence(null, false)).toEqual({ kind: "hidden" });
+    expect(doctorPresence(["orca", "board"], false)).toEqual({ kind: "remote", plugins: "orca, board" });
   });
 });

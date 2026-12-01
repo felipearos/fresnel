@@ -7,9 +7,9 @@
  * only colour a count that keeps recurring. An entry opens in place to its
  * Workaround, the line an operator came for; the rest of its fields sit behind
  * "details". The one write is File ticket, in the row's last column, which
- * asks the harness to file the entry now (`POST /api/learnings/file`); the files themselves are only ever
- * edited by the journal publisher. Every decision is in `learnings-model.ts`;
- * this file only draws.
+ * asks the harness to file the entry now (`POST /api/learnings/file`); the
+ * files themselves are only ever edited by the journal publisher. Every
+ * decision is in `learnings-model.ts`; this file only draws.
  */
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
@@ -22,6 +22,7 @@ import { useCommand } from "./command";
 import { plainNotice } from "./command-model";
 import { Quiet } from "./label";
 import {
+  fileNow,
   filingOutcome,
   fixCell,
   learningsPanel,
@@ -66,9 +67,9 @@ const LINK = "text-status-info underline-offset-2 hover:underline";
  * a button: the ticket, File ticket where the harness can file (not the
  * remote page), then what the filing did, in the same place.
  */
-function FixColumn({ item, filed, onFiled }: { item: LearningItem; filed: FilingOutcome | null; onFiled: (outcome: FilingOutcome) => void }) {
+/** One entry's File ticket: the route's state and the send, shared by the row's cell and the open entry's "File now". */
+function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void) {
   const command = useCommand(FILE_ROUTE);
-  const cell = fixCell(item, filed, !command.disabled);
   const file = async () => {
     const result = await command.send<LearningFiledView>({ slug: item.slug, scope: item.scope });
     if (!result.ok) {
@@ -77,6 +78,12 @@ function FixColumn({ item, filed, onFiled }: { item: LearningItem; filed: Filing
     }
     if (result.value !== null) onFiled(filingOutcome(result.value));
   };
+  return { canFile: !command.disabled, pending: command.pending, file };
+}
+
+function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingOutcome | null; filing: ReturnType<typeof useFiling> }) {
+  const cell = fixCell(item, filed, filing.canFile);
+  const { pending, file } = filing;
   const button = "rounded-md border px-2 py-0.5 text-xs hover:bg-accent disabled:opacity-60";
   switch (cell.kind) {
     case "link":
@@ -93,8 +100,8 @@ function FixColumn({ item, filed, onFiled }: { item: LearningItem; filed: Filing
       );
     case "file":
       return (
-        <button type="button" className={button} title={cell.title ?? undefined} disabled={command.pending} onClick={() => void file()}>
-          {command.pending ? "Filing…" : "File ticket"}
+        <button type="button" className={button} title={cell.title ?? undefined} disabled={pending} onClick={() => void file()}>
+          {pending ? "Filing…" : "File ticket"}
         </button>
       );
     case "retry":
@@ -103,10 +110,10 @@ function FixColumn({ item, filed, onFiled }: { item: LearningItem; filed: Filing
           type="button"
           className="text-xs text-status-bad underline-offset-2 hover:underline disabled:opacity-60"
           title={cell.title}
-          disabled={command.pending}
+          disabled={pending}
           onClick={() => void file()}
         >
-          {command.pending ? "Filing…" : cell.text}
+          {pending ? "Filing…" : cell.text}
         </button>
       );
     case "empty":
@@ -117,6 +124,7 @@ function FixColumn({ item, filed, onFiled }: { item: LearningItem; filed: Filing
 function Entry({ item }: { item: LearningItem }) {
   const [details, setDetails] = useState(false);
   const [filed, setFiled] = useState<FilingOutcome | null>(null);
+  const filing = useFiling(item, setFiled);
   const more = [
     ["Seen", item.seen],
     ["Fix", item.fixText],
@@ -139,7 +147,7 @@ function Entry({ item }: { item: LearningItem }) {
           </span>
         </CollapsibleTrigger>
         <span className="flex min-w-16 shrink-0 justify-end">
-          <FixColumn item={item} filed={filed} onFiled={setFiled} />
+          <FixColumn item={item} filed={filed} filing={filing} />
         </span>
       </div>
       <CollapsibleContent className="pb-3 pl-6.5 text-sm">
@@ -160,8 +168,12 @@ function Entry({ item }: { item: LearningItem }) {
               Open in GitHub ↗
             </a>
           )}
+          {fileNow(item, filed, filing.canFile) && (
+            <button type="button" className={cn(LINK, "disabled:opacity-60")} disabled={filing.pending} onClick={() => void filing.file()}>
+              {filing.pending ? "Filing…" : "File now"}
+            </button>
+          )}
         </div>
-        {filed?.kind === "problem" && <p className="mt-1.5 text-xs text-status-bad">Not filed: {filed.text}</p>}
         {details && (
           <div className="mt-2 space-y-1 text-xs text-muted-foreground">
             {more.map(([label, text]) => (

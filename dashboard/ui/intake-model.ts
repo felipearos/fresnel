@@ -3,9 +3,10 @@
  * tickets each tab holds, what the filters offer and keep, and how numbers
  * read. Spanish throughout: the page is the team's, as the canvas is.
  */
-import { plainNotice, type CommandError } from "./command-model";
+import { chileDate, chileDateTime, chileTime } from "./chile-time";
+import type { CommandError } from "./command-model";
 import { workflowState } from "./intake-signal-model";
-import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeTicketView, IntakeView } from "../contracts";
+import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeSessionView, IntakeTicketView, IntakeView } from "../contracts";
 
 export type IntakeTab = "recientes" | "backlog" | "por-decidir" | "no-se-hace" | "historial" | "todos";
 
@@ -223,8 +224,26 @@ export function loginProblem(error: CommandError): string {
     case "Network":
       return "No hubo conexión con el servidor. Inténtalo de nuevo.";
     default:
-      return plainNotice(error);
+      // The server's other refusals are an operator's English: the team gets a sentence of its own.
+      return "No se pudo iniciar sesión. Inténtalo de nuevo.";
   }
+}
+
+/** What a failed logout says; the session's re-read then shows whether it is still open. */
+export const LOGOUT_PROBLEM = "No se pudo cerrar la sesión. Inténtalo de nuevo.";
+
+/** How long a rate limit holds, in seconds: the server's `retry-after`, else a minute (its own default). */
+export const rateLimitSeconds = (error: CommandError): number => error.retryAfterSeconds ?? 60;
+
+/** The metrics need a password this browser has not given, or none is set: the sidebar item carries a lock. */
+export const metricsLocked = (access: IntakeSessionView["access"] | null): boolean => access === "locked" || access === "unconfigured";
+
+/**
+ * When the numbers were computed, in Chile time: the hour alone for today,
+ * the date too for an older computation, so a stale table never reads as fresh.
+ */
+export function computedAtLabel(generatedAt: string, nowMs: number): string {
+  return chileDate(generatedAt) === chileDate(nowMs) ? chileTime(generatedAt) : chileDateTime(generatedAt);
 }
 
 /** The login button while a rate limit holds: `Espera 0:47`. */

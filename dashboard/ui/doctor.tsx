@@ -11,10 +11,14 @@ import {
   checkRepairs,
   disableOffer,
   doctorPresence,
+  fixAllCount,
   fixAllLabel,
   mergeDoctorView,
+  plural,
   repairHistory,
+  repairKey,
   repairLabelsOf,
+  type CheckOutcome,
   type RepairLabels,
   type Tone,
 } from "./doctor-model";
@@ -66,7 +70,7 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
   const [stepsOf, setStepsOf] = useState<string | null>(null);
   const labels = useRef<RepairLabels>(new Map());
   const { disabled } = useCommandAvailability("/api/doctor");
-  const presence = doctorPresence(plugins, disabled);
+  const presence = doctorPresence(plugins, !disabled);
 
   const ask = useCallback(
     async (request: Request, key: string) => {
@@ -140,7 +144,7 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
           onRepair={async (check, repair) => {
             const answer = await ask(
               { action: "repair", plugin: plugin.plugin, check, repair, ...(repair === DISABLE ? { confirm: true } : {}) },
-              `repair:${plugin.plugin}:${check}:${repair}`,
+              busyKey(plugin.plugin, check, repair),
             );
             // Off for the project means no panel: ask again, so it goes.
             if (repair === DISABLE && answer?.steps[0]?.result === "repaired") void ask({ action: "diagnose" }, "diagnose");
@@ -150,6 +154,9 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
     </div>
   );
 }
+
+/** The busy key of one repair's request. */
+const busyKey = (plugin: string, check: string, repair: string): string => `repair:${repairKey(plugin, check, repair)}`;
 
 /** The remote page cannot ask the doctor: one line, for a project that has a plugin to check. */
 function RemoteFix({ plugins }: { plugins: string }) {
@@ -182,10 +189,11 @@ function PluginPanel({
   onRepair: (check: string, repair: string) => void;
 }) {
   const failing = plugin.checks.filter((check) => check.status === "fail");
+  const fixable = fixAllCount(plugin);
   const [showHistory, setShowHistory] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const history = repairHistory(view.history, plugin.plugin, labels, Date.now());
-  const outcomes = stepsHere ? checkOutcomes(plugin.plugin, view.steps, labels) : new Map();
+  const outcomes = stepsHere ? checkOutcomes(plugin.plugin, view.steps, labels) : new Map<string, CheckOutcome>();
   const disable = disableOffer(plugin);
   const working = busy !== null;
 
@@ -203,17 +211,17 @@ function PluginPanel({
               ? <span className="text-status-warn">Fix all stopped: {view.stopped}</span>
               : failing.length === 0
                 ? "Every check that could be asked passed."
-                : `${failing.length} check${failing.length === 1 ? "" : "s"} failed. The loop's controls work either way.`}
+                : `${plural(failing.length, "check")} failed. The loop's controls work either way.`}
         </CardDescription>
         <CardAction className="flex gap-1.5">
           <Button variant="ghost" size="xs" onClick={onDiagnose} disabled={working}>
             {busy === "diagnose" ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
             Re-check
           </Button>
-          {failing.length > 0 && (
+          {fixable > 0 && (
             <Button size="xs" onClick={onFixAll} disabled={working}>
               {busy === `fix-all:${plugin.plugin}` ? <LoaderCircle className="animate-spin" /> : <Wrench />}
-              {fixAllLabel(failing.length)}
+              {fixAllLabel(fixable)}
             </Button>
           )}
         </CardAction>
@@ -243,7 +251,7 @@ function PluginPanel({
             aria-expanded={showHistory}
           >
             <ChevronDown className={cn("transition-transform", showHistory && "rotate-180")} />
-            Repair history ({history.rows.length})
+            Repair history ({history.count})
           </Button>
           {showHistory && (
             <div className="space-y-1 pt-1">
@@ -252,7 +260,7 @@ function PluginPanel({
               ) : (
                 <ul className="divide-y">
                   {history.rows.map((row) => (
-                    <li key={row.key} className="space-y-0.5 py-1.5">
+                    <li key={row.key} className={cn("space-y-0.5 py-1.5", row.nested && "pl-4")}>
                       <div className="flex flex-wrap items-center gap-x-3 text-xs">
                         <span>{row.what}</span>
                         <span className={TONE_TEXT[row.tone]}>{row.result}</span>
@@ -267,7 +275,7 @@ function PluginPanel({
               )}
               {history.checkups !== null && (
                 <p className="text-xs text-muted-foreground">
-                  + {history.checkups.count} check-up{history.checkups.count === 1 ? "" : "s"}, last {history.checkups.last}
+                  + {plural(history.checkups.count, "check-up")}, last {history.checkups.last}
                 </p>
               )}
             </div>
@@ -283,7 +291,7 @@ function PluginPanel({
               disabled={working}
               onClick={() => setConfirmDisable(true)}
             >
-              {busy === `repair:${plugin.plugin}:${disable.check}:${DISABLE}` ? "Disabling…" : disable.label}
+              {busy === busyKey(plugin.plugin, disable.check, DISABLE) ? "Disabling…" : disable.label}
             </button>
             <Dialog open={confirmDisable} onOpenChange={setConfirmDisable}>
               <DialogContent className="sm:max-w-md">
@@ -327,7 +335,7 @@ function CheckRow({
   check: DoctorCheckView;
   index: number;
   plugin: string;
-  outcome: { tone: Tone; text: string } | null;
+  outcome: CheckOutcome | null;
   busy: string | null;
   onRepair: (check: string, repair: string) => void;
 }) {
@@ -349,7 +357,7 @@ function CheckRow({
           {repairs.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {repairs.map((repair) => {
-                const key = `repair:${plugin}:${check.id}:${repair.id}`;
+                const key = busyKey(plugin, check.id, repair.id);
                 return (
                   <Button
                     key={repair.id}

@@ -77,12 +77,16 @@ import {
   valuableRate,
   type IntakeFilters,
   type IntakeTab,
+  computedAtLabel,
+  LOGOUT_PROBLEM,
   loginProblem,
+  metricsLocked,
+  rateLimitSeconds,
   waitLabel,
 } from "./intake-model";
 import { pagePath } from "./project-model";
 import { send } from "./command";
-import { plainNotice, type CommandError } from "./command-model";
+import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
 import { TrailEntryItem } from "./trail-entry";
 import { IntakeThemeSelector } from "./intake-theme";
@@ -691,6 +695,8 @@ function Login({ onDone }: { onDone: () => void }) {
       setNowMs(now);
       if (now >= waitUntil) {
         setWaitUntil(null);
+        // The wait is over, so "too many tries" no longer is.
+        setProblem(null);
         field.current?.focus();
       }
     }, 1000);
@@ -709,7 +715,7 @@ function Login({ onDone }: { onDone: () => void }) {
       if (answer.error.kind === "RateLimited") {
         const now = Date.now();
         setNowMs(now);
-        setWaitUntil(now + (answer.error.retryAfterSeconds ?? 60) * 1000);
+        setWaitUntil(now + rateLimitSeconds(answer.error) * 1000);
       }
       // Selected, so the next try overwrites the wrong one instead of appending to it.
       requestAnimationFrame(() => field.current?.select());
@@ -752,26 +758,30 @@ function Login({ onDone }: { onDone: () => void }) {
 }
 
 /** Who may see the numbers, the time they were computed, and the way out: one line above the tables. */
-function SessionLine({ access, generatedAt, onLogout }: { access: "local" | "unlocked"; generatedAt: string | null; onLogout: () => Promise<void> }) {
+function SessionLine({
+  access,
+  generatedAt,
+  onLogout,
+}: {
+  access: "local" | "unlocked";
+  generatedAt: string | null;
+  /** Null when the logout went through; the refusal otherwise. */
+  onLogout: () => Promise<CommandError | null>;
+}) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   if (access === "local" && generatedAt === null) return null;
+  const pieces = [
+    ...(access === "unlocked" ? ["Sesión abierta"] : []),
+    ...(generatedAt === null ? [] : [`Métricas calculadas ${computedAtLabel(generatedAt, Date.now())} (${CHILE_TIME_LABEL})`]),
+  ];
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      {access === "unlocked" && (
-        <span className="flex items-center gap-1.5 text-foreground">
-          <span aria-hidden="true" className="size-2 rounded-full bg-status-good" />
-          Sesión abierta
-        </span>
-      )}
-      {generatedAt !== null && (
-        <span>
-          Métricas calculadas: {chileDateTime(generatedAt)} ({CHILE_TIME_LABEL})
-        </span>
-      )}
-      {problem !== null && (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {access === "unlocked" && <span aria-hidden="true" className="size-2 rounded-full bg-status-good" />}
+      <span>{pieces.join(" · ")}</span>
+      {failed && (
         <span role="alert" className="text-destructive">
-          {problem}
+          {LOGOUT_PROBLEM}
         </span>
       )}
       {access === "unlocked" && (
@@ -782,14 +792,10 @@ function SessionLine({ access, generatedAt, onLogout }: { access: "local" | "unl
           disabled={busy}
           onClick={async () => {
             setBusy(true);
-            setProblem(null);
-            try {
-              await onLogout();
-            } catch (error) {
-              setProblem(`No se pudo cerrar la sesión: ${error instanceof Error ? error.message : String(error)}`);
-            } finally {
-              setBusy(false);
-            }
+            setFailed(false);
+            const problem = await onLogout();
+            setBusy(false);
+            setFailed(problem !== null);
           }}
         >
           <LogOut />
@@ -832,10 +838,7 @@ function Metrics({ project }: { project: string }) {
       <Alert>
         <Lock />
         <AlertTitle>Métricas no disponibles</AlertTitle>
-        <AlertDescription>
-          Este despliegue no tiene contraseña de métricas, así que nadie puede verlas. Pídele al operador que la configure
-          (RALPH_INTAKE_METRICS_PASSWORD).
-        </AlertDescription>
+        <AlertDescription>Pídele al operador que configure la contraseña.</AlertDescription>
       </Alert>
     );
   }
@@ -855,7 +858,7 @@ function Metrics({ project }: { project: string }) {
           const answer = await send("/api/intake/logout");
           // Re-read either way: the session's answer says whether it is still open.
           again();
-          if (!answer.ok) throw new Error(plainNotice(answer.error));
+          return answer.ok ? null : answer.error;
         }}
       />
       <Stale read={session} />
@@ -895,14 +898,14 @@ function IntakeSidebar({
   onNavigate,
   title,
   links,
-  metricsLocked,
+  metricsNeedPassword,
 }: {
   section: IntakeSection;
   onNavigate: (section: IntakeSection) => void;
   title: string | null;
   links: readonly IntakeLinkView[];
   /** The metrics need a password this browser has not given (or none is set): the item says so before the click. */
-  metricsLocked: boolean;
+  metricsNeedPassword: boolean;
 }) {
   const { setOpenMobile } = useSidebar();
   const navigate = (next: IntakeSection) => {
@@ -936,7 +939,7 @@ function IntakeSidebar({
                     >
                       <item.icon />
                       <span>{item.label}</span>
-                      {item.id === "metrics" && metricsLocked && <Lock aria-label="protegidas con contraseña" className="ml-auto size-3.5 text-muted-foreground" />}
+                      {item.id === "metrics" && metricsNeedPassword && <Lock aria-label="protegidas con contraseña" className="ml-auto size-3.5 text-muted-foreground" />}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -1018,7 +1021,7 @@ export function IntakePage({ project }: { project: string }) {
         onNavigate={setSection}
         title={view?.title ?? null}
         links={view?.links ?? []}
-        metricsLocked={access === "locked" || access === "unconfigured"}
+        metricsNeedPassword={metricsLocked(access)}
       />
       <SidebarInset className="h-dvh overflow-hidden">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">

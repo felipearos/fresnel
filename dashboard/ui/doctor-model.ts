@@ -44,11 +44,17 @@ export const STEP_TONE: Record<DoctorStepView["result"], Tone> = {
  */
 export type RepairLabels = ReadonlyMap<string, string>;
 
+/** One repair of one check of one plugin: the key its label and its busy state go by. */
+export const repairKey = (plugin: string, check: string, repair: string): string => `${plugin}:${check}:${repair}`;
+
+/** `1 check`, `3 checks`. */
+export const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+
 export function repairLabelsOf(view: DoctorView, previous: RepairLabels = new Map()): Map<string, string> {
   const labels = new Map(previous);
   for (const plugin of view.plugins) {
     for (const check of plugin.checks) {
-      for (const repair of check.repairs) labels.set(`${plugin.plugin}:${check.id}:${repair.id}`, repair.label);
+      for (const repair of check.repairs) labels.set(repairKey(plugin.plugin, check.id, repair.id), repair.label);
     }
   }
   return labels;
@@ -73,7 +79,15 @@ export function disableOffer(plugin: DoctorPluginView): { check: string; label: 
   return null;
 }
 
-export const fixAllLabel = (failing: number): string => `Fix ${failing} check${failing === 1 ? "" : "s"}`;
+/**
+ * How many failing checks Fix all takes on: those with a default repair. A
+ * check whose only repair is turning the plugin off is not one — Fix all never
+ * applies that — so counting it would promise a fix that stops at once.
+ */
+export const fixAllCount = (plugin: DoctorPluginView): number =>
+  plugin.checks.filter((check) => check.status === "fail" && checkRepairs(check).some((repair) => repair.default)).length;
+
+export const fixAllLabel = (count: number): string => `Fix ${plural(count, "check")}`;
 
 export interface CheckOutcome {
   tone: Tone;
@@ -84,10 +98,10 @@ export interface CheckOutcome {
 export function checkOutcomes(plugin: string, steps: readonly DoctorStepView[], labels: RepairLabels): Map<string, CheckOutcome> {
   const outcomes = new Map<string, CheckOutcome>();
   for (const step of steps) {
-    const label = step.action === null ? null : (labels.get(`${plugin}:${step.check}:${step.action}`) ?? step.action);
+    const label = step.action === null ? null : (labels.get(repairKey(plugin, step.check, step.action)) ?? step.action);
     const text =
       step.result === "repaired"
-        ? `Fixed just now${label === null ? "" : ` · ${label}`}`
+        ? `Fixed${label === null ? "" : ` · ${label}`}`
         : step.result === "failed"
           ? `Repair failed: ${step.why}`
           : `Can't be repaired from here: ${step.why}`;
@@ -104,6 +118,8 @@ export interface HistoryRow {
   tone: Tone;
   /** How long ago, the way the rest of the dashboard says it. */
   when: string;
+  /** A repair Fix all made: drawn under its run, and not counted apart from it. */
+  nested: boolean;
   at: string;
   why: string;
 }
@@ -111,6 +127,8 @@ export interface HistoryRow {
 export interface RepairHistory {
   /** Repairs and Fix all runs, newest first. */
   rows: HistoryRow[];
+  /** What the operator did: repairs and Fix all runs, not the repairs inside a run. */
+  count: number;
   /** The diagnoses, folded: every page load records one, so listing them buries the repairs. */
   checkups: { count: number; last: string } | null;
 }
@@ -138,21 +156,26 @@ export function repairHistory(history: readonly DoctorHistoryEntry[], plugin: st
     .reverse()
     .map(({ entry, index }) => {
       const action = entry.action ?? "?";
-      const label = labels.get(`${plugin}:${entry.check ?? ""}:${action}`);
-      const what =
-        entry.kind === "fix-all" ? "Fix all" : `${label ?? action}${entry.via === "fix-all" ? " (Fix all)" : ""}`;
+      const label = labels.get(repairKey(plugin, entry.check ?? "", action));
+      const nested = entry.kind === "repair" && entry.via === "fix-all";
+      const what = entry.kind === "fix-all" ? "Fix all" : (label ?? action);
       return {
         key: `${entry.at}-${index}`,
         what,
         result: entry.result,
         tone: RESULT_TONE[entry.result] ?? "neutral",
         when: ago(entry.at, nowMs),
+        nested,
         at: entry.at,
         why: entry.why,
       };
     });
   const last = diagnoses.at(-1);
-  return { rows, checkups: last === undefined ? null : { count: diagnoses.length, last: ago(last.entry.at, nowMs) } };
+  return {
+    rows,
+    count: rows.filter((row) => !row.nested).length,
+    checkups: last === undefined ? null : { count: diagnoses.length, last: ago(last.entry.at, nowMs) },
+  };
 }
 
 /**
@@ -161,14 +184,15 @@ export function repairHistory(history: readonly DoctorHistoryEntry[], plugin: st
  * with none sees no panel anywhere. Locally the doctor is still asked — a run
  * may enable one through `RALPH_PLUGINS` — but a placeholder holds the place
  * only when the config names one, so a project without plugins never flickers.
- * The remote page cannot ask the doctor: it says the checks run locally, and
- * only for a project that has a plugin to check.
+ * Where the doctor's route is not offered (the remote page) it cannot be
+ * asked: the page says the checks run locally, and only for a project that
+ * has a plugin to check.
  */
 export type DoctorPresence = { kind: "hidden" } | { kind: "ask"; placeholder: string | null } | { kind: "remote"; plugins: string };
 
-export function doctorPresence(plugins: readonly string[] | null | undefined, remote: boolean): DoctorPresence {
+export function doctorPresence(plugins: readonly string[] | null | undefined, routeOffered: boolean): DoctorPresence {
   const named = plugins ?? [];
-  if (remote) return named.length === 0 ? { kind: "hidden" } : { kind: "remote", plugins: named.join(", ") };
+  if (!routeOffered) return named.length === 0 ? { kind: "hidden" } : { kind: "remote", plugins: named.join(", ") };
   if (named.length === 0) return { kind: "ask", placeholder: null };
   return { kind: "ask", placeholder: named.length === 1 ? `Checking the ${named[0]} plugin…` : `Checking the ${named.join(", ")} plugins…` };
 }

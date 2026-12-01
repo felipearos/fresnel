@@ -282,12 +282,13 @@ export type FixCell =
   | { kind: "retry"; text: string; title: string }
   | { kind: "empty" };
 
-const QUEUED_BY_FILER = "The findings filer turns it into a ticket at the next publish";
+const QUEUED_BY_FILER = "Queued: the findings filer turns it into a ticket at the next publish";
+const QUEUED_BY_STARTUP = "Queued: GitHub did not take the issue, so the next loop startup files it";
 
 export function fixCell(item: LearningItem, filed: FilingOutcome | null, canFile: boolean): FixCell {
   if (filed?.kind === "filed") return { kind: "link", text: `✓ Filed ${filed.label}`, href: filed.href, tone: "good" };
   if (filed?.kind === "queued") {
-    return { kind: "text", text: "⏳ Queued", title: "GitHub did not take the issue, so the next loop startup files it" };
+    return { kind: "text", text: "⏳ Queued", title: QUEUED_BY_STARTUP };
   }
   if (filed?.kind === "problem") return { kind: "retry", text: "Couldn't file · Retry", title: filed.text };
   if (item.fix.kind === "ticket") {
@@ -295,13 +296,18 @@ export function fixCell(item: LearningItem, filed: FilingOutcome | null, canFile
       ? { kind: "text", text: item.fix.label, title: null }
       : { kind: "link", text: item.fix.label, href: item.fix.href, tone: "muted" };
   }
-  const fileable = item.fileable && item.slug !== null;
-  if (fileable && canFile) return { kind: "file", title: item.fix.kind === "queued" ? `Queued: ${QUEUED_BY_FILER.toLowerCase()}. File it now instead.` : null };
+  // Queued already: the row says so, and the open entry offers filing it now (`fileNow`).
   if (item.fix.kind === "queued") return { kind: "text", text: "⏳ Queued", title: QUEUED_BY_FILER };
+  const fileable = item.fileable && item.slug !== null;
+  if (fileable && canFile) return { kind: "file", title: null };
   if (item.fix.kind === "operator") return { kind: "text", text: "operator", title: "The Fix is a person's job, not a ticket's" };
   if (fileable) return { kind: "text", text: "no ticket", title: "File ticket works on the local dashboard" };
   return { kind: "empty" };
 }
+
+/** A queued entry the harness can file now rather than wait: offered inside the open entry, the row keeping "Queued". */
+export const fileNow = (item: LearningItem, filed: FilingOutcome | null, canFile: boolean): boolean =>
+  canFile && filed === null && item.fix.kind === "queued" && item.fileable && item.slug !== null;
 
 /** The Fixed rows the filter keeps, newest first (the table is written oldest first). */
 export function listedFixed(panel: LearningsPanelView, filter: LearningsFilter): (LearningFixedView & { scope: LearningScope })[] {

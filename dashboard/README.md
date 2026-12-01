@@ -401,7 +401,14 @@ filter change goes back to the first page, the minute's refresh does not.
   - A right password gets a signed, HttpOnly session cookie that lasts 12 h.
   - A wrong one waits 1 s. After 10 wrong guesses in 15 min, that client gets
     a 429.
-  - With the variable unset, the metrics are locked for everyone.
+  - With the variable unset, the metrics are locked for everyone, and the
+    page asks the team to have the operator set the password.
+  - The page says it in Spanish: "Contraseña incorrecta", and on a 429 the
+    Entrar button counts down the `retry-after` ("Espera 0:47"). The field is
+    focused, and selected after a miss. While the metrics are locked the
+    sidebar's Métricas item carries a lock; once open, one line above the
+    tables reads "Sesión abierta · Métricas calculadas HH:MM" with **Cerrar
+    sesión**, and says so when a logout fails.
 - **Who can open it.** The main remote deployment sits behind Vercel
   Authentication, so only the operator can open it there. For the team, a
   second Vercel project can serve the page alone:
@@ -803,7 +810,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   learnings from. Answers `{ slug, url, problem }`: `url` is the ticket, null
   with no `problem` when the entry was published as queued instead. A refusal
   (a ticket already named, missing evidence, no such entry) is a `problem`,
-  answered 200. Local only: the remote page shows no File ticket.
+  answered 200. Local only: on the remote page the row says "no ticket" where
+  File ticket would be. The button sits in the row's last column, and that
+  cell then reads the outcome: "✓ Filed #n", "⏳ Queued" or "Couldn't file ·
+  Retry".
 - `GET /api/controls` — every roster loop's control view from one runtime
   read, `{ loops: { <loop>: <control view> } }`, each view exactly what the
   per-loop route below answers. The overview's loop cards read this one route
@@ -1445,10 +1455,22 @@ a record that cannot be read is a sentence in its panel, never a failed page.
 
 When a plugin is enabled for the project, the loop page shows a **Fix** panel
 per plugin: its checks in order, whether each passed and what failed, a button
-for each repair a failed check offers (turning the plugin off is a two-step
-confirm), **Fix all**, **Re-check**, the answer to the last repair, and the
-loop's repair history. With no plugin enabled there is no panel. The loop's
-controls never go through a plugin, so they work whatever the panel says.
+for each repair a failed check offers (the default one first, as the primary
+button), **Fix N checks** (Fix all, counting the checks it has a default
+repair for), **Re-check**, and the loop's repair history. What a repair or
+Fix all did is said on the check it touched ("Fixed · <repair>", "Repair
+failed: …"); why a Fix all stopped is the card's description. Turning the
+plugin off is not a per-check repair: the card's footer offers it once
+("Not using <plugin> here?") behind a confirm dialog. The history lists
+repairs and Fix all runs by label with how long ago, a Fix all's own repairs
+nested under it, and folds the diagnosis every page load records into one
+"+N check-ups" line. While the first diagnosis runs, a "Checking the <plugin>
+plugin…" line holds the place. Plugins are off by default, and with none
+enabled there is no panel. The remote page cannot ask the doctor: for a
+project whose config enables a plugin (the snapshot's `plugins`) it says in one
+line that checks and repairs run on the local dashboard, and otherwise shows
+nothing. The loop's controls never go through a plugin, so they work whatever
+the panel says.
 
 The overview adds claim chips and a runner-failure line to each loop card, the
 machine-wide **Ownership** table (contested tickets are also counted in the
@@ -1933,11 +1955,14 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   top level (`/api/projects`, `/api/projects/remove`,
   `/api/projects/pick-folder`) is read off `route-table.ts`, never written per
   route. `sendCommand` never throws: it answers `Result<T, CommandError>`,
-  `{ kind, message, status, problems?, path? }`, minting `Network`, `Malformed`,
+  `{ kind, message, status, problems?, path?, retryAfterSeconds? }` (the last
+  off a refusal's `retry-after` header), minting `Network`, `Malformed`,
   `LocalOnly` and `Aborted`, and following a `202 { relay }` only on a relayed
   route. `command.tsx` binds it to the window (`send`, `useCommand` with the
   lock and one send's pending and queued state) and renders a failure as
-  `Kind: message` in `CommandNotice`. The loop controls, the Agents panel and
+  `Kind: message` in `CommandNotice`; a page that is not an operator's console
+  says it without the kind (`plainNotice`: the learnings filing receipt) or in
+  its own words (the intake login's Spanish, from `intake-model.ts`). The loop controls, the Agents panel and
   Mark read go through it, as do the settings editors (Lineup preview and
   save, Jav save, the verifier proposal, the plugin doctor), onboarding
   (Setup validate and submit, the tracker connector's test and save, Add
@@ -1948,7 +1973,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `isRemote()`. `LocalOnlyNote` takes the route of the write it stands beside
   and says "Local dashboard only" exactly where that route's availability is
   local-only (Add project, setup, Add/Delete agent, Create checkout, Remove
-  project, the lineup and Jav saves, the verifier proposal, the Fix panel).
+  project, the lineup and Jav saves, the verifier proposal).
   The few plain GETs outside the read layer (the chat's polls, the controls'
   checkout read, the agent preflight) decode their answer with
   `decodeAnswer`. `dashboard/command-guard.test.ts` pins the monopoly: it

@@ -18,7 +18,10 @@ import {
   ticketNumbers,
   ticketsOf,
   valuableRate,
+  computedAtLabel,
   loginProblem,
+  metricsLocked,
+  rateLimitSeconds,
   waitLabel,
 } from "./intake-model";
 
@@ -189,7 +192,28 @@ describe("what a failed login says", () => {
       "Demasiados intentos. Espera antes de volver a intentarlo.",
     );
     expect(loginProblem({ kind: "Network", message: "Failed to fetch", status: null })).toBe("No hubo conexión con el servidor. Inténtalo de nuevo.");
-    expect(loginProblem({ kind: "MetricsLocked", message: "sin contraseña configurada", status: 403 })).toBe("Sin contraseña configurada");
+    expect(loginProblem({ kind: "BadRequest", message: "the login body is not JSON", status: 400 })).toBe("No se pudo iniciar sesión. Inténtalo de nuevo.");
+  });
+
+  it("waits the server's retry-after, else a minute", () => {
+    expect(rateLimitSeconds({ kind: "RateLimited", message: "", status: 429, retryAfterSeconds: 47 })).toBe(47);
+    expect(rateLimitSeconds({ kind: "RateLimited", message: "", status: 429 })).toBe(60);
+  });
+
+  it("locks the sidebar item while a password is needed or none is set", () => {
+    expect([metricsLocked("locked"), metricsLocked("unconfigured"), metricsLocked("unlocked"), metricsLocked("local"), metricsLocked(null)]).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("says when the numbers were computed: the hour today, the date too before", () => {
+    const at = "2026-12-01T14:02:00.000Z";
+    expect(computedAtLabel(at, Date.parse("2026-12-01T15:00:00.000Z"))).toBe("11:02");
+    expect(computedAtLabel(at, Date.parse("2026-12-03T15:00:00.000Z"))).toBe("01-12-2026 11:02");
   });
 
   it("counts a rate limit down in minutes and seconds", () => {

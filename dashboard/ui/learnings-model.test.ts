@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Dashboard, LearningEntryView, LearningsRead, LearningsSourceView } from "../contracts";
 import {
+  fileNow,
   fixCell,
   ageLabel,
   filingOutcome,
@@ -206,9 +207,13 @@ describe("filing a ticket", () => {
   });
 
   it("keeps a standing ticket, a queued entry and an operator's job as they read", () => {
+    const open = withEvidence(null);
     expect(fixCell(withEvidence("https://github.com/o/r/issues/9"), null, true)).toEqual({ kind: "link", text: "#9", href: "https://github.com/o/r/issues/9", tone: "muted" });
-    expect(fixCell(withEvidence("no issue yet.", true), null, true)).toMatchObject({ kind: "file" });
-    expect(fixCell(withEvidence("no issue yet.", true), null, false)).toMatchObject({ kind: "text", text: "⏳ Queued" });
+    const queued = withEvidence("no issue yet.", true);
+    expect(fixCell(queued, null, true)).toMatchObject({ kind: "text", text: "⏳ Queued" });
+    expect(fixCell(queued, null, false)).toMatchObject({ kind: "text", text: "⏳ Queued" });
+    // Filing a queued entry now is still offered, inside the open entry.
+    expect([fileNow(queued, null, true), fileNow(queued, null, false), fileNow(open, null, true)]).toEqual([true, false, false]);
     const thin = learningsPanel(dashboard(read([{ ...harness, entries: [entry("x", { seen: "s" })] }])))!.rows[0]!.items[0]!;
     expect(fixCell(thin, null, true)).toEqual({ kind: "empty" });
   });
