@@ -4024,8 +4024,35 @@ export const RELAYED_COMMAND_STATES = ["queued", "claimed", "done", "refused", "
 export type RelayedCommandState = (typeof RELAYED_COMMAND_STATES)[number];
 
 /** The closed list of commands the remote dashboard relays to the machine. */
-export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr"] as const;
+export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose"] as const;
 export type RelayedCommandKind = (typeof RELAYED_COMMAND_KINDS)[number];
+/**
+ * The most a relayed command's stored body may be, the relay's `id` and `via`
+ * stamps included: the remote function answers 413 past it, and
+ * `ralph.command` checks the same.
+ */
+export const RELAYED_COMMAND_BODY_MAX_BYTES = 4096;
+
+/** The separators a JSON value's compact form holds: one ':' per key, one ',' between entries. */
+function separators(value: unknown): number {
+  if (Array.isArray(value)) return Math.max(value.length - 1, 0) + value.reduce((sum: number, entry) => sum + separators(entry), 0);
+  if (typeof value === "object" && value !== null) {
+    // As JSON.stringify writes it: an undefined field is left out.
+    const entries = Object.values(value).filter((entry) => entry !== undefined);
+    return entries.length + Math.max(entries.length - 1, 0) + entries.reduce((sum: number, entry) => sum + separators(entry), 0);
+  }
+  return 0;
+}
+
+/**
+ * The byte length `ralph.command`'s check reads, `octet_length(body::text)`:
+ * Postgres prints a jsonb with a space after every ':' and ',', so it is the
+ * compact UTF-8 bytes plus one per separator. Measuring the compact form
+ * alone let a body just under the cap pass the function and fail the insert.
+ */
+export function jsonbTextBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length + separators(value);
+}
 
 /** `GET /api/commands/:id` on the remote dashboard: one relayed command. */
 export interface RelayedCommandView {

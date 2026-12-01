@@ -646,8 +646,21 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   to restart the loops after the merge (for a base-branch change: stop, check
   out the new base in each loop worktree, start).
   `{ outcome: "proposed" | "reused", pr } | { outcome: "refused" |
-  "pr-failed", why }`; a refusal pushed nothing. Not relayed by the remote
-  dashboard.
+  "pr-failed", why }`; a refusal pushed nothing. Relayed by the remote
+  dashboard as `settings-propose` (9B): the remote function refuses a
+  malformed body with the same parser (`parseProjectEdit` in
+  `command-requests.ts`, which drops the relay's own `id` and `via` stamps),
+  and the machine runs this route as it does locally, so the remote page can
+  only ever propose a config PR, validated the same way; nothing it sends
+  merges the PR or writes the checkout. Its TTL is 5 min. Like every relayed
+  body it is at most 4096 bytes with the stamps (`RELAYED_COMMAND_BODY_MAX_BYTES`):
+  the remote page says so beside an edit past it and offers no Review, so it is
+  proposed in parts or from the local page. Its duplicate window matches the
+  whole edit, not a loop and action: a double click is one command, and a
+  different edit within 3 s is its own. A store created
+  before it needs `remote/migrations/20261201-settings-propose-command.sql`.
+  Every other Settings write (gate runs, the worktrees folder, cleanup) and
+  the suggestions and folder-check reads stay local-only.
 - `POST /api/agents` `{ name }` — Add agent. The name is checked against the
   roster rules by `project-config --add-loop <name> --at origin/<baseBranch>`
   after a fetch; then `git worktree add
@@ -2145,9 +2158,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   chosen by tab; `ui/prompts-model.ts`). The Danger zone, framed in red, holds
   only Remove project, and stays whatever the settings could read.
 
-  On the remote page every write here is local-only: one banner at the top
-  says the page is read only, values show as text, and the inputs and
-  buttons are left out rather than drawn disabled.
+  On the remote page the config edits relay (9B): Project, Gates and
+  Worktree setup are edited in place and proposed as one PR through the
+  machine, the review dialog saying "Queued: waiting for the machine to open
+  the PR…" until it does. A banner says so once ("Remote. Config changes go to
+  the machine as a PR…"). Run, the worktrees folder, cleanup and Remove
+  project execute on the host: they are left out rather than drawn disabled,
+  with a small lock ("Run is local only") where the action would be. While the
+  machine is not taking commands the banner reads "Read only here" with the
+  bridge's reason, and values show as text.
 
 ### Agent dispatch: add, delete, and remove a project
 

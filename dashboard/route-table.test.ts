@@ -61,6 +61,7 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/evals/improve/propose", "project", "command eval-improve-propose"],
   ["POST", "/api/evals/set/calibrate", "project", "command eval-set-calibrate"],
   ["POST", "/api/evals/proposals/open-pr", "project", "command eval-proposal-open-pr"],
+  ["POST", "/api/settings/project", "project", "command settings-propose"],
   ["GET", "/api/dashboard", "project", "snapshot dashboard"],
   ["GET", "/api/loops", "project", "derived dashboard overview"],
   ["GET", "/api/ownership", "project", "derived dashboard ownership"],
@@ -97,7 +98,6 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/agents/verifier", "project", "local-only POST /api/agents/verifier"],
   ["GET", "/api/agents/sentinel", "project", "local-only GET /api/agents/sentinel"],
   ["POST", "/api/agents/sentinel", "project", "local-only POST /api/agents/sentinel"],
-  ["POST", "/api/settings/project", "project", "local-only POST /api/settings/project"],
   ["GET", "/api/settings/gates/run", "project", "local-only GET /api/settings/gates/run"],
   ["POST", "/api/settings/gates/run", "project", "local-only POST /api/settings/gates/run"],
   ["POST", "/api/settings/gates/stop", "project", "local-only POST /api/settings/gates/stop"],
@@ -296,6 +296,7 @@ describe("the bridge lists", () => {
       "eval-improve-propose": "/api/evals/improve/propose",
       "eval-set-calibrate": "/api/evals/set/calibrate",
       "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
+      "settings-propose": "/api/settings/project",
     });
     expect(Object.keys(RELAY_ROUTES).sort()).toEqual([...RELAYED_COMMAND_KINDS].sort());
     expect(Object.keys(RELAY_ROUTES).sort()).toEqual(Object.keys(COMMAND_PARSERS).sort());

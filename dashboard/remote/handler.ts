@@ -44,6 +44,8 @@ import { gunzipSync } from "node:zlib";
 
 import {
   GLOBAL_SNAPSHOT_PROJECT,
+  jsonbTextBytes,
+  RELAYED_COMMAND_BODY_MAX_BYTES,
   SNAPSHOT_SCHEMA,
   type BridgeStatusView,
   type IntakeSessionView,
@@ -126,9 +128,11 @@ const VERSION_KEY = /^\S{1,120}$/;
 /** One `viewer` write per project per instance per this long. */
 export const VIEWER_THROTTLE_MS = 15_000;
 /** A command POST's body, as sent and as stored. `ralph.command` checks the same. */
-export const COMMAND_BODY_MAX_BYTES = 4096;
+export const COMMAND_BODY_MAX_BYTES = RELAYED_COMMAND_BODY_MAX_BYTES;
 /** The same `(project, kind, loop or case, action)` within this long is the same click. */
 const DUPLICATE_WINDOW = "3 seconds";
+/** The kinds whose duplicate is the same whole body (less the relay's stamps), not the same loop and action. */
+const WHOLE_BODY_KINDS: readonly RelayedCommandKind[] = ["settings-propose"];
 
 /**
  * The latest time the bridge may start a command, by kind (spec §5, "TTL"): a
@@ -169,6 +173,10 @@ export const COMMAND_TTL_SECONDS: Record<RelayedCommandKind, number> = {
   // Opening a PR re-checks the proposal passed and finds an open PR before it
   // opens one: a few minutes late opens the same PR, or answers the one open.
   "eval-proposal-open-pr": 300,
+  // A settings proposal (9B) opens a config PR from the machine's checkout,
+  // after reading its base branch: a few minutes late proposes the same edit,
+  // or answers the PR already open for it.
+  "settings-propose": 300,
 };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
@@ -501,7 +509,7 @@ export function createRemoteHandler({
     await sql(
       `update ralph.command
        set state = 'expired', finished_at = now(),
-           why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' else '60 s' end
+           why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' when 'settings-propose' then '5 min' else '60 s' end
        where id = $1::uuid and project = $2::text and state = 'queued' and expires_at < now()`,
       [id, project],
     );
@@ -532,14 +540,23 @@ export function createRemoteHandler({
     const fields = parsed as Record<string, unknown>;
     // The id is the idempotency key every local write path records the command under.
     const id = newId();
-    const body = JSON.stringify({ ...fields, id, via: "remote" });
-    if (new TextEncoder().encode(body).length > COMMAND_BODY_MAX_BYTES) {
+    const stamped = { ...fields, id, via: "remote" };
+    const body = JSON.stringify(stamped);
+    // Measured as the store's check reads it (jsonb's text, a space after
+    // each ':' and ','), not the compact form, which is shorter.
+    if (jsonbTextBytes(stamped) > COMMAND_BODY_MAX_BYTES) {
       return failure(413, "BodyTooLarge", `a command body is at most ${COMMAND_BODY_MAX_BYTES} bytes`);
     }
     // What a click acts on, for the duplicate window: a loop or agent, or a
     // test-set case (#856), so retiring two cases in turn is two commands.
     const loop = typeof fields.loop === "string" ? fields.loop : typeof fields.name === "string" ? fields.name : typeof fields.case === "string" ? fields.case : null;
     const action = typeof fields.action === "string" ? fields.action : null;
+    // A settings proposal names no loop, agent or case: what it acts on is the
+    // whole edit, so only the same edit is the same click. Two different
+    // proposals within the window are two rows (a fix resent after a refusal,
+    // or another tab's edit), never one answered with the other's outcome.
+    const { id: _stampId, via: _stampVia, ...edit } = fields;
+    const sameBody = WHOLE_BODY_KINDS.includes(kind) ? JSON.stringify(edit) : null;
 
     let row: CommandRow | undefined;
     try {
@@ -551,6 +568,7 @@ export function createRemoteHandler({
            where project = $1::text and kind = $2::text
              and coalesce(body ->> 'loop', body ->> 'name', body ->> 'case') is not distinct from $5::text
              and body ->> 'action' is not distinct from $6::text
+             and ($8::text is null or (body - 'id' - 'via') = $8::text::jsonb)
              and created_at > now() - interval '${DUPLICATE_WINDOW}'
            order by created_at desc limit 1
          ), inserted as (
@@ -561,11 +579,16 @@ export function createRemoteHandler({
            returning ${COMMAND_COLUMNS}
          )
          select * from inserted union all select * from existing`,
-        [project, kind, body, ttlSeconds[kind] ?? COMMAND_TTL_SECONDS[kind], loop, action, id],
+        [project, kind, body, ttlSeconds[kind] ?? COMMAND_TTL_SECONDS[kind], loop, action, id, sameBody],
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("bridge-not-live")) return bridgeNotLive();
+      // A backstop: a body the measure above let through but the store's own
+      // length check refused is still too large, not a server fault.
+      if (message.includes("command_body_check")) {
+        return failure(413, "BodyTooLarge", `a command body is at most ${COMMAND_BODY_MAX_BYTES} bytes`);
+      }
       if (message.includes("rate-limited")) {
         return failure(429, "RateLimited", "this project has had 30 commands in the last minute; wait a moment");
       }

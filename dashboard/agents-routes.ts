@@ -88,7 +88,6 @@ import type {
   GateRunStopAnswer,
   LabelsView,
   LoopRole,
-  ProjectEdit,
   ProjectPromptsView,
   ProjectSettingsView,
   ProposeProjectResult,
@@ -103,9 +102,10 @@ import type {
   VerifierView,
   WorktreesFolderCheck,
   StartResult,
-  WorktreeSetupStepConfig,
 } from "./contracts";
-import { ControlRouteError, LOOP_NAME_SHAPE, invalid, json, optionalText, parseAgentName, readBody } from "./command-requests";
+import { ControlRouteError, LOOP_NAME_SHAPE, invalid, json, optionalText, parseAgentName, parseProjectEdit, readBody } from "./command-requests";
+// The edit's keys moved beside its parser when the remote page began relaying it (9B); re-exported for the parity test.
+export { PROJECT_EDIT_KEYS } from "./command-requests";
 import {
   addAgent,
   addProgress,
@@ -212,10 +212,6 @@ export const SETTINGS_WORKTREES_PATH = "/api/settings/worktrees";
  */
 export const SETTINGS_WORKTREES_CLEANUP_PATH = "/api/settings/worktrees/cleanup";
 
-/** The keys a project settings edit may carry; anything else is refused before `project-config` sees it. */
-export const PROJECT_EDIT_KEYS = ["displayName", "baseBranch", "gates", "requiredChecks", "refuseFiles", "worktreeSetup"] as const;
-/** The same keys as a message names them. */
-const PROJECT_EDIT_NAMES = PROJECT_EDIT_KEYS.map((key) => `'${key}'`).join(", ");
 
 /** Build what agent dispatch runs against for this project. */
 export type AgentsFactory = () => AgentsDeps;
@@ -277,70 +273,6 @@ const requireRole = (raw: Record<string, unknown>): LoopRole => {
     throw invalid(`'role' must be one of ${LOOP_ROLES.join(", ")}; got '${role}'`);
   }
   return role as LoopRole;
-};
-
-/**
- * The shape of a project settings edit, and only the shape: whether a name,
- * branch, gate or path is acceptable is `project-config`'s (or, for a gate
- * name only the ordered list can show, `proposeProject`'s) to say, and it
- * comes back as a `refused` result in its own words.
- */
-const requireProjectEdit = (raw: unknown): ProjectEdit => {
-  if (!isObject(raw)) throw invalid(`the body must be a JSON object with any of ${PROJECT_EDIT_NAMES}`);
-  const unknown = Object.keys(raw).filter((key) => !(PROJECT_EDIT_KEYS as readonly string[]).includes(key));
-  if (unknown.length > 0) throw invalid(`unknown key(s) ${unknown.map((key) => `'${key}'`).join(", ")}: only ${PROJECT_EDIT_NAMES} can be edited`);
-  const edit: ProjectEdit = {};
-  for (const key of ["displayName", "baseBranch"] as const) {
-    if (!(key in raw)) continue;
-    const value = raw[key];
-    if (typeof value !== "string") throw invalid(`'${key}' must be a string`);
-    edit[key] = value;
-  }
-  if ("gates" in raw) {
-    const gates = raw.gates;
-    // Exactly `name` and `command`: another key would be dropped on the way
-    // to the config's object form, and the operator would not see it go.
-    const isGate = (gate: unknown): gate is { name: string; command: string } =>
-      isObject(gate) &&
-      Object.keys(gate).length === 2 &&
-      typeof gate.name === "string" &&
-      typeof gate.command === "string";
-    if (!Array.isArray(gates) || !gates.every(isGate)) {
-      throw invalid("'gates' must be an array of { \"name\": string, \"command\": string } objects, with no other keys");
-    }
-    edit.gates = gates.map((gate) => ({ name: gate.name, command: gate.command }));
-  }
-  for (const key of ["requiredChecks", "refuseFiles"] as const) {
-    if (!(key in raw)) continue;
-    const value = raw[key];
-    if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) throw invalid(`'${key}' must be an array of strings`);
-    edit[key] = [...value];
-  }
-  if ("worktreeSetup" in raw) {
-    const steps = raw.worktreeSetup;
-    // Complete steps, exactly these four keys: the defaults are the config's
-    // to omit, and another key would be dropped without the operator seeing it go.
-    const isStep = (step: unknown): step is WorktreeSetupStepConfig =>
-      isObject(step) &&
-      Object.keys(step).length === 4 &&
-      typeof step.name === "string" &&
-      typeof step.command === "string" &&
-      typeof step.timeoutSeconds === "number" &&
-      typeof step.installsDependencies === "boolean";
-    if (!Array.isArray(steps) || !steps.every(isStep)) {
-      throw invalid(
-        "'worktreeSetup' must be an array of { \"name\": string, \"command\": string, \"timeoutSeconds\": number, \"installsDependencies\": boolean } objects, with no other keys",
-      );
-    }
-    edit.worktreeSetup = steps.map((step) => ({
-      name: step.name,
-      command: step.command,
-      timeoutSeconds: step.timeoutSeconds,
-      installsDependencies: step.installsDependencies,
-    }));
-  }
-  if (Object.keys(edit).length === 0) throw invalid(`send at least one of ${PROJECT_EDIT_NAMES}`);
-  return edit;
 };
 
 /** The shape of a worktrees folder edit: a string sets it, null clears it. Whether the folder will do is the registry's to say. */
@@ -535,7 +467,7 @@ export async function handleAgentRoute(
       return json((await proposeSentinel(deps, raw.rules)) satisfies ProposeSentinelResult);
     }
     if (pathname === SETTINGS_PROJECT_PATH) {
-      const result = await proposeProject(deps, requireProjectEdit(raw));
+      const result = await proposeProject(deps, parseProjectEdit(raw));
       // The strip lists settings PRs from a minute-long cache; the PR this
       // opened must show on the read that follows, not a minute later.
       if (result.outcome === "proposed" || result.outcome === "reused") forgetSettingsPrs();

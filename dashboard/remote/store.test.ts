@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { jsonbTextBytes } from "../contracts";
 import { createTestStore, TEST_BRIDGE_UID, withPsqlVariables, type StoreRole, type TestStore } from "./test-store";
 
 let store: TestStore;
@@ -109,6 +110,21 @@ describe("as ralph_web", () => {
     await expect(
       store.as("ralph_web", "insert into ralph.command (project, kind, body, expires_at, state) values ('web-cols', 'control', '{}', now(), 'claimed')"),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  it("measures a body as its check does: jsonbTextBytes is octet_length(body::text) (9B)", async () => {
+    const bodies: unknown[] = [
+      {},
+      [],
+      { displayName: "Acme app", id: "3f9c1e2a-7b4d-4c1e-9a2b-1c2d3e4f5a6b", via: "remote" },
+      { gates: [{ name: "lint", command: "bun run lint, then: check" }], requiredChecks: ["ci / test (linux, node20)", "a:b"], refuseFiles: [] },
+      { worktreeSetup: [{ name: "install", command: "bun install", timeoutSeconds: 120, installsDependencies: true }], nested: [[1, 2], { a: null, b: false }] },
+      { displayName: "Ñandú — café, \"quoted\" and \\ back", empty: "" },
+    ];
+    for (const body of bodies) {
+      const [row] = await store.owner<{ bytes: number }>("select octet_length($1::text::jsonb::text)::int as bytes", [JSON.stringify(body)]);
+      expect(jsonbTextBytes(body), JSON.stringify(body)).toBe(row!.bytes);
+    }
   });
 
   it("is refused an unknown kind, a body over 4 KB and an expiry over 10 minutes out", async () => {
@@ -241,6 +257,21 @@ describe("as ralph_web", () => {
     await insertCommand("web-open-pr-old", { kind: "eval-set-calibrate", body: { case: "case-1", arms: ["opus", "codex"], axis: "correctness", preferred: "opus", reason: "kept the migration" } });
     await insertCommand("web-open-pr-old", { kind: "eval-improve-propose", body: { run: "eval-abc", goal: "quality" } });
     await expect(insertCommand("web-open-pr-old", { kind: "shell" })).rejects.toThrow(/command_kind_check/);
+  });
+
+  it("takes the settings proposal, and the migration gives it to a store made before it (9B)", async () => {
+    // A store whose check predates the settings kind, as #875's migration left it.
+    await store.owner("alter table ralph.command drop constraint command_kind_check");
+    await store.db.exec(readFileSync(join(import.meta.dirname, "migrations", "20261120-eval-proposal-open-pr-command.sql"), "utf8"));
+    const body = { baseBranch: "release" };
+    await expect(insertCommand("web-settings-old", { kind: "settings-propose", body })).rejects.toThrow(/command_kind_check/);
+    const migration = readFileSync(join(import.meta.dirname, "migrations", "20261201-settings-propose-command.sql"), "utf8");
+    await store.db.exec(migration);
+    // Twice: it is safe to run again.
+    await store.db.exec(migration);
+    await insertCommand("web-settings-old", { kind: "settings-propose", body });
+    await insertCommand("web-settings-old", { kind: "eval-proposal-open-pr", body: { proposal: "prop-1a2b3c4d" } });
+    await expect(insertCommand("web-settings-old", { kind: "shell" })).rejects.toThrow(/command_kind_check/);
   });
 
   it("is refused the 31st command in a minute for one project, not for another", async () => {

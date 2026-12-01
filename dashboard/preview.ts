@@ -78,7 +78,7 @@ import type {
   UsageBarView,
   UsageReport,
 } from "./contracts";
-import { PHASES, type Phase } from "./contracts";
+import { PHASES, type Phase, type ProposeProjectResult } from "./contracts";
 import { composeServer, type ServerDeps } from "./compose";
 import { ONBOARDING_SURFACE } from "./onboarding-adapter";
 import type { ProjectEntry } from "./projects";
@@ -96,7 +96,7 @@ import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
 import { RALPH_HOME } from "../paths";
-import { ControlRouteError, readBody, type DispatchRequest } from "./command-requests";
+import { ControlRouteError, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
 import { matchRoute, type RouteRow } from "./route-table";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
 
@@ -2002,6 +2002,22 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
       if (pathname === "/api/stop-now") return json(stopNow(loop));
       if (pathname === "/api/resume-work") return json(resumeWork(loop));
       return json(control(loop, body.action, body.issue ?? null, body.phase ?? null));
+    }
+    // A Settings proposal (9B) answers a made-up PR after the production
+    // parser accepts it, so the remote page's relayed proposal shows its
+    // outcome; nothing is pushed.
+    if (request.method === "POST" && pathname === "/api/settings/project") {
+      try {
+        parseProjectEdit(await readBody(request));
+      } catch (error) {
+        if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+        throw error;
+      }
+      return json({
+        outcome: "proposed",
+        pr: { url: "https://github.com/example-org/acme-app/pull/1", branch: "ralph-roster/project-settings-preview", state: "open" },
+        warnings: [],
+      } satisfies ProposeProjectResult);
     }
     const perLoop = pathname.match(/^\/api\/loops\/([^/]+)\/(control|checkout)$/);
     if (perLoop) {

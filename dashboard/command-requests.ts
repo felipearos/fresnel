@@ -15,7 +15,18 @@
  * semantics are dispatch's, lifecycle's and `project-config`'s, and are
  * reached through them rather than restated.
  */
-import { CONTROL_COMMANDS, EVAL_AXES, ORDERLY_STOP_KINDS, PHASES, type EvalAxis, type Phase, type RelayedCommandKind, type StopKind } from "./contracts";
+import {
+  CONTROL_COMMANDS,
+  EVAL_AXES,
+  ORDERLY_STOP_KINDS,
+  PHASES,
+  type EvalAxis,
+  type Phase,
+  type ProjectEdit,
+  type RelayedCommandKind,
+  type StopKind,
+  type WorktreeSetupStepConfig,
+} from "./contracts";
 
 /**
  * The actions this dispatch layer owns: `controls.ts`'s whole command
@@ -636,6 +647,80 @@ export function parseEvalImprovePropose(raw: unknown): { run: string; goal: (typ
   return { run, goal: goal as (typeof EVAL_IMPROVE_GOALS)[number] };
 }
 
+/** The keys a project settings edit may carry; anything else is refused before `project-config` sees it. */
+export const PROJECT_EDIT_KEYS = ["displayName", "baseBranch", "gates", "requiredChecks", "refuseFiles", "worktreeSetup"] as const;
+/** The keys the remote function adds to every relayed body (`remote/handler.ts`). */
+const RELAY_STAMPS: readonly string[] = ["id", "via"];
+/** The same keys as a message names them. */
+const PROJECT_EDIT_NAMES = PROJECT_EDIT_KEYS.map((key) => `'${key}'`).join(", ");
+
+/**
+ * The shape of a project settings edit (`POST /api/settings/project`, relayed
+ * as `settings-propose`), and only the shape: whether a name,
+ * branch, gate or path is acceptable is `project-config`'s (or, for a gate
+ * name only the ordered list can show, `proposeProject`'s) to say, and it
+ * comes back as a `refused` result in its own words.
+ */
+export const parseProjectEdit = (raw: unknown): ProjectEdit => {
+  if (!isObject(raw)) throw invalid(`the body must be a JSON object with any of ${PROJECT_EDIT_NAMES}`);
+  // `id` and `via` are what the remote function stamps on a relayed body (the
+  // idempotency key and the writer); they are not edits, and are dropped here.
+  const unknown = Object.keys(raw).filter((key) => !(PROJECT_EDIT_KEYS as readonly string[]).includes(key) && !RELAY_STAMPS.includes(key));
+  if (unknown.length > 0) throw invalid(`unknown key(s) ${unknown.map((key) => `'${key}'`).join(", ")}: only ${PROJECT_EDIT_NAMES} can be edited`);
+  const edit: ProjectEdit = {};
+  for (const key of ["displayName", "baseBranch"] as const) {
+    if (!(key in raw)) continue;
+    const value = raw[key];
+    if (typeof value !== "string") throw invalid(`'${key}' must be a string`);
+    edit[key] = value;
+  }
+  if ("gates" in raw) {
+    const gates = raw.gates;
+    // Exactly `name` and `command`: another key would be dropped on the way
+    // to the config's object form, and the operator would not see it go.
+    const isGate = (gate: unknown): gate is { name: string; command: string } =>
+      isObject(gate) &&
+      Object.keys(gate).length === 2 &&
+      typeof gate.name === "string" &&
+      typeof gate.command === "string";
+    if (!Array.isArray(gates) || !gates.every(isGate)) {
+      throw invalid("'gates' must be an array of { \"name\": string, \"command\": string } objects, with no other keys");
+    }
+    edit.gates = gates.map((gate) => ({ name: gate.name, command: gate.command }));
+  }
+  for (const key of ["requiredChecks", "refuseFiles"] as const) {
+    if (!(key in raw)) continue;
+    const value = raw[key];
+    if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) throw invalid(`'${key}' must be an array of strings`);
+    edit[key] = [...value];
+  }
+  if ("worktreeSetup" in raw) {
+    const steps = raw.worktreeSetup;
+    // Complete steps, exactly these four keys: the defaults are the config's
+    // to omit, and another key would be dropped without the operator seeing it go.
+    const isStep = (step: unknown): step is WorktreeSetupStepConfig =>
+      isObject(step) &&
+      Object.keys(step).length === 4 &&
+      typeof step.name === "string" &&
+      typeof step.command === "string" &&
+      typeof step.timeoutSeconds === "number" &&
+      typeof step.installsDependencies === "boolean";
+    if (!Array.isArray(steps) || !steps.every(isStep)) {
+      throw invalid(
+        "'worktreeSetup' must be an array of { \"name\": string, \"command\": string, \"timeoutSeconds\": number, \"installsDependencies\": boolean } objects, with no other keys",
+      );
+    }
+    edit.worktreeSetup = steps.map((step) => ({
+      name: step.name,
+      command: step.command,
+      timeoutSeconds: step.timeoutSeconds,
+      installsDependencies: step.installsDependencies,
+    }));
+  }
+  if (Object.keys(edit).length === 0) throw invalid(`send at least one of ${PROJECT_EDIT_NAMES}`);
+  return edit;
+};
+
 /** Each relayed command's parser: the one the local route answers its body with. */
 export const COMMAND_PARSERS: Record<RelayedCommandKind, (body: unknown) => unknown> = {
   control: parseControlRequest,
@@ -658,6 +743,7 @@ export const COMMAND_PARSERS: Record<RelayedCommandKind, (body: unknown) => unkn
   "eval-improve-propose": parseEvalImprovePropose,
   "eval-set-calibrate": parseEvalSetCalibrate,
   "eval-proposal-open-pr": parseEvalProposalOpenPr,
+  "settings-propose": parseProjectEdit,
 };
 
 /** An improver proposal's id as `evals-improve.ts` makes it (`prop-1a2b3c4d`); it becomes a CLI argument, so nothing else passes. */

@@ -103,7 +103,7 @@ export const RELAY_SQL = {
   expire: `
     update ralph.command
     set state = 'expired', finished_at = now(),
-        why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' else '60 s' end
+        why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' when 'settings-propose' then '5 min' else '60 s' end
     where state = 'queued' and expires_at <= now() and ${LEASED}
     returning id`,
   /** An intermediate answer on a row still running (restart's wait). */

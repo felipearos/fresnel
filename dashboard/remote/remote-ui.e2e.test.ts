@@ -227,7 +227,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.context().close();
   });
 
-  it("shows local-only affordances disabled, or Settings read only, with its read still on screen", async () => {
+  it("shows local-only affordances disabled, or left out on Settings, with its read still on screen and its config proposed through the machine", async () => {
     // The Settings overview is a relayed snapshot; its gates list draws on the
     // remote page while Run, which executes on the host, stays local-only (#690).
     const overview: ProjectSettingsView = {
@@ -268,27 +268,30 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     expect(await addAgent.isDisabled()).toBe(true);
     expect(await page.getByText(LOCAL_ONLY).count()).toBeGreaterThanOrEqual(1);
 
-    // The project's settings page, at the sidebar's foot: every write there is
-    // local-only, so the page says so once and shows the relayed values as
-    // text, with no input or button to press (Remove project, Clean up
-    // worktrees, Run, the config edits).
+    // The project's settings page, at the sidebar's foot. Its config edits
+    // relay (9B), so Project, Gates and Worktree setup are edited in place
+    // and proposed as one PR through the machine; Remove project, Clean up
+    // worktrees, the folder and Run execute on the host, so they are left out
+    // with a lock where an action would be, never drawn disabled.
     await page.getByRole("link", { name: "Settings", exact: true }).click();
-    await page.getByText("Read only here").waitFor();
+    await page.getByText("Config changes go to the machine as a PR. Run, the worktrees folder and cleanup are local only.").waitFor();
     await page.getByRole("heading", { name: "Gates" }).waitFor();
-    await page.getByText("bun run lint").waitFor();
-    await page.getByRole("listitem").filter({ hasText: "buildkite/preview" }).waitFor();
-    await page.getByRole("listitem").filter({ hasText: ".env" }).waitFor();
-    for (const name of ["Remove project…", "Clean up…", "Run test", "Run lint", "Add gate", "Remove gate test", "Review and open PR"]) {
+    await page.getByText("Run is local only").waitFor();
+    for (const name of ["Remove project…", "Clean up…", "Run test", "Run lint", "Run all", "Change"]) {
       expect(await page.getByRole("button", { name, exact: true }).count(), name).toBe(0);
     }
-    // The config's bands hold no field at all, not one drawn disabled.
-    for (const band of ["#settings-project", "#settings-gates", "#settings-worktrees"]) {
-      const section = page.locator(band);
-      await section.waitFor();
-      for (const role of ["textbox", "checkbox", "spinbutton"] as const) {
-        expect(await section.getByRole(role).count(), `${band} ${role}`).toBe(0);
-      }
-    }
+    const displayName = page.locator("#settings-project").getByRole("textbox", { name: "Display name" });
+    expect(await displayName.inputValue()).toBe("Preview");
+    await page.locator("#settings-gates").getByRole("textbox", { name: "Gate 2 command" }).waitFor();
+    // A relayed proposal: the edit goes to the machine, which answers the PR it opened.
+    await drive("relay", { delayMs: 3000 });
+    await displayName.fill("Preview app");
+    await page.getByRole("button", { name: "Review and open PR" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Open PR against main$/ }).click();
+    await page.getByText("Queued: waiting for the machine to open the PR…").waitFor();
+    await shot(page, "remote-settings-queued.png");
+    await page.getByRole("link", { name: "Open the PR" }).waitFor({ timeout: 15_000 });
+    await drive("relay", { delayMs: 0 });
     await page.getByRole("heading", { name: "Prompts" }).waitFor();
     await page.getByText(".ralph/preview-prompt.md").waitFor();
     await page.getByRole("tab", { name: "coder (as rafa)" }).waitFor();

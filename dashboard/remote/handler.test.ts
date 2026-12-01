@@ -16,7 +16,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import api, { handlerFromEnv } from "../../api/index";
-import { coderRoster, SNAPSHOT_SCHEMA } from "../contracts";
+import { coderRoster, jsonbTextBytes, SNAPSHOT_SCHEMA } from "../contracts";
 import type { BridgeStatusView, ProjectHealthView, RelayAccepted, RelayedCommandView, RuntimeSnapshot, VersionsView } from "../contracts";
 import { createRalphControlAdapter, type Executor } from "../control-adapter";
 import { createRecordsAdapter } from "../records-adapter";
@@ -474,8 +474,6 @@ describe("local-only routes", () => {
     // The sentinel's rules form likewise; only its panel read is relayed.
     ["GET", "/api/p/alpha/agents/sentinel"],
     ["POST", "/api/p/alpha/agents/sentinel"],
-    // Project settings are proposed as a PR opened from the machine.
-    ["POST", "/api/p/alpha/settings/project"],
     // A gate run executes on the machine; only the gates list is relayed.
     ["GET", "/api/p/alpha/settings/gates/run"],
     ["POST", "/api/p/alpha/settings/gates/run"],
@@ -709,6 +707,25 @@ describe("command POSTs", () => {
     expect(await commandsOf("shape")).toEqual([]);
   });
 
+  it("answers 413, not a store error, for a body under 4 KB compact but over it as the store measures jsonb (9B)", async () => {
+    await bridge({ leaseSeconds: 45 });
+    const { post } = remote();
+    // Many short entries: each ',' is one more byte in jsonb's text than in the compact form.
+    const checks = Array.from({ length: 300 }, (_, index) => `c${index}`);
+    const stamped = (edit: Record<string, unknown>) => ({ ...edit, id: "00000000-0000-0000-0000-000000000000", via: "remote" });
+    let edit: Record<string, unknown> = { requiredChecks: checks };
+    // Pad the last entry until the stamped body is just under the cap, compact.
+    const compact = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+    const room = 4096 - compact(stamped(edit));
+    edit = { requiredChecks: [...checks.slice(0, -1), `${checks.at(-1)}${"x".repeat(room - 1)}`] };
+    expect(compact(stamped(edit))).toBe(4095);
+    expect(jsonbTextBytes(stamped(edit))).toBeGreaterThan(4096);
+    const answer = await post("/api/p/jsonb-size/settings/project", edit);
+    expect(answer.status).toBe(413);
+    expect(await answer.json()).toMatchObject({ error: "BodyTooLarge" });
+    expect(await commandsOf("jsonb-size")).toEqual([]);
+  });
+
   describe("a malformed body gets the local route's 400, and no row", () => {
     const local = machine();
     const MALFORMED: [route: string, body: unknown][] = [
@@ -810,6 +827,20 @@ describe("command POSTs", () => {
     expect(await commandsOf("double")).toHaveLength(3);
   });
 
+  it("make one row of a double settings proposal, and two rows of two different ones, within 3 s (9B)", async () => {
+    await bridge({ leaseSeconds: 45 });
+    const { post } = remote();
+    const first = (await (await post("/api/p/double-settings/settings/project", { baseBranch: "main", displayName: "Acme" })).json()) as RelayAccepted;
+    // The same edit, keys in another order: the same click.
+    const again = (await (await post("/api/p/double-settings/settings/project", { displayName: "Acme", baseBranch: "main" })).json()) as RelayAccepted;
+    expect(again.relay.id).toBe(first.relay.id);
+    expect(await commandsOf("double-settings")).toHaveLength(1);
+    // A different edit is its own command, never answered with the first one's outcome.
+    const other = (await (await post("/api/p/double-settings/settings/project", { displayName: "Acme app" })).json()) as RelayAccepted;
+    expect(other.relay.id).not.toBe(first.relay.id);
+    expect(await commandsOf("double-settings")).toHaveLength(2);
+  });
+
   it("set each kind's TTL", async () => {
     await bridge({ leaseSeconds: 45 });
     const { post } = remote();
@@ -827,6 +858,7 @@ describe("command POSTs", () => {
     await post("/api/p/ttl/evals/inbox/dismiss", { entry: "rec-1a2b3c4d" });
     await post("/api/p/ttl/evals/improve/propose", { run: "eval-abc", goal: "quality" });
     await post("/api/p/ttl/evals/proposals/open-pr", { proposal: "prop-1a2b3c4d" });
+    await post("/api/p/ttl/settings/project", { displayName: "Acme app" });
     const ttls = await store.owner<{ kind: string; ttl: number }>(
       "select kind, round(extract(epoch from expires_at - created_at))::int as ttl from ralph.command where project = 'ttl' order by kind",
     );
@@ -845,6 +877,7 @@ describe("command POSTs", () => {
       { kind: "eval-set-keep", ttl: 60 },
       { kind: "eval-set-retire", ttl: 60 },
       { kind: "mark-read", ttl: 600 },
+      { kind: "settings-propose", ttl: 300 },
     ]);
   });
 
@@ -1069,6 +1102,7 @@ describe("every route-table row is answered as its kind says", () => {
     "eval-improve-propose": { run: "eval-abc", goal: "cost" },
     "eval-set-calibrate": { case: "loggd-12", arms: ["opus", "codex"], axis: "correctness", preferred: "opus", reason: "it kept the migration" },
     "eval-proposal-open-pr": { proposal: "prop-1a2b3c4d" },
+    "settings-propose": { baseBranch: "release" },
   };
   const REMOTE_ONLY: Record<RemoteOnlyServes, [status: number, error: string | null]> = {
     bridge: [200, null],

@@ -104,6 +104,9 @@ const NO_ENTRY = bad("'entry' is required: the inbox entry's id");
 const NO_THROUGH = bad("'through' is required: the time of the newest alert the operator has seen, as an ISO timestamp");
 const MARK_NO_LOOP = bad("'loop' is required: name the loop whose alerts to mark read");
 
+const EDIT_NAMES = "'displayName', 'baseBranch', 'gates', 'requiredChecks', 'refuseFiles', 'worktreeSetup'";
+const NOT_AN_EDIT = bad(`the body must be a JSON object with any of ${EDIT_NAMES}`);
+
 /** Bodies 0–5 are refused the same way by every loop-naming parser but for the "no loop" message. */
 const loopless = (noLoop: Verdict): Verdict[] => [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, noLoop, noLoop, LOOP_STRING];
 /** Bodies 6–33 for a parser that reads only the loop. */
@@ -248,6 +251,14 @@ const EXPECTED: Record<RelayedCommandKind, Verdict[]> = {
   "eval-set-calibrate": [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, ...Array.from({ length: 35 }, () => NO_CASE_ID)],
   // No body above names a proposal.
   "eval-proposal-open-pr": [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, ...Array.from({ length: 35 }, () => bad("'proposal' is required: the improver proposal's id"))],
+  // A settings proposal (9B) takes only the six edit keys: `{}` edits nothing,
+  // and every other body above names keys it refuses, all but the relay's
+  // own `id` stamp.
+  "settings-propose": [
+    NOT_AN_EDIT, NOT_AN_EDIT, NOT_AN_EDIT,
+    bad(`send at least one of ${EDIT_NAMES}`),
+    ...BODIES.slice(4).map((body) => bad(`unknown key(s) ${Object.keys(body as object).filter((key) => key !== "id").map((key) => `'${key}'`).join(", ")}: only ${EDIT_NAMES} can be edited`)),
+  ],
 };
 
 describe("COMMAND_PARSERS", () => {
@@ -518,5 +529,38 @@ describe("the Test set's curation commands (#856)", () => {
       [{ case: "loggd-12", command: "x".repeat(2001) }, "'command' is at most 2000 characters"],
     ];
     for (const [body, message] of refused) expect(verdict(() => COMMAND_PARSERS["eval-set-check"](body))).toEqual(bad(message));
+  });
+});
+
+describe("the Settings proposal relayed from the remote page (9B)", () => {
+  const propose = COMMAND_PARSERS["settings-propose"];
+  const stamped = { id: "3f9c1e2a-7b4d-4c1e-9a2b-1c2d3e4f5a6b", via: "remote" };
+
+  it("accepts the combined edit, dropping the relay's stamps, and copies only the known fields", () => {
+    const edit = {
+      displayName: "Acme app",
+      baseBranch: "main",
+      gates: [{ name: "lint", command: "bun run lint" }],
+      requiredChecks: ["ci / test"],
+      refuseFiles: [".env.local"],
+      worktreeSetup: [{ name: "install", command: "bun install", timeoutSeconds: 120, installsDependencies: true }],
+    };
+    expect(verdict(() => propose({ ...edit, ...stamped }))).toEqual(ok(edit));
+    expect(verdict(() => propose({ baseBranch: "release", ...stamped }))).toEqual(ok({ baseBranch: "release" }));
+  });
+
+  it("refuses a body that edits nothing, or carries a key beyond the edit and the stamps", () => {
+    expect(verdict(() => propose(stamped))).toEqual(bad(`send at least one of ${EDIT_NAMES}`));
+    expect(verdict(() => propose({ baseBranch: "main", merge: true }))).toEqual(bad(`unknown key(s) 'merge': only ${EDIT_NAMES} can be edited`));
+    expect(verdict(() => propose({ gates: [{ name: "lint", command: "x", shell: "sh" }] }))).toEqual(
+      bad("'gates' must be an array of { \"name\": string, \"command\": string } objects, with no other keys"),
+    );
+    expect(verdict(() => propose({ requiredChecks: ["ci", 3] }))).toEqual(bad("'requiredChecks' must be an array of strings"));
+    expect(verdict(() => propose({ worktreeSetup: [{ name: "x", command: "y", timeoutSeconds: "120", installsDependencies: false }] }))).toEqual(
+      bad(
+        "'worktreeSetup' must be an array of { \"name\": string, \"command\": string, \"timeoutSeconds\": number, \"installsDependencies\": boolean } objects, with no other keys",
+      ),
+    );
+    expect(verdict(() => propose({ displayName: 7 }))).toEqual(bad("'displayName' must be a string"));
   });
 });
