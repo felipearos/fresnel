@@ -31,7 +31,9 @@ function memoryStore(text: string | null = null): ClosedCensusStore & { text: st
 
 const issue = (number: number, body = ""): TrackerClosedIssue => ({ number, title: `Issue ${number}`, body });
 const cacheText = (issues: TrackerClosedIssue[], over: Record<string, unknown> = {}): string =>
-  JSON.stringify({ version: 1, scope: REPO, syncedAt: new Date(T0).toISOString(), issues, ...over });
+  // `fullAt` is now by default: the adapter tests run on the real clock, and a
+  // cache whose last full read is a day old is refreshed in full by design.
+  JSON.stringify({ version: 1, scope: REPO, syncedAt: new Date(T0).toISOString(), fullAt: new Date().toISOString(), issues, ...over });
 
 /** An adapter over a scripted gh: the full read and the delta answer what the test says. */
 function adapter(store: ClosedCensusStore, answers: { full?: unknown[]; delta?: unknown[] | Error }) {
@@ -173,6 +175,13 @@ describe("the GitHub closed census through the cache", () => {
     expect(JSON.parse(store.text!).issues).toEqual([issue(5), issue(1)]);
   });
 
+  it("reads in full when the delta's rows carry no state", async () => {
+    const store = memoryStore(cacheText([issue(1)]));
+    const { calls, tracker } = adapter(store, { full: [issue(5), issue(1)], delta: [issue(5)] });
+    expect(await tracker.closedIssues()).toEqual([issue(5), issue(1)]);
+    expect(calls.at(-1)).toEqual(FULL_ARGV);
+  });
+
   it("cuts a merged result to the limit, newest first", async () => {
     const store = memoryStore(cacheText([issue(3), issue(2), issue(1)]));
     const result = await syncClosedIssues({
@@ -183,6 +192,49 @@ describe("the GitHub closed census through the cache", () => {
       delta: async () => [{ ...issue(4), state: "CLOSED" }],
     });
     expect(result.map((closed) => closed.number)).toEqual([4, 3, 2]);
+  });
+});
+
+describe("the full-read ceiling", () => {
+  const HOUR = 60 * 60 * 1000;
+  const run = (store: ClosedCensusStore, at: number, calls: string[]) =>
+    syncClosedIssues({
+      store,
+      scope: REPO,
+      limit: 1000,
+      now: () => at,
+      full: async () => {
+        calls.push("full");
+        return [issue(2), issue(1)];
+      },
+      delta: async () => {
+        calls.push("delta");
+        return [];
+      },
+    });
+
+  it("reads in full again once the last full read is six hours old", async () => {
+    const store = memoryStore(cacheText([issue(1)], { fullAt: new Date(T0).toISOString() }));
+    const calls: string[] = [];
+    expect(await run(store, T0 + 6 * HOUR, calls)).toEqual([issue(2), issue(1)]);
+    expect(calls).toEqual(["full"]);
+    expect(JSON.parse(store.text!).fullAt).toBe(new Date(T0 + 6 * HOUR).toISOString());
+  });
+
+  it("keeps the last full read's time across delta syncs", async () => {
+    const store = memoryStore(cacheText([issue(1)], { fullAt: new Date(T0).toISOString() }));
+    const calls: string[] = [];
+    await run(store, T0 + 5 * HOUR, calls);
+    expect(calls).toEqual(["delta"]);
+    expect(JSON.parse(store.text!).fullAt).toBe(new Date(T0).toISOString());
+    expect(JSON.parse(store.text!).syncedAt).toBe(new Date(T0 + 5 * HOUR).toISOString());
+  });
+
+  it("treats a cache with no full-read time as a miss", async () => {
+    const store = memoryStore(cacheText([issue(1)], { fullAt: undefined }));
+    const calls: string[] = [];
+    await run(store, T0, calls);
+    expect(calls).toEqual(["full"]);
   });
 });
 

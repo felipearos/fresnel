@@ -31,6 +31,8 @@ interface CensusCache {
   version: 1;
   scope: string;
   syncedAt: string;
+  /** When the last full read ran; past `FULL_REFRESH_MS` the next read is full again. */
+  fullAt: string;
   issues: TrackerClosedIssue[];
 }
 
@@ -40,6 +42,13 @@ interface CensusCache {
  * twice costs nothing, missing a close would hide it until the next full read.
  */
 const DELTA_MARGIN_MS = 10 * 60 * 1000;
+
+/**
+ * A full read at least this often. A delta can only add what search returns,
+ * so anything it cannot see (an issue transferred or deleted, a change the
+ * index never surfaced) is bounded to a few hours rather than kept for ever.
+ */
+const FULL_REFRESH_MS = 6 * 60 * 60 * 1000;
 
 /** The cache file, in git's common dir: one per project, shared by every worktree and loop. */
 export function closedCensusPath(gitDir = process.cwd()): string {
@@ -99,6 +108,7 @@ function readCache(store: ClosedCensusStore, scope: string): CensusCache | null 
     if (typeof cache !== "object" || cache === null) return null;
     if (cache.version !== 1 || cache.scope !== scope) return null;
     if (typeof cache.syncedAt !== "string" || Number.isNaN(Date.parse(cache.syncedAt))) return null;
+    if (typeof cache.fullAt !== "string" || Number.isNaN(Date.parse(cache.fullAt))) return null;
     if (!Array.isArray(cache.issues) || !cache.issues.every(isIssue)) return null;
     return cache as CensusCache;
   } catch {
@@ -129,8 +139,8 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
   // inside the next delta's window rather than behind it.
   const startedAt = now();
 
-  const save = (issues: TrackerClosedIssue[]): void => {
-    const cache: CensusCache = { version: 1, scope, syncedAt: new Date(startedAt).toISOString(), issues };
+  const save = (issues: TrackerClosedIssue[], fullAt: string): void => {
+    const cache: CensusCache = { version: 1, scope, syncedAt: new Date(startedAt).toISOString(), fullAt, issues };
     try {
       store.save(JSON.stringify(cache));
     } catch (error) {
@@ -139,12 +149,12 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
   };
   const fullRead = async (): Promise<TrackerClosedIssue[]> => {
     const issues = await options.full();
-    save(issues);
+    save(issues, new Date(startedAt).toISOString());
     return issues;
   };
 
   const cache = readCache(store, scope);
-  if (cache === null) return fullRead();
+  if (cache === null || startedAt - Date.parse(cache.fullAt) >= FULL_REFRESH_MS) return fullRead();
 
   let changed: ClosedCensusDeltaIssue[];
   try {
@@ -153,7 +163,9 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
     return fullRead();
   }
   // At the bound the search may have cut changes off; only a full read is sure.
-  if (changed.length >= limit) return fullRead();
+  // A reply that is not a list of issues with a state is no answer either.
+  if (!Array.isArray(changed) || changed.length >= limit) return fullRead();
+  if (!changed.every((issue) => isIssue(issue) && typeof issue.state === "string")) return fullRead();
 
   const merged = new Map(cache.issues.map((issue) => [issue.number, issue]));
   for (const issue of changed) {
@@ -165,6 +177,6 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
   }
   // Newest first and cut to the bound, so the oldest fall out as they do in the full read.
   const issues = [...merged.values()].sort((a, b) => b.number - a.number).slice(0, limit);
-  save(issues);
+  save(issues, cache.fullAt);
   return issues;
 }

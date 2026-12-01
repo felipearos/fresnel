@@ -2474,6 +2474,19 @@ gate logs "GitHub rate-limited the frontier read" and waits its poll interval,
 doubling per throttled poll up to `RALPH_GATE_RATE_LIMIT_MAX_SECONDS` (1800),
 with ±25% jitter. See `frontier/github-rate-limit.ts`.
 
+The closed issues (the census that resolves a parent spec's children and
+whether a blocker is closed) are cached in
+`<git-common-dir>/ralph-closed-census.json`, one file every worktree and loop
+of the project shares (#115). A warm read asks GitHub only for the issues
+updated since the last sync, minus a ten-minute margin, merges the ones closed
+or edited and drops the ones reopened; the full 1000-issue read took 8.7 s of
+a 9.7 s frontier read on a large repo, and `--take-one` reads this census too.
+A missing, unreadable or malformed cache, a failed delta, a delta that reaches
+the 1000-issue bound, or a last full read six hours old all fall back to the
+full read and rewrite the file (write-then-rename, so concurrent loops never
+leave a torn one). Deleting the file is always safe. Linear and Jira projects
+read their closed issues as before. See `tracker/closed-census.ts`.
+
 An iteration yields at each boundary between its five phases (select,
 implement, verify, review, finish): it writes a handoff note
 (`.ralph/logs/phase-<n>-<phase>.md`) and ends with
