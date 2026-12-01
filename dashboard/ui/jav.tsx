@@ -8,7 +8,7 @@
  * it refuses.
  */
 import { useEffect, useState } from "react";
-import { CircleAlert, CircleCheck, Info, Plus, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, Info, Plus, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
 
 import type { JavConfigView, JavSaveResult, JavView } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -22,15 +22,19 @@ import {
   DEFAULT_ROUTE,
   addLabel,
   idleLoops,
+  javChangedCount,
   labelHint,
   needsTriager,
   removeLabel,
   sameConfig,
   setEnabled,
+  starterConfig,
+  starterLabels,
   strandedLabels,
   toggleRoute,
 } from "./jav-model";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
+import { DirtyNote, SaveBanner } from "./rules-ui";
 import type { CommandError } from "./command-model";
 import { useJav } from "./use-reads";
 
@@ -50,8 +54,10 @@ type SaveState =
  */
 export function JavSettings({
   intake = { untriaged: null, triagers: [] },
+  onDirtyChange,
 }: {
   intake?: { untriaged: number | null; triagers: readonly string[] };
+  onDirtyChange?: (dirty: number) => void;
 } = {}) {
   // The read goes through the store (#614); the save goes through the command module (#621).
   const jav = useJav();
@@ -72,11 +78,17 @@ export function JavSettings({
     if (read) setDraft(read.config);
   }, [read]);
 
+  // At least 1 whenever the configs differ at all (a reorder counts no label or tick), so the note never says "no unsaved" over an enabled Save.
+  // Judged exactly as `dirty` below (a failed re-read ends the wait too), so the note and the close guard never disagree with Save.
+  const waiting = read !== null && read === superseded && jav.read.state !== "error";
+  const changes = read && draft && !waiting && !sameConfig(draft, read.config) ? Math.max(1, javChangedCount(draft, read.config)) : 0;
+  useEffect(() => onDirtyChange?.(changes), [changes, onDirtyChange]);
+
   if (loadError) {
     return (
       <Alert variant="destructive" className="bg-transparent">
         <CircleAlert />
-        <AlertTitle>Jav could not be read</AlertTitle>
+        <AlertTitle>The routing could not be read</AlertTitle>
         <AlertDescription>
           <p className="whitespace-pre-wrap">{loadError}</p>
         </AlertDescription>
@@ -94,8 +106,9 @@ export function JavSettings({
   }
 
   // A failed re-read keeps the superseded data as its last, so it must end the wait too, or Save would stay held.
-  const pending = read === superseded && jav.read.state !== "error";
+  const pending = waiting;
   const dirty = !pending && !sameConfig(draft, read.config);
+  const starter = starterLabels(draft, read.reserved);
   const edit = (next: JavConfigView) => {
     setDraft(next);
     if (save.kind !== "saving") setSave({ kind: "idle" });
@@ -131,6 +144,9 @@ export function JavSettings({
 
   return (
     <div className="space-y-6">
+      {save.kind === "saved" && !dirty && (
+        <SaveBanner notice={{ tone: "good", text: `Saved at ${save.at.toLocaleTimeString()}. Loops use it from their next ticket.` }} />
+      )}
       {read.problems.length > 0 && !dirty && !pending && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
@@ -149,7 +165,7 @@ export function JavSettings({
         <Checkbox
           className="mt-0.5"
           checked={draft.enabled}
-          onCheckedChange={(checked) => edit(setEnabled(draft, checked === true))}
+          onCheckedChange={(checked) => edit(setEnabled(draft, checked === true, read.reserved))}
         />
         <span className="space-y-1">
           <span className="block text-sm font-medium">Route tickets by difficulty</span>
@@ -160,6 +176,27 @@ export function JavSettings({
           </span>
         </span>
       </label>
+
+      {draft.labels.length === 0 && starter.length > 0 && (
+        <section className="space-y-2 border p-4">
+          <h3 className="text-sm font-medium">Start from the usual labels</h3>
+          <p className="text-sm text-muted-foreground">
+            Adds{" "}
+            {starter.map((label, index) => (
+              <span key={label}>
+                {index > 0 && (index === starter.length - 1 ? " and " : ", ")}
+                <span className="font-mono">{label}</span>
+              </span>
+            ))}
+            , taken by every coder through the <span className="font-mono">any other coder</span> row. To specialise a loop, tick
+            the labels it should take on its own row: it then takes only those.
+          </p>
+          <Button size="sm" onClick={() => edit(starterConfig(draft, read.reserved))}>
+            <Sparkles />
+            Use {starter.map((label) => label.replace(/^difficulty:/, "")).join(" / ")}
+          </Button>
+        </section>
+      )}
 
       <section className="space-y-3">
         <h3 className="text-sm font-medium">Difficulty labels</h3>
@@ -334,18 +371,7 @@ export function JavSettings({
           <RotateCcw />
           Discard
         </Button>
-        <span className="ml-auto text-xs text-muted-foreground">
-          {dirty ? (
-            "Unsaved changes."
-          ) : save.kind === "saved" ? (
-            <span className="inline-flex items-center gap-1.5 text-status-good">
-              <CircleCheck className="size-3.5" />
-              Saved {save.at.toLocaleTimeString()}
-            </span>
-          ) : (
-            "No unsaved changes."
-          )}
-        </span>
+        <DirtyNote dirty={dirty ? changes : 0} />
       </div>
     </div>
   );

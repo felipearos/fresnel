@@ -183,6 +183,15 @@ describe("the sentinel's reads and its rules edit", () => {
     expect(JSON.parse(call?.input ?? "")).toEqual(SENTINEL_RULE_DEFAULTS);
   });
 
+  it("sets up a block over stdin with --connect-sentinel --loop name --at ref", async () => {
+    const { agents, recorder } = sentinelAdapter(ok("{\"connected\":true}\n"));
+    const connection = { reporter: { kind: "sentry", org: "o", project: "p" } };
+    expect(await agents.connectAgent("sentinel", connection, "sent", "origin/main")).toEqual({ ok: true, value: "{\"connected\":true}\n" });
+    const [call] = recorder.calls.map((entry) => entry.invocation);
+    expect(call?.args).toEqual(["/nonexistent/cli/project-config.ts", "--connect-sentinel", "--loop", "sent", "--at", "origin/main"]);
+    expect(JSON.parse(call?.input ?? "")).toEqual(connection);
+  });
+
   it("quotes project-config's refusal of a rules edit", async () => {
     const { agents } = sentinelAdapter({ status: 1, stdout: "", stderr: "project-config: sentinel.minEvents must be a positive integer\n" });
     expect(await agents.editSentinel({ ...SENTINEL_RULE_DEFAULTS, minEvents: 0 }, "origin/main")).toEqual({

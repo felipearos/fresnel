@@ -2,7 +2,19 @@
 import { describe, expect, it } from "vitest";
 
 import { SENTINEL_RULE_DEFAULTS } from "../contracts";
-import { formFromView, formProblems, rulesFromForm, saveNotice, switchRules, type SentinelForm } from "./sentinel-form-model";
+import {
+  applySentinelPreset,
+  fieldProblems,
+  formFromView,
+  formProblems,
+  rulesFromForm,
+  saveNotice,
+  sentinelChangedCount,
+  sentinelPresetOf,
+  sentinelPresetSummary,
+  switchRules,
+  type SentinelForm,
+} from "./sentinel-form-model";
 
 const DEFAULT_FORM: SentinelForm = {
   enabled: true,
@@ -97,5 +109,39 @@ describe("switchRules (#789)", () => {
   it("is seeded from the base branch's `enabled`, on when absent", () => {
     expect(formFromView({ enabled: false }).enabled).toBe(false);
     expect(formFromView({}).enabled).toBe(true);
+  });
+});
+
+describe("fieldProblems", () => {
+  it("reaches the same verdict as formProblems, in plain words", () => {
+    const cases = [DEFAULT_FORM, edit({ lookbackHours: "0" }), edit({ minEvents: "1.5" }), edit({ maxPerDay: "" }), edit({ mode: "loud" })];
+    for (const form of cases) expect(Object.keys(fieldProblems(form)).length > 0).toBe(formProblems(form).length > 0);
+    expect(fieldProblems(edit({ minEvents: "1.5" }))).toEqual({ minEvents: "Enter a whole number, 1 or more." });
+  });
+});
+
+describe("sensitivity presets", () => {
+  it("reads the defaults as Balanced, sets only the incident bar, and stays valid", () => {
+    expect(sentinelPresetOf(DEFAULT_FORM)).toBe("balanced");
+    expect(sentinelPresetOf(edit({ minUsers: "9" }))).toBe("custom");
+    for (const preset of ["relaxed", "balanced", "strict"] as const) {
+      const form = applySentinelPreset(edit({ maxPerDay: "3" }), preset);
+      expect(sentinelPresetOf(form)).toBe(preset);
+      expect(form.maxPerDay).toBe("3");
+      expect(formProblems(form)).toEqual([]);
+    }
+  });
+});
+
+describe("sentinelChangedCount", () => {
+  it("counts changed rule fields by value, never the switch", () => {
+    expect(sentinelChangedCount(edit({ enabled: false, lookbackHours: "24.0" }), DEFAULT_FORM)).toBe(0);
+    expect(sentinelChangedCount(applySentinelPreset(DEFAULT_FORM, "strict"), DEFAULT_FORM)).toBe(2);
+  });
+});
+
+describe("sentinelPresetSummary", () => {
+  it("says either bar qualifies, as the gate reads them", () => {
+    expect(sentinelPresetSummary({ minEvents: "10", minUsers: "1" })).toBe("10 events or 1 user");
   });
 });

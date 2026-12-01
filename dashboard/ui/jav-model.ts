@@ -6,12 +6,33 @@
  */
 import type { JavConfigView } from "../contracts";
 
-/** What a first switch-on offers, so the operator starts from the usual pair. */
-export const SUGGESTED_LABELS = ["difficulty:easy", "difficulty:hard"];
+/** What the starter (and a first switch-on) offers, so the operator starts from the usual three. */
+export const SUGGESTED_LABELS = ["difficulty:easy", "difficulty:medium", "difficulty:hard"];
 
-export function setEnabled(config: JavConfigView, enabled: boolean): JavConfigView {
-  const labels = enabled && config.labels.length === 0 ? [...SUGGESTED_LABELS] : config.labels;
-  return { ...config, enabled, labels };
+/**
+ * The one-click starter: the suggested labels, less any the loop already uses
+ * (`reserved`) or the config already lists, with every coder taking all of
+ * them through the `default` route. A routing that drains every label and
+ * idles no loop, so the page opens on something it can save and the operator
+ * specialises by unticking, rather than building the grid cell by cell.
+ * Routes a loop already has are kept: they still win over `default`.
+ */
+export function starterConfig(config: JavConfigView, reserved: readonly string[] = []): JavConfigView {
+  const added = starterLabels(config, reserved);
+  const labels = [...config.labels, ...added];
+  const fallback = config.routes[DEFAULT_ROUTE] ?? [];
+  const routes = { ...config.routes, [DEFAULT_ROUTE]: labels.filter((label) => fallback.includes(label) || added.includes(label)) };
+  return { ...config, labels, routes };
+}
+
+/** The labels the starter would add: the suggested ones the loop does not reserve and the config does not list. */
+export const starterLabels = (config: JavConfigView, reserved: readonly string[] = []): string[] =>
+  SUGGESTED_LABELS.filter((label) => !reserved.includes(label) && !config.labels.includes(label));
+
+export function setEnabled(config: JavConfigView, enabled: boolean, reserved: readonly string[] = []): JavConfigView {
+  // A first switch-on starts from the starter, not from bare labels nobody takes.
+  if (enabled && config.labels.length === 0) return { ...starterConfig(config, reserved), enabled };
+  return { ...config, enabled };
 }
 
 export function addLabel(config: JavConfigView, label: string): JavConfigView {
@@ -89,3 +110,22 @@ export const needsTriager = (
 ): boolean => config.enabled && (intake.untriaged ?? 0) > 0 && intake.triagers.length === 0;
 
 export const sameConfig = (a: JavConfigView, b: JavConfigView): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * How many edits separate two routings, for the sheet's "n unsaved" and its
+ * close guard: the switch, each label added or removed, and each loop–label
+ * tick that differs. A removed label's ticks go with it, so they are not
+ * counted twice.
+ */
+export function javChangedCount(a: JavConfigView, b: JavConfigView): number {
+  const labelDiff = a.labels.filter((label) => !b.labels.includes(label)).length + b.labels.filter((label) => !a.labels.includes(label)).length;
+  const shared = a.labels.filter((label) => b.labels.includes(label));
+  const loops = new Set([...Object.keys(a.routes), ...Object.keys(b.routes)]);
+  let ticks = 0;
+  for (const loop of loops) {
+    for (const label of shared) {
+      if ((a.routes[loop] ?? []).includes(label) !== (b.routes[loop] ?? []).includes(label)) ticks += 1;
+    }
+  }
+  return (a.enabled === b.enabled ? 0 : 1) + labelDiff + ticks;
+}

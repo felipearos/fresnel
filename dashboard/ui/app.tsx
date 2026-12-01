@@ -23,9 +23,6 @@ import {
   Lightbulb,
   ListTodo,
   RotateCcw,
-  Route as RouteIcon,
-  ShieldCheck,
-  Siren,
   Tag,
   TriangleAlert,
   UserRound,
@@ -46,12 +43,11 @@ import type {
   ProjectView,
   StopKind,
 } from "../contracts";
-import { ROLE_PANELS, triagers } from "../contracts";
+import { ROLE_PANELS } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { StatesGallery } from "./states";
 import {
   Card,
@@ -100,10 +96,8 @@ import { FollowingPanel } from "./following";
 import { SentinelPanel } from "./sentinel-panel";
 import { LearningsPanel } from "./learnings";
 import { EvalsPage } from "./evals";
-import { JavSettings } from "./jav";
-import { VerifierSettings } from "./verifier";
-import { SentinelSettings } from "./sentinel";
 import { ConfigOffNote } from "./agent-switch";
+import { AgentsMenu } from "./agents-menu";
 import { IssueLink, LabelText } from "./label";
 import { PluginDoctor } from "./doctor";
 import { AuditHistory, NotificationsOverview, NotificationsPanel } from "./feed";
@@ -865,94 +859,6 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
     <Controls entry={entry} status={control.read.state === "ready" ? control.read.data : null} onSent={refresh} contextMenu navigate={navigate}>
       <LoopCard entry={entry} />
     </Controls>
-  );
-}
-
-/** The dashboard's routing sheet, opened from the top bar. */
-function RoutingSheet({ data }: { data: DashboardOverview | null }) {
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button size="sm" variant="outline">
-          <RouteIcon className="size-3.5" />
-          Routing
-        </Button>
-      </SheetTrigger>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
-        <SheetHeader className="border-b pr-12">
-          <SheetTitle>Jav: difficulty routing</SheetTitle>
-          <SheetDescription>
-            Send each difficulty label to the loops that should take it, e.g. hard tickets to the loops on a frontier
-            model.
-          </SheetDescription>
-        </SheetHeader>
-        <div className="p-4">
-          <JavSettings
-            intake={{
-              untriaged: data?.frontier?.view?.untriaged.length ?? null,
-              triagers: triagers(data?.loops ?? []).map((entry) => entry.loop),
-            }}
-          />
-        </div>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-/**
- * The verifier's rules sheet, opened from the top bar. Only offered when a loop
- * holds the verifier role (a project without one has nothing to configure),
- * and only locally.
- */
-function VerifierSheet({ data }: { data: DashboardOverview | null }) {
-  // The remote dashboard serves no verifier route: the sheet would open on a 404.
-  if (isRemote() || !(data?.loops ?? []).some((entry) => entry.role === "verifier")) return null;
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button size="sm" variant="outline">
-          <ShieldCheck className="size-3.5" />
-          Verifier
-        </Button>
-      </SheetTrigger>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
-        <SheetHeader className="border-b pr-12">
-          <SheetTitle>Verifier: rules</SheetTitle>
-          <SheetDescription>How the verifier judges a merge in production, and what it may do about one.</SheetDescription>
-        </SheetHeader>
-        <div className="p-4">
-          <VerifierSettings />
-        </div>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-/**
- * The sentinel's rules sheet, beside the verifier's: offered only when a loop
- * holds the sentinel role, and only locally.
- */
-function SentinelSheet({ data }: { data: DashboardOverview | null }) {
-  // The remote dashboard serves no sentinel rules route: the sheet would open on a 404.
-  if (isRemote() || !(data?.loops ?? []).some((entry) => entry.role === "sentinel")) return null;
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button size="sm" variant="outline">
-          <Siren className="size-3.5" />
-          Sentinel
-        </Button>
-      </SheetTrigger>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
-        <SheetHeader className="border-b pr-12">
-          <SheetTitle>Sentinel: rules</SheetTitle>
-          <SheetDescription>Which production errors the sentinel turns into tickets, and how many a day.</SheetDescription>
-        </SheetHeader>
-        <div className="p-4">
-          <SentinelSettings />
-        </div>
-      </SheetContent>
-    </Sheet>
   );
 }
 
@@ -2117,9 +2023,8 @@ function ProjectApp({
                   </div>
                   {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
                   <ProjectSleepToggle project={project} />
-                  <VerifierSheet data={feed.state === "loading" ? null : feed.data} />
-                  <SentinelSheet data={feed.state === "loading" ? null : feed.data} />
-                  <RoutingSheet data={feed.state === "loading" ? null : feed.data} />
+                  {/* Verifier, Sentinel and Difficulty routing, each with its state, behind one button. */}
+                  <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
                 </div>
               )}
             </header>

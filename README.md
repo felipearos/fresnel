@@ -1861,7 +1861,7 @@ check-ins`. Watches already open stay in the store, and their check-ins due
 meanwhile are handed over, late, once it is on again. A session still running
 when it was switched off cannot record a decision (`checkin.ts decide` exits
 3) or reach production (`acceptance.ts` exits 3, inconclusive). The
-dashboard's Verifier sheet has an On/Off switch that saves at once, through
+dashboard's Verifier sheet has a kill switch (Turn off, Turn on) that saves at once, through
 the same commit-or-PR path as the rules (`ralph: verifier rules — enabled
 true → false`), and the verifier's card says `Off: disabled in config`.
 
@@ -2011,7 +2011,7 @@ handed to a session; each poll logs `sentinel-gate: disabled in config — not
 polling Sentry`. A session still running when it was switched off cannot
 record its draft (`issue.ts draft` exits 3). Issues that qualified while it
 was off are picked up afterwards if they are still inside `lookbackHours`.
-The dashboard's Sentinel sheet has an On/Off switch that saves at once,
+The dashboard's Sentinel sheet has a kill switch (Turn off, Turn on) that saves at once,
 through the same commit-or-PR path as the rules (`ralph: sentinel rules —
 enabled true → false`), and the Sentinel panel and the sentinel's card say
 `Off: disabled in config`.

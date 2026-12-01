@@ -2,7 +2,20 @@
 import { describe, expect, it } from "vitest";
 
 import { VERIFIER_RULE_DEFAULTS } from "../contracts";
-import { formFromView, formProblems, rulesFromForm, saveNotice, switchRules, type VerifierForm } from "./verifier-model";
+import {
+  applyVerifierPreset,
+  fieldProblems,
+  formFromView,
+  formProblems,
+  rulesFromForm,
+  saveNotice,
+  switchRules,
+  verifierChangedCount,
+  verifierPresetOf,
+  verifierPresetSummary,
+  VERIFIER_PRESETS,
+  type VerifierForm,
+} from "./verifier-model";
 
 const DEFAULT_FORM: VerifierForm = {
   enabled: true,
@@ -108,5 +121,65 @@ describe("switchRules (#789)", () => {
 
   it("sends nothing when the base branch's rules would be refused", () => {
     expect(switchRules({ follow: { loopPrs: false, humanPrs: false } }, false)).toBeNull();
+  });
+});
+
+describe("fieldProblems", () => {
+  const cases: VerifierForm[] = [
+    DEFAULT_FORM,
+    edit({ windowHours: "0", checkIns: "1" }),
+    edit({ checkIns: " " }),
+    edit({ checkIns: "1, x" }),
+    edit({ checkIns: "6, 6" }),
+    edit({ checkIns: "1, 48" }),
+    revert({ rateFactor: "1" }),
+    revert({ minEvents: "0" }),
+    revert({ minUsers: "1.5" }),
+    edit({ follow: { loopPrs: false, humanPrs: false } }),
+    edit({ mode: "loud" }),
+  ];
+
+  it("reaches the same verdict as formProblems on every case", () => {
+    for (const form of cases) {
+      expect(Object.keys(fieldProblems(form)).length > 0, JSON.stringify(form)).toBe(formProblems(form).length > 0);
+    }
+  });
+
+  it("points at the field and says it in plain words, with no config path", () => {
+    expect(fieldProblems(edit({ checkIns: "1, 48" }))).toEqual({ checkIns: "48 h is past the 24 h watch window." });
+    expect(fieldProblems(edit({ checkIns: "6, 6" }))).toEqual({ checkIns: "Each check-in must come after the one before: 6 h follows 6 h." });
+    expect(fieldProblems(revert({ rateFactor: "1" })).rateFactor).toContain("above 1");
+    expect(fieldProblems(edit({ follow: { loopPrs: false, humanPrs: false } }))).toEqual({ follow: "Follow loop PRs, human PRs or both." });
+    for (const form of cases) for (const text of Object.values(fieldProblems(form))) expect(text).not.toMatch(/verifier\./);
+  });
+});
+
+describe("sensitivity presets", () => {
+  it("reads the defaults as Balanced, and a hand-set bar as custom", () => {
+    expect(verifierPresetOf(DEFAULT_FORM)).toBe("balanced");
+    expect(verifierPresetOf(revert({ rateFactor: "5.0" }))).toBe("balanced");
+    expect(verifierPresetOf(revert({ minUsers: "7" }))).toBe("custom");
+  });
+
+  it("sets only the regression bar, and every preset is a valid rule set", () => {
+    for (const preset of ["relaxed", "balanced", "strict"] as const) {
+      const form = applyVerifierPreset(edit({ windowHours: "12", checkIns: "1, 12" }), preset);
+      expect(verifierPresetOf(form)).toBe(preset);
+      expect(form.windowHours).toBe("12");
+      expect(formProblems(form)).toEqual([]);
+    }
+  });
+});
+
+it("spells a preset's bar with singular nouns where it should", () => {
+  expect(verifierPresetSummary(VERIFIER_PRESETS.strict)).toBe("3× the usual rate, and 5 events or 1 user");
+});
+
+describe("verifierChangedCount", () => {
+  it("counts changed rule fields by value, never the switch", () => {
+    expect(verifierChangedCount(DEFAULT_FORM, DEFAULT_FORM)).toBe(0);
+    expect(verifierChangedCount(edit({ checkIns: "1,6,24", windowHours: "24.0" }), DEFAULT_FORM)).toBe(0);
+    expect(verifierChangedCount(edit({ enabled: false }), DEFAULT_FORM)).toBe(0);
+    expect(verifierChangedCount(applyVerifierPreset(edit({ mode: "act" }), "strict"), DEFAULT_FORM)).toBe(4);
   });
 });

@@ -150,13 +150,17 @@ none; unknown keys are refused:
   --set-verifier`, rules JSON on stdin) edits only `enabled`, `windowHours`,
   `checkIns`, `trafficFloor`, `revert`, `follow` and `mode`.
   `productionUrl`, `deploy`, `sentry`, `language` and `mergeCommand` are hand
-  edits.
+  edits, except the first time: while the base branch has no `verifier`
+  block, the sheet's **Connect** form opens one PR with the block
+  (`productionUrl`, `deploy`, `sentry`, every rule at its default) and the
+  loop's roster entry (`project-config.ts --connect-verifier --loop <name>`).
 - Skipped → preflight denies `project-config` with the validator's message
   (a verifier on the roster requires the block), and `verifier-credentials`
   denies ("the project has no `verifier` block").
 
 **The roster entry** (step 3): `{ "name": "veri", "role": "verifier" }`,
-written by hand in the same edit as the block. `bun ~/ralph/project-config.ts
+written by hand in the same edit as the block, or by the dashboard Verifier
+sheet's Connect form, which opens both as one PR. `bun ~/ralph/project-config.ts
 --add-loop veri --role verifier` cannot add a project's first verifier: the
 config is validated as a whole, a verifier with no block is refused, and so is
 a block with no verifier. It works for a second one.
@@ -234,7 +238,9 @@ none; unknown keys are refused, in the block and in `reporter`:
 - The dashboard's Sentinel sheet (or `bun ~/ralph/project-config.ts
   --set-sentinel`, rules JSON on stdin) edits only `enabled`,
   `lookbackHours`, `minEvents`, `minUsers`, `maxPerDay` and `mode`;
-  `reporter` and `language` are hand edits.
+  `reporter` and `language` are hand edits, except the first time: the sheet's
+  **Connect** form opens one PR with the `reporter` and the loop's roster entry
+  (`project-config.ts --connect-sentinel --loop <name>`).
 - Skipped → preflight denies `project-config` with the validator's message
   (a sentinel on the roster requires the block).
 
