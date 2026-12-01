@@ -262,7 +262,8 @@ change stream's recompute always reads fresh, and the preview turns reuse off
 (`runtimeReuseMs: 0`). GitHub claim reads overlap local loop reads, and the frontier retains
 its separate 60-second cache; past it the last census is served at once while
 one background census refreshes it, so only a root with nothing cached waits
-on the ~11 s read (#114). Within each frontier refresh, the open-issue,
+on the ~11 s read (#114). The refreshed census reaches a page on the change
+stream at that stream's next recompute (a file event or its 30 s fallback). Within each frontier refresh, the open-issue,
 closed-issue, and open-PR censuses overlap; native blocker reads start as soon
 as the open issues arrive, with the existing concurrency limit.
 

@@ -1979,8 +1979,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * in-flight sharing and stale-while-revalidate: the shell polls every few
    * seconds and the store only moves at check-ins hours apart, so past the
    * TTL the last view is served while one background read refreshes it.
-   * Unlike the frontier, EVERY failure degrades, drift included — the panel is one corner of the project page,
-   * and a CLI that fails or prints a shape this dashboard does not know must
+   * Unlike the frontier, EVERY failure degrades, drift included — the panel
+   * is one corner of the project page, and a CLI that fails or prints a shape this dashboard does not know must
    * cost that panel, with its reason, never the whole snapshot.
    */
   const followingFor = (root: string): Promise<FollowingRead> =>
