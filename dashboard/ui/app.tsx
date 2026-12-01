@@ -130,7 +130,7 @@ import {
 } from "./use-reads";
 import { landingProject, pagePath, parseLocation } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
-import { usePreloadHref } from "./in-app-link";
+import { isPlainClick, usePreloadHref } from "./in-app-link";
 import { IntakeNotFound, IntakePage } from "./intake";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
@@ -471,11 +471,6 @@ function useGo(): (path: string, options?: { replace?: boolean }) => void {
 function scrollTopOnPlainClick(event: React.MouseEvent): void {
   if (!isPlainClick(event)) return;
   window.scrollTo(0, 0);
-}
-
-/** A left click with no modifier: the one a link handles in place rather than leaving to the browser. */
-function isPlainClick(event: React.MouseEvent): boolean {
-  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0);
 }
 
 /** An in-app link to a page of the current project: plain anchor semantics, no full reload. */
