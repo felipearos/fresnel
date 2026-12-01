@@ -1,0 +1,49 @@
+{
+  "asOf": "2026-12-01",
+  "since": "2026-08-18",
+  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/software-factory, felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3. Qodo: qodo read pr-review-session findings for every merged PR of felipearos/software-factory.",
+  "total": 1262,
+  "months": [
+    { "label": "Aug", "merged": 48 },
+    { "label": "Sep", "merged": 307 },
+    { "label": "Oct", "merged": 383 },
+    { "label": "Nov", "merged": 505 }
+  ],
+  "current": { "label": "Dec", "merged": 19, "projected": 830, "projection": "the last 7 days' pace (27/day) over 31 days" },
+  "projects": [
+    { "name": "Loggd", "merged": 939 },
+    { "name": "the factory itself", "merged": 242 },
+    { "name": "a client project", "merged": 81 }
+  ],
+  "coders": [
+    { "name": "ralph", "merged": 406 },
+    { "name": "rafa", "merged": 347 },
+    { "name": "rulo", "merged": 185 },
+    { "name": "remo", "merged": 179 },
+    { "name": "testo", "merged": 120 },
+    { "name": "rita", "merged": 25 }
+  ],
+  "hours": {
+    "timezone": "UTC−3",
+    "workday": [9, 19],
+    "merged": [47, 49, 52, 38, 40, 34, 37, 38, 34, 44, 38, 57, 47, 43, 66, 59, 64, 64, 72, 86, 60, 66, 64, 63],
+    "weekendShare": 17
+  },
+  "qodo": {
+    "window": "21 Nov – 1 Dec 2026",
+    "prsReviewed": 50,
+    "findings": 205,
+    "fixed": 168,
+    "actionRequired": 42,
+    "security": { "found": 10, "fixed": 9 },
+    "categories": [
+      { "name": "Correctness", "count": 143 },
+      { "name": "Reliability", "count": 29 },
+      { "name": "Maintainability", "count": 11 },
+      { "name": "Security", "count": 10 },
+      { "name": "Performance", "count": 6 },
+      { "name": "Observability", "count": 4 },
+      { "name": "Testability", "count": 2 }
+    ]
+  }
+}

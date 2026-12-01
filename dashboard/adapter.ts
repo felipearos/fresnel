@@ -250,7 +250,7 @@ const TRIAGE_MAX_WRITES_ENV = "RALPH_TRIAGE_MAX_WRITES";
  * default, because that is what the validator would apply. So this is never
  * null — the cap is always knowable from the variable, and reporting nothing
  * for an unset variable would blank the number in every deployment, since
- * nothing in the harness sets it (the README documents the default instead).
+ * nothing in the harness sets it (docs/operations.md documents the default instead).
  *
  * `TriageActivityView.maxWrites` is still nullable, for the different case the
  * projection owns: a loop whose triage the runtime never read at all.

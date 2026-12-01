@@ -416,7 +416,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
   }
 
   // Priority 1 also covers a resumable claim. prompt.md's handoff rails and
-  // README "Stop it" leave a killed iteration's `<loop>-wip` in place so the
+  // docs/operations.md "Stop it" leave a killed iteration's `<loop>-wip` in place so the
   // next iteration resumes it — but the frontier tool excludes every `*-wip`
   // ticket as claimed, that fence being what keeps loops off each other's
   // work. Without this probe, a supervisor whose loop holds a half-finished
@@ -979,7 +979,7 @@ async function probeOpenClaims(loop: LoopName): Promise<ClaimedIssue[] | null> {
  * Through `planLocation`, which is this file's resolver already: the
  * supervisor's exports, then the project's committed config, then `main`. The
  * config step is what the env alone cannot cover, and this gate is documented
- * as a hand-run (`README.md`, `adding-an-agent.md`) with no supervisor exports
+ * as a hand-run (`docs/operations.md`, `adding-an-agent.md`) with no supervisor exports
  * in sight — where reading the environment only would fail every `rev-list` on
  * a project whose base is not `main` and report the checkout unreadable.
  */

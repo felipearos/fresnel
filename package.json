@@ -2,6 +2,7 @@
   "name": "ralph",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Ralph, Rafa and Remo: autonomous backlog loops for Claude Code.",
   "type": "module",
   "engines": {
@@ -13,6 +14,7 @@
     "lint": "bun x oxlint@1.83.0 --deny-warnings --ignore-pattern node_modules .",
     "next": "bun frontier/next.ts",
     "dashboard": "bun dashboard/server.ts",
+    "docs:images": "bun docs/images/render.ts",
     "dashboard:preview": "bun dashboard/preview.ts",
     "dashboard:dev": "bun dashboard/dev.ts",
     "dashboard:remote-preview": "bun dashboard/remote/preview.ts",

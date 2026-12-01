@@ -1,7 +1,7 @@
 {
   "$comment": [
     "The model lineup for every stage of the loop. `ralph/models.ts` resolves it;",
-    "`ralph/README.md` documents it. Change a model HERE, not in a script.",
+    "`docs/operations.md` documents it. Change a model HERE, not in a script.",
     "",
     "A block is a COMPLETE lineup: naming a loop means spelling out all five",
     "stages, so a block can be read on its own without diffing it against",

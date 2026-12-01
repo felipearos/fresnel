@@ -180,7 +180,7 @@ if (import.meta.main) {
       if (!(await dashboardVerb(command, [file, ...rest].filter((arg): arg is string => arg !== undefined)))) throw new Error(USAGE);
     } else {
       if (!file || (command !== "eval" && command !== "backtest")) {
-        if (command === "run" || command === "report") throw new Error(`${command} is retired; compare arms on a merged PR with eval (README: "Compare arms on merged work"). ${USAGE}`);
+        if (command === "run" || command === "report") throw new Error(`${command} is retired; compare arms on a merged PR with eval (docs/operations.md: "Compare arms on merged work"). ${USAGE}`);
         throw new Error(USAGE);
       }
       const { dryRun, rescore, runDir } = parseRunArgs(rest);

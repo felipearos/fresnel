@@ -48,11 +48,11 @@ another reviewed PR and another round of labels.
 | `triager` | the backlog gains issues faster than a person makes them ready: it labels difficulty, splits oversize tickets, annotates staffing groups and promotes to `ready-for-agent` |
 | `ci-doctor` | red builds on the base branch outlive the coder who caused them, and somebody has to own flakes and regressions |
 | `pr-medic` | a red run on the operator's own pull request sits until the operator notices; no coder owns a branch it did not open. Gate, push fence and prompt are live (felipearos/ralph#246–#248); a project onboards it with a roster entry and its `PR_MEDIC_*` prompt sections (felipearos/ralph#249) |
-| `clerk` | reports arrive in a Slack channel and somebody files them in Jira by hand. It needs `RALPH_CLERK_SLACK_TOKEN` and `RALPH_CLERK_JIRA_TOKEN`; starts in `shadow`, and goes live by a reviewed `clerk.mode` edit plus `bun ~/ralph/clerk/cursor.ts --now` (README, "The clerk") |
-| `verifier` | merged changes reach production and nobody checks that they worked there or broke nothing. It needs a `verifier` block in `.ralph/config.json`, `RALPH_VERIFIER_SENTRY_TOKEN` (and `RALPH_VERIFIER_VERCEL_TOKEN` for a Vercel deploy source) and a production test account; starts in `observe`, and moves to `report` and then `act` by reviewed `verifier.mode` edits ([A verifier's prerequisites](#a-verifiers-prerequisites); README, "The verifier") |
-| `sentinel` | production errors sit in Sentry until somebody opens it, and nobody turns them into tickets. It needs a `sentinel` block in `.ralph/config.json` and `RALPH_SENTINEL_SENTRY_TOKEN`; starts in `observe`, and moves to `file` by a reviewed `sentinel.mode` edit ([A sentinel's prerequisites](#a-sentinels-prerequisites); README, "The sentinel") |
+| `clerk` | reports arrive in a Slack channel and somebody files them in Jira by hand. It needs `RALPH_CLERK_SLACK_TOKEN` and `RALPH_CLERK_JIRA_TOKEN`; starts in `shadow`, and goes live by a reviewed `clerk.mode` edit plus `bun ~/ralph/clerk/cursor.ts --now` (docs/operations.md, "The clerk") |
+| `verifier` | merged changes reach production and nobody checks that they worked there or broke nothing. It needs a `verifier` block in `.ralph/config.json`, `RALPH_VERIFIER_SENTRY_TOKEN` (and `RALPH_VERIFIER_VERCEL_TOKEN` for a Vercel deploy source) and a production test account; starts in `observe`, and moves to `report` and then `act` by reviewed `verifier.mode` edits ([A verifier's prerequisites](#a-verifiers-prerequisites); docs/operations.md, "The verifier") |
+| `sentinel` | production errors sit in Sentry until somebody opens it, and nobody turns them into tickets. It needs a `sentinel` block in `.ralph/config.json` and `RALPH_SENTINEL_SENTRY_TOKEN`; starts in `observe`, and moves to `file` by a reviewed `sentinel.mode` edit ([A sentinel's prerequisites](#a-sentinels-prerequisites); docs/operations.md, "The sentinel") |
 
-[Roles](README.md#roles) describes what each one does and never does. Two
+[Roles](docs/operations.md#roles) describes what each one does and never does. Two
 consequences worth knowing before you commit to one:
 
 - A **triager** writes no code and opens no pull request. It needs the triage
@@ -65,7 +65,7 @@ consequences worth knowing before you commit to one:
   reports into agent briefs or hands them to a person, and a `triage` block in
   the project's config decides whether a person's report moves to Jira. The
   clerk's own pipeline needs no triager: it files on a Jira intake board a
-  person confirms (README, "Slack intake on a Jira board").
+  person confirms (docs/operations.md, "Slack intake on a Jira board").
 
   A project's FIRST triager is rolled out in **shadow**: configure Jav with
   `enabled: false` but with the difficulty labels and the coders' routes
@@ -115,7 +115,7 @@ only by changing `.ralph/config.json`.
 ### A verifier's prerequisites
 
 Each of these has to be in place before a verifier's first start; the steps
-below point back here. README, "The verifier" says what it does with them.
+below point back here. docs/operations.md, "The verifier" says what it does with them.
 
 **The `verifier` block** (step 3, in the same PR as the roster entry). The
 block is required once the roster names a verifier and refused when it names
@@ -212,7 +212,7 @@ what production looks like, which routes matter, what to leave alone.
 ### A sentinel's prerequisites
 
 Each of these has to be in place before a sentinel's first start; the steps
-below point back here. README, ["The sentinel"](README.md#the-sentinel) says
+below point back here. docs/operations.md, ["The sentinel"](docs/operations.md#the-sentinel) says
 what it does with them.
 
 **The `sentinel` block** (step 3, in the same PR as the roster entry). The
@@ -464,7 +464,7 @@ A triager's vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`,
 labels are shared by every triager, so on a repository that already has one
 there is usually nothing left to create but the triple.
 
-On a project whose tickets live in Linear or Jira (README, "Linear and Jira
+On a project whose tickets live in Linear or Jira (docs/operations.md, "Linear and Jira
 projects"), the labels are the tracker's, not the repository's: preflight
 creates a missing Linear label itself through the tracker, and Jira's labels
 are free-form and need no creating. There is nothing to run by hand beyond
@@ -602,7 +602,7 @@ RALPH_LOOP_NAME=testo bun ~/ralph/frontier-gate.ts --once
 For a loop whose role is not `coder`, run the gate its role declares rather than
 this one — `bun ~/ralph/project-config.ts --intake-gate-of testo` prints which,
 and the supervisor runs exactly that. A sentinel's `--once` is not a dry run:
-a work answer spends one of the issue's two session attempts (README, "The
+a work answer spends one of the issue's two session attempts (docs/operations.md, "The
 sentinel"), so run it at most once by hand.
 
 You want `preflight: ready — N checks passed`. Warnings (e.g. `buildkite-logs`)

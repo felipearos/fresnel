@@ -48,7 +48,7 @@
  * The token is `RALPH_BUILDKITE_READ_TOKEN`: a dedicated token with only
  * `read_builds` and `read_build_logs`, which the supervisor exports once
  * `--check-token` has passed. The project's own `BUILDKITE_API_TOKEN` is
- * withheld from the loop and never read here (see README "Buildkite logs").
+ * withheld from the loop and never read here (see docs/operations.md, "Buildkite logs").
  *
  * `--check-retry-token` checks a SECOND, separate token,
  * `RALPH_BUILDKITE_RETRY_TOKEN`, whose one scope is `write_builds`: the

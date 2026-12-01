@@ -73,13 +73,24 @@ of the live loops, so it must also pass on a loaded machine.
 - `.claude/skills/` — procedures a Claude Code session loads on demand
   (Agent Skills format): `ticket-pickup-check` says whether a loop will take
   an issue and why not.
+- `docs-sync.ts` — keeps the docs in step with the code: the Claude Code
+  Stop hook in `.claude/settings.json` (reminds an interactive session once
+  when it changed code but not the doc that describes it) and the dead-link
+  check `docs-sync.test.ts` runs over every Markdown file.
+- `docs/images/` — the README's cards: `data.json` is the snapshot, `render.ts`
+  the look, the PNGs their output (`bun run docs:images`). Restyle in
+  `render.ts` or refresh `data.json`; never edit a PNG by hand.
 - `name-guard.ts` — the pre-push hook that refuses a push naming a client
   (house rule 5); install it in every clone a loop pushes from with
   `bun name-guard.ts --install`.
 
-Docs: `README.md` (operations, 2000+ lines), `dashboard/README.md`,
-`lineup/README.md`, `adding-an-agent.md`, `journal/README.md`,
-`learnings/README.md`, `incidents/`.
+Docs: `README.md` is the front page (what it is, the crew, a safe first run)
+and `docs/operations.md` the operations manual (5000 lines). Also
+`dashboard/README.md`, `lineup/README.md`, `adding-an-agent.md`,
+`journal/README.md`, `learnings/README.md`, `incidents/`. A change that adds,
+renames or removes a file, a role, a command, a config field or a `RALPH_*`
+setting updates the doc that describes it in the same PR; the Stop hook
+(`docs-sync.ts`, wired in `.claude/settings.json`) reminds an interactive session that has not.
 
 ## House rules
 

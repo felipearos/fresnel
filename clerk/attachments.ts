@@ -35,7 +35,7 @@
  * Slack, so quiet may, and nothing is posted in Slack either way.
  *
  * Usage (from a clerk loop's worktree, with the gate's secrets in the
- * environment; see the README's "Report files on the ticket"):
+ * environment; see docs/operations.md, "Report files on the ticket"):
  *   bun "$RALPH_HOME/clerk/attachments.ts" --backfill   attach the files of reports already filed
  *
  * Exit codes: 0 · 1 a file could not be attached, or a token is missing · 3 the

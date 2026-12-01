@@ -557,7 +557,7 @@ describe("parseBacktest", () => {
   });
 
   it("parses the README's eval plan example (#801)", () => {
-    const readme = readFileSync(join(import.meta.dirname, "README.md"), "utf8");
+    const readme = readFileSync(join(import.meta.dirname, "docs", "operations.md"), "utf8");
     const start = readme.indexOf("\n## Compare arms on merged work\n");
     expect(start).toBeGreaterThan(-1);
     const section = readme.slice(start + 1, readme.indexOf("\n## ", start + 1));
@@ -570,7 +570,7 @@ describe("parseBacktest", () => {
 
   // The README is where an operator copies a config from, so its examples must parse as written.
   it("parses the README's backtest config examples", () => {
-    const readme = readFileSync(join(import.meta.dirname, "README.md"), "utf8");
+    const readme = readFileSync(join(import.meta.dirname, "docs", "operations.md"), "utf8");
     const start = readme.indexOf("\n## Backtest human tickets\n");
     expect(start).toBeGreaterThan(-1);
     const section = readme.slice(start + 1, readme.indexOf("\n## ", start + 1));
