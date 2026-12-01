@@ -5,14 +5,6 @@ split.
 
 ## Open: fix these
 
-### Mobile test "draws no section when there is no pin and no recent List" is flaky (2026-11-30)
-<!-- learning: flaky-profile-books-lists-section-empty -->
-- **Seen:** Buildkite queue builds #5690 (PR #4079, batch with #4078) and #5683 both red on `mobile/__tests__/profile-books-lists-section.test.tsx` › "draws no section when there is no pin and no recent List": `expect(screen.queryByLabelText("Loading Lists")).toBeNull()` received the loading skeleton. Locally on a head with no mobile changes it failed 1 of 4 runs (2026-11-30). Added by #4015 (#3276).
-- **Workaround:** a PR that does not touch that file is not at fault: treat the red as a flake and `@mergifyio requeue` once.
-- **Fix:** https://github.com/felipearos/loggd/issues/4085
-- **Change:** in that test, wrap the three absence assertions in `waitFor` (or assert after `await screen.findByText(...)` of a stable sibling) so the render after the empty lists query settles is flushed before checking "Loading Lists" is gone.
-- **Verify:** `cd mobile && for i in $(seq 20); do npx jest __tests__/profile-books-lists-section.test.tsx; done` passes 20/20.
-
 ### start-prod-dev.test.ts fails on EADDRINUSE in the concurrent Doppler block (2026-11-27)
 <!-- learning: start-prod-dev-test-port-collision -->
 - **Seen:** merge-queue build 5408 (PR #3914, 2026-11-27): `scripts/start-prod-dev.test.ts > start-prod-dev.sh default (Doppler) mode > takes the Doppler path when LOGGD_MOBILE_SKIP_DOPPLER="0"` — the stub `server.js` died with `Failed to start server. Is port 35143 in use?` (EADDRINUSE); passes 20/20 locally on the same head. The diff never touched scripts/.
@@ -260,6 +252,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -276,6 +270,7 @@ split.
 | Mobile DiaryTab Books-mode empty-state test fails on main and dequeues every PR | #3751 |
 | Mobile jest DiaryTab Books empty-state test flakes in quality | #3751 |
 | Mobile jest suites time out at 5000ms in quality when the CI host is loaded | #4117 |
+| Mobile test "draws no section when there is no pin and no recent List" is flaky | #4120 |
 
 ## Host hygiene: check these first when loops go slow or red
 
