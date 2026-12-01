@@ -2,6 +2,7 @@
   "name": "ralph",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Ralph, Rafa and Remo: autonomous backlog loops for Claude Code.",
   "type": "module",
   "engines": {

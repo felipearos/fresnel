@@ -26,7 +26,7 @@
  * anchors itself to its own checkout and cannot be pointed at a fixture. And
  * "concurrently" here means two loops sharing one clone with their writers
  * genuinely overlapping ("at the same moment", below); it does not mean a live
- * run against a real frontier, which `README.md` §Known gaps still owes.
+ * run against a real frontier, which `docs/operations.md` §Known gaps still owes.
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
 import {
@@ -505,7 +505,7 @@ const mail = (
   ...over,
 });
 
-const README = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
+const README = readFileSync(join(REPO_ROOT, "docs", "operations.md"), "utf8");
 
 /**
  * One `##` section of the README, by title.
@@ -518,7 +518,7 @@ const README = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
 function section(title: string): string {
   const lines = README.split("\n");
   const start = lines.findIndex((line) => line === `## ${title}`);
-  expect(start, `README.md no longer has a \`## ${title}\` section`).toBeGreaterThan(-1);
+  expect(start, `docs/operations.md no longer has a \`## ${title}\` section`).toBeGreaterThan(-1);
   const body: string[] = [];
   let fenced = false;
   for (const line of lines.slice(start + 1)) {
@@ -672,7 +672,7 @@ describe("setting a second loop up from the README alone", () => {
     // `RALPH_LOOP_NAME`'s own documentation of the shape, not a variable.
     named.delete("RALPH_LOOP_NAME_FILE");
     const unread = [...named].filter((name) => !isRead(name));
-    expect(unread, "README.md names variables nothing reads").toEqual([]);
+    expect(unread, "docs/operations.md names variables nothing reads").toEqual([]);
   });
 });
 
