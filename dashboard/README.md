@@ -1553,7 +1553,7 @@ and stop asking before <phase>", which approves and then disarms it),
 disarms the gate before it. A loop that stopped `failed` whose supervisor
 reads as dead shows a **Failed** panel with its reason, **Retry & start**
 (records the linked attempt, then starts the loop only if the retry was
-applied) and **Start without retry**. A loop stopped by Stop now shows a
+applied or already had been) and **Start without retry**. A loop stopped by Stop now shows a
 "stopped mid-ticket" panel in place of Start: the iteration and ticket, then
 the branch, uncommitted changes and unpushed commits from the checkout report,
 with **Pick up where it left off** (Resume work) and **Give #n back…**

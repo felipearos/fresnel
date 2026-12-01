@@ -335,8 +335,8 @@ export function chainContinues(answer: Answer): boolean {
 const phaseIn = (body: Record<string, unknown> | null): string | null => (typeof body?.phase === "string" ? body.phase : null);
 const boundary = (body: Record<string, unknown> | null): string => (body?.scope === "phase" ? "this phase" : "this iteration");
 
-/** What each command is called in a headline, as the buttons that send it are labelled. */
-const NOUN: Record<ControlCommand, string> = {
+/** What each command is called: on the buttons that send it, and in its answer's headline. */
+export const COMMAND_LABEL: Record<ControlCommand, string> = {
   pause: "Pause",
   resume: "Resume",
   stop: "Stop",
@@ -360,7 +360,7 @@ const NOUN: Record<ControlCommand, string> = {
 export function headlineOf(result: ControlResult, body: Record<string, unknown> | null): { title: string; hint: string | null } {
   const phase = phaseIn(body) ?? "the phase";
   const ticket = result.issue !== null ? `#${result.issue}` : "the ticket";
-  const noun = NOUN[result.action];
+  const noun = COMMAND_LABEL[result.action];
   switch (result.outcome) {
     case "applied": {
       const progress: Record<ControlCommand, string> = {
@@ -405,6 +405,23 @@ export function headlineOf(result: ControlResult, body: Record<string, unknown> 
   }
 }
 
+const CONTROL_COMMAND_SET: ReadonlySet<string> = new Set<string>(CONTROL_COMMANDS);
+
+/** The button that sends a command again to the run that replaced the one it was aimed at. */
+export const NEW_RUN_LABEL: Record<ControlCommand, string> = {
+  pause: "Pause the new run",
+  resume: "Resume the new run",
+  stop: "Stop the new run…",
+  approve: "Continue the new run",
+  deny: "Stop the new run",
+  "arm-gate": "Ask the new run",
+  "disarm-gate": "Tell the new run",
+  retry: "Retry on the new run",
+  abandon: "Give it back from the new run…",
+  release: "Give it back from the new run…",
+  "retry-phase": "Redo on the new run",
+};
+
 /**
  * Whether the control view now shows what the last answer promised, so its
  * notice can give way to the state it led to: a pause to the Paused panel
@@ -425,6 +442,9 @@ export function settledBy(last: Answer | null, lastBody: Record<string, unknown>
     case "deny":
     case "retry-phase":
       return hold === null;
+    case "stop":
+      // The control view's own stop notice ("Stop pending") takes over.
+      return status.stop !== null;
     case "arm-gate":
       return phase !== null && status.gates.some((gate) => gate.phase === phase);
     case "disarm-gate":
@@ -434,4 +454,3 @@ export function settledBy(last: Answer | null, lastBody: Record<string, unknown>
   }
 }
 
-const CONTROL_COMMAND_SET: ReadonlySet<string> = new Set<string>(CONTROL_COMMANDS);

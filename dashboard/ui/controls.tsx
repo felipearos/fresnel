@@ -39,6 +39,8 @@ import {
   type Answer,
   type Confirm,
   type ControlsState,
+  COMMAND_LABEL,
+  NEW_RUN_LABEL,
   chainContinues,
   controlsFor,
   controlsReducer,
@@ -98,21 +100,11 @@ import {
 /* -------------------------------------------------------------- controls */
 
 const ACTION_LABEL: Record<Action, string> = {
+  ...COMMAND_LABEL,
   start: "Start",
   restart: "Restart",
   "stop-now": "Stop now",
   "resume-work": "Pick up where it left off",
-  pause: "Pause",
-  resume: "Resume",
-  stop: "Stop",
-  approve: "Continue",
-  deny: "Stop loop",
-  "arm-gate": "Ask before",
-  "disarm-gate": "Stop asking",
-  retry: "Retry",
-  abandon: "Give back",
-  release: "Give back",
-  "retry-phase": "Redo",
 };
 
 export const OUTCOME_TONE: Record<ControlResult["outcome"], Tone> = {
@@ -613,9 +605,9 @@ function confirmCopy(
     case "restart":
       return {
         title: `Restart ${loop} with the current lineup?`,
-        description:
-          "Stops the loop after this iteration, waits for the supervisor to exit, then starts it again with the saved lineup. It halts without starting if the stop is not confirmed, and can take up to 2 minutes.",
-        details: null,
+        description: "Stops the loop after this iteration, then starts it again with the saved lineup. It can take up to 2 minutes.",
+        details:
+          "Sends a blocked stop at the next iteration boundary, waits until the stop is confirmed and the supervisor has exited, then runs start. It halts without starting if the stop stays pending or unreachable.",
         confirm: "Restart",
         icon: <RotateCcw className="size-3.5" />,
       };
@@ -645,6 +637,7 @@ function SplitButton({
   label,
   icon,
   variant,
+  size = "sm",
   disabled,
   title,
   onClick,
@@ -654,6 +647,7 @@ function SplitButton({
   label: string;
   icon: React.ReactNode;
   variant: "outline" | "destructive" | "default";
+  size?: "sm" | "xs";
   disabled: boolean;
   title: string | undefined;
   onClick: () => void;
@@ -662,16 +656,16 @@ function SplitButton({
 }) {
   return (
     <div className="inline-flex">
-      <Button size="sm" variant={variant} className="rounded-r-none" disabled={disabled} title={title} onClick={onClick}>
+      <Button size={size} variant={variant} className="rounded-r-none" disabled={disabled} title={title} onClick={onClick}>
         {icon}
         {label}
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            size="icon-sm"
+            size={size === "xs" ? "icon-xs" : "icon-sm"}
             variant={variant}
-            className={cn("w-7 rounded-l-none", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
+            className={cn(size === "xs" ? "w-6 rounded-l-none" : "w-7 rounded-l-none", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
             disabled={disabled}
             title={title}
             aria-label={moreLabel}
@@ -785,12 +779,26 @@ export function Controls({
     [entry, onSent, command.send],
   );
 
+  /**
+   * The steps a chain still had to send when its last answer asked to be
+   * re-issued against a new run: "Send to the new run" sends them too, so a
+   * re-issued Retry & start still starts.
+   */
+  const chainTail = useRef<{ after: Action; steps: [Action, Record<string, unknown>][] } | null>(null);
+
   /** Commands sent one after another, each only once the last landed (`chainContinues`). */
   const sendChain = useCallback(
     async (steps: [Action, Record<string, unknown>][]) => {
-      for (const [action, body] of steps) {
+      chainTail.current = null;
+      for (const [index, [action, body]] of steps.entries()) {
         const answer = await send(action, body);
-        if (answer === null || !chainContinues(answer)) return;
+        if (answer === null || !chainContinues(answer)) {
+          const rest = steps.slice(index + 1);
+          if (answer !== null && "outcome" in answer && answer.outcome === "needs-reconfirmation" && rest.length > 0) {
+            chainTail.current = { after: action, steps: rest };
+          }
+          return;
+        }
       }
     },
     [send],
@@ -976,8 +984,8 @@ export function Controls({
               onClick={() => void send("pause")}
               moreLabel="More pause options"
             >
-              <DropdownMenuItem onSelect={() => void send("pause")}>After this iteration</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void send("pause", scoped("phase"))}>After this phase</DropdownMenuItem>
+              <DropdownMenuItem disabled={busy} onSelect={() => void send("pause")}>After this iteration</DropdownMenuItem>
+              <DropdownMenuItem disabled={busy} onSelect={() => void send("pause", scoped("phase"))}>After this phase</DropdownMenuItem>
             </SplitButton>
           ) : (
             <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("pause")}>
@@ -987,7 +995,8 @@ export function Controls({
           ))}
           {!contextMenu && canStop && (
             <SplitButton
-              label={label("stop")}
+              // An ellipsis: it opens the confirmation.
+              label="Stop…"
               icon={<CircleStop className="size-3.5" />}
               variant="destructive"
               disabled={busy}
@@ -995,17 +1004,17 @@ export function Controls({
               onClick={() => open({ kind: "stop", scope: "iteration" })}
               moreLabel="More stop options"
             >
-              <DropdownMenuItem onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</DropdownMenuItem>
-              {phases && <DropdownMenuItem onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</DropdownMenuItem>}
+              <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</DropdownMenuItem>
+              {phases && <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</DropdownMenuItem>}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => open({ kind: "stop-now" })}>
+              <DropdownMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop-now" })}>
                 <Zap />
                 Right now (cut it short)…
               </DropdownMenuItem>
               {canRestart && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => open({ kind: "restart" })}>
+                  <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "restart" })}>
                     <RotateCcw />
                     Restart with current lineup…
                   </DropdownMenuItem>
@@ -1287,13 +1296,14 @@ export function Controls({
                       label={label("approve")}
                       icon={<Check className="size-3.5" />}
                       variant="default"
+                      size={holdSize}
                       disabled={busy}
                       title={lockTitle}
                       onClick={() => void send("approve")}
                       moreLabel="More ways to continue"
                     >
-                      <DropdownMenuItem onSelect={() => void send("approve")}>Continue</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => continueAndStopAsking(stopAsking)}>
+                      <DropdownMenuItem disabled={busy} onSelect={() => void send("approve")}>Continue</DropdownMenuItem>
+                      <DropdownMenuItem disabled={busy} onSelect={() => continueAndStopAsking(stopAsking)}>
                         Continue and stop asking before {stopAsking}
                       </DropdownMenuItem>
                     </SplitButton>
@@ -1430,8 +1440,9 @@ export function Controls({
             // first (the reducer reopens their confirmation; a plain command
             // is sent from here, since the reducer cannot send).
             const next = reissueOf(state.last, state.lastBody);
+            const tail = next?.kind === "send" && chainTail.current?.after === next.action ? chainTail.current.steps : [];
             dispatch({ type: "reissue" });
-            if (next?.kind === "send") void send(next.action, next.body);
+            if (next?.kind === "send") void sendChain([[next.action, next.body], ...tail]);
           }}
         />
       )}
@@ -1455,7 +1466,6 @@ function CommandNotice({
 }) {
   const look = resultLook(result);
   const { title, hint } = headlineOf(result, body);
-  const reissue = reissueOf(result, body);
   return (
     <Notice
       tone={look.tone}
@@ -1473,7 +1483,7 @@ function CommandNotice({
       actions={
         result.outcome === "needs-reconfirmation" && (
           <Button size="sm" variant="outline" disabled={busy} onClick={onReissue}>
-            {reissue?.kind === "confirm" ? "Send to the new run…" : "Send to the new run"}
+            {NEW_RUN_LABEL[result.action]}
           </Button>
         )
       }

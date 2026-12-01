@@ -199,7 +199,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     const page = await openPage("/p/preview/loops/rafa");
     await banner(page).getByText(`Controls off: ${KILL_SWITCH}`).waitFor();
     // Restart and Stop now sit behind Stop's chevron, which is off too.
-    for (const name of ["Pause", "More pause options", "Stop", "More stop options"]) {
+    for (const name of ["Pause", "More pause options", "Stop…", "More stop options"]) {
       const button = page.getByRole("button", { name, exact: true });
       await expect.poll(() => button.isDisabled(), { message: name }).toBe(true);
       expect(await button.getAttribute("title"), name).toBe(KILL_SWITCH);
@@ -222,13 +222,15 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await pause.click();
     await page.getByText("Sent to the machine, waiting for it to apply…").waitFor();
     await shot(page, "remote-relay-queued.png");
-    // The answer gives way to the Paused panel once the next snapshot shows the
-    // hold, so either is the machine's answer on screen.
+    // The machine answers once the bridge lets go: the relayed notice clears.
+    // The answer may already have given way to the Paused panel the next
+    // snapshot brings, so either is the machine's answer on screen.
+    const relayed = page.getByText("Sent to the machine, waiting for it to apply…");
+    await expect.poll(() => relayed.count(), { timeout: 15_000 }).toBe(0);
     await page
       .getByText(/^(pause applied \(preview: nothing was sent\)|paused from the dashboard)$/)
       .first()
       .waitFor({ timeout: 15_000 });
-    expect(await page.getByText("Sent to the machine, waiting for it to apply…").count()).toBe(0);
     await page.context().close();
   });
 

@@ -449,6 +449,8 @@ describe("settledBy", () => {
   it("never settles anything but an applied channel command", () => {
     expect(settledBy({ ...result("pause"), outcome: "refused" }, {}, gates(view({ hold: hold() })))).toBe(false);
     expect(settledBy(result("stop"), {}, gates(view()))).toBe(false);
+    // A stop gives way to the control view's own pending-stop notice.
+    expect(settledBy(result("stop"), {}, gates(view({ stop: interruptedStop(null) })))).toBe(true);
     expect(settledBy(result("pause"), {}, null)).toBe(false);
     expect(settledBy(null, null, gates(view()))).toBe(false);
     expect(settledBy({ action: "start", outcome: "started" } as never, null, gates(view()))).toBe(false);
