@@ -203,14 +203,15 @@ describe("the suggestions and folder check reads", () => {
       },
     };
     const check = async (query: string): Promise<Response> => {
+      const agents = () => ({ agents: { root: ROOT, project: "proj", worktreesInFolder: async () => ({ ok: true, value: 2 }) } }) as unknown as AgentsDeps;
       const response = await handleAgentRoute(new Request(`http://127.0.0.1${SETTINGS_WORKTREES_CHECK_PATH}${query}`), SETTINGS_WORKTREES_CHECK_PATH, {
-        agents: () => deps(),
+        agents,
         registry,
       });
       if (response === null) throw new Error("route not served");
       return response;
     };
-    expect((await (await check("?folder=%2Fsrv%2Fagents")).json()) as WorktreesFolderCheck).toEqual({ folder: "/srv/agents", problem: null, willCreate: true });
+    expect((await (await check("?folder=%2Fsrv%2Fagents")).json()) as WorktreesFolderCheck).toEqual({ folder: "/srv/agents", problem: null, willCreate: true, staying: 2 });
     expect(((await (await check("?folder=agents")).json()) as WorktreesFolderCheck).problem).toContain("absolute path");
     expect((await check("")).status).toBe(400);
     expect(asked).toEqual(["/srv/agents", "agents"]);

@@ -194,22 +194,47 @@ describe("createGateRunner", () => {
     expect(runner.current("q")).toBeNull();
   });
 
-  it("stops a run in flight, killing its group, and settles it stopped", async () => {
+  it("stops a run in flight, killing its group, and answers once it has settled stopped", async () => {
     const dir = tmp();
     const runner = createGateRunner({ limitMs: 60_000, killGraceMs: 200 });
     const pidFile = join(dir, "pid");
     const run = started(runner.start("p", dir, { name: "slow", command: `sleep 30 & echo $! > ${pidFile}; wait` }));
     // Stopped once the child is up, so the kill has a group member to reach.
-    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") await new Promise((resolve) => setTimeout(resolve, 20));
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") {
+      if (Date.now() > deadline) throw new Error("the gate never wrote its child's pid within 10 s");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     const child = Number(readFileSync(pidFile, "utf8").trim());
-    expect(runner.stop("p")).toBe(true);
-    const view = await run.done;
-    expect(view.state).toBe("stopped");
-    expect(view.exitCode).toBeNull();
+    const answer = await runner.stop("p");
+    expect(answer.stopped).toBe(true);
+    expect(answer.run?.state).toBe("stopped");
+    expect(answer.run?.exitCode).toBeNull();
+    expect(await run.done).toEqual(answer.run);
     expect(await goneWithin(child, 10_000)).toBe(true);
     // The slot is free again, and nothing is left to stop.
-    expect(runner.stop("p")).toBe(false);
+    expect(await runner.stop("p")).toEqual({ stopped: false, run: answer.run });
     expect((await started(runner.start("p", dir, { name: "ok", command: "true" })).done).state).toBe("passed");
+  });
+
+  it("does not call a run stopped when its gate had already exited", async () => {
+    const dir = tmp();
+    // A long grace: the gate's pipes stay open past its exit (a setsid child
+    // holds them), so the stop lands after the exit and before the run settles.
+    const runner = createGateRunner({ limitMs: 60_000, killGraceMs: 1_500 });
+    const pidFile = join(dir, "pid");
+    const run = started(runner.start("p", dir, { name: "quick", command: `setsid sleep 30 & echo $$ > ${pidFile}; exit 0` }));
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") {
+      if (Date.now() > deadline) throw new Error("the gate never wrote its pid within 10 s");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    // Gone means reaped, and the runner hears of the exit as it reaps.
+    expect(await goneWithin(Number(readFileSync(pidFile, "utf8").trim()), 10_000)).toBe(true);
+    const answer = await runner.stop("p");
+    expect(answer.run?.state).toBe("passed");
+    expect(answer.stopped).toBe(false);
+    expect((await run.done).state).toBe("passed");
   });
 
   it("runs every gate in order as one run and reports each one", async () => {
@@ -251,20 +276,34 @@ describe("createGateRunner", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it("stops Run all between gates and skips the gates not reached", async () => {
+  it("stops Run all between gates: the gate in flight finishes, the next never starts", async () => {
     const dir = tmp();
     const release = join(dir, "release");
-    const runner = createGateRunner({ limitMs: 60_000, killGraceMs: 200 });
+    const marker = join(dir, "after-ran");
+    const ready = join(dir, "ready");
+    // The first gate ignores SIGTERM until it is released, so the stop lands
+    // while it runs and the run must not go on to the second gate.
+    const runner = createGateRunner({ limitMs: 60_000, killGraceMs: 5_000 });
     const run = started(
       runner.startAll("p", dir, [
-        { name: "wait", command: `while [ ! -e ${release} ]; do sleep 0.05; done` },
-        { name: "after", command: "echo after" },
+        { name: "wait", command: `trap '' TERM; touch ${ready}; while [ ! -e ${release} ]; do sleep 0.05; done; exit 0` },
+        { name: "after", command: `touch ${marker}` },
       ]),
     );
-    expect(runner.stop("p")).toBe(true);
-    const view = await run.done;
-    expect(view.state).toBe("stopped");
-    expect(view.sequence?.map((step) => step.state)).toEqual(["stopped", "skipped"]);
+    // Stopped only once the trap is in place, so the stop cannot end the first gate.
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(ready)) {
+      if (Date.now() > deadline) throw new Error("the first gate never got going within 10 s");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const stopping = runner.stop("p");
+    writeFileSync(release, "");
+    const answer = await stopping;
+    expect(answer.stopped).toBe(true);
+    expect(answer.run?.state).toBe("stopped");
+    expect(answer.run?.sequence?.map((step) => step.state)).toEqual(["passed", "skipped"]);
+    expect(existsSync(marker)).toBe(false);
+    expect((await run.done).state).toBe("stopped");
   });
 
   it("refuses Run all while a run is in flight, and with no gates", async () => {

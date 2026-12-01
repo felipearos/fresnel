@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { addAgent } from "./agents";
-import { createAgentsAdapter, narrowSentinelRules } from "./agents-adapter";
+import { createAgentsAdapter, insideFolder, narrowSentinelRules } from "./agents-adapter";
 import { SENTINEL_RULE_DEFAULTS, type SentinelIssueRow } from "./contracts";
 import type { ExecResult, Invocation } from "./control-adapter";
 import { createRecordingExecutor, type Answer } from "./recording-executor";
@@ -318,6 +318,67 @@ describe("the Prompts section's reads", () => {
       expect(recorder.calls).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("settingsPrs", () => {
+  it("asks for the settings PRs by their head, in any state, and keeps only that prefix", async () => {
+    const prs = [
+      { number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "OPEN", headRefName: "ralph-roster/project-settings-ab12-20261120T110000Z", mergedAt: "" },
+      // Search is GitHub's and only a prefix match; the prefix is ours, so a near miss is dropped.
+      { number: 2, title: "Other", url: "https://github.com/o/r/pull/2", state: "MERGED", headRefName: "ralph-roster/project-settingsx", mergedAt: "2026-11-20T10:00:00Z" },
+    ];
+    const recorder = createRecordingExecutor().on(({ command, args }) => command === "gh" && args[0] === "pr", ok(JSON.stringify(prs)));
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    expect(await agents.settingsPrs("o/r")).toEqual({
+      ok: true,
+      value: [{ number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "open", mergedAt: null }],
+    });
+    expect(recorder.calls[0]?.invocation.args).toEqual([
+      "pr",
+      "list",
+      "--state",
+      "all",
+      "--limit",
+      "20",
+      "--json",
+      "number,title,url,state,headRefName,mergedAt",
+      "--search",
+      "head:ralph-roster/project-settings-",
+      "--repo",
+      "o/r",
+    ]);
+  });
+});
+
+describe("worktreesInFolder", () => {
+  it("counts the agent worktrees below the folder in effect, resolved, never the main checkout", async () => {
+    const base = mkdtempSync(join(tmpdir(), "worktrees-in-folder-"));
+    try {
+      const real = join(base, "real");
+      mkdirSync(join(real, "nova-loop"), { recursive: true });
+      symlinkSync(real, join(base, "link"));
+      const porcelain = [ROOT, join(base, "link", "nova-loop"), join(real, "gone-loop"), join(base, "elsewhere", "kai-loop")]
+        .map((path) => `worktree ${path}\nHEAD ${"a".repeat(40)}\ndetached\n`)
+        .join("\n");
+      const recorder = createRecordingExecutor().on({ command: "git", args: ["worktree", "list"] }, ok(porcelain));
+      // The folder is spelled with a trailing slash and one worktree is listed through a symlink: a raw prefix match would miss it.
+      const agents = createAgentsAdapter({
+        cliDir: "/nonexistent/cli",
+        root: ROOT,
+        project: "proj",
+        workspaces: "/nonexistent/ws",
+        worktreesDir: `${real}/`,
+        bunPath: "bun",
+        env: {},
+        exec: recorder.exec,
+      });
+      expect(await agents.worktreesInFolder()).toEqual({ ok: true, value: 2 });
+      expect(insideFolder(real, real)).toBe(false);
+      expect(insideFolder(real, join(base, "realer", "x"))).toBe(false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

@@ -35,8 +35,41 @@ export const INSTALL_COMMANDS: Record<PackageManager, string> = {
   npm: "npm ci",
 };
 
-/** The scripts that read as checks a loop should pass, in the order a gate list reads best. */
-const CHECK_SCRIPTS = ["lint", "typecheck", "type-check", "tsc", "check", "test", "build"] as const;
+/** Yarn 2 and later dropped `--frozen-lockfile` for `--immutable`. */
+export const YARN_BERRY_INSTALL = "yarn install --immutable";
+
+/**
+ * The install for `manager`. Yarn 2+ shows itself by a `.yarnrc.yml` or a
+ * `packageManager` field naming `yarn@2` or later; anything else is Yarn 1.
+ */
+export function installCommand(manager: PackageManager, yarn: { yarnrcYml: boolean; packageManagerField: unknown }): string {
+  if (manager !== "yarn") return INSTALL_COMMANDS[manager];
+  const declared = typeof yarn.packageManagerField === "string" ? /^yarn@(\d+)/.exec(yarn.packageManagerField) : null;
+  const berry = yarn.yarnrcYml || (declared !== null && Number(declared[1]) >= 2);
+  return berry ? YARN_BERRY_INSTALL : INSTALL_COMMANDS.yarn;
+}
+
+/**
+ * The scripts that read as checks a loop should pass: a fixed list, plus the
+ * usual families with a `:part` suffix (`test:unit`, `lint:css`). Matched by
+ * pattern, never by what a script runs: the gate is `<pm> run <name>`, and
+ * the name is the only text from `package.json` that reaches it.
+ */
+const CHECK_FAMILIES = ["lint", "typecheck", "type-check", "check", "test", "e2e"] as const;
+const CHECK_SCRIPT = /^(lint|test|typecheck|type-check|check|e2e)(:[a-z0-9-]+)?$/;
+const CHECK_EXTRAS = ["tsc", "build"] as const;
+
+/** Where a check script sits in the offer list: its family's place, then the extras. */
+const checkRank = (script: string): number => {
+  const family = CHECK_SCRIPT.exec(script)?.[1];
+  if (family !== undefined) return CHECK_FAMILIES.indexOf(family as (typeof CHECK_FAMILIES)[number]);
+  return CHECK_FAMILIES.length + CHECK_EXTRAS.indexOf(script as (typeof CHECK_EXTRAS)[number]);
+};
+
+const isCheckScript = (script: string): boolean => CHECK_SCRIPT.test(script) || (CHECK_EXTRAS as readonly string[]).includes(script);
+
+/** A script's gate name: kebab-case, so `test:unit` is the gate `test-unit`. */
+const gateNameOf = (script: string): string => script.replace(/:/g, "-");
 
 /** Env files a project keeps untracked in its main checkout, which a fresh worktree does not have. */
 const ENV_FILES = [".env", ".env.local"] as const;
@@ -49,8 +82,9 @@ export function packageManagerOf(present: (file: string) => boolean): PackageMan
 
 /**
  * The gates `scripts` suggests: each check-like script, run through the
- * package manager (npm when the lockfile names none). A script named like a
- * gate the config already has is left out, so Add all never makes a duplicate.
+ * package manager (npm when the lockfile names none), families in a fixed
+ * order and each family's scripts by name. A gate the config already has is
+ * left out, so Add all never makes a duplicate.
  */
 export function gateSuggestions(
   scripts: Record<string, unknown>,
@@ -58,21 +92,24 @@ export function gateSuggestions(
   existing: readonly string[] = [],
 ): { name: string; command: string }[] {
   const runner = manager ?? "npm";
-  return CHECK_SCRIPTS.filter((script) => typeof scripts[script] === "string" && !existing.includes(script)).map((script) => ({
-    name: script,
-    command: `${runner} run ${script}`,
-  }));
+  return Object.keys(scripts)
+    .filter((script) => typeof scripts[script] === "string" && isCheckScript(script) && !existing.includes(gateNameOf(script)))
+    .sort((left, right) => checkRank(left) - checkRank(right) || left.localeCompare(right))
+    .map((script) => ({ name: gateNameOf(script), command: `${runner} run ${script}` }));
 }
 
-/** `package.json`'s `scripts`, or none when the file is missing, unreadable or not JSON. */
-function scriptsOf(checkout: string): Record<string, unknown> {
+/** `package.json`'s `scripts` and `packageManager`, or neither when the file is missing, unreadable or not JSON. */
+function packageJsonOf(checkout: string): { scripts: Record<string, unknown>; packageManager: unknown } {
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(checkout, "package.json"), "utf8"));
-    if (typeof parsed !== "object" || parsed === null) return {};
-    const scripts = (parsed as { scripts?: unknown }).scripts;
-    return typeof scripts === "object" && scripts !== null && !Array.isArray(scripts) ? (scripts as Record<string, unknown>) : {};
+    if (typeof parsed !== "object" || parsed === null) return { scripts: {}, packageManager: null };
+    const { scripts, packageManager } = parsed as { scripts?: unknown; packageManager?: unknown };
+    return {
+      scripts: typeof scripts === "object" && scripts !== null && !Array.isArray(scripts) ? (scripts as Record<string, unknown>) : {},
+      packageManager: packageManager ?? null,
+    };
   } catch {
-    return {};
+    return { scripts: {}, packageManager: null };
   }
 }
 
@@ -101,8 +138,9 @@ const moduleChecks: ChecksCache = { now: () => Date.now(), entries: new Map() };
 /** The suggestions for the project whose main checkout is `checkout`; never throws. */
 export async function projectSuggestions(deps: AgentsDeps, checkout: string, cache: ChecksCache = moduleChecks): Promise<SettingsSuggestionsView> {
   const packageManager = packageManagerOf((file) => existsSync(join(checkout, file)));
+  const pkg = packageJsonOf(checkout);
   const config = await deps.agents.readConfig({ at: checkout });
-  const gates = gateSuggestions(scriptsOf(checkout), packageManager, config.ok ? config.value.gates.map((gate) => gate.name) : []);
+  const gates = gateSuggestions(pkg.scripts, packageManager, config.ok ? config.value.gates.map((gate) => gate.name) : []);
   const envFiles = ENV_FILES.filter((file) => isFile(join(checkout, file)));
 
   let checks: string[] = [];
@@ -127,7 +165,10 @@ export async function projectSuggestions(deps: AgentsDeps, checkout: string, cac
 
   return {
     packageManager,
-    install: packageManager === null ? null : INSTALL_COMMANDS[packageManager],
+    install:
+      packageManager === null
+        ? null
+        : installCommand(packageManager, { yarnrcYml: isFile(join(checkout, ".yarnrc.yml")), packageManagerField: pkg.packageManager }),
     gates,
     envFiles: [...envFiles],
     checks,

@@ -137,10 +137,12 @@ export const AGENT_SURFACE = {
     // Every verifier rules PR has a branch of its own, so the open one is
     // found by its head's prefix among the open PRs, not by one exact name.
     openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
-    // The Settings page's PR strip: the newest PRs in any state, with what it
-    // shows (number, title, when merged); its settings PRs are picked out by
-    // their head's prefix, as `projectPr` finds the open one.
-    settingsPrList: ["pr", "list", "--state", "all", "--limit", "30", "--json", "number,title,url,state,headRefName,mergedAt"],
+    // The Settings page's PR strip: the settings PRs themselves, any state,
+    // asked for by their head (`--search head:<prefix>` is appended per call,
+    // a prefix match), so a busy repo's loop PRs never push one off the list.
+    // The answer is still filtered on the prefix: search is GitHub's, the
+    // prefix is ours.
+    settingsPrList: ["pr", "list", "--state", "all", "--limit", "20", "--json", "number,title,url,state,headRefName,mergedAt", "--search"],
     // Below the real count, Add agent would read an existing label as
     // missing and report it as uncreatable (see `LABEL_LIST_LIMIT`).
     // Colour and description are for the Labels page; Add agent reads names.
@@ -427,11 +429,17 @@ export interface AgentsAdapter {
   projectBranch(key: string, stamp: string): string;
   /** The open project settings PR for the change `key` names, or null when there is none. */
   projectPr(repo: string, key: string): Promise<Read<RosterPrView | null>>;
-  /** Every project settings PR among `repo`'s 30 newest PRs, any key, any state, newest first. */
+  /** `repo`'s 20 newest project settings PRs, any key, any state, found by their head. */
   settingsPrs(repo: string): Promise<Read<SettingsPrView[]>>;
   /** `git fetch` of the base branch; the bare reason on failure, for the caller to prefix. */
   fetch(baseBranch: string, cwd?: string): Promise<Step>;
   listWorktrees(): Promise<Read<WorktreeEntry[]>>;
+  /**
+   * How many of the project's worktrees, the main checkout aside, sit in the
+   * folder new agent worktrees now go in, paths compared resolved (symlinks,
+   * `..`, a trailing slash): they stay there when the folder changes.
+   */
+  worktreesInFolder(): Promise<Read<number>>;
   /** The labels a loop in `role` needs: its own triple, plus its role's vocabulary. */
   labels(name: string, role: LoopRole): Promise<Read<string[]>>;
   /** The project's existing labels, with each one's colour and description. */
@@ -994,6 +1002,21 @@ export function parseSettingsPrs(result: ExecResult, prefix: string): Read<Setti
   return { ok: true, value: prs };
 }
 
+/** `path` resolved through its symlinks when it exists, else lexically: a gone worktree still has a place. */
+const canonical = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/** Whether `path` lies below `folder`, both resolved; the folder itself is not below it. */
+export function insideFolder(folder: string, path: string): boolean {
+  const below = relative(canonical(folder), canonical(path));
+  return below !== "" && below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below);
+}
+
 const known = <T extends string>(allowed: readonly T[], text: unknown): text is T =>
   typeof text === "string" && (allowed as readonly string[]).includes(text);
 const nullableText = (field: unknown): field is string | null => field === null || typeof field === "string";
@@ -1417,9 +1440,17 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       const prefix = projectPrefix(key);
       return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(prefix)) ?? null };
     },
-    settingsPrs: async (repo) => parseSettingsPrs(await run(gh([...surface.gh.settingsPrList, "--repo", repo])), `${surface.branchPrefix}/project-settings-`),
+    settingsPrs: async (repo) => {
+      const prefix = `${surface.branchPrefix}/project-settings-`;
+      return parseSettingsPrs(await run(gh([...surface.gh.settingsPrList, `head:${prefix}`, "--repo", repo])), prefix);
+    },
     fetch: (baseBranch, cwd = root) => step(git([...surface.git.fetch, baseBranch], { cwd }), "git fetch"),
     listWorktrees: async () => parseWorktreeList(await run(git(surface.git.worktreeList))),
+    worktreesInFolder: async () => {
+      const listed = parseWorktreeList(await run(git(surface.git.worktreeList)));
+      if (!listed.ok) return listed;
+      return { ok: true, value: listed.value.filter((entry) => !entry.main && insideFolder(worktreesDir, entry.path)).length };
+    },
     supervisors: async () => parseSupervisors(await run(supervisorsInvocation())),
     checkouts: async () => parseCheckouts(await run(supervisorsInvocation())),
     readLoopName: (worktree) => {

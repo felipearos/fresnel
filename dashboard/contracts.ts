@@ -4354,8 +4354,14 @@ export interface WorktreesFolderCheck {
   folder: string;
   /** Null when the folder will do; else the registry's reason, in its words. */
   problem: string | null;
-  /** True when the folder does not exist yet (Add agent creates it). */
+  /** True when the folder does not exist yet (Add agent creates it); false when it exists, or is refused. */
   willCreate: boolean;
+  /**
+   * How many of the project's agent worktrees sit in the folder in effect now
+   * and stay there after the change, paths compared resolved; null when the
+   * worktrees could not be listed.
+   */
+  staying: number | null;
 }
 
 /**

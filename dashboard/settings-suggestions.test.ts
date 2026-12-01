@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { AgentsDeps } from "./agents";
 import { parseAgentConfig } from "./agents-adapter";
 import type { ExecResult } from "./control-adapter";
-import { CHECKS_TTL_MS, gateSuggestions, packageManagerOf, projectSuggestions, type ChecksCache } from "./settings-suggestions";
+import { CHECKS_TTL_MS, gateSuggestions, installCommand, packageManagerOf, projectSuggestions, type ChecksCache } from "./settings-suggestions";
 
 const scratch: string[] = [];
 afterAll(() => scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -63,12 +63,47 @@ describe("gateSuggestions", () => {
     ]);
   });
 
+  it("offers the families' :part scripts by pattern, as kebab gate names, and nothing else", () => {
+    const scripts = {
+      "test:unit": "vitest",
+      "lint:css": "stylelint",
+      e2e: "playwright test",
+      "e2e:smoke": "playwright test smoke",
+      "test:Unit": "x",
+      "test:unit; rm -rf /": "x",
+      "deploy:prod": "x",
+      pretest: "x",
+    };
+    expect(gateSuggestions(scripts, "bun")).toEqual([
+      { name: "lint-css", command: "bun run lint:css" },
+      { name: "test-unit", command: "bun run test:unit" },
+      { name: "e2e", command: "bun run e2e" },
+      { name: "e2e-smoke", command: "bun run e2e:smoke" },
+    ]);
+    expect(gateSuggestions({ "test:unit": "vitest" }, "bun", ["test-unit"])).toEqual([]);
+  });
+
   it("runs through npm with no lockfile, and leaves out gates the config already has", () => {
     expect(gateSuggestions({ lint: "eslint .", test: "jest", build: 3 }, null, ["lint"])).toEqual([{ name: "test", command: "npm run test" }]);
   });
 });
 
+describe("installCommand", () => {
+  it("uses --immutable for Yarn 2 and later, --frozen-lockfile for Yarn 1", () => {
+    expect(installCommand("yarn", { yarnrcYml: true, packageManagerField: null })).toBe("yarn install --immutable");
+    expect(installCommand("yarn", { yarnrcYml: false, packageManagerField: "yarn@4.1.0" })).toBe("yarn install --immutable");
+    expect(installCommand("yarn", { yarnrcYml: false, packageManagerField: "yarn@1.22.19" })).toBe("yarn install --frozen-lockfile");
+    expect(installCommand("yarn", { yarnrcYml: false, packageManagerField: null })).toBe("yarn install --frozen-lockfile");
+    expect(installCommand("pnpm", { yarnrcYml: true, packageManagerField: "yarn@4" })).toBe("pnpm install --frozen-lockfile");
+  });
+});
+
 describe("projectSuggestions", () => {
+  it("reads Yarn 2+ off the checkout's .yarnrc.yml", async () => {
+    const dir = checkout({ "yarn.lock": "", ".yarnrc.yml": "nodeLinker: node-modules\n", "package.json": "{}" });
+    expect((await projectSuggestions(deps(), dir, cache())).install).toBe("yarn install --immutable");
+  });
+
   it("suggests the install, the gates, the env files to copy and the repository's checks", async () => {
     const dir = checkout({
       "bun.lock": "",

@@ -435,13 +435,14 @@ export async function handleAgentRoute(
       const id = options.registered?.id ?? options.project ?? deps.agents.project;
       // Non-null: the path is only served when a registry was handed over.
       const { problem, willCreate } = options.registry!.checkWorktrees(id, folder);
-      return json({ folder, problem, willCreate } satisfies WorktreesFolderCheck);
+      const staying = await deps.agents.worktreesInFolder();
+      return json({ folder, problem, willCreate, staying: staying.ok ? staying.value : null } satisfies WorktreesFolderCheck);
     }
     if (pathname === SETTINGS_GATE_STOP_PATH) {
       const checkout = options.registered?.path ?? deps.agents.root;
       const runner = options.gates!;
-      const stopped = runner.stop(checkout);
-      return json({ stopped, run: runner.current(checkout) } satisfies GateRunStopAnswer);
+      // Answered once the run has settled, so `stopped` says what ended it.
+      return json((await runner.stop(checkout)) satisfies GateRunStopAnswer);
     }
     if (pathname === SETTINGS_GATE_RUN_PATH) {
       // The main checkout is both where the gate runs and the runner's key,

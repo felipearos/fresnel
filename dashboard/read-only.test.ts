@@ -887,7 +887,7 @@ describe("the adapter's command surface is read-only", () => {
       // Cancelling a new agent closes the roster PR the dashboard opened.
       prClose: ["pr", "close", "--delete-branch"],
       openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
-      settingsPrList: ["pr", "list", "--state", "all", "--limit", "30", "--json", "number,title,url,state,headRefName,mergedAt"],
+      settingsPrList: ["pr", "list", "--state", "all", "--limit", "20", "--json", "number,title,url,state,headRefName,mergedAt", "--search"],
       // Add agent creates a new loop's labels; cancelling a new agent may
       // delete its own `<name>-*` ones, on request. There is still no
       // `label edit`: an existing label's colour or text is never changed.

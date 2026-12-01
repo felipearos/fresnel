@@ -45,8 +45,13 @@ export type GateRunner = {
   start(key: string, cwd: string, gate: GateSpec): GateRunStarted | GateRunRefused;
   /** Every gate of `gates`, in order, as one run that stops at the first gate that does not pass. */
   startAll(key: string, cwd: string, gates: readonly GateSpec[]): GateRunStarted | GateRunRefused;
-  /** Stop the run in flight for `key`; false when none is. The run settles `stopped` once its group is gone. */
-  stop(key: string): boolean;
+  /**
+   * Stop the run in flight for `key`, and answer once it has settled: its
+   * final view, and whether the stop is what ended it. A gate that had
+   * already exited, or a Run all past its last gate, settles as it would
+   * have, and `stopped` is false; so is a key with nothing in flight.
+   */
+  stop(key: string): Promise<{ stopped: boolean; run: GateRunView | null }>;
   current(key: string): GateRunView | null;
 };
 
@@ -163,7 +168,10 @@ function runGate(
 
     // How the gate ends once it has exited (or the limit or a stop has passed).
     const finish = (): void => {
-      if (ending !== null) settle({ state: ending, exitCode: null, error: null });
+      // A gate that shrugged off the stop and passed anyway passed: the stop
+      // did not end it. (A timeout stays a timeout whatever the gate says.)
+      if (ending === "stopped" && exited?.code === 0) settle({ state: "passed", exitCode: 0, error: null });
+      else if (ending !== null) settle({ state: ending, exitCode: null, error: null });
       else if (exited?.code === 0) settle({ state: "passed", exitCode: 0, error: null });
       else settle({ state: "failed", exitCode: exited?.signal ? null : (exited?.code ?? null), error: null });
     };
@@ -206,7 +214,9 @@ function runGate(
     spawned.on("close", finish);
 
     endGroup = (why) => {
-      if (settled || ending !== null) return;
+      // A gate that has exited ends on its own exit: a stop that lands in the
+      // grace before `close` must not turn a pass into a stop.
+      if (settled || ending !== null || exited !== null) return;
       ending = why;
       clearTimeout(limitTimer);
       signalGroup(spawned.pid, "SIGTERM");
@@ -235,7 +245,7 @@ export function createGateRunner(options: GateRunnerOptions = {}): GateRunner {
   const killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const env = options.env ?? process.env;
 
-  const running = new Map<string, { view: () => GateRunView; stop: () => void }>();
+  const running = new Map<string, { view: () => GateRunView; stop: () => void; done: Promise<GateRunView> }>();
   const finished = new Map<string, GateRunView>();
 
   /** The refusal while `key` holds a run; null when its slot is free. */
@@ -278,11 +288,16 @@ export function createGateRunner(options: GateRunnerOptions = {}): GateRunner {
       error: null,
       ...sequence(),
     });
+    // Assigned below, before anything can ask: the run's promise needs the handle to release its slot.
+    let settledRun: Promise<GateRunView>;
     const handle = {
       view: live,
       stop: () => {
         stopped = true;
         current?.stop();
+      },
+      get done(): Promise<GateRunView> {
+        return settledRun;
       },
     };
     running.set(key, handle);
@@ -328,6 +343,7 @@ export function createGateRunner(options: GateRunnerOptions = {}): GateRunner {
       if (running.get(key) === handle) running.delete(key);
       return view;
     })();
+    settledRun = done;
 
     return { started: true, view: live(), done };
   };
@@ -341,11 +357,13 @@ export function createGateRunner(options: GateRunnerOptions = {}): GateRunner {
     return launch(key, cwd, gates, true);
   };
 
-  const stop = (key: string): boolean => {
+  const stop = async (key: string): Promise<{ stopped: boolean; run: GateRunView | null }> => {
     const inFlight = running.get(key);
-    if (inFlight === undefined) return false;
+    if (inFlight === undefined) return { stopped: false, run: finished.get(key) ?? null };
     inFlight.stop();
-    return true;
+    // Bounded: the stop kills the group past the grace, and the run settles then, pipes or not.
+    const run = await inFlight.done;
+    return { stopped: run.state === "stopped", run };
   };
 
   const current = (key: string): GateRunView | null => running.get(key)?.view() ?? finished.get(key) ?? null;
