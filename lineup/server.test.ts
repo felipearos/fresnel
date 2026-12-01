@@ -217,10 +217,22 @@ describe("the lineup editor over HTTP", () => {
 
       const response = await post(server.base, "/api/lineup/preview", { config: candidate });
       expect(response.status).toBe(200);
-      const body = (await response.json()) as { valid: boolean; problems: string[]; resolved: unknown };
+      const body = (await response.json()) as {
+        valid: boolean;
+        problems: string[];
+        issues: { stage: string | null; field: string | null; problem: string }[];
+        resolved: unknown;
+      };
       expect(body.valid).toBe(false);
       expect(body.problems).toHaveLength(2);
       expect(body.resolved).toBeNull();
+      // Each problem comes back tied to the stage row it is about, so the form
+      // can show it there; the resolver's sentence still travels verbatim.
+      expect(body.issues.map((issue) => [issue.stage, issue.field])).toEqual([
+        ["orchestrator", "model"],
+        ["executor", "model"],
+      ]);
+      expect(body.issues.map((issue) => issue.problem)).toEqual(body.problems);
     } finally {
       server.stop();
     }

@@ -105,8 +105,13 @@ one-time move of pre-project loop blocks under `loggd` (a no-op once done).
   A harness that cannot be asked is `available: false` with a `reason`, never
   an empty list. Cached for ten minutes; `?refresh=1` asks again now.
 - `POST /api/lineup/preview` — `{ root?, project?, loop?, role?, config }`. Re-resolves the
-  candidate without writing; returns `{ valid, problems, resolved }` where
-  `resolved` is null on reject.
+  candidate without writing; returns `{ valid, problems, issues, resolved }` where
+  `resolved` is null on reject. `issues` is `problems` again, each as
+  `{ stage, field, message, problem }`: tied to the stage (and `runner`,
+  `model`, `effort`, `fallback` or `fallbackEfforts`) it is about when it names
+  one of this loop's, so a form can show it on that row; `message` drops the
+  file-and-block prefix, `problem` is the resolver's sentence verbatim, and a
+  problem about no stage keeps `stage: null`.
 - `POST /api/lineup/edit` — `{ root?, project?, loop?, role?, config, edit }`. Applies one edit
   to a copy of `config` through the pure layer and re-resolves it for `loop`
   without writing; returns the preview plus the edited `config`. `edit` is

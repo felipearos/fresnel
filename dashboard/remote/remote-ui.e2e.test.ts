@@ -333,12 +333,12 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     expect(await fix.getByRole("button", { name: "Re-check" }).isDisabled()).toBe(true);
     expect(await fix.getByRole("button", { name: "Fix all" }).isDisabled()).toBe(true);
     await fix.getByText(LOCAL_ONLY).waitFor();
-    await page.getByRole("button", { name: "Settings" }).click();
-    const settings = page.getByRole("dialog");
+    await page.getByRole("button", { name: "Models" }).click();
+    const lineupSheet = page.getByRole("dialog");
     // The stage table renders once the lineup read lands, so the editor is on screen and not still loading.
-    await settings.getByRole("group", { name: "Stages" }).waitFor();
-    expect(await settings.getByRole("button", { name: "Save lineup" }).isDisabled()).toBe(true);
-    await settings.getByText(LOCAL_ONLY).waitFor();
+    await lineupSheet.getByRole("group", { name: "Stages" }).waitFor();
+    expect(await lineupSheet.getByRole("button", { name: "Save lineup" }).isDisabled()).toBe(true);
+    await lineupSheet.getByText(LOCAL_ONLY).waitFor();
     await shot(page, "remote-lineup.png");
     await page.keyboard.press("Escape");
 
