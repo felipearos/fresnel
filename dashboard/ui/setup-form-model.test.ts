@@ -49,19 +49,19 @@ describe("the loop and check pickers", () => {
   });
 
   it("lists the checks main reported, then any other the form holds, ticked when held", () => {
-    expect(checkRows(form({ requiredChecks: "build, deploy" }), ["test", "build"])).toEqual([
+    expect(checkRows(form({ requiredChecks: ["build", "deploy"] }), ["test", "build"])).toEqual([
       { name: "test", ticked: false },
       { name: "build", ticked: true },
       { name: "deploy", ticked: true },
     ]);
   });
 
-  it("ticks and unticks a check, and adds one typed by hand unless a comma would split it", () => {
-    expect(toggleCheck(form(), "test")).toBe("build");
-    expect(toggleCheck(form({ requiredChecks: "build" }), "Vercel – app")).toBe("build, Vercel – app");
-    expect(addCheck(form(), " deploy ")).toBe("test, build, deploy");
-    expect(addCheck(form(), "test")).toBe(form().requiredChecks);
-    expect(addCheck(form(), "a, b")).toBe(form().requiredChecks);
+  it("ticks and unticks a check, and adds one typed by hand, each kept whole", () => {
+    expect(toggleCheck(form(), "test")).toEqual(["build"]);
+    expect(toggleCheck(form({ requiredChecks: ["build"] }), "test (ubuntu, 18)")).toEqual(["build", "test (ubuntu, 18)"]);
+    expect(addCheck(form(), " deploy ")).toEqual(["test", "build", "deploy"]);
+    expect(addCheck(form(), "test")).toEqual(["test", "build"]);
+    expect(addCheck(form(), "test (ubuntu, 18)")).toEqual(["test", "build", "test (ubuntu, 18)"]);
   });
 });
 
@@ -114,8 +114,8 @@ describe("the header's checklist", () => {
   });
 
   it("holds the loops section while waiting for CI with nothing ticked, and not when merging on the gates", () => {
-    expect(statuses({ form: form({ requiredChecks: "" }) })[1]).toMatchObject({ done: false, detail: "tick a check, or merge when the gates pass" });
-    expect(statuses({ form: form({ requiredChecks: "", mergeMode: "gates" }) })[1]).toMatchObject({
+    expect(statuses({ form: form({ requiredChecks: [] }) })[1]).toMatchObject({ done: false, detail: "tick a check, or merge when the gates pass" });
+    expect(statuses({ form: form({ requiredChecks: [], mergeMode: "gates" }) })[1]).toMatchObject({
       done: true,
       detail: "1 loop · merges when the gates pass",
     });

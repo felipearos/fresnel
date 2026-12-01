@@ -533,9 +533,18 @@ describe("setting a project up", () => {
       config: candidate(),
       detected: { repo: true, owner: true, baseBranch: true },
       checksSeen: ["test", "buildkite/widget"],
+      checksRead: true,
       gatesFrom: "package.json",
       envFiles: [],
     });
+  });
+
+  it("says the base branch's checks were not read while gh is down, rather than that there are none", async () => {
+    const m = machine("setup-defaults-gh-down");
+    await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
+    m.ghOutage("all");
+    const defaults = await m.request("GET", "/api/p/widget/setup/defaults");
+    expect(defaults.body).toMatchObject({ checksSeen: [], checksRead: false });
   });
 
   it("offers the root's dotenv files, marked by whether git ignores them, and never a committed template", async () => {
@@ -558,10 +567,12 @@ describe("setting a project up", () => {
     expect(listed.body).toEqual({ ok: true, runner: "doppler", workplace: "Acme", projects: ["widget", "gadget"] });
     const configs = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler", project: "widget" });
     expect(configs.body).toMatchObject({ ok: true, configs: ["dev", "prd"] });
-    // A project whose configs cannot be read is said so, not shown as one with none.
+    // A project whose configs cannot be read is said so, not shown as one
+    // with none, and the sign-in and the project list still stand.
     const unknown = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler", project: "nope" });
-    expect(unknown.body).toMatchObject({ ok: false, reason: "unreachable" });
-    expect(unknown.body.message).toContain("Could not find requested project");
+    expect(unknown.body).toMatchObject({ ok: true, projects: ["widget", "gadget"] });
+    expect(unknown.body.configs).toBeUndefined();
+    expect(unknown.body.configsError).toContain("Could not find requested project");
     m.dopplerSignedIn(false);
     const out = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler" });
     expect(out.body).toMatchObject({ ok: false, reason: "signed-out" });

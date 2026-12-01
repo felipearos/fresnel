@@ -91,18 +91,18 @@ export function checkRows(form: SetupForm, seen: readonly string[]): { name: str
   return names.map((name) => ({ name, ticked: held.includes(name) }));
 }
 
-/** The required checks text with `name` ticked or unticked. */
-export function toggleCheck(form: SetupForm, name: string): string {
+/** The required checks with `name` ticked or unticked. */
+export function toggleCheck(form: SetupForm, name: string): string[] {
   const held = requiredCheckNames(form);
-  return joinNames(held.includes(name) ? held.filter((check) => check !== name) : [...held, name]);
+  return held.includes(name) ? held.filter((check) => check !== name) : [...held, name];
 }
 
-/** The required checks text with a check typed by hand ticked; a comma would split it, so it is refused. */
-export function addCheck(form: SetupForm, name: string): string {
+/** The required checks with one typed by hand ticked, whole: a matrix job's name holds commas. */
+export function addCheck(form: SetupForm, name: string): string[] {
   const value = name.trim();
-  if (value === "" || /[,\n]/.test(value)) return form.requiredChecks;
   const held = requiredCheckNames(form);
-  return held.includes(value) ? form.requiredChecks : joinNames([...held, value]);
+  if (value === "" || /[\n\r]/.test(value) || held.includes(value)) return held;
+  return [...held, value];
 }
 
 /* ------------------------------------------------------------ secrets */

@@ -53,6 +53,8 @@ export function TrackerSection({
   const [pickFailure, setPickFailure] = useState<string | null>(null);
   // Each pick's turn: an answer for an earlier pick is dropped once a later one was made.
   const picks = useRef(0);
+  // Each Connect's turn: a new tracker, token or Change makes an answer still on its way stale.
+  const connects = useRef(0);
 
   // A new tracker or token invalidates what was connected; a pick from the
   // connected lists (team, states, scope) is config, not credential, and keeps it.
@@ -61,6 +63,9 @@ export function TrackerSection({
     onDraft({ ...draft, ...patch });
     setFailure(null);
     if (Object.keys(patch).some((field) => CREDENTIAL.includes(field as keyof TrackerDraft))) {
+      connects.current += 1;
+      picks.current += 1;
+      setBusy(null);
       onSaved(false);
       setReport(null);
     }
@@ -109,16 +114,20 @@ export function TrackerSection({
   // Connect is test and save in one: the server tests the token again before
   // it stores it, so a token is only ever kept once the tracker accepted it.
   const connect = async () => {
+    const turn = ++connects.current;
     setBusy("connect");
     setFailure(null);
     const base: TrackerDraft = { ...draft, key: "", claimed: "", done: "" };
     const tested = await test(base);
+    if (turn !== connects.current) return;
     if (tested === null || !tested.ok) {
       setBusy(null);
       setReport(tested);
       return;
     }
     const stored = await send("/api/setup/tracker/save", connectRequest(base));
+    // Changed meanwhile: the answer is about a tracker the form no longer holds.
+    if (turn !== connects.current) return;
     setBusy(null);
     if (!stored.ok) {
       setFailure(stored.error);
@@ -134,7 +143,9 @@ export function TrackerSection({
   };
 
   const disconnect = () => {
+    connects.current += 1;
     picks.current += 1;
+    setBusy(null);
     setPickFailure(null);
     setReport(null);
     setFailure(null);
@@ -156,6 +167,8 @@ export function TrackerSection({
           size="sm"
           aria-label="Where this project's tickets live"
           value={draft.kind}
+          // Held while Connect runs, so its answer is about the tracker on screen.
+          disabled={busy === "connect"}
           // Radix reports "" when the active item is clicked again; a tracker is always picked, so ignore it.
           onValueChange={(kind) => kind && change({ ...EMPTY_TRACKER, kind: kind as TrackerDraft["kind"] })}
         >

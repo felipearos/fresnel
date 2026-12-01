@@ -450,11 +450,14 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     // unless the operator removes them. Unreadable, the list starts empty and
     // the form asks for it.
     let requiredChecks: string[] = [];
+    let checksRead = false;
     if (repo !== null) {
       const [runs, statuses] = await Promise.all([
         gh(root, SURFACE.gh.checkRuns(repo, baseBranch)),
         gh(root, SURFACE.gh.commitStatus(repo, baseBranch)),
       ]);
+      // Checks read off a guessed branch are not the project's.
+      checksRead = !base.guessed && (succeeded(runs) || succeeded(statuses));
       requiredChecks = requiredChecksFrom(
         succeeded(runs) ? runs.stdout : null,
         succeeded(statuses) ? statuses.stdout : null,
@@ -484,6 +487,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       project: project.id,
       detected: { repo: repo !== null, owner: loginName !== "", baseBranch: !base.guessed },
       checksSeen: requiredChecks,
+      checksRead,
       gatesFrom: Object.keys(gates).length > 0 ? "package.json" : null,
       envFiles: envNames.map((path) => ({ path, ignored: ignoredPaths.has(path) })),
       config: {
@@ -747,11 +751,13 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     if (projectNames === null) {
       return { ok: false, reason: "unreachable", message: `doppler projects: ${failureOf(projects, "doppler projects")}` };
     }
+    // A project whose configs cannot be read (a typo, a project this sign-in
+    // cannot see) leaves the sign-in and the project list standing.
     const configNames = configs === null ? undefined : succeeded(configs) ? parseDopplerNames(configs.stdout, "name") : null;
-    if (configNames === null) {
-      return { ok: false, reason: "unreachable", message: `doppler configs --project ${wanted}: ${failureOf(configs!, "doppler configs")}` };
-    }
-    return { ok: true, runner: "doppler", workplace, projects: projectNames, ...(configNames === undefined ? {} : { configs: configNames }) };
+    const listed = { ok: true as const, runner: "doppler" as const, workplace, projects: projectNames };
+    if (configNames === undefined) return listed;
+    if (configNames === null) return { ...listed, configsError: `doppler configs --project ${wanted}: ${failureOf(configs!, "doppler configs")}` };
+    return { ...listed, configs: configNames };
   };
 
   return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, testSecrets };

@@ -2690,6 +2690,13 @@ export interface SetupDefaultsView {
   detected?: { repo: boolean; owner: boolean; baseBranch: boolean };
   /** The checks the base branch's latest commit reported: the tick list's rows. */
   checksSeen?: string[];
+  /**
+   * Whether those checks could be read at all: false when the repo was not
+   * found, the base branch was guessed, or gh could read neither the check
+   * runs nor the statuses. An empty `checksSeen` then says nothing about CI,
+   * and the form does not take it to mean "no CI".
+   */
+  checksRead?: boolean;
   /** Where the suggested gates came from, or null when there were none to suggest. */
   gatesFrom?: "package.json" | null;
   /**
@@ -2719,8 +2726,10 @@ export type SecretsConnectReport =
       /** The Doppler workplace the CLI is signed in to. */
       workplace: string;
       projects: string[];
-      /** The named project's configs; absent unless a project was asked for. */
+      /** The named project's configs; absent unless a project was asked for, or when they could not be read. */
       configs?: string[];
+      /** Why the named project's configs could not be read; the sign-in and project list still stand. */
+      configsError?: string;
     }
   | { ok: false; reason: "missing" | "signed-out" | "unreachable"; message: string };
 

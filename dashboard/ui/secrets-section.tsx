@@ -156,6 +156,7 @@ function DopplerConnector({ form, edit }: { form: SetupForm; edit: (patch: Parti
       return;
     }
     setReport(listed);
+    if (listed.configsError !== undefined) setConfigsFailure(listed.configsError);
     if (listed.configs?.length === 1) edit({ secretsProject: project, secretsConfig: listed.configs[0]! });
   };
 
@@ -165,6 +166,7 @@ function DopplerConnector({ form, edit }: { form: SetupForm; edit: (patch: Parti
     setBusy(null);
     if (listed === null) return;
     setReport(listed);
+    setConfigsFailure(listed.ok ? (listed.configsError ?? null) : null);
     if (listed.ok && form.secretsProject.trim() === "" && listed.projects.length === 1) await pickProject(listed.projects[0]!);
   };
 

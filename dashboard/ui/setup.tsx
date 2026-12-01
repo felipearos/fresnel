@@ -450,6 +450,11 @@ function LoopsSection({
                   placeholder={`a check not seen on ${baseBranch}`}
                   onAdd={(name) => edit({ requiredChecks: addCheck(form, name) })}
                 />
+                {view?.checksRead === false && (
+                  <p className="text-xs text-status-warn">
+                    Couldn't read {baseBranch}'s checks. Tick or add the ones a PR must pass, or choose to merge when the gates pass.
+                  </p>
+                )}
                 {view?.checksSeen !== undefined && view.checksSeen.length > 0 && (
                   <p className="text-xs text-muted-foreground">Seen on {baseBranch}'s latest commit.</p>
                 )}
@@ -474,8 +479,9 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
   const [form, setForm] = useState<SetupForm | null>(null);
   // The last check's problems; null until one answers.
   const [problems, setProblems] = useState<string[] | null>(null);
-  const [validating, setValidating] = useState(false);
-  const [validateFailed, setValidateFailed] = useState(false);
+  // Which candidate the last check answered for, and whether the check itself
+  // failed: a result only counts while the form still holds that candidate.
+  const [checked, setChecked] = useState<{ candidate: string; failed: boolean } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<CommandError | null>(null);
   // Opening the PR needs the machine's checkout, so the remote page is not offered it.
@@ -500,7 +506,7 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
     // operator's edits in the form must survive a re-render.
     if (loaded === null) return;
     setView(loaded);
-    setForm(formFromConfig(loaded.config));
+    setForm(formFromConfig(loaded.config, { checksRead: loaded.checksRead ?? true }));
   }, [loaded]);
 
   const defaults = view?.config ?? null;
@@ -522,16 +528,14 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
     if (candidate === null || setup.disabled) return;
     const ask = ++asked.current;
     const timer = setTimeout(() => {
-      setValidating(true);
       void send<SetupValidation>("/api/setup/validate", JSON.parse(candidate)).then((answer) => {
         if (ask !== asked.current) return;
-        setValidating(false);
         // An empty 2xx is not an answer validate gives; it is not read as a clean check.
         if (!answer.ok || answer.value === null) {
-          setValidateFailed(true);
+          setChecked({ candidate, failed: true });
           return;
         }
-        setValidateFailed(false);
+        setChecked({ candidate, failed: false });
         setProblems(answer.value.problems);
       });
     }, VALIDATE_AFTER_MS);
@@ -557,6 +561,8 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
   const statuses =
     form === null ? null : sectionStatuses({ form, detected, tracker, trackerSaved, problems });
   const left = (statuses ?? []).filter((row) => !row.done);
+  // The last check is about what the form holds now; until then it is checking.
+  const current = checked !== null && checked.candidate === candidate ? checked : null;
   // The branch the PR targets as the form now names it: a guessed one may have been corrected.
   const base = form?.baseBranch.trim() || baseBranch;
   const general = (problems ?? []).filter((problem) => problemSection(problem) === null);
@@ -638,7 +644,16 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
                       <li key={problem}>{problemText(problem)}</li>
                     ))}
                   </ul>
-                  <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setRecheck((count) => count + 1)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => {
+                      setChecked(null);
+                      setRecheck((count) => count + 1);
+                    }}
+                  >
                     Check again
                   </Button>
                 </AlertDescription>
@@ -671,13 +686,15 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
                   </span>
                 ) : general.length > 0 ? (
                   <span className="text-destructive">Fix the problems above, then check again.</span>
-                ) : validating || problems === null ? (
+                ) : current === null ? (
                   <span className="flex items-center gap-2">
                     <Loader2 aria-hidden className="size-3.5 animate-spin" />
                     Checking the config…
                   </span>
-                ) : validateFailed ? (
+                ) : current.failed ? (
                   <span>Couldn't check the config just now; opening the PR checks it again.</span>
+                ) : (problems ?? []).length > 0 ? (
+                  <span className="text-destructive">Fix the problems above.</span>
                 ) : (
                   <span className="flex items-center gap-2 text-status-good">
                     <CheckCircle2 aria-hidden className="size-4 shrink-0" />
@@ -685,8 +702,8 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
                   </span>
                 )}
               </div>
-              {/* Held until the first check answers, unless checking failed: opening the PR checks again anyway. */}
-              <Button type="submit" disabled={submitting || left.length > 0 || (problems === null ? !validateFailed : problems.length > 0)}>
+              {/* Held until the check of what the form holds now answers, unless checking failed: opening the PR checks again anyway. */}
+              <Button type="submit" disabled={submitting || left.length > 0 || current === null || (!current.failed && (problems ?? []).length > 0)}>
                 {submitting && <Loader2 className="animate-spin" />}
                 Open setup PR
                 {!submitting && <GitPullRequest aria-hidden />}

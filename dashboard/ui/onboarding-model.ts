@@ -183,8 +183,12 @@ export interface SetupForm {
   gates: string;
   /** Comma- or space-separated loop names. */
   loops: string;
-  /** Comma-separated check names; a name may hold spaces (`Vercel – app`). */
-  requiredChecks: string;
+  /**
+   * The check names, each whole: a name may hold spaces (`Vercel – app`) and
+   * commas (a matrix job's `test (ubuntu, 18)`), so it is never joined into
+   * text and split again.
+   */
+  requiredChecks: string[];
   /**
    * When a loop merges: once the required checks pass on CI, or as soon as
    * its own gates pass. Choosing `gates` is the acknowledgement the server
@@ -237,11 +241,7 @@ function secretsFromForm(defaults: Record<string, unknown>, form: SetupForm): Re
   return { runner: form.secretsRunner, withhold };
 }
 
-const checkNames = (text: string): string[] =>
-  text
-    .split(/[,\n]/)
-    .map((name) => name.trim())
-    .filter((name) => name !== "");
+const checkNames = (names: readonly string[]): string[] => names.map((name) => name.trim()).filter((name) => name !== "");
 
 const loopNames = (text: string): string[] => text.split(/[\s,]+/).filter((name) => name !== "");
 
@@ -304,7 +304,13 @@ export const requiredCheckNames = (form: SetupForm): string[] => [...new Set(che
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-export function formFromConfig(config: Record<string, unknown>): SetupForm {
+/**
+ * The form a candidate config opens as. `checksRead` says whether the base
+ * branch's checks could be read at all: an empty list from a read that
+ * failed is not "this project has no CI", so it never preselects merging on
+ * the gates; the operator picks.
+ */
+export function formFromConfig(config: Record<string, unknown>, { checksRead = true }: { checksRead?: boolean } = {}): SetupForm {
   const gates = typeof config.gates === "object" && config.gates !== null ? (config.gates as Record<string, unknown>) : {};
   return {
     repo: text(config.repo),
@@ -315,9 +321,11 @@ export function formFromConfig(config: Record<string, unknown>): SetupForm {
       .map(([name, command]) => `${name}: ${text(command)}`)
       .join("\n"),
     loops: Array.isArray(config.loops) ? config.loops.map(String).join(", ") : "",
-    requiredChecks: Array.isArray(config.requiredChecks) ? config.requiredChecks.map(String).join(", ") : "",
-    // Checks found on the base branch mean wait for them; none found, merge on the gates.
-    mergeMode: Array.isArray(config.requiredChecks) && config.requiredChecks.length > 0 ? "ci" : "gates",
+    requiredChecks: Array.isArray(config.requiredChecks) ? config.requiredChecks.map(String) : [],
+    // Checks found on the base branch mean wait for them; a read that found
+    // none means merge on the gates; a read that failed waits for CI, which
+    // holds the form until the operator ticks a check or chooses the gates.
+    mergeMode: (Array.isArray(config.requiredChecks) && config.requiredChecks.length > 0) || !checksRead ? "ci" : "gates",
     // No block, or one without a runner, is today's default: none.
     secretsRunner: text(secretsOf(config)?.runner) || "none",
     secretsFile: text(secretsOf(config)?.file),

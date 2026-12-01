@@ -216,7 +216,7 @@ describe("the setup form", () => {
   });
 
   it("chips each list as the config will split it, marking a repeat", () => {
-    const form = { ...formFromConfig(defaults), loops: "ralph, rafa,", requiredChecks: "test, Vercel – loggd,, test" };
+    const form = { ...formFromConfig(defaults), loops: "ralph, rafa,", requiredChecks: ["test", "Vercel – loggd", " ", "test"] };
     expect(listChips(form, "loops")).toEqual([
       { name: "ralph", repeated: false },
       { name: "rafa", repeated: false },
@@ -228,10 +228,12 @@ describe("the setup form", () => {
     ]);
   });
 
-  it("shows and edits requiredChecks, split on commas only", () => {
-    expect(formFromConfig({ ...defaults, requiredChecks: ["test", "buildkite/loggd"] }).requiredChecks).toBe("test, buildkite/loggd");
-    const form = { ...formFromConfig(defaults), requiredChecks: "test, Vercel – loggd,, buildkite/loggd " };
-    expect(configFromForm(defaults, form).requiredChecks).toEqual(["test", "Vercel – loggd", "buildkite/loggd"]);
+  it("keeps each required check whole, a matrix job's commas included", () => {
+    const matrix = { ...defaults, requiredChecks: ["test (ubuntu, 18)", "Vercel – loggd"] };
+    expect(formFromConfig(matrix).requiredChecks).toEqual(["test (ubuntu, 18)", "Vercel – loggd"]);
+    expect(configFromForm(matrix, formFromConfig(matrix)).requiredChecks).toEqual(["test (ubuntu, 18)", "Vercel – loggd"]);
+    const form = { ...formFromConfig(defaults), requiredChecks: ["test", " ", " buildkite/loggd "] };
+    expect(configFromForm(defaults, form).requiredChecks).toEqual(["test", "buildkite/loggd"]);
   });
 
   it("waits for CI when the base branch reported checks, and merges on the gates when it reported none", () => {
@@ -239,6 +241,10 @@ describe("the setup form", () => {
     expect(mergesWithoutCi(formFromConfig(defaults))).toBe(false);
     expect(formFromConfig({ ...defaults, requiredChecks: [] }).mergeMode).toBe("gates");
     expect(mergesWithoutCi(formFromConfig({ ...defaults, requiredChecks: [] }))).toBe(true);
+  });
+
+  it("never preselects merging on the gates when the base branch's checks could not be read", () => {
+    expect(formFromConfig({ ...defaults, requiredChecks: [] }, { checksRead: false }).mergeMode).toBe("ci");
   });
 
   it("sends no required checks while merging on the gates, and keeps the ticked ones for a switch back", () => {

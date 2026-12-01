@@ -488,12 +488,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `gh pr view` fails) and `recap` (the setup branch's loops, required checks,
   tracker and secrets; null when the local branch cannot be read).
 - `GET /api/setup/defaults` — `{ project, config, detected, checksSeen,
-  gatesFrom, envFiles }`: the pre-filled candidate; which of repo, owner and
-  base branch git and gh supplied; the checks the base branch reported; where
-  the gates came from; and the root's dotenv files with whether git ignores
-  each (names only).
+  checksRead, gatesFrom, envFiles }`: the pre-filled candidate; which of repo,
+  owner and base branch git and gh supplied; the checks the base branch
+  reported, and whether they could be read at all (an unread list never
+  preselects merging without CI); where the gates came from; and the root's
+  dotenv files with whether git ignores each (names only).
 - `POST /api/setup/secrets/test` — `{ runner: "doppler", project? }` →
-  `{ ok, workplace, projects, configs? }` or `{ ok: false, reason, message }`:
+  `{ ok, workplace, projects, configs?, configsError? }` or `{ ok: false, reason, message }`:
   what the host's `doppler` CLI is signed in to. Local only; no token crosses it.
 - `POST /api/setup/validate` — `{ config }` → `{ valid, problems }`.
 - `POST /api/setup` — `{ config }` → `{ project, branch, files, pr: { url } }`;
