@@ -109,7 +109,26 @@ describe("a copied env file against Files that block startup", () => {
   it("reads the file a copy from the main checkout lands at, however the copy is spelled", () => {
     expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')).toEqual([".env.local"]);
     expect(copiedFiles("cp -p ${RALPH_MAIN_CHECKOUT}/.env ./.env && cp $RALPH_MAIN_CHECKOUT/config/.env.local .")).toEqual([".env", ".env.local"]);
+    expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env.local" "$PWD/.env.local"')).toEqual([".env.local"]);
+    expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env.local" "$PWD"/.env.local')).toEqual([".env.local"]);
+    expect(copiedFiles("cp '$RALPH_MAIN_CHECKOUT'/.env ${PWD}/.env")).toEqual([".env"]);
+    expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env" "$PWD"')).toEqual([".env"]);
+    expect(copiedFiles("cp $RALPH_MAIN_CHECKOUT/.env $RALPH_MAIN_CHECKOUT/.env.local config")).toEqual(["config/.env", "config/.env.local"]);
     expect(copiedFiles("bun install --frozen-lockfile")).toEqual([]);
+  });
+
+  it("ignores a commented-out copy, and a copy that is not from the main checkout", () => {
+    expect(copiedFiles('# cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')).toEqual([]);
+    expect(copiedFiles('true # cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')).toEqual([]);
+    expect(copiedFiles('echo "a # b"; cp "$RALPH_MAIN_CHECKOUT/.env" .env')).toEqual([".env"]);
+    expect(copiedFiles("cp /etc/hosts .env.local")).toEqual([]);
+    expect(copiedFiles('echo cp "$RALPH_MAIN_CHECKOUT/.env" .env')).toEqual([]);
+  });
+
+  it("names a copy preset the way a typed name is kebab-cased, so any env file makes a valid step name", () => {
+    const presets = setupPresets({ ...SUGGESTIONS, envFiles: [".env.Production", ".env.my_local"], install: null }, []);
+    expect(presets.map((preset) => preset.step.name)).toEqual(["copy-env-production", "copy-env-my-local"]);
+    expect(presets.every((preset) => /^[a-z][a-z0-9-]*$/.test(preset.step.name))).toBe(true);
   });
 
   it("offers no copy preset for a file the list blocks", () => {
@@ -122,7 +141,7 @@ describe("a copied env file against Files that block startup", () => {
     expect(blockingFileOffers([".env.development.local"], [])).toEqual([".env.local"]);
   });
 
-  it("places a step that copies a blocked file as a problem on its command", () => {
+  it("warns on a step that copies a blocked file, on its command", () => {
     const draft = {
       gates: { gates: [], requiredChecks: "", refuseFiles: ".env.local" },
       setup: { steps: [step("install", "bun install"), step("copy-env-local", 'cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')] },

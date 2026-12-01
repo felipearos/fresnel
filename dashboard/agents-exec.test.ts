@@ -323,32 +323,53 @@ describe("the Prompts section's reads", () => {
 });
 
 describe("settingsPrs", () => {
-  it("asks for the settings PRs by their head, in any state, and keeps only that prefix", async () => {
-    const prs = [
-      { number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "OPEN", headRefName: "ralph-roster/project-settings-ab12-20261120T110000Z", baseRefName: "main", mergedAt: "" },
-      // Search is GitHub's and only a prefix match; the prefix is ours, so a near miss is dropped.
-      { number: 2, title: "Other", url: "https://github.com/o/r/pull/2", state: "MERGED", headRefName: "ralph-roster/project-settingsx", baseRefName: "main", mergedAt: "2026-11-20T10:00:00Z" },
-    ];
-    const recorder = createRecordingExecutor().on(({ command, args }) => command === "gh" && args[0] === "pr", ok(JSON.stringify(prs)));
+  const FIELDS = "number,title,url,state,headRefName,baseRefName,mergedAt";
+  const pr = (number: number, state: string, head: string, base = "main") => ({
+    number,
+    title: `PR ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state,
+    headRefName: head,
+    baseRefName: base,
+    mergedAt: state === "MERGED" ? "2026-11-20T10:00:00Z" : "",
+  });
+  const HEAD = "ralph-roster/project-settings-ab12-20261120T110000Z";
+
+  it("asks for open PRs on their own and the newest in any state, by head and base, as one search argument each", async () => {
+    const recorder = createRecordingExecutor()
+      .on(({ args }) => args[0] === "pr" && args.includes("open"), ok(JSON.stringify([pr(9, "OPEN", HEAD)])))
+      .on(({ args }) => args[0] === "pr", ok(JSON.stringify([pr(9, "OPEN", HEAD), pr(8, "MERGED", HEAD)])));
     const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
-    expect(await agents.settingsPrs("o/r", "main")).toEqual({
-      ok: true,
-      value: [{ number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "open", mergedAt: null }],
-    });
-    expect(recorder.calls[0]?.invocation.args).toEqual([
-      "pr",
-      "list",
-      "--state",
-      "all",
-      "--limit",
-      "20",
-      "--json",
-      "number,title,url,state,headRefName,baseRefName,mergedAt",
-      "--search",
-      "head:ralph-roster/project-settings-",
-      "--repo",
-      "o/r",
+    const read = await agents.settingsPrs("o/r", "release/2026 q4");
+    // The base rides inside one argv element: no shell splits it.
+    const calls = recorder.calls.map((call) => call.invocation.args);
+    expect(calls).toContainEqual(["pr", "list", "--state", "open", "--limit", "50", "--json", FIELDS, "--search", "head:ralph-roster/project-settings- base:release/2026 q4", "--repo", "o/r"]);
+    expect(calls).toContainEqual(["pr", "list", "--state", "all", "--limit", "20", "--json", FIELDS, "--search", "head:ralph-roster/project-settings- base:release/2026 q4", "--repo", "o/r"]);
+    // Every PR above is against main, not the asked base: the guard drops them all.
+    expect(read).toEqual({ ok: true, value: [] });
+  });
+
+  it("lists the open ones first, once each, and keeps only this prefix and base", async () => {
+    const recorder = createRecordingExecutor()
+      .on(({ args }) => args[0] === "pr" && args.includes("open"), ok(JSON.stringify([pr(9, "OPEN", HEAD), pr(4, "OPEN", HEAD, "develop")])))
+      .on(
+        ({ args }) => args[0] === "pr",
+        ok(JSON.stringify([pr(8, "MERGED", HEAD), pr(9, "OPEN", HEAD), pr(2, "MERGED", "ralph-roster/project-settingsx")])),
+      );
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    const read = await agents.settingsPrs("o/r", "main");
+    expect(read.ok && read.value.map((entry) => [entry.number, entry.state])).toEqual([
+      [9, "open"],
+      [8, "merged"],
     ]);
+  });
+
+  it("fails the read when either list fails, rather than answering half of it", async () => {
+    const recorder = createRecordingExecutor()
+      .on(({ args }) => args[0] === "pr" && args.includes("open"), { status: 1, stdout: "", stderr: "gh: rate limited" })
+      .on(({ args }) => args[0] === "pr", ok("[]"));
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    expect((await agents.settingsPrs("o/r", "main")).ok).toBe(false);
   });
 });
 

@@ -7,7 +7,7 @@
  * would type, and the review before the PR shows it like any other edit.
  */
 import type { ProjectSettingsView, RestartResult, SettingsPrView, SettingsSuggestionsView } from "../contracts";
-import { gatesFormList, type FieldProblem, type SettingsDraft, type SetupForm } from "./settings-form-model";
+import { gatesFormList, kebabName, type FieldProblem, type SettingsDraft, type SetupForm } from "./settings-form-model";
 
 type Step = SetupForm["steps"][number];
 
@@ -23,28 +23,100 @@ export interface SetupPreset {
 /** A copy of an env file takes a moment; its limit leaves the budget to the install. */
 const COPY_SECONDS = "10";
 
-/** `copy-env` for `.env`, `copy-env-local` for `.env.local`: a kebab name the config takes. */
-const copyStepName = (file: string): string => `copy${file.replace(/\./g, "-").replace(/-{2,}/g, "-")}`;
+/**
+ * `copy-env` for `.env`, `copy-env-local` for `.env.local`: through the same
+ * `kebabName` a typed name goes through, so `.env.Production` or
+ * `.env.my_local` still make a name the config takes.
+ */
+const copyStepName = (file: string): string => kebabName(`copy${file.replace(/\./g, "-")}`).replace(/-+$/, "");
 
 /** A project-relative path as the config and a copy step spell it: no leading `./`. */
 const relativeName = (path: string): string => path.replace(/^(\.\/)+/, "");
 
-// `cp [-flags] "$RALPH_MAIN_CHECKOUT/<from>" <to>`, quoted or not, braces or not.
-const COPY_FROM_MAIN = /(?:^|[;&|]\s*|\s)cp\s+(?:-\S+\s+)*["']?\$\{?RALPH_MAIN_CHECKOUT\}?\/([^"'\s;&|]+)["']?\s+["']?([^"'\s;&|]+)["']?/g;
+/** One shell word with its quotes removed, and whether it was a control operator (`;`, `&&`, `|`). */
+type Word = { text: string; operator: boolean };
+
+/**
+ * A command line split into words the way a shell would for this purpose:
+ * single and double quotes group (and are dropped), an unquoted `#` at the
+ * start of a word comments out the rest of the line, and `;`, `&` and `|`
+ * end a command. No expansion: `$RALPH_MAIN_CHECKOUT` stays as written.
+ */
+function shellWords(command: string): Word[] {
+  const words: Word[] = [];
+  let text = "";
+  let started = false;
+  let quote: '"' | "'" | null = null;
+  const end = () => {
+    if (started) words.push({ text, operator: false });
+    text = "";
+    started = false;
+  };
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at]!;
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      else text += char;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (char === "#" && !started) {
+      // A comment runs to the end of the line; a later line is still code.
+      const newline = command.indexOf("\n", at);
+      if (newline === -1) break;
+      at = newline - 1;
+    } else if (char === ";" || char === "&" || char === "|" || char === "\n") {
+      end();
+      words.push({ text: char, operator: true });
+    } else if (/\s/.test(char)) {
+      end();
+    } else {
+      text += char;
+      started = true;
+    }
+  }
+  end();
+  return words;
+}
+
+const MAIN_CHECKOUT = /^\$(?:RALPH_MAIN_CHECKOUT|\{RALPH_MAIN_CHECKOUT\})\//;
+// The worktree a step runs in, however the destination spells it.
+const HERE = /^(?:\$PWD|\$\{PWD\})(?:\/|$)/;
+
+/** A destination as a project-relative path: the worktree prefix (`./`, `$PWD/`, `${PWD}/`) dropped. */
+const destination = (word: string): string => relativeName(word.replace(HERE, ""));
 
 /**
  * The files a setup step copies into a new worktree from the main checkout,
- * as project-relative paths: what `cp "$RALPH_MAIN_CHECKOUT/<from>" <to>`
- * lands at (`<to>`, or `<from>`'s name when `<to>` is the worktree itself).
- * Read off the command's text, so a copy spelled another way is not seen;
- * the presets are spelled this way.
+ * as project-relative paths: where each `cp` whose source names
+ * `$RALPH_MAIN_CHECKOUT/` lands (its destination, or the source's own name
+ * when the destination is the worktree itself or there are several sources).
+ * Read off the command's words, so a copy spelled another way is not seen:
+ * a warning that helps, never a check that refuses.
  */
 export function copiedFiles(command: string): string[] {
+  const words = shellWords(command);
   const files: string[] = [];
-  for (const match of command.matchAll(COPY_FROM_MAIN)) {
-    const from = relativeName(match[1] ?? "");
-    const to = relativeName(match[2] ?? "");
-    files.push(to === "" || to === "." ? (from.split("/").pop() ?? from) : to);
+  for (let at = 0; at < words.length; at++) {
+    const word = words[at]!;
+    // `cp` at the start of a command only: after an operator, or first.
+    if (word.operator || word.text !== "cp" || (at > 0 && !words[at - 1]!.operator)) continue;
+    const operands: string[] = [];
+    for (let next = at + 1; next < words.length && !words[next]!.operator; next++) {
+      const text = words[next]!.text;
+      if (operands.length === 0 && text.startsWith("-")) continue;
+      operands.push(text);
+    }
+    if (operands.length < 2) continue;
+    const target = destination(operands[operands.length - 1]!);
+    const into = target === "" || target === "." || operands.length > 2;
+    for (const source of operands.slice(0, -1)) {
+      if (!MAIN_CHECKOUT.test(source)) continue;
+      const name = source.replace(MAIN_CHECKOUT, "").split("/").pop() ?? "";
+      files.push(into ? (target === "" || target === "." ? name : `${target.replace(/\/+$/, "")}/${name}`) : target);
+    }
   }
   return files;
 }
@@ -52,7 +124,9 @@ export function copiedFiles(command: string): string[] {
 /**
  * The setup steps that copy in a file "Files that block startup" lists: such
  * a worktree refuses to start (`ralph.sh` exits on it), so every new loop
- * would die. Placed on the step's command, in plain words.
+ * would die. Warnings, placed on the step's command in plain words, that
+ * never hold the proposal: they are read off the command's text, which a
+ * copy can always spell some other way.
  */
 export function copyConflicts(draft: SettingsDraft): FieldProblem[] {
   const blocking = new Set(gatesFormList(draft.gates.refuseFiles).map(relativeName));

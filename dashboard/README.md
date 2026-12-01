@@ -518,11 +518,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   seen, `idle` when it is dead.
   `worktrees` is null, with `worktreesProblem`, when git or loop-state could
   not be read. `settingsPrs` is the Settings page's PR strip: the project's
-  settings PRs (the 20 newest with a `ralph-roster/project-settings-*` head,
-  asked for by head with `gh pr list --search head:<prefix>`, so loop PRs
-  never crowd one out, and only those against this project's base branch:
-  the branch carries no project, so another project on the same repository
-  is told apart by its base; reused for a minute and forgotten after a
+  settings PRs (`gh pr list --search "head:ralph-roster/project-settings-
+  base:<baseBranch>"`: up to 50 open ones, asked for on their own so merged
+  ones never crowd them out, and the 20 newest in any state; the branch
+  carries no project, so another project on the same repository is told
+  apart by its base, which the answer is filtered on again; reused for a minute and forgotten after a
   proposal), every open one and those merged in the last day, as `{ number,
   title, url, state, mergedAt }`; null when the config or gh could not be
   read. Relayed as the `settings` snapshot.
@@ -2099,8 +2099,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   file from the main checkout, the lockfile's install as the dependency
   install). A file "Files that block startup" lists is never offered as a
   copy, a file a setup step copies is never offered as blocking, and a step
-  that copies a listed file is a problem on its command that holds the
-  proposal: copied in, it would stop every new loop from starting.
+  that copies a listed file gets a warning on its command (copied in, it
+  would stop every new loop from starting). The copy is read off the
+  command's words (quotes, an unquoted `#` comment, `./`, `$PWD/` and
+  `${PWD}/` destinations), so the warning never holds the proposal: a copy
+  can always be spelled another way.
 
   Run starts a saved gate (an edited or new row runs only once merged), and
   Run all every saved gate in order as one run; Stop ends either.

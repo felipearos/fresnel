@@ -140,11 +140,14 @@ export const AGENT_SURFACE = {
     // Every verifier rules PR has a branch of its own, so the open one is
     // found by its head's prefix among the open PRs, not by one exact name.
     openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
-    // The Settings page's PR strip: the settings PRs themselves, any state,
-    // asked for by their head (`--search head:<prefix>` is appended per call,
-    // a prefix match), so a busy repo's loop PRs never push one off the list.
-    // The answer is still filtered on the prefix: search is GitHub's, the
-    // prefix is ours.
+    // The Settings page's PR strip: the settings PRs themselves, asked for
+    // by head and base (`--search "head:<prefix> base:<base>"` is appended
+    // per call as one argument), so neither a busy repo's loop PRs nor
+    // another project's settings PRs push one off the list. The open ones
+    // are asked for on their own, so merged and closed ones never crowd
+    // them out. The answer is still filtered on head and base: search is
+    // GitHub's, the prefix and the base are ours.
+    settingsOpenPrList: ["pr", "list", "--state", "open", "--limit", "50", "--json", "number,title,url,state,headRefName,baseRefName,mergedAt", "--search"],
     settingsPrList: ["pr", "list", "--state", "all", "--limit", "20", "--json", "number,title,url,state,headRefName,baseRefName,mergedAt", "--search"],
     // Below the real count, Add agent would read an existing label as
     // missing and report it as uncreatable (see `LABEL_LIST_LIMIT`).
@@ -1466,7 +1469,18 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     },
     settingsPrs: async (repo, baseBranch) => {
       const prefix = `${surface.branchPrefix}/project-settings-`;
-      return parseSettingsPrs(await run(gh([...surface.gh.settingsPrList, `head:${prefix}`, "--repo", repo])), prefix, baseBranch);
+      // One argv element: no shell sees it, and a branch name holds no space.
+      const search = `head:${prefix} base:${baseBranch}`;
+      const [open, recent] = await Promise.all([
+        run(gh([...surface.gh.settingsOpenPrList, search, "--repo", repo])),
+        run(gh([...surface.gh.settingsPrList, search, "--repo", repo])),
+      ]);
+      const opened = parseSettingsPrs(open, prefix, baseBranch);
+      if (!opened.ok) return opened;
+      const listed = parseSettingsPrs(recent, prefix, baseBranch);
+      if (!listed.ok) return listed;
+      const seen = new Set(opened.value.map((pr) => pr.url));
+      return { ok: true, value: [...opened.value, ...listed.value.filter((pr) => !seen.has(pr.url))] };
     },
     untrackedEnvFiles: async (at = root) => {
       const result = await run(git(surface.git.untrackedEnv, { cwd: at }));

@@ -195,9 +195,7 @@ export function ProjectSettings({ project }: { project: string }) {
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
   const messages = editable ? settingsEditProblems(draft, view) : [];
-  // A copy of a file that blocks startup is no server refusal, but it would stop every new loop: it blocks the proposal like one.
-  const conflicts = editable ? copyConflicts(draft) : [];
-  const problems = editable ? [...fieldProblems(messages, draft), ...conflicts] : [];
+  const problems = editable ? fieldProblems(messages, draft) : [];
   const rows = view === null ? [] : settingsChangeRows(edit, view);
   const sections = settingsSectionChanges(rows);
   const model = view === null ? null : settingsModel(view);
@@ -209,7 +207,7 @@ export function ProjectSettings({ project }: { project: string }) {
   };
 
   const propose = async () => {
-    if (edit === null || messages.length > 0 || conflicts.length > 0 || draft === null || view === null) return;
+    if (edit === null || messages.length > 0 || draft === null || view === null) return;
     // What this request sends, kept to settle against: the operator may type on while it is in flight.
     const submitted = draft;
     const sentFrom = view;
@@ -615,10 +613,10 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; asid
   );
 }
 
-function FieldError({ problems }: { problems: string[] }) {
+function FieldError({ problems, tone = "bad" }: { problems: string[]; tone?: "bad" | "warn" }) {
   if (problems.length === 0) return null;
   return (
-    <ul className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT.bad)}>
+    <ul className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT[tone])}>
       {[...new Set(problems)].map((problem) => (
         <li key={problem}>{problem}</li>
       ))}
@@ -1236,6 +1234,7 @@ function SetupSteps({
 }) {
   const steps = draft.setup.steps;
   const presets = readOnly ? [] : setupPresets(suggestions, steps, gatesFormList(draft.gates.refuseFiles));
+  const warnings = readOnly ? [] : copyConflicts(draft);
   const seed = settingsDraftFromView(view).setup.steps;
   const setSteps = (next: SetupForm["steps"]) => change((current) => ({ ...current, setup: { steps: next } }));
   const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>
@@ -1302,6 +1301,8 @@ function SetupSteps({
                     />
                   )}
                   <FieldError problems={stepProblems(index, "command")} />
+                  {/* A warning, never a refusal: read off the command's text, which can spell a copy many ways. */}
+                  <FieldError tone="warn" problems={problemsFor(warnings, (field) => field.kind === "step" && field.index === index)} />
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:pl-[1.75rem]">
