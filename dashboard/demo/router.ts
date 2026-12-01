@@ -4,8 +4,10 @@
  *
  * Every view is DERIVED by the live dashboard's own pure functions from the
  * world's raw facts (`aggregateDashboard`, the route table's projections,
- * `composeControlViews`, `readProjectHealth`), so the demo can only ever show what
- * the real page would. What the demo does not simulate is refused plainly
+ * `composeControlViews`, `readProjectHealth`, `foldCiHealth` over the
+ * ci-doctor's raw store, `notificationFeed` and `mergeFeeds` over each loop's
+ * raw notification lines), so the demo can only ever show what the real page
+ * would. What the demo does not simulate is refused plainly
  * with a 501 rather than faked: `DEMO_ANSWERED` is that decision as data, and
  * `parity.test.ts` pins it against every row of the route table.
  *
@@ -14,21 +16,24 @@
  * clock and the store are injected, so the same router runs under a test.
  */
 import { aggregateDashboard } from "../aggregate";
+import { foldCiHealth } from "../ci-health-fold";
 import { json } from "../command-requests";
-import type {
-  AgentsView,
-  ControlsView,
-  NotificationsView,
-  ProjectSetupView,
-  ProjectSleepView,
-  ProjectHealthView,
-  ProjectsHealthView,
-  ProjectsView,
+import {
+  CI_RETRY_PER_DAY_DEFAULT,
+  type AgentsView,
+  type ControlsView,
+  type NotificationsView,
+  type ProjectSetupView,
+  type ProjectSleepView,
+  type ProjectHealthView,
+  type ProjectsHealthView,
+  type ProjectsView,
+  type SentinelPanelView,
 } from "../contracts";
 import type { ControlStatusRead } from "../control-adapter";
 import { composeControlView, composeControlViews } from "../control-view";
 import { readProjectHealth } from "../health";
-import { historyView, mergeFeeds, type RawHistory } from "../records";
+import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { advance, createWorld, DEMO_SEED, DEMO_SPEED, factsOf, type DemoProjectFacts } from "./world";
@@ -72,6 +77,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/agents",
   "GET /api/projects",
   "GET /api/projects/health",
+  "GET /api/sentinel",
 ];
 
 const ANSWERED = new Set(DEMO_ANSWERED);
@@ -169,12 +175,37 @@ function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealth
   });
 }
 
-/** No loop has raised an alert in the demo: each roster loop's feed is empty, merged by the live fold. */
+/**
+ * The facts with the ci-doctor's raw store folded onto the snapshot, as
+ * `adapter.ts` puts `readCiHealth`'s answer there: built once per request, so
+ * the aggregate, the controls and the health all read the same fold. Folded
+ * for every project, as live reads it whether or not a doctor is rostered: a
+ * project with no store (`ciStore` null) folds to the empty view, as a
+ * missing file does.
+ */
+function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts {
+  const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs), problem: null };
+  return { ...facts, snapshot: { ...facts.snapshot, ciHealth } };
+}
+
+/**
+ * Each roster loop's raw notification lines through the live feed parser,
+ * merged by the live fold. Nothing has been marked read: marking is a
+ * command, and the demo answers no command yet.
+ */
 function notificationsOf(facts: DemoProjectFacts, generatedAt: string): NotificationsView {
   return mergeFeeds(
-    facts.snapshot.roster.map(({ name }) => ({ loop: name, notifications: [], unread: 0, readThrough: null, problem: null })),
+    facts.snapshot.roster.map(({ name }) =>
+      notificationFeed(name, { feed: { state: "read", text: facts.notifications[name] ?? "" }, readMark: { state: "missing" } }),
+    ),
     generatedAt,
   );
+}
+
+/** The Sentinel panel as the live `sentinelPanel` answers it: no sentinel in the roster reads as not rostered. */
+function sentinelOf(facts: DemoProjectFacts): SentinelPanelView {
+  if (facts.sentinel === null) return { rostered: false, rules: null, issues: null, problem: null };
+  return { rostered: true, rules: facts.sentinel.rules, issues: facts.sentinel.issues, problem: null };
 }
 
 /** No command, signal or repair recorded: the live history view over empty, readable records. */
@@ -231,6 +262,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         } satisfies AgentsView);
       case "/api/sleep":
         return json(facts.sleep satisfies ProjectSleepView);
+      case "/api/sentinel":
+        return json(sentinelOf(facts));
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.
@@ -284,7 +317,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       start = fresh();
       saveOrigin(store, start);
     }
-    const all = factsAt(nowMs);
+    const all = factsAt(nowMs).map((facts) => withCiHealth(facts, nowMs));
     const scoped = SCOPED_API_PATH.exec(pathname);
     if (scoped !== null) {
       let id: string;

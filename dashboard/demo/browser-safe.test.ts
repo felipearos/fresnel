@@ -81,6 +81,10 @@ describe("the demo router is browser-safe", () => {
     expect(offences.some((offence) => offence.includes("(outside dashboard/)"))).toBe(true);
   });
 
+  it("keeps the ci-health fold the demo shares with the server browser-safe", () => {
+    expect(walk("dashboard/ci-health-fold.ts").offences).toEqual([]);
+  });
+
   it("flags a file known to need Node", () => {
     const { offences } = walk("dashboard/ci-health.ts");
     expect(offences.some((offence) => offence.startsWith("dashboard/ci-health.ts -> node:"))).toBe(true);

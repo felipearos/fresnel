@@ -1975,14 +1975,23 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   state, the stale snapshot stamp, the control lock, a relayed command's
   queued answer, and the local-only affordances.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
-  simulated factory (one project, `tiny-cli`, with one coder) that runs
-  entirely in the browser, with no server. `world.ts` is the simulation: its
-  seed and elapsed simulated time, replayed into raw facts in the live CLIs'
-  shapes. `router.ts` answers the shell's `/api` reads from it, every view
+  simulated factory that runs entirely in the browser, with no server.
+  `world.ts` is the simulation: its seed and elapsed simulated time, replayed
+  into raw facts in the live CLIs' shapes, for two projects — `tiny-cli`
+  with one coder, and `acme-shop` (`crew.ts`, #101) worked by the whole crew
+  (coder, pr-medic, ci-doctor, triager, sentinel, verifier), with its raw
+  ci-doctor store, notification feeds, sentinel store and verifier watches.
+  `sim.ts` holds what the two share (seeded streams, jitter, the loop and
+  control builders). `router.ts` answers the shell's `/api` reads from it, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
-  `readProjectHealth`, `mergeFeeds`, `historyView`), and refuses every other
-  route with `501 NotInDemo`. `index.html` loads `boot.ts` before
+  `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the
+  pure fold lives in `ci-health-fold.ts` so the browser can import it;
+  `ci-health.ts` keeps the disk read and re-exports it),
+  `notificationFeed` and `mergeFeeds` over each loop's raw feed,
+  `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
+  answers it, built in the router since the live one needs a filesystem), and
+  refuses every other route with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the

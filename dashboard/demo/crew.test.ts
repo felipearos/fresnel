@@ -1,0 +1,256 @@
+/**
+ * The demo's crew project (#101), `acme-shop`, read the way the dashboard
+ * reads it: through `aggregateDashboard` over its facts and `foldCiHealth`
+ * over its ci-doctor store, never the simulation's internals. Pins that each
+ * of the crew does its part within a floor of simulated time, and that the
+ * facts are the same however the clock was stepped.
+ */
+import { describe, expect, it } from "vitest";
+import { aggregateDashboard } from "../aggregate";
+import { foldCiHealth } from "../ci-health-fold";
+import { DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const NOW = Date.parse("2026-12-01T12:00:00.000Z");
+
+function crewAt(world: DemoWorld): DemoProjectFacts {
+  const facts = factsOf(world, NOW).find((entry) => entry.project.id === "acme-shop");
+  expect(facts).toBeDefined();
+  return facts!;
+}
+
+function shown(world: DemoWorld) {
+  const facts = crewAt(world);
+  const dashboard = aggregateDashboard(facts.snapshot, { nowMs: NOW });
+  const loop = (name: string) => dashboard.loops.find((entry) => entry.loop === name)!;
+  return { facts, dashboard, loop, ci: foldCiHealth(facts.ciStore, 3, NOW) };
+}
+
+/** Each simulated minute from the start up to `minutes`, as the dashboard would draw it. */
+function* minutes(count: number) {
+  let world = createWorld(DEMO_SEED);
+  for (let minute = 1; minute <= count; minute++) {
+    world = advance(world, MINUTE);
+    yield { minute, ...shown(world) };
+  }
+}
+
+describe("the demo's crew project", () => {
+  it("lists tiny-cli first, then acme-shop with the whole crew running", () => {
+    const projects = factsOf(advance(createWorld(DEMO_SEED), 5 * MINUTE), NOW);
+    expect(projects.map((entry) => entry.project.id)).toEqual(["tiny-cli", "acme-shop"]);
+    const { dashboard, facts } = shown(advance(createWorld(DEMO_SEED), 5 * MINUTE));
+    expect(dashboard.loops.map(({ loop, role }) => [loop, role])).toEqual([
+      ["ralph", "coder"],
+      ["medi", "pr-medic"],
+      ["doc", "ci-doctor"],
+      ["tria", "triager"],
+      ["senti", "sentinel"],
+      ["veri", "verifier"],
+    ]);
+    for (const loop of dashboard.loops) {
+      expect(loop).toMatchObject({ present: true, loopStatus: "running", supervisor: "alive" });
+      expect(facts.controls[loop.loop]?.kind).toBe("record");
+      expect(facts.notifications[loop.loop]).toBeTypeOf("string");
+    }
+    expect(dashboard.following?.view).not.toBeNull();
+    expect(facts.sentinel?.rules).toMatchObject({ enabled: true, mode: "file" });
+  });
+
+  it("sends the first PR's red CI to the medic, who holds the issue until it merges", () => {
+    let failing: { issue: number; pr: number } | null = null;
+    let medicHeld = false;
+    for (const { loop, facts } of minutes(4 * 60)) {
+      const prs = facts.snapshot.frontier?.prs ?? [];
+      if (failing === null) {
+        const red = prs.find((entry) => entry.state === "failing");
+        if (red !== undefined) failing = { issue: red.issue, pr: red.pr };
+        continue;
+      }
+      if (loop("medi").issue === failing.issue) {
+        medicHeld = true;
+        expect(loop("medi").actors[0]?.lastAction).toContain(`#${failing.pr}`);
+      }
+      if (prs.find((entry) => entry.pr === failing!.pr)?.state === "merged") break;
+    }
+    expect(failing).not.toBeNull();
+    expect(medicHeld).toBe(true);
+    const { facts } = shown(advance(createWorld(DEMO_SEED), 4 * HOUR));
+    expect(facts.snapshot.frontier?.prs?.find((entry) => entry.pr === failing!.pr)?.state).toBe("merged");
+    expect(facts.notifications.ralph).toContain('"kind":"gate-failure"');
+  });
+
+  it("triages an untriaged issue to ready, with tria's journal unit for it", () => {
+    const start = shown(advance(createWorld(DEMO_SEED), 0)).facts.snapshot.frontier!.view!;
+    expect(start.untriaged.length).toBeGreaterThanOrEqual(1);
+    expect(start.human.every((entry) => entry.reason === "untriaged")).toBe(true);
+    expect(start.triage.intake).toBe(start.untriaged.length);
+    const waiting = start.untriaged[0]!.number;
+    const readyNumbers = start.ready.flatMap((group) => group.tickets.map((ticket) => ticket.number));
+    expect(readyNumbers).not.toContain(waiting);
+
+    const { loop, facts } = shown(advance(createWorld(DEMO_SEED), 30 * MINUTE));
+    const view = facts.snapshot.frontier!.view!;
+    expect(view.ready.flatMap((group) => group.tickets.map((ticket) => ticket.number))).toContain(waiting);
+    expect(view.untriaged.map((ticket) => ticket.number)).not.toContain(waiting);
+    const tria = loop("tria");
+    expect(tria.triage?.units.some((unit) => unit.issue === waiting)).toBe(true);
+    expect(tria.triage?.writesLastHour).toBeGreaterThanOrEqual(1);
+    expect(tria.triage?.maxWrites).toBe(20);
+  });
+
+  it("files new issues as the coder claims, so the highest issue number grows", () => {
+    const highest = (world: DemoWorld) => {
+      const view = crewAt(world).snapshot.frontier!.view!;
+      return Math.max(...view.tree.flatMap((group) => group.roots.map((root) => root.number)));
+    };
+    expect(highest(advance(createWorld(DEMO_SEED), 2 * HOUR))).toBeGreaterThan(highest(advance(createWorld(DEMO_SEED), 0)));
+  });
+
+  it("has the sentinel file a ready Production error ticket and record it filed", () => {
+    const { facts, loop } = shown(advance(createWorld(DEMO_SEED), 30 * MINUTE));
+    const filed = facts.sentinel!.issues.issues.find((row) => row.state === "filed");
+    expect(filed).toBeDefined();
+    expect(filed!.ticket).toBe(`#${filed!.ticketNumber}`);
+    const ready = facts.snapshot.frontier!.view!.ready.flatMap((group) => group.tickets);
+    const ticket = ready.find((entry) => entry.number === filed!.ticketNumber);
+    expect(ticket?.title.startsWith("Production error: ")).toBe(true);
+    expect(loop("senti").journal?.some((entry) => entry.outcome === "filed" && entry.issue === filed!.ticketNumber)).toBe(true);
+    expect(facts.sentinel!.issues.today.filed).toBeLessThanOrEqual(facts.sentinel!.rules.maxPerDay);
+  });
+
+  it("has the verifier follow a merged PR, and finish it with a verdict after its last check-in", () => {
+    const { facts, dashboard, loop } = shown(advance(createWorld(DEMO_SEED), 14 * HOUR));
+    const merged = new Set((facts.snapshot.frontier?.prs ?? []).filter((entry) => entry.state === "merged").map((entry) => entry.pr));
+    const watches = dashboard.following!.view!.watches;
+    expect(watches.length).toBeGreaterThanOrEqual(1);
+    expect(watches.every((watch) => merged.has(watch.pr))).toBe(true);
+    expect(watches.some((watch) => watch.state === "in-progress" && watch.nextCheckIn !== null)).toBe(true);
+    const finished = watches.find((watch) => watch.state === "finished");
+    expect(finished?.verdict).toMatchObject({ verdict: "ok", act: false });
+    expect(finished).toMatchObject({ checkInsDone: 3, checkInsTotal: 3, nextCheckIn: null });
+    expect(loop("veri").journal?.some((entry) => entry.outcome === "verified")).toBe(true);
+  });
+
+  it("keeps every deployed watch, a finished one older than a day included, each opened at its deploy", () => {
+    const { facts, dashboard } = shown(advance(createWorld(DEMO_SEED), 40 * HOUR));
+    const merged = (facts.snapshot.frontier?.prs ?? []).filter((entry) => entry.state === "merged");
+    const watches = dashboard.following!.view!.watches;
+    // At most the latest merge is still deploying, so has no watch yet.
+    expect(watches.length).toBeGreaterThanOrEqual(merged.length - 1);
+    const opened = watches.map((watch) => Date.parse(watch.openedAt));
+    const finishedOpened = watches.filter((watch) => watch.state === "finished").map((watch) => Date.parse(watch.openedAt));
+    expect(Math.max(...opened) - Math.min(...finishedOpened)).toBeGreaterThan(24 * HOUR);
+    expect(watches.every((watch) => watch.openedAt >= watch.deployedAt!)).toBe(true);
+  });
+
+  it("orders watches as the live view does, and records a check-in only once the verifier finishes it", () => {
+    let overlapping = false;
+    let checking = false;
+    for (const { minute, dashboard, loop } of minutes(14 * 60)) {
+      if (minute % 2 !== 0) continue;
+      const watches = dashboard.following?.view?.watches ?? [];
+      const progress = watches.filter((watch) => watch.state === "in-progress");
+      const finishedAt = watches.findIndex((watch) => watch.state === "finished");
+      if (finishedAt !== -1) expect(watches.slice(finishedAt).every((watch) => watch.state === "finished")).toBe(true);
+      const due = progress.map((watch) => watch.nextCheckIn?.dueAt ?? "\uffff");
+      expect(due).toEqual([...due].sort());
+      const opened = watches.filter((watch) => watch.state === "finished").map((watch) => watch.openedAt);
+      expect(opened).toEqual([...opened].sort().reverse());
+      if (progress.length >= 2) overlapping = true;
+      const working = loop("veri").issue;
+      if (working !== null) {
+        const watch = watches.find((entry) => entry.ticket === working);
+        // The loop is still on this check-in: the watch has no verdict from it yet.
+        expect(watch?.state).toBe("in-progress");
+        checking = true;
+      }
+    }
+    expect(overlapping, "two watches in progress at once").toBe(true);
+    expect(checking, "the verifier seen mid check-in").toBe(true);
+  });
+
+  it("turns main red after a merge, with doc holding the regression, then green again", () => {
+    let red = false;
+    let heldByDoc = false;
+    let greenAgain = false;
+    for (const { ci, loop } of minutes(4 * 60)) {
+      if (ci.main.state === "red") {
+        red = true;
+        const held = ci.held.find((entry) => entry.kind === "regression");
+        if (held?.heldBy === "doc") heldByDoc = true;
+        expect(loop("doc").issue).toBeNull();
+        expect(loop("doc").actors[0]?.lastAction).toContain("main");
+      } else if (red && ci.main.state === "green") {
+        greenAgain = true;
+        expect(ci.held).toEqual([]);
+        expect(ci.cases.some((entry) => entry.kind === "regression" && entry.state === "fixed")).toBe(true);
+        break;
+      }
+    }
+    expect(red).toBe(true);
+    expect(heldByDoc).toBe(true);
+    expect(greenAgain).toBe(true);
+    const { facts, ci } = shown(advance(createWorld(DEMO_SEED), 4 * HOUR));
+    expect(facts.notifications.ralph).toContain('"kind":"shared-blocker"');
+    expect(ci.main.since).not.toBeNull();
+    expect(ci.main.build).not.toBeNull();
+    expect(ci.cases.some((entry) => entry.kind === "flake")).toBe(true);
+    expect(ci.metrics.recorded).toBe(true);
+  });
+
+  it("writes notification lines with ids unique per loop", () => {
+    const { facts } = shown(advance(createWorld(DEMO_SEED), 6 * HOUR));
+    for (const text of Object.values(facts.notifications)) {
+      const ids = text
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line) as { event: string; id: string });
+      expect(ids.every((row) => row.event === "raised")).toBe(true);
+      expect(new Set(ids.map((row) => row.id)).size).toBe(ids.length);
+    }
+    expect(facts.notifications.ralph).toContain('"kind":"pr-merged"');
+  });
+
+  it("reads the same facts however the clock was stepped", () => {
+    const total = 6 * HOUR;
+    const once = advance(createWorld(DEMO_SEED), total);
+    let stepped = createWorld(DEMO_SEED);
+    let spent = 0;
+    for (let index = 0; index < 97; index++) {
+      // Uneven steps, the last one landing exactly on the total.
+      const step = index === 96 ? total - spent : Math.floor((total / 97) * (index % 3 === 0 ? 0.5 : 1.2));
+      stepped = advance(stepped, step);
+      spent += step;
+    }
+    expect(spent).toBe(total);
+    expect(factsOf(stepped, NOW)).toEqual(factsOf(once, NOW));
+  });
+
+  it("keeps the past as it was when the world runs on", () => {
+    // What a poll at t1 showed must read the same at a later t2: the issues
+    // filed, the builds started and the alerts raised by t1 keep their
+    // numbers, titles and ids, whatever happened after.
+    const t1 = 3 * HOUR;
+    const t2 = 9 * HOUR;
+    const early = crewAt(advance(createWorld(DEMO_SEED), t1));
+    const late = crewAt(advance(createWorld(DEMO_SEED), t2));
+    const filed = (facts: DemoProjectFacts) =>
+      new Map(
+        (facts.sentinel?.issues.issues ?? []).filter((row) => row.ticketNumber !== null).map((row) => [row.ticketNumber!, row.title]),
+      );
+    for (const [number, title] of filed(early)) expect(filed(late).get(number), `sentinel ticket #${number}`).toBe(title);
+    type Build = { number: number; branch: string; startedAt: string };
+    const builds = (facts: DemoProjectFacts, nowMs: number, elapsed: number) =>
+      // Keyed by the simulated start, which does not drift with the clock the way the stamp does.
+      new Map(((facts.ciStore as { builds: Build[] }).builds).map((build) => [Date.parse(build.startedAt) - nowMs + elapsed, `${build.number} ${build.branch}`]));
+    const earlyBuilds = builds(early, NOW, t1);
+    const lateBuilds = builds(late, NOW, t2);
+    expect(earlyBuilds.size).toBeGreaterThan(0);
+    for (const [start, build] of earlyBuilds) expect(lateBuilds.get(start), `the build started at ${start}`).toBe(build);
+    const ids = (text: string) => new Set(text.split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { id: string }).id));
+    const lateIds = ids(late.notifications.ralph!);
+    for (const id of ids(early.notifications.ralph!)) expect(lateIds.has(id), id).toBe(true);
+  });
+});
