@@ -6,7 +6,7 @@
  * An offer only ever adds to the draft: it fills the same fields a person
  * would type, and the review before the PR shows it like any other edit.
  */
-import type { SettingsPrView, SettingsSuggestionsView } from "../contracts";
+import type { ProjectSettingsView, RestartResult, SettingsPrView, SettingsSuggestionsView } from "../contracts";
 import type { SetupForm } from "./settings-form-model";
 
 type Step = SetupForm["steps"][number];
@@ -94,4 +94,34 @@ export function settingsPrStrip(prs: readonly SettingsPrView[] | null | undefine
     ...prs.filter((pr) => pr.state === "open").map((pr) => item(pr, "open")),
     ...prs.filter((pr) => pr.state === "merged" && !dismissed.includes(pr.url)).map((pr) => item(pr, "merged")),
   ];
+}
+
+/**
+ * The loops a merged settings PR's restart is for: each roster loop whose
+ * worktree is in use (its supervisor alive, or not seen dead), once each, in
+ * the worktree list's order. A loop that is not running reads the new config
+ * when it next starts, so it needs nothing.
+ */
+export function runningLoops(view: ProjectSettingsView | null): string[] {
+  if (view === null || view.worktrees === null) return [];
+  const loops: string[] = [];
+  for (const worktree of view.worktrees) {
+    if (worktree.use === "in-use" && worktree.loop !== null && !loops.includes(worktree.loop)) loops.push(worktree.loop);
+  }
+  return loops;
+}
+
+export type RestartTone = "good" | "warn" | "bad";
+
+/** One loop's restart answer as the strip lists it: the controls page's own words for each outcome. */
+export function restartLine(result: RestartResult): { loop: string; tone: RestartTone; text: string } {
+  const look: Record<RestartResult["outcome"], { tone: RestartTone; label: string }> = {
+    started: { tone: "good", label: "restarted" },
+    "already-running": { tone: "warn", label: "a supervisor was already running" },
+    failed: { tone: "bad", label: "stopped, but the start failed" },
+    halted: { tone: "warn", label: "halted, nothing was started" },
+    "not-for-this-loop": { tone: "bad", label: "went to the wrong loop" },
+  };
+  const { tone, label } = look[result.outcome] ?? { tone: "warn" as const, label: String(result.outcome) };
+  return { loop: result.loop, tone, text: result.outcome === "started" || result.why === "" ? label : `${label}: ${result.why}` };
 }

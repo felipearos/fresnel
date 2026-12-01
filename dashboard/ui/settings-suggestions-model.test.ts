@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { SettingsPrView, SettingsSuggestionsView } from "../contracts";
-import { gateOffers, listOffers, settingsPrStrip, setupPresets } from "./settings-suggestions-model";
+import type { ProjectSettingsView, RestartResult, SettingsPrView, SettingsSuggestionsView } from "../contracts";
+import { gateOffers, listOffers, restartLine, runningLoops, settingsPrStrip, setupPresets } from "./settings-suggestions-model";
 
 const SUGGESTIONS: SettingsSuggestionsView = {
   packageManager: "pnpm",
@@ -64,5 +64,30 @@ describe("settingsPrStrip", () => {
   it("draws nothing when the PRs could not be listed or an older bridge sent none", () => {
     expect(settingsPrStrip(null, [])).toEqual([]);
     expect(settingsPrStrip(undefined, [])).toEqual([]);
+  });
+});
+
+describe("runningLoops", () => {
+  const view = (worktrees: ProjectSettingsView["worktrees"]): ProjectSettingsView =>
+    ({ worktrees }) as unknown as ProjectSettingsView;
+  const at = (path: string, loop: string | null, use: "in-use" | "idle" | "unowned") => ({ path, branch: null, main: false, loop, use, reconciliation: null });
+
+  it("lists each in-use roster loop once, in order, and none it cannot see", () => {
+    expect(runningLoops(view([at("/a", "nova", "in-use"), at("/b", "mira", "idle"), at("/c", null, "unowned"), at("/d", "kai", "in-use"), at("/e", "nova", "in-use")]))).toEqual([
+      "nova",
+      "kai",
+    ]);
+    expect(runningLoops(view(null))).toEqual([]);
+    expect(runningLoops(null)).toEqual([]);
+  });
+});
+
+describe("restartLine", () => {
+  const result = (outcome: RestartResult["outcome"], why: string): RestartResult => ({ loop: "nova", outcome, why }) as RestartResult;
+
+  it("words each outcome as the controls page does, with the reason when it is not a plain restart", () => {
+    expect(restartLine(result("started", "restarted"))).toEqual({ loop: "nova", tone: "good", text: "restarted" });
+    expect(restartLine(result("halted", "the stop is still pending"))).toEqual({ loop: "nova", tone: "warn", text: "halted, nothing was started: the stop is still pending" });
+    expect(restartLine(result("failed", "bun exited 1")).tone).toBe("bad");
   });
 });

@@ -518,9 +518,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   seen, `idle` when it is dead.
   `worktrees` is null, with `worktreesProblem`, when git or loop-state could
   not be read. `settingsPrs` is the Settings page's PR strip: the project's
-  settings PRs (`ralph-roster/project-settings-*` heads among the repo's 30
-  newest PRs, one `gh pr list` reused for a minute and forgotten after a
-  proposal), every open one and those merged in the last day, as `{ number,
+  settings PRs (the 20 newest with a `ralph-roster/project-settings-*` head,
+  asked for by head with `gh pr list --search head:<prefix>`, so loop PRs
+  never crowd one out; reused for a minute and forgotten after a proposal), every open one and those merged in the last day, as `{ number,
   title, url, state, mergedAt }`; null when the config or gh could not be
   read. Relayed as the `settings` snapshot.
 - `GET /api/settings/prompts` — `{ fragments: [{ kind, path, text, missing,
@@ -560,19 +560,27 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `POST /api/settings/gates/stop` — stop the project's run in flight: the
   gate's whole process group gets SIGTERM, then SIGKILL past a grace, and
   the run settles `stopped` (Run all skips the gates it had not reached).
-  `{ stopped, run }`, `stopped` false when nothing was running. Local-only.
+  It answers once the run has settled, `{ stopped, run }`: `stopped` is true
+  only when the stop is what ended the run, false when nothing was running
+  or the gate had already exited and passed. Local-only.
 - `GET /api/settings/suggestions` — `{ packageManager, install, gates,
   envFiles, checks, checksProblem }`, what the Settings page offers to add
   (`settings-suggestions.ts`): the package manager the main checkout's
-  lockfile names and its frozen install, the check-like `package.json`
-  scripts (lint, typecheck, check, test, build) as gates the config lacks,
+  lockfile names and its frozen install (`yarn install --immutable` for Yarn
+  2+, told by a `.yarnrc.yml` or a `packageManager` of `yarn@2` or later), the
+  check-like `package.json` scripts as gates the config lacks: `tsc`,
+  `build`, and names matching `^(lint|test|typecheck|type-check|check|e2e)(:[a-z0-9-]+)?$`
+  (a `test:unit` script is the gate `test-unit`), matched by name only and
+  run as `<pm> run <name>`,
   the untracked `.env` files a new worktree would need copied, and the check
   names the repository reported (`reportedChecks`, reused for five minutes).
   Each part is empty on its own failure. Local-only, never collected.
 - `GET /api/settings/worktrees/check?folder=` — `{ folder, problem,
-  willCreate }`: the registry's verdict on a worktrees folder as the save
-  would give it, writing nothing, for the Settings page to show while the
-  operator types. Local-only.
+  willCreate, staying }`: the registry's verdict on a worktrees folder as the
+  save would give it, writing nothing, for the Settings page to show while the
+  operator types, and how many agent worktrees sit in the current folder and
+  stay there (paths compared resolved, so a symlink or trailing slash counts
+  right; null when git could not list them). Local-only.
 - `POST /api/settings/worktrees` `{ folder: string | null }` — set the
   project's agent worktrees folder in the project registry, or clear it back
   to the default with `null`, from the Settings page's Agent worktrees form.
@@ -2072,8 +2080,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 
   A strip at the top follows each settings PR (`settingsPrs` on the
   overview): an open one applies after its merge, a merged one waits for the
-  loops to restart, with a link to the agents page and a Done the browser
-  remembers (`ui/settings-suggestions-model.ts`); a merged one flags the
+  loops to restart. Restart sends the loop page's own `POST /api/restart` to
+  each loop whose worktree is in use, one at a time, after a confirm that
+  names them, and lists each answer (where that command is not offered, it is
+  a link, Restart from Agents); Done, remembered by the browser, takes the
+  PR off the strip (`ui/settings-suggestions-model.ts`); a merged one flags the
   Project band. On the local page the suggestions read
   (`GET /api/settings/suggestions`) offers, in a click, the gates
   `package.json` defines, the check names recent PRs reported, the usual

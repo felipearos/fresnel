@@ -63,6 +63,7 @@ import type {
   GateRunView,
   ProjectSettingsView,
   ProposeProjectResult,
+  RestartResult,
   SettingsSuggestionsView,
   SetWorktreesResult,
   WorktreesFolderCheck,
@@ -129,8 +130,17 @@ import {
 } from "./settings-form-model";
 import { promptsModel, type PromptBody } from "./prompts-model";
 import { LOCAL_ONLY } from "./remote-model";
-import { settingsModel, worktreesInFolder, type SettingsField, type SettingsModel } from "./settings-model";
-import { BLOCKING_FILE_OFFERS, gateOffers, listOffers, settingsPrStrip, setupPresets, type SettingsPrItem } from "./settings-suggestions-model";
+import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
+import {
+  BLOCKING_FILE_OFFERS,
+  gateOffers,
+  listOffers,
+  restartLine,
+  runningLoops,
+  settingsPrStrip,
+  setupPresets,
+  type SettingsPrItem,
+} from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions } from "./use-reads";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
@@ -245,7 +255,7 @@ export function ProjectSettings({ project }: { project: string }) {
           <AlertDescription>Settings are changed from the dashboard on this project's machine. This page shows what the loops read.</AlertDescription>
         </Alert>
       )}
-      <SettingsPrStrip project={project} items={strip} onDismiss={readOnly ? null : dismissPr} />
+      <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />
       <div className="xl:grid xl:grid-cols-[9.5rem_1fr] xl:gap-8">
         <SectionNav items={nav} />
         <div className="min-w-0 space-y-8 pb-4">
@@ -406,7 +416,17 @@ function useDismissedPrs(project: string): [string[], (url: string) => void] {
  * waits for its merge, and a merged one's for the loops to restart, which only
  * the operator can say is done. Nothing when there is neither.
  */
-function SettingsPrStrip({ project, items, onDismiss }: { project: string; items: SettingsPrItem[]; onDismiss: ((url: string) => void) | null }) {
+function SettingsPrStrip({
+  project,
+  items,
+  loops,
+  onDismiss,
+}: {
+  project: string;
+  items: SettingsPrItem[];
+  loops: string[];
+  onDismiss: ((url: string) => void) | null;
+}) {
   if (items.length === 0) return null;
   return (
     <ul className="space-y-2" aria-label="Settings PRs">
@@ -414,41 +434,113 @@ function SettingsPrStrip({ project, items, onDismiss }: { project: string; items
         <li
           key={item.url}
           className={cn(
-            "flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border px-3 py-2 text-sm",
+            "space-y-2 rounded-md border px-3 py-2 text-sm",
             item.stage === "open" ? "border-status-info/40" : "border-status-warn/50 bg-status-warn/5",
           )}
         >
-          <GitPullRequest className={cn("size-4 shrink-0", item.stage === "open" ? TONE_TEXT.info : TONE_TEXT.warn)} aria-hidden />
-          <span className="min-w-0 flex-1">
-            <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">
-              #{item.number} {item.title}
-              <ExternalLink className="size-3" aria-hidden />
-            </a>
-            <span className="block text-xs text-muted-foreground">
-              {item.stage === "open"
-                ? "Open: the change applies once it is merged and the loops are restarted."
-                : "Merged: the loops still run the config they started with until they are restarted."}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <GitPullRequest className={cn("size-4 shrink-0", item.stage === "open" ? TONE_TEXT.info : TONE_TEXT.warn)} aria-hidden />
+            <span className="min-w-0 flex-1">
+              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">
+                #{item.number} {item.title}
+                <ExternalLink className="size-3" aria-hidden />
+              </a>
+              <span className="block text-xs text-muted-foreground">
+                {item.stage === "open"
+                  ? "Open: the change applies once it is merged and the loops are restarted."
+                  : "Merged: the loops still run the config they started with until they are restarted."}
+              </span>
             </span>
-          </span>
-          {item.stage === "merged" && (
-            <span className="flex items-center gap-1.5">
-              <Button size="sm" variant="outline" asChild>
-                <InAppLink href={`/p/${encodeURIComponent(project)}/`}>
-                  <RotateCcw />
-                  Restart loops
-                </InAppLink>
+            {item.stage === "merged" && onDismiss !== null && (
+              <Button size="sm" variant="ghost" onClick={() => onDismiss(item.url)}>
+                <Check />
+                Done
               </Button>
-              {onDismiss !== null && (
-                <Button size="sm" variant="ghost" onClick={() => onDismiss(item.url)}>
-                  <Check />
-                  Done
-                </Button>
-              )}
-            </span>
-          )}
+            )}
+          </div>
+          {item.stage === "merged" && <RestartLoops project={project} loops={loops} />}
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Restart the project's running loops onto the merged config, through the
+ * loop page's own restart command (`POST /api/restart`), one loop at a time,
+ * after a confirm that names them. Where that command is not offered, the
+ * agents page, which restarts each loop, is a link away.
+ */
+function RestartLoops({ project, loops }: { project: string; loops: string[] }) {
+  const restart = useCommand("/api/restart");
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [lines, setLines] = useState<ReturnType<typeof restartLine>[]>([]);
+
+  if (restart.disabled) {
+    return (
+      <Button size="sm" variant="outline" asChild>
+        <InAppLink href={`/p/${encodeURIComponent(project)}/`}>
+          <RotateCcw />
+          Restart from Agents
+        </InAppLink>
+      </Button>
+    );
+  }
+  if (loops.length === 0 && lines.length === 0) {
+    return <p className="text-xs text-muted-foreground">No loop is running: each reads the new config when it next starts.</p>;
+  }
+
+  const run = async () => {
+    setArmed(false);
+    setLines([]);
+    // One at a time, in order: each restart reads its own loop's checkout, and a stack of them at once is load nobody asked for.
+    for (const loop of loops) {
+      setBusy(loop);
+      const result = await restart.send<RestartResult>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
+      const line: ReturnType<typeof restartLine> = result.ok
+        ? result.value === null
+          ? { loop, tone: "warn", text: "sent; no answer yet" }
+          : restartLine(result.value)
+        : { loop, tone: "bad", text: result.error.kind === "Aborted" ? "not sent" : "refused" };
+      setLines((current) => [...current, line]);
+    }
+    setBusy(null);
+  };
+
+  return (
+    <div className="space-y-1.5 sm:pl-7">
+      {!armed ? (
+        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setArmed(true)}>
+          {busy !== null ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+          {busy !== null ? `Restarting ${busy}…` : loops.length === 1 ? `Restart ${loops[0]}…` : `Restart ${loops.length} loops…`}
+        </Button>
+      ) : (
+        <div className="space-y-1.5 rounded-md border px-3 py-2">
+          <p className="text-xs">
+            Restart {loops.join(", ")}? Each stops at its next iteration boundary and starts again on the merged config.
+          </p>
+          <span className="flex flex-wrap gap-2">
+            <Button size="sm" variant="destructive" onClick={() => void run()}>
+              <RotateCcw />
+              Confirm restart
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setArmed(false)}>
+              Cancel
+            </Button>
+          </span>
+        </div>
+      )}
+      {lines.length > 0 && (
+        <ul className="space-y-0.5 text-xs" aria-label="Restart results">
+          {lines.map((line) => (
+            <li key={line.loop} className={TONE_TEXT[line.tone]}>
+              {line.loop}: {line.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -1534,7 +1626,8 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
   const shape = typed ? worktreesFolderProblems(draft) : [];
   const check = useFolderCheck(project, draft, editing && typed && shape.length === 0);
   const problems = shape.length > 0 ? shape : check?.problem != null ? [check.problem] : [];
-  const staying = worktreesInFolder(view);
+  // The host counts them with paths resolved, which a prefix match on the page cannot.
+  const staying = check?.staying ?? 0;
 
   const open = () => {
     setDraft(view.worktreesDir);
@@ -1623,7 +1716,7 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
           {typed && problems.length === 0 && check !== null && (
             <p className={cn("inline-flex items-center gap-1 text-xs", TONE_TEXT.good)}>
               <Check className="size-3.5" aria-hidden />
-              {check.willCreate ? "Writable; created on the next Add agent" : "Writable"}
+              {check.willCreate ? "Writable; created on the next Add agent" : "Exists, writable"}
             </p>
           )}
           {typed && staying > 0 && (
