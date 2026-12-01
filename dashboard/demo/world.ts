@@ -30,7 +30,7 @@ import {
   type SentinelRules,
 } from "../contracts";
 import type { ControlStatusRead } from "../control-adapter";
-import { crewFacts } from "./crew";
+import { ACME_SHOP, crewFacts } from "./crew";
 import {
   HISTORY_LIMIT,
   HOST,
@@ -352,7 +352,7 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
   return [
     { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null },
-    crewFacts(world.seed, elapsed, nowMs),
+    crewFacts(ACME_SHOP, world.seed, elapsed, nowMs),
   ];
 }
 

@@ -1,7 +1,9 @@
 /**
- * The demo's second project (#101): `acme-shop`, a fictional web shop worked
- * by the whole crew — a coder, a pr-medic, a ci-doctor, a triager, a sentinel
- * and a verifier — simulated from the seed beside `tiny-cli` (`world.ts`).
+ * The demo's crew engine (#101, #102): one fictional project per `CrewSpec`,
+ * worked by one or more coders, all taking from one open backlog, beside the
+ * supporting roles the spec names — a pr-medic, a ci-doctor, a triager, a
+ * sentinel and a verifier, each optional. `acme-shop` (`ACME_SHOP`) is one
+ * such spec, simulated from the seed beside `tiny-cli` (`world.ts`).
  *
  * Like `world.ts` it answers with RAW facts in the live CLIs' shapes, never
  * views. The world is replayed from t=0 on every call by a forward event
@@ -27,6 +29,7 @@ import {
   type RuntimeSnapshot,
   type SentinelIssueRow,
   type SentinelRules,
+  type TrackerLinkView,
 } from "../contracts";
 import type { DemoProjectFacts } from "./world";
 import {
@@ -52,38 +55,116 @@ import {
   type DemoAlert,
 } from "./sim";
 
-const PROJECT_ID = "acme-shop";
-const BASE_BRANCH = "main";
-const REPO_URL = "https://github.com/example-org/acme-shop";
 const DAY_MS = 24 * HOUR;
 
-const ROSTER: readonly RosterLoop[] = [
-  { name: "ralph", role: "coder" },
-  { name: "medi", role: "pr-medic" },
-  { name: "doc", role: "ci-doctor" },
-  { name: "tria", role: "triager" },
-  { name: "senti", role: "sentinel" },
-  { name: "veri", role: "verifier" },
-];
-const CODER = "ralph";
-const MEDIC = "medi";
-const DOCTOR = "doc";
-const TRIAGER = "tria";
-const SENTINEL = "senti";
-const VERIFIER = "veri";
+/**
+ * One project the engine simulates (#102): where it lives, how its tracker
+ * spells a ticket, the pools its made-up work draws from, and its crew. A
+ * supporting role is null where the project has no such loop: then neither
+ * the loop nor any of its effects shows.
+ */
+export interface CrewSpec {
+  id: string;
+  path: string;
+  repoUrl: string;
+  baseBranch: string;
+  /** How a person reads a ticket number on this project's tracker (`{n}` in `link`). */
+  tracker: TrackerLinkView;
+  /** Made-up user issue titles, cycled in a shuffled order per cycle. */
+  titles: readonly string[];
+  /** Fictional production errors the sentinel sees. */
+  errors: readonly string[];
+  /** The fictional tests a red build names. */
+  tests: readonly string[];
+  /** The coder loops, in roster order; all take from one open set. */
+  coders: readonly string[];
+  medic: string | null;
+  doctor: string | null;
+  triager: string | null;
+  sentinel: string | null;
+  verifier: string | null;
+  /** Filed before the demo began: so many triaged and ready, so many still untriaged (ready too without a triager). */
+  initialReady: number;
+  initialUntriaged: number;
+  /** A user issue arrives with a claim only while fewer than this many are open (ready or untriaged). */
+  openBacklogCap: number;
+  /** Issue numbers from here, user and sentinel filings sharing the counter; PRs and builds have their own. */
+  firstIssue: number;
+  firstPr: number;
+  firstBuild: number;
+}
+
+/** The demo's crew project (#101): a small web shop worked by one coder and the whole supporting crew. */
+export const ACME_SHOP: CrewSpec = {
+  id: "acme-shop",
+  path: "/home/demo/acme-shop",
+  repoUrl: "https://github.com/example-org/acme-shop",
+  baseBranch: "main",
+  tracker: { kind: "github", prefix: "#", link: "https://github.com/example-org/acme-shop/issues/{n}" },
+  // Made-up work on a small web shop. Fictional by house rule 5: no real repo, person or company.
+  titles: [
+    "Keep the cart when a shopper signs in at checkout",
+    "Show the shipping cost before the payment step",
+    "Search matches product names without accents",
+    "Remember the last delivery address at checkout",
+    "Add a 'sort by price' option to search results",
+    "Show stock left when fewer than five remain",
+    "Let a shopper remove a discount code from the cart",
+    "Email a receipt once an order is paid",
+    "Page the order history past 50 orders",
+    "Warn when a cart item went out of stock",
+    "Keep search filters when going back from a product",
+    "Round tax per line, not per order, at checkout",
+    "Add a wish list button to product pages",
+    "Show the delivery estimate on the cart page",
+    "Accept postcodes with a space in checkout",
+    "Lazy-load product images on the search page",
+  ],
+  errors: [
+    "TypeError in checkout: cannot read 'total' of undefined",
+    "Cart badge shows a negative count after a refund",
+    "Search API times out on an empty query",
+    "Payment callback retried after the order was paid",
+    "Product page 500s when a variant has no price",
+    "Order history crashes on an order with no items",
+  ],
+  tests: [
+    "web/checkout.test.ts > applies the discount once",
+    "web/cart.test.ts > merges a guest cart on sign-in",
+    "api/search.test.ts > ranks exact matches first",
+  ],
+  coders: ["ralph"],
+  medic: "medi",
+  doctor: "doc",
+  triager: "tria",
+  sentinel: "senti",
+  verifier: "veri",
+  initialReady: 6,
+  initialUntriaged: 2,
+  openBacklogCap: 12,
+  firstIssue: 1001,
+  firstPr: 2001,
+  firstBuild: 5001,
+};
+
+/** The roster as the project config would list it: the coders, then each supporting role the project has. */
+function rosterOf(spec: CrewSpec): RosterLoop[] {
+  const roles: [string | null, RosterLoop["role"]][] = [
+    [spec.medic, "pr-medic"],
+    [spec.doctor, "ci-doctor"],
+    [spec.triager, "triager"],
+    [spec.sentinel, "sentinel"],
+    [spec.verifier, "verifier"],
+  ];
+  return [
+    ...spec.coders.map((name): RosterLoop => ({ name, role: "coder" })),
+    ...roles.filter(([name]) => name !== null).map(([name, role]): RosterLoop => ({ name: name!, role })),
+  ];
+}
 
 const runOf = (loop: string): string => `run-${loop}-01`;
-const worktreeOf = (loop: string): string => `/home/demo/worktrees/acme-shop/${loop}-loop`;
+const worktreeOf = (spec: CrewSpec, loop: string): string => `/home/demo/worktrees/${spec.id}/${loop}-loop`;
 
-/** Issue numbers from here, user and sentinel filings sharing the counter; PRs and builds have their own. */
-const FIRST_ISSUE = 1001;
-const FIRST_PR = 2001;
-const FIRST_BUILD = 5001;
-/** Filed before the demo began: so many triaged and ready, so many still untriaged. */
-const INITIAL_READY = 6;
-const INITIAL_UNTRIAGED = 2;
-/** A user issue arrives with a claim only while fewer than this many are open (ready or untriaged). */
-const OPEN_BACKLOG_CAP = 12;
 /** The triager's cap per plan, as the dashboard's environment would read it. */
 const TRIAGE_MAX_WRITES = 20;
 /** The verifier's check-ins, in hours after the deploy; the last one judges. */
@@ -99,54 +180,23 @@ const SENTINEL_MAX_PER_DAY = 50;
 
 /** The separate random streams, one per entity kind; each entity draws from its own index. */
 const STREAM = { coder: 1, triage: 2, sentinel: 3, ci: 4, titles: 5 } as const;
-
-/** Made-up work on a small web shop. Fictional by house rule 5: no real repo, person or company. */
-const TITLES: readonly string[] = [
-  "Keep the cart when a shopper signs in at checkout",
-  "Show the shipping cost before the payment step",
-  "Search matches product names without accents",
-  "Remember the last delivery address at checkout",
-  "Add a 'sort by price' option to search results",
-  "Show stock left when fewer than five remain",
-  "Let a shopper remove a discount code from the cart",
-  "Email a receipt once an order is paid",
-  "Page the order history past 50 orders",
-  "Warn when a cart item went out of stock",
-  "Keep search filters when going back from a product",
-  "Round tax per line, not per order, at checkout",
-  "Add a wish list button to product pages",
-  "Show the delivery estimate on the cart page",
-  "Accept postcodes with a space in checkout",
-  "Lazy-load product images on the search page",
-];
-
-/** Fictional production errors the sentinel sees in the shop's error reporter. */
-const ERRORS: readonly string[] = [
-  "TypeError in checkout: cannot read 'total' of undefined",
-  "Cart badge shows a negative count after a refund",
-  "Search API times out on an empty query",
-  "Payment callback retried after the order was paid",
-  "Product page 500s when a variant has no price",
-  "Order history crashes on an order with no items",
-];
-
-/** The fictional tests a red build names: what a flake or a regression on main is about. */
-const TESTS: readonly string[] = [
-  "web/checkout.test.ts > applies the discount once",
-  "web/cart.test.ts > merges a guest cart on sign-in",
-  "api/search.test.ts > ranks exact matches first",
-];
+/**
+ * The first coder draws from `STREAM.coder`, as the one-coder project always
+ * did; every further coder from a kind of its own past the shared ones, so
+ * what one coder draws never shifts another's tickets.
+ */
+const coderStream = (position: number): number => (position === 0 ? STREAM.coder : 100 + position);
 
 /** User issue `index`'s title: shuffled cycles of the pool, each cycle shuffled from the seed. */
-function titleOf(seed: number, index: number): string {
-  const cycle = Math.floor(index / TITLES.length);
+function titleOf(titles: readonly string[], seed: number, index: number): string {
+  const cycle = Math.floor(index / titles.length);
   const random = streamOf(seed, STREAM.titles, cycle);
-  const order = TITLES.map((_, position) => position);
+  const order = titles.map((_, position) => position);
   for (let position = order.length - 1; position > 0; position--) {
     const other = Math.floor(random() * (position + 1));
     [order[position], order[other]] = [order[other]!, order[position]!];
   }
-  return TITLES[order[index % TITLES.length]!]!;
+  return titles[order[index % titles.length]!]!;
 }
 
 interface Issue {
@@ -155,7 +205,6 @@ interface Issue {
   filedAt: number;
   /** When it became ready; null while untriaged. A triage unit sets it to the unit's end. */
   readyAt: number | null;
-  claimed: boolean;
 }
 
 interface TriageUnit {
@@ -165,6 +214,10 @@ interface TriageUnit {
 }
 
 interface Ticket {
+  /** The claim order across every coder: the PR number and the main-red draw follow it. */
+  seq: number;
+  coder: string;
+  /** The coder's own count of tickets before this one. */
   index: number;
   issue: Issue;
   pr: number;
@@ -173,7 +226,7 @@ interface Ticket {
   /** The PR opens as the finish phase starts. */
   prOpenAt: number;
   red: boolean;
-  /** On the red path: when CI fails, and when the medic picks it up and pushes its fix. */
+  /** On the red path: when CI fails, and when the fixer (the medic, or the coder without one) picks it up and pushes its fix. */
   failAt: number;
   mediStartAt: number;
   mediEndAt: number;
@@ -195,67 +248,94 @@ interface Sighting {
 
 interface Incident {
   index: number;
-  mergeAt: number;
+  ticket: Ticket;
   redAt: number;
   fixAt: number;
   test: string;
 }
 
-/** Ticket `index`'s draws, all of them up front and in a fixed order, whichever path it takes. */
-function ticketDraws(seed: number, index: number) {
-  const random = streamOf(seed, STREAM.coder, index);
+/** A coder's ticket `index`'s draws, all of them up front and in a fixed order, whichever path it takes. */
+function ticketDraws(spec: CrewSpec, seed: number, position: number, index: number) {
+  const random = streamOf(seed, coderStream(position), index);
   const idle = jitter(IDLE_MS, random);
   const durations = PHASES.map((phase) => jitter(PHASE_MS[phase], random));
   const redDraw = random();
   return {
     idle,
     durations,
-    // The first ticket always goes red, so the medic shows early.
-    red: index === 0 || redDraw < 1 / 3,
+    // The first coder's first ticket always goes red, so the fix shows early.
+    red: (position === 0 && index === 0) || redDraw < 1 / 3,
     greenTesting: jitter(4 * MINUTE, random),
     redTesting: jitter(3 * MINUTE, random),
     mediDelay: jitter(1 * MINUTE, random),
     mediWork: jitter(4 * MINUTE, random),
     retest: jitter(3 * MINUTE, random),
     green: jitter(1 * MINUTE, random),
-    test: TESTS[Math.floor(random() * TESTS.length)]!,
+    test: spec.tests[Math.floor(random() * spec.tests.length)]!,
   };
 }
 
 interface Simulation {
-  issues: Issue[];
   units: TriageUnit[];
+  /** Every claim, in claim order. */
   tickets: Ticket[];
   sightings: Sighting[];
   incidents: Incident[];
+  /** Each ticket's main red, by its `seq`. */
+  incidentOf: Map<number, Incident>;
+  /** The open issues at `elapsed`: claimable (ready, maybe only once triage ends) and untriaged. */
+  ready: Issue[];
+  untriaged: Issue[];
 }
 
+/** Ready-set order: earliest ready first, the lower number on a tie. */
+const readyBefore = (left: Issue, right: Issue): boolean =>
+  left.readyAt! < right.readyAt! || (left.readyAt === right.readyAt && left.number < right.number);
+
 /** Replays the project from t=0 to `elapsed`: every event whose time has come, in time order. */
-function simulate(seed: number, elapsed: number): Simulation {
-  const issues: Issue[] = [];
-  let userIssues = 0;
-  const file = (at: number, title: string, readyAt: number | null): Issue => {
-    const issue: Issue = { number: FIRST_ISSUE + issues.length, title, filedAt: at, readyAt, claimed: false };
-    issues.push(issue);
-    return issue;
+function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
+  // The open issues live in sets of their own, so a claim never scans every
+  // issue ever filed: over 240 simulated hours several coders file thousands.
+  const ready: Issue[] = [];
+  const untriaged: Issue[] = [];
+  const insertReady = (issue: Issue): void => {
+    let low = 0;
+    let high = ready.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (readyBefore(ready[middle]!, issue)) low = middle + 1;
+      else high = middle;
+    }
+    ready.splice(low, 0, issue);
   };
-  const fileUser = (at: number, ready: boolean): Issue => file(at, titleOf(seed, userIssues++), ready ? at : null);
+  let filedCount = 0;
+  let userIssues = 0;
+  const file = (at: number, title: string): Issue => ({ number: spec.firstIssue + filedCount++, title, filedAt: at, readyAt: null });
+  // Without a triager nobody routes an issue, so every user issue is filed ready.
+  const fileUser = (at: number, readyNow: boolean): void => {
+    const issue = file(at, titleOf(spec.titles, seed, userIssues++));
+    if (readyNow || spec.triager === null) {
+      issue.readyAt = at;
+      insertReady(issue);
+    } else {
+      untriaged.push(issue);
+    }
+  };
 
   // Filed before t=0, oldest first: the ready ones, then the untriaged.
-  const initial = INITIAL_READY + INITIAL_UNTRIAGED;
-  for (let index = 0; index < initial; index++) fileUser(-(initial - index) * 90 * MINUTE, index < INITIAL_READY);
-  const untriaged: Issue[] = issues.filter((issue) => issue.readyAt === null);
+  const initial = spec.initialReady + spec.initialUntriaged;
+  for (let index = 0; index < initial; index++) fileUser(-(initial - index) * 90 * MINUTE, index < spec.initialReady);
 
   // The sentinel's sightings do not depend on anything else, so they are known up front.
   const sightings: Sighting[] = [];
-  for (let index = 0, at = 0; ; index++) {
+  for (let index = 0, at = 0; spec.sentinel !== null; index++) {
     const random = streamOf(seed, STREAM.sentinel, index);
     at += jitter(index === 0 ? 12 * MINUTE : 40 * MINUTE, random);
     if (at > elapsed) break;
     sightings.push({
       index,
       observedAt: at,
-      title: ERRORS[Math.floor(random() * ERRORS.length)]!,
+      title: spec.errors[Math.floor(random() * spec.errors.length)]!,
       events: 10 + Math.floor(random() * 90),
       users: 2 + Math.floor(random() * 20),
       issue: null,
@@ -265,8 +345,7 @@ function simulate(seed: number, elapsed: number): Simulation {
   const units: TriageUnit[] = [];
   const tickets: Ticket[] = [];
   let triageFreeAt = 0;
-  let coderFreeAt = 0;
-  let draws = ticketDraws(seed, 0);
+  const coders = spec.coders.map((name, position) => ({ name, position, freeAt: 0, taken: 0, draws: ticketDraws(spec, seed, position, 0) }));
   let nextSighting = 0;
 
   for (;;) {
@@ -276,35 +355,43 @@ function simulate(seed: number, elapsed: number): Simulation {
       const delay = jitter(1 * MINUTE, streamOf(seed, STREAM.triage, units.length));
       triageAt = Math.max(untriaged[0]!.filedAt, triageFreeAt) + delay;
     }
-    // The coder wants a ticket an idle minute after its last merge, and waits at the gate until one is ready.
-    let earliestReady = Infinity;
-    for (const issue of issues) {
-      if (!issue.claimed && issue.readyAt !== null && issue.readyAt < earliestReady) earliestReady = issue.readyAt;
+    // A coder wants a ticket an idle minute after its last merge, and waits at
+    // the gate until one is ready; the earliest wanting coder picks first, a
+    // tie going to the coder listed first.
+    const earliestReady = ready.length > 0 ? ready[0]!.readyAt! : Infinity;
+    let coder: (typeof coders)[number] | null = null;
+    let coderAt = Infinity;
+    for (const candidate of coders) {
+      const want = Math.max(candidate.freeAt + candidate.draws.idle, earliestReady);
+      if (want < coderAt) {
+        coderAt = want;
+        coder = candidate;
+      }
     }
-    const coderAt = Math.max(coderFreeAt + draws.idle, earliestReady);
     const at = Math.min(sentinelAt, triageAt, coderAt);
     if (!(at <= elapsed)) break;
 
     if (sentinelAt === at) {
       const sighting = sightings[nextSighting++]!;
       // The sentinel files a diagnosed ticket: ready as it lands.
-      sighting.issue = file(at, `Production error: ${sighting.title}`, at);
+      const issue = file(at, `Production error: ${sighting.title}`);
+      issue.readyAt = at;
+      insertReady(issue);
+      sighting.issue = issue;
     } else if (triageAt === at) {
       const random = streamOf(seed, STREAM.triage, units.length);
       random(); // the delay, drawn above
       const issue = untriaged.shift()!;
       const endAt = at + jitter(2 * MINUTE, random);
       issue.readyAt = endAt;
+      insertReady(issue);
       units.push({ issue, startAt: at, endAt });
       triageFreeAt = endAt;
     } else {
-      let pick: Issue | null = null;
-      for (const issue of issues) {
-        if (issue.claimed || issue.readyAt === null || issue.readyAt > at) continue;
-        if (pick === null || issue.readyAt < pick.readyAt! || (issue.readyAt === pick.readyAt && issue.number < pick.number)) pick = issue;
-      }
-      pick!.claimed = true;
-      const index = tickets.length;
+      // The head of the ready set is the earliest-ready unclaimed issue; taking
+      // it out of the set is what keeps a second coder from ever claiming it.
+      const pick = ready.shift()!;
+      const { draws } = coder!;
       const phaseAt = {} as Record<Phase, number>;
       let cursor = at;
       PHASES.forEach((phase, position) => {
@@ -318,29 +405,38 @@ function simulate(seed: number, elapsed: number): Simulation {
       const mediEndAt = mediStartAt + draws.mediWork;
       const greenAt = draws.red ? mediEndAt + draws.retest : prOpenAt + draws.greenTesting;
       const mergeAt = greenAt + draws.green;
-      tickets.push({ index, issue: pick!, pr: FIRST_PR + index, claimAt: at, phaseAt, prOpenAt, red: draws.red, failAt, mediStartAt, mediEndAt, greenAt, mergeAt, test: draws.test });
-      coderFreeAt = mergeAt;
-      draws = ticketDraws(seed, index + 1);
+      const seq = tickets.length;
+      tickets.push({ seq, coder: coder!.name, index: coder!.taken, issue: pick, pr: spec.firstPr + seq, claimAt: at, phaseAt, prOpenAt, red: draws.red, failAt, mediStartAt, mediEndAt, greenAt, mergeAt, test: draws.test });
+      coder!.freeAt = mergeAt;
+      coder!.taken += 1;
+      coder!.draws = ticketDraws(spec, seed, coder!.position, coder!.taken);
       // A new user issue arrives with a claim while the open backlog is short,
       // so it never runs dry; the cap keeps the sentinel's filings on top of
       // it from growing the backlog without end over a long visit.
-      if (issues.filter((issue) => !issue.claimed).length < OPEN_BACKLOG_CAP) untriaged.push(fileUser(at, false));
+      if (ready.length + untriaged.length < spec.openBacklogCap) fileUser(at, false);
     }
   }
 
-  // After a merge main goes red now and then: the third merge always, so it shows early.
+  // After a merge main goes red now and then: the third merge always, so it shows early. Only a ci-doctor's project watches main.
   const incidents: Incident[] = [];
-  tickets.forEach((ticket, index) => {
-    if (ticket.mergeAt > elapsed) return;
-    const random = streamOf(seed, STREAM.ci, index);
-    const redDraw = random();
-    const redAt = ticket.mergeAt + jitter(2 * MINUTE, random);
-    const fixAt = redAt + jitter(10 * MINUTE, random);
-    const test = TESTS[Math.floor(random() * TESTS.length)]!;
-    if (index === 2 || redDraw < 1 / 4) incidents.push({ index: incidents.length, mergeAt: ticket.mergeAt, redAt, fixAt, test });
-  });
+  const incidentOf = new Map<number, Incident>();
+  if (spec.doctor !== null) {
+    tickets.forEach((ticket, index) => {
+      if (ticket.mergeAt > elapsed) return;
+      const random = streamOf(seed, STREAM.ci, index);
+      const redDraw = random();
+      const redAt = ticket.mergeAt + jitter(2 * MINUTE, random);
+      const fixAt = redAt + jitter(10 * MINUTE, random);
+      const test = spec.tests[Math.floor(random() * spec.tests.length)]!;
+      if (index === 2 || redDraw < 1 / 4) {
+        const incident = { index: incidents.length, ticket, redAt, fixAt, test };
+        incidents.push(incident);
+        incidentOf.set(ticket.seq, incident);
+      }
+    });
+  }
 
-  return { issues, units, tickets, sightings, incidents };
+  return { units, tickets, sightings, incidents, incidentOf, ready, untriaged };
 }
 
 /** The PR's CI state at `at`, or null before it opens. */
@@ -355,7 +451,7 @@ function pullStateAt(ticket: Ticket, at: number): PullState | null {
 const utcDay = (iso: string): string => iso.slice(0, 10);
 /** When the verifier finishes a merge's check-in at `hours` after its deploy: the minute of work the loop shows, then its result. */
 const checkInEnd = (ticket: Ticket, hours: number): number => ticket.mergeAt + DEPLOY_MS + hours * HOUR + CHECK_IN_MS;
-
+const branchOf = (ticket: Ticket): string => `${ticket.coder}/${ticket.issue.number}-${slugOf(ticket.issue.title)}`;
 /** The live Following view's order (`verifier/following.ts`): in progress first, soonest check-in on top; then finished, newest first. */
 function compareWatches(a: FollowingWatchView, b: FollowingWatchView): number {
   if (a.state !== b.state) return a.state === "in-progress" ? -1 : 1;
@@ -383,13 +479,14 @@ interface BuildSpec {
   incident: Incident | null;
 }
 
-/** The raw ci-health store (version 1) the ci-doctor `doc` keeps, as `foldCiHealth` reads it. */
-function ciStoreOf(sim: Simulation, elapsed: number, stamp: (simMs: number) => string, nowMs: number): unknown {
+/** The raw ci-health store (version 1) the project's ci-doctor keeps, as `foldCiHealth` reads it. */
+function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: number, stamp: (simMs: number) => string, nowMs: number): unknown {
+  const base = project.baseBranch;
   const specs: BuildSpec[] = [
-    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: BASE_BRANCH, pr: null, test: null, incident: null },
+    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null },
   ];
   for (const ticket of sim.tickets) {
-    const branch = `${CODER}/${ticket.issue.number}-${slugOf(ticket.issue.title)}`;
+    const branch = branchOf(ticket);
     if (ticket.red) {
       specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null });
       specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null });
@@ -399,16 +496,16 @@ function ciStoreOf(sim: Simulation, elapsed: number, stamp: (simMs: number) => s
   }
   for (const ticket of sim.tickets) {
     if (ticket.mergeAt > elapsed) continue;
-    const incident = sim.incidents.find((entry) => entry.mergeAt === ticket.mergeAt) ?? null;
+    const incident = sim.incidentOf.get(ticket.seq) ?? null;
     const finishedAt = incident?.redAt ?? ticket.mergeAt + 2 * MINUTE;
-    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: BASE_BRANCH, pr: null, test: incident?.test ?? null, incident });
+    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident });
     if (incident !== null) {
-      specs.push({ startedAt: incident.fixAt - 2 * MINUTE, finishedAt: incident.fixAt, passed: true, branch: BASE_BRANCH, pr: null, test: null, incident: null });
+      specs.push({ startedAt: incident.fixAt - 2 * MINUTE, finishedAt: incident.fixAt, passed: true, branch: base, pr: null, test: null, incident: null });
     }
   }
   // Numbered in start order among the builds started so far: a later build only ever starts later, so a number never moves.
   const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt);
-  const numbered = started.map((spec, position) => ({ ...spec, number: FIRST_BUILD + position }));
+  const numbered = started.map((spec, position) => ({ ...spec, number: project.firstBuild + position }));
   const finished = numbered.filter((spec) => spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
 
   const builds = finished
@@ -435,11 +532,11 @@ function ciStoreOf(sim: Simulation, elapsed: number, stamp: (simMs: number) => s
   const cases: Record<string, Record<string, unknown>> = {};
   const leases: Record<string, unknown> = {};
   const metrics: Record<string, { knownFlakeReds: number; parkedOnFlake: number }> = {};
-  let main = { state: "green", since: stamp(-20 * MINUTE), build: FIRST_BUILD };
+  let main = { state: "green", since: stamp(-20 * MINUTE), build: project.firstBuild };
   for (const spec of finished) {
     const evidence = { build: spec.number, branch: spec.branch, commit: commitOf(spec.number), kind: "test", line: `FAIL ${spec.test}` };
     const recent = spec.finishedAt > elapsed - 3 * DAY_MS;
-    if (spec.branch !== BASE_BRANCH) {
+    if (spec.branch !== base) {
       if (spec.passed) continue;
       // Every red PR run counts toward its test's flake case: a candidate at the first red, confirmed at the second.
       const key = `flake:${spec.test}`;
@@ -474,7 +571,7 @@ function ciStoreOf(sim: Simulation, elapsed: number, stamp: (simMs: number) => s
       ...(fixed ? { fixedAt: { build: spec.number + 1, at: stamp(incident.fixAt) } } : {}),
     };
     // The doctor holds the case under a lease while main is red; the lease goes with the fix.
-    if (!fixed) leases[key] = { run: runOf(DOCTOR), loop: DOCTOR, pid: 4242, host: HOST, expiresAt: stamp(elapsed + LEASE_MS) };
+    if (!fixed) leases[key] = { run: runOf(doctor), loop: doctor, pid: 4242, host: HOST, expiresAt: stamp(elapsed + LEASE_MS) };
     else delete leases[key];
   }
 
@@ -503,34 +600,41 @@ interface Work {
   lastEndAt: number | null;
 }
 
-/** The crew project's facts at real time `nowMs`, `elapsed` simulated ms into a world of `seed`. */
-export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoProjectFacts {
+
+/** The project's facts at real time `nowMs`, `elapsed` simulated ms into a world of `seed`. */
+export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: number): DemoProjectFacts {
   const stamp = stamperOf(elapsed, nowMs);
   const now = stamp(elapsed);
-  const sim = simulate(seed, elapsed);
+  const sim = simulate(spec, seed, elapsed);
   const { tickets, units, sightings, incidents } = sim;
-  const filed = sim.issues.filter((issue) => issue.filedAt <= elapsed);
+  const roster = rosterOf(spec);
+  const base = spec.baseBranch;
+  /** A ticket as a person reads it on the project's tracker: `#12`, `POC-12`. PRs stay `#n`: they are GitHub's everywhere. */
+  const ref = (number: number): string => `${spec.tracker.prefix}${number}`;
 
-  const lastTicket = tickets.at(-1);
-  const active = lastTicket !== undefined && lastTicket.mergeAt > elapsed ? lastTicket : null;
-  const merged = tickets.filter((ticket) => ticket.mergeAt <= elapsed);
-  const phase: Phase | null =
-    active === null ? null : ([...PHASES].reverse().find((name) => active.phaseAt[name] <= elapsed) ?? "select");
-  const activeState = active === null ? null : pullStateAt(active, elapsed);
-  const ciRed = activeState === "failing";
+  // In merge order: with several coders, claim order is not merge order.
+  const merged = tickets.filter((ticket) => ticket.mergeAt <= elapsed).sort((left, right) => left.mergeAt - right.mergeAt || left.seq - right.seq);
+  const byCoder = new Map<string, Ticket[]>(spec.coders.map((name) => [name, []]));
+  for (const ticket of tickets) byCoder.get(ticket.coder)!.push(ticket);
 
   /* ------------------------------------------------------------ journal */
   const entries: { at: number; issue: number; loop: string; title: string; outcome: string }[] = [
-    ...merged.map((ticket) => ({ at: ticket.mergeAt, issue: ticket.issue.number, loop: CODER, title: ticket.issue.title, outcome: "merged" })),
-    ...units
-      .filter((unit) => unit.endAt <= elapsed)
-      .map((unit) => ({ at: unit.endAt, issue: unit.issue.number, loop: TRIAGER, title: unit.issue.title, outcome: "routed (1 ticket)" })),
-    ...sightings
-      .filter((sighting) => sighting.issue !== null)
-      .map((sighting) => ({ at: sighting.issue!.filedAt, issue: sighting.issue!.number, loop: SENTINEL, title: sighting.issue!.title, outcome: "filed" })),
-    ...merged
-      .filter((ticket) => checkInEnd(ticket, CHECK_INS.at(-1)!) <= elapsed)
-      .map((ticket) => ({ at: checkInEnd(ticket, CHECK_INS.at(-1)!), issue: ticket.issue.number, loop: VERIFIER, title: ticket.issue.title, outcome: "verified" })),
+    ...merged.map((ticket) => ({ at: ticket.mergeAt, issue: ticket.issue.number, loop: ticket.coder, title: ticket.issue.title, outcome: "merged" })),
+    ...(spec.triager === null
+      ? []
+      : units
+          .filter((unit) => unit.endAt <= elapsed)
+          .map((unit) => ({ at: unit.endAt, issue: unit.issue.number, loop: spec.triager!, title: unit.issue.title, outcome: "routed (1 ticket)" }))),
+    ...(spec.sentinel === null
+      ? []
+      : sightings
+          .filter((sighting) => sighting.issue !== null)
+          .map((sighting) => ({ at: sighting.issue!.filedAt, issue: sighting.issue!.number, loop: spec.sentinel!, title: sighting.issue!.title, outcome: "filed" }))),
+    ...(spec.verifier === null
+      ? []
+      : merged
+          .filter((ticket) => checkInEnd(ticket, CHECK_INS.at(-1)!) <= elapsed)
+          .map((ticket) => ({ at: checkInEnd(ticket, CHECK_INS.at(-1)!), issue: ticket.issue.number, loop: spec.verifier!, title: ticket.issue.title, outcome: "verified" }))),
   ];
   const journal: JournalEntryView[] = entries
     .sort((left, right) => left.at - right.at || (left.loop < right.loop ? -1 : left.loop > right.loop ? 1 : 0))
@@ -544,119 +648,109 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
       outcome: entry.outcome,
     }));
 
-  /* -------------------------------------------------------------- coder */
-  const coderDetail = ciRed ? `CI is red on PR #${active!.pr}; the pr-medic ${MEDIC} has it` : "waiting on CI";
-  const coderHistory: IssueHistoryView[] = [
-    ...(active === null
-      ? []
-      : [
-          {
-            issue: active.issue.number,
-            state: phase === "finish" ? ("pr" as const) : ("active" as const),
-            pr: phase === "finish" ? active.pr : null,
-            draft: false,
-            title: active.issue.title,
-            detail: phase === "finish" ? coderDetail : null,
-            block: null,
-            at: stamp(phase === "finish" ? active.prOpenAt : active.claimAt),
-          },
-        ]),
-    ...merged
-      .slice(-HISTORY_LIMIT)
-      .reverse()
-      .map((ticket): IssueHistoryView => ({
-        issue: ticket.issue.number,
-        state: "merged",
-        pr: ticket.pr,
-        draft: false,
-        title: ticket.issue.title,
-        detail: null,
-        block: null,
-        at: stamp(ticket.mergeAt),
-      })),
-  ].slice(0, HISTORY_LIMIT);
-  const coderEvent =
-    active === null
-      ? lastTicket === undefined
-        ? { name: "loop.started", at: stamp(0) }
-        : { name: "pr.merged", at: stamp(lastTicket.mergeAt), detail: `PR #${lastTicket.pr}` }
-      : phase === "finish"
-        ? { name: "pr.opened", at: stamp(active.prOpenAt), detail: `PR #${active.pr}` }
-        : { name: "phase.started", at: stamp(active.phaseAt[phase!]), detail: phase! };
-  const coderBranch = active === null ? null : `${CODER}/${active.issue.number}-${slugOf(active.issue.title)}`;
-  const coder = runningLoop({
-    name: CODER,
-    run: runOf(CODER),
-    worktree: worktreeOf(CODER),
-    repoUrl: REPO_URL,
-    now,
-    branch: coderBranch,
-    stage: active === null ? "gate" : "iteration",
-    iteration: { index: tickets.length === 0 ? 1 : active === null ? tickets.length + 1 : tickets.length, max: null },
-    lastEvent: coderEvent,
-    phase,
-    lastIterationEndAt: merged.length === 0 ? null : stamp(merged.at(-1)!.mergeAt),
-    issue: active?.issue.number ?? null,
-    history: coderHistory,
-    actors:
-      active === null
+  /* ------------------------------------------------------------- coders */
+  const fixerOf = (coder: string): string => (spec.medic === null ? `${coder} is fixing it` : `the pr-medic ${spec.medic} has it`);
+  interface CoderState {
+    name: string;
+    active: Ticket | null;
+    phase: Phase | null;
+    activeState: PullState | null;
+    branch: string | null;
+  }
+  const coderStates: CoderState[] = [];
+  const coderLoops: RuntimeLoop[] = spec.coders.map((name) => {
+    const own = byCoder.get(name)!;
+    const lastTicket = own.at(-1);
+    const active = lastTicket !== undefined && lastTicket.mergeAt > elapsed ? lastTicket : null;
+    const ownMerged = active === null ? own : own.slice(0, -1);
+    const phase: Phase | null =
+      active === null ? null : ([...PHASES].reverse().find((entry) => active.phaseAt[entry] <= elapsed) ?? "select");
+    const activeState = active === null ? null : pullStateAt(active, elapsed);
+    const detail = activeState === "failing" ? `CI is red on PR #${active!.pr}; ${fixerOf(name)}` : "waiting on CI";
+    const branch = active === null ? null : branchOf(active);
+    coderStates.push({ name, active, phase, activeState, branch });
+    const history: IssueHistoryView[] = [
+      ...(active === null
         ? []
         : [
-            orchestratorActor({
-              invocation: `inv-${active.issue.number}`,
-              startedAt: stamp(active.claimAt),
-              lastAction: phase === "finish" ? coderDetail : `${PHASE_LABELS[phase!].toLowerCase()} #${active.issue.number}`,
-              now,
-            }),
-          ],
-    step: active === null ? null : { stage: "orchestrator", action: PHASE_LABELS[phase!] },
-    phaseView:
-      phase === null
-        ? { index: 0, total: PHASES.length, label: "Waiting" }
-        : { index: PHASES.indexOf(phase) + 1, total: PHASES.length, label: PHASE_LABELS[phase] },
-    journal,
-    triage: null,
+            {
+              issue: active.issue.number,
+              state: phase === "finish" ? ("pr" as const) : ("active" as const),
+              pr: phase === "finish" ? active.pr : null,
+              draft: false,
+              title: active.issue.title,
+              detail: phase === "finish" ? detail : null,
+              block: null,
+              at: stamp(phase === "finish" ? active.prOpenAt : active.claimAt),
+            },
+          ]),
+      ...ownMerged
+        .slice(-HISTORY_LIMIT)
+        .reverse()
+        .map((ticket): IssueHistoryView => ({
+          issue: ticket.issue.number,
+          state: "merged",
+          pr: ticket.pr,
+          draft: false,
+          title: ticket.issue.title,
+          detail: null,
+          block: null,
+          at: stamp(ticket.mergeAt),
+        })),
+    ].slice(0, HISTORY_LIMIT);
+    const lastEvent =
+      active === null
+        ? lastTicket === undefined
+          ? { name: "loop.started", at: stamp(0) }
+          : { name: "pr.merged", at: stamp(lastTicket.mergeAt), detail: `PR #${lastTicket.pr}` }
+        : phase === "finish"
+          ? { name: "pr.opened", at: stamp(active.prOpenAt), detail: `PR #${active.pr}` }
+          : { name: "phase.started", at: stamp(active.phaseAt[phase!]), detail: phase! };
+    return runningLoop({
+      name,
+      run: runOf(name),
+      worktree: worktreeOf(spec, name),
+      repoUrl: spec.repoUrl,
+      now,
+      branch,
+      stage: active === null ? "gate" : "iteration",
+      iteration: { index: own.length === 0 ? 1 : active === null ? own.length + 1 : own.length, max: null },
+      lastEvent,
+      phase,
+      lastIterationEndAt: ownMerged.length === 0 ? null : stamp(ownMerged.at(-1)!.mergeAt),
+      issue: active?.issue.number ?? null,
+      history,
+      actors:
+        active === null
+          ? []
+          : [
+              orchestratorActor({
+                invocation: `inv-${active.issue.number}`,
+                startedAt: stamp(active.claimAt),
+                lastAction: phase === "finish" ? detail : `${PHASE_LABELS[phase!].toLowerCase()} ${ref(active.issue.number)}`,
+                now,
+              }),
+            ],
+      step: active === null ? null : { stage: "orchestrator", action: PHASE_LABELS[phase!] },
+      phaseView:
+        phase === null
+          ? { index: 0, total: PHASES.length, label: "Waiting" }
+          : { index: PHASES.indexOf(phase) + 1, total: PHASES.length, label: PHASE_LABELS[phase] },
+      journal,
+      triage: null,
+    });
   });
+  const actives = coderStates.filter((state) => state.active !== null);
 
   /* ------------------------------------------------------------- the crew */
-  const medicFixes = tickets.filter((ticket) => ticket.red && ticket.mediStartAt <= elapsed);
-  const medicWork: Work = workOf(
-    medicFixes.map((ticket) => ({ startAt: ticket.mediStartAt, endAt: ticket.mediEndAt, issue: ticket.issue.number, lastAction: `fixing CI on PR #${ticket.pr}` })),
-    elapsed,
-  );
-  const triageWork = workOf(
-    units.map((unit) => ({ startAt: unit.startAt, endAt: unit.endAt, issue: unit.issue.number, lastAction: `triaging #${unit.issue.number}` })),
-    elapsed,
-  );
-  const doctorWork = workOf(
-    incidents
-      .filter((incident) => incident.redAt <= elapsed)
-      .map((incident) => ({ startAt: incident.redAt, endAt: incident.fixAt, issue: null, lastAction: `watching ${BASE_BRANCH}: holding regression:${incident.test}` })),
-    elapsed,
-  );
-  const sentinelWork = workOf(
-    sightings.map((sighting) => ({ startAt: sighting.observedAt, endAt: sighting.observedAt + FILE_MS, issue: null, lastAction: `drafting a ticket for "${sighting.title}"` })),
-    elapsed,
-  );
-  const checkIns = merged
-    .flatMap((ticket) =>
-      CHECK_INS.map((hours) => {
-        const at = ticket.mergeAt + DEPLOY_MS + hours * HOUR;
-        return { startAt: at, endAt: at + CHECK_IN_MS, issue: ticket.issue.number, lastAction: `${hours}h check-in on PR #${ticket.pr}` };
-      }),
-    )
-    .filter((checkIn) => checkIn.startAt <= elapsed)
-    .sort((left, right) => left.startAt - right.startAt);
-  const verifierWork = workOf(checkIns, elapsed);
-
   const crewLoop = (name: string, work: Work, triage: RuntimeLoop["triage"]): RuntimeLoop => {
     const current = work.current;
     const iteration = { index: Math.max(1, current === null ? work.started + 1 : work.started), max: null };
     return runningLoop({
       name,
       run: runOf(name),
-      worktree: worktreeOf(name),
-      repoUrl: REPO_URL,
+      worktree: worktreeOf(spec, name),
+      repoUrl: spec.repoUrl,
       now,
       branch: null,
       stage: current === null ? "gate" : "iteration",
@@ -681,25 +775,63 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
       triage,
     });
   };
-  const triage = {
-    writesLastHour: units.filter((unit) => unit.endAt <= elapsed && unit.endAt > elapsed - HOUR).length,
-    maxWrites: TRIAGE_MAX_WRITES,
-    units: [],
-  };
-  const loops: RuntimeLoop[] = [
-    coder,
-    crewLoop(MEDIC, medicWork, null),
-    crewLoop(DOCTOR, doctorWork, null),
-    crewLoop(TRIAGER, triageWork, triage),
-    crewLoop(SENTINEL, sentinelWork, null),
-    crewLoop(VERIFIER, verifierWork, null),
-  ];
+  const loops: RuntimeLoop[] = [...coderLoops];
+  if (spec.medic !== null) {
+    const fixes = tickets.filter((ticket) => ticket.red && ticket.mediStartAt <= elapsed).sort((left, right) => left.mediStartAt - right.mediStartAt);
+    loops.push(
+      crewLoop(
+        spec.medic,
+        workOf(fixes.map((ticket) => ({ startAt: ticket.mediStartAt, endAt: ticket.mediEndAt, issue: ticket.issue.number, lastAction: `fixing CI on PR #${ticket.pr}` })), elapsed),
+        null,
+      ),
+    );
+  }
+  if (spec.doctor !== null) {
+    const work = workOf(
+      incidents
+        .filter((incident) => incident.redAt <= elapsed)
+        .map((incident) => ({ startAt: incident.redAt, endAt: incident.fixAt, issue: null, lastAction: `watching ${base}: holding regression:${incident.test}` })),
+      elapsed,
+    );
+    loops.push(crewLoop(spec.doctor, work, null));
+  }
+  if (spec.triager !== null) {
+    const work = workOf(
+      units.map((unit) => ({ startAt: unit.startAt, endAt: unit.endAt, issue: unit.issue.number, lastAction: `triaging ${ref(unit.issue.number)}` })),
+      elapsed,
+    );
+    const triage = {
+      writesLastHour: units.filter((unit) => unit.endAt <= elapsed && unit.endAt > elapsed - HOUR).length,
+      maxWrites: TRIAGE_MAX_WRITES,
+      units: [],
+    };
+    loops.push(crewLoop(spec.triager, work, triage));
+  }
+  if (spec.sentinel !== null) {
+    const work = workOf(
+      sightings.map((sighting) => ({ startAt: sighting.observedAt, endAt: sighting.observedAt + FILE_MS, issue: null, lastAction: `drafting a ticket for "${sighting.title}"` })),
+      elapsed,
+    );
+    loops.push(crewLoop(spec.sentinel, work, null));
+  }
+  if (spec.verifier !== null) {
+    const checkIns = merged
+      .flatMap((ticket) =>
+        CHECK_INS.map((hours) => {
+          const at = ticket.mergeAt + DEPLOY_MS + hours * HOUR;
+          return { startAt: at, endAt: at + CHECK_IN_MS, issue: ticket.issue.number, lastAction: `${hours}h check-in on PR #${ticket.pr}` };
+        }),
+      )
+      .filter((checkIn) => checkIn.startAt <= elapsed)
+      .sort((left, right) => left.startAt - right.startAt);
+    loops.push(crewLoop(spec.verifier, workOf(checkIns, elapsed), null));
+  }
 
   /* ------------------------------------------------------------ verifier */
   const watches: FollowingWatchView[] = merged
     // A watch opens once the merge has deployed: before that there is no deploy to follow.
     // Every watch stays, finished or not: the live store keeps them, so the demo does too.
-    .filter((ticket) => ticket.mergeAt + DEPLOY_MS <= elapsed)
+    .filter((ticket) => spec.verifier !== null && ticket.mergeAt + DEPLOY_MS <= elapsed)
     .map((ticket): FollowingWatchView => {
       const deployAt = ticket.mergeAt + DEPLOY_MS;
       // A check-in counts once its minute of work ends, as the verifier loop above shows it running until then.
@@ -709,7 +841,7 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
       return {
         pr: ticket.pr,
         ticket: ticket.issue.number,
-        ticketRef: `#${ticket.issue.number}`,
+        ticketRef: ref(ticket.issue.number),
         mode: "observe",
         round: 1,
         mergedAt: stamp(ticket.mergeAt),
@@ -721,7 +853,7 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
         checkInsDone: done,
         checkInsTotal: CHECK_INS.length,
         verdict: finished
-          ? { verdict: "ok", reason: `#${ticket.issue.number} behaves as its acceptance criteria say in production.`, act: false, wouldHaveBeen: null }
+          ? { verdict: "ok", reason: `${ref(ticket.issue.number)} behaves as its acceptance criteria say in production.`, act: false, wouldHaveBeen: null }
           : null,
         wouldBe: [],
         notVerifiableLive: [],
@@ -748,7 +880,7 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
         events: sighting.events,
         users: sighting.users,
         attempts: state === "filed" ? 1 : 0,
-        ticket: sighting.issue === null ? null : `#${sighting.issue.number}`,
+        ticket: sighting.issue === null ? null : ref(sighting.issue.number),
         ticketNumber: sighting.issue?.number ?? null,
         mode: "file",
         draftTitle: state === "observed" ? null : `Production error: ${sighting.title}`,
@@ -762,98 +894,92 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
   // the simulation files every sighting, and a cap it never enforced would
   // read "6 of 5 filed today" an hour into a visit.
   const rules: SentinelRules = { ...SENTINEL_RULE_DEFAULTS, enabled: true, mode: "file", maxPerDay: SENTINEL_MAX_PER_DAY };
-  const sentinel = {
-    rules,
-    issues: {
-      version: 1 as const,
-      issues: rows,
-      today: { day: today, filed: rows.filter((row) => row.state === "filed" && utcDay(row.updatedAt) === today).length, alerted: false },
-    },
-  };
+  const sentinel =
+    spec.sentinel === null
+      ? null
+      : {
+          rules,
+          issues: {
+            version: 1 as const,
+            issues: rows,
+            today: { day: today, filed: rows.filter((row) => row.state === "filed" && utcDay(row.updatedAt) === today).length, alerted: false },
+          },
+        };
 
   /* ------------------------------------------------------- notifications */
-  const coderAlerts: DemoAlert[] = tickets.flatMap((ticket) => {
-    const about = { ticket: ticket.issue.number, iteration: ticket.index + 1 };
-    return [
-      ...(ticket.prOpenAt <= elapsed
-        ? [{ at: ticket.prOpenAt, kind: "pr-opened", subject: `PR #${ticket.pr} opened`, body: `PR #${ticket.pr} for #${ticket.issue.number}: ${ticket.issue.title}`, priority: "normal" as const, ...about }]
-        : []),
-      ...(ticket.red && ticket.failAt <= elapsed
-        ? [{ at: ticket.failAt, kind: "gate-failure", subject: `CI is red on PR #${ticket.pr}`, body: `${ticket.test} failed; the pr-medic ${MEDIC} takes it.`, priority: "high" as const, ...about }]
-        : []),
-      ...(ticket.mergeAt <= elapsed
-        ? [{ at: ticket.mergeAt, kind: "pr-merged", subject: `PR #${ticket.pr} merged`, body: `PR #${ticket.pr} for #${ticket.issue.number} landed on ${BASE_BRANCH}.`, priority: "normal" as const, ...about }]
-        : []),
-    ];
-  });
   // A red main is one cause every PR waits on, which the live harness pages
-  // as `shared-blocker` (not `ci-incident`, its infrastructure-incident kind).
-  // The sentinel raises no alert per filing: its `sentinel-alert` is the
-  // daily-cap page, and the demo's cap is never reached.
+  // as `shared-blocker` (not `ci-incident`, its infrastructure-incident kind),
+  // to every coder. The sentinel raises no alert per filing: its
+  // `sentinel-alert` is the daily-cap page, and the demo's cap is never reached.
   const blockerAlerts: DemoAlert[] = incidents
     .filter((incident) => incident.redAt <= elapsed)
     .map((incident) => ({
       at: incident.redAt,
       kind: "shared-blocker",
-      subject: `${BASE_BRANCH} is red`,
-      body: `${incident.test} fails on ${BASE_BRANCH}; ${DOCTOR} holds regression:${incident.test}, and every PR waits on it.`,
+      subject: `${base} is red`,
+      body: `${incident.test} fails on ${base}; ${spec.doctor} holds regression:${incident.test}, and every PR waits on it.`,
       priority: "high",
       ticket: null,
       iteration: incident.index + 1,
     }));
-  const notifications: Record<string, string> = {
-    [CODER]: notificationText(runOf(CODER), [...coderAlerts, ...blockerAlerts], stamp),
-    [MEDIC]: "",
-    [DOCTOR]: "",
-    [TRIAGER]: "",
-    [SENTINEL]: "",
-    [VERIFIER]: "",
-  };
+  const notifications: Record<string, string> = Object.fromEntries(roster.map(({ name }) => [name, ""]));
+  for (const name of spec.coders) {
+    const alerts: DemoAlert[] = byCoder.get(name)!.flatMap((ticket) => {
+      const about = { ticket: ticket.issue.number, iteration: ticket.index + 1 };
+      return [
+        ...(ticket.prOpenAt <= elapsed
+          ? [{ at: ticket.prOpenAt, kind: "pr-opened", subject: `PR #${ticket.pr} opened`, body: `PR #${ticket.pr} for ${ref(ticket.issue.number)}: ${ticket.issue.title}`, priority: "normal" as const, ...about }]
+          : []),
+        ...(ticket.red && ticket.failAt <= elapsed
+          ? [{ at: ticket.failAt, kind: "gate-failure", subject: `CI is red on PR #${ticket.pr}`, body: spec.medic === null ? `${ticket.test} failed; ${name} fixes it.` : `${ticket.test} failed; the pr-medic ${spec.medic} takes it.`, priority: "high" as const, ...about }]
+          : []),
+        ...(ticket.mergeAt <= elapsed
+          ? [{ at: ticket.mergeAt, kind: "pr-merged", subject: `PR #${ticket.pr} merged`, body: `PR #${ticket.pr} for ${ref(ticket.issue.number)} landed on ${base}.`, priority: "normal" as const, ...about }]
+          : []),
+      ];
+    });
+    notifications[name] = notificationText(runOf(name), [...alerts, ...blockerAlerts], stamp);
+  }
 
   /* ------------------------------------------------------------ snapshot */
   const prs: PullStatusView[] = [
-    ...(active !== null && activeState !== null
-      ? [{ issue: active.issue.number, pr: active.pr, state: activeState, draft: false, mergedAt: null }]
-      : []),
+    ...actives
+      .filter((state) => state.activeState !== null)
+      .map((state) => ({ issue: state.active!.issue.number, pr: state.active!.pr, state: state.activeState!, draft: false, mergedAt: null })),
     ...merged.map((ticket) => ({ issue: ticket.issue.number, pr: ticket.pr, state: "merged" as const, draft: false, mergedAt: stamp(ticket.mergeAt) })),
   ];
   const snapshot: RuntimeSnapshot = {
-    roster: ROSTER,
+    roster,
     loops,
     reconciliation: { orphaned: [], prunable: [] },
     claims: {
-      leases:
-        active === null
-          ? []
-          : [
-              {
-                issue: active.issue.number,
-                run: runOf(CODER),
-                loop: CODER,
-                owner: `${CODER}@${HOST}`,
-                host: HOST,
-                worktree: worktreeOf(CODER),
-                branch: coderBranch,
-                claimedAt: stamp(active.claimAt),
-                heartbeatAt: now,
-                expiresAt: stamp(elapsed + LEASE_MS),
-              },
-            ],
-      github: active === null ? [] : [{ issue: active.issue.number, title: active.issue.title, loop: CODER }],
+      leases: actives.map((state) => ({
+        issue: state.active!.issue.number,
+        run: runOf(state.name),
+        loop: state.name,
+        owner: `${state.name}@${HOST}`,
+        host: HOST,
+        worktree: worktreeOf(spec, state.name),
+        branch: state.branch,
+        claimedAt: stamp(state.active!.claimAt),
+        heartbeatAt: now,
+        expiresAt: stamp(elapsed + LEASE_MS),
+      })),
+      github: actives.map((state) => ({ issue: state.active!.issue.number, title: state.active!.issue.title, loop: state.name })),
     },
-    frontier: { readAt: now, view: frontierView(filed, active, merged, elapsed), problem: null, prs },
-    following: { readAt: now, view: { version: 1, watches }, problem: null },
-    tracker: { kind: "github", prefix: "#", link: `${REPO_URL}/issues/{n}` },
+    frontier: { readAt: now, view: frontierView(sim, actives, merged, elapsed), problem: null, prs },
+    ...(spec.verifier === null ? {} : { following: { readAt: now, view: { version: 1 as const, watches }, problem: null } }),
+    tracker: spec.tracker,
     plugins: [],
   };
 
   return {
-    project: { id: PROJECT_ID, path: "/home/demo/acme-shop", addedAt: stamp(0), source: "local" },
+    project: { id: spec.id, path: spec.path, addedAt: stamp(0), source: "local" },
     snapshot,
-    controls: Object.fromEntries(ROSTER.map(({ name }) => [name, idleControls(name, runOf(name))])),
-    setup: { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null },
+    controls: Object.fromEntries(roster.map(({ name }) => [name, idleControls(name, runOf(name))])),
+    setup: { project: spec.id, status: "ready", baseBranch: base, pr: null },
     sleep: { asleep: false, since: null, why: null, by: null, problem: null },
-    ciStore: ciStoreOf(sim, elapsed, stamp, nowMs),
+    ciStore: spec.doctor === null ? null : ciStoreOf(spec, spec.doctor, sim, elapsed, stamp, nowMs),
     notifications,
     sentinel,
   };
@@ -866,35 +992,41 @@ function workOf(
 ): Work {
   const started = units.filter((unit) => unit.startAt <= elapsed);
   const current = started.find((unit) => unit.endAt > elapsed) ?? null;
-  const ended = started.filter((unit) => unit.endAt <= elapsed);
+  // A loop, not `Math.max(...)`: over a long visit there are thousands of units.
+  let lastEndAt: number | null = null;
+  for (const unit of started) if (unit.endAt <= elapsed && (lastEndAt === null || unit.endAt > lastEndAt)) lastEndAt = unit.endAt;
   return {
     started: started.length,
     current: current === null ? null : { issue: current.issue, startAt: current.startAt, lastAction: current.lastAction },
-    lastEndAt: ended.length === 0 ? null : Math.max(...ended.map((unit) => unit.endAt)),
+    lastEndAt,
   };
 }
 
-/** The backlog as `frontier/next-tasks.ts` would draw it with a triager on the roster. */
-function frontierView(filed: readonly Issue[], active: Ticket | null, merged: readonly Ticket[], elapsed: number): FrontierView {
-  const open = filed.filter((issue) => !issue.claimed);
-  const ready = open
-    .filter((issue) => issue.readyAt !== null && issue.readyAt <= elapsed)
-    .sort((left, right) => left.readyAt! - right.readyAt! || left.number - right.number)
+/** The backlog as `frontier/next-tasks.ts` would draw it: the open sets, every coder's ticket in flight, the last merges. */
+function frontierView(
+  sim: Simulation,
+  actives: readonly { name: string; active: Ticket | null }[],
+  merged: readonly Ticket[],
+  elapsed: number,
+): FrontierView {
+  // An issue whose triage unit is still running is not ready yet.
+  const ready = sim.ready
+    .filter((issue) => issue.readyAt! <= elapsed)
     .map((issue) => ({ number: issue.number, title: issue.title }));
-  const untriaged = open
-    .filter((issue) => issue.readyAt === null || issue.readyAt > elapsed)
+  const untriaged = [...sim.ready.filter((issue) => issue.readyAt! > elapsed), ...sim.untriaged]
+    .sort((left, right) => left.number - right.number)
     .map((issue) => ({ number: issue.number, title: issue.title }));
+  const inFlight = actives.map((state) => ({ name: state.name, issue: state.active!.issue }));
   return {
     ready: ready.map((ticket) => ({ spec: null, staffingGroup: null, waiting: 0, tickets: [{ ...ticket, frees: 0, stuck: null }] })),
     occupied: [],
     specs: [],
-    inFlight:
-      active === null ? [] : [{ number: active.issue.number, title: active.issue.title, loop: CODER, claim: `${CODER}-wip`, queued: false }],
+    inFlight: inFlight.map(({ name, issue }) => ({ number: issue.number, title: issue.title, loop: name, claim: `${name}-wip`, queued: false })),
     blocked: [],
     gates: [],
     stuck: [],
     tree: [
-      ...(active === null ? [] : [{ number: active.issue.number, title: active.issue.title, state: "in-flight" as const, detail: `${CODER}-wip`, human: null }]),
+      ...inFlight.map(({ name, issue }) => ({ number: issue.number, title: issue.title, state: "in-flight" as const, detail: `${name}-wip`, human: null })),
       ...ready.map((ticket) => ({ ...ticket, state: "ready" as const, detail: null, human: null })),
       ...untriaged.map((ticket) => ({ ...ticket, state: "open" as const, detail: null, human: "untriaged" as const })),
       ...merged.slice(-3).map((ticket) => ({ number: ticket.issue.number, title: ticket.issue.title, state: "done" as const, detail: null, human: null })),
