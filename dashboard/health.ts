@@ -102,7 +102,9 @@ export function unknownHealth(
 /** A sleep read as the health carries it: absent when it could not be read, null while awake. */
 export function healthSleep(view: ProjectSleepView): ProjectHealthView["sleep"] {
   if (view.problem !== null) return undefined;
-  return view.asleep && view.since !== null ? { since: view.since, why: view.why } : null;
+  if (!view.asleep) return null;
+  // Asleep with no "since" is a marker the page cannot read: unknown, not awake.
+  return view.since === null ? undefined : { since: view.since, why: view.why };
 }
 
 /** The health with its sleep attached, when one was read; a sleep that fails costs only the moon. */

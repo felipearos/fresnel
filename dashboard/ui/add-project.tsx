@@ -253,6 +253,8 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
 
 /** Under a field: what it will be sent as, or why it was refused. */
 function FieldNote({ id, error, readAs }: { id: string; error: string | null; readAs: string | null }) {
+  // Always drawn, empty when there is nothing to say: the field's
+  // aria-describedby names this id.
   if (error !== null) {
     return (
       <p id={id} className="text-xs text-status-bad">
@@ -260,11 +262,14 @@ function FieldNote({ id, error, readAs }: { id: string; error: string | null; re
       </p>
     );
   }
-  if (readAs === null) return null;
   return (
-    <p id={id} className="flex items-center gap-1 text-xs text-status-good">
-      <Check aria-hidden className="size-3" />
-      Read as <code className="font-mono">{readAs}</code>
+    <p id={id} className={cn("flex items-center gap-1 text-xs text-status-good", readAs === null && "hidden")}>
+      {readAs !== null && (
+        <>
+          <Check aria-hidden className="size-3" />
+          Read as <code className="font-mono">{readAs}</code>
+        </>
+      )}
     </p>
   );
 }
@@ -355,6 +360,7 @@ export function AddProjectDialog({
   const [picking, setPicking] = useState(false);
   const [refusal, setRefusal] = useState<RefusalView | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [parentError, setParentError] = useState<string | null>(null);
   const parentInput = useRef<HTMLInputElement>(null);
   const elapsed = useElapsed(busy && tab === "github");
   // Read each time the dialog opens: a clone made since then is listed.
@@ -406,6 +412,7 @@ export function AddProjectDialog({
     setParent(null);
     setRefusal(null);
     setFieldError(null);
+    setParentError(null);
     setBusy(false);
   };
 
@@ -441,13 +448,17 @@ export function AddProjectDialog({
     }
     setBusy(true);
     setFieldError(null);
+    setParentError(null);
     const answer = await send<AddProjectResult>("/api/projects", request.body);
     setBusy(false);
     if (!answer.ok) {
       // A refusal about what was typed goes under the field; the rest, and
       // the clone-target offer, in the alert.
       const onField = fieldRefusal(answer.error);
-      if (onField !== null) setFieldError(onField);
+      // A missing or relative folder on a clone is the Clone into field's, when it is shown.
+      const aboutParent = as === "github" && parent !== null && /RelativePath|NoSuchDirectory/.test(answer.error.kind);
+      if (onField !== null && aboutParent) setParentError(onField);
+      else if (onField !== null) setFieldError(onField);
       else setRefusal(refusalView(answer.error));
       return;
     }
@@ -588,8 +599,14 @@ export function AddProjectDialog({
                   className="font-mono"
                   value={parent}
                   disabled={busy}
-                  onChange={(event) => setParent(event.target.value)}
+                  aria-invalid={parentError !== null}
+                  aria-describedby="add-project-parent-note"
+                  onChange={(event) => {
+                    setParent(event.target.value);
+                    setParentError(null);
+                  }}
                 />
+                <FieldNote id="add-project-parent-note" error={parentError} readAs={null} />
               </div>
             )}
             <FormFooter
@@ -604,7 +621,8 @@ export function AddProjectDialog({
                   <>
                     Clones <span className="font-medium text-foreground">{target.repo}</span> into{" "}
                     <code className="font-mono">{target.folder}</code>, then adds it.
-                    {parent === null && (
+                    {/* Offered once the default is known, so Change never starts from a guess. */}
+                    {parent === null && sources.state !== "loading" && (
                       <>
                         {" "}
                         <button
@@ -647,7 +665,13 @@ export function AddProjectDialog({
                   variant="outline"
                   className="mt-2.5"
                   disabled={busy}
-                  onClick={() => void submit("local", refusal.registerLocal!)}
+                  onClick={() => {
+                    // A local add from here on: the Local tab shows the path and any refusal of it.
+                    const checkout = refusal.registerLocal!;
+                    setTab("local");
+                    setPath(checkout);
+                    void submit("local", checkout);
+                  }}
                 >
                   <FolderGit2 />
                   Add {refusal.registerLocal} as a local checkout

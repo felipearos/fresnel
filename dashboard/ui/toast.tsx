@@ -25,10 +25,12 @@ const ICON: Record<ToastTone, { icon: typeof Info; className: string }> = {
 
 export function Toaster() {
   const toasts = useSyncExternalStore(store.subscribe, store.list, store.list);
-  if (toasts.length === 0) return null;
+  // Always mounted, empty or not: a live region inserted with its text already
+  // in it is often not announced.
   return (
     <ol
       aria-label="Notifications"
+      aria-live="polite"
       className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
     >
       {toasts.map(({ id, tone, title, description }) => {

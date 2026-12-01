@@ -45,6 +45,12 @@ describe("scanCheckouts", () => {
     expect(scanCheckouts([home, join(home, "outer"), home])).toEqual([outer]);
   });
 
+  it("looks three levels below each root, even one the walk from home already passed", () => {
+    const deep = repo("Projects/Personal/usagebar/sync-server");
+    expect(scanCheckouts([home])).toEqual([]);
+    expect(scanCheckouts([home, join(home, "Projects/Personal/usagebar")])).toEqual([deep]);
+  });
+
   it("stops at its folder budget and its checkout cap", () => {
     for (const name of ["a", "b", "c", "d"]) repo(name);
     expect(scanCheckouts([home], { max: 2 })).toHaveLength(2);

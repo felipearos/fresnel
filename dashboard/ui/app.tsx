@@ -2060,7 +2060,9 @@ function ProjectApp({
         refreshOwnSleep();
       },
     }),
-    [project, ownSleep, health, refreshOthers, refreshOwnSleep],
+    // The read, not `ownSleep`: sleepState builds a new object on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, ownSleepRead, health, refreshOthers, refreshOwnSleep],
   );
   // Remote only: whether the machine is there, for the banner and the control lock.
   const bridge = useBridgeStatus(project).read;

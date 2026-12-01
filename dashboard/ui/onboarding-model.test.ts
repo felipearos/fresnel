@@ -16,7 +16,6 @@ import {
   setupFiles,
   mergesWithoutCi,
   refusalView,
-  inputRefusal,
   connectRequest,
   defaultStates,
   EMPTY_TRACKER,
@@ -103,13 +102,6 @@ describe("the add-project request", () => {
     expect(refusalView({ kind: "HarnessCheckout", message: "harness", status: 409, path: "/home/me/ralph" }).registerLocal).toBeNull();
     // A refusal without a path offers nothing, whatever its kind.
     expect(refusalView({ kind: "CloneTargetExists", message: "exists", status: 409 }).registerLocal).toBeNull();
-  });
-
-  it("shapes an input refused before sending like a server refusal", () => {
-    expect(inputRefusal("Enter a path.")).toEqual({
-      error: { kind: "Invalid", message: "Enter a path.", status: null },
-      registerLocal: null,
-    });
   });
 });
 

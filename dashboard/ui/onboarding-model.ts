@@ -140,8 +140,6 @@ export function fieldRefusal(error: CommandError): string | null {
   }
 }
 
-/** An input the dialog refuses before sending, shaped like the server's refusals so one notice shows both. */
-export const inputRefusal = (message: string): RefusalView => refusalView({ kind: "Invalid", message, status: null });
 
 /** What stands in for the agents grid: nothing when ready, else the form or the pending PR. */
 export type SetupPanel =

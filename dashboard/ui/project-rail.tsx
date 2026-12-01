@@ -11,7 +11,7 @@
  * or wakes it.
  */
 import { LayoutGrid, Moon, Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ComponentType, CSSProperties, MouseEvent, ReactNode } from "react";
 
 import {
@@ -55,7 +55,7 @@ function typingOrBusy(event: KeyboardEvent): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) return true;
   const target = event.target;
   if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return true;
-  return document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]') !== null;
+  return document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"], [role="listbox"]') !== null;
 }
 
 /** The floor's labelled way in to Add project, beside the rail's tile. */
@@ -338,13 +338,16 @@ export function ProjectRail({
     setAdding(true);
     if (isMobile) setOpenMobile(false);
   };
-  // The floor's header button and the `a` key open the same dialog as the tile.
+  // The floor's header button and the `a` key open the same dialog as the
+  // tile. Listened for once; the ref holds this render's `add`.
+  const addRef = useRef(add);
+  addRef.current = add;
   useEffect(() => {
-    const onRequest = (): void => add();
+    const onRequest = (): void => addRef.current();
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== ADD_PROJECT_KEY || typingOrBusy(event)) return;
+      if (event.defaultPrevented || event.key !== ADD_PROJECT_KEY || typingOrBusy(event)) return;
       event.preventDefault();
-      add();
+      addRef.current();
     };
     window.addEventListener(ADD_PROJECT_EVENT, onRequest);
     window.addEventListener("keydown", onKey);
@@ -352,7 +355,7 @@ export function ProjectRail({
       window.removeEventListener(ADD_PROJECT_EVENT, onRequest);
       window.removeEventListener("keydown", onKey);
     };
-  });
+  }, []);
   return (
     <nav aria-label="Projects" className="flex h-full flex-col items-center gap-1 overflow-y-auto py-2">
       <RailItem

@@ -42,12 +42,17 @@ export function scanCheckouts(
   { depth = SCAN_DEPTH, budget = SCAN_FOLDER_BUDGET, max = SCAN_MAX_CHECKOUTS } = {},
 ): string[] {
   const found = new Set<string>();
-  const seen = new Set<string>();
+  // The shallowest level each folder was reached at: a root reached before
+  // from deeper down (`~/Projects` under `~`) is walked again from level 0,
+  // so its own three levels are looked at.
+  const reached = new Map<string, number>();
   let left = budget;
   const walk = (folder: string, level: number): void => {
-    if (left <= 0 || found.size >= max || seen.has(folder)) return;
-    seen.add(folder);
-    left -= 1;
+    if (left <= 0 || found.size >= max) return;
+    const before = reached.get(folder);
+    if (before !== undefined && before <= level) return;
+    reached.set(folder, level);
+    if (before === undefined) left -= 1;
     if (isDirectory(join(folder, ".git"))) {
       found.add(folder);
       return;

@@ -53,6 +53,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { isRecord } from "./adapter";
+import { defaultCloneParent, expandHome, scanCheckouts } from "./checkout-scan";
 import {
   GITHUB_REPO,
   type AddProjectResult,
@@ -90,7 +91,6 @@ import {
   type OnboardingAdapter,
 } from "./onboarding-adapter";
 import { ProjectRegistryError, projectIdFor, type ProjectRegistry } from "./projects";
-import { defaultCloneParent, expandHome, scanCheckouts } from "./checkout-scan";
 
 /** A refusal with its HTTP status and a name the page can branch on. */
 export class OnboardingError extends Error {
@@ -370,9 +370,10 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     // Home, a usual projects folder, and wherever registered projects sit,
     // so a checkout beside one already added is found however deep it is.
     const roots = [home, join(home, "Projects"), ...registered.map((entry) => dirname(entry.path))];
+    const byPath = new Map(registered.map((entry) => [physical(entry.path), entry.id]));
     const checkouts = scanCheckouts(roots)
       .filter((path) => !isHarness(path))
-      .map((path) => ({ path, registered: registered.find((entry) => physical(entry.path) === physical(path))?.id ?? null }));
+      .map((path) => ({ path, registered: byPath.get(physical(path)) ?? null }));
     return { home, cloneParent: cloneParent(), checkouts };
   };
 
