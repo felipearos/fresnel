@@ -33,51 +33,83 @@ const copyStepName = (file: string): string => kebabName(`copy${file.replace(/\.
 /** A project-relative path as the config and a copy step spell it: no leading `./`. */
 const relativeName = (path: string): string => path.replace(/^(\.\/)+/, "");
 
-/** One shell word with its quotes removed, and whether it was a control operator (`;`, `&&`, `|`). */
+/** One shell word with its quotes removed, and whether it was a control operator (`;`, `&&`, `||`, `|`, `&`). */
 type Word = { text: string; operator: boolean };
 
 /**
  * A command line split into words the way a shell would for this purpose:
  * single and double quotes group (and are dropped), an unquoted `#` at the
- * start of a word comments out the rest of the line, and `;`, `&` and `|`
- * end a command. No expansion: `$RALPH_MAIN_CHECKOUT` stays as written.
+ * start of a word comments out the rest of the line, `;`, `&`, `|` (and
+ * `&&`, `||`) and a newline end a command, and a redirection (`>`, `>>`,
+ * `2>`, `&>`, `<`, `2>&1`, `>/dev/null`) is dropped with its target, so it
+ * is never read as an operand. No expansion: `$RALPH_MAIN_CHECKOUT` stays as
+ * written.
  */
 function shellWords(command: string): Word[] {
   const words: Word[] = [];
-  let text = "";
-  let started = false;
-  let quote: '"' | "'" | null = null;
-  const end = () => {
-    if (started) words.push({ text, operator: false });
-    text = "";
-    started = false;
-  };
-  for (let at = 0; at < command.length; at++) {
-    const char = command[at]!;
-    if (quote !== null) {
-      if (char === quote) quote = null;
-      else text += char;
-      continue;
+  let at = 0;
+
+  /** The word from `at`, quotes grouped and dropped; stops at whitespace, an operator or a redirection. */
+  const readWord = (): string => {
+    let text = "";
+    let quote: '"' | "'" | null = null;
+    while (at < command.length) {
+      const char = command[at]!;
+      if (quote !== null) {
+        if (char === quote) quote = null;
+        else text += char;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (/\s/.test(char) || ";&|<>".includes(char)) {
+        break;
+      } else {
+        text += char;
+      }
+      at++;
     }
-    if (char === '"' || char === "'") {
-      quote = char;
-      started = true;
-    } else if (char === "#" && !started) {
-      // A comment runs to the end of the line; a later line is still code.
-      const newline = command.indexOf("\n", at);
-      if (newline === -1) break;
-      at = newline - 1;
-    } else if (char === ";" || char === "&" || char === "|" || char === "\n") {
-      end();
+    return text;
+  };
+
+  /** A redirection at `at` (its fd, if any, already read): skip the operator and its target. */
+  const skipRedirection = (): void => {
+    // `>`, `>>`, `<`, `<<`, `>|`, `<>`; then `&N` / `&-` duplicates an fd and has no word target.
+    if (command[at] === "&" && command[at + 1] === ">") at++;
+    at++;
+    while (at < command.length && (command[at] === ">" || command[at] === "<" || command[at] === "|")) at++;
+    if (command[at] === "&") {
+      at++;
+      while (at < command.length && /[0-9-]/.test(command[at]!)) at++;
+      return;
+    }
+    while (at < command.length && /[ \t]/.test(command[at]!)) at++;
+    readWord();
+  };
+
+  while (at < command.length) {
+    const char = command[at]!;
+    if (char === "\n" || char === ";" || char === "|" || (char === "&" && command[at + 1] !== ">")) {
+      // `&&` and `||` are two of these in a row: an operator either way.
       words.push({ text: char, operator: true });
+      at++;
     } else if (/\s/.test(char)) {
-      end();
+      at++;
+    } else if (char === "#") {
+      // Only at a word's start, which is where the loop always stands: the rest of the line is a comment.
+      const newline = command.indexOf("\n", at);
+      at = newline === -1 ? command.length : newline;
+    } else if (char === ">" || char === "<" || char === "&") {
+      skipRedirection();
     } else {
-      text += char;
-      started = true;
+      const start = at;
+      const text = readWord();
+      // `2>` / `2>>` / `2<`: the digits were the redirection's fd, not a word.
+      if ((command[at] === ">" || command[at] === "<") && /^[0-9]+$/.test(command.slice(start, at))) {
+        skipRedirection();
+        continue;
+      }
+      words.push({ text, operator: false });
     }
   }
-  end();
   return words;
 }
 
@@ -150,25 +182,35 @@ export function copyConflicts(draft: SettingsDraft): FieldProblem[] {
  */
 export function setupPresets(suggestions: SettingsSuggestionsView | null, steps: readonly Step[], refuseFiles: readonly string[] = []): SetupPreset[] {
   if (suggestions === null) return [];
+  // Taken names, the draft's and each preset's as it is made: two files can kebab to one name.
   const names = new Set(steps.map((step) => step.name));
+  const unique = (base: string): string => {
+    let name = base;
+    for (let suffix = 2; names.has(name); suffix++) name = `${base}-${suffix}`;
+    names.add(name);
+    return name;
+  };
+  // Whether a copy is in the draft is about the file it copies, not what its step is called.
+  const copied = new Set(steps.flatMap((step) => copiedFiles(step.command)));
   const blocking = new Set(refuseFiles.map(relativeName));
   const presets: SetupPreset[] = [];
   for (const file of suggestions.envFiles) {
-    const name = copyStepName(file);
-    if (names.has(name) || blocking.has(file)) continue;
+    if (copied.has(file) || blocking.has(file)) continue;
+    const name = unique(copyStepName(file));
     presets.push({
-      id: name,
+      // Keyed by the file: `.env.foo_bar` and `.env.foo-bar` share a name stem, never a key.
+      id: `copy:${file}`,
       label: `Copy ${file} from the main checkout`,
       detail: "A new worktree has no untracked files.",
       step: { name, command: `cp "$RALPH_MAIN_CHECKOUT/${file}" ${file}`, timeoutSeconds: COPY_SECONDS, installsDependencies: false },
     });
   }
-  if (suggestions.install !== null && !names.has("install") && !steps.some((step) => step.installsDependencies)) {
+  if (suggestions.install !== null && !steps.some((step) => step.installsDependencies)) {
     presets.push({
       id: "install",
       label: "Install dependencies",
       detail: `${suggestions.packageManager} lockfile found`,
-      step: { name: "install", command: suggestions.install, timeoutSeconds: "", installsDependencies: true },
+      step: { name: unique("install"), command: suggestions.install, timeoutSeconds: "", installsDependencies: true },
     });
   }
   return presets;

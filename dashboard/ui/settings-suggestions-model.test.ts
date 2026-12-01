@@ -36,12 +36,13 @@ describe("setupPresets", () => {
     ]);
   });
 
-  it("leaves out a preset the draft already has, and offers nothing before the read", () => {
+  it("leaves out a preset the draft already has, by the file it copies, and offers nothing before the read", () => {
     const steps = [
-      { name: "copy-env", command: "cp a b", timeoutSeconds: "", installsDependencies: false },
+      // Called anything: what makes it the .env copy is the file it copies.
+      { name: "secrets", command: 'cp "$RALPH_MAIN_CHECKOUT/.env" .env', timeoutSeconds: "", installsDependencies: false },
       { name: "deps", command: "make deps", timeoutSeconds: "", installsDependencies: true },
     ];
-    expect(setupPresets(SUGGESTIONS, steps).map((preset) => preset.id)).toEqual(["copy-env-local"]);
+    expect(setupPresets(SUGGESTIONS, steps).map((preset) => preset.id)).toEqual(["copy:.env.local"]);
     expect(setupPresets(null, [])).toEqual([]);
     expect(setupPresets({ ...SUGGESTIONS, install: null, packageManager: null, envFiles: [] }, [])).toEqual([]);
   });
@@ -117,6 +118,15 @@ describe("a copied env file against Files that block startup", () => {
     expect(copiedFiles("bun install --frozen-lockfile")).toEqual([]);
   });
 
+  it("drops redirections and their targets before choosing the destination, and stops at separators", () => {
+    expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local >/dev/null')).toEqual([".env.local"]);
+    expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local > /dev/null 2>&1')).toEqual([".env.local"]);
+    expect(copiedFiles("cp $RALPH_MAIN_CHECKOUT/.env .env 2>/dev/null || true")).toEqual([".env"]);
+    expect(copiedFiles("cp $RALPH_MAIN_CHECKOUT/.env .env &>/dev/null && echo ok")).toEqual([".env"]);
+    expect(copiedFiles("cp $RALPH_MAIN_CHECKOUT/.env .env 2>> err.log; cp $RALPH_MAIN_CHECKOUT/.env.local .env.local < /dev/null")).toEqual([".env", ".env.local"]);
+    expect(copiedFiles("cp $RALPH_MAIN_CHECKOUT/.env .env | tee out")).toEqual([".env"]);
+  });
+
   it("ignores a commented-out copy, and a copy that is not from the main checkout", () => {
     expect(copiedFiles('# cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')).toEqual([]);
     expect(copiedFiles('true # cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')).toEqual([]);
@@ -131,9 +141,23 @@ describe("a copied env file against Files that block startup", () => {
     expect(presets.every((preset) => /^[a-z][a-z0-9-]*$/.test(preset.step.name))).toBe(true);
   });
 
+  it("keys presets by file and gives colliding names a numeric suffix", () => {
+    const suggestions = { ...SUGGESTIONS, envFiles: [".env.foo_bar", ".env.foo-bar"] };
+    const taken = [{ name: "install", command: "echo not an install", timeoutSeconds: "", installsDependencies: false }];
+    const presets = setupPresets(suggestions, taken);
+    expect(presets.map((preset) => [preset.id, preset.step.name])).toEqual([
+      ["copy:.env.foo_bar", "copy-env-foo-bar"],
+      ["copy:.env.foo-bar", "copy-env-foo-bar-2"],
+      ["install", "install-2"],
+    ]);
+    // A draft step already holding the name pushes the preset on to the next free one.
+    const named = [{ name: "copy-env-foo-bar", command: "true", timeoutSeconds: "", installsDependencies: false }];
+    expect(setupPresets({ ...suggestions, install: null }, named).map((preset) => preset.step.name)).toEqual(["copy-env-foo-bar-2", "copy-env-foo-bar-3"]);
+  });
+
   it("offers no copy preset for a file the list blocks", () => {
-    expect(setupPresets(SUGGESTIONS, [], [".env.local"]).map((preset) => preset.id)).toEqual(["copy-env", "install"]);
-    expect(setupPresets(SUGGESTIONS, [], ["./.env"]).map((preset) => preset.id)).toEqual(["copy-env-local", "install"]);
+    expect(setupPresets(SUGGESTIONS, [], [".env.local"]).map((preset) => preset.id)).toEqual(["copy:.env", "install"]);
+    expect(setupPresets(SUGGESTIONS, [], ["./.env"]).map((preset) => preset.id)).toEqual(["copy:.env.local", "install"]);
   });
 
   it("offers no blocking file a setup step copies in", () => {

@@ -2097,12 +2097,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `package.json` defines, the check names recent PRs reported, the usual
   files that block startup, and Add step presets (copy each untracked env
   file from the main checkout, the lockfile's install as the dependency
-  install). A file "Files that block startup" lists is never offered as a
+  install). A copy preset is offered while no draft step copies that file,
+  whatever the step is called, and a name it would share with a step or
+  another preset gets a suffix (`-2`). A file "Files that block startup"
+  lists is never offered as a
   copy, a file a setup step copies is never offered as blocking, and a step
   that copies a listed file gets a warning on its command (copied in, it
   would stop every new loop from starting). The copy is read off the
-  command's words (quotes, an unquoted `#` comment, `./`, `$PWD/` and
-  `${PWD}/` destinations), so the warning never holds the proposal: a copy
+  command's words (quotes, an unquoted `#` comment, redirections and their
+  targets dropped, `./`, `$PWD/` and `${PWD}/` destinations), so the warning never holds the proposal: a copy
   can always be spelled another way.
 
   Run starts a saved gate (an edited or new row runs only once merged), and
