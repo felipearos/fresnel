@@ -77,6 +77,9 @@ of the live loops, so it must also pass on a loaded machine.
   Stop hook in `.claude/settings.json` (reminds an interactive session once
   when it changed code but not the doc that describes it) and the dead-link
   check `docs-sync.test.ts` runs over every Markdown file.
+- `docs/images/` — the README's cards: `data.json` is the snapshot, `render.ts`
+  the look, the PNGs their output (`bun run docs:images`). Restyle in
+  `render.ts` or refresh `data.json`; never edit a PNG by hand.
 - `name-guard.ts` — the pre-push hook that refuses a push naming a client
   (house rule 5); install it in every clone a loop pushes from with
   `bun name-guard.ts --install`.

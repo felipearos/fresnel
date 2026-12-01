@@ -31,7 +31,10 @@ behaviour is declared ([`roles.ts`](roles.ts)).
 Several coders can share one backlog. Each claims its ticket under a lease and
 a `<loop>-wip` label, so no two ever build the same ticket.
 
-![The crew: triager, coders, gates, Qodo review, merge, with a CI doctor, PR medic and sentinel alongside](docs/images/crew.png)
+<p>
+  <img src="docs/images/crew.png" width="49%" alt="The crew: triager, coders, gates, review, merge, with a CI doctor, PR medic and sentinel alongside">
+  <img src="docs/images/coders.png" width="49%" alt="Tickets merged per coding agent">
+</p>
 
 ## How a ticket ships
 
@@ -63,7 +66,8 @@ review of the exact head before it merges
   <img src="docs/images/hours.png" width="49%" alt="56% of tickets merged outside 09:00-19:00">
 </p>
 
-The cards are a snapshot taken on 1 December 2026.
+The cards are a snapshot taken on 1 December 2026, rendered from
+[`docs/images/data.json`](docs/images/data.json) by `bun run docs:images`.
 
 ## Not tied to one model or tool
 
