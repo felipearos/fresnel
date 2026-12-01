@@ -227,7 +227,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.context().close();
   });
 
-  it("shows every local-only affordance disabled, saying so, with its read still on screen", async () => {
+  it("shows local-only affordances disabled, or Settings read only, with its read still on screen", async () => {
     // The Settings overview is a relayed snapshot; its gates list draws on the
     // remote page while Run, which executes on the host, stays local-only (#690).
     const overview: ProjectSettingsView = {
@@ -268,35 +268,27 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     expect(await addAgent.isDisabled()).toBe(true);
     expect(await page.getByText(LOCAL_ONLY).count()).toBeGreaterThanOrEqual(1);
 
-    // Remove project, on the project's settings page at the sidebar's foot.
+    // The project's settings page, at the sidebar's foot: every write there is
+    // local-only, so the page says so once and shows the relayed values as
+    // text, with no input or button to press (Remove project, Clean up
+    // worktrees, Run, the config edits).
     await page.getByRole("link", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Remove project…" }).waitFor();
-    expect(await page.getByRole("button", { name: "Remove project…" }).isDisabled()).toBe(true);
-    expect(await page.getByText(LOCAL_ONLY).count()).toBeGreaterThanOrEqual(1);
-    // Clean up worktrees, in the same Danger zone: it prunes registrations, so it stays local.
-    expect(await page.getByRole("button", { name: "Clean up worktrees…" }).isDisabled()).toBe(true);
-
-    // The gates and required checks, relayed; each gate's Run disabled as local-only.
+    await page.getByText("Read only here").waitFor();
     await page.getByRole("heading", { name: "Gates" }).waitFor();
     await page.getByText("bun run lint").waitFor();
-    // A list item: the edit form's textarea holds the same text.
     await page.getByRole("listitem").filter({ hasText: "buildkite/preview" }).waitFor();
-    for (const gate of ["test", "lint"]) {
-      const run = page.getByRole("button", { name: `Run ${gate}`, exact: true });
-      expect(await run.isDisabled()).toBe(true);
-      expect(await run.getAttribute("title")).toBe(LOCAL_ONLY);
-    }
-    // The refused files draw beside the required checks; the edit form (#692)
-    // proposes a config PR from the host, so it is disabled whole.
     await page.getByRole("listitem").filter({ hasText: ".env" }).waitFor();
-    for (const name of ["Save gates", "Add gate", "Remove gate test", "Remove gate lint"]) {
-      const button = page.getByRole("button", { name, exact: true });
-      expect(await button.isDisabled(), name).toBe(true);
-      expect(await button.getAttribute("title"), name).toBe(LOCAL_ONLY);
+    for (const name of ["Remove project…", "Clean up…", "Run test", "Run lint", "Add gate", "Remove gate test", "Review and open PR"]) {
+      expect(await page.getByRole("button", { name, exact: true }).count(), name).toBe(0);
     }
-    expect(await page.getByLabel("Gate 1 command").isDisabled()).toBe(true);
-    expect(await page.getByLabel("Required checks").isDisabled()).toBe(true);
-    expect(await page.getByLabel("Refused files").isDisabled()).toBe(true);
+    // The config's bands hold no field at all, not one drawn disabled.
+    for (const band of ["#settings-project", "#settings-gates", "#settings-worktrees"]) {
+      const section = page.locator(band);
+      await section.waitFor();
+      for (const role of ["textbox", "checkbox", "spinbutton"] as const) {
+        expect(await section.getByRole(role).count(), `${band} ${role}`).toBe(0);
+      }
+    }
     await page.getByRole("heading", { name: "Prompts" }).waitFor();
     await page.getByText(".ralph/preview-prompt.md").waitFor();
     await page.getByRole("tab", { name: "coder (as rafa)" }).waitFor();

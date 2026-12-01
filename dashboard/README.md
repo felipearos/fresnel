@@ -2013,31 +2013,55 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   else until it is switched on again.
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
   the project's Settings page (`/p/<project>/settings`), its own module so
-  each Settings section is added here rather than in the app shell: the
-  read-only overview of `GET /api/settings`, the Edit form that proposes a
-  display name or base branch through `POST /api/settings/project` (disabled
-  on the remote page), the Gates section (each gate with Run, polling
-  `GET /api/settings/gates/run` every 2 s while a run is in flight, and the
-  required checks; `ui/gate-run-model.ts` words its states), the Prompts
-  section over `GET /api/settings/prompts` (each named fragment as Markdown
-  source, flagged when missing, and the rendered prompt of a role chosen by
-  tab; `ui/prompts-model.ts` decides what each draws), the Agent
-  worktrees form that sets the folder new agent worktrees go in through
-  `POST /api/settings/worktrees` (also disabled remotely), and the page ends
-  with a Danger zone: Clean up worktrees (#696), which lists the
-  registrations the Worktrees overview marks prunable, prunes them through
-  `POST /api/settings/worktrees/cleanup` after a confirm click and shows what
-  was pruned and skipped (`ui/worktree-cleanup-model.ts`; disabled remotely
-  and when there is nothing stale), then Remove project, which stays on the
-  page whatever the overview could read. The form's checks are `settings-form-model.ts`'s
-  copy of `project-config`'s, held to it by `settings-form-parity.test.ts`.
+  each Settings section is added here rather than in the app shell. It reads
+  as bands (`ui/form-section.tsx`) in the order a project is set up —
+  Project, Gates, Worktrees, Claude accounts, Prompts, Danger zone — with a
+  section nav that stays in view (a column on a wide screen, a strip on a
+  narrow one) and flags a band holding unsent changes, a failed gate run or
+  a stale worktree registration. A band's longer explanation sits behind a
+  `?` (`ui/help-tip.tsx`) so its blurb stays one line.
 
-  The Gates section is editable too (#692): one form for the gates, the
-  required checks and the refused files, whose Save opens one config PR
-  through `POST /api/settings/project` with every change in it. It warns
-  when a new required check has not been reported recently (on the base
-  branch or the five newest PRs; the PR still opens), applies once the PR merges and the loops restart, and is
-  local-only: disabled on the remote page. Run keeps running the saved gates.
+  The config is edited in place, with no read-only copy beside a form:
+  Project (display name, base branch, beside the read-only repository,
+  owner and checkout), Gates (each gate's name and command, required CI
+  checks and files that block startup, the two lists as chips,
+  `ui/chip-input.tsx`) and Worktree setup (one two-line card per step: name,
+  command, time limit, the dependency-install flag, reorder and remove) share
+  one draft. A new snapshot carries the draft over key by key: a key left as
+  it was follows the new snapshot, an edited one keeps the edit
+  (`rebaseSettingsDraft`), so editing one key never sends another's old
+  value back. A bar at the foot of the page counts the changes (each scalar,
+  each gate or step added, removed or edited, each list entry), discards
+  them, or opens a review of every key's old and new lines and sends them
+  all as one config PR through `POST /api/settings/project` (#691, #692,
+  #694); the answer (the PR link, a refusal) stays until dismissed. Changed
+  and new rows are tinted. Gate and step names are kebab-cased as they are
+  typed, and each problem shows on the field it is about, in plain words
+  (`fieldProblems`) mapped from the server's own, which `settings-form-model.ts`
+  keeps as a copy of `project-config`'s checks, held to it by
+  `settings-form-parity.test.ts`. A new required check nothing has reported
+  still warns when the PR opens. Every change applies once the PR merges
+  and the loops restart.
+
+  Run starts a saved gate (an edited or new row runs only once merged),
+  polling `GET /api/settings/gates/run` every 2 s while a run is in flight;
+  the running row shows a spinner and a timer, the others say which gate they
+  wait for, and a failed run's output opens by itself
+  (`ui/gate-run-model.ts` words its states). The Worktrees band also holds the
+  Agent worktrees folder, saved at once through `POST /api/settings/worktrees`
+  (the registry's, not the config's), a stacked bar of each setup step's share
+  of the 150 s budget, and the worktree list; when a registration points at a
+  folder that is gone, a warning above the list offers Clean up (#696), which
+  prunes through `POST /api/settings/worktrees/cleanup` after a confirm click
+  and shows what was pruned and skipped (`ui/worktree-cleanup-model.ts`). The
+  Prompts band reads `GET /api/settings/prompts` (each named fragment as
+  Markdown source, flagged when missing, and the rendered prompt of a role
+  chosen by tab; `ui/prompts-model.ts`). The Danger zone, framed in red, holds
+  only Remove project, and stays whatever the settings could read.
+
+  On the remote page every write here is local-only: one banner at the top
+  says the page is read only, values show as text, and the inputs and
+  buttons are left out rather than drawn disabled.
 
 ### Agent dispatch: add, delete, and remove a project
 
