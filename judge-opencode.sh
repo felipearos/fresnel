@@ -26,13 +26,14 @@ JUDGE_CONFIG="${HERE}/opencode-judge.jsonc"
 
 # OpenCode keys its credentials by provider, the part of the model id before
 # the first slash; a bare model names no provider to authenticate against.
-case "$MODEL" in
-  */*) PROVIDER="${MODEL%%/*}" ;;
-  *)
-    echo "judge-opencode: model must be provider/model, got '${MODEL}'" >&2
-    exit 2
-    ;;
-esac
+# The slash is quoted in these patterns on purpose: end-to-end.test.ts strips
+# C-style block comments from every *.sh it reads, and an unquoted slash-star
+# would open one there and hide the scripts after this file.
+if [[ "$MODEL" != *"/"* ]]; then
+  echo "judge-opencode: model must be provider/model, got '${MODEL}'" >&2
+  exit 2
+fi
+PROVIDER="${MODEL%%"/"*}"
 
 if ! OPENCODE_BIN="$(command -v "${RALPH_OPENCODE_BIN:-opencode}")"; then
   echo "judge-opencode: opencode not on PATH" >&2
