@@ -83,13 +83,13 @@ type Frontier = FrontierRead & { prs: { issue: number; pr: number; state: string
 type LoopPanel = { issue: number | null; journal: { issue: number | null }[] };
 
 describe("the demo router", () => {
-  it("lists the demo project", async () => {
+  it("lists the demo projects", async () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const answer = await read(router, "/api/projects");
     expect(answer.status).toBe(200);
     expect(answer.type).toContain("application/json");
-    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop"]);
+    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api"]);
   });
 
   it("answers the scoped and the unscoped project paths alike", async () => {
@@ -245,10 +245,10 @@ describe("the demo router", () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const all = JSON.parse((await read(router, "/api/projects/health")).body);
-    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop"]);
+    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api"]);
     const selected = JSON.parse((await read(router, "/api/projects/health?selected=tiny-cli")).body);
     expect(selected.selected).toBe("tiny-cli");
-    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop"]);
+    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop", "storefront", "pocket", "ledger-api"]);
   });
 
   it("starts fresh over a stored world from the future or past the age cap", async () => {

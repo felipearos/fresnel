@@ -177,6 +177,16 @@ const DRAFT_MS = 2 * MINUTE;
 const FILE_MS = 3 * MINUTE;
 /** The sentinel's daily cap: above the ~36 sightings a simulated day brings. */
 const SENTINEL_MAX_PER_DAY = 50;
+/**
+ * The caps on lists that would otherwise grow every poll without end: a visit
+ * lives up to 240 simulated hours, and on the busy project that is thousands
+ * of merges, hundreds of sightings and hundreds of red PR runs. Each list
+ * keeps its newest entries; every in-progress watch stays besides the cap.
+ */
+export const FINISHED_WATCHES_KEPT = 100;
+export const SENTINEL_ROWS_KEPT = 60;
+/** A case's evidence: a flake's red PR runs, a regression's main reds. */
+export const FLAKE_EVIDENCE_KEPT = 20;
 
 /** The separate random streams, one per entity kind; each entity draws from its own index. */
 const STREAM = { coder: 1, triage: 2, sentinel: 3, ci: 4, titles: 5 } as const;
@@ -543,6 +553,8 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
       const kase = (cases[key] ??= { kind: "flake", state: "candidate", evidence: [], cost72h: { redBuilds: 0, mainReds: 0, dequeues: 0 }, issue: null, pr: null, fixAttempts: 0, unparks: {} });
       (kase.evidence as unknown[]).push(evidence);
       if ((kase.evidence as unknown[]).length >= 2) kase.state = "confirmed";
+      // Only the newest runs: the state above already counted the older ones.
+      if ((kase.evidence as unknown[]).length > FLAKE_EVIDENCE_KEPT) (kase.evidence as unknown[]).shift();
       if (recent) (kase.cost72h as { redBuilds: number }).redBuilds += 1;
       const day = utcDay(stamp(spec.finishedAt));
       (metrics[day] ??= { knownFlakeReds: 0, parkedOnFlake: 0 }).knownFlakeReds += 1;
@@ -562,7 +574,7 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
     cases[key] = {
       kind: "regression",
       state: fixed ? "fixed" : "fixing",
-      evidence: [...((prior?.evidence as unknown[] | undefined) ?? []), evidence],
+      evidence: [...((prior?.evidence as unknown[] | undefined) ?? []), evidence].slice(-FLAKE_EVIDENCE_KEPT),
       cost72h: cost,
       issue: null,
       pr: null,
@@ -828,9 +840,9 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
   }
 
   /* ------------------------------------------------------------ verifier */
-  const watches: FollowingWatchView[] = merged
+  const allWatches: FollowingWatchView[] = merged
     // A watch opens once the merge has deployed: before that there is no deploy to follow.
-    // Every watch stays, finished or not: the live store keeps them, so the demo does too.
+    // Finished watches stay as the live store keeps them, up to FINISHED_WATCHES_KEPT below.
     .filter((ticket) => spec.verifier !== null && ticket.mergeAt + DEPLOY_MS <= elapsed)
     .map((ticket): FollowingWatchView => {
       const deployAt = ticket.mergeAt + DEPLOY_MS;
@@ -860,6 +872,9 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
       };
     })
     .sort(compareWatches);
+  // In-progress watches sort first and finished ones newest first, so this keeps every watch in progress and the newest finished.
+  const inProgress = allWatches.filter((watch) => watch.state === "in-progress").length;
+  const watches = allWatches.slice(0, inProgress + FINISHED_WATCHES_KEPT);
 
   /* ------------------------------------------------------------ sentinel */
   const today = utcDay(new Date(nowMs).toISOString());
@@ -901,7 +916,8 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
           rules,
           issues: {
             version: 1 as const,
-            issues: rows,
+            // The newest rows only; today's count reads every row, so a cap never undercounts it.
+            issues: rows.slice(0, SENTINEL_ROWS_KEPT),
             today: { day: today, filed: rows.filter((row) => row.state === "filed" && utcDay(row.updatedAt) === today).length, alerted: false },
           },
         };

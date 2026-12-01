@@ -1,7 +1,9 @@
 /**
  * The demo world (#99): one fictional project, `tiny-cli`, worked by one coder
- * loop, `ralph`, simulated from a seed — and beside it `acme-shop`, worked by
- * the whole crew (`crew.ts`, #101).
+ * loop, `ralph`, simulated from a seed — and beside it four projects the crew
+ * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by the
+ * whole crew (#101), then the fleet at scale (`fleet.ts`, #102): `storefront`
+ * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira).
  *
  * It answers with RAW FACTS in the shapes the live dashboard's CLIs produce —
  * a `RuntimeSnapshot` and each loop's control read — and never with views: the
@@ -31,6 +33,7 @@ import {
 } from "../contracts";
 import type { ControlStatusRead } from "../control-adapter";
 import { ACME_SHOP, crewFacts } from "./crew";
+import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
 import {
   HISTORY_LIMIT,
   HOST,
@@ -352,7 +355,7 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
   return [
     { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null },
-    crewFacts(ACME_SHOP, world.seed, elapsed, nowMs),
+    ...[ACME_SHOP, STOREFRONT, POCKET, LEDGER_API].map((spec) => crewFacts(spec, world.seed, elapsed, nowMs)),
   ];
 }
 

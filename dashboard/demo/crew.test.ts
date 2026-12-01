@@ -38,9 +38,9 @@ function* minutes(count: number) {
 }
 
 describe("the demo's crew project", () => {
-  it("lists tiny-cli first, then acme-shop with the whole crew running", () => {
+  it("lists tiny-cli first, then acme-shop with the whole crew running, then the fleet", () => {
     const projects = factsOf(advance(createWorld(DEMO_SEED), 5 * MINUTE), NOW);
-    expect(projects.map((entry) => entry.project.id)).toEqual(["tiny-cli", "acme-shop"]);
+    expect(projects.map((entry) => entry.project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api"]);
     const { dashboard, facts } = shown(advance(createWorld(DEMO_SEED), 5 * MINUTE));
     expect(dashboard.loops.map(({ loop, role }) => [loop, role])).toEqual([
       ["ralph", "coder"],
