@@ -206,7 +206,10 @@ export interface EvalsAdapterConfig {
   now?: () => number;
 }
 
-const EMPTY: Omit<EvalsView, "problem"> = { runs: [], lineups: [], clerks: [], clerkRepos: [], defaults: { panel: [], trialMinutes: 90, repeats: 2, noiseFloorArms: 3 }, history: { trialSeconds: null, trialTokens: null, trials: 0 }, relayPatches: false };
+/** The runners an older harness, one that never prints `judgeRunners`, could judge on. */
+const OLDER_JUDGE_RUNNERS = ["claude", "codex"] as const;
+
+const EMPTY: Omit<EvalsView, "problem"> = { runs: [], lineups: [], clerks: [], clerkRepos: [], defaults: { panel: [], trialMinutes: 90, repeats: 2, noiseFloorArms: 3, judgeRunners: [...OLDER_JUDGE_RUNNERS] }, history: { trialSeconds: null, trialTokens: null, trials: 0 }, relayPatches: false };
 
 const why = (result: ExecResult, verb: string): string => {
   const said = result.stderr.trim().split("\n").filter(Boolean).at(-1)?.replace(/^experiments: (Error: )?/, "");
@@ -319,11 +322,15 @@ export function parseEvalsOutput(result: ExecResult): EvalsView {
     clerkRepos: Array.isArray(value.clerkRepos) ? value.clerkRepos.filter((repo): repo is string => typeof repo === "string") : [],
     defaults: {
       panel: Array.isArray(defaults.panel) ? defaults.panel.filter((judge): judge is EvalsView["defaults"]["panel"][number] =>
-        isRecord(judge) && (judge.runner === "claude" || judge.runner === "codex") && typeof judge.model === "string" && typeof judge.name === "string") : [],
+        isRecord(judge) && typeof judge.runner === "string" && judge.runner !== "" && typeof judge.model === "string" && typeof judge.name === "string") : [],
       trialMinutes: num(defaults.trialMinutes) ?? 90,
       repeats: num(defaults.repeats) ?? 2,
       // The harness's own default arms (eval-noise-floor.ts), for an older harness that never prints it.
       noiseFloorArms: num(defaults.noiseFloorArms) ?? 3,
+      // The harness owns the runner list; an older harness that never prints it judged on these two.
+      judgeRunners: Array.isArray(defaults.judgeRunners)
+        ? defaults.judgeRunners.filter((runner): runner is string => typeof runner === "string" && runner !== "")
+        : [...OLDER_JUDGE_RUNNERS],
     },
     history: { trialSeconds: num(history.trialSeconds), trialTokens: num(history.trialTokens), trials: num(history.trials) ?? 0 },
     // Only an explicit true opens patches remotely: an older harness that never prints it relays nothing.

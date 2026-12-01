@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusView, EvalRunView, EvalSetRowView, EvalSetView } from "../contracts";
 import type { EvalProposalRowView, EvalsView } from "../contracts";
-import { armProblems, attentionCount, estimateChips, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runHeadline, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
+import { armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runHeadline, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -523,7 +523,7 @@ describe("restoreForm", () => {
       repeats: Number.NaN,
       checkouts: { "acme/app": 3 },
       arms: [{ name: "live", lineup: "live" }],
-      judges: [{ name: "", runner: "gemini", model: "x" }],
+      judges: [{ name: "", runner: 3, model: "x" }],
       trialMinutes: 45,
     };
     expect(restoreForm(stored, fallback)).toEqual({ ...fallback, trialMinutes: 45 });
@@ -638,7 +638,7 @@ describe("the noise floor (#859)", () => {
     expect(cost.worst).toBe(8);
     expect(cost.text).toContain("8 trials (2 cases × 4 arms)");
     expect(defaultNoiseFloorArms(null)).toBe(3);
-    expect(defaultNoiseFloorArms({ defaults: { panel: [], trialMinutes: 90, repeats: 2, noiseFloorArms: 5 } })).toBe(5);
+    expect(defaultNoiseFloorArms({ defaults: { panel: [], trialMinutes: 90, repeats: 2, noiseFloorArms: 5, judgeRunners: ["claude"] } })).toBe(5);
   });
 
   it("says whether the floor is fresh, stale or missing", () => {
@@ -874,6 +874,23 @@ describe("armProblems and judgeProblems", () => {
       { name: "", runner: "claude", model: "claude-opus-5-5" },
       { name: "", runner: "codex", model: "claude-opus-5-5" },
     ])).toEqual([{ model: "Name a model" }, {}, { name: "Another judge is named claude-opus-5-5; name this one" }]);
+  });
+});
+
+describe("judgeFamilies (#8)", () => {
+  it("lists the harness's runners in its order, labelling the known ones", () => {
+    expect(judgeFamilies(["claude", "opencode", "codex"], "claude")).toEqual([
+      { value: "claude", label: "Claude" }, { value: "opencode", label: "OpenCode" }, { value: "codex", label: "Codex" },
+    ]);
+    expect(judgeFamilies(["claude", "gemini"], "gemini")).toEqual([{ value: "claude", label: "Claude" }, { value: "gemini", label: "gemini" }]);
+  });
+  it("still offers a judge's runner the list lacks, so the picker is never blank", () => {
+    expect(judgeFamilies(["claude", "codex"], "opencode")).toEqual([
+      { value: "claude", label: "Claude" }, { value: "codex", label: "Codex" }, { value: "opencode", label: "OpenCode" },
+    ]);
+  });
+  it("keeps a restored judge on any runner (isJudge takes any runner the harness names)", () => {
+    expect(restoreForm({ judges: [{ name: "oc", runner: "opencode", model: "openai/gpt-5.5" }] }, defaultForm(null)).judges).toEqual([{ name: "oc", runner: "opencode", model: "openai/gpt-5.5" }]);
   });
 });
 

@@ -42,7 +42,7 @@ export const EVAL_AXIS_LABELS: Record<EvalAxis, string> = {
 };
 
 export interface ArmForm { name: string; lineup: string; overlay: string }
-export interface JudgeForm { name: string; runner: "claude" | "codex"; model: string }
+export interface JudgeForm { name: string; runner: string; model: string }
 export interface RunForm {
   /** Where the cases come from: merged PRs, a clerk's person tickets (a backtest), or the project's test set. */
   source: "pr" | "clerk" | "set";
@@ -126,7 +126,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
 const isArm = (value: unknown): value is ArmForm => isRecord(value) && typeof value.name === "string" && typeof value.lineup === "string" && typeof value.overlay === "string";
 const isJudge = (value: unknown): value is JudgeForm =>
-  isRecord(value) && typeof value.name === "string" && (value.runner === "claude" || value.runner === "codex") && typeof value.model === "string";
+  isRecord(value) && typeof value.name === "string" && typeof value.runner === "string" && value.runner !== "" && typeof value.model === "string";
 
 /**
  * A stored form merged over the fallback field by field: a field of the
@@ -1000,6 +1000,18 @@ export const hasFieldProblems = (problems: readonly object[]): boolean => proble
 export function knownJudgeModels(view: Pick<EvalsView, "runs" | "defaults"> | null): string[] {
   const models = [...(view?.defaults.panel ?? []), ...(view?.runs ?? []).flatMap((run) => run.panel)].map((judge) => judge.model.trim());
   return [...new Set(models.filter((model) => model !== ""))];
+}
+
+/** The display names of the runners the page knows; any other shows as the harness names it. */
+const JUDGE_FAMILY_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+
+/**
+ * The judge Family picker's items: the harness's `judgeRunners` in its order,
+ * plus the judge's current runner when the list lacks it, so the picker is never blank.
+ */
+export function judgeFamilies(judgeRunners: readonly string[], current: string): { value: string; label: string }[] {
+  const runners = judgeRunners.includes(current) || current === "" ? [...judgeRunners] : [...judgeRunners, current];
+  return [...new Set(runners)].map((value) => ({ value, label: JUDGE_FAMILY_LABELS[value] ?? value }));
 }
 
 /** The folded Judging & limits section's one line: `opus · 2 repeats · 90-min cap`. */

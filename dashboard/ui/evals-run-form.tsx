@@ -24,6 +24,7 @@ import {
   estimate,
   estimateChips,
   hasFieldProblems,
+  judgeFamilies,
   judgeProblems,
   judgingSummary,
   knownJudgeModels,
@@ -205,6 +206,8 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   const lineups = ["live", ...(view?.lineups ?? [])];
   const overlays = knownOverlays(view);
   const models = knownJudgeModels(view);
+  // Before the view is in, the families an older harness offered (the form's own fallback judge is on claude).
+  const judgeRunners = view?.defaults.judgeRunners ?? ["claude", "codex"];
   const armIssues = armProblems(form.arms);
   const judgeIssues = judgeProblems(form.judges);
   const fieldProblem = hasFieldProblems(armIssues) || hasFieldProblems(judgeIssues);
@@ -396,11 +399,10 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
               {form.judges.map((judge, index) => (
                 <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[8rem_1fr_10rem_auto]">
                   <Field label="Family">
-                    <Select value={judge.runner} onValueChange={(runner) => setJudge(index, { runner: runner as "claude" | "codex" })}>
+                    <Select value={judge.runner} onValueChange={(runner) => setJudge(index, { runner })}>
                       <SelectTrigger aria-label="Judge family"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="claude">Claude</SelectItem>
-                        <SelectItem value="codex">Codex</SelectItem>
+                        {judgeFamilies(judgeRunners, judge.runner).map((family) => <SelectItem key={family.value} value={family.value}>{family.label}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </Field>
