@@ -2105,7 +2105,7 @@ function ProjectApp({
               <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
               {screen.page === "factory" && (
                 <div className="ml-auto">
-                  <AddProjectButton />
+                  <AddProjectButton go={go} />
                 </div>
               )}
               {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}

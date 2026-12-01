@@ -142,6 +142,9 @@ export interface OnboardingDeps {
 
 const SURFACE = ONBOARDING_SURFACE;
 
+/** How long one checkout scan is reused by the add dialog's sources read. */
+const SOURCES_TTL_MS = 30_000;
+
 const PR_BODY = [
   "Adds the project's Ralph config, written by the dashboard's setup form:",
   "",
@@ -364,14 +367,22 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return parseRepoList(list.stdout);
   };
 
+  // The last scan, reused for a short while: reopening the dialog does not
+  // walk the home folder again. Which checkouts are registered is decided on
+  // every read, so a project just added shows as added at once.
+  let scanned: { key: string; at: number; paths: Promise<string[]> } | null = null;
   const sources = async (): Promise<ProjectSourcesView> => {
     const registered = registry.list();
     const home = resolve(adapter.home);
     // Home, a usual projects folder, and wherever registered projects sit,
     // so a checkout beside one already added is found however deep it is.
     const roots = [home, join(home, "Projects"), ...registered.map((entry) => dirname(entry.path))];
+    const key = roots.join("\0");
+    if (scanned === null || scanned.key !== key || now() - scanned.at >= SOURCES_TTL_MS) {
+      scanned = { key, at: now(), paths: scanCheckouts(roots) };
+    }
     const byPath = new Map(registered.map((entry) => [physical(entry.path), entry.id]));
-    const checkouts = scanCheckouts(roots)
+    const checkouts = (await scanned.paths)
       .filter((path) => !isHarness(path))
       .map((path) => ({ path, registered: byPath.get(physical(path)) ?? null }));
     return { home, cloneParent: cloneParent(), checkouts };

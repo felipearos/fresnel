@@ -7,11 +7,13 @@
  * folders registered projects already sit in), skips hidden folders and
  * dependency trees, stops descending at a checkout, and gives up after a fixed
  * number of folders. A slow or huge home answers fewer checkouts, never a
- * hung dialog. Only a main checkout counts (`.git` is a directory): a linked
+ * hung dialog. It reads asynchronously, so the server's other requests and
+ * streams go on while it walks. Only a main checkout counts (`.git` is a directory): a linked
  * worktree's `.git` is a file, and adding one registers its main checkout
  * anyway, which the scan already lists.
  */
-import { readdirSync, statSync, type Dirent } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 /** How far below a root the scan looks: `~/Projects/Personal/widget` is depth 3. */
@@ -24,9 +26,9 @@ export const SCAN_MAX_CHECKOUTS = 200;
 /** Folders that hold dependencies or build output, never a checkout worth offering. */
 const SKIPPED = new Set(["node_modules", "vendor", "target", "dist", "build", "Library", "snap"]);
 
-const isDirectory = (path: string): boolean => {
+const isDirectory = async (path: string): Promise<boolean> => {
   try {
-    return statSync(path).isDirectory();
+    return (await stat(path)).isDirectory();
   } catch {
     return false;
   }
@@ -37,39 +39,40 @@ const isDirectory = (path: string): boolean => {
  * sorted by path. Unreadable folders are skipped silently: the scan is a
  * suggestion list, and the typed path and Browse stay beside it.
  */
-export function scanCheckouts(
+export async function scanCheckouts(
   roots: readonly string[],
   { depth = SCAN_DEPTH, budget = SCAN_FOLDER_BUDGET, max = SCAN_MAX_CHECKOUTS } = {},
-): string[] {
+): Promise<string[]> {
   const found = new Set<string>();
   // The shallowest level each folder was reached at: a root reached before
   // from deeper down (`~/Projects` under `~`) is walked again from level 0,
   // so its own three levels are looked at.
   const reached = new Map<string, number>();
   let left = budget;
-  const walk = (folder: string, level: number): void => {
+  const walk = async (folder: string, level: number): Promise<void> => {
     if (left <= 0 || found.size >= max) return;
     const before = reached.get(folder);
     if (before !== undefined && before <= level) return;
     reached.set(folder, level);
     if (before === undefined) left -= 1;
-    if (isDirectory(join(folder, ".git"))) {
+    if (await isDirectory(join(folder, ".git"))) {
       found.add(folder);
       return;
     }
     if (level >= depth) return;
     let entries: Dirent[];
     try {
-      entries = readdirSync(folder, { withFileTypes: true });
+      entries = await readdir(folder, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory() || entry.name.startsWith(".") || SKIPPED.has(entry.name)) continue;
-      walk(join(folder, entry.name), level + 1);
+      // One folder at a time: the budget and the order stay what a sync walk gives.
+      await walk(join(folder, entry.name), level + 1);
     }
   };
-  for (const root of roots) walk(resolve(root), 0);
+  for (const root of roots) await walk(resolve(root), 0);
   return [...found].sort((a, b) => a.localeCompare(b));
 }
 

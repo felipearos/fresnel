@@ -41,12 +41,6 @@ export interface RailPage {
   icon: ComponentType<{ className?: string }>;
 }
 
-/** Asks the rail to open its Add project dialog: the floor's header button, which has no dialog of its own. */
-const ADD_PROJECT_EVENT = "ralph:add-project";
-export const requestAddProject = (): void => {
-  window.dispatchEvent(new Event(ADD_PROJECT_EVENT));
-};
-
 /** The key that opens Add project from anywhere on the page, shown in the tile's hover text. */
 export const ADD_PROJECT_KEY = "a";
 
@@ -58,14 +52,29 @@ function typingOrBusy(event: KeyboardEvent): boolean {
   return document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"], [role="listbox"]') !== null;
 }
 
-/** The floor's labelled way in to Add project, beside the rail's tile. */
-export function AddProjectButton() {
+/**
+ * The floor's labelled way in to Add project, beside the rail's tile. It
+ * holds its own dialog: on a phone the rail sits in a sheet that is not
+ * mounted while closed, so it cannot be asked to open one.
+ */
+export function AddProjectButton({ go }: { go: (path: string) => void }) {
   const addLock = useCommandAvailability("/api/projects");
+  const [adding, setAdding] = useState(false);
   return (
-    <Button size="sm" variant="outline" disabled={addLock.disabled} title={addLock.why ?? undefined} onClick={requestAddProject}>
-      <Plus className="size-3.5" />
-      Add project
-    </Button>
+    <>
+      <Button size="sm" variant="outline" disabled={addLock.disabled} title={addLock.why ?? undefined} onClick={() => setAdding(true)}>
+        <Plus className="size-3.5" />
+        Add project
+      </Button>
+      <AddProjectDialog
+        open={adding}
+        onOpenChange={setAdding}
+        onAdded={(result) => {
+          setAdding(false);
+          go(pagePath(result.project.id, "/"));
+        }}
+      />
+    </>
   );
 }
 
@@ -338,21 +347,18 @@ export function ProjectRail({
     setAdding(true);
     if (isMobile) setOpenMobile(false);
   };
-  // The floor's header button and the `a` key open the same dialog as the
-  // tile. Listened for once; the ref holds this render's `add`.
+  // The `a` key opens the same dialog as the tile. Listened for once; the
+  // ref holds this render's `add`.
   const addRef = useRef(add);
   addRef.current = add;
   useEffect(() => {
-    const onRequest = (): void => addRef.current();
     const onKey = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.key !== ADD_PROJECT_KEY || typingOrBusy(event)) return;
       event.preventDefault();
       addRef.current();
     };
-    window.addEventListener(ADD_PROJECT_EVENT, onRequest);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener(ADD_PROJECT_EVENT, onRequest);
       window.removeEventListener("keydown", onKey);
     };
   }, []);

@@ -264,6 +264,21 @@ describe("a cached read", () => {
     expect(await read()).toBe(2);
     expect(reads).toBe(2);
   });
+
+  it("does not hand a caller after an invalidate the read that was out before it", async () => {
+    const releases: ((value: number) => void)[] = [];
+    const read = cachedRead(() => new Promise<number>((resolve) => releases.push(resolve)), 30_000, () => 0);
+    const before = read();
+    read.invalidate();
+    const after = read();
+    expect(releases).toHaveLength(2);
+    releases[1]!(2);
+    releases[0]!(1);
+    expect(await before).toBe(1);
+    expect(await after).toBe(2);
+    expect(await read()).toBe(2);
+    expect(releases).toHaveLength(2);
+  });
 });
 
 describe("the account's plan across projects", () => {

@@ -174,6 +174,8 @@ export type CachedRead<T> = (() => Promise<T>) & {
   prime(value: T): void;
   /** Forget the cached answer: the next caller reads afresh (a write this page made). */
   invalidate(): void;
+  /** Bumped by every prime and invalidate: a value read before a bump is older than what the cache knows. */
+  version(): number;
 };
 
 /**
@@ -189,17 +191,20 @@ export function cachedRead<T>(read: () => Promise<T>, ttlMs: number, now: () => 
   let primed = 0;
   const served = () => {
     if (cached !== null && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
+    if (inFlight !== null) return inFlight;
     const primedAtStart = primed;
-    inFlight ??= read()
+    const mine: Promise<T> = read()
       .then((value) => {
         // A prime while this read was out is newer than it: keep the prime.
         if (primed === primedAtStart) cached = { at: now(), value };
         return value;
       })
       .finally(() => {
-        inFlight = null;
+        // An invalidate may have let a newer read start meanwhile: leave that one.
+        if (inFlight === mine) inFlight = null;
       });
-    return inFlight;
+    inFlight = mine;
+    return mine;
   };
   return Object.assign(served, {
     prime(value: T): void {
@@ -210,7 +215,10 @@ export function cachedRead<T>(read: () => Promise<T>, ttlMs: number, now: () => 
       // Counted like a prime, so a read already out cannot cache its older answer.
       primed += 1;
       cached = null;
+      // A read already out predates the write: the next caller starts its own.
+      inFlight = null;
     },
+    version: () => primed,
   });
 }
 
@@ -257,9 +265,12 @@ export function liveHealth({
       // a busy project's health is re-read no oftener than the old poll did.
       minIntervalMs,
       compute: async () => {
+        const startedAt = health.version();
         const snapshot = await local();
         const view = await readProjectHealth({ project, local: async () => snapshot, controlStatus, sleep, now });
-        health.prime(view);
+        // A sleep or wake while this read was out invalidated the cache: what
+        // was read may predate it, so it is not primed over the change.
+        if (health.version() === startedAt) health.prime(view);
         return { health: view, loops: snapshot.loops.map((loop) => ({ worktree: loop.worktree })) };
       },
     },

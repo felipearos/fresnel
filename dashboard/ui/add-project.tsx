@@ -404,7 +404,8 @@ export function AddProjectDialog({
         ? { state: "error", message: reposRead.message }
         : { state: "loading" };
 
-  const target = cloneTarget(repo, parent ?? defaultParent);
+  // A blank Clone into means the default, in the preview as in the request.
+  const target = cloneTarget(repo, parent === null || parent.trim() === "" ? defaultParent : parent.trim());
 
   const reset = () => {
     setPath("");

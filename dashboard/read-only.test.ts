@@ -323,7 +323,7 @@ const ALLOWED: Record<string, string[]> = {
   "onboarding-adapter.ts": ["node:path", "./adapter", "./contracts", "./control-adapter"],
   "onboarding.ts": ["node:fs", "node:os", "node:path", "./adapter", "./checkout-scan", "./contracts", "./onboarding-adapter", "./projects"],
   // The add dialog's "Found on this machine" scan: directory reads only, no process.
-  "checkout-scan.ts": ["node:fs", "node:path"],
+  "checkout-scan.ts": ["node:fs", "node:fs/promises", "node:path"],
   "onboarding-routes.ts": ["./command-requests", "./contracts", "./onboarding"],
   // Agents: the one module that names worktree add/remove, the roster commit
   // and `gh pr`, the sequence over it, and the routes. None imports a ralph

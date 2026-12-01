@@ -23,42 +23,42 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe("scanCheckouts", () => {
-  it("finds main checkouts up to three folders down, sorted", () => {
+  it("finds main checkouts up to three folders down, sorted", async () => {
     const widget = repo("Projects/Personal/widget");
     const notes = repo("notes");
     repo("a/b/c/too-deep");
-    expect(scanCheckouts([home])).toEqual([notes, widget]);
+    expect(await scanCheckouts([home])).toEqual([notes, widget]);
   });
 
-  it("skips linked worktrees, hidden folders and dependency trees", () => {
+  it("skips linked worktrees, hidden folders and dependency trees", async () => {
     mkdirSync(join(home, "worktree"), { recursive: true });
     writeFileSync(join(home, "worktree", ".git"), "gitdir: /elsewhere\n");
     repo(".cache/hidden");
     repo("app/node_modules/pkg");
     const app = repo("lib");
-    expect(scanCheckouts([home])).toEqual([app]);
+    expect(await scanCheckouts([home])).toEqual([app]);
   });
 
-  it("does not descend into a checkout, and lists a folder reached twice once", () => {
+  it("does not descend into a checkout, and lists a folder reached twice once", async () => {
     const outer = repo("outer");
     repo("outer/vendored");
-    expect(scanCheckouts([home, join(home, "outer"), home])).toEqual([outer]);
+    expect(await scanCheckouts([home, join(home, "outer"), home])).toEqual([outer]);
   });
 
-  it("looks three levels below each root, even one the walk from home already passed", () => {
+  it("looks three levels below each root, even one the walk from home already passed", async () => {
     const deep = repo("Projects/Personal/usagebar/sync-server");
-    expect(scanCheckouts([home])).toEqual([]);
-    expect(scanCheckouts([home, join(home, "Projects/Personal/usagebar")])).toEqual([deep]);
+    expect(await scanCheckouts([home])).toEqual([]);
+    expect(await scanCheckouts([home, join(home, "Projects/Personal/usagebar")])).toEqual([deep]);
   });
 
-  it("stops at its folder budget and its checkout cap", () => {
+  it("stops at its folder budget and its checkout cap", async () => {
     for (const name of ["a", "b", "c", "d"]) repo(name);
-    expect(scanCheckouts([home], { max: 2 })).toHaveLength(2);
-    expect(scanCheckouts([home], { budget: 1 })).toEqual([]);
+    expect(await scanCheckouts([home], { max: 2 })).toHaveLength(2);
+    expect(await scanCheckouts([home], { budget: 1 })).toEqual([]);
   });
 
-  it("answers nothing for a root that does not exist", () => {
-    expect(scanCheckouts([join(home, "gone")])).toEqual([]);
+  it("answers nothing for a root that does not exist", async () => {
+    expect(await scanCheckouts([join(home, "gone")])).toEqual([]);
   });
 });
 
