@@ -43,6 +43,7 @@ import {
   FolderGit2,
   GitPullRequest,
   Loader2,
+  Lock,
   Monitor,
   Play,
   Plus,
@@ -84,8 +85,8 @@ import { Answer, Confirming, RemoveProject, shown, type Said } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
-import { CommandNotice, useCommand } from "./command";
-import type { CommandError } from "./command-model";
+import { CommandNotice, useCommand, useCommandAvailability } from "./command";
+import type { CommandError, CommandPath } from "./command-model";
 import { FormSection } from "./form-section";
 import {
   formatGateElapsed,
@@ -167,10 +168,12 @@ export function ProjectSettings({ project }: { project: string }) {
   const read = settings.read;
   const view = read.state === "loading" ? null : read.data;
   const proposing = useCommand("/api/settings/project");
-  // Every config edit is one route, so its lock is the whole draft's; locked
-  // as local-only, this is the remote page, where every write here is.
+  // Every config edit is one route, so its lock is the whole draft's. It is
+  // relayed (9B): the remote page proposes the same PR through the machine,
+  // and is read only only while the machine is not there to take it.
   const readOnly = proposing.disabled;
-  const remote = proposing.why === LOCAL_ONLY;
+  // The worktrees folder never relays: locked as local-only, this is the remote page.
+  const remote = useCommandAvailability("/api/settings/worktrees").why === LOCAL_ONLY;
   const gateRun = useGateRun(project);
   const suggestionsRead = useSettingsSuggestions(project).read;
   const suggestions = suggestionsRead.state === "loading" ? null : suggestionsRead.data;
@@ -253,8 +256,20 @@ export function ProjectSettings({ project }: { project: string }) {
       {remote && (
         <Alert className="bg-transparent">
           <Monitor className={TONE_TEXT.info} />
-          <AlertTitle>Read only here</AlertTitle>
-          <AlertDescription>Settings are changed from the dashboard on this project's machine. This page shows what the loops read.</AlertDescription>
+          {readOnly ? (
+            <>
+              <AlertTitle>Read only here</AlertTitle>
+              <AlertDescription>
+                {proposing.why ?? "The machine is not taking commands."} Config changes go to the machine as a PR once it is back; this page shows
+                what the loops read.
+              </AlertDescription>
+            </>
+          ) : (
+            <>
+              <AlertTitle>Remote</AlertTitle>
+              <AlertDescription>Config changes go to the machine as a PR. Run, the worktrees folder and cleanup are local only.</AlertDescription>
+            </>
+          )}
         </Alert>
       )}
       <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />
@@ -371,6 +386,7 @@ export function ProjectSettings({ project }: { project: string }) {
           view={view}
           rows={rows}
           pending={proposing.pending}
+          queued={proposing.queued}
           onConfirm={() => void propose()}
         />
       )}
@@ -886,6 +902,7 @@ function GatesBand({
             {summary !== null && <span className="text-xs text-muted-foreground">{summary}</span>}
           </div>
         )}
+        {seed.length > 0 && <LocalMarker route="/api/settings/gates/run">Run is local only</LocalMarker>}
         {gates.length === 0 ? (
           <div className="rounded-md border border-dashed px-3 py-3 text-sm text-muted-foreground">
             No gates yet. A loop with no gates hands work off without checking anything locally.
@@ -1523,6 +1540,7 @@ function CleanUpWorktrees({ view, reload }: { view: ProjectSettingsView; reload:
           </AlertTitle>
           <AlertDescription className="space-y-2">
             <WorktreeList entries={candidates} />
+            <LocalMarker route="/api/settings/worktrees/cleanup">Clean up is local only</LocalMarker>
             {!command.disabled && (
               <Confirming
                 label="Clean up…"
@@ -1675,6 +1693,7 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 font-mono text-xs leading-6 break-all">{view.worktreesDir}</p>
           {view.worktreesDefault && <Badge variant="outline">Default</Badge>}
+          <LocalMarker route="/api/settings/worktrees">Changed on the machine</LocalMarker>
           {!setting.disabled && (
             <span className="flex items-center gap-1.5">
               <Button size="sm" variant="outline" onClick={open}>
@@ -1936,6 +1955,7 @@ function ReviewDialog({
   view,
   rows,
   pending,
+  queued,
   onConfirm,
 }: {
   open: boolean;
@@ -1943,6 +1963,8 @@ function ReviewDialog({
   view: ProjectSettingsView;
   rows: ReturnType<typeof settingsChangeRows>;
   pending: boolean;
+  /** Relayed from the remote page and not yet taken by the machine. */
+  queued: boolean;
   onConfirm: () => void;
 }) {
   const base = view.config?.baseBranch ?? "the base branch";
@@ -1996,6 +2018,12 @@ function ReviewDialog({
             </div>
           ))}
         </div>
+        {queued && (
+          <p role="status" className={cn("flex items-center gap-1.5 text-xs", TONE_TEXT.warn)}>
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            Queued: waiting for the machine to open the PR…
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
@@ -2007,5 +2035,21 @@ function ReviewDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Where a section's action is missing on the remote page because its route
+ * never relays: a small lock in its place, so a hidden button does not read as
+ * a missing feature. Nothing locally, nothing beside a relayed route.
+ */
+function LocalMarker({ route, children }: { route: CommandPath; children: ReactNode }) {
+  const { why } = useCommandAvailability(route);
+  if (why !== LOCAL_ONLY) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <Lock className="size-3" aria-hidden />
+      {children}
+    </span>
   );
 }
