@@ -71,22 +71,36 @@ describe("narrowing gh pr list to one status per ticket", () => {
 });
 
 describe("narrowing the open gh pr list to the side panel's rows", () => {
+  const row = (extra: Record<string, unknown> = {}) => ({
+    number: 801,
+    title: "Draft work",
+    isDraft: true,
+    headRefName: "acme/801-draft",
+    author: { login: "example-bot" },
+    reviewDecision: "",
+    additions: 0,
+    deletions: 0,
+    updatedAt: "2026-12-01T18:00:00Z",
+    closingIssuesReferences: [],
+    statusCheckRollup: [],
+    ...extra,
+  });
+
   it("keeps every open PR in gh's order, with its standing, review and size", () => {
     const open = [
-      {
+      row({
         number: 812,
         title: "Retry the poster fetch",
         isDraft: false,
-        headRefName: "ralph/142-poster-retry",
-        author: { login: "rafa-bot" },
+        headRefName: "acme-loop/142-poster-retry",
         reviewDecision: "CHANGES_REQUESTED",
         additions: 84,
         deletions: 12,
         updatedAt: "2026-12-01T19:00:00Z",
         closingIssuesReferences: [{ number: 142 }],
         statusCheckRollup: [run("typecheck", "COMPLETED", "FAILURE")],
-      },
-      { number: 801, isDraft: true, closingIssuesReferences: [], statusCheckRollup: [] },
+      }),
+      row({ author: null }),
     ];
     expect(narrowPullRows(open)).toEqual([
       {
@@ -94,25 +108,49 @@ describe("narrowing the open gh pr list to the side panel's rows", () => {
         title: "Retry the poster fetch",
         state: "failing",
         draft: false,
-        head: "ralph/142-poster-retry",
-        author: "rafa-bot",
+        head: "acme-loop/142-poster-retry",
+        author: "example-bot",
         review: "changes-requested",
         additions: 84,
         deletions: 12,
         closes: [142],
         updatedAt: "2026-12-01T19:00:00Z",
       },
-      { number: 801, title: "", state: "open", draft: true, head: "", author: null, review: null, additions: 0, deletions: 0, closes: [], updatedAt: null },
+      {
+        number: 801,
+        title: "Draft work",
+        state: "open",
+        draft: true,
+        head: "acme/801-draft",
+        author: null,
+        review: null,
+        additions: 0,
+        deletions: 0,
+        closes: [],
+        updatedAt: "2026-12-01T18:00:00Z",
+      },
     ]);
   });
 
   it("reads an empty or unknown review decision as none", () => {
-    expect(narrowPullRows([{ number: 1, reviewDecision: "" }])[0]?.review).toBeNull();
-    expect(narrowPullRows([{ number: 1, reviewDecision: "SOMETHING_NEW" }])[0]?.review).toBeNull();
+    expect(narrowPullRows([row({ reviewDecision: "" })])[0]?.review).toBeNull();
+    expect(narrowPullRows([row({ reviewDecision: "SOMETHING_NEW" })])[0]?.review).toBeNull();
   });
 
   it("throws on a drifted shape rather than drawing a guess", () => {
     expect(() => narrowPullRows({})).toThrow(RalphContractError);
-    expect(() => narrowPullRows([{ number: "x" }])).toThrow(RalphContractError);
+    for (const drift of [
+      { number: "x" },
+      { title: 7 },
+      { headRefName: null },
+      { isDraft: "no" },
+      { author: { name: "x" } },
+      { additions: -1 },
+      { statusCheckRollup: null },
+      { closingIssuesReferences: [{ number: "142" }] },
+      { updatedAt: undefined },
+    ]) {
+      expect(() => narrowPullRows([row(drift)]), JSON.stringify(drift)).toThrow(RalphContractError);
+    }
   });
 });

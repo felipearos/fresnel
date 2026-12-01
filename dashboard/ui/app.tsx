@@ -145,7 +145,6 @@ import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ProjectSidePanel, usePanelState } from "./side-panel";
 import { typingOrBusy } from "./key-guard";
@@ -1935,6 +1934,24 @@ function NoProjectYet({
   );
 }
 
+/**
+ * Whether `element` is wide enough for the page and the side panel at their
+ * minimums, with the handle between them. Measured, not a media query, since
+ * the project sidebar beside it is open or collapsed.
+ */
+function useFitsSplit(element: HTMLElement | null): boolean {
+  const [fits, setFits] = useState(false);
+  useEffect(() => {
+    if (element === null) return;
+    const check = () => setFits(element.getBoundingClientRect().width >= PAGE_MIN_SIZE + PANEL_SIZE.min + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return fits;
+}
+
 function ProjectApp({
   project,
   screen,
@@ -1998,20 +2015,23 @@ function ProjectApp({
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
   // The side panel: per-project tabs, and the split's width remembered across visits.
   const [panel, setPanel] = usePanelState(project);
-  // A phone has no room beside the page: the panel needs 360px and the page 420px.
-  const mobile = useIsMobile() === true;
-  const panelOpen = panel.open && !mobile && screen.page !== "factory";
+  // The panel opens only where the page and the panel both get their minimum
+  // beside the sidebar: not on a phone, nor on a laptop with the sidebar open.
+  const [inset, setInset] = useState<HTMLElement | null>(null);
+  const fits = useFitsSplit(inset);
+  const panelShown = fits && screen.page !== "factory";
+  const panelOpen = panel.open && panelShown;
   const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
   const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "]" && !event.defaultPrevented && !typingOrBusy(event)) {
+      if (event.key === "]" && panelShown && !event.defaultPrevented && !typingOrBusy(event)) {
         setPanel((current) => ({ ...current, open: !current.open }));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setPanel]);
+  }, [setPanel, panelShown]);
 
   return (
     <ProjectSleepsContext.Provider value={sleeps}>
@@ -2037,7 +2057,7 @@ function ProjectApp({
             go={go}
             onSent={refresh}
           />
-          <SidebarInset>
+          <SidebarInset ref={setInset}>
             <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
               {screen.page !== "factory" && (
@@ -2066,7 +2086,7 @@ function ProjectApp({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className={cn("hidden size-8 md:inline-flex", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
+                    className={cn("size-8", !panelShown && "hidden", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
                     aria-label="Toggle side panel"
                     aria-pressed={panelOpen}
                     title="Tickets and pull requests  ]"
@@ -2124,7 +2144,7 @@ function ProjectApp({
                     className="sticky top-12 h-[calc(100svh-3rem)] min-w-0"
                     style={{ maxHeight: "calc(100svh - 3rem)" }}
                   >
-                    <ProjectSidePanel project={project} repoUrl={repoUrl} state={panel} setState={setPanel} />
+                    <ProjectSidePanel project={project} trackerKnown={feed.state !== "loading"} repoUrl={repoUrl} state={panel} setState={setPanel} />
                   </ResizablePanel>
                 </>
               )}

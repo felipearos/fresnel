@@ -125,6 +125,23 @@ export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] 
   const rows: TicketRow[] = [];
   for (const group of view.tree) {
     const spec = group.spec === null ? null : { number: group.spec.number, title: group.spec.title };
+    // A spec is the group's header, not one of its roots, but an open spec is a ticket too.
+    if (group.spec !== null && group.spec.state !== null && group.spec.state !== "done" && !seen.has(group.spec.number)) {
+      seen.add(group.spec.number);
+      rows.push({
+        number: group.spec.number,
+        title: group.spec.title ?? "",
+        group: groupOf(group.spec.state, null, group.spec.stuck),
+        state: group.spec.state,
+        loop: loops.get(group.spec.number) ?? null,
+        detail: group.spec.detail,
+        human: null,
+        stuck: group.spec.stuck,
+        blockers: blockers.get(group.spec.number) ?? group.spec.blockers,
+        spec: null,
+        pull: pullOf.get(group.spec.number) ?? null,
+      });
+    }
     const walk = (node: FrontierView["tree"][number]["roots"][number]): void => {
       if (node.state !== "done" && !seen.has(node.number)) {
         seen.add(node.number);
@@ -151,17 +168,24 @@ export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] 
 
 /* --------------------------------------------------------------------- PRs */
 
-export const PULL_GROUPS = ["failing", "ready", "testing", "drafts"] as const;
+export const PULL_GROUPS = ["failing", "review", "ready", "testing", "unchecked", "drafts"] as const;
 export type PullGroup = (typeof PULL_GROUPS)[number];
 
 export const PULL_GROUP_WORD: Record<PullGroup, string> = {
   failing: "Failing",
+  review: "Needs review",
   ready: "Ready to merge",
   testing: "Testing",
+  unchecked: "No checks",
   drafts: "Drafts",
 };
 
-export function pullGroupOf(pull: Pick<PullRowView, "state" | "draft">): PullGroup {
+/**
+ * What a PR waits on. Green checks make it ready only once its review allows
+ * it: a PR with changes requested, or a required review not yet given, needs
+ * review instead. A PR with no checks reported is not testing.
+ */
+export function pullGroupOf(pull: Pick<PullRowView, "state" | "draft" | "review">): PullGroup {
   if (pull.draft) return "drafts";
   const by: Record<PullState, PullGroup> = {
     failing: "failing",
@@ -169,9 +193,11 @@ export function pullGroupOf(pull: Pick<PullRowView, "state" | "draft">): PullGro
     queued: "ready",
     merged: "ready",
     testing: "testing",
-    open: "testing",
+    open: "unchecked",
   };
-  return by[pull.state];
+  const group = by[pull.state];
+  if (group === "ready" && pull.state !== "queued" && (pull.review === "changes-requested" || pull.review === "review-required")) return "review";
+  return group;
 }
 
 /** The open PRs grouped by what they need, each group in `gh`'s order (newest first). */

@@ -6,6 +6,7 @@ import {
   INITIAL_PANEL,
   matches,
   openTab,
+  pullGroupOf,
   pullGroups,
   restorePanel,
   shortAge,
@@ -37,7 +38,7 @@ const view = (roots: FrontierTreeNode[], extra: Partial<FrontierView> = {}): Fro
   blocked: [],
   gates: [],
   stuck: [],
-  tree: [{ spec: { number: 1, title: "spec", state: "open", detail: null, stuck: null, blockers: [] }, under: null, subSpecs: [], total: roots.length, complete: false, specStillOpen: true, roots }],
+  tree: [{ spec: { number: 1, title: "spec", state: null, detail: null, stuck: null, blockers: [] }, under: null, subSpecs: [], total: roots.length, complete: false, specStillOpen: true, roots }],
   stuckReasons: [],
   untriaged: [],
   triage: { staffing: 0, routing: 0, intake: 0, oversize: 0, rescue: 0 },
@@ -52,7 +53,7 @@ const pull = (number: number, extra: Partial<PullRowView> = {}): PullRowView => 
   state: "green",
   draft: false,
   head: `ralph/${number}`,
-  author: "rafa",
+  author: "example-bot",
   review: null,
   additions: 1,
   deletions: 0,
@@ -108,7 +109,7 @@ describe("the ticket list", () => {
           node(15, "occupied"),
           node(16, "open"),
         ],
-        { inFlight: [{ number: 11, title: "ticket 11", loop: "rafa", claim: "rafa-wip", queued: false }], blocked: [{ number: 12, title: "ticket 12", blockers: [11], stuck: null }] },
+        { inFlight: [{ number: 11, title: "ticket 11", loop: "acme-loop", claim: "acme-loop-wip", queued: false }], blocked: [{ number: 12, title: "ticket 12", blockers: [11], stuck: null }] },
       ),
       [{ issue: 11, pr: 812, state: "failing", draft: false, mergedAt: null }],
     );
@@ -121,14 +122,24 @@ describe("the ticket list", () => {
       [16, "waiting"],
     ]);
     const working = rows.find((row) => row.number === 11);
-    expect(working?.loop).toBe("rafa");
+    expect(working?.loop).toBe("acme-loop");
     expect(working?.pull?.pr).toBe(812);
     expect(working?.spec).toEqual({ number: 1, title: "spec" });
     expect(rows.find((row) => row.number === 12)?.blockers).toEqual([11]);
   });
 
   it("puts a ticket carrying a loop's blocked label under Blocked whatever its state", () => {
-    expect(ticketRows(view([node(20, "ready", { stuck: "rafa-blocked" })]), null)[0]?.group).toBe("blocked");
+    expect(ticketRows(view([node(20, "ready", { stuck: "acme-loop-blocked" })]), null)[0]?.group).toBe("blocked");
+  });
+
+  it("lists an open spec as a ticket of its own, even with no open children", () => {
+    const specOnly: FrontierView = {
+      ...view([]),
+      tree: [{ spec: { number: 40, title: "a spec", state: "in-flight", detail: null, stuck: null, blockers: [] }, under: null, subSpecs: [], total: 0, complete: false, specStillOpen: true, roots: [] }],
+    };
+    expect(ticketRows(specOnly, null).map((row) => [row.number, row.group, row.spec])).toEqual([[40, "in-flight", null]]);
+    const doneSpec: FrontierView = { ...specOnly, tree: [{ ...specOnly.tree[0]!, spec: { ...specOnly.tree[0]!.spec!, state: "done" } }] };
+    expect(ticketRows(doneSpec, null)).toEqual([]);
   });
 
   it("lists a ticket the tree repeats only once", () => {
@@ -144,6 +155,19 @@ describe("the PR list", () => {
       ["ready", [2, 4]],
       ["drafts", [3]],
     ]);
+  });
+
+  it("keeps a green PR whose review is still owed out of Ready to merge", () => {
+    expect(pullGroupOf(pull(1, { review: "changes-requested" }))).toBe("review");
+    expect(pullGroupOf(pull(2, { review: "review-required" }))).toBe("review");
+    expect(pullGroupOf(pull(3, { review: "approved" }))).toBe("ready");
+    // In the merge queue it is already past review.
+    expect(pullGroupOf(pull(4, { state: "queued", review: "review-required" }))).toBe("ready");
+  });
+
+  it("files a PR with no checks reported under No checks, not Testing", () => {
+    expect(pullGroupOf(pull(1, { state: "open" }))).toBe("unchecked");
+    expect(pullGroupOf(pull(2, { state: "testing" }))).toBe("testing");
   });
 });
 

@@ -993,12 +993,16 @@ export interface FrontierRead {
    */
   prs?: PullStatusView[] | null;
   /**
-   * Every open pull request, newest first, for the side panel's PR list: the
-   * same `gh pr list` read as `prs`, kept whole instead of folded per ticket.
-   * Absent or null is unknown.
+   * The open pull requests, newest first, for the side panel's PR list: the
+   * same `gh pr list` read as `prs`, kept whole instead of folded per ticket,
+   * so capped at that read's `--limit` (`OPEN_PULLS_LIMIT`). Absent or null is
+   * unknown.
    */
   pulls?: PullRowView[] | null;
 }
+
+/** How many open PRs the `gh pr list` read asks for; a list this long may be cut short. */
+export const OPEN_PULLS_LIMIT = 200;
 
 /** How GitHub's review decision reads on a PR row; null when none is required or given. */
 export const REVIEW_DECISIONS = ["approved", "changes-requested", "review-required"] as const;
@@ -1198,10 +1202,11 @@ export interface OverviewLoop extends Omit<DashboardLoop, "presence"> {
 export type FrontierOverviewView = Omit<FrontierView, "tree">;
 
 /**
- * The frontier read without the PR states, which only the Backlog view draws
- * (`GET /api/frontier` carries them), and with the tree-less view.
+ * The frontier read without the PR states and rows, which only the Backlog view
+ * and the side panel draw (`GET /api/frontier` carries them), and with the
+ * tree-less view.
  */
-export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "view"> {
+export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls" | "view"> {
   view: FrontierOverviewView | null;
 }
 

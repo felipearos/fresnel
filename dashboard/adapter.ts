@@ -91,6 +91,7 @@ import {
   type FrontierTreeNode,
   type FrontierView,
   type PullState,
+  OPEN_PULLS_LIMIT,
   type PullRowView,
   type PullStatusView,
   type ReviewDecision,
@@ -151,7 +152,7 @@ export const COMMAND_SURFACE = {
       "--state",
       "open",
       "--limit",
-      "200",
+      String(OPEN_PULLS_LIMIT),
       "--json",
       "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup",
     ],
@@ -728,8 +729,10 @@ const REVIEW_OF: Record<string, ReviewDecision> = {
 
 /**
  * Narrow the open `gh pr list` to the side panel's rows, in `gh`'s order
- * (newest first). Only `number` is required: a field `gh` leaves out reads as
- * empty rather than failing the list, since the rows are a convenience.
+ * (newest first). Every field the read asks for must have its type, or the
+ * list fails as drift rather than drawing a guess; the two `gh` legitimately
+ * leaves empty read as none: `author` is null for a deleted account, and
+ * `reviewDecision` is "" on a repository that requires no review.
  */
 export function narrowPullRows(open: unknown): PullRowView[] {
   const contract = "gh-pulls";
@@ -737,24 +740,33 @@ export function narrowPullRows(open: unknown): PullRowView[] {
   return open.map((entry, index) => {
     const path = `$open[${index}]`;
     const pr = asRecord(contract, path, entry);
-    const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
-    const author = pr.author !== null && typeof pr.author === "object" ? (pr.author as Record<string, unknown>).login : null;
-    const closes = Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [];
+    const count = (field: string): number => {
+      const value = pr[field];
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0) fail(contract, `${path}.${field}`, `expected a count, got ${describe(value)}`);
+      return value;
+    };
+    const list = (field: string): unknown[] => {
+      const value = pr[field];
+      if (!Array.isArray(value)) fail(contract, `${path}.${field}`, `expected an array, got ${describe(value)}`);
+      return value;
+    };
+    if (typeof pr.isDraft !== "boolean") fail(contract, `${path}.isDraft`, `expected a boolean, got ${describe(pr.isDraft)}`);
+    const author = pr.author === null ? null : string(contract, `${path}.author.login`, asRecord(contract, `${path}.author`, pr.author).login);
+    const review = string(contract, `${path}.reviewDecision`, pr.reviewDecision);
     return {
       number: integer(contract, `${path}.number`, pr.number),
-      title: typeof pr.title === "string" ? pr.title : "",
-      state: pullState(Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []),
-      draft: pr.isDraft === true,
-      head: typeof pr.headRefName === "string" ? pr.headRefName : "",
-      author: typeof author === "string" ? author : null,
-      review: typeof pr.reviewDecision === "string" ? (REVIEW_OF[pr.reviewDecision] ?? null) : null,
-      additions: count(pr.additions),
-      deletions: count(pr.deletions),
-      closes: closes.flatMap((reference): number[] => {
-        const issue = reference !== null && typeof reference === "object" ? (reference as Record<string, unknown>).number : null;
-        return typeof issue === "number" && Number.isInteger(issue) ? [issue] : [];
-      }),
-      updatedAt: typeof pr.updatedAt === "string" ? pr.updatedAt : null,
+      title: string(contract, `${path}.title`, pr.title),
+      state: pullState(list("statusCheckRollup")),
+      draft: pr.isDraft,
+      head: string(contract, `${path}.headRefName`, pr.headRefName),
+      author,
+      review: review === "" ? null : (REVIEW_OF[review] ?? null),
+      additions: count("additions"),
+      deletions: count("deletions"),
+      closes: list("closingIssuesReferences").map((reference, at) =>
+        integer(contract, `${path}.closingIssuesReferences[${at}].number`, asRecord(contract, `${path}.closingIssuesReferences[${at}]`, reference).number),
+      ),
+      updatedAt: string(contract, `${path}.updatedAt`, pr.updatedAt),
     };
   });
 }

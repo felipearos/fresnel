@@ -33,7 +33,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import type { FrontierRead, PullRowView, PullState } from "../contracts";
+import { OPEN_PULLS_LIMIT, type FrontierRead, type PullRowView, type PullState } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -136,10 +136,22 @@ const REVIEW_LOOK = {
 
 const PULL_GROUP_LOOK: Record<PullGroup, { icon: LucideIcon; tone: string }> = {
   failing: CHECK_LOOK.failing,
+  review: REVIEW_LOOK["changes-requested"],
   ready: CHECK_LOOK.green,
   testing: CHECK_LOOK.testing,
+  unchecked: CHECK_LOOK.open,
   drafts: { icon: GitPullRequestDraft, tone: "text-muted-foreground" },
 };
+
+/** The time rows measure their age against, moved on once a minute so an open panel's ages keep up. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
 
 function PullIcon({ pull, className }: { pull: Pick<PullRowView, "draft">; className?: string }) {
   return pull.draft ? (
@@ -157,6 +169,8 @@ function PullIcon({ pull, className }: { pull: Pick<PullRowView, "draft">; class
  */
 export function ProjectSidePanel(props: {
   project: string;
+  /** Whether this project's snapshot has set the tracker links yet; until then a ticket's prefix and link would be the last project's. */
+  trackerKnown: boolean;
   repoUrl: string | null;
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
@@ -166,11 +180,13 @@ export function ProjectSidePanel(props: {
 }
 
 export function SidePanel({
+  trackerKnown,
   repoUrl,
   frontier,
   state,
   setState,
 }: {
+  trackerKnown: boolean;
   repoUrl: string | null;
   frontier: Read<FrontierRead | null>;
   state: PanelState;
@@ -198,7 +214,7 @@ export function SidePanel({
 
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} />;
-  else if (frontier.state === "loading") body = <ListSkeleton />;
+  else if (frontier.state === "loading" || !trackerKnown) body = <ListSkeleton />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
   else if (tab.kind === "pulls") body = <PullList pulls={pulls} tickets={tickets} linked={linked} open={open} />;
   else if (tab.kind === "ticket") {
@@ -537,7 +553,7 @@ function PullList({
   open: (tab: PanelTab) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   if (pulls === null) return <Quiet>The pull requests could not be read.</Quiet>;
   const shown = pulls.filter((pull) => matches(query, pull.number, pull.title, pull.head, pull.author));
   const titleOf = (issue: number) => tickets?.find((row) => row.number === issue)?.title;
@@ -548,6 +564,9 @@ function PullList({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {shown.length === 0 && <Quiet>{pulls.length === 0 ? "No open pull requests." : "No pull request matches."}</Quiet>}
+        {pulls.length >= OPEN_PULLS_LIMIT && (
+          <p className="px-1 pt-2 text-[11px] text-muted-foreground">The newest {OPEN_PULLS_LIMIT} open pull requests; older ones are not listed.</p>
+        )}
         {pullGroups(shown).map(({ group, rows }) => (
           <section key={group}>
             <GroupHeader
@@ -758,7 +777,7 @@ function PullDetail({
   open: (tab: PanelTab) => void;
 }) {
   const back = () => open({ kind: "pulls" });
-  const [now] = useState(() => Date.now());
+  const now = useNow();
   if (pull === null) return <Gone what={`#${number}`} back={back} />;
   const check = CHECK_LOOK[pull.state];
   const review = pull.review ? REVIEW_LOOK[pull.review] : null;

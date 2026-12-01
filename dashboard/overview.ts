@@ -37,7 +37,7 @@ export const overviewLoopOf = (loop: DashboardLoop): OverviewLoop => ({
 });
 
 export const frontierOverviewOf = (frontier: FrontierRead): FrontierOverviewRead => {
-  const { prs: _prs, view, ...rest } = frontier;
+  const { prs: _prs, pulls: _pulls, view, ...rest } = frontier;
   if (view == null) return { ...rest, view: null };
   const { tree: _tree, ...buckets } = view;
   return { ...rest, view: buckets };
