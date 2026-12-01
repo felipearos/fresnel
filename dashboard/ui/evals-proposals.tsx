@@ -26,7 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import type { EvalOpenPrResult, EvalProposalRowView } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
-import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type ProposalTone } from "./evals-model";
+import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
 import { Quiet } from "./label";
 import { useEvalProposals } from "./use-reads";
 
@@ -71,7 +71,7 @@ function OpenPr({ proposal }: { proposal: string }) {
   };
   return (
     <div className="space-y-1">
-      <Button variant="outline" size="xs" disabled={open.disabled || open.pending} title={open.why ?? "Opens a PR against ralph with this change and its evidence; it is never merged for you."} onClick={() => void send()}>
+      <Button size="xs" disabled={open.disabled || open.pending} title={open.why ?? "Opens a PR against ralph with this change and its evidence; it is never merged for you."} onClick={() => void send()}>
         {open.queued ? "Waiting for the machine…" : open.pending ? "Opening…" : "Open PR"}
       </Button>
       {notice !== null && <div className="text-xs">{notice}</div>}
@@ -79,8 +79,16 @@ function OpenPr({ proposal }: { proposal: string }) {
   );
 }
 
-function ProposalRow({ row, onOpenRun }: { row: EvalProposalRowView; onOpenRun: (id: string) => void }) {
+/**
+ * Where a proposal's next step waits, if it is on another screen: a proposed
+ * one's subset run in the Inbox, a suggested set change on the Test set.
+ */
+const nextStepTab = (row: Pick<EvalProposalRowView, "status" | "kind">): EvalsTab | null =>
+  row.status === "proposed" ? "inbox" : row.status === "suggested" && isTestSetProposal(row.kind) ? "set" : null;
+
+function ProposalRow({ row, onOpenRun, onOpenTab }: { row: EvalProposalRowView; onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
   const status = proposalStatus(row.status, row.kind);
+  const next = nextStepTab(row);
   const verdict = proposalVerdictSummary(row.verdict);
   return (
     <TableRow>
@@ -90,7 +98,13 @@ function ProposalRow({ row, onOpenRun }: { row: EvalProposalRowView; onOpenRun: 
         <div className="text-xs text-muted-foreground">{row.createdAt.slice(0, 16).replace("T", " ")}</div>
       </TableCell>
       <TableCell className="align-top">
-        <Badge variant="outline" className={cn("text-[10px]", TONE_CLASS[status.tone])}>{status.label}</Badge>
+        {next === null ? (
+          <Badge variant="outline" className={cn("text-[10px]", TONE_CLASS[status.tone])}>{status.label}</Badge>
+        ) : (
+          <button type="button" className={cn("text-left text-xs underline underline-offset-2 hover:text-foreground", TONE_CLASS[status.tone])} onClick={() => onOpenTab(next)}>
+            {status.label} →
+          </button>
+        )}
       </TableCell>
       <TableCell className="max-w-96 space-y-1.5 align-top text-xs whitespace-normal">
         {row.reason !== null && <p>{row.reason}</p>}
@@ -128,7 +142,7 @@ function ProposalRow({ row, onOpenRun }: { row: EvalProposalRowView; onOpenRun: 
   );
 }
 
-export function EvalProposalsScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
+export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
   const { read } = useEvalProposals();
   if (read.state === "loading") return <Skeleton className="h-64" />;
   const view = read.data;
@@ -145,7 +159,7 @@ export function EvalProposalsScreen({ onOpenRun }: { onOpenRun: (id: string) => 
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
       {view !== null && view.problem === null && proposals.length === 0 && (
-        <Quiet>No proposals yet: Propose improvement on a finished run's card starts one.</Quiet>
+        <Quiet>No proposals yet: Improve quality or Cut cost under a finished test-set run's Analyst starts one.</Quiet>
       )}
       {view?.problem === null && proposals.length > 0 && (
         <Table>
@@ -159,7 +173,7 @@ export function EvalProposalsScreen({ onOpenRun }: { onOpenRun: (id: string) => 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {proposals.map((row) => <ProposalRow key={row.id} row={row} onOpenRun={onOpenRun} />)}
+            {proposals.map((row) => <ProposalRow key={row.id} row={row} onOpenRun={onOpenRun} onOpenTab={onOpenTab} />)}
           </TableBody>
         </Table>
       )}

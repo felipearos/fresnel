@@ -935,3 +935,200 @@ export function proposalVerdictSummary(verdict: EvalProposalRowView["verdict"]):
     : `fail · ${failed} of ${verdict.conditions.length} condition${verdict.conditions.length === 1 ? "" : "s"} failed`;
   return { headline, conditions: verdict.conditions.map((condition) => ({ pass: condition.pass, label: guardrailConditionLabel(condition) })) };
 }
+
+// ---- The Evals UX pass: fields that say their own problem, pickers fed from past runs, the
+// estimate as figures, a run's headline and progress, and the test set's setup checklist. ----
+
+/**
+ * An arm name as the operator types it, slugged on the fly: lowercase, and a
+ * run of anything else one dash. A trailing dash stays so `short-coder` can be
+ * typed through `short-`; the field's own problem says when it is left there.
+ */
+export const slugArmName = (text: string): string =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "");
+
+/** Each arm's own problems, by field, in form order: what `sharedPlan` refuses, said beside the field. */
+export function armProblems(arms: readonly ArmForm[]): { name?: string; overlay?: string }[] {
+  const seen = new Set<string>();
+  return arms.map((arm) => {
+    const problems: { name?: string; overlay?: string } = {};
+    if (arm.name === "a") problems.name = "\"a\" is the reference's name";
+    else if (!KEBAB.test(arm.name)) problems.name = arm.name.replace(/^-+|-+$/g, "") === "" ? "Name the arm" : `lowercase-kebab, e.g. ${slugArmName(arm.name).replace(/-+$/, "")}`;
+    else if (seen.has(arm.name)) problems.name = `Another arm is named ${arm.name}`;
+    seen.add(arm.name);
+    if (arm.overlay.trim() !== "" && !arm.overlay.trim().startsWith("/")) problems.overlay = "An absolute path, e.g. /home/…/overlays/name";
+    return problems;
+  });
+}
+
+/** Each judge's own problems: a model, and a name (or, unnamed, a model) no earlier judge has. */
+export function judgeProblems(judges: readonly JudgeForm[]): { model?: string; name?: string }[] {
+  const seen = new Set<string>();
+  return judges.map((judge) => {
+    const problems: { model?: string; name?: string } = {};
+    const model = judge.model.trim();
+    if (model === "") problems.model = "Name a model";
+    const name = judge.name.trim() || model;
+    if (name !== "" && seen.has(name)) problems.name = `Another judge is named ${name}; name this one`;
+    if (name !== "") seen.add(name);
+    return problems;
+  });
+}
+
+/** A prompt overlay an earlier run used: its path, its folder's name and the newest run that used it. */
+export interface KnownOverlay { path: string; name: string; run: string }
+
+/** Every overlay the project's runs used, once each, newest run first: the arm's overlay picker offers these. */
+export function knownOverlays(view: Pick<EvalsView, "runs"> | null): KnownOverlay[] {
+  const found = new Map<string, KnownOverlay>();
+  for (const run of view?.runs ?? []) {
+    for (const arm of run.arms) {
+      const path = arm.overlay?.trim() ?? "";
+      if (path === "" || found.has(path)) continue;
+      found.set(path, { path, name: path.replace(/\/+$/, "").split("/").pop() ?? path, run: run.id });
+    }
+  }
+  return [...found.values()];
+}
+
+/** The judge models to suggest: the default panel's first, then any a past run's panel used. */
+export function knownJudgeModels(view: Pick<EvalsView, "runs" | "defaults"> | null): string[] {
+  const models = [...(view?.defaults.panel ?? []), ...(view?.runs ?? []).flatMap((run) => run.panel)].map((judge) => judge.model.trim());
+  return [...new Set(models.filter((model) => model !== ""))];
+}
+
+/** The folded Judging & limits section's one line: `opus · 2 repeats · 90-min cap`. */
+export function judgingSummary(form: Pick<RunForm, "judges" | "repeats" | "trialMinutes">): string {
+  const panel = form.judges.map((judge) => judge.name.trim() || judge.model.trim() || "unnamed").join(", ") || "no judge";
+  const repeats = form.repeats === 0 ? "no repeats" : `${form.repeats} repeat${form.repeats === 1 ? "" : "s"}`;
+  return `${panel} · ${repeats} · ${form.trialMinutes}-min cap`;
+}
+
+/** Hours to one decimal, whole hours from ten up: the estimate's own rounding. */
+const hoursFigure = (seconds: number): string => (seconds / 3600).toFixed(seconds >= 36_000 ? 0 : 1);
+
+/** A token count in the estimate's short form: `~3.1M`, `~850k`. */
+const tokensFigure = (tokens: number): string =>
+  tokens >= 1_000_000 ? `~${(tokens / 1_000_000).toFixed(1)}M` : `~${Math.round(tokens / 1000).toLocaleString("en-US")}k`;
+
+/**
+ * The estimate as figures to scan (#3 of the UX pass): trials, hours, tokens
+ * and judge calls, each a range from the first trial to every repeat. Same
+ * numbers as `estimate`, whose sentence stays the chips' tooltip.
+ */
+export function estimateChips(form: RunForm, history: EvalsView["history"] | null, setCases: readonly EvalSetRowView[] = []): string[] {
+  const { trials, worst } = estimate(form, history, setCases);
+  const range = (low: string, high: string) => (low === high ? low : `${low}–${high}`);
+  const upTo = form.source === "clerk" ? "up to " : "";
+  const chips = [`${upTo}${range(String(trials), String(worst))} trial${worst === 1 ? "" : "s"}`];
+  const per = history?.trialSeconds ?? null;
+  if (per === null) chips.push(`≤ ${range(hoursFigure(trials * form.trialMinutes * 60), hoursFigure(worst * form.trialMinutes * 60))} h at the cap`);
+  else chips.push(`${range(hoursFigure(trials * per), hoursFigure(worst * per))} h`);
+  if (history?.trialTokens != null) chips.push(`${tokensFigure(trials * history.trialTokens)} tokens`);
+  const cases = form.source === "clerk" ? form.cap : form.source === "set" ? selectSetCases(setCases, form).length : 1;
+  const judges = form.judges.length * cases;
+  chips.push(`${judges} judge call${judges === 1 ? "" : "s"}`);
+  return chips;
+}
+
+/**
+ * How far a running run is: cases finished, against the plan's count when the
+ * source fixes it (a PR run is one case; a hand-picked set run, its picks less
+ * the unrunnable). A clerk or tag-filtered run only counts. Null once it ends.
+ */
+export function runProgress(run: Pick<EvalRunView, "running" | "cases" | "source">): { done: number; total: number | null; label: string } | null {
+  if (!run.running) return null;
+  const done = run.cases.length;
+  const total = run.source.kind === "pr" ? 1
+    : run.source.kind === "set" && run.source.cases.length > 0 ? Math.max(done, run.source.cases.filter((id) => !(run.source as { unrunnable: { id: string }[] }).unrunnable.some((entry) => entry.id === id)).length)
+    : null;
+  const cases = (n: number) => `case${n === 1 ? "" : "s"}`;
+  return { done, total, label: total === null ? `${done} ${cases(done)} done` : `${done} of ${total} ${cases(total)} done` };
+}
+
+/**
+ * A finished run's answer in one sentence (#5 of the UX pass): which arm the
+ * panel scored higher, by how much and at what cost against the other, with
+ * the noise floor's word on the gap and the guardrails' verdict when the run
+ * has them. The pair is the guardrails' when present, else the first arm
+ * against the best-scored other one. A gap under 0.05 is no winner. Null
+ * while running or when fewer than two arms carry a panel score.
+ */
+export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "warn" | "muted" } | null {
+  const plot = qualityCostPlot(run);
+  if (plot === null) return null;
+  const point = (arm: string) => plot.points.find((entry) => entry.arm === arm && entry.quality !== null);
+  const scored = plot.points.filter((entry) => entry.arm !== "a" && entry.quality !== null);
+  let base = run.guardrails == null ? undefined : point(run.guardrails.baseline);
+  let challenger = run.guardrails == null ? undefined : point(run.guardrails.proposal);
+  if (base === undefined || challenger === undefined) {
+    base = scored.find((entry) => entry.arm === run.arms[0]?.name) ?? scored[0];
+    challenger = scored.filter((entry) => entry.arm !== base?.arm).sort((x, y) => (y.quality ?? 0) - (x.quality ?? 0))[0];
+  }
+  if (base === undefined || challenger === undefined) return null;
+  const q = (entry: QualityCostPoint) => (entry.quality ?? 0).toFixed(1);
+  const guard = run.guardrails == null || run.guardrails.goals.length === 0 ? "" : ` Guardrails: ${run.guardrails.goals.map((goal) => `${goal.goal} ${goal.pass ? "pass" : "fail"}`).join(", ")}.`;
+  const diff = (challenger.quality ?? 0) - (base.quality ?? 0);
+  if (Math.abs(diff) < 0.05) return { text: `No clear winner on quality: ${challenger.arm} ${q(challenger)}, ${base.arm} ${q(base)}.${guard}`, tone: "muted" };
+  const [winner, loser] = diff > 0 ? [challenger, base] : [base, challenger];
+  const gap = run.noise?.gaps.find((entry) => (entry.arm === challenger.arm && entry.vs === base.arm) || (entry.arm === base.arm && entry.vs === challenger.arm));
+  const verdict = gap?.judge.verdict;
+  const noise = verdict === "beyond" || verdict === "within" ? `, ${verdict} the noise floor` : "";
+  let cost = "";
+  if (winner.cost !== null && loser.cost !== null && loser.cost > 0) {
+    const change = Math.round(((winner.cost - loser.cost) / loser.cost) * 100);
+    cost = change === 0 ? " at the same cost" : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${winner.costPartial || loser.costPartial ? " (partial)" : ""}`;
+  }
+  return {
+    text: `${winner.arm} beats ${loser.arm} on quality (${q(winner)} vs ${q(loser)}${noise})${cost}.${guard}`,
+    tone: verdict === "within" ? "warn" : "ok",
+  };
+}
+
+/** "I disagree": the picked arm becomes the better one, compared against the other side of the pair, or the first other arm. */
+export function pickBetter(form: CalibrationForm, arm: string, arms: readonly string[]): CalibrationForm {
+  const others = [form.armA, form.armB, ...arms].filter((entry) => entry !== "" && entry !== arm);
+  return { ...form, armA: arm, armB: others[0] ?? "", preferred: arm };
+}
+
+/** "I disagree" with 3+ arms: which arm the better one is compared against; never the better one itself. */
+export const pickAgainst = (form: CalibrationForm, arm: string): CalibrationForm =>
+  arm === form.preferred ? form : { ...form, armB: arm };
+
+/** One step of the Test set's setup checklist. */
+export interface SetupStep { key: "cases" | "checks" | "noise" | "run"; label: string; detail: string | null; state: "done" | "partial" | "todo" }
+
+/** How many active cases a set wants before its numbers mean much. */
+export const SETUP_MIN_CASES = 5;
+
+/**
+ * The order a new test set is made useful in (#8 of the UX pass): enough
+ * cases, each graded objectively (held-out tests or a check, not gates
+ * alone), a fresh noise floor, and a first set run. Null once every step is
+ * done, so an established set shows no checklist.
+ */
+export function setupChecklist(view: EvalSetView): SetupStep[] | null {
+  const active = view.cases.filter((entry) => entry.status !== "retired");
+  const graded = active.filter((entry) => entry.graders.some((grader) => grader === "check" || grader === "held-out tests")).length;
+  const steps: SetupStep[] = [
+    { key: "cases", label: `Add at least ${SETUP_MIN_CASES} cases`, detail: active.length >= SETUP_MIN_CASES ? `${active.length}` : `${active.length} so far`, state: active.length >= SETUP_MIN_CASES ? "done" : active.length > 0 ? "partial" : "todo" },
+    { key: "checks", label: "Grade each case by tests or a check", detail: `${graded} of ${active.length}`, state: active.length > 0 && graded === active.length ? "done" : graded > 0 ? "partial" : "todo" },
+    { key: "noise", label: "Measure the noise floor", detail: view.noiseFloor?.state === "stale" ? "stale" : null, state: view.noiseFloor?.state === "fresh" ? "done" : "todo" },
+    { key: "run", label: "Run a first A/B over the set", detail: null, state: active.some((entry) => entry.lastRun !== null) ? "done" : "todo" },
+  ];
+  return steps.every((step) => step.state === "done") ? null : steps;
+}
+
+/** What waits on the operator in the Test set: the improver's set suggestions, the cases to calibrate, the saturated cases. */
+export function attentionCount(view: Pick<EvalSetView, "cases" | "calibrationSuggestions"> | null, proposals: readonly Pick<EvalProposalRowView, "kind" | "status">[]): number {
+  const suggested = proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested").length;
+  const saturated = (view?.cases ?? []).filter((row) => saturationNote(row) !== null).length;
+  return suggested + (view?.calibrationSuggestions.length ?? 0) + saturated;
+}
+
+/** The passed proposals still waiting on Open PR: the Proposals tab's count. */
+export const openablePrCount = (proposals: readonly Pick<EvalProposalRowView, "kind" | "status">[]): number =>
+  proposals.filter((row) => proposalOpensPr(row)).length;
+
+/** The Evals tab's screens, which a run link, a fresh start or a status link switch between. */
+export type EvalsTab = "runs" | "set" | "suggestions" | "inbox" | "proposals";

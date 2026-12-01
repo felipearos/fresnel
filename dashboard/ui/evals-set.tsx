@@ -13,14 +13,17 @@
  * for the edit form from the local-only case route, and the remote page of a
  * summary-only project edits notes blind. Every decision is in `evals-model.ts`.
  */
-import { CircleAlert } from "lucide-react";
+import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Ellipsis, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -55,6 +58,9 @@ import {
   type CaseAddForm,
   type CaseCheckForm,
   type CaseEditForm,
+  attentionCount,
+  setupChecklist,
+  type SetupStep,
 } from "./evals-model";
 import { Quiet } from "./label";
 import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals } from "./use-reads";
@@ -149,7 +155,7 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
  * set, and a start of N identical live arms over the whole set to measure it
  * again. The trial count shows before the button, as on the Run card.
  */
-function NoiseFloorSection({ view, evals, onStarted }: { view: EvalSetView; evals: EvalsView | null; onStarted: () => void }) {
+function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSetView; evals: EvalsView | null; onStarted: () => void; onOpenRun: (id: string) => void }) {
   const start = useCommand("/api/evals/start");
   const [arms, setArms] = useState(() => defaultNoiseFloorArms(evals));
   const [notice, setNotice] = useState<React.ReactNode>(null);
@@ -165,7 +171,10 @@ function NoiseFloorSection({ view, evals, onStarted }: { view: EvalSetView; eval
     onStarted();
     if (!result.ok) setNotice(<CommandNotice error={result.error} />);
     else if (result.value !== null && !result.value.ok) setNotice(<span>Not started: {result.value.why}</span>);
-    else setNotice(<span className="text-status-good">Started{result.value?.ok ? ` (${result.value.id})` : ""}. It shows under Runs as its trials run.</span>);
+    else {
+      setNotice(<span className="text-status-good">Started{result.value?.ok ? ` (${result.value.id})` : ""}. It shows under Runs as its trials run.</span>);
+      if (result.value?.ok) onOpenRun(result.value.id);
+    }
   };
 
   return (
@@ -322,32 +331,24 @@ function CheckCaseForm({ row, onClose, onChanged }: { row: EvalSetRowView; onClo
   );
 }
 
-/** Retire on a second click: the first arms it, so one stray click retires nothing. */
-function RetireAction({ row, onChanged, onNotice }: { row: EvalSetRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void }) {
+/** Retire on a second click: the row's menu arms it, so one stray click retires nothing. */
+function RetireConfirm({ row, onChanged, onNotice, onCancel }: { row: EvalSetRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void; onCancel: () => void }) {
   const retire = useCommand("/api/evals/set/retire");
-  const [armed, setArmed] = useState(false);
 
   const submit = async (): Promise<void> => {
     onNotice(null);
     const result = await retire.send<EvalSetWriteResult>({ case: row.id });
-    setArmed(false);
+    onCancel();
     onChanged();
     onNotice(writeNotice(result, "Not retired", "Retired. No run samples it from now on."));
   };
 
-  if (!armed) {
-    return (
-      <Button size="sm" variant="ghost" disabled={retire.disabled} title={retire.why ?? undefined} onClick={() => setArmed(true)}>
-        Retire
-      </Button>
-    );
-  }
   return (
     <span className="inline-flex items-center gap-1">
-      <Button size="sm" variant="destructive" disabled={retire.disabled || retire.pending} onClick={() => void submit()}>
+      <Button size="sm" variant="destructive" disabled={retire.disabled || retire.pending} title={retire.why ?? undefined} onClick={() => void submit()}>
         {retire.queued ? "Waiting for the machine…" : retire.pending ? "Retiring…" : "Confirm retire"}
       </Button>
-      <Button size="sm" variant="ghost" disabled={retire.pending} onClick={() => setArmed(false)}>Cancel</Button>
+      <Button size="sm" variant="ghost" disabled={retire.pending} onClick={onCancel}>Cancel</Button>
     </span>
   );
 }
@@ -417,6 +418,7 @@ function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: bo
   const [open, setOpen] = useState<"edit" | "check" | null>(null);
   const toggle = (form: "edit" | "check") => setOpen(open === form ? null : form);
   const [notice, setNotice] = useState<React.ReactNode>(null);
+  const [retiring, setRetiring] = useState(false);
   const retired = row.status === "retired";
   const saturation = saturationNote(row);
   const columns = details ? 7 : 6;
@@ -453,12 +455,27 @@ function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: bo
           </TableCell>
         )}
         <TableCell className="text-right">
-          <span className="inline-flex items-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => toggle("edit")}>{open === "edit" ? "Close" : "Edit"}</Button>
-            {!retired && <Button size="sm" variant="ghost" onClick={() => toggle("check")}>{open === "check" ? "Close" : "Attach check"}</Button>}
-            {saturation !== null && <KeepAction row={row} onChanged={onChanged} onNotice={setNotice} />}
-            {!retired && <RetireAction row={row} onChanged={onChanged} onNotice={setNotice} />}
-          </span>
+          {retiring ? (
+            <RetireConfirm row={row} onChanged={onChanged} onNotice={setNotice} onCancel={() => setRetiring(false)} />
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              {saturation !== null && <KeepAction row={row} onChanged={onChanged} onNotice={setNotice} />}
+              <Button size="sm" variant="ghost" onClick={() => toggle("edit")}>{open === "edit" ? "Close" : "Edit"}</Button>
+              {!retired && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${row.title}`} title="More actions">
+                      <Ellipsis className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuItem onSelect={() => toggle("check")}>{open === "check" ? "Close check" : "Attach check…"}</DropdownMenuItem>
+                    <DropdownMenuItem className="text-destructive" onSelect={() => setRetiring(true)}>Retire…</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </span>
+          )}
           {notice !== null && <div className="mt-1 text-xs">{notice}</div>}
         </TableCell>
       </TableRow>
@@ -523,7 +540,7 @@ function SuggestedSection({ proposals, onChanged }: { proposals: EvalProposalRow
   if (suggested.length === 0) return null;
   return (
     <section className="space-y-2 text-xs">
-      <h3 className="text-sm font-medium">Suggested by the improver</h3>
+      <h3 className="font-medium">Suggested by the improver</h3>
       <ul className="space-y-2">
         {suggested.map((row) => <SuggestedRow key={row.id} row={row} onChanged={onChanged} />)}
       </ul>
@@ -531,23 +548,85 @@ function SuggestedSection({ proposals, onChanged }: { proposals: EvalProposalRow
   );
 }
 
-export function EvalSetScreen() {
+const STEP_MARK: Record<SetupStep["state"], { Icon: typeof Circle; className: string }> = {
+  done: { Icon: CircleCheck, className: "text-status-good" },
+  partial: { Icon: CircleDashed, className: "" },
+  todo: { Icon: Circle, className: "text-muted-foreground" },
+};
+
+/**
+ * Get this set ready: the order a new set becomes useful in (cases, checks,
+ * the noise floor, a first run), each step with the button that does it.
+ * Gone once every step is done (`setupChecklist` is then null).
+ */
+function SetupChecklist({ steps, onAdd, onMeasure }: { steps: SetupStep[]; onAdd: () => void; onMeasure: () => void }) {
+  return (
+    <Card className="gap-2 py-4 shadow-none">
+      <CardHeader className="px-5"><CardTitle className="text-sm">Get this set ready</CardTitle></CardHeader>
+      <CardContent className="px-5">
+        <ol className="space-y-1.5 text-sm">
+          {steps.map((step, index) => (
+            <li key={step.key} className={cn("flex flex-wrap items-center gap-2", STEP_MARK[step.state].className)}>
+              {(() => { const { Icon } = STEP_MARK[step.state]; return <Icon aria-hidden="true" className="size-3.5" />; })()}
+              <span>{index + 1}. {step.label}</span>
+              {step.detail !== null && <span className="text-xs text-muted-foreground">({step.detail})</span>}
+              {step.key === "cases" && step.state !== "done" && <Button size="xs" variant="outline" onClick={onAdd}>Add case</Button>}
+              {step.key === "checks" && step.state !== "done" && <span className="text-xs text-muted-foreground">Attach check… in a row's ⋯ menu</span>}
+              {step.key === "noise" && step.state !== "done" && <Button size="xs" variant="outline" onClick={onMeasure}>Measure</Button>}
+              {step.key === "run" && step.state !== "done" && <span className="text-xs text-muted-foreground">New run on Runs, Source Test set</span>}
+              <span className="sr-only">{step.state}</span>
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * The Test set screen: the cases first, under a toolbar that holds the noise
+ * floor's state and the two forms (each in a side sheet), everything waiting
+ * on the operator gathered in Needs attention, and a setup checklist while
+ * the set is new.
+ */
+export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
   const { read, refresh } = useEvalSet();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
   const { read: proposalsRead, refresh: refreshProposals } = useEvalProposals();
+  const [sheet, setSheet] = useState<"add" | "noise" | null>(null);
+  const [attentionOpen, setAttentionOpen] = useState(false);
   if (read.state === "loading") return <Skeleton className="h-64" />;
   const view = read.data;
   // The arm count and panel come from the evals view; before it is in, the card opens on 3 and the default panel.
   const evals = evalsRead.state === "loading" ? null : evalsRead.data;
+  const proposals = proposalsRead.state !== "loading" && proposalsRead.data !== null ? proposalsRead.data.proposals : [];
   const saturatedCount = (view?.cases ?? []).filter((row) => saturationNote(row) !== null).length;
+  const attention = attentionCount(view, proposals);
+  const steps = view === null || view.problem !== null ? null : setupChecklist(view);
+  const noiseState = view?.noiseFloor?.state ?? "missing";
   return (
     <div className="space-y-4">
-      {view !== null && (
-        <p className="text-sm">
-          <span className="font-medium">{setVersionLabel(view)}</span>
-          <span className="text-muted-foreground"> · {view.cases.length} case{view.cases.length === 1 ? "" : "s"}</span>
-        </p>
-      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {view !== null && (
+          <p className="text-sm">
+            <span className="font-medium">{setVersionLabel(view)}</span>
+            <span className="text-muted-foreground"> · {view.cases.length} case{view.cases.length === 1 ? "" : "s"}</span>
+          </p>
+        )}
+        {view !== null && (
+          <button
+            type="button"
+            title={noiseStatusLabel(view.noiseFloor)}
+            className={cn("rounded-md border px-2 py-0.5 text-xs hover:bg-muted", noiseState === "fresh" ? "text-muted-foreground" : "text-status-warn")}
+            onClick={() => setSheet("noise")}
+          >
+            Noise floor: {noiseState === "fresh" ? "fresh" : noiseState === "stale" ? "stale" : "not measured"}
+          </button>
+        )}
+        <span className="flex-1" />
+        {view !== null && <Button size="sm" variant="outline" onClick={() => setSheet("noise")}>Measure noise floor</Button>}
+        <Button size="sm" onClick={() => setSheet("add")}><Plus /> Add case</Button>
+      </div>
       {view?.problem && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
@@ -556,17 +635,31 @@ export function EvalSetScreen() {
         </Alert>
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
-      {view !== null && <NoiseFloorSection key={evals === null ? "empty" : "read"} view={view} evals={evals} onStarted={refreshEvals} />}
-      <AddCaseCard key={view === null ? "empty" : "read"} view={view} onChanged={refresh} />
-      {proposalsRead.state !== "loading" && proposalsRead.data !== null && (
-        <SuggestedSection proposals={proposalsRead.data.proposals} onChanged={() => { refresh(); refreshProposals(); }} />
-      )}
-      {(view?.calibrationSuggestions ?? []).length > 0 && <CalibrateNextSection suggestions={view!.calibrationSuggestions} />}
-      {saturatedCount > 0 && (
-        <p className="text-xs text-status-warn">{saturatedCount} saturated case{saturatedCount === 1 ? "" : "s"} suggested for retirement</p>
+      {steps !== null && <SetupChecklist steps={steps} onAdd={() => setSheet("add")} onMeasure={() => setSheet("noise")} />}
+      {attention > 0 && (
+        <Collapsible open={attentionOpen} onOpenChange={setAttentionOpen} className="rounded-md border border-status-warn/40 px-4 py-2">
+          <CollapsibleTrigger className="group flex w-full items-center gap-1.5 text-left text-sm">
+            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+            <span className="font-medium">Needs attention ({attention})</span>
+            <span className="text-xs text-muted-foreground">
+              {[
+                proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested").length > 0 && "improver suggestions",
+                (view?.calibrationSuggestions ?? []).length > 0 && "cases to calibrate",
+                saturatedCount > 0 && `${saturatedCount} saturated`,
+              ].filter(Boolean).join(" · ")}
+            </span>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-3">
+            <SuggestedSection proposals={proposals} onChanged={() => { refresh(); refreshProposals(); }} />
+            {(view?.calibrationSuggestions ?? []).length > 0 && <CalibrateNextSection suggestions={view!.calibrationSuggestions} />}
+            {saturatedCount > 0 && (
+              <p className="text-xs text-status-warn">{saturatedCount} saturated case{saturatedCount === 1 ? "" : "s"} suggested for retirement: Keep or Retire it in its row below.</p>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {(view?.cases ?? []).length === 0 ? (
-        <Quiet>No case in the set yet.</Quiet>
+        <Quiet>No case in the set yet. Add case takes merged PRs; Suggestions lists the ones the loops struggled with.</Quiet>
       ) : (
         <Table>
           <TableHeader>
@@ -585,6 +678,30 @@ export function EvalSetScreen() {
           </TableBody>
         </Table>
       )}
+      <Sheet open={sheet !== null} onOpenChange={(open) => { if (!open) setSheet(null); }}>
+        <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-xl">
+          <SheetHeader className="border-b pr-12">
+            <SheetTitle>{sheet === "noise" ? "Noise floor" : "Add a case"}</SheetTitle>
+            <SheetDescription>
+              {sheet === "noise"
+                ? "How far identical arms drift apart: the gap a run must beat to count."
+                : "One ticket's merged PRs, committed to the set with why they belong."}
+            </SheetDescription>
+          </SheetHeader>
+          <div className="p-4">
+            {sheet === "noise" && view !== null && (
+              <NoiseFloorSection
+                key={evals === null ? "empty" : "read"}
+                view={view}
+                evals={evals}
+                onStarted={refreshEvals}
+                onOpenRun={(id) => { setSheet(null); onOpenRun(id); }}
+              />
+            )}
+            {sheet === "add" && <AddCaseCard key={view === null ? "empty" : "read"} view={view} onChanged={refresh} />}
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

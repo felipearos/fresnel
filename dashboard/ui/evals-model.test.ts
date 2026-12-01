@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusView, EvalRunView, EvalSetRowView, EvalSetView } from "../contracts";
+import type { EvalProposalRowView, EvalsView } from "../contracts";
+import { armProblems, attentionCount, estimateChips, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runHeadline, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -836,5 +838,188 @@ describe("proposalVerdictSummary", () => {
       ],
     });
     expect(proposalVerdictSummary({ pass: true, conditions: [{ id: "objective", pass: true, reason: "ok" }] })!.headline).toBe("pass · 1 condition");
+  });
+});
+
+// ---- Evals UX pass: inline field problems, pickers, the estimate chips, run headline, set checklist ----
+
+describe("slugArmName", () => {
+  it("lowercases and turns runs of other characters into one dash, keeping a trailing one while typing", () => {
+    expect(slugArmName("Candidate 2")).toBe("candidate-2");
+    expect(slugArmName("  Opus__Heavy!! ")).toBe("opus-heavy-");
+    expect(slugArmName("short-")).toBe("short-");
+    expect(slugArmName("-x")).toBe("x");
+  });
+});
+
+describe("armProblems and judgeProblems", () => {
+  it("names each arm's own problem: kebab, reserved a, duplicate, relative overlay", () => {
+    expect(armProblems([
+      { name: "live", lineup: "live", overlay: "" },
+      { name: "short-", lineup: "live", overlay: "overlays/x" },
+      { name: "a", lineup: "live", overlay: "" },
+      { name: "live", lineup: "live", overlay: "/srv/o" },
+    ])).toEqual([
+      {},
+      { name: "lowercase-kebab, e.g. short", overlay: "An absolute path, e.g. /home/…/overlays/name" },
+      { name: "\"a\" is the reference's name" },
+      { name: "Another arm is named live" },
+    ]);
+  });
+
+  it("asks every judge for a model and a name no other judge has", () => {
+    expect(judgeProblems([
+      { name: "", runner: "claude", model: "" },
+      { name: "", runner: "claude", model: "claude-opus-5-5" },
+      { name: "", runner: "codex", model: "claude-opus-5-5" },
+    ])).toEqual([{ model: "Name a model" }, {}, { name: "Another judge is named claude-opus-5-5; name this one" }]);
+  });
+});
+
+describe("knownOverlays and knownJudgeModels", () => {
+  const view = {
+    runs: [
+      { id: "r-2", arms: [{ name: "live", lineup: "live", overlay: null }, { name: "short", lineup: "live", overlay: "/o/short-coder" }], panel: [{ name: "gpt", runner: "codex", model: "gpt-6-luna" }] },
+      { id: "r-1", arms: [{ name: "b", lineup: "live", overlay: "/o/short-coder" }, { name: "c", lineup: "live", overlay: "/o/terse" }], panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }] },
+    ],
+    defaults: { panel: [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }] },
+  } as unknown as EvalsView;
+
+  it("lists each overlay once, newest run first, with the run that last used it", () => {
+    expect(knownOverlays(view)).toEqual([
+      { path: "/o/short-coder", name: "short-coder", run: "r-2" },
+      { path: "/o/terse", name: "terse", run: "r-1" },
+    ]);
+    expect(knownOverlays(null)).toEqual([]);
+  });
+
+  it("offers the default panel's models first, then every model a past panel used", () => {
+    expect(knownJudgeModels(view)).toEqual(["claude-opus-5-5", "gpt-6-luna"]);
+  });
+});
+
+describe("judgingSummary", () => {
+  it("says the panel, the repeats and the cap in one line", () => {
+    expect(judgingSummary(form())).toBe("opus · 2 repeats · 90-min cap");
+    expect(judgingSummary(form({ repeats: 1, judges: [{ name: "", runner: "codex", model: "gpt-6" }, { name: "o", runner: "claude", model: "m" }] }))).toBe("gpt-6, o · 1 repeat · 90-min cap");
+    expect(judgingSummary(form({ repeats: 0 }))).toBe("opus · no repeats · 90-min cap");
+  });
+});
+
+describe("estimateChips", () => {
+  it("turns the estimate into figures: trials, hours, tokens and judge calls", () => {
+    const history = { trialSeconds: 2520, trialTokens: 1_550_000, trials: 4 };
+    expect(estimateChips(form(), history)).toEqual(["2–6 trials", "1.4–4.2 h", "~3.1M tokens", "1 judge call"]);
+  });
+
+  it("falls back to the cap without history, and drops the range with no repeats", () => {
+    expect(estimateChips(form({ repeats: 0 }), null)).toEqual(["2 trials", "≤ 3.0 h at the cap", "1 judge call"]);
+  });
+
+  it("says up to for a clerk, whose sample may hold fewer tickets", () => {
+    expect(estimateChips(form({ source: "clerk", cap: 3, repeats: 0 }), null)[0]).toBe("up to 6 trials");
+  });
+});
+
+describe("runProgress", () => {
+  const running = (over: Partial<EvalRunView>): EvalRunView => ({ running: true, cases: [], ...over }) as unknown as EvalRunView;
+
+  it("counts the cases done against the plan when the source fixes the count", () => {
+    expect(runProgress(running({ source: { kind: "pr", repo: "acme/app", prs: [1], ticket: null } }))).toEqual({ done: 0, total: 1, label: "0 of 1 case done" });
+    expect(runProgress(running({ cases: [entry()], source: { kind: "set", version: null, tags: [], cases: ["x", "y", "z"], unrunnable: [{ id: "z", reason: "gone" }] } }))).toEqual({ done: 1, total: 2, label: "1 of 2 cases done" });
+  });
+
+  it("only counts when the total is not known up front, and is null once the run ends", () => {
+    expect(runProgress(running({ source: { kind: "clerk", clerk: "c" } }))).toEqual({ done: 0, total: null, label: "0 cases done" });
+    expect(runProgress({ ...running({ source: { kind: "clerk", clerk: "c" } }), running: false })).toBeNull();
+  });
+});
+
+describe("runHeadline", () => {
+  const scored = (arm: string, score: number): EvalCaseArmView => ({
+    arm, outcome: null, gates: null, heldOut: null, findings: null, rounds: null, wallSeconds: null, tokens: null, costUsd: null,
+    axes: [{ judge: "opus", scores: { correctness: score, scope: score, tests: score, maintainability: score, review: score }, better: "" }],
+    objective: null, judge: null,
+  });
+  const total = (arm: string, costUsd: number | null): EvalArmTotalView => ({
+    arm, ran: 1, green: 1, judged: 1, wins: 0, costUsd, costPartial: false, tokens: null, medianWallSeconds: null, heldOut: null, objective: null, judge: null,
+  });
+  const run = (live: number, cand: number, over: Partial<EvalRunView> = {}): EvalRunView => ({
+    running: false,
+    arms: [{ name: "live", lineup: "live", overlay: null }, { name: "short", lineup: "live", overlay: "/o" }],
+    totals: [total("live", 40), total("short", 32.8)],
+    cases: [entry({ arms: [scored("live", live), scored("short", cand)] })],
+    noise: null,
+    guardrails: null,
+    ...over,
+  }) as unknown as EvalRunView;
+
+  it("names the winner on quality, its margin and the cost against the other arm", () => {
+    expect(runHeadline(run(3.4, 3.9))).toEqual({ text: "short beats live on quality (3.9 vs 3.4) at 18% lower cost.", tone: "ok" });
+    expect(runHeadline(run(4, 3))).toEqual({ text: "live beats short on quality (4.0 vs 3.0) at 22% higher cost.", tone: "ok" });
+  });
+
+  it("calls a gap under 0.05 a tie, and says where it sits against the noise floor", () => {
+    expect(runHeadline(run(3.5, 3.52))?.text).toBe("No clear winner on quality: short 3.5, live 3.5.");
+    const noise = { state: "fresh", gaps: [{ arm: "short", vs: "live", objective: { gap: null, verdict: null }, judge: { gap: 0.5, verdict: "within" } }] };
+    expect(runHeadline(run(3.4, 3.9, { noise } as unknown as Partial<EvalRunView>))).toEqual({ text: "short beats live on quality (3.9 vs 3.4, within the noise floor) at 18% lower cost.", tone: "warn" });
+  });
+
+  it("follows the guardrails' pair and appends their verdict per goal", () => {
+    const guardrails = { baseline: "live", proposal: "short", goals: [{ goal: "quality", pass: true, conditions: [] }, { goal: "cost", pass: false, conditions: [] }] };
+    expect(runHeadline(run(3.4, 3.9, { guardrails } as unknown as Partial<EvalRunView>))?.text).toBe("short beats live on quality (3.9 vs 3.4) at 18% lower cost. Guardrails: quality pass, cost fail.");
+  });
+
+  it("is null while running, with fewer than two scored arms, or no panel score", () => {
+    expect(runHeadline({ ...run(3, 4), running: true })).toBeNull();
+    expect(runHeadline(run(3, 4, { totals: [total("live", 1)] }))).toBeNull();
+    expect(runHeadline(run(3, 4, { cases: [] }))).toBeNull();
+  });
+});
+
+describe("pickBetter", () => {
+  const base: CalibrationForm = { axis: "correctness", armA: "live", armB: "short", preferred: "live", reason: "" };
+  it("makes the picked arm the preferred one and keeps the other side of the pair", () => {
+    expect(pickBetter(base, "short", ["live", "short"])).toEqual({ ...base, armA: "short", armB: "live", preferred: "short" });
+    expect(pickBetter(base, "live", ["live", "short", "x"])).toEqual(base);
+  });
+  it("moves the compared arm off the picked one, to the first other", () => {
+    expect(pickBetter({ ...base, armA: "short", armB: "x", preferred: "short" }, "x", ["live", "short", "x"])).toEqual({ ...base, armA: "x", armB: "short", preferred: "x" });
+  });
+  it("sets the compared arm, never to the preferred one", () => {
+    expect(pickAgainst(base, "x")).toEqual({ ...base, armB: "x" });
+    expect(pickAgainst(base, "live")).toEqual(base);
+  });
+});
+
+describe("setupChecklist", () => {
+  const set = (cases: EvalSetRowView[], state: "fresh" | "missing" = "missing"): EvalSetView =>
+    ({ version: "abc", details: false, cases, noiseFloor: { state, floor: null, drift: null, staleShare: 0.2 }, calibrationSuggestions: [], problem: null });
+
+  it("walks a new set through cases, checks, the noise floor and a first run", () => {
+    expect(setupChecklist(set([row()]))).toEqual([
+      { key: "cases", label: "Add at least 5 cases", detail: "1 so far", state: "partial" },
+      { key: "checks", label: "Grade each case by tests or a check", detail: "0 of 1", state: "todo" },
+      { key: "noise", label: "Measure the noise floor", detail: null, state: "todo" },
+      { key: "run", label: "Run a first A/B over the set", detail: null, state: "todo" },
+    ]);
+  });
+
+  it("is null once every step is done, and leaves retired cases out", () => {
+    const graded = Array.from({ length: 5 }, (_, i) => row({ id: `c${i}`, graders: ["check"], lastRun: { run: "r", startedAt: "t" } }));
+    expect(setupChecklist(set([...graded, row({ id: "old", status: "retired" })], "fresh"))).toBeNull();
+  });
+});
+
+describe("attentionCount and passedProposals", () => {
+  it("adds the improver's set suggestions, the cases to calibrate and the saturated ones", () => {
+    const view = { cases: [row({ saturation: { saturated: true, passes: 3, window: 3 } }), row()], calibrationSuggestions: [{}, {}] } as unknown as EvalSetView;
+    const proposals = [{ kind: "case", status: "suggested" }, { kind: "prompt-overlay", status: "suggested" }, { kind: "check", status: "confirmed" }] as unknown as EvalProposalRowView[];
+    expect(attentionCount(view, proposals)).toBe(4);
+    expect(attentionCount(null, [])).toBe(0);
+  });
+
+  it("counts the proposals that passed and still open a PR", () => {
+    expect(openablePrCount([{ kind: "prompt-overlay", status: "passed" }, { kind: "case", status: "passed" }, { kind: "lineup", status: "failed" }] as unknown as EvalProposalRowView[])).toBe(1);
   });
 });
