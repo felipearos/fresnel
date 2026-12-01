@@ -784,18 +784,24 @@ export function Controls({
    * re-issued against a new run: "Send to the new run" sends them too, so a
    * re-issued Retry & start still starts.
    */
-  const chainTail = useRef<{ after: Action; steps: [Action, Record<string, unknown>][] } | null>(null);
+  // Kept with the very answer it follows, so a later plain command's answer
+  // can never pick up another chain's leftover steps.
+  const chainTail = useRef<{ answer: Answer; steps: [Action, Record<string, unknown>][] } | null>(null);
 
-  /** Commands sent one after another, each only once the last landed (`chainContinues`). */
+  /**
+   * Commands sent one after another, each only once the last landed
+   * (`chainContinues`; `recorded` when the next step must wait for the loop's
+   * own record, as start must for a retry).
+   */
   const sendChain = useCallback(
-    async (steps: [Action, Record<string, unknown>][]) => {
+    async (steps: [Action, Record<string, unknown>][], { recorded = false }: { recorded?: boolean } = {}) => {
       chainTail.current = null;
       for (const [index, [action, body]] of steps.entries()) {
         const answer = await send(action, body);
-        if (answer === null || !chainContinues(answer)) {
+        if (answer === null || !chainContinues(answer, { recorded })) {
           const rest = steps.slice(index + 1);
           if (answer !== null && "outcome" in answer && answer.outcome === "needs-reconfirmation" && rest.length > 0) {
-            chainTail.current = { after: action, steps: rest };
+            chainTail.current = { answer, steps: rest };
           }
           return;
         }
@@ -884,7 +890,7 @@ export function Controls({
   const question = status?.pendingApprovals[0]?.question ?? hold?.why;
   const stale = live && entry.run !== null && restartRun === entry.run;
   const failure = canRetry ? entry.stopReason : null;
-  const retryAndStart = () => void sendChain([["retry", {}], ["start", {}]]);
+  const retryAndStart = () => void sendChain([["retry", {}], ["start", {}]], { recorded: true });
   const continueAndStopAsking = (phase: Phase) => void sendChain([["approve", {}], ["disarm-gate", { phase }]]);
 
   return (
@@ -1432,7 +1438,9 @@ export function Controls({
         <CommandNotice
           result={last}
           body={lastBody}
-          busy={busy || !canReissue}
+          // Until the page has read the run that replaced the named one, a
+          // re-issue would name the replaced run again.
+          busy={busy || !canReissue || (last.outcome === "needs-reconfirmation" && entry.run === last.run)}
           onDismiss={() => dispatch({ type: "dismiss" })}
           onReissue={() => {
             // Re-issued against the run the loop holds now, from a fresh read,
@@ -1440,7 +1448,7 @@ export function Controls({
             // first (the reducer reopens their confirmation; a plain command
             // is sent from here, since the reducer cannot send).
             const next = reissueOf(state.last, state.lastBody);
-            const tail = next?.kind === "send" && chainTail.current?.after === next.action ? chainTail.current.steps : [];
+            const tail = next?.kind === "send" && chainTail.current?.answer === state.last ? chainTail.current.steps : [];
             dispatch({ type: "reissue" });
             if (next?.kind === "send") void sendChain([[next.action, next.body], ...tail]);
           }}

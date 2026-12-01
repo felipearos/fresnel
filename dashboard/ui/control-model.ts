@@ -324,12 +324,16 @@ export function controlsReducer(state: ControlsState, event: ControlsEvent): Con
  * Whether a command in a chain (Retry & start, Continue and stop asking)
  * landed well enough for the next one to be sent. Only an applied or
  * replayed command does: a deferred retry has not cleared the failure yet,
- * and starting over it would run the loop into the same stop.
+ * and starting over it would run the loop into the same stop. With
+ * `recorded`, an applied command must also have been read back from the
+ * loop's record: a retry only queued for a dead supervisor names the old
+ * run, which the started one would refuse, leaving the failure in place.
  */
-export function chainContinues(answer: Answer): boolean {
+export function chainContinues(answer: Answer, { recorded = false }: { recorded?: boolean } = {}): boolean {
   if ("failed" in answer) return false;
   if (!("action" in answer)) return false;
-  return answer.outcome === "applied" || answer.outcome === "replayed";
+  if (answer.outcome === "replayed") return true;
+  return answer.outcome === "applied" && (!recorded || !("recorded" in answer) || answer.recorded);
 }
 
 const phaseIn = (body: Record<string, unknown> | null): string | null => (typeof body?.phase === "string" ? body.phase : null);
@@ -389,7 +393,13 @@ export function headlineOf(result: ControlResult, body: Record<string, unknown> 
         release: `Gave ${ticket} back`,
         "retry-phase": "Redo recorded",
       };
-      if (!result.recorded) return { title: progress[result.action], hint: "The loop picks it up at its next check." };
+      if (!result.recorded) {
+        // A retry is sent only by Retry & start, which waits for it to be recorded before starting.
+        const hint = result.action === "retry"
+          ? "Start was not sent: start the loop once the retry is recorded."
+          : "The loop picks it up at its next check.";
+        return { title: progress[result.action], hint };
+      }
       return { title: done[result.action], hint: result.action === "retry" ? "It runs the next time the loop starts." : null };
     }
     case "replayed":
@@ -432,6 +442,8 @@ export const NEW_RUN_LABEL: Record<ControlCommand, string> = {
 export function settledBy(last: Answer | null, lastBody: Record<string, unknown> | null, status: ControlView | null): boolean {
   if (last === null || status === null || !("action" in last) || !("outcome" in last)) return false;
   if (!CONTROL_COMMAND_SET.has(last.action) || last.outcome !== "applied") return false;
+  // A run that replaced the one the command reached proves nothing about it.
+  if (last.run && status.run && last.run !== status.run) return false;
   const hold = status.hold;
   const phase = phaseIn(lastBody);
   switch (last.action as ControlCommand) {

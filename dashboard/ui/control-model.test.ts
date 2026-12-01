@@ -387,6 +387,15 @@ describe("chainContinues", () => {
     }
   });
 
+  it("waits for the loop's own record when asked to", () => {
+    const queued = { ...result("retry"), recorded: false };
+    expect(chainContinues(queued)).toBe(true);
+    expect(chainContinues(queued, { recorded: true })).toBe(false);
+    expect(chainContinues(result("retry"), { recorded: true })).toBe(true);
+    expect(chainContinues({ ...queued, outcome: "replayed" }, { recorded: true })).toBe(true);
+    expect(headlineOf(queued, {}).hint).toBe("Start was not sent: start the loop once the retry is recorded.");
+  });
+
   it("stops after a failure to send", () => {
     expect(chainContinues({ failed: { kind: "Failed", message: "HTTP 500", status: 500 } })).toBe(false);
   });
@@ -444,6 +453,12 @@ describe("settledBy", () => {
     expect(settledBy(result("arm-gate"), { phase: "review" }, view({ gates: [gate("review")] }))).toBe(true);
     expect(settledBy(result("arm-gate"), { phase: "review" }, view({ gates: [gate("verify")] }))).toBe(false);
     expect(settledBy(result("disarm-gate"), { phase: "review" }, view({ gates: [gate("verify")] }))).toBe(true);
+  });
+
+  it("never settles an answer from a run the control view no longer shows", () => {
+    const replaced = (over: Partial<ControlView>) => ({ ...gates(view(over)), run: "run-2" }) as ControlView;
+    expect(settledBy(result("pause"), {}, replaced({ hold: hold() }))).toBe(false);
+    expect(settledBy(result("pause"), {}, { ...gates(view({ hold: hold() })), run: "run-1" } as ControlView)).toBe(true);
   });
 
   it("never settles anything but an applied channel command", () => {
