@@ -110,6 +110,7 @@ import {
   type SetupForm,
 } from "./settings-form-model";
 import { promptsModel, type PromptBody } from "./prompts-model";
+import { LOCAL_ONLY } from "./remote-model";
 import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings } from "./use-reads";
@@ -134,10 +135,11 @@ export function ProjectSettings({ project }: { project: string }) {
   const settings = useProjectSettings(project);
   const read = settings.read;
   const view = read.state === "loading" ? null : read.data;
-  const remote = isRemote();
   const proposing = useCommand("/api/settings/project");
-  // Every config edit is one route, so its lock is the whole draft's.
+  // Every config edit is one route, so its lock is the whole draft's; locked
+  // as local-only, this is the remote page, where every write here is.
   const readOnly = proposing.disabled;
+  const remote = proposing.why === LOCAL_ONLY;
   const gateRun = useGateRun(project);
 
   // Seeded per snapshot: a new read replaces a draft only while it holds no
