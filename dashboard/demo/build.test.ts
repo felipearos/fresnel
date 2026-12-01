@@ -78,4 +78,13 @@ describe("the folder the build empties", () => {
     writeFileSync(join(earlier, "index.html"), `<html><head>${DEMO_META}</head></html>`);
     expect(await safeToEmpty(earlier)).toBe(true);
   });
+
+  it("refuses the demo's own folder and every folder holding it, though its index.html is flagged", async () => {
+    expect(await safeToEmpty(DEMO)).toBe(false);
+    expect(await safeToEmpty(join(DEMO, ".."))).toBe(false);
+    expect(await safeToEmpty(join(DEMO, "..", ".."))).toBe(false);
+    const before = readdirSync(DEMO).sort();
+    expect(() => execFileSync(bunPath(), [join(DEMO, "build.ts"), DEMO], { stdio: "pipe" })).toThrow(/holds no earlier demo build|demo's own source/);
+    expect(readdirSync(DEMO).sort()).toEqual(before);
+  });
 });

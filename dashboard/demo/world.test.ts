@@ -59,6 +59,30 @@ describe("the demo world", () => {
     expect([...issues].some((issue) => issue > (first.issue ?? Number.POSITIVE_INFINITY))).toBe(true);
   });
 
+  it("reads each ticket's PR beside the frontier: testing while it waits on CI, merged once it lands", () => {
+    let world = createWorld(DEMO_SEED);
+    let waiting: { issue: number; pr: number } | null = null;
+    for (let minute = 0; minute < 60 && waiting === null; minute++) {
+      world = advance(world, MINUTE);
+      const { facts, loop } = shown(world);
+      if (loop.phase !== "finish") continue;
+      const pull = facts.snapshot.frontier?.prs?.find((entry) => entry.issue === loop.issue);
+      expect(pull).toMatchObject({ state: "testing", mergedAt: null });
+      waiting = { issue: loop.issue!, pr: pull!.pr };
+    }
+    expect(waiting).not.toBeNull();
+    const shipped = waiting!;
+    for (let minute = 0; minute < 60; minute++) {
+      world = advance(world, MINUTE);
+      const pull = shown(world).facts.snapshot.frontier?.prs?.find((entry) => entry.issue === shipped.issue);
+      if (pull?.state !== "merged") continue;
+      expect(pull).toMatchObject({ pr: shipped.pr, draft: false });
+      expect(pull.mergedAt).not.toBeNull();
+      return;
+    }
+    throw new Error(`PR #${shipped.pr} never read as merged`);
+  });
+
   it("reads the same world however the clock was stepped", () => {
     const total = 47 * MINUTE + 1234;
     const once = advance(createWorld(DEMO_SEED), total);

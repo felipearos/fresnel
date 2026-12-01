@@ -219,18 +219,18 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       case "/api/notifications":
         return json(notificationsOf(facts, generatedAt));
       case "/api/setup":
-        return json({ project: facts.project.id, status: "ready", baseBranch: "main", pr: null } satisfies ProjectSetupView);
+        return json(facts.setup satisfies ProjectSetupView);
       case "/api/agents":
         // The roster as the world holds it, every agent set up: nothing is pending in the demo.
         return json({
           project: facts.project.id,
-          baseBranch: "main",
+          baseBranch: facts.setup.baseBranch,
           pending: [],
           roster: facts.snapshot.roster.map(({ name, role }) => ({ name, role })),
           problem: null,
         } satisfies AgentsView);
       case "/api/sleep":
-        return json({ asleep: false, since: null, why: null, by: null, problem: null } satisfies ProjectSleepView);
+        return json(facts.sleep satisfies ProjectSleepView);
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.

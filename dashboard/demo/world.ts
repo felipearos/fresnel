@@ -19,7 +19,10 @@ import {
   type IssueHistoryView,
   type JournalEntryView,
   type Phase,
+  type ProjectSetupView,
+  type ProjectSleepView,
   type ProjectView,
+  type PullStatusView,
   type RuntimeLoop,
   type RuntimeSnapshot,
 } from "../contracts";
@@ -41,9 +44,14 @@ export interface DemoProjectFacts {
   project: ProjectView;
   snapshot: RuntimeSnapshot;
   controls: Record<string, ControlStatusRead>;
+  /** The project's setup as the onboarding CLI reports it: the demo project is set up. */
+  setup: ProjectSetupView;
+  /** The project's sleep as the sleep CLI reports it: the demo never sleeps. */
+  sleep: ProjectSleepView;
 }
 
 const PROJECT_ID = "tiny-cli";
+const BASE_BRANCH = "main";
 const REPO_URL = "https://github.com/example-org/tiny-cli";
 const LOOP = "ralph";
 const RUN = `run-${LOOP}-01`;
@@ -382,7 +390,7 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
             ],
       github: active === null ? [] : [{ issue: active.issue, title: active.title, loop: LOOP }],
     },
-    frontier: { readAt: now, view: frontierView(world.seed, runs, active), problem: null },
+    frontier: { readAt: now, view: frontierView(world.seed, runs, active), problem: null, prs: pullsOf(merged, active, phase, stamp) },
     tracker: { kind: "github", prefix: "#", link: `${REPO_URL}/issues/{n}` },
     plugins: [],
   };
@@ -406,7 +414,28 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   };
 
   const project: ProjectView = { id: PROJECT_ID, path: "/home/demo/tiny-cli", addedAt: stamp(0), source: "local" };
-  return [{ project, snapshot, controls }];
+  const setup: ProjectSetupView = { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
+  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
+  return [{ project, snapshot, controls, setup, sleep }];
+}
+
+/**
+ * Where each ticket's PR stands, as the live adapter reads it beside the
+ * frontier: the PR in hand while it waits on CI, and every merged one with
+ * when it landed. Without it the backlog cannot mark a shipped ticket merged.
+ */
+function pullsOf(
+  merged: readonly TicketRun[],
+  active: TicketRun | null,
+  phase: Phase | null,
+  stamp: (simMs: number) => string,
+): PullStatusView[] {
+  return [
+    ...(active !== null && phase === "finish"
+      ? [{ issue: active.issue, pr: active.pr, state: "testing" as const, draft: false, mergedAt: null }]
+      : []),
+    ...merged.map((run) => ({ issue: run.issue, pr: run.pr, state: "merged" as const, draft: false, mergedAt: stamp(run.mergeAt) })),
+  ];
 }
 
 /** The backlog as `frontier/next-tasks.ts` would draw it: every open, unclaimed issue ready, the claim in flight. */

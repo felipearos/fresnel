@@ -12,8 +12,8 @@
  * page for an unknown path opens a deep link (`/p/tiny-cli/loops/ralph`) in
  * the app, whose router then draws the right view.
  */
-import { copyFile, readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { copyFile, readdir, readFile, realpath } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The demo's folder, Vite's root for this build. */
@@ -24,12 +24,25 @@ export const DEFAULT_OUT_DIR = join(DEMO_ROOT, "dist");
 /** The demo document's own flag: a folder whose index.html carries it is an earlier demo build. */
 const DEMO_META = '<meta name="ralph-demo" content="1"';
 
+/** The path with its symlinks resolved, or as given when it does not exist yet. */
+async function real(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 /**
  * Whether the build may empty `outDir`: it is missing or empty, or it holds
  * an earlier demo build. Anything else is somebody's folder (`.`, a site's
- * root) and is refused rather than wiped.
+ * root) and is refused rather than wiped. The demo's own folder, or any folder
+ * holding it, is refused first: its `index.html` carries the demo's flag too,
+ * and emptying it would delete the source the build reads.
  */
 export async function safeToEmpty(outDir: string): Promise<boolean> {
+  const fromOut = relative(await real(outDir), await real(DEMO_ROOT));
+  if (fromOut === "" || (fromOut !== ".." && !fromOut.startsWith(`..${sep}`) && !fromOut.startsWith("/"))) return false;
   let entries: string[];
   try {
     entries = await readdir(outDir);

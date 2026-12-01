@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { createDemoRouter, DEMO_MAX_AGE_MS, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { createWorld, DEMO_SEED, factsOf } from "./world";
 
 const BASE = "http://demo.local";
 /** A fixed real instant the demo's clock starts from. */
@@ -60,6 +61,17 @@ describe("the demo router", () => {
     const scoped = await read(router, "/api/p/tiny-cli/loops");
     expect(scoped.status).toBe(200);
     expect((await read(router, "/api/loops")).body).toBe(scoped.body);
+  });
+
+  it("answers setup, sleep and agents from the world's facts, not from literals of its own", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    const [facts] = factsOf(createWorld(DEMO_SEED), T0);
+    expect(JSON.parse((await read(router, "/api/p/tiny-cli/setup")).body)).toEqual(facts!.setup);
+    expect(JSON.parse((await read(router, "/api/p/tiny-cli/sleep")).body)).toEqual(facts!.sleep);
+    const agents = JSON.parse((await read(router, "/api/p/tiny-cli/agents")).body);
+    expect(agents).toMatchObject({ project: facts!.project.id, baseBranch: facts!.setup.baseBranch, pending: [], problem: null });
+    expect(agents.roster).toEqual(facts!.snapshot.roster.map(({ name, role }) => ({ name, role })));
   });
 
   it("ships a ticket end to end and claims the next", async () => {
