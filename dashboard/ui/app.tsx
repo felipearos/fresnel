@@ -145,6 +145,7 @@ import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ProjectSidePanel, usePanelState } from "./side-panel";
 import { typingOrBusy } from "./key-guard";
@@ -1997,7 +1998,9 @@ function ProjectApp({
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
   // The side panel: per-project tabs, and the split's width remembered across visits.
   const [panel, setPanel] = usePanelState(project);
-  const panelOpen = panel.open && screen.page !== "factory";
+  // A phone has no room beside the page: the panel needs 360px and the page 420px.
+  const mobile = useIsMobile() === true;
+  const panelOpen = panel.open && !mobile && screen.page !== "factory";
   const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
   const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
   useEffect(() => {
@@ -2063,7 +2066,7 @@ function ProjectApp({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className={cn("size-8", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
+                    className={cn("hidden size-8 md:inline-flex", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
                     aria-label="Toggle side panel"
                     aria-pressed={panelOpen}
                     title="Tickets and pull requests  ]"
@@ -2096,7 +2099,7 @@ function ProjectApp({
               defaultLayout={split.defaultLayout}
               onLayoutChanged={split.onLayoutChanged}
             >
-              <ResizablePanel id="page" minSize={PAGE_MIN_SIZE} className="flex min-w-0 flex-col" style={{ overflow: "visible", maxHeight: "none" }}>
+              <ResizablePanel id="page" minSize={panelOpen ? PAGE_MIN_SIZE : undefined} className="flex min-w-0 flex-col" style={{ overflow: "visible", maxHeight: "none" }}>
                 <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
                   {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
                   <ProjectPageContext.Provider value={page}>
