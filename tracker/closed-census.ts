@@ -185,6 +185,14 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
   // closed issue, which only the full read knows; without it an old child
   // falls out early and its spec could look childless.
   if (cache.issues.length >= limit && merged.size < limit) return fullRead();
+  // Likewise an old issue closing below the oldest one a full census holds:
+  // whether it belongs in the newest `limit` is the full read's to say, and
+  // a reopen in the same window would otherwise trade it for a real child.
+  if (cache.issues.length >= limit) {
+    const oldest = Math.min(...cache.issues.map((issue) => issue.number));
+    const closedBelow = changed.some((issue) => issue.state.toUpperCase() === "CLOSED" && issue.number < oldest);
+    if (closedBelow) return fullRead();
+  }
   // Newest first and cut to the bound, so the oldest fall out as they do in the full read.
   const issues = [...merged.values()].sort((a, b) => b.number - a.number).slice(0, limit);
   save(issues, cache.fullAt);

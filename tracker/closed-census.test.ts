@@ -228,6 +228,26 @@ describe("the GitHub closed census through the cache", () => {
     expect(result).toEqual([issue(2), issue(1)]);
   });
 
+  it("reads in full when a full census sees an issue below its oldest close", async () => {
+    const store = memoryStore(cacheText([issue(30), issue(20)]));
+    const calls: string[] = [];
+    await syncClosedIssues({
+      store,
+      scope: REPO,
+      limit: 2,
+      now: () => T0,
+      full: async () => {
+        calls.push("full");
+        return [issue(20), issue(19)];
+      },
+      delta: async () => {
+        calls.push("delta");
+        return [{ ...issue(30), state: "open" }, { ...issue(3), state: "closed" }];
+      },
+    });
+    expect(calls).toEqual(["delta", "full"]);
+  });
+
   it("cuts a merged result to the limit, newest first", async () => {
     const store = memoryStore(cacheText([issue(3), issue(2), issue(1)]));
     const result = await syncClosedIssues({
