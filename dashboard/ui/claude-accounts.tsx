@@ -1,20 +1,24 @@
 /**
- * Claude accounts, on the project's Settings page: the accounts this machine
- * has (registered, and found but not yet registered), adding and removing
- * them, and a pair of dropdowns per row — the project and each agent — for
- * which account it runs on and what happens when that account is out of
- * usage. Every change goes through `POST /api/claude-accounts`, which runs
- * the harness's `claude-account.ts`; the agents pick a change up before their
+ * Claude accounts, on the project's Settings page, in two tabs. **Agents**:
+ * which account the project and each agent runs on and what happens when
+ * that account is out of usage, with an alert for a spent account agents
+ * wait on. **Accounts**: the accounts this machine has, registered and
+ * found, adding, logging in, retrying and removing them. It opens on
+ * Accounts while none is registered, since nothing can be assigned before.
+ *
+ * Every change goes through `POST /api/claude-accounts`, which runs the
+ * harness's `claude-account.ts`; the agents pick a change up before their
  * next iteration, with no commit and no restart.
  *
  * Local only, like the route: the accounts live on this machine.
  */
-import { useEffect, useState } from "react";
-import { Copy, Plus, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Clock, Copy, KeyRound, LoaderCircle, Plus, RotateCcw, SquareTerminal, Undo2 } from "lucide-react";
 
 import {
   CLAUDE_ACCOUNT_NAME_PATTERN,
   CLAUDE_ACCOUNTS_PROJECT_TARGET,
+  type ClaudeAccountDetectedView,
   type ClaudeAccountsAnswer,
   type ClaudeAccountsRequest,
   type ClaudeAccountsTargetView,
@@ -25,31 +29,49 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { Confirming } from "./agents";
+import { FormSection } from "./form-section";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
 import {
+  ALL_AGENTS,
   accountOptions,
+  attentionCount,
   choiceLine,
   defaultDir,
   ENV,
+  formAfterAccountPick,
   formChanged,
   formFromTarget,
+  foundWho,
   INHERIT,
+  inheritedPolicyLine,
+  isLimited,
   limitOptions,
   loginCommand,
+  normalizeName,
+  removalImpact,
   requestFromForm,
+  savedLine,
   sourceLabel,
+  spentAlerts,
+  timeLeft,
   unregistered,
+  waitingOn,
   type RowForm,
+  type SpentAlert,
 } from "./claude-accounts-model";
 import { Dot, TONE_TEXT } from "./shell-parts";
 import { useClaudeAccounts } from "./use-reads";
 
 const PATH = "/api/claude-accounts";
+/** How long a "Saved" line and its Undo stay on a row. */
+const SAVED_MS = 8_000;
 
 type Said = { ok: boolean; text: string } | null;
+type Tab = "agents" | "accounts";
 
 /** Send one change and settle it to a line to show; the read is refreshed whatever the answer. */
 function useAccountsCommand(project: string, refresh: () => void) {
@@ -62,7 +84,16 @@ function useAccountsCommand(project: string, refresh: () => void) {
     if (answer === null) return { ok: false, text: "The server answered nothing" };
     return { ok: answer.ok, text: answer.message };
   };
-  return { ...command, run };
+  /** Several changes in order, stopping at the first refusal: "Register all", "Switch them". */
+  const runAll = async (requests: readonly ClaudeAccountsRequest[]): Promise<Said> => {
+    let last: Said = null;
+    for (const request of requests) {
+      last = await run(request);
+      if (last === null || !last.ok) return last;
+    }
+    return last;
+  };
+  return { ...command, run, runAll };
 }
 
 function SaidLine({ said }: { said: Said }) {
@@ -70,89 +101,152 @@ function SaidLine({ said }: { said: Said }) {
   return <span className={cn("text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</span>;
 }
 
-export function ClaudeAccounts({ project }: { project: string }) {
+/** A count beside a tab's name; nothing at zero. */
+const TabCount = ({ count }: { count: number }) =>
+  count <= 0 ? null : <span className="ml-1.5 rounded-full bg-status-warn/20 px-1.5 text-[10px] text-status-warn tabular-nums">{count}</span>;
+
+export function ClaudeAccounts({ project, id, className }: { project: string; id?: string; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
+  const [picked, setPicked] = useState<Tab | null>(null);
   // Loading, the remote page (which reads nothing), or a server without the route.
   if (read.state === "loading") return null;
   if (read.state === "error" && read.status === 404) return null;
   // A failed poll after a good one keeps the last answer.
   const view: ClaudeAccountsView | null = read.data;
+  const now = Date.now();
+  // Nothing can be assigned before an account exists, so a first visit opens on Accounts.
+  const tab: Tab = picked ?? (view !== null && view.accounts.length === 0 ? "accounts" : "agents");
   return (
-    <div className="space-y-4" aria-label="Claude accounts">
-      <div className="space-y-1">
-        <h2 className="text-sm font-semibold">Claude accounts</h2>
-        <p className="text-sm text-muted-foreground">
-          The Claude Code accounts this machine is logged in to, and which one each agent of the project runs on. A change applies at each agent's next
-          iteration; nothing is committed and no agent restarts.
-        </p>
+    <FormSection
+      id={id}
+      className={className}
+      title="Claude accounts"
+      blurb="Which Claude login each agent runs on."
+      icon={KeyRound}
+      help="The accounts live on this machine. A change applies at each agent's next iteration: nothing is committed and no agent restarts."
+    >
+      <div className="space-y-3" aria-label="Claude accounts">
         <LocalOnlyNote route={PATH} />
+        {view === null ? (
+          <p className={cn("text-xs", TONE_TEXT.bad)}>{read.state === "error" ? read.message : "Unreadable"}</p>
+        ) : view.problem !== null ? (
+          <p className={cn("text-xs", TONE_TEXT.bad)}>{view.problem}</p>
+        ) : (
+          <>
+            {view.problems.length > 0 && (
+              <ul className={cn("list-disc space-y-0.5 pl-4 text-xs", TONE_TEXT.warn)}>
+                {view.problems.map((problem) => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            )}
+            <Tabs value={tab} onValueChange={(next) => setPicked(next as Tab)} className="gap-3">
+              <TabsList variant="line" className="h-auto justify-start gap-1 p-0" aria-label="Claude accounts screen">
+                <TabsTrigger value="agents" className="h-7 flex-none px-2.5">
+                  Agents
+                </TabsTrigger>
+                <TabsTrigger value="accounts" className="h-7 flex-none px-2.5">
+                  Accounts
+                  <TabCount count={attentionCount(view.accounts, now)} />
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value="agents" className="space-y-3">
+                <Alerts project={project} view={view} now={now} refresh={refresh} onOpenAccounts={() => setPicked("accounts")} />
+                <Assignments project={project} view={view} now={now} refresh={refresh} onOpenAccounts={() => setPicked("accounts")} />
+              </TabsContent>
+              <TabsContent value="accounts">
+                <Accounts project={project} view={view} now={now} refresh={refresh} />
+              </TabsContent>
+            </Tabs>
+          </>
+        )}
       </div>
-      {view === null ? (
-        <p className={cn("text-xs", TONE_TEXT.bad)}>{read.state === "error" ? read.message : "Unreadable"}</p>
-      ) : view.problem !== null ? (
-        <p className={cn("text-xs", TONE_TEXT.bad)}>{view.problem}</p>
-      ) : (
-        <>
-          {view.problems.length > 0 && (
-            <ul className={cn("list-disc space-y-0.5 pl-4 text-xs", TONE_TEXT.warn)}>
-              {view.problems.map((problem) => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
-          )}
-          <Assignments project={project} view={view} refresh={refresh} />
-          <Accounts project={project} view={view} refresh={refresh} />
-        </>
-      )}
+    </FormSection>
+  );
+}
+
+/* ------------------------------------------------------------ agents tab */
+
+/** A spent account agents wait on, where the operator assigns accounts, with the fix beside it. */
+function Alerts({ project, view, now, refresh, onOpenAccounts }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void; onOpenAccounts: () => void }) {
+  const alerts = spentAlerts(view, now);
+  if (alerts.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {alerts.map((alert) => (
+        <SpentAlertCard key={alert.account} project={project} alert={alert} now={now} refresh={refresh} onOpenAccounts={onOpenAccounts} />
+      ))}
     </div>
   );
 }
 
-/* ------------------------------------------------------------ assignments */
+function SpentAlertCard({ project, alert, now, refresh, onOpenAccounts }: { project: string; alert: SpentAlert; now: number; refresh: () => void; onOpenAccounts: () => void }) {
+  const command = useAccountsCommand(project, refresh);
+  const [said, setSaid] = useState<Said>(null);
+  const busy = command.disabled || command.pending;
+  const who = alert.loops.length === 1 ? `${alert.loops[0]} is waiting` : `${alert.loops.join(", ")} are waiting`;
+  return (
+    <div role="alert" className="space-y-2 rounded-md border border-status-warn/50 bg-status-warn/10 p-3 text-sm">
+      <div>
+        <div className={cn("flex items-center gap-1.5 font-medium", TONE_TEXT.warn)}>
+          <Clock className="size-3.5" />
+          {alert.account} is out of usage · resets in {timeLeft(alert.until, now)}
+        </div>
+        <div className="text-xs text-muted-foreground">{who}.</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {alert.switchTo !== null ? (
+          <Button size="sm" variant="outline" disabled={busy} title={command.why ?? undefined} onClick={() => void command.runAll(alert.requests).then(setSaid)}>
+            {command.pending ? "Switching…" : `Switch ${alert.loops.length === 1 ? "it" : "them"} to ${alert.switchTo}`}
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" onClick={onOpenAccounts}>
+            No other account is free: add one
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          title="Use this if the limit was lifted early (new plan, extra usage)"
+          onClick={() => void command.run({ action: "clear-limit", name: alert.account }).then(setSaid)}
+        >
+          <RotateCcw className="size-3.5" />
+          Try again now
+        </Button>
+        <SaidLine said={said} />
+      </div>
+    </div>
+  );
+}
 
-function Assignments({ project, view, refresh }: { project: string; view: ClaudeAccountsView; refresh: () => void }) {
+function Assignments({ project, view, now, refresh, onOpenAccounts }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void; onOpenAccounts: () => void }) {
   if (view.accounts.length === 0) {
-    return <p className="text-xs text-muted-foreground">Register an account below to choose which one the agents run on.</p>;
+    return (
+      <div className="space-y-2 text-xs text-muted-foreground">
+        <p>Every agent runs on the machine login. Add an account to run agents on another one.</p>
+        <Button size="sm" variant="outline" onClick={onOpenAccounts}>
+          <Plus className="size-3.5" />
+          Add an account
+        </Button>
+      </div>
+    );
   }
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-medium">Which account each agent runs on</h3>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Agent</TableHead>
-            <TableHead>Account</TableHead>
-            <TableHead>When it is out of usage</TableHead>
-            <TableHead>Now</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <AssignmentRow
-            project={project}
-            label="All agents"
-            target={CLAUDE_ACCOUNTS_PROJECT_TARGET}
-            loop={false}
-            own={false}
-            state={view.project}
-            accounts={view.accounts}
-            refresh={refresh}
-          />
-          {view.loops.map((loop) => (
-            <AssignmentRow
-              key={loop.loop}
-              project={project}
-              label={loop.loop}
-              target={loop.loop}
-              loop
-              own={loop.own}
-              state={loop}
-              accounts={view.accounts}
-              refresh={refresh}
-            />
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Agent</TableHead>
+          <TableHead>Account</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <AssignmentRow project={project} label={ALL_AGENTS} target={CLAUDE_ACCOUNTS_PROJECT_TARGET} loop={false} own={false} state={view.project} view={view} now={now} refresh={refresh} />
+        {view.loops.map((loop) => (
+          <AssignmentRow key={loop.loop} project={project} label={loop.loop} target={loop.loop} loop own={loop.own} state={loop} view={view} now={now} refresh={refresh} />
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -163,7 +257,8 @@ function AssignmentRow({
   loop,
   own,
   state,
-  accounts,
+  view,
+  now,
   refresh,
 }: {
   project: string;
@@ -172,78 +267,194 @@ function AssignmentRow({
   loop: boolean;
   own: boolean;
   state: ClaudeAccountsTargetView | null;
-  accounts: ClaudeAccountView[];
+  view: ClaudeAccountsView;
+  now: number;
   refresh: () => void;
 }) {
+  const accounts = view.accounts;
   const initial = formFromTarget(state, loop, own, accounts);
   const [form, setForm] = useState<RowForm>(initial);
   const [said, setSaid] = useState<Said>(null);
+  /** The form before the last saved change, for Undo while the "Saved" line shows. */
+  const [undo, setUndo] = useState<RowForm | null>(null);
   const command = useAccountsCommand(project, refresh);
   const key = `${initial.account}|${initial.onLimit}`;
   // Seeded per read, so a pick shows at once and the next read confirms it.
   useEffect(() => {
     setForm(initial);
   }, [key]);
+  // A success line fades; a refusal stays until the next change.
+  useEffect(() => {
+    if (said === null || !said.ok) return;
+    const timer = setTimeout(() => {
+      setSaid(null);
+      setUndo(null);
+    }, SAVED_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
 
-  const save = async (next: RowForm) => {
+  const save = async (next: RowForm, undoing = false) => {
     setForm(next);
     if (!formChanged(initial, next)) return;
+    const before = initial;
     setSaid(null);
+    setUndo(null);
     const answer = await command.run(requestFromForm(target, next, accounts));
-    setSaid(answer !== null && answer.ok ? null : answer);
+    if (answer !== null && answer.ok) {
+      setSaid({ ok: true, text: undoing ? "Undone" : savedLine(label, next, view.project) });
+      setUndo(undoing ? null : before);
+    } else {
+      setSaid(answer);
+    }
   };
   const picked = form.account !== INHERIT && form.account !== ENV;
-  const now = state === null ? null : choiceLine(state.choice);
+  // A short local time: the full one is the line's title, and the Accounts tab says how long is left.
+  const current = state === null ? null : choiceLine(state.choice, (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   const disabled = command.disabled || command.pending;
+  const options = accountOptions(accounts, loop, { project: view.project, detected: view.detected, now });
   return (
     <TableRow>
-      <TableCell className="font-medium">
+      <TableCell className="align-top font-medium">
         {loop ? <span className="font-mono">{label}</span> : label}
-        {state !== null && state.source !== "none" && <div className="text-xs font-normal text-muted-foreground">{sourceLabel(state.source)}</div>}
+        {current !== null && (
+          <div className={cn("flex min-w-36 items-center gap-1.5 text-xs font-normal whitespace-normal", TONE_TEXT[current.tone])} title={state?.choice.detail}>
+            <Dot tone={current.tone} />
+            {command.pending ? "Saving…" : current.text}
+          </div>
+        )}
       </TableCell>
-      <TableCell>
-        <Select
-          value={form.account}
-          disabled={disabled}
-          onValueChange={(account) => void save({ account, onLimit: form.onLimit === "" ? "wait" : limitKept(form.onLimit, account) })}
-        >
-          <SelectTrigger size="sm" className="w-64" aria-label={`Account for ${label}`} title={command.why ?? undefined}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {accountOptions(accounts, loop).map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </TableCell>
-      <TableCell>
-        {picked ? (
-          <Select value={form.onLimit} disabled={disabled} onValueChange={(onLimit) => void save({ ...form, onLimit })}>
-            <SelectTrigger size="sm" className="w-56" aria-label={`When ${label}'s account is out of usage`}>
+      <TableCell className="space-y-1.5 align-top">
+        <div>
+          <Select value={form.account} disabled={disabled} onValueChange={(account) => void save(formAfterAccountPick(form, account, accounts))}>
+            <SelectTrigger size="sm" className="w-72 max-w-full" aria-label={`Account for ${label}`} title={command.why ?? undefined}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {limitOptions(accounts, form.account).map((option) => (
-                <SelectItem key={option.value} value={option.value}>
+              {options.map((option) => (
+                <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
                   {option.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-        ) : (
-          <span className="text-xs text-muted-foreground">—</span>
-        )}
+          {state !== null && <div className="mt-0.5 text-xs text-muted-foreground">{sourceLabel(state.source, loop)}</div>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>If out of usage:</span>
+          {picked ? (
+            <Select value={form.onLimit} disabled={disabled} onValueChange={(onLimit) => void save({ ...form, onLimit })}>
+              <SelectTrigger size="sm" className="w-52 max-w-full" aria-label={`When ${label}'s account is out of usage`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {limitOptions(accounts, form.account).map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="whitespace-normal">{inheritedPolicyLine(loop, view.project, accounts, form)}</span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1 whitespace-normal">
+          <SaidLine said={said} />
+          {undo !== null && said?.ok === true && (
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-xs" disabled={disabled} onClick={() => void save(undo, true)}>
+              <Undo2 className="size-3" />
+              Undo
+            </Button>
+          )}
+        </div>
       </TableCell>
-      <TableCell>
-        {now !== null && (
-          <span className={cn("inline-flex items-center gap-1.5 text-xs", TONE_TEXT[now.tone])} title={state?.choice.detail}>
-            <Dot tone={now.tone} />
-            {command.pending ? "Saving…" : now.text}
-          </span>
+    </TableRow>
+  );
+}
+
+/* ---------------------------------------------------------- accounts tab */
+
+function Accounts({ project, view, now, refresh }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void }) {
+  const found = unregistered(view.detected);
+  const registerAll = useAccountsCommand(project, refresh);
+  const [said, setSaid] = useState<Said>(null);
+  const taken = new Set(view.accounts.map((account) => account.name));
+  return (
+    <div className="space-y-3">
+      {view.accounts.length === 0 && found.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No account yet. Add one below, then log it in.</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Account</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {view.accounts.map((account) => (
+              <AccountRow key={account.name} project={project} account={account} view={view} now={now} refresh={refresh} />
+            ))}
+            {found.map((entry) => (
+              <FoundRow key={entry.configDir} project={project} entry={entry} taken={taken} refresh={refresh} />
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {found.length > 1 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={registerAll.disabled || registerAll.pending}
+            title={registerAll.why ?? undefined}
+            onClick={() =>
+              void registerAll.runAll(found.map((entry) => ({ action: "add", name: entry.suggestedName, dir: entry.configDir }))).then(setSaid)
+            }
+          >
+            <Plus className="size-3.5" />
+            {registerAll.pending ? "Registering…" : `Register all found (${found.length})`}
+          </Button>
         )}
+        <SaidLine said={said} />
+      </div>
+      <NewAccount project={project} refresh={refresh} />
+    </div>
+  );
+}
+
+/** A Claude directory found on this machine, not registered yet: one click registers it under its suggested name. */
+function FoundRow({ project, entry, taken, refresh }: { project: string; entry: ClaudeAccountDetectedView; taken: ReadonlySet<string>; refresh: () => void }) {
+  const command = useAccountsCommand(project, refresh);
+  const [said, setSaid] = useState<Said>(null);
+  const [name, setName] = useState(entry.suggestedName);
+  const typed = normalizeName(name);
+  const nameOk = CLAUDE_ACCOUNT_NAME_PATTERN.test(typed) && !taken.has(typed);
+  return (
+    <TableRow className="text-muted-foreground">
+      <TableCell className="align-top">
+        <Input
+          className="h-7 w-40 font-mono text-xs"
+          aria-label={`Name for ${entry.configDir}`}
+          value={name}
+          disabled={command.disabled}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <div className="mt-0.5 text-xs">{foundWho(entry)}</div>
+        <div className="font-mono text-xs">{entry.configDir}</div>
+      </TableCell>
+      <TableCell className="space-y-1.5 align-top text-xs whitespace-normal">
+        <div>Found on this machine, not registered</div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!nameOk || command.disabled || command.pending}
+          title={command.why ?? undefined}
+          onClick={() => void command.run({ action: "add", name: typed, dir: entry.configDir }).then(setSaid)}
+        >
+          <Plus className="size-3.5" />
+          {command.pending ? "Registering…" : "Register"}
+        </Button>
         <div>
           <SaidLine said={said} />
         </div>
@@ -252,119 +463,89 @@ function AssignmentRow({
   );
 }
 
-/** A limit policy that names the account just picked as its fallback makes no sense: fall back to waiting. */
-function limitKept(onLimit: string, account: string): string {
-  return onLimit === `next:${account}` ? "wait" : onLimit;
-}
-
-/* --------------------------------------------------------------- accounts */
-
-function Accounts({ project, view, refresh }: { project: string; view: ClaudeAccountsView; refresh: () => void }) {
-  const found = unregistered(view.detected);
-  return (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <h3 className="text-sm font-medium">Accounts on this machine</h3>
-        {view.accounts.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No account registered yet.</p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Logged in as</TableHead>
-                <TableHead>Directory</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {view.accounts.map((account) => (
-                <AccountRow key={account.name} project={project} account={account} refresh={refresh} />
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </div>
-      {found.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-sm font-medium">Found on this machine, not registered</h3>
-          <div className="space-y-2">
-            {found.map((entry) => (
-              <AddAccount
-                key={entry.configDir}
-                project={project}
-                refresh={refresh}
-                initialName={entry.suggestedName}
-                dir={entry.configDir}
-                who={entry.email === null ? (entry.loggedIn ? "logged in" : "not logged in") : `${entry.email}${entry.organization === null ? "" : ` (${entry.organization})`}`}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="space-y-2">
-        <h3 className="text-sm font-medium">Add another account</h3>
-        <AddAccount project={project} refresh={refresh} initialName="" dir={null} who={null} />
-      </div>
-    </div>
-  );
-}
-
-function AccountRow({ project, account, refresh }: { project: string; account: ClaudeAccountView; refresh: () => void }) {
+function AccountRow({ project, account, view, now, refresh }: { project: string; account: ClaudeAccountView; view: ClaudeAccountsView; now: number; refresh: () => void }) {
   const command = useAccountsCommand(project, refresh);
   const [said, setSaid] = useState<Said>(null);
   const [copied, setCopied] = useState(false);
-  const limited = account.limitedUntil !== null;
+  const limited = isLimited(account, now);
+  // Say so when a login finishes in the terminal: the next read flips the row, and nothing else would.
+  const wasLoggedIn = useRef(account.loggedIn);
+  useEffect(() => {
+    if (!wasLoggedIn.current && account.loggedIn) setSaid({ ok: true, text: `Logged in${account.email === null ? "" : ` as ${account.email}`}` });
+    wasLoggedIn.current = account.loggedIn;
+  }, [account.loggedIn, account.email]);
+  const waiting = limited ? waitingOn(view, account.name) : [];
+  const impact = removalImpact(view, account.name);
+  const busy = command.disabled || command.pending;
   return (
     <TableRow>
-      <TableCell className="font-mono">{account.name}</TableCell>
-      <TableCell className="text-xs">
-        {account.email ?? <span className="text-muted-foreground">—</span>}
-        {account.organization !== null && <div className="text-muted-foreground">{account.organization}</div>}
+      <TableCell className="align-top">
+        <div className="font-mono">{account.name}</div>
+        <div className="text-xs">
+          {account.email ?? <span className="text-muted-foreground">not logged in</span>}
+          {account.organization !== null && <span className="text-muted-foreground"> · {account.organization}</span>}
+        </div>
+        <div className="font-mono text-xs text-muted-foreground">{account.configDir}</div>
       </TableCell>
-      <TableCell className="font-mono text-xs">{account.configDir}</TableCell>
-      <TableCell className="text-xs">
+      <TableCell className="space-y-1.5 align-top text-xs whitespace-normal">
         {!account.loggedIn ? (
-          <div className="space-y-1">
-            <span className={TONE_TEXT.warn}>Not logged in. In a terminal, run:</span>
-            <div className="flex items-center gap-1">
-              <code className="rounded bg-muted px-1 py-0.5">{loginCommand(account.configDir)}</code>
+          <>
+            <div className={TONE_TEXT.warn}>Not logged in</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" disabled={busy} title={command.why ?? undefined} onClick={() => void command.run({ action: "login", name: account.name }).then(setSaid)}>
+                <SquareTerminal className="size-3.5" />
+                {command.pending ? "Opening…" : "Log in…"}
+              </Button>
               <Button
-                size="icon"
+                size="sm"
                 variant="ghost"
-                className="size-6"
-                title="Copy"
+                title={`Copy: ${loginCommand(account.configDir)}`}
                 onClick={() => {
-                  void navigator.clipboard?.writeText(`CLAUDE_CONFIG_DIR=${account.configDir} claude`).then(() => setCopied(true));
+                  void navigator.clipboard?.writeText(loginCommand(account.configDir)).then(() => setCopied(true));
                 }}
               >
-                <Copy className="size-3" />
+                <Copy className="size-3.5" />
+                {copied ? "Copied" : "Copy command"}
               </Button>
-              {copied && <span className="text-muted-foreground">copied</span>}
             </div>
-          </div>
+            <div className="flex items-center gap-1 text-muted-foreground">
+              <LoaderCircle className="size-3 shrink-0 animate-spin" />
+              <span>
+                Then type <code className="rounded bg-muted px-1">/login</code>; this page updates by itself.
+              </span>
+            </div>
+          </>
         ) : limited ? (
-          <span className={TONE_TEXT.warn}>Out of usage until {new Date(account.limitedUntil!).toLocaleString()}</span>
+          <>
+            <div>
+              <span className={cn("inline-flex items-center gap-1", TONE_TEXT.warn)}>
+                <Clock className="size-3" />
+                Out of usage · resets in {timeLeft(account.limitedUntil!, now)}
+              </span>
+              <div className="text-muted-foreground">
+                {new Date(account.limitedUntil!).toLocaleString()}
+                {waiting.length > 0 && ` · ${waiting.join(", ")} waiting`}
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              title="Forget the spent-limit mark: agents try this account again at their next iteration"
+              onClick={() => void command.run({ action: "clear-limit", name: account.name }).then(setSaid)}
+            >
+              <RotateCcw className="size-3.5" />
+              Try again now
+            </Button>
+            <div className="text-muted-foreground">Use this if the limit was lifted early (new plan, extra usage).</div>
+          </>
         ) : (
-          <span className={TONE_TEXT.good}>Available</span>
+          <div className={TONE_TEXT.good}>Available</div>
         )}
-        <div>
-          <SaidLine said={said} />
-        </div>
-      </TableCell>
-      <TableCell className="space-x-2 text-right whitespace-nowrap">
-        {limited && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={command.disabled || command.pending}
-            title="Forget the spent-limit mark: agents try this account again at their next iteration"
-            onClick={() => void command.run({ action: "clear-limit", name: account.name }).then(setSaid)}
-          >
-            <RotateCcw className="size-3.5" />
-            Clear limit
-          </Button>
+        {said !== null && (
+          <div>
+            <SaidLine said={said} />
+          </div>
         )}
         <Confirming
           label="Remove"
@@ -372,11 +553,7 @@ function AccountRow({ project, account, refresh }: { project: string; account: C
           busy={command.pending}
           unavailable={command.disabled}
           why={command.why}
-          armedDetails={
-            <span className="text-xs text-muted-foreground">
-              Agents set to {account.name} skip it from their next iteration. Its login stays in {account.configDir}.
-            </span>
-          }
+          armedDetails={<RemovalDetails name={account.name} configDir={account.configDir} impact={impact} />}
           onConfirm={() => void command.run({ action: "remove", name: account.name }).then(setSaid)}
         />
       </TableCell>
@@ -384,74 +561,92 @@ function AccountRow({ project, account, refresh }: { project: string; account: C
   );
 }
 
-function AddAccount({
-  project,
-  refresh,
-  initialName,
-  dir,
-  who,
-}: {
-  project: string;
-  refresh: () => void;
-  initialName: string;
-  /** A found directory, fixed; null to type one. */
-  dir: string | null;
-  who: string | null;
-}) {
+function RemovalDetails({ name, configDir, impact }: { name: string; configDir: string; impact: ReturnType<typeof removalImpact> }) {
+  return (
+    <div className="space-y-1 text-left text-xs text-muted-foreground">
+      {impact.length === 0 ? (
+        <p>No agent uses {name}.</p>
+      ) : (
+        <ul className="space-y-0.5">
+          {impact.map((entry) => (
+            <li key={entry.who}>
+              <span className="font-mono text-foreground">{entry.who}</span> moves to{" "}
+              <span className={entry.toMachine ? TONE_TEXT.warn : "text-foreground"}>{entry.fallsTo}</span>
+              {entry.toMachine && " (nothing else in its rule)"}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p>The login stays in {configDir}, so it can be registered again later.</p>
+    </div>
+  );
+}
+
+/** A new account: a name is enough; the directory defaults to `~/.claude-<name>` and is typed only on request. */
+function NewAccount({ project, refresh }: { project: string; refresh: () => void }) {
   const command = useAccountsCommand(project, refresh);
-  const [name, setName] = useState(initialName);
+  const [name, setName] = useState("");
+  const [custom, setCustom] = useState(false);
   const [typedDir, setTypedDir] = useState("");
   const [said, setSaid] = useState<Said>(null);
-  const trimmed = name.trim();
-  const nameOk = CLAUDE_ACCOUNT_NAME_PATTERN.test(trimmed);
-  const target = dir ?? (typedDir.trim() === "" ? (nameOk ? defaultDir(trimmed) : "") : typedDir.trim());
+  const normalized = normalizeName(name);
+  const nameOk = CLAUDE_ACCOUNT_NAME_PATTERN.test(normalized);
+  const target = custom && typedDir.trim() !== "" ? typedDir.trim() : nameOk ? defaultDir(normalized) : "";
   const submit = async () => {
     setSaid(null);
-    const answer = await command.run({ action: "add", name: trimmed, dir: target });
-    setSaid(answer);
-    if (answer?.ok && dir === null) {
+    const answer = await command.run({ action: "add", name: normalized, dir: target });
+    setSaid(answer?.ok ? { ok: true, text: `Added ${normalized}. Log it in from its row above.` } : answer);
+    if (answer?.ok) {
       setName("");
       setTypedDir("");
+      setCustom(false);
     }
   };
   return (
     <form
-      className="flex flex-wrap items-center gap-2"
+      className="space-y-1.5"
       onSubmit={(event) => {
         event.preventDefault();
         if (nameOk && target !== "") void submit();
       }}
     >
-      {dir !== null && (
-        <span className="min-w-0 text-xs">
-          <span className="font-mono">{dir}</span>
-          {who !== null && <span className="text-muted-foreground"> — {who}</span>}
-        </span>
-      )}
-      <Input
-        className="h-8 w-40 font-mono"
-        aria-label="Account name"
-        placeholder="name, e.g. work"
-        value={name}
-        disabled={command.disabled}
-        onChange={(event) => setName(event.target.value)}
-      />
-      {dir === null && (
+      <div className="flex flex-wrap items-center gap-2">
         <Input
-          className="h-8 w-64 font-mono"
-          aria-label="Config directory"
-          placeholder={nameOk ? defaultDir(trimmed) : "~/.claude-<name>"}
-          value={typedDir}
+          className="h-8 w-48 font-mono"
+          aria-label="New account name"
+          placeholder="new account, e.g. work"
+          value={name}
           disabled={command.disabled}
-          onChange={(event) => setTypedDir(event.target.value)}
+          onChange={(event) => setName(event.target.value)}
         />
-      )}
-      <Button type="submit" size="sm" variant={dir === null ? "default" : "outline"} disabled={!nameOk || target === "" || command.disabled || command.pending}>
-        <Plus className="size-3.5" />
-        {command.pending ? "Adding…" : dir === null ? "Add account" : "Register"}
-      </Button>
-      {trimmed !== "" && !nameOk && <span className={cn("text-xs", TONE_TEXT.warn)}>Lowercase letters, digits, - or _</span>}
-      <SaidLine said={said} />
+        {custom && (
+          <Input
+            className="h-8 w-64 font-mono"
+            aria-label="Config directory"
+            placeholder={nameOk ? defaultDir(normalized) : "~/.claude-<name>"}
+            value={typedDir}
+            disabled={command.disabled}
+            onChange={(event) => setTypedDir(event.target.value)}
+          />
+        )}
+        <Button type="submit" size="sm" disabled={!nameOk || target === "" || command.disabled || command.pending} title={command.why ?? undefined}>
+          <Plus className="size-3.5" />
+          {command.pending ? "Adding…" : "New account"}
+        </Button>
+        <SaidLine said={said} />
+      </div>
+      <div className="text-xs text-muted-foreground">
+        {name.trim() !== "" && !nameOk ? (
+          <span className={TONE_TEXT.warn}>Letters, digits, - or _, starting with a letter or digit</span>
+        ) : nameOk && !custom ? (
+          <>Saved in {defaultDir(normalized)}. </>
+        ) : null}
+        {!custom && (
+          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setCustom(true)}>
+            Custom directory
+          </button>
+        )}
+      </div>
     </form>
   );
 }

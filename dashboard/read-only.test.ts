@@ -620,14 +620,27 @@ describe("the declared read surfaces are a closed list", () => {
   // the last: one named entry through `findings.ts file`, which publishes it.
   // The Claude accounts' five writes edit the host's account registry, an
   // account's limit mark or the project's override, each through one verb of
-  // `claude-account.ts`.
-  const WRITES = ["jav.save", "sleep.sleep", "sleep.wake", "findings.file", "accounts.add", "accounts.remove", "accounts.clear", "accounts.assign", "accounts.unassign"];
+  // `claude-account.ts`; its `login` writes nothing but opens a terminal on
+  // this host, so it is declared with them, never among the reads.
+  const WRITES = [
+    "jav.save",
+    "sleep.sleep",
+    "sleep.wake",
+    "findings.file",
+    "accounts.add",
+    "accounts.remove",
+    "accounts.clear",
+    "accounts.login",
+    "accounts.assign",
+    "accounts.unassign",
+  ];
 
   it("names exactly these surfaces", () => {
     expect(Object.keys(declared).sort()).toEqual([
       "accounts.add",
       "accounts.assign",
       "accounts.clear",
+      "accounts.login",
       "accounts.remove",
       "accounts.unassign",
       "accounts.view",
@@ -707,6 +720,7 @@ describe("the declared read surfaces are a closed list", () => {
       "accounts.add": { script: "claude-account.ts", args: ["add"] },
       "accounts.remove": { script: "claude-account.ts", args: ["remove"] },
       "accounts.clear": { script: "claude-account.ts", args: ["clear"] },
+      "accounts.login": { script: "claude-account.ts", args: ["login"] },
       "accounts.assign": { script: "claude-account.ts", args: ["assign"] },
       "accounts.unassign": { script: "claude-account.ts", args: ["unassign"] },
     });
@@ -718,7 +732,7 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "assign", "unassign"].includes(declared[name]!.args[0]!),
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign"].includes(declared[name]!.args[0]!),
     );
     expect(writes).toEqual(WRITES);
   });

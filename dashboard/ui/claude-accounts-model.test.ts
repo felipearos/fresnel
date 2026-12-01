@@ -1,17 +1,27 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { ClaudeAccountsTargetView, ClaudeAccountView } from "../contracts";
+import type { ClaudeAccountsLoopView, ClaudeAccountsTargetView, ClaudeAccountsView, ClaudeAccountView } from "../contracts";
 import {
   accountOptions,
+  attentionCount,
   choiceLine,
+  defaultOnLimit,
   ENV,
+  formAfterAccountPick,
   formChanged,
   formFromTarget,
+  inheritedPolicyLine,
   INHERIT,
   limitOptions,
+  loginCommand,
   NEXT_ANY,
+  normalizeName,
+  removalImpact,
   requestFromForm,
+  savedLine,
+  spentAlerts,
+  timeLeft,
   unregistered,
 } from "./claude-accounts-model";
 
@@ -31,16 +41,62 @@ const THREE = [A, B, C];
 const run = { verdict: "run" as const, account: "acme-a", detail: "" };
 const target = (rule: ClaudeAccountsTargetView["rule"], source: ClaudeAccountsTargetView["source"]): ClaudeAccountsTargetView => ({ rule, source, choice: run });
 
+const NOW = Date.parse("2026-11-25T12:00:00Z");
+const context = (project: ClaudeAccountsTargetView | null = null) => ({ project, detected: [], now: NOW });
+
 describe("the dropdown options", () => {
   it("offers inheriting first, then each account with who it is", () => {
-    expect(accountOptions(TWO, false).map((option) => option.value)).toEqual([INHERIT, "acme-a", "acme-b"]);
-    expect(accountOptions(TWO, true).map((option) => option.value)).toEqual([INHERIT, ENV, "acme-a", "acme-b"]);
-    expect(accountOptions(TWO, false)[1]!.label).toBe("acme-a · a@example.org");
+    expect(accountOptions(TWO, false, context()).map((option) => option.value)).toEqual([INHERIT, "acme-a", "acme-b"]);
+    expect(accountOptions(TWO, true, context()).map((option) => option.value)).toEqual([INHERIT, ENV, "acme-a", "acme-b"]);
+    expect(accountOptions(TWO, false, context())[1]!.label).toBe("acme-a · a@example.org");
+  });
+
+  it("names the account every inherited option resolves to", () => {
+    const project = { rule: { use: ["acme-b"], onLimit: "wait" as const }, source: "config" as const, choice: { ...run, account: "acme-b" } };
+    const found = [{ configDir: "/home/dev/.claude", suggestedName: "claude", loggedIn: true, email: "dev@example.org", organization: null, registeredAs: null }];
+    const loopOptions = accountOptions(TWO, true, { project, detected: found, now: NOW });
+    expect(loopOptions[0]!.label).toBe("Same as All agents (acme-b)");
+    expect(loopOptions[1]!.label).toBe("Machine login · dev@example.org");
+    expect(accountOptions(TWO, false, context(project))[0]!.label).toBe("Project config (acme-b)");
+    expect(accountOptions(TWO, false, context(null))[0]!.label).toBe("Machine login");
+    expect(accountOptions(TWO, true, context(null))[0]!.label).toBe("Same as All agents (machine login)");
+  });
+
+  it("disables an account that is not logged in and marks a spent one", () => {
+    const out = { ...B, loggedIn: false };
+    const spent = { ...C, limitedUntil: "2026-11-25T14:14:00Z" };
+    const options = accountOptions([A, out, spent], false, context());
+    expect(options[2]).toEqual({ value: "acme-b", label: "acme-b · not logged in", disabled: true });
+    expect(options[3]).toEqual({ value: "acme-c", label: "acme-c · out of usage, 2 h 14 m" });
   });
 
   it("offers waiting, switching to each other account, any of them, and stopping", () => {
     expect(limitOptions(TWO, "acme-a").map((option) => option.value)).toEqual(["wait", "next:acme-b", "stop"]);
     expect(limitOptions(THREE, "acme-a").map((option) => option.value)).toEqual(["wait", "next:acme-b", "next:acme-c", NEXT_ANY, "stop"]);
+  });
+});
+
+describe("the default policy", () => {
+  it("switches when there is another account, and waits only when there is none", () => {
+    expect(defaultOnLimit([A], "acme-a")).toBe("wait");
+    expect(defaultOnLimit(TWO, "acme-a")).toBe("next:acme-b");
+    expect(defaultOnLimit(THREE, "acme-a")).toBe(NEXT_ANY);
+  });
+
+  it("applies to a fresh pick, and a change between accounts keeps the policy set", () => {
+    expect(formAfterAccountPick({ account: INHERIT, onLimit: "wait" }, "acme-a", THREE)).toEqual({ account: "acme-a", onLimit: NEXT_ANY });
+    expect(formAfterAccountPick({ account: "acme-a", onLimit: "stop" }, "acme-b", THREE)).toEqual({ account: "acme-b", onLimit: "stop" });
+    expect(formAfterAccountPick({ account: "acme-a", onLimit: "next:acme-b" }, "acme-b", TWO)).toEqual({ account: "acme-b", onLimit: "next:acme-a" });
+  });
+
+  it("shows what an inheriting row follows instead of a dash", () => {
+    const project = target({ use: ["acme-a", "acme-b", "acme-c"], onLimit: "next" }, "override-project");
+    expect(inheritedPolicyLine(true, project, THREE, { account: INHERIT, onLimit: "wait" })).toBe("Same as All agents: switch to any other");
+    expect(inheritedPolicyLine(true, target({ use: ["acme-a"], onLimit: "stop" }, "config"), THREE, { account: INHERIT, onLimit: "wait" })).toBe("Same as All agents: stop");
+    expect(inheritedPolicyLine(true, null, THREE, { account: ENV, onLimit: "wait" })).toBe("Machine login: no switching");
+    expect(inheritedPolicyLine(false, target({ use: ["acme-a", "acme-b"], onLimit: "next" }, "config"), THREE, { account: INHERIT, onLimit: "wait" })).toBe(
+      "From project config: switch to acme-b",
+    );
   });
 });
 
@@ -94,7 +150,7 @@ describe("a row's form", () => {
 describe("what a row runs on now", () => {
   const format = (iso: string) => `<${iso}>`;
   it("says the account, the wait and the stop with its reset", () => {
-    expect(choiceLine({ verdict: "default", account: null, detail: "" }, format)).toEqual({ text: "Runs on this machine's default account", tone: "neutral" });
+    expect(choiceLine({ verdict: "default", account: null, detail: "" }, format)).toEqual({ text: "Runs on the machine login", tone: "neutral" });
     expect(choiceLine({ verdict: "run", account: "acme-a", detail: "" }, format)).toEqual({ text: "Runs on acme-a", tone: "good" });
     expect(choiceLine({ verdict: "wait", account: "acme-a", detail: "waiting for acme-a to reset at 2026-11-25T15:00:00Z" }, format)).toEqual({
       text: "Waiting for acme-a until <2026-11-25T15:00:00Z>",
@@ -108,5 +164,91 @@ describe("found accounts", () => {
   it("lists only the unregistered ones", () => {
     const found = { configDir: "/x", suggestedName: "x", loggedIn: true, email: null, organization: null };
     expect(unregistered([{ ...found, registeredAs: "x" }, { ...found, configDir: "/y", registeredAs: null }]).map((entry) => entry.configDir)).toEqual(["/y"]);
+  });
+});
+
+describe("feedback and small helpers", () => {
+  it("says what a saved change does and when", () => {
+    expect(savedLine("ralph", { account: "acme-a", onLimit: "wait" }, null)).toBe("Saved · ralph runs on acme-a from its next iteration");
+    expect(savedLine("All agents", { account: "acme-a", onLimit: "wait" }, null)).toBe("Saved · Every agent runs on acme-a from its next iteration");
+    expect(savedLine("ralph", { account: INHERIT, onLimit: "wait" }, { ...target(null, "config"), choice: { ...run, account: "acme-b" } })).toBe(
+      "Saved · ralph follows All agents (acme-b) from its next iteration",
+    );
+    expect(savedLine("ralph", { account: ENV, onLimit: "wait" }, null)).toBe("Saved · ralph runs on the machine login from its next iteration");
+  });
+
+  it("counts time left in the largest units that matter", () => {
+    expect(timeLeft("2026-11-25T14:14:30Z", NOW)).toBe("2 h 14 m");
+    expect(timeLeft("2026-11-25T12:45:00Z", NOW)).toBe("45 m");
+    expect(timeLeft("2026-11-25T14:00:00Z", NOW)).toBe("2 h");
+    expect(timeLeft("2026-11-27T15:00:00Z", NOW)).toBe("2 d 3 h");
+    expect(timeLeft("2026-11-25T12:00:10Z", NOW)).toBe("under a minute");
+  });
+
+  it("copies the same login line it shows", () => {
+    expect(loginCommand("/home/dev/.claude-work")).toBe("CLAUDE_CONFIG_DIR=/home/dev/.claude-work claude");
+  });
+
+  it("lowercases a typed name and joins its words", () => {
+    expect(normalizeName("  Work Laptop ")).toBe("work-laptop");
+  });
+
+  it("counts the accounts that need attention", () => {
+    expect(attentionCount([A, { ...B, loggedIn: false }, { ...C, limitedUntil: "2026-11-25T13:00:00Z" }], NOW)).toBe(2);
+    expect(attentionCount([{ ...C, limitedUntil: "2026-11-25T11:00:00Z" }], NOW)).toBe(0);
+  });
+});
+
+const loop = (name: string, own: boolean, rule: ClaudeAccountsTargetView["rule"], choice: ClaudeAccountsTargetView["choice"]): ClaudeAccountsLoopView => ({
+  loop: name,
+  own,
+  rule,
+  source: own ? "override" : "override-project",
+  choice,
+});
+const waiting = (account: string) => ({ verdict: "wait" as const, account, detail: "" });
+
+describe("a spent account", () => {
+  const spentA = { ...A, limitedUntil: "2026-11-25T14:00:00Z" };
+  const view = (project: ClaudeAccountsTargetView | null, loops: ClaudeAccountsLoopView[]): ClaudeAccountsView => ({
+    accounts: [spentA, B, C],
+    detected: [],
+    project,
+    loops,
+    problems: [],
+    problem: null,
+  });
+
+  it("raises one alert with who waits, and switches the rule each agent follows", () => {
+    const project = { rule: { use: ["acme-a"], onLimit: "wait" as const }, source: "override-project" as const, choice: waiting("acme-a") };
+    const loops = [
+      loop("coder", false, project.rule, waiting("acme-a")),
+      loop("triager", true, { use: ["acme-a"], onLimit: "wait" }, waiting("acme-a")),
+      loop("medic", true, { use: ["acme-c"], onLimit: "wait" }, run),
+    ];
+    const [alert, ...rest] = spentAlerts(view(project, loops), NOW);
+    expect(rest).toEqual([]);
+    expect(alert).toMatchObject({ account: "acme-a", loops: ["coder", "triager"], switchTo: "acme-b" });
+    expect(alert!.requests.map((request) => ("target" in request ? request.target : null))).toEqual(["*", "triager"]);
+  });
+
+  it("raises nothing when nobody waits on it", () => {
+    expect(spentAlerts(view(null, [loop("medic", true, { use: ["acme-c"], onLimit: "wait" }, run)]), NOW)).toEqual([]);
+  });
+});
+
+describe("removing an account", () => {
+  it("names each agent it moves and where to", () => {
+    const project = target({ use: ["acme-a", "acme-b"], onLimit: "next" }, "override-project");
+    const loops = [
+      loop("coder", false, project.rule, run),
+      loop("triager", true, { use: ["acme-a"], onLimit: "wait" }, run),
+      loop("medic", true, { use: ["acme-c"], onLimit: "wait" }, run),
+    ];
+    expect(removalImpact({ accounts: THREE, project, loops }, "acme-a")).toEqual([
+      { who: "All agents", fallsTo: "acme-b", toMachine: false },
+      { who: "triager", fallsTo: "machine login", toMachine: true },
+    ]);
+    expect(removalImpact({ accounts: THREE, project, loops }, "acme-x")).toEqual([]);
   });
 });

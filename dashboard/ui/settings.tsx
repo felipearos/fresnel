@@ -345,9 +345,7 @@ export function ProjectSettings({ project }: { project: string }) {
               </FormSection>
             </>
           ) : null}
-          <section id={SECTIONS.accounts} className={cn(ANCHOR, "border-t pt-5")}>
-            <ClaudeAccounts project={project} />
-          </section>
+          <ClaudeAccounts project={project} id={SECTIONS.accounts} className={cn(ANCHOR, "border-t pt-5")} />
           <FormSection
             id={SECTIONS.prompts}
             title="Prompts"

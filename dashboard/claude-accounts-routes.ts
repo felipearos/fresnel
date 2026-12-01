@@ -6,6 +6,7 @@
  *   {"action": "add", "name": "work", "dir": "~/.claude-work"}   register an account
  *   {"action": "remove", "name": "work"}                          forget it
  *   {"action": "clear-limit", "name": "work"}                     forget its spent-limit mark
+ *   {"action": "login", "name": "work"}                           open a terminal here to log it in
  *   {"action": "assign", "target": "*"|"<loop>", "use": ["work"], "onLimit": "wait"}
  *   {"action": "assign-env", "target": "<loop>"}                  run on the environment's account
  *   {"action": "unassign", "target": "*"|"<loop>"}                back to the project / committed config
@@ -29,7 +30,7 @@ import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 
 export const CLAUDE_ACCOUNTS_PATH = "/api/claude-accounts";
 
-const ACTIONS = ["add", "remove", "clear-limit", "assign", "assign-env", "unassign"] as const;
+const ACTIONS = ["add", "remove", "clear-limit", "login", "assign", "assign-env", "unassign"] as const;
 /** A loop name as a target: one token, no flag look-alike. */
 const TARGET = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const DIR_MAX = 1024;
@@ -68,6 +69,8 @@ export function parseClaudeAccountsRequest(body: unknown): ClaudeAccountsRequest
       return { action: "remove", name: name(fields, "name") };
     case "clear-limit":
       return { action: "clear-limit", name: name(fields, "name") };
+    case "login":
+      return { action: "login", name: name(fields, "name") };
     case "assign": {
       if (!Array.isArray(fields.use) || fields.use.length === 0) throw invalid("'use' must be a non-empty list of account names");
       const use = fields.use.map((value: unknown, index: number) => name({ [`use[${index}]`]: value }, `use[${index}]`));

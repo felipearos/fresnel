@@ -2397,6 +2397,7 @@ export type ClaudeAccountsRequest =
   | { action: "add"; name: string; dir: string }
   | { action: "remove"; name: string }
   | { action: "clear-limit"; name: string }
+  | { action: "login"; name: string }
   | { action: "assign"; target: string; use: string[]; onLimit: ClaudeOnLimitView }
   | { action: "assign-env"; target: string }
   | { action: "unassign"; target: string };

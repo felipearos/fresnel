@@ -1,20 +1,22 @@
 // @vitest-environment node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   choose,
   detect,
   effectiveRule,
   LIMIT_FILE,
+  loginLine,
   parseOverride,
   parseRegistry,
   projectRule,
   readLimit,
   ROUTER_FULL_FILE,
   suggestName,
+  terminalLaunch,
   type Account,
   type Limit,
 } from "./claude-account";
@@ -22,7 +24,7 @@ import { claudeAccountsProblems, rosterEntries } from "./project-config";
 import { subprocessSuite } from "./test-timeouts";
 import { scratchDir } from "./test-scratch";
 
-subprocessSuite("runs bun claude-account.ts pick, mark, list, add, remove, view and assign");
+subprocessSuite("runs bun claude-account.ts pick, mark, list, add, remove, login, view and assign");
 
 const NOW = Date.parse("2026-11-25T12:00:00Z");
 const A: Account = { name: "acme-a", configDir: "/accounts/a" };
@@ -222,6 +224,43 @@ describe("claudeAccountsProblems", () => {
   });
 });
 
+describe("terminalLaunch", () => {
+  const line = loginLine("/home/dev/.claude-acme a");
+  const display = { DISPLAY: ":0", SHELL: "/bin/zsh" };
+
+  it("quotes the directory in the login line", () => {
+    expect(line).toBe("CLAUDE_CONFIG_DIR='/home/dev/.claude-acme a' claude");
+    expect(loginLine("/home/dev/.claude-acme")).toBe("CLAUDE_CONFIG_DIR=/home/dev/.claude-acme claude");
+  });
+
+  it("prefers $TERMINAL, then the first known terminal on PATH, under the login shell", () => {
+    expect(terminalLaunch(line, "linux", { ...display, TERMINAL: "myterm" }, () => true)).toEqual({
+      command: "myterm",
+      args: ["-e", "/bin/zsh", "-lc", line],
+      terminal: "myterm",
+    });
+    expect(terminalLaunch(line, "linux", display, (command) => command === "kitty" || command === "xterm")).toEqual({
+      command: "kitty",
+      args: ["/bin/zsh", "-lc", line],
+      terminal: "kitty",
+    });
+    expect(terminalLaunch(line, "linux", { WAYLAND_DISPLAY: "wayland-0" }, (command) => command === "ptyxis")).toMatchObject({
+      args: ["--new-window", "--", "/bin/sh", "-lc", line],
+    });
+  });
+
+  it("says why when there is no display or no terminal", () => {
+    expect(terminalLaunch(line, "linux", { SHELL: "/bin/sh" }, () => true)).toMatchObject({ problem: expect.stringMatching(/no graphical session/) });
+    expect(terminalLaunch(line, "linux", display, () => false)).toMatchObject({ problem: expect.stringMatching(/no terminal found/) });
+  });
+
+  it("uses Terminal.app on macOS, escaping the line for AppleScript", () => {
+    const launch = terminalLaunch('CLAUDE_CONFIG_DIR="/x" claude', "darwin", {}, () => false);
+    expect(launch).toMatchObject({ command: "osascript", terminal: "Terminal" });
+    expect("args" in launch && launch.args[1]).toBe('tell application "Terminal" to do script "CLAUDE_CONFIG_DIR=\\"/x\\" claude"');
+  });
+});
+
 describe("the CLI", () => {
   const scratch = () => {
     const root = scratchDir("claude-account-cli-");
@@ -281,6 +320,27 @@ describe("the CLI", () => {
     expect(cli(where, ["pick", "--loop", "ralph"]).stdout).toMatch(/^run\tacme-a\t/);
     expect(cli(where, ["remove", "--name", "acme-a"]).status).toBe(0);
     expect(cli(where, ["pick", "--loop", "ralph"]).stdout).toMatch(/^run\tacme-b\t/);
+  });
+
+  it("opens a terminal running the login line, or says what to run by hand", async () => {
+    const where = scratch();
+    const dir = join(where.root, "acme-a");
+    expect(cli(where, ["add", "--name", "acme-a", "--dir", dir]).status).toBe(0);
+    const seen = join(where.root, "terminal-args");
+    const fake = join(where.root, "fake-terminal");
+    writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > ${seen}\n`);
+    chmodSync(fake, 0o755);
+
+    const opened = cli(where, ["login", "--account", "acme-a"], { DISPLAY: ":0", TERMINAL: fake, SHELL: "/bin/sh" });
+    expect(opened.status).toBe(0);
+    expect(opened.stdout).toContain("type /login there");
+    await vi.waitFor(() => expect(existsSync(seen)).toBe(true));
+    await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe(`-e\n/bin/sh\n-lc\nCLAUDE_CONFIG_DIR=${dir} claude\n`));
+
+    const headless = cli(where, ["login", "--account", "acme-a"], { DISPLAY: "", WAYLAND_DISPLAY: "", TERMINAL: fake });
+    expect(headless.status).toBe(1);
+    expect(headless.stderr).toContain(`Run it yourself: CLAUDE_CONFIG_DIR=${dir} claude, then /login`);
+    expect(cli(where, ["login", "--account", "acme-x"]).status).toBe(1);
   });
 
   it("never shortens a mark another loop left", () => {
