@@ -87,6 +87,7 @@ git clone https://github.com/felipearos/software-factory.git ~/ralph
 cd ~/ralph
 bun install --frozen-lockfile
 bun run dashboard:preview      # http://127.0.0.1:8792 — fake loops, touches nothing
+bun run dashboard:demo         # http://127.0.0.1:8795 — a simulated factory, all in the browser
 ```
 
 The preview serves the real operator dashboard over canned projects, so you can

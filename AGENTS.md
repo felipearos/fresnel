@@ -66,7 +66,8 @@ of the live loops, so it must also pass on a loaded machine.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted
-  remote dashboard.
+  remote dashboard; `dashboard/demo/` is the demo, the shell over a simulated
+  factory in the browser (`bun run dashboard:demo`, `bun run demo:build`).
 - `publish-journal.ts`, `journal/`, `learnings/` — what every iteration
   records, pushed to this repository's `main`.
 - `.ralph/` — this repository's own project config: ralph is a Ralph project.

@@ -1,0 +1,184 @@
+/**
+ * The demo's coverage of the route table (#99), modelled on the preview's
+ * (`preview.test.ts`): every row, of every method and kind, is decided once —
+ * answered from the simulated world or refused with `NotInDemo` — so a row
+ * added to the table fails here until someone decides what the demo does
+ * with it.
+ */
+import { describe, expect, it } from "vitest";
+import { ROUTE_TABLE, type RouteRow } from "../route-table";
+import { createDemoRouter, DEMO_ANSWERED } from "./router";
+
+const BASE = "http://demo.local";
+const PROJECT = "tiny-cli";
+const LOOP = "ralph";
+/** A fixed real instant, a few minutes into the world so a ticket is in hand. */
+const T0 = Date.UTC(2027, 0, 15, 8, 0, 0);
+
+/** The row's key, in the route table's own spelling. */
+const keyOf = (row: Pick<RouteRow, "method" | "path">): string => `${row.method} ${row.path}`;
+
+const ANSWERED = [
+  "GET /api/dashboard",
+  "GET /api/loops",
+  "GET /api/ownership",
+  "GET /api/frontier",
+  "GET /api/controls",
+  "GET /api/loops/<loop>",
+  "GET /api/loops/<loop>/control",
+  "GET /api/loops/<loop>/history",
+  "GET /api/loops/<loop>/notifications",
+  "GET /api/notifications",
+  "GET /api/setup",
+  "GET /api/sleep",
+  "GET /api/agents",
+  "GET /api/projects",
+  "GET /api/projects/health",
+];
+
+const REFUSED = [
+  "POST /api/control",
+  "POST /api/start",
+  "POST /api/restart",
+  "POST /api/stop-now",
+  "POST /api/resume-work",
+  "POST /api/agents/start",
+  "POST /api/notifications/read",
+  "POST /api/evals/start",
+  "POST /api/evals/stop",
+  "POST /api/evals/set/add",
+  "POST /api/evals/set/edit",
+  "POST /api/evals/set/retire",
+  "POST /api/evals/set/check",
+  "POST /api/evals/set/keep",
+  "POST /api/evals/inbox/add",
+  "POST /api/evals/inbox/start",
+  "POST /api/evals/inbox/dismiss",
+  "POST /api/evals/improve/propose",
+  "POST /api/evals/set/calibrate",
+  "POST /api/evals/proposals/open-pr",
+  "POST /api/settings/project",
+  "GET /api/stream",
+  "GET /api/loops/<loop>/checkout",
+  "GET /api/loops/<loop>/output",
+  "GET /api/usage",
+  "POST /api/setup",
+  "POST /api/agents",
+  "GET /api/lineup",
+  "GET /api/roots",
+  "GET /api/jav",
+  "GET /api/settings",
+  "GET /api/settings/prompts",
+  "GET /api/sentinel",
+  "GET /api/evals",
+  "GET /api/evals/patches",
+  "GET /api/evals/patch",
+  "GET /api/evals/set",
+  "GET /api/evals/suggestions",
+  "GET /api/evals/inbox",
+  "GET /api/evals/proposals",
+  "GET /api/bridge",
+  "GET /api/versions",
+  "GET /api/intake",
+  "GET /api/intake/metrics",
+  "GET /api/intake/session",
+  "POST /api/intake/login",
+  "POST /api/intake/logout",
+  "GET /api/setup/defaults",
+  "GET /api/lineup/catalog",
+  "GET /api/evals/set/case",
+  "GET /api/lineup/updates",
+  "GET /api/agents/guide",
+  "GET /api/agents/preflight",
+  "GET /api/agents/progress",
+  "GET /api/agents/verifier",
+  "POST /api/agents/verifier",
+  "GET /api/agents/sentinel",
+  "POST /api/agents/sentinel",
+  "GET /api/settings/gates/run",
+  "POST /api/settings/gates/run",
+  "POST /api/settings/gates/stop",
+  "GET /api/settings/suggestions",
+  "POST /api/settings/worktrees",
+  "GET /api/settings/worktrees/check",
+  "POST /api/settings/worktrees/cleanup",
+  "POST /api/setup/validate",
+  "POST /api/setup/tracker/test",
+  "POST /api/setup/tracker/save",
+  "POST /api/setup/secrets/test",
+  "POST /api/agents/delete",
+  "POST /api/agents/merge",
+  "POST /api/agents/labels",
+  "POST /api/agents/roster-pr",
+  "POST /api/agents/checkout",
+  "POST /api/agents/setup",
+  "POST /api/doctor",
+  "POST /api/lineup/preview",
+  "POST /api/lineup/edit",
+  "POST /api/lineup/save",
+  "POST /api/lineup/updates/answer",
+  "POST /api/jav/save",
+  "POST /api/sleep",
+  "GET /api/claude-accounts",
+  "POST /api/claude-accounts",
+  "POST /api/learnings/file",
+  "GET /api/labels",
+  "POST /api/chat",
+  "GET /api/chat/<id>",
+  "DELETE /api/chat/<id>",
+  "POST /api/chat/<id>/turn",
+  "GET /api/chat/<id>/events",
+  "POST /api/chat/<id>/mode",
+  "POST /api/chat/<id>/stop-and-fix",
+  "POST /api/chat/<id>/handback",
+  "GET /api/commands/<id>",
+  "POST /api/projects",
+  "POST /api/projects/remove",
+  "POST /api/projects/pick-folder",
+  "GET /api/github/repos",
+  "GET /api/projects/sources",
+];
+
+/** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
+function urlFor(row: RouteRow): string {
+  const concrete = row.path.replace("<loop>", LOOP).replace("<id>", "demo-1");
+  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : "";
+  return row.scope === "global" ? `${BASE}${concrete}${query}` : `${BASE}/api/p/${PROJECT}${concrete.slice("/api".length)}${query}`;
+}
+
+const rowOf = (key: string): RouteRow => ROUTE_TABLE.find((row) => keyOf(row) === key)!;
+
+describe("the demo covers the route table", () => {
+  it("lists every row exactly once, in ANSWERED or REFUSED", () => {
+    const table = new Set(ROUTE_TABLE.map(keyOf));
+    const listed = [...ANSWERED, ...REFUSED];
+    for (const key of table) {
+      expect(listed, `${key} is in ROUTE_TABLE but in neither list: decide whether the demo serves it`).toContain(key);
+    }
+    for (const key of listed) {
+      expect(table.has(key), `${key} is listed but is not a row of ROUTE_TABLE: drop the stale entry`).toBe(true);
+    }
+    expect(ANSWERED.filter((key) => REFUSED.includes(key)), "a row is both answered and refused").toEqual([]);
+    expect(new Set(listed).size, "a row is listed twice").toBe(listed.length);
+  });
+
+  it("answers exactly the rows the router says it answers", () => {
+    expect([...DEMO_ANSWERED].sort()).toEqual([...ANSWERED].sort());
+  });
+
+  const router = createDemoRouter({ now: () => T0 + 3 * 60_000, store: { load: () => JSON.stringify({ seed: 1, origin: T0 }), save: () => {}, clear: () => {} } });
+
+  it.each(ANSWERED.filter((key) => key.startsWith("GET ")))("answers %s", async (key) => {
+    const response = await router(new Request(urlFor(rowOf(key))));
+    expect(response.status, await response.clone().text()).toBeGreaterThanOrEqual(200);
+    expect(response.status).toBeLessThan(300);
+    expect(response.headers.get("content-type")).toContain("application/json");
+  });
+
+  it.each(REFUSED)("refuses %s", async (key) => {
+    const row = rowOf(key);
+    const response = await router(new Request(urlFor(row), { method: row.method }));
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ error: "NotInDemo", message: "The demo does not do this yet." });
+  });
+});
