@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, SettingsWorktreeView } from "../contracts";
-import { settingsModel } from "./settings-model";
+import { settingsModel, worktreesInFolder } from "./settings-model";
 
 const WORKTREES: SettingsWorktreeView[] = [
   { path: "/home/op/loggd", branch: "main", main: true, loop: null, use: "unowned", reconciliation: null },
@@ -163,5 +163,14 @@ describe("settingsModel", () => {
     expect(settingsModel(view({ config: malformed })).worktreeSetup).toEqual([{ name: "ok", command: "x", timeoutSeconds: 3, installsDependencies: true }]);
     const notList = { repo: "a/b", owner: null, baseBranch: "main", displayName: null, worktreeSetup: "nope" } as unknown as ProjectSettingsView["config"];
     expect(settingsModel(view({ config: notList })).worktreeSetup).toEqual([]);
+  });
+});
+
+describe("worktreesInFolder", () => {
+  it("counts the agent worktrees in the current folder, never the main checkout", () => {
+    expect(worktreesInFolder(view())).toBe(3);
+    expect(worktreesInFolder(view({ worktreesDir: "/home/op/wt/" }))).toBe(3);
+    expect(worktreesInFolder(view({ worktreesDir: "/elsewhere" }))).toBe(0);
+    expect(worktreesInFolder(view({ worktrees: null }))).toBe(0);
   });
 });

@@ -35,6 +35,7 @@ import type {
   NotificationsView,
   ProjectPromptsView,
   ProjectSettingsView,
+  SettingsSuggestionsView,
   ProjectSetupView,
   ProjectSleepView,
   ClaudeAccountsView,
@@ -114,6 +115,7 @@ import {
   promptsRead,
   verifierRead,
   setupDefaultsRead,
+  settingsSuggestionsRead,
   SLOW_POLL_MS,
   streamUrl,
   usageRead,
@@ -543,6 +545,9 @@ export const useJav = (): OneShot<JavView> => useOneShot(javRead(shellProject())
 export const useProjectSettings = (project: string): OneShot<ProjectSettingsView> => useOneShot(settingsRead(project));
 /** The Prompts section's read, scoped like the overview's to the page's project. */
 export const useProjectPrompts = (project: string): OneShot<ProjectPromptsView> => useOneShot(promptsRead(project));
+/** What Settings offers to add; local-only, so the remote page never asks. */
+export const useSettingsSuggestions = (project: string): OneShot<SettingsSuggestionsView> =>
+  useOneShot(isRemote() ? null : settingsSuggestionsRead(project));
 export const useAgentGuide = (): OneShot<GuideView> => useOneShot(agentGuideRead(shellProject()));
 /** The defaults come from the checkout the PR is opened from; the remote page has neither. */
 export const useSetupDefaults = (): OneShot<SetupDefaultsView> =>

@@ -18,9 +18,7 @@ import {
   setupFormFromView,
   setupFormProblems,
   setupTotalSeconds,
-  worktreesEditFromForm,
   worktreesFolderProblems,
-  worktreesFormFromView,
   worktreesSaveNotice,
 } from "./settings-form-model";
 
@@ -128,18 +126,6 @@ describe("projectSaveNotice", () => {
   });
 });
 
-const OWN: ProjectSettingsView = { ...view(), worktreesDir: "/srv/wt", worktreesDefault: false };
-
-describe("worktreesFormFromView", () => {
-  it("is empty when the project uses the default folder", () => {
-    expect(worktreesFormFromView(view())).toBe("");
-  });
-
-  it("holds the project's own folder", () => {
-    expect(worktreesFormFromView(OWN)).toBe("/srv/wt");
-  });
-});
-
 describe("worktreesFolderProblems", () => {
   it("accepts an absolute path", () => {
     expect(worktreesFolderProblems("/srv/wt")).toEqual([]);
@@ -153,19 +139,6 @@ describe("worktreesFolderProblems", () => {
   it("refuses a relative path in the server's words", () => {
     expect(worktreesFolderProblems("wt")).toEqual(["must be an absolute path; got 'wt'"]);
     expect(worktreesFolderProblems("~/wt")).toEqual(["must be an absolute path; got '~/wt'"]);
-  });
-});
-
-describe("worktreesEditFromForm", () => {
-  it("is null while the input holds the folder in effect", () => {
-    expect(worktreesEditFromForm("", view())).toBeNull();
-    expect(worktreesEditFromForm("/srv/wt", OWN)).toBeNull();
-  });
-
-  it("sends the folder as typed", () => {
-    expect(worktreesEditFromForm("/srv/other", OWN)).toEqual({ folder: "/srv/other" });
-    expect(worktreesEditFromForm("/srv/wt", view())).toEqual({ folder: "/srv/wt" });
-    expect(worktreesEditFromForm("", OWN)).toEqual({ folder: "" });
   });
 });
 

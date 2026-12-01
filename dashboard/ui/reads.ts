@@ -27,6 +27,7 @@ import type {
   NotificationsView,
   ProjectPromptsView,
   ProjectSettingsView,
+  SettingsSuggestionsView,
   ProjectSetupView,
   ProjectSleepView,
   ClaudeAccountsView,
@@ -323,6 +324,20 @@ export function evalPatchUrl(project: string | null, run: string, ticket: string
  */
 export function gateRunUrl(project: string | null): string {
   return scoped(project, "/api/settings/gates/run");
+}
+
+/**
+ * What the Settings page offers to add (gates from package.json, setup
+ * presets, check names). Served by the local page only, and read once: the
+ * check names cost the host a dozen gh calls, which the server caches.
+ */
+export function settingsSuggestionsRead(project: string | null): ReadTarget<SettingsSuggestionsView> {
+  return oneShot(scoped(project, "/api/settings/suggestions"));
+}
+
+/** The worktrees folder check's URL: asked as the operator types, debounced, on the local page only. */
+export function worktreesCheckUrl(project: string | null, folder: string): string {
+  return scoped(project, `/api/settings/worktrees/check?folder=${encodeURIComponent(folder)}`);
 }
 
 export function agentGuideRead(project: string | null): ReadTarget<GuideView> {

@@ -1,0 +1,68 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+
+import type { SettingsPrView, SettingsSuggestionsView } from "../contracts";
+import { gateOffers, listOffers, settingsPrStrip, setupPresets } from "./settings-suggestions-model";
+
+const SUGGESTIONS: SettingsSuggestionsView = {
+  packageManager: "pnpm",
+  install: "pnpm install --frozen-lockfile",
+  gates: [
+    { name: "lint", command: "pnpm run lint" },
+    { name: "test", command: "pnpm run test" },
+  ],
+  envFiles: [".env", ".env.local"],
+  checks: ["ci / lint", "ci / test"],
+  checksProblem: null,
+};
+
+describe("setupPresets", () => {
+  it("offers a copy of each env file and the lockfile's install, marked as the dependency install", () => {
+    expect(setupPresets(SUGGESTIONS, []).map((preset) => preset.step)).toEqual([
+      { name: "copy-env", command: 'cp "$RALPH_MAIN_CHECKOUT/.env" .env', timeoutSeconds: "10", installsDependencies: false },
+      { name: "copy-env-local", command: 'cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local', timeoutSeconds: "10", installsDependencies: false },
+      { name: "install", command: "pnpm install --frozen-lockfile", timeoutSeconds: "", installsDependencies: true },
+    ]);
+  });
+
+  it("leaves out a preset the draft already has, and offers nothing before the read", () => {
+    const steps = [
+      { name: "copy-env", command: "cp a b", timeoutSeconds: "", installsDependencies: false },
+      { name: "deps", command: "make deps", timeoutSeconds: "", installsDependencies: true },
+    ];
+    expect(setupPresets(SUGGESTIONS, steps).map((preset) => preset.id)).toEqual(["copy-env-local"]);
+    expect(setupPresets(null, [])).toEqual([]);
+    expect(setupPresets({ ...SUGGESTIONS, install: null, packageManager: null, envFiles: [] }, [])).toEqual([]);
+  });
+});
+
+describe("offers", () => {
+  it("offers only the gates and list entries the draft lacks", () => {
+    expect(gateOffers(SUGGESTIONS, [{ name: "lint" }])).toEqual([{ name: "test", command: "pnpm run test" }]);
+    expect(gateOffers(null, [])).toEqual([]);
+    expect(listOffers(SUGGESTIONS.checks, ["ci / test"])).toEqual(["ci / lint"]);
+  });
+});
+
+describe("settingsPrStrip", () => {
+  const pr = (number: number, state: SettingsPrView["state"]): SettingsPrView => ({
+    number,
+    title: `PR ${number}`,
+    url: `https://github.com/example-org/acme-app/pull/${number}`,
+    state,
+    mergedAt: state === "merged" ? "2026-11-20T10:00:00Z" : null,
+  });
+
+  it("lists open PRs first, then merged ones not yet dismissed", () => {
+    const strip = settingsPrStrip([pr(8, "merged"), pr(9, "open"), pr(7, "merged")], [pr(7, "merged").url]);
+    expect(strip.map((item) => [item.number, item.stage])).toEqual([
+      [9, "open"],
+      [8, "merged"],
+    ]);
+  });
+
+  it("draws nothing when the PRs could not be listed or an older bridge sent none", () => {
+    expect(settingsPrStrip(null, [])).toEqual([]);
+    expect(settingsPrStrip(undefined, [])).toEqual([]);
+  });
+});

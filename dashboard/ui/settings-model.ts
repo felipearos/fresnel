@@ -153,3 +153,14 @@ export function settingsModel(view: ProjectSettingsView): SettingsModel {
     worktreeSetup: config === null ? null : worktreeSetupOf(config),
   };
 }
+
+/**
+ * How many of the project's agent worktrees live in its current folder: they
+ * stay there when the folder changes, which the folder field says before the
+ * save. The main checkout is never one of them. Zero when the list is unread.
+ */
+export function worktreesInFolder(view: ProjectSettingsView): number {
+  if (view.worktrees === null) return 0;
+  const folder = view.worktreesDir.replace(/\/+$/, "");
+  return view.worktrees.filter((worktree) => !worktree.main && worktree.path.startsWith(`${folder}/`)).length;
+}
