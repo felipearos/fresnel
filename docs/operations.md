@@ -4028,7 +4028,11 @@ failure the draft stays for the next iteration. It never touches the project
 checkout. `RALPH_JOURNAL_DIR` overrides the config's journal dir. Readers —
 the prompt's orientation step (`journal-read.ts recent`), `status.sh`,
 `observe.ts`, the dashboard — read `origin/main:<journal.dir>` from the
-harness repo. The old `journal/loggd/progress.md` is an archive, not the
+harness repo. `observe.ts` keeps what it read in a cache keyed on the
+resolved commit (`journal-cache.ts`, under the repo's git common directory in
+`ralph-journal-cache/`), so the dashboard's one observer per worktree reads
+the journal from git once per commit between them. Deleting that directory
+is always safe. The old `journal/loggd/progress.md` is an archive, not the
 active journal.
 
 ### A journal in the project's repository (`journal.branch`)
