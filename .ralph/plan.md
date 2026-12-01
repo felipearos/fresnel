@@ -18,8 +18,6 @@ from `origin/<baseBranch>`.
 ## Out of scope — never pick
 
 - #1 (deferred: the optional live output tail of the remote dashboard).
-- #8 (needs an OpenCode runner, and this host has none: the judge it adds
-  could not be run or tested end to end here).
 
 ## Parent closure exceptions
 
