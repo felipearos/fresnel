@@ -8,7 +8,7 @@
  */
 import { useRouter } from "@tanstack/react-router";
 import { useCallback } from "react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, MouseEvent } from "react";
 
 /**
  * Preloads the page an in-app href opens: the router runs the matching
@@ -30,6 +30,11 @@ export function usePreloadHref(): (href: string) => void {
     },
     [router],
   );
+}
+
+/** A left click with no modifier: the one a link handles in place rather than leaving to the browser. */
+export function isPlainClick(event: MouseEvent): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0);
 }
 
 /**
@@ -57,7 +62,7 @@ export function InAppLink({ href, onClick, onPointerEnter, onFocus, ...props }: 
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented) return;
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        if (!isPlainClick(event)) return;
         event.preventDefault();
         router.history.push(href);
         window.scrollTo(0, 0);

@@ -9,6 +9,7 @@ import type {
   DashboardLoop,
   FrontierDroppedReference,
   FrontierRead,
+  FrontierTreeNode,
   FrontierView,
   HumanReason,
   StuckReason,
@@ -183,4 +184,25 @@ export function droppedTip(references: readonly FrontierDroppedReference[]): str
     notes.push("A dropped parent is not counted, so this ticket is not grouped under that spec.");
   }
   return [lines.join("\n"), ...notes].join("\n\n");
+}
+
+/**
+ * Every ticket and spec the by-spec tree draws a row for, which is what a
+ * blocker's number can jump to. Finished specs fold away under their own
+ * section, so their rows are left out and their numbers link to the tracker.
+ */
+export function drawnIssues(view: Pick<FrontierView, "tree">): Set<number> {
+  const drawn = new Set<number>();
+  const walk = (nodes: FrontierTreeNode[]) => {
+    for (const node of nodes) {
+      drawn.add(node.number);
+      walk(node.children);
+    }
+  };
+  for (const group of view.tree) {
+    if (group.complete) continue;
+    if (group.spec) drawn.add(group.spec.number);
+    walk(group.roots);
+  }
+  return drawn;
 }
