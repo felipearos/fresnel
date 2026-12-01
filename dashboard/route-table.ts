@@ -392,6 +392,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // machine whose credential store it writes, and is never relayed.
   localOnly("project", "POST", "/api/setup/tracker/test"),
   localOnly("project", "POST", "/api/setup/tracker/save"),
+  // The Secrets connector reads this host's Doppler sign-in.
+  localOnly("project", "POST", "/api/setup/secrets/test"),
   localOnly("project", "POST", "/api/agents/delete"),
   // Merging a roster PR, and retrying a new agent's labels or roster PR, run
   // gh with this machine's credentials, like Add agent itself.

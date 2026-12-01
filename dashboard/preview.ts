@@ -114,6 +114,13 @@ function previewSetup(project: string, pathname: string, method: string): Respon
   }
   if (pathname === "/api/setup/defaults") {
     return json({
+      detected: { repo: true, owner: true, baseBranch: true },
+      checksSeen: ["test", "build"],
+      gatesFrom: "package.json",
+      envFiles: [
+        { path: ".env", ignored: false },
+        { path: ".env.local", ignored: true },
+      ],
       config: {
         repo: "acme/backoffice",
         owner: "acme-bot",
@@ -148,6 +155,9 @@ function previewSetup(project: string, pathname: string, method: string): Respon
     });
   }
   if (pathname === "/api/setup/tracker/save") return json({ saved: true });
+  if (pathname === "/api/setup/secrets/test") {
+    return json({ ok: true, runner: "doppler", workplace: "acme", projects: ["backoffice", "pwa"], configs: ["dev", "stg", "prd"] });
+  }
   return null;
 }
 // Localhost by default; set it to e.g. the Tailscale IP to open the preview from another machine.

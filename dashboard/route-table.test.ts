@@ -108,6 +108,7 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/setup/validate", "project", "local-only POST /api/setup/validate"],
   ["POST", "/api/setup/tracker/test", "project", "local-only POST /api/setup/tracker/test"],
   ["POST", "/api/setup/tracker/save", "project", "local-only POST /api/setup/tracker/save"],
+  ["POST", "/api/setup/secrets/test", "project", "local-only POST /api/setup/secrets/test"],
   ["POST", "/api/agents/delete", "project", "local-only POST /api/agents/delete"],
   ["POST", "/api/agents/merge", "project", "local-only POST /api/agents/merge"],
   ["POST", "/api/agents/labels", "project", "local-only POST /api/agents/labels"],

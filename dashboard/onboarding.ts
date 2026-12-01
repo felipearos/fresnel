@@ -63,7 +63,9 @@ import {
   type ProjectSourcesView,
   type ProjectStatus,
   type ProjectView,
+  type SecretsConnectReport,
   type SetupDefaultsView,
+  type SetupPrView,
   type SetupSubmitResult,
   type SetupValidation,
   type TrackerConnectReport,
@@ -72,11 +74,16 @@ import {
 } from "./contracts";
 import {
   CONFIG_FILE,
+  envFilesIn,
   failureOf,
   failureTail,
   gatesFromPackageJson,
   ONBOARDING_SURFACE,
+  parseDopplerMe,
+  parseDopplerNames,
+  parsePrChecks,
   parsePrList,
+  parseSetupRecap,
   parseSetupBase,
   parseIgnored,
   parsePrUrl,
@@ -122,6 +129,8 @@ export interface Onboarding {
   testTracker(project: ProjectView, request: unknown): Promise<TrackerConnectReport>;
   /** Store the token on this host for the project's loops, once it has tested good. */
   saveTracker(project: ProjectView, request: unknown): Promise<TrackerSaveResult>;
+  /** What the host's secrets manager (Doppler) is signed in to, and its projects and configs. */
+  testSecrets(project: ProjectView, request: unknown): Promise<SecretsConnectReport>;
 }
 
 export interface SetupSubmitOptions {
@@ -202,11 +211,14 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
   /**
    * The base branch: the one the checkout's own config names, else the one a
    * linked worktree of the repo names, else the one the latest setup PR
-   * targeted, else origin's HEAD, else `main`.
+   * targeted, else origin's HEAD, else `main`, which is a guess.
    */
-  const baseBranchOf = async (root: string): Promise<string> => {
+  const baseBranchOf = async (root: string): Promise<string> => (await baseBranchFound(root)).name;
+
+  const baseBranchFound = async (root: string): Promise<{ name: string; guessed: boolean }> => {
+    const found = (name: string) => ({ name, guessed: false });
     const own = baseBranchIn(root);
-    if (own !== null) return own;
+    if (own !== null) return found(own);
     // The main checkout may sit behind its base, without the config, while
     // the loop worktrees of the same repo carry it: asking them first answers
     // without the network, so a gh outage cannot hide a set-up project.
@@ -218,17 +230,32 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
         const checkout = line.slice("worktree ".length);
         if (physical(checkout) === self) continue;
         const named = baseBranchIn(checkout);
-        if (named !== null) return named;
+        if (named !== null) return found(named);
       }
     }
     // The main checkout stays on its own branch after setup, so a config that
     // merged into a base other than origin's HEAD is only found through the PR.
     const setup = await gh(root, SURFACE.gh.setupBase);
     const targeted = succeeded(setup) ? parseSetupBase(setup.stdout) : null;
-    if (targeted !== null) return targeted;
+    if (targeted !== null) return found(targeted);
     const head = await git(root, SURFACE.git.originHead);
     const named = succeeded(head) ? head.stdout.trim().replace(/^origin\//, "") : "";
-    return named === "" ? "main" : named;
+    return named === "" ? { name: "main", guessed: true } : found(named);
+  };
+
+  /**
+   * The open setup PR with what the pending card adds to it: its checks so
+   * far and a recap of the config it carries. Either read failing leaves that
+   * part null; the PR itself is still pending.
+   */
+  const pendingPr = async (root: string, pr: { number: number | null; url: string }): Promise<SetupPrView> => {
+    const [checks, local] = await Promise.all([gh(root, SURFACE.gh.prChecks(pr.url)), git(root, SURFACE.git.setupConfig("local"))]);
+    const config = succeeded(local) ? local : await git(root, SURFACE.git.setupConfig("origin"));
+    return {
+      ...pr,
+      checks: succeeded(checks) ? parsePrChecks(checks.stdout) : null,
+      recap: succeeded(config) ? parseSetupRecap(config.stdout) : null,
+    };
   };
 
   const deriveStatus = async (project: ProjectView): Promise<ProjectSetupView> => {
@@ -255,7 +282,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       );
     }
     const pr = parsePrList(prs.stdout);
-    return pr === null ? view("needs-setup") : view("setup-pending", pr);
+    return pr === null ? view("needs-setup") : view("setup-pending", await pendingPr(project.path, pr));
   };
 
   const status = (project: ProjectView): Promise<ProjectSetupView> => {
@@ -408,24 +435,32 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
 
   const defaults = async (project: ProjectView): Promise<SetupDefaultsView> => {
     const root = project.path;
-    const [baseBranch, view, remote, login] = await Promise.all([
-      baseBranchOf(root),
+    const [base, view, remote, login] = await Promise.all([
+      baseBranchFound(root),
       gh(root, SURFACE.gh.repoView),
       git(root, SURFACE.git.remoteUrl),
       gh(root, SURFACE.gh.login),
     ]);
     const repo =
       (succeeded(view) ? parseRepoView(view.stdout) : null) ?? (succeeded(remote) ? repoFromRemote(remote.stdout) : null);
-    const owner = (succeeded(login) ? login.stdout.trim() : "") || (repo?.split("/")[0] ?? "");
+    const baseBranch = base.name;
+    const loginName = succeeded(login) ? login.stdout.trim() : "";
+    const owner = loginName || (repo?.split("/")[0] ?? "");
     // The checks the base branch reported, so loops wait on the project's CI
     // unless the operator removes them. Unreadable, the list starts empty and
     // the form asks for it.
     let requiredChecks: string[] = [];
-    if (repo !== null) {
+    let checksRead = false;
+    // A guessed base branch's checks are not the project's: none are read or
+    // preselected, and the operator names them once the branch is right.
+    if (repo !== null && !base.guessed) {
       const [runs, statuses] = await Promise.all([
         gh(root, SURFACE.gh.checkRuns(repo, baseBranch)),
         gh(root, SURFACE.gh.commitStatus(repo, baseBranch)),
       ]);
+      // Read only when both answered: one empty answer cannot vouch for the
+      // checks the other would have listed. What either listed still counts.
+      checksRead = succeeded(runs) && succeeded(statuses);
       requiredChecks = requiredChecksFrom(
         succeeded(runs) ? runs.stdout : null,
         succeeded(statuses) ? statuses.stdout : null,
@@ -443,8 +478,21 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     } catch {
       // Unreadable: the lockfile guess falls back to npm.
     }
+    const gates = gatesFromPackageJson(packageJson, files);
+    // Which dotenv files git ignores, as a project-relative secrets file must
+    // be. Unreadable (exit 128) marks none ignored: the server's validate
+    // still names a file that is not.
+    const envNames = envFilesIn(files);
+    const ignored =
+      envNames.length === 0 ? null : await git(root, SURFACE.git.checkIgnore(envNames));
+    const ignoredPaths = new Set(ignored !== null && ignored.status === 0 ? parseIgnored(ignored.stdout).map((entry) => entry.path) : []);
     return {
       project: project.id,
+      detected: { repo: repo !== null, owner: loginName !== "", baseBranch: !base.guessed },
+      checksSeen: requiredChecks,
+      checksRead,
+      gatesFrom: Object.keys(gates).length > 0 ? "package.json" : null,
+      envFiles: envNames.map((path) => ({ path, ignored: ignoredPaths.has(path) })),
       config: {
         repo: repo ?? "",
         owner,
@@ -454,7 +502,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
         refuseFiles: [],
         envCheck: [],
         requiredChecks,
-        gates: gatesFromPackageJson(packageJson, files),
+        gates,
         promptFragment: ".ralph/prompt.md",
         coderFragment: ".ralph/coder.md",
         plan: ".ralph/plan.md",
@@ -670,7 +718,52 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { saved: true };
   };
 
-  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker };
+  /**
+   * Ask the host's Doppler CLI who it is signed in as and what it can see.
+   * Like the tracker test, a refusal is a report the form shows, not an
+   * error: Doppler missing or signed out is something the operator fixes on
+   * the host, and the message says how.
+   */
+  const testSecrets = async (_project: ProjectView, request: unknown): Promise<SecretsConnectReport> => {
+    if (!isRecord(request) || request.runner !== "doppler") {
+      throw new OnboardingError(422, "InvalidSecrets", "the secrets runner to connect must be doppler");
+    }
+    const wanted = typeof request.project === "string" && request.project.trim() !== "" ? request.project.trim() : null;
+    const me = await adapter.doppler(SURFACE.doppler.me);
+    if (me.status === null) {
+      return {
+        ok: false,
+        reason: "missing",
+        message: `doppler could not be run on this host (not installed, or it did not answer): ${failureOf(me, "doppler me")}. Install it and run doppler login, then connect again.`,
+      };
+    }
+    const workplace = succeeded(me) ? parseDopplerMe(me.stdout) : null;
+    if (workplace === null) {
+      // Doppler says "you must provide a token" when nobody ran `doppler login`;
+      // anything else (a network error, say) is not fixed by signing in.
+      const why = failureOf(me, "doppler me");
+      return /token|login|unauthori[sz]ed|authenticat/i.test(why)
+        ? { ok: false, reason: "signed-out", message: `Doppler is not signed in on this host: run doppler login, then connect again. (${why})` }
+        : { ok: false, reason: "unreachable", message: `doppler me: ${why}` };
+    }
+    const [projects, configs] = await Promise.all([
+      adapter.doppler(SURFACE.doppler.projects),
+      wanted === null ? null : adapter.doppler(SURFACE.doppler.configs(wanted)),
+    ]);
+    const projectNames = succeeded(projects) ? parseDopplerNames(projects.stdout, "slug") : null;
+    if (projectNames === null) {
+      return { ok: false, reason: "unreachable", message: `doppler projects: ${failureOf(projects, "doppler projects")}` };
+    }
+    // A project whose configs cannot be read (a typo, a project this sign-in
+    // cannot see) leaves the sign-in and the project list standing.
+    const configNames = configs === null ? undefined : succeeded(configs) ? parseDopplerNames(configs.stdout, "name") : null;
+    const listed = { ok: true as const, runner: "doppler" as const, workplace, projects: projectNames };
+    if (configNames === undefined) return listed;
+    if (configNames === null) return { ...listed, configsError: `doppler configs --project ${wanted}: ${failureOf(configs!, "doppler configs")}` };
+    return { ...listed, configs: configNames };
+  };
+
+  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, testSecrets };
 }
 
 /** The connector's request, refused with the field at fault; the token itself is never quoted. */
