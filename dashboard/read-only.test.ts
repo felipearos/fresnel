@@ -941,9 +941,11 @@ describe("the adapter's command surface is read-only", () => {
       "configPath",
     ].sort());
     // `gh label delete` is the one delete it may name: a new agent's own
-    // labels, on request (`labelDelete` above). Any other — a branch, a ref,
-    // `push --delete` — is still refused by the scan.
-    const text = source("agents-adapter.ts").replace('labelDelete: ["label", "delete", "--yes"]', "");
+    // labels, on request (`labelDelete` above), spelled exactly once. Any
+    // other — a branch, a ref, `push --delete` — is still refused by the scan.
+    const allowed = 'labelDelete: ["label", "delete", "--yes"]';
+    expect(source("agents-adapter.ts").split(allowed)).toHaveLength(2);
+    const text = source("agents-adapter.ts").replace(allowed, "");
     for (const literal of ['"--force"', '"-f"', '"reset"', '"clean"', '"stash"', '"-D"', '"delete"']) {
       expect(text).not.toContain(literal);
     }

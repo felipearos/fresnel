@@ -179,7 +179,7 @@ export function suggestName(taken: ReadonlySet<string>, seed = 0): string {
 /** How many roster loops hold each role; the agents being set up are not counted. */
 export function roleCounts(view: AgentsView | null): Partial<Record<LoopRole, number>> {
   const counts: Partial<Record<LoopRole, number>> = {};
-  for (const { role } of view?.roster ?? []) counts[role] = (counts[role] ?? 0) + 1;
+  for (const { role } of view?.roster ?? []) if (role !== null) counts[role] = (counts[role] ?? 0) + 1;
   return counts;
 }
 
@@ -351,6 +351,13 @@ export const ADD_STEP_TONE: Record<AddStepState, Tone> = {
   skipped: "neutral",
 };
 
+/** The fix a failed Create step offers, by step; the worktree's has none: a refused Create made nothing to fix. */
+export const ADD_STEP_FIX: Partial<Record<AddStepKey, string>> = {
+  setup: "Rerun setup",
+  labels: "Retry labels",
+  pr: "Retry PR",
+};
+
 /** Whether a finished Create left any step for the operator to fix before going on. */
 export const createNeedsHand = (steps: readonly { state: AddStepState }[]): boolean => steps.some((step) => step.state === "failed");
 
@@ -364,19 +371,23 @@ export function prChecksText(pr: RosterPrView | null): string {
 
 /**
  * What a new agent's card and dialog offer as their next step. `merge` once
- * its open roster PR can go (checks passed or none, no conflicts);
- * `open-pr` while it cannot, to look at it on GitHub; `retry-pr` when there
- * is no open PR to merge; `start` once the base branch lists it.
+ * its open roster PR can go (checks passed or none, and GitHub has said it
+ * merges cleanly); `open-pr` while it cannot, to look at it on GitHub;
+ * `retry-pr` when there is no open PR to merge; `wait` once it merged but
+ * the base branch as last read does not list it yet (a refresh fetches it);
+ * `start` once the base branch lists it.
  */
-export type NextAction = "merge" | "open-pr" | "retry-pr" | "start";
+export type NextAction = "merge" | "open-pr" | "retry-pr" | "wait" | "start";
 
 export function nextAction(agent: Pick<PendingAgentView, "status" | "pr">): NextAction {
   if (agent.status === "ready") return "start";
   const { pr } = agent;
   if (pr === null || pr.state === "closed") return "retry-pr";
-  if (pr.state === "merged") return "start";
+  if (pr.state === "merged") return "wait";
   const green = pr.checks === undefined || pr.checks === "passing" || pr.checks === "none";
-  return green && pr.mergeable !== false ? "merge" : "open-pr";
+  // Undefined: the lookup did not ask, so GitHub decides on the merge. Null:
+  // GitHub is still working it out, and a merge now would only be refused.
+  return green && pr.mergeable !== false && pr.mergeable !== null ? "merge" : "open-pr";
 }
 
 /** Which step of the flow a pending agent is on, for its card's progress bar. */

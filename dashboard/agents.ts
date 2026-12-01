@@ -107,6 +107,9 @@ export interface AddProgressStore {
   readonly runs: Map<string, AddProgressView>;
 }
 
+/** How many runs the store keeps: far more than a dialog is open for, and bounded. */
+export const ADD_PROGRESS_KEPT = 50;
+
 const moduleAddProgress: AddProgressStore = { now: () => new Date(), runs: new Map() };
 
 const progressKey = (project: string, name: string): string => `${project}\u0000${name}`;
@@ -126,7 +129,14 @@ function trackAdd(deps: AgentsDeps, name: string): AddTracker {
     steps: ADD_STEPS.map((key) => ({ key, state: key === "worktree" ? "running" : "waiting", detail: "" })),
     finished: false,
   };
-  store.runs.set(progressKey(deps.agents.project, name), view);
+  const key = progressKey(deps.agents.project, name);
+  // Re-set so the newest run is last; the oldest go once the store is full.
+  store.runs.delete(key);
+  store.runs.set(key, view);
+  for (const old of store.runs.keys()) {
+    if (store.runs.size <= ADD_PROGRESS_KEPT) break;
+    store.runs.delete(old);
+  }
   return {
     step(key, state, detail = "") {
       view.steps = view.steps.map((entry) => (entry.key === key ? { key, state, detail } : entry));
@@ -288,6 +298,10 @@ async function buildConfigCommit(deps: AgentsDeps, config: AgentProjectConfig, t
   }
 }
 
+/** The PR URL among what `gh pr create` printed: its last line that is one. */
+const prUrlOf = (printed: string): string | undefined =>
+  printed.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("http")).pop();
+
 /** Push a built commit as `pr.branch` and open the PR; the URL `gh pr create` prints is the PR's. */
 async function pushConfigPr(deps: AgentsDeps, config: AgentProjectConfig, pr: ConfigPr, commit: string): Promise<Read<RosterPrView>> {
   const { agents } = deps;
@@ -296,7 +310,7 @@ async function pushConfigPr(deps: AgentsDeps, config: AgentProjectConfig, pr: Co
   if (!pushed.ok) return pushed;
   const created = await named(agents.createPr({ repo: config.repo, base: config.baseBranch, branch, title, body }), "gh pr create");
   if (!created.ok) return created;
-  const url = created.value.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("http")).pop();
+  const url = prUrlOf(created.value);
   if (url === undefined) return { ok: false, why: "gh pr create printed no PR URL" };
   return { ok: true, value: { url, branch, state: "open" } };
 }
@@ -330,7 +344,7 @@ async function openPushedRosterPr(deps: AgentsDeps, config: AgentProjectConfig, 
   const { branch, title, body } = rosterPr(deps, config, "add", name);
   const created = await named(deps.agents.createPr({ repo: config.repo, base: config.baseBranch, branch, title, body }), "gh pr create");
   if (!created.ok) return created;
-  const url = created.value.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("http")).pop();
+  const url = prUrlOf(created.value);
   if (url === undefined) return { ok: false, why: "gh pr create printed no PR URL" };
   return { ok: true, value: { url, branch, state: "open" } };
 }
@@ -767,7 +781,9 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
   });
   const config = await readConfig(deps);
   if (!config.ok) return answer({ problem: `cannot read the project config: ${config.why}` });
-  const roster = (config.value.roster ?? []).map(({ name, role }) => ({ name, role }));
+  // A roster that could not be narrowed still names its loops: the taken
+  // names must not go missing over a role this side does not know.
+  const roster = config.value.roster?.map(({ name, role }) => ({ name, role: role as LoopRole | null })) ?? config.value.loops.map((name) => ({ name, role: null }));
   const listed = await agents.listWorktrees();
   if (!listed.ok) return answer({ baseBranch: config.value.baseBranch, roster, problem: `cannot list the project's worktrees: ${listed.why}` });
   const candidates = listed.value.flatMap(({ path }) => {
@@ -1219,7 +1235,8 @@ export async function retryAgentLabels(deps: AgentsDeps, request: { name: string
 /**
  * Open a new agent's roster PR again, after Add agent made its worktree but
  * could not open one. The role is the request's: with no PR there is no
- * branch to read it from, and the dialog that retries still holds it.
+ * branch to read it from. The page sends the role Create was given, or the
+ * one the roster PR's branch names, and offers no retry when it knows neither.
  */
 export async function retryRosterPr(deps: AgentsDeps, request: { name: string; role: LoopRole }): Promise<RetryRosterPrResult> {
   const { name, role } = request;
@@ -1233,13 +1250,13 @@ export async function retryRosterPr(deps: AgentsDeps, request: { name: string; r
   const pushed = await deps.agents.remoteBranch(branch);
   if (!pushed.ok) return refused(`cannot tell whether origin has ${branch}: ${pushed.why}`);
   // Add agent pushes before it opens the PR, so the usual failure leaves the
-  // branch on origin with no PR: open one from it rather than push again.
-  if (pushed.value && pr === null) {
+  // branch on origin with no PR — as does a PR closed on GitHub without its
+  // branch: open one from it rather than push again.
+  if (pushed.value) {
     const reopened = await openPushedRosterPr(deps, config, name);
     if (!reopened.ok) return refused(`the roster PR was not opened: ${reopened.why}`);
     return { name, outcome: "opened", pr: reopened.value, why: `opened ${reopened.value.url} from ${branch}` };
   }
-  if (pushed.value) return refused(`origin already has ${branch}; delete that branch first`);
   const fetched = await deps.agents.fetch(config.baseBranch);
   if (!fetched.ok) return refused(`could not fetch ${baseRef(config)}: ${fetched.why}`);
   const edited = await deps.agents.editRoster("add", name, baseRef(config), role);
@@ -1997,11 +2014,13 @@ export async function deleteAgent(deps: AgentsDeps, request: { name: string; del
     }
     return { name, worktree: target.path, outcome: "deleted", pr: null, closedPr, deletedLabels, why: notes.join("; ") };
   }
+  // A roster loop: its labels stay whatever was asked, since issues may still
+  // carry them until the removal PR merges and its claims are settled.
   const pr = await openRosterPr(deps, config.value, "remove", name, text);
   if (!pr.ok) {
-    return { name, worktree: target.path, outcome: "pr-failed", pr: null, why: `removed ${target.path}, but the roster PR was not opened: ${pr.why}` };
+    return { name, worktree: target.path, outcome: "pr-failed", pr: null, closedPr: null, deletedLabels: [], why: `removed ${target.path}, but the roster PR was not opened: ${pr.why}` };
   }
-  return { name, worktree: target.path, outcome: "deleted", pr: pr.value, why: `removed ${target.path}; ${pr.value.url} takes ${name} out of loops` };
+  return { name, worktree: target.path, outcome: "deleted", pr: pr.value, closedPr: null, deletedLabels: [], why: `removed ${target.path}; ${pr.value.url} takes ${name} out of loops` };
 }
 
 /**

@@ -329,6 +329,14 @@ const requireCleanupPaths = (raw: Record<string, unknown>): string[] => {
   return paths as string[];
 };
 
+/** The `?name=` of a read about one agent, in the shape a loop name takes. */
+const nameParam = (request: Request): string => {
+  const name = new URL(request.url).searchParams.get("name");
+  if (name === null || name === "") throw invalid("'name' is required: name the agent");
+  if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+  return name;
+};
+
 const confirmed = (body: Record<string, unknown>, what: string): void => {
   if (body.confirm !== true) throw new ControlRouteError(400, "ConfirmationRequired", `${what}: send it with "confirm": true`);
 };
@@ -418,9 +426,7 @@ export async function handleAgentRoute(
       // The agent must be one this project has a pending card for: preflight
       // runs in its worktree, and the worktree is the route's to find, never
       // the request's to name.
-      const name = new URL(request.url).searchParams.get("name");
-      if (name === null || name === "") throw invalid("'name' is required: name the agent");
-      if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+      const name = nameParam(request);
       const agent = await locatePendingAgent(deps, name);
       if (!agent.ok) {
         throw new ControlRouteError(404, "UnknownAgent", `${agent.why}; a roster loop's preflight runs from its own page`);
@@ -428,9 +434,7 @@ export async function handleAgentRoute(
       return json((await agentPreflight(deps, agent.value)) satisfies AgentPreflightView);
     }
     if (pathname === AGENT_PROGRESS_PATH) {
-      const name = new URL(request.url).searchParams.get("name");
-      if (name === null || name === "") throw invalid("'name' is required: name the agent");
-      if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+      const name = nameParam(request);
       return json({ progress: addProgress(deps, name) } satisfies { progress: AddProgressView | null });
     }
     if (pathname === LABELS_PATH) return json((await listProjectLabels(deps)) satisfies LabelsView);

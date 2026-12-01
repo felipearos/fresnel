@@ -1147,6 +1147,10 @@ describe("a new agent's card actions", () => {
     m.prs([{ url: again.pr!.url, state: "OPEN", headRefName: "ralph-roster/add-nova" }]);
     const twice = (await (await post(m, "/api/p/proj/agents/roster-pr", { name: "nova", role: "triager" })).json()) as RetryRosterPrResult;
     expect(twice).toMatchObject({ outcome: "refused", why: expect.stringContaining("already has a roster PR") });
+    // Closed on GitHub without its branch: opened again from that branch.
+    m.prs([{ url: again.pr!.url, state: "CLOSED", headRefName: "ralph-roster/add-nova" }]);
+    const reopened = (await (await post(m, "/api/p/proj/agents/roster-pr", { name: "nova", role: "triager" })).json()) as RetryRosterPrResult;
+    expect(reopened).toMatchObject({ outcome: "opened", pr: { branch: "ralph-roster/add-nova" } });
   });
 });
 

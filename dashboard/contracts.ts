@@ -2865,9 +2865,10 @@ export interface AgentsView {
   /**
    * The loops the project's roster lists, with each one's role, as the main
    * checkout's config holds them: Add agent names the taken names and counts
-   * each role from it. Empty when the roster could not be read.
+   * each role from it. A loop's role is null when the roster's roles could not
+   * be narrowed; empty when the config could not be read.
    */
-  roster: { name: string; role: LoopRole }[];
+  roster: { name: string; role: LoopRole | null }[];
   /** Why the base branch's roster could not be read; every agent then reads as pending. */
   problem: string | null;
 }
@@ -3029,7 +3030,11 @@ export interface DeleteAgentResult {
    * none to close (`none`). Null for a roster loop, whose removal opens a PR.
    */
   closedPr?: "closed" | "failed" | "none" | null;
-  /** The agent's own labels deleted on request, by name; empty when none were asked for or deleted. */
+  /**
+   * The agent's own labels deleted on request, by name; empty when none were
+   * asked for or deleted. Only a new agent's: a roster loop's labels stay, as
+   * issues may carry them until its removal PR merges.
+   */
   deletedLabels?: string[];
   why: string;
 }

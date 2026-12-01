@@ -51,7 +51,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { LOOP_ROLES, ROLE_SUMMARIES, type LoopRole } from "../contracts";
+import { ADD_STEPS, LOOP_ROLES, ROLE_SUMMARIES, type LoopRole } from "../contracts";
 import type {
   AddAgentResult,
   AddProgressView,
@@ -81,6 +81,7 @@ import { InAppLink } from "./in-app-link";
 import { pagePath } from "./project-model";
 import { RELAY_QUEUED } from "./remote-model";
 import {
+  ADD_STEP_FIX,
   ADD_STEP_LABELS,
   ADD_STEP_TONE,
   addNotice,
@@ -464,7 +465,7 @@ function RosterPrCard({
   onRefresh: () => void;
 }) {
   const merged = status === "ready";
-  const state = merged ? "merged" : card.pr?.state === "closed" ? "closed" : "open";
+  const state = merged || card.pr?.state === "merged" ? "merged" : card.pr?.state === "closed" ? "closed" : "open";
   const Icon = merged ? GitMerge : GitPullRequest;
   return (
     <div className="border">
@@ -493,7 +494,11 @@ function RosterPrCard({
       {!merged && (
         <p className="flex items-center gap-2 px-3.5 py-2 text-xs text-muted-foreground">
           <span aria-hidden className="size-1.5 shrink-0 animate-pulse rounded-full bg-status-info" />
-          <span className="flex-1">Moves on to Start by itself once it merges · you can close this and come back from {name}'s card</span>
+          <span className="flex-1">
+            {card.pr?.state === "merged"
+              ? `Merged; waiting for ${base} as read here to list ${name}. A refresh fetches it.`
+              : `Moves on to Start by itself once it merges · you can close this and come back from ${name}'s card`}
+          </span>
           {/* Never disabled: the poll keeps a read out most of the time, and a click then is still a fresh ask. */}
           <Button variant="outline" size="sm" className="shrink-0" onClick={onRefresh}>
             <RotateCw aria-hidden className={cn("size-3.5", refreshing && "animate-spin")} />
@@ -559,7 +564,7 @@ function CreateChecklist({
 }: {
   steps: AddStepView[];
   /** The fix beside a failed step; null while Create still runs, when there is nothing to fix yet. */
-  fix: ((key: AddStepKey) => ReactNode) | null;
+  fix: ((key: AddStepKey) => ReactNode | null) | null;
 }) {
   return (
     <ul className="border" aria-label="What Create agent did">
@@ -573,7 +578,9 @@ function CreateChecklist({
               <span className="block font-semibold">{ADD_STEP_LABELS[step.key]}</span>
               {step.detail !== "" && <span className="mt-px block break-words text-muted-foreground">{step.detail}</span>}
             </span>
-            {step.state === "failed" && fix !== null ? fix(step.key) : <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[tone])}>{step.state}</span>}
+            {(step.state === "failed" ? fix?.(step.key) : null) ?? (
+              <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[tone])}>{step.state}</span>
+            )}
           </li>
         );
       })}
@@ -584,8 +591,8 @@ function CreateChecklist({
 /** What is open: a fresh Add agent, or the setup of an agent that exists already. */
 type FlowTarget = { kind: "new" } | { kind: "resume"; name: string };
 
-/** The roster PR's number, for a button label: `PR #12`, or `the PR`. */
-const prWord = (card: PendingCard | null): string => card?.pr?.title ?? "the PR";
+/** The roster PR as a button names it: `PR #12`, or `the PR`. */
+const prName = (card: PendingCard | null): string => card?.pr?.title ?? "the PR";
 
 /**
  * Add agent, as one dialog: Create (name, role, and what Create makes, on one
@@ -618,11 +625,12 @@ function AddAgentFlow({
     const agent = view?.pending.find((each) => each.name === target.name);
     return agent === undefined ? "merge" : resumeStep(agent);
   });
-  // The taken names as the dialog opened: the poll must not turn the
-  // suggestion it made into a clash once that name is being created.
-  const [taken] = useState(() => takenNames(view));
+  const taken = takenNames(view);
   const [seed, setSeed] = useState(0);
   const [name, setName] = useState(target.kind === "resume" ? target.name : suggestName(taken));
+  // Whether the operator typed the name: an untouched suggestion moves on if
+  // the agents read lands after it was made and names it.
+  const [typed, setTyped] = useState(false);
   const [role, setRole] = useState<LoopRole>("coder");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Said | null>(null);
@@ -636,10 +644,24 @@ function AddAgentFlow({
   const rerunning = useCommand("/api/agents/setup");
   const relabelling = useCommand("/api/agents/labels");
   const reopening = useCommand("/api/agents/roster-pr");
+  // Checked only before Create: once it runs, the poll lists the name as pending.
   const problem = target.kind === "new" && progress === null ? agentNameProblem(name, taken) : null;
+  const clashes = target.kind === "new" && progress === null && !typed && taken.has(name);
+  useEffect(() => {
+    if (clashes) setName(suggestName(takenNames(view), seed));
+  }, [clashes, view, seed]);
+  // The Create run in flight, so a progress read that lands late — after the
+  // final one, or after the dialog closed — is dropped rather than painted.
+  const run = useRef(0);
+  useEffect(() => () => {
+    run.current += 1;
+  }, []);
   const agent = view?.pending.find((each) => each.name === name) ?? null;
   const card = agent === null ? null : pendingCard(agent);
   const base = view?.baseBranch ?? "the base branch";
+  // The role a roster PR is opened with again: the one Create was given, else
+  // the one its PR branch names. Neither known, no retry is offered.
+  const retryRole: LoopRole | null = agent?.role ?? (target.kind === "new" ? role : null);
   const counts = roleCounts(view);
   const preflight = usePreflight(name);
   const askPreflight = preflight.ask;
@@ -669,20 +691,25 @@ function AddAgentFlow({
     setBusy(true);
     setSetup(null);
     setNotice(null);
-    setProgress([
-      { key: "worktree", state: "running", detail: "" },
-      { key: "setup", state: "waiting", detail: "" },
-      { key: "labels", state: "waiting", detail: "" },
-      { key: "pr", state: "waiting", detail: "" },
-    ]);
-    // A finished record is an earlier run's: only an unfinished one is this one's.
+    setProgress(ADD_STEPS.map((key) => ({ key, state: key === "worktree" ? "running" : "waiting", detail: "" })));
+    const mine = ++run.current;
+    const current = () => run.current === mine;
+    // One read at a time, and none painted once this run is over. A finished
+    // record is an earlier run's: only an unfinished one is this one's.
+    let reading = false;
     const poll = setInterval(() => {
+      if (reading) return;
+      reading = true;
       void readProgress(name).then((read) => {
-        if (read !== null && !read.finished) setProgress(read.steps);
+        reading = false;
+        if (current() && read !== null && !read.finished) setProgress(read.steps);
       });
     }, PROGRESS_POLL_MS);
     const result = await adding.send<AddAgentResult>({ name, role });
     clearInterval(poll);
+    if (!current()) return;
+    // The final read is the run's own: the polls still out are dropped.
+    const answered = ++run.current;
     setBusy(false);
     if (!result.ok || result.value === null || result.value.outcome === "refused") {
       // Nothing was created: back to the form, with the reason.
@@ -692,6 +719,7 @@ function AddAgentFlow({
       return;
     }
     const final = await readProgress(name);
+    if (run.current !== answered) return;
     const steps = final?.steps ?? null;
     setProgress(steps);
     setSetup(result.value.setup);
@@ -724,7 +752,7 @@ function AddAgentFlow({
         else setNotice(retryLabelsNotice(result.value));
       }
     } else if (key === "pr") {
-      const result = await reopening.send<RetryRosterPrResult>({ name, role: agent?.role ?? role });
+      const result = await reopening.send<RetryRosterPrResult>({ name, role: retryRole });
       if (!result.ok) setNotice(shown(result.error));
       else if (result.value !== null) {
         if (result.value.outcome === "opened") fixed("pr", result.value.pr?.url ?? result.value.why);
@@ -748,7 +776,7 @@ function AddAgentFlow({
   const reopen = async () => {
     setBusy(true);
     setNotice(null);
-    const result = await reopening.send<RetryRosterPrResult>({ name, role: agent?.role ?? role });
+    const result = await reopening.send<RetryRosterPrResult>({ name, role: retryRole });
     setBusy(false);
     if (!result.ok) setNotice(shown(result.error));
     else if (result.value !== null) setNotice(retryPrNotice(result.value));
@@ -773,18 +801,22 @@ function AddAgentFlow({
     setNotice(result.value === null ? null : startNotice(result.value));
   };
 
-  const fixButton = (key: AddStepKey): ReactNode => {
-    const command = key === "setup" ? rerunning : key === "labels" ? relabelling : reopening;
+  const fixCommands: Partial<Record<AddStepKey, typeof rerunning>> = { setup: rerunning, labels: relabelling, pr: reopening };
+  const fixButton = (key: AddStepKey): ReactNode | null => {
+    const command = fixCommands[key];
+    const label = ADD_STEP_FIX[key];
+    if (command === undefined || label === undefined) return null;
+    const roleless = key === "pr" && retryRole === null;
     return (
       <Button
         size="xs"
         variant="outline"
-        disabled={busy || command.disabled}
-        title={command.disabled ? (command.why ?? undefined) : undefined}
+        disabled={busy || command.disabled || roleless}
+        title={roleless ? "Its role could not be read" : command.disabled ? (command.why ?? undefined) : undefined}
         onClick={() => void retry(key)}
       >
         <RotateCw className="size-3" />
-        {key === "setup" ? "Rerun" : "Retry"}
+        {label}
       </Button>
     );
   };
@@ -828,7 +860,10 @@ function AddAgentFlow({
                       placeholder="one lowercase word"
                       className="font-mono"
                       value={name}
-                      onChange={(event) => setName(event.target.value.trim())}
+                      onChange={(event) => {
+                        setTyped(true);
+                        setName(event.target.value.trim());
+                      }}
                       aria-invalid={name !== "" && problem !== null}
                     />
                     <Button
@@ -838,6 +873,7 @@ function AddAgentFlow({
                       aria-label="Suggest another name"
                       title="Suggest another name"
                       onClick={() => {
+                        setTyped(false);
                         setSeed(seed + 1);
                         setName(suggestName(taken, seed + 1));
                       }}
@@ -974,13 +1010,13 @@ function AddAgentFlow({
                   onClick={() => void merge()}
                 >
                   <GitMerge className="size-3.5" />
-                  {busy ? "Merging…" : `Merge ${prWord(card)}`}
+                  {busy ? "Merging…" : `Merge ${prName(card)}`}
                 </Button>
               )}
               {step === "merge" && action === "open-pr" && card?.pr && (
                 <Button size="sm" variant="outline" asChild>
                   <a href={card.pr.href} target="_blank" rel="noreferrer">
-                    Open {prWord(card)} on GitHub
+                    Open {prName(card)} on GitHub
                     <ExternalLink className="size-3" />
                   </a>
                 </Button>
@@ -988,12 +1024,18 @@ function AddAgentFlow({
               {step === "merge" && action === "retry-pr" && (
                 <Button
                   size="sm"
-                  disabled={busy || reopening.disabled}
-                  title={reopening.disabled ? (reopening.why ?? undefined) : undefined}
+                  disabled={busy || reopening.disabled || retryRole === null}
+                  title={retryRole === null ? "Its role could not be read" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
                   onClick={() => void reopen()}
                 >
                   <GitPullRequest className="size-3.5" />
                   Open roster PR again
+                </Button>
+              )}
+              {step === "merge" && action === "wait" && (
+                <Button size="sm" disabled={refreshing} onClick={onChanged}>
+                  <RotateCw className={cn("size-3.5", refreshing && "animate-spin")} />
+                  Check {base} again
                 </Button>
               )}
               {step === "start" && (
@@ -1049,6 +1091,7 @@ function PendingAgentCard({
   const [notice, setNotice] = useState<Said | null>(null);
   const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [mergeArmed, setMergeArmed] = useState(false);
   const [dropLabels, setDropLabels] = useState(false);
   const merging = useCommand("/api/agents/merge");
   const starting = useCommand("/api/agents/start");
@@ -1068,7 +1111,7 @@ function PendingAgentCard({
 
   const start = async () => {
     const result = await run(() => starting.send<StartResult>({ name: agent.name }), startNotice);
-    if (result.ok && result.value !== null && (result.value as StartResult).outcome === "started") {
+    if (result.ok && result.value?.outcome === "started") {
       setNotice(null);
       onStarted(agent.name);
     }
@@ -1077,22 +1120,47 @@ function PendingAgentCard({
   const primary: ReactNode = (() => {
     switch (action) {
       case "merge":
-        return (
+        // Two clicks: a merge changes the base branch, and a card is easy to hit by accident.
+        return mergeArmed ? (
+          <span className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={busy || merging.disabled}
+              onClick={() => {
+                setMergeArmed(false);
+                void run(() => merging.send<MergeRosterPrResult>({ name: agent.name, confirm: true }), mergeNotice);
+              }}
+            >
+              <GitMerge className="size-3.5" />
+              Merge into the base branch
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setMergeArmed(false)}>
+              Cancel
+            </Button>
+          </span>
+        ) : (
           <Button
             size="sm"
             disabled={busy || merging.disabled}
             title={merging.disabled ? (merging.why ?? undefined) : undefined}
-            onClick={() => void run(() => merging.send<MergeRosterPrResult>({ name: agent.name, confirm: true }), mergeNotice)}
+            onClick={() => setMergeArmed(true)}
           >
             <GitMerge className="size-3.5" />
-            Merge {prWord(card)}
+            Merge {prName(card)}…
+          </Button>
+        );
+      case "wait":
+        return (
+          <Button size="sm" variant="outline" disabled={busy} onClick={onChanged} title="Merged; read the base branch again">
+            <RotateCw className="size-3.5" />
+            Refresh
           </Button>
         );
       case "open-pr":
         return card.pr === null ? null : (
           <Button size="sm" variant="outline" asChild>
             <a href={card.pr.href} target="_blank" rel="noreferrer">
-              Open {prWord(card)}
+              Open {prName(card)}
               <ExternalLink className="size-3" />
             </a>
           </Button>
@@ -1102,7 +1170,7 @@ function PendingAgentCard({
           <Button
             size="sm"
             disabled={busy || reopening.disabled || agent.role === null}
-            title={agent.role === null ? "Its role could not be read: open its setup to choose one" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
+            title={agent.role === null ? "Its role could not be read" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
             onClick={() => void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)}
           >
             <GitPullRequest className="size-3.5" />
@@ -1125,6 +1193,8 @@ function PendingAgentCard({
   })();
 
   const checks = prChecksText(agent.pr);
+  // The base branch lists it already: removing it now takes it off the roster by PR.
+  const retiring = agent.status === "ready";
   return (
     <div className="space-y-3 rounded-xl border border-dashed bg-card p-4">
       <div className="flex items-center gap-2">
@@ -1138,10 +1208,6 @@ function PendingAgentCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuItem onSelect={onOpen}>
-              <ListChecks />
-              Open setup
-            </DropdownMenuItem>
             <DropdownMenuItem
               disabled={busy || rerunning.disabled}
               onSelect={() =>
@@ -1159,7 +1225,7 @@ function PendingAgentCard({
             </DropdownMenuItem>
             <DropdownMenuItem variant="destructive" disabled={busy || deleting.disabled} onSelect={() => setCancelling(true)}>
               <Trash2 />
-              Cancel {agent.name}…
+              {retiring ? `Retire ${agent.name}…` : `Cancel ${agent.name}…`}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1184,10 +1250,12 @@ function PendingAgentCard({
       </div>
       {cancelling ? (
         <div className="space-y-2 border px-3 py-2.5 text-xs">
-          <p className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Cancel {agent.name} will</p>
+          <p className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+            {retiring ? "Retire" : "Cancel"} {agent.name} will
+          </p>
           <ul className="space-y-0.5 text-muted-foreground">
             <li>remove its worktree</li>
-            {agent.status !== "ready" && card.pr?.state === "open" && <li>close {prWord(card)} and delete its branch</li>}
+            {agent.status !== "ready" && card.pr?.state === "open" && <li>close {prName(card)} and delete its branch</li>}
             {agent.status === "ready" && <li>open a PR taking it off the roster</li>}
           </ul>
           {agent.status !== "ready" && (
@@ -1207,7 +1275,7 @@ function PendingAgentCard({
                 void run(() => deleting.send<DeleteAgentResult>({ name: agent.name, confirm: true, deleteLabels: dropLabels }), deleteNotice);
               }}
             >
-              Cancel {agent.name}
+              {retiring ? "Retire" : "Cancel"} {agent.name}
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setCancelling(false)}>
               Keep
@@ -1288,8 +1356,7 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
 
   return (
     <section className="space-y-3" aria-label="Add and set up agents">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Right-click a running agent for more actions.</p>
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="flex items-center gap-2">
           <LocalOnlyNote route="/api/agents" />
           <Button
@@ -1446,7 +1513,8 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">Run the project's setup steps again, stopping at the first that fails.</p>
-        <span className="flex items-center gap-2">
+        {/* While it runs the notice above says why, so no dead button sits here. */}
+        <span className={cn("flex items-center gap-2", live && "hidden")}>
           <LocalOnlyNote route="/api/agents/setup" />
           <Button
             size="sm"
@@ -1474,7 +1542,7 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
       </div>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="text-sm text-muted-foreground">Remove its worktree and open a PR taking {loop} off the roster.</p>
-        <span className="flex items-center gap-2">
+        <span className={cn("flex items-center gap-2", live && "hidden")}>
           <LocalOnlyNote route="/api/agents/delete" />
           <Confirming
             label={`Retire ${loop}…`}

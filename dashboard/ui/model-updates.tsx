@@ -39,6 +39,8 @@ export function ModelUpdatesPanel() {
   // What moved, kept after its row goes: it applies at that agent's next start.
   const [moved, setMoved] = useState<{ key: string; text: string }[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  // How the last Update all went, when any of it failed: the rows that moved are gone by then.
+  const [bulk, setBulk] = useState<string | null>(null);
   const data = updates.read.state === "loading" ? null : updates.read.data;
   const panel = useMemo(() => (data === null ? null : updatePanel(data, Date.now())), [data]);
 
@@ -70,9 +72,14 @@ export function ModelUpdatesPanel() {
   /** One answer for every asking row, in turn: the route answers one block at a time. */
   const sendAll = async (choice: ModelUpdateAnswer) => {
     setBusy("*");
+    setBulk(null);
+    const failed: string[] = [];
     for (const card of panel?.asking ?? []) {
-      record(card, choice, await answer.send<ModelUpdateResult>(answerBody(card.agent, choice)));
+      const result = await answer.send<ModelUpdateResult>(answerBody(card.agent, choice));
+      if (!result.ok) failed.push(card.name);
+      record(card, choice, result);
     }
+    if (failed.length > 0) setBulk(`Not saved for ${failed.join(", ")}: see each row.`);
     setBusy(null);
     updates.reload();
   };
@@ -91,16 +98,23 @@ export function ModelUpdatesPanel() {
               ? "Agents on an older model"
               : "Model updates"}
         </CardTitle>
-        {data !== null && Object.keys(data.latest).length > 0 && (
-          <CardDescription>
-            Latest:{" "}
-            <span className="font-mono">
-              {Object.entries(data.latest)
-                .map(([family, id]) => `${family} → ${id}`)
-                .join(" · ")}
-            </span>
-          </CardDescription>
-        )}
+        <CardDescription>
+          {data !== null && Object.keys(data.latest).length > 0 && (
+            <>
+              Latest:{" "}
+              <span className="font-mono">
+                {Object.entries(data.latest)
+                  .map(([family, id]) => `${family} → ${id}`)
+                  .join(" · ")}
+              </span>
+              .{" "}
+            </>
+          )}
+          <span className="inline-flex items-center gap-1">
+            <Clock aria-hidden className="size-3.5" />
+            Applies at each agent's next start; nothing here restarts one.
+          </span>
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {asking.length > 0 && (
@@ -113,6 +127,7 @@ export function ModelUpdatesPanel() {
             </Button>
           </div>
         )}
+        {bulk !== null && <p className="text-xs text-destructive">{bulk}</p>}
         {asking.length > 0 && (
           <ul className="border" aria-label="Agents on an older model">
             {asking.map((card) => (
@@ -151,7 +166,6 @@ export function ModelUpdatesPanel() {
                 <span>{entry.text}</span>
               </li>
             ))}
-            <li className="pl-5 text-muted-foreground">A change applies at each agent's next start; nothing here restarts one.</li>
           </ul>
         )}
       </CardContent>

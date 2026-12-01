@@ -175,6 +175,8 @@ describe("the name field", () => {
       problem: null,
     };
     expect(roleCounts(view)).toEqual({ coder: 2, triager: 1 });
+    // A roster whose roles could not be narrowed still names its loops, and counts nothing.
+    expect(roleCounts({ ...view, roster: [{ name: "rafa", role: null }] })).toEqual({});
     expect(roleCountText(roleCounts(view)["ci-doctor"])).toBe("none yet");
     expect(roleCountText(2)).toBe("2 on roster");
   });
@@ -183,7 +185,7 @@ describe("the name field", () => {
 describe("a new agent's next step", () => {
   it("merges an open PR whose checks passed, or that has none", () => {
     expect(nextAction(agent({ pr: { ...pr, checks: "passing", mergeable: true } }))).toBe("merge");
-    expect(nextAction(agent({ pr: { ...pr, checks: "none", mergeable: null } }))).toBe("merge");
+    expect(nextAction(agent({ pr: { ...pr, checks: "none", mergeable: true } }))).toBe("merge");
     // A lookup that did not carry checks leaves the call to GitHub.
     expect(nextAction(agent())).toBe("merge");
   });
@@ -192,12 +194,16 @@ describe("a new agent's next step", () => {
     expect(nextAction(agent({ pr: { ...pr, checks: "pending" } }))).toBe("open-pr");
     expect(nextAction(agent({ pr: { ...pr, checks: "failing" } }))).toBe("open-pr");
     expect(nextAction(agent({ pr: { ...pr, checks: "passing", mergeable: false } }))).toBe("open-pr");
+    // GitHub has not worked out whether it merges: a merge now would be refused.
+    expect(nextAction(agent({ pr: { ...pr, checks: "passing", mergeable: null } }))).toBe("open-pr");
   });
 
   it("opens the roster PR again when there is none open, and starts once the roster lists it", () => {
     expect(nextAction(agent({ pr: null }))).toBe("retry-pr");
     expect(nextAction(agent({ pr: { ...pr, state: "closed" } }))).toBe("retry-pr");
     expect(nextAction(agent({ status: "ready" }))).toBe("start");
+    // Merged on GitHub, but the base branch as last read does not list it yet.
+    expect(nextAction(agent({ pr: { ...pr, state: "merged" } }))).toBe("wait");
   });
 
   it("says the checks in one line", () => {
