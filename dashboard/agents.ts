@@ -242,6 +242,8 @@ export interface ProjectRegistryWrite {
    * message, when the folder is refused or the registry is read-only.
    */
   setWorktrees(id: string, folder: string | null): { worktrees?: string };
+  /** Why `setWorktrees` would refuse `folder` (null when it would take it), and whether it is yet to be made; writes nothing. */
+  checkWorktrees(id: string, folder: string): { problem: string | null; willCreate: boolean };
 }
 
 const baseRef = (config: AgentProjectConfig): string => `origin/${config.baseBranch}`;

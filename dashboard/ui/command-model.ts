@@ -71,6 +71,7 @@ const DECLARED = [
   ["POST", "/api/agents/sentinel"],
   ["POST", "/api/settings/project"],
   ["POST", "/api/settings/gates/run"],
+  ["POST", "/api/settings/gates/stop"],
   ["POST", "/api/settings/worktrees"],
   ["POST", "/api/settings/worktrees/cleanup"],
   ["POST", "/api/doctor"],

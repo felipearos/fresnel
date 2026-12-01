@@ -13,8 +13,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { subprocessSuite } from "../test-timeouts";
 import type { AgentsDeps } from "./agents";
 import { parseAgentConfig } from "./agents-adapter";
-import { handleAgentRoute, SETTINGS_GATE_RUN_PATH } from "./agents-routes";
-import type { GateRunAnswer, GateRunView } from "./contracts";
+import {
+  handleAgentRoute,
+  SETTINGS_GATE_RUN_PATH,
+  SETTINGS_GATE_STOP_PATH,
+  SETTINGS_SUGGESTIONS_PATH,
+  SETTINGS_WORKTREES_CHECK_PATH,
+} from "./agents-routes";
+import type { GateRunAnswer, GateRunStopAnswer, GateRunView, SettingsSuggestionsView, WorktreesFolderCheck } from "./contracts";
 import type { ExecResult } from "./control-adapter";
 import { createGateRunner, type GateRunner } from "./gate-run";
 
@@ -125,5 +131,88 @@ describe("the gate run routes", () => {
     const response = await call(createGateRunner({ limitMs: 300 }), { method: "DELETE" });
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("GET, POST");
+  });
+});
+
+describe("Run all and Stop", () => {
+  const ALL: ExecResult = {
+    status: 0,
+    stdout: JSON.stringify({ repo: "o/r", owner: "o", baseBranch: "main", loops: ["nova"], gates: { first: "echo one", second: "echo two" }, requiredChecks: [] }),
+    stderr: "",
+  };
+
+  const stop = async (gates: GateRunner): Promise<Response> => {
+    const response = await handleAgentRoute(new Request(`http://127.0.0.1${SETTINGS_GATE_STOP_PATH}`, { method: "POST", body: "{}" }), SETTINGS_GATE_STOP_PATH, {
+      agents: () => deps(),
+      gates,
+    });
+    if (response === null) throw new Error("route not served");
+    return response;
+  };
+
+  it("runs every gate of the config in order as one run", async () => {
+    const gates = createGateRunner({ limitMs: 60_000 });
+    const response = await post(gates, { all: true }, ALL);
+    expect(response.status).toBe(200);
+    const { run } = (await response.json()) as GateRunAnswer;
+    expect(run?.sequence?.map((step) => step.gate)).toEqual(["first", "second"]);
+    const done = await settled(gates);
+    expect(done.state).toBe("passed");
+    expect(done.sequence?.map((step) => step.state)).toEqual(["passed", "passed"]);
+  });
+
+  it("refuses a request naming a gate and all at once", async () => {
+    expect((await post(createGateRunner({ limitMs: 300 }), { gate: "ok", all: true })).status).toBe(400);
+  });
+
+  it("answers 404 for Run all over a config with no gates", async () => {
+    const none: ExecResult = { status: 0, stdout: JSON.stringify({ repo: "o/r", owner: "o", baseBranch: "main", loops: ["nova"], requiredChecks: [] }), stderr: "" };
+    const response = await post(createGateRunner({ limitMs: 300 }), { all: true }, none);
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { message: string }).message).toBe("the config has no gates to run");
+  });
+
+  it("stops the run in flight, and says when there was none", async () => {
+    const gates = createGateRunner({ limitMs: 60_000, killGraceMs: 200 });
+    expect(((await (await stop(gates)).json()) as GateRunStopAnswer).stopped).toBe(false);
+    expect((await post(gates, { gate: "slow" })).status).toBe(200);
+    const answer = (await (await stop(gates)).json()) as GateRunStopAnswer;
+    expect(answer.stopped).toBe(true);
+    expect(await settled(gates)).toMatchObject({ gate: "slow", state: "stopped" });
+  });
+});
+
+describe("the suggestions and folder check reads", () => {
+  it("answers the suggestions off the main checkout", async () => {
+    const agents = () =>
+      ({
+        agents: { root: ROOT, project: "proj", readConfig: async () => parseAgentConfig(CONFIG), reportedChecks: async () => ({ ok: true, value: ["ci"] }) },
+      }) as unknown as AgentsDeps;
+    const response = await handleAgentRoute(new Request(`http://127.0.0.1${SETTINGS_SUGGESTIONS_PATH}`), SETTINGS_SUGGESTIONS_PATH, { agents });
+    expect(response?.status).toBe(200);
+    expect((await response!.json()) as SettingsSuggestionsView).toMatchObject({ packageManager: null, gates: [], checks: ["ci"] });
+  });
+
+  it("checks a folder through the registry, and needs one to check", async () => {
+    const asked: string[] = [];
+    const registry = {
+      setWorktrees: () => ({}),
+      checkWorktrees: (_id: string, folder: string) => {
+        asked.push(folder);
+        return { problem: folder.startsWith("/") ? null : `must be an absolute path; got '${folder}'`, willCreate: true };
+      },
+    };
+    const check = async (query: string): Promise<Response> => {
+      const response = await handleAgentRoute(new Request(`http://127.0.0.1${SETTINGS_WORKTREES_CHECK_PATH}${query}`), SETTINGS_WORKTREES_CHECK_PATH, {
+        agents: () => deps(),
+        registry,
+      });
+      if (response === null) throw new Error("route not served");
+      return response;
+    };
+    expect((await (await check("?folder=%2Fsrv%2Fagents")).json()) as WorktreesFolderCheck).toEqual({ folder: "/srv/agents", problem: null, willCreate: true });
+    expect(((await (await check("?folder=agents")).json()) as WorktreesFolderCheck).problem).toContain("absolute path");
+    expect((await check("")).status).toBe(400);
+    expect(asked).toEqual(["/srv/agents", "agents"]);
   });
 });

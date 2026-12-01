@@ -104,6 +104,8 @@ const NOT_PREVIEWED: Record<string, string> = {
   "/api/evals/set/case": "a case's notes are graded-only and read off the real host, local server only",
   "/api/agents/sentinel": "the sentinel role's config is read from a real checkout",
   "/api/settings/gates/run": "a gate run executes on the real host, local server only",
+  "/api/settings/suggestions": "the suggestions read a real checkout's package.json and the repository's checks",
+  "/api/settings/worktrees/check": "a folder is judged against the real host's registry and disk",
   "/api/bridge": "remote-only: the hosted function's bridge status",
   "/api/versions": "remote-only: the hosted function's version-wait for the remote page",
   "/api/intake": "the intake view is the hosted dashboard's",

@@ -333,9 +333,23 @@ const ALLOWED: Record<string, string[]> = {
   "settings.ts": ["./agents", "./agents-adapter", "./contracts"],
   // The Settings Prompts section (#695): its fragment reads and renders go through the adapter too.
   "settings-prompts.ts": ["./agents", "./contracts"],
+  // The Settings suggestions: the main checkout's lockfile, `package.json` and
+  // env files read with `node:fs` alone, and the repository's check names
+  // through the agents adapter's own gh read. No subprocess of its own.
+  "settings-suggestions.ts": ["node:fs", "node:path", "./agents", "./contracts"],
   // Clean up worktrees (#696): built over the agents adapter alone, like `settings.ts`.
   "worktree-cleanup.ts": ["./agents", "./agents-adapter", "./contracts"],
-  "agents-routes.ts": ["./command-requests", "./contracts", "./agents", "./lifecycle-routes", "./settings", "./settings-prompts", "./gate-run", "./worktree-cleanup"],
+  "agents-routes.ts": [
+    "./command-requests",
+    "./contracts",
+    "./agents",
+    "./lifecycle-routes",
+    "./settings",
+    "./settings-prompts",
+    "./settings-suggestions",
+    "./gate-run",
+    "./worktree-cleanup",
+  ],
   // The Settings page's Run (#690): it spawns the project's own gate command,
   // read from its config, and signals only the process group it spawned.
   "gate-run.ts": ["node:child_process", "./contracts"],
@@ -873,6 +887,7 @@ describe("the adapter's command surface is read-only", () => {
       // Cancelling a new agent closes the roster PR the dashboard opened.
       prClose: ["pr", "close", "--delete-branch"],
       openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
+      settingsPrList: ["pr", "list", "--state", "all", "--limit", "30", "--json", "number,title,url,state,headRefName,mergedAt"],
       // Add agent creates a new loop's labels; cancelling a new agent may
       // delete its own `<name>-*` ones, on request. There is still no
       // `label edit`: an existing label's colour or text is never changed.

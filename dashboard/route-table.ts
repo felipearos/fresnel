@@ -370,9 +370,16 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // /api/settings snapshot, is.
   localOnly("project", "GET", "/api/settings/gates/run"),
   localOnly("project", "POST", "/api/settings/gates/run"),
+  // Stopping a run kills its process group on this host.
+  localOnly("project", "POST", "/api/settings/gates/stop"),
+  // The suggestions are read off this host's checkout and cost a dozen gh
+  // calls; only an operator who can edit (on this host) has a use for them.
+  localOnly("project", "GET", "/api/settings/suggestions"),
   // The worktrees folder writes this host's project registry, and a path only
   // means something on this machine (agents-routes.ts SETTINGS_WORKTREES_PATH).
   localOnly("project", "POST", "/api/settings/worktrees"),
+  // Checking a folder before the save judges a path on this machine, as the save does.
+  localOnly("project", "GET", "/api/settings/worktrees/check"),
   // Clean up worktrees removes git registrations on this host, for paths only
   // this machine has (agents-routes.ts SETTINGS_WORKTREES_CLEANUP_PATH).
   localOnly("project", "POST", "/api/settings/worktrees/cleanup"),

@@ -1754,6 +1754,7 @@ export function previewServerDeps(): ServerDeps {
       add: unreachable("project registration"),
       remove: () => false,
       setWorktrees: unreachable("worktrees folder write"),
+      checkWorktrees: unreachable("worktrees folder check"),
     },
     shell: { html: "", assets: new Map() },
     harness: RALPH_HOME,

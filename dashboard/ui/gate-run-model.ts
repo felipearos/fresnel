@@ -4,7 +4,7 @@
  * is offered and why not, and whether the page keeps polling. Pure, so every
  * state the server can answer is tested without React.
  */
-import type { GateRunState, GateRunView } from "../contracts";
+import type { GateRunStepState, GateRunStepView, GateRunView } from "../contracts";
 import { chileDateTime } from "./chile-time";
 
 /** The shell's tone words; kept as a local union so this module stays free of React. */
@@ -15,15 +15,18 @@ export const GATE_RUN_POLL_MS = 2000;
 
 // A timeout is its own outcome: the command never answered, which says
 // something different from a command that answered "no", so it is worded and
-// coloured apart from a failure.
-const STATUS: Record<GateRunState, { label: string; tone: GateRunTone }> = {
+// coloured apart from a failure. A stop is the operator's, never the gate's.
+const STATUS: Record<GateRunStepState, { label: string; tone: GateRunTone }> = {
   running: { label: "Running", tone: "info" },
   passed: { label: "Passed", tone: "good" },
   failed: { label: "Failed", tone: "bad" },
   timeout: { label: "Timed out", tone: "warn" },
+  stopped: { label: "Stopped", tone: "warn" },
+  queued: { label: "Queued", tone: "info" },
+  skipped: { label: "Skipped", tone: "info" },
 };
 
-export function gateRunStatus(state: GateRunState): { label: string; tone: GateRunTone } {
+export function gateRunStatus(state: GateRunStepState): { label: string; tone: GateRunTone } {
   // An unknown state from a newer server still draws as something rather than crashing the row.
   return STATUS[state] ?? { label: String(state), tone: "info" };
 }
@@ -46,11 +49,14 @@ export function formatGateDuration(ms: number): string {
 export interface GateRunResult {
   label: string;
   tone: GateRunTone;
-  /** "exit 1", "no exit code" when the process never exited on its own; null while running. */
+  /** "exit 1", "no exit code" when the process never exited on its own; null while running, queued or skipped. */
   exit: string | null;
-  /** Null while running. */
+  /** Null while running, queued or skipped. */
   duration: string | null;
-  started: string;
+  /** When the run started; null for a gate of a Run all that never started. */
+  started: string | null;
+  /** The gate failed or timed out: its output opens by itself. A stop is not a failure. */
+  failed: boolean;
   /** Why the run never started (a spawn error), else null. */
   error: string | null;
   /** The output tail; empty when the command printed nothing. */
@@ -58,20 +64,54 @@ export interface GateRunResult {
   truncated: boolean;
 }
 
-/** The project's run as a row draws it, or null when the run is not this gate's. */
+/** "exit 1", or why there is none: past the limit, stopped, or never exited on its own. */
+function exitWords(state: GateRunStepState, exitCode: number | null, limitMs: number): string {
+  if (exitCode !== null) return `exit ${exitCode}`;
+  if (state === "timeout") return `stopped after ${formatGateDuration(limitMs)}`;
+  if (state === "stopped") return "stopped from the page";
+  return "no exit code";
+}
+
+const settledStep = (state: GateRunStepState): boolean => state !== "running" && state !== "queued" && state !== "skipped";
+
+/**
+ * The project's run as a row draws it, or null when the run is not this
+ * gate's. A Run all is every listed gate's: each row reads its own step, and
+ * the output (one tail for the whole run) shows on the row the run is on.
+ */
 export function gateRunResult(run: GateRunView | null, gate: string): GateRunResult | null {
-  if (run === null || run.gate !== gate) return null;
-  const status = gateRunStatus(run.state);
-  const running = run.state === "running";
+  if (run === null) return null;
+  const step: GateRunStepView | undefined = run.sequence?.find((entry) => entry.gate === gate);
+  if (step === undefined && run.gate !== gate) return null;
+  const state: GateRunStepState = step?.state ?? run.state;
+  const exitCode = step === undefined ? run.exitCode : step.exitCode;
+  const durationMs = step === undefined ? run.durationMs : step.durationMs;
+  const settled = settledStep(state);
+  const own = run.gate === gate;
   return {
-    ...status,
-    exit: running ? null : run.exitCode === null ? (run.state === "timeout" ? `stopped after ${formatGateDuration(run.limitMs)}` : "no exit code") : `exit ${run.exitCode}`,
-    duration: running || run.durationMs === null ? null : formatGateDuration(run.durationMs),
-    started: chileDateTime(run.startedAt),
-    error: run.error,
-    output: run.output,
-    truncated: run.truncated,
+    ...gateRunStatus(state),
+    exit: settled ? exitWords(state, exitCode, run.limitMs) : null,
+    duration: !settled || durationMs === null ? null : formatGateDuration(durationMs),
+    started: state === "queued" || state === "skipped" ? null : chileDateTime(run.startedAt),
+    failed: state === "failed" || state === "timeout",
+    error: own ? run.error : null,
+    output: own ? run.output : "",
+    truncated: own && run.truncated,
   };
+}
+
+/**
+ * A Run all's line above the gates: how far it got. Null for a single gate's
+ * run, which its own row says all of.
+ */
+export function gateRunAllSummary(run: GateRunView | null): string | null {
+  const steps = run?.sequence;
+  if (run === null || steps === undefined || steps.length === 0) return null;
+  const passed = steps.filter((step) => step.state === "passed").length;
+  const of = `${passed} of ${steps.length} passed`;
+  if (run.state === "running") return `Run all: ${of}, running ${run.gate}`;
+  if (run.state === "passed") return `Run all: every gate passed`;
+  return `Run all: ${of}, ${gateRunStatus(run.state).label.toLowerCase()} at ${run.gate}`;
 }
 
 /**
@@ -101,9 +141,15 @@ export function formatGateElapsed(startedAt: string, now: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** What a gate's row says while another gate runs: the server takes one run per project at a time. */
+/**
+ * What a gate's row says while another gate runs: the server takes one run
+ * per project at a time. A gate a Run all will reach reads its own step
+ * (queued) instead.
+ */
 export function gateWaitingFor(run: GateRunView | null, gate: string): string | null {
-  return run !== null && run.state === "running" && run.gate !== gate ? `Waits for ${run.gate}` : null;
+  if (run === null || run.state !== "running" || run.gate === gate) return null;
+  if (run.sequence?.some((step) => step.gate === gate)) return null;
+  return `Waits for ${run.gate}`;
 }
 
 /** The last run ended badly: the nav flags the Gates band, and the row opens its output. */

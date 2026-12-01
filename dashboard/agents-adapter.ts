@@ -47,6 +47,7 @@ import type {
   PrChecksState,
   RosterPrState,
   RosterPrView,
+  SettingsPrView,
   SentinelIssueRow,
   SentinelIssuesView,
   SentinelIssueState,
@@ -136,6 +137,10 @@ export const AGENT_SURFACE = {
     // Every verifier rules PR has a branch of its own, so the open one is
     // found by its head's prefix among the open PRs, not by one exact name.
     openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
+    // The Settings page's PR strip: the newest PRs in any state, with what it
+    // shows (number, title, when merged); its settings PRs are picked out by
+    // their head's prefix, as `projectPr` finds the open one.
+    settingsPrList: ["pr", "list", "--state", "all", "--limit", "30", "--json", "number,title,url,state,headRefName,mergedAt"],
     // Below the real count, Add agent would read an existing label as
     // missing and report it as uncreatable (see `LABEL_LIST_LIMIT`).
     // Colour and description are for the Labels page; Add agent reads names.
@@ -422,6 +427,8 @@ export interface AgentsAdapter {
   projectBranch(key: string, stamp: string): string;
   /** The open project settings PR for the change `key` names, or null when there is none. */
   projectPr(repo: string, key: string): Promise<Read<RosterPrView | null>>;
+  /** Every project settings PR among `repo`'s 30 newest PRs, any key, any state, newest first. */
+  settingsPrs(repo: string): Promise<Read<SettingsPrView[]>>;
   /** `git fetch` of the base branch; the bare reason on failure, for the caller to prefix. */
   fetch(baseBranch: string, cwd?: string): Promise<Step>;
   listWorktrees(): Promise<Read<WorktreeEntry[]>>;
@@ -754,7 +761,8 @@ const refusedSetup = (steps: readonly WorktreeSetupStepConfig[], why: string): W
 const setupStepFromRun = (run: GateRunView): WorktreeSetupStepView => ({
   name: run.gate,
   command: run.command,
-  state: run.state === "running" ? "failed" : run.state,
+  // A setup step is never stopped from the page; a run that somehow was reads as failed.
+  state: run.state === "running" || run.state === "stopped" ? "failed" : run.state,
   durationMs: run.durationMs,
   exitCode: run.exitCode,
   output: run.output,
@@ -948,6 +956,40 @@ function parsePrs(result: ExecResult): Read<RosterPrView[]> {
     if (typeof entry.isCrossRepository === "boolean") pr.fromFork = entry.isCrossRepository;
     if (typeof entry.baseRefName === "string") pr.base = entry.baseRefName;
     prs.push(pr);
+  }
+  return { ok: true, value: prs };
+}
+
+/**
+ * The settings PRs out of `gh pr list --json number,title,url,state,headRefName,mergedAt`:
+ * those whose head starts with `prefix`. An entry it cannot read fails the
+ * read, as `parsePrs` does, so a half-read list never reads as the whole.
+ */
+export function parseSettingsPrs(result: ExecResult, prefix: string): Read<SettingsPrView[]> {
+  if (result.status !== 0) return { ok: false, why: failure(result, "gh pr list") };
+  let value: unknown;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    return { ok: false, why: "gh pr list did not return JSON" };
+  }
+  if (!Array.isArray(value)) return { ok: false, why: "gh pr list did not return a list" };
+  const prs: SettingsPrView[] = [];
+  for (const entry of value as unknown[]) {
+    if (!isRecord(entry) || typeof entry.url !== "string" || typeof entry.headRefName !== "string" || typeof entry.number !== "number") {
+      return { ok: false, why: "gh pr list returned a PR with no number, url or branch" };
+    }
+    const state = typeof entry.state === "string" ? PR_STATES[entry.state] : undefined;
+    if (state === undefined) return { ok: false, why: `gh pr list returned an unknown state '${String(entry.state)}'` };
+    if (!entry.headRefName.startsWith(prefix)) continue;
+    prs.push({
+      number: entry.number,
+      title: typeof entry.title === "string" ? entry.title : "",
+      url: entry.url,
+      state,
+      // gh prints an empty or zero time for a PR that never merged.
+      mergedAt: typeof entry.mergedAt === "string" && entry.mergedAt !== "" && !entry.mergedAt.startsWith("0001-") ? entry.mergedAt : null,
+    });
   }
   return { ok: true, value: prs };
 }
@@ -1375,6 +1417,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       const prefix = projectPrefix(key);
       return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(prefix)) ?? null };
     },
+    settingsPrs: async (repo) => parseSettingsPrs(await run(gh([...surface.gh.settingsPrList, "--repo", repo])), `${surface.branchPrefix}/project-settings-`),
     fetch: (baseBranch, cwd = root) => step(git([...surface.git.fetch, baseBranch], { cwd }), "git fetch"),
     listWorktrees: async () => parseWorktreeList(await run(git(surface.git.worktreeList))),
     supervisors: async () => parseSupervisors(await run(supervisorsInvocation())),

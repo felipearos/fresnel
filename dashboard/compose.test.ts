@@ -46,6 +46,9 @@ function fakeRegistry(initial: ProjectEntry[]): ProjectRegistry & { entries: Pro
     setWorktrees(): ProjectEntry {
       throw new Error("the compose suite sets no worktrees folder");
     },
+    checkWorktrees(): { problem: string | null; willCreate: boolean } {
+      throw new Error("the compose suite checks no worktrees folder");
+    },
   };
   return registry;
 }
