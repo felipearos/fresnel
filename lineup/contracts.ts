@@ -144,6 +144,19 @@ export interface LineupRead {
   shadows: Shadow[];
 }
 
+/**
+ * One resolver refusal, tied to the stage and field it is about when its
+ * wording names one, so a form can show it on the row to fix. `problem` is the
+ * resolver's sentence verbatim; `message` is the same sentence without the
+ * file-and-block prefix the row already gives.
+ */
+export interface LineupIssue {
+  stage: string | null;
+  field: string | null;
+  message: string;
+  problem: string;
+}
+
 /** What `POST /api/lineup/preview` returns. `resolved` is null when the candidate is invalid. */
 export interface LineupPreview {
   root: string;
@@ -151,6 +164,8 @@ export interface LineupPreview {
   loop: string;
   valid: boolean;
   problems: string[];
+  /** `problems`, each tied to its stage where the wording names one of this loop's. */
+  issues: LineupIssue[];
   resolved: ResolvedLineup | null;
   schema: RuntimeSchema;
   shadows: Shadow[];
@@ -278,3 +293,47 @@ export interface ModelUpdateResult {
 /** The same shape both sides of the adapter use for an object check. */
 export const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const ISSUE_FIELDS: Record<string, string> = {
+  runner: "Harness",
+  model: "Model",
+  effort: "Effort",
+  fallback: "Fallback",
+  fallbackEfforts: "Fallback effort",
+};
+
+/**
+ * The resolver's problems, each tied to one of `stages` when it is about a
+ * block this loop reads (its own, or a `default` it falls back to).
+ *
+ * The resolver words every stage problem as `models.json '<block>' '<stage>.<field>' …`,
+ * `… is missing '<stage>' …` or `… names '<stage>', which a <role> loop does not
+ * run …`. Anything else — a whole-file refusal, another project's block — keeps
+ * `stage: null` and its full sentence, so it is never dropped, only left unplaced.
+ */
+export function lineupIssues(
+  problems: readonly string[],
+  stages: readonly string[],
+  scope: { project: string; loop: string },
+): LineupIssue[] {
+  const ours = new Set([`${scope.project}.${scope.loop}`, `${scope.project}.default`, "default"]);
+  return problems.map((problem): LineupIssue => {
+    const unplaced = { stage: null, field: null, message: problem, problem };
+    const block = /^models\.json '([^']+)' (.*)$/s.exec(problem);
+    if (!block || !ours.has(block[1]!)) return unplaced;
+    const rest = block[2]!;
+    const field = /^'([^']+)\.(runner|model|effort|fallbackEfforts|fallback)' (.*)$/s.exec(rest);
+    if (field && stages.includes(field[1]!)) {
+      return { stage: field[1]!, field: field[2]!, message: `${ISSUE_FIELDS[field[2]!]} ${field[3]!}`, problem };
+    }
+    const missing = /^is missing '([^']+)'/.exec(rest);
+    if (missing && stages.includes(missing[1]!)) {
+      return { stage: missing[1]!, field: null, message: "This stage is not set in the lineup.", problem };
+    }
+    const extra = /^names '([^']+)', which an? ([\w-]+) loop does not run/.exec(rest);
+    if (extra && stages.includes(extra[1]!)) {
+      return { stage: extra[1]!, field: null, message: `A ${extra[2]!} loop does not run this stage.`, problem };
+    }
+    return unplaced;
+  });
+}

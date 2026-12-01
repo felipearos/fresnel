@@ -61,6 +61,7 @@ import {
 import { cn } from "@/lib/utils";
 import { IssueLink } from "./label";
 import { LineupEditor } from "./lineup";
+import { useLineupDraftCount } from "./lineup-drafts";
 import { expiry } from "./records";
 import { api } from "./api";
 // Aliased: this file already has its own `CommandNotice`, the answered-command panel.
@@ -528,6 +529,8 @@ export function Controls({
   const lock = { disabled: command.disabled, why: command.why };
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Lineup edits outlive the sheet; the Models button says when some are waiting.
+  const draftChanges = useLineupDraftCount(entry.loop);
   const menuTrigger = useRef<HTMLDivElement>(null);
   const {
     hold,
@@ -632,7 +635,7 @@ export function Controls({
             <ContextMenuContent aria-label={`${entry.loop} actions`}>
               <ContextMenuLabel>{entry.loop}</ContextMenuLabel>
               <ContextMenuItem onSelect={() => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`)}><Activity />View details</ContextMenuItem>
-              <ContextMenuItem onSelect={() => setSettingsOpen(true)}><Settings />Settings</ContextMenuItem>
+              <ContextMenuItem onSelect={() => setSettingsOpen(true)}><Settings />Models{draftChanges > 0 && <span className="ml-auto text-xs text-status-info">{draftChanges} unsaved</span>}</ContextMenuItem>
               <ContextMenuSeparator />
               {canStart && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("start")}><Play />Start</ContextMenuItem>}
               {canPause && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("pause")}><Pause />Pause</ContextMenuItem>}
@@ -742,7 +745,13 @@ export function Controls({
             <SheetTrigger asChild>
               <Button size="sm" variant="outline" className={contextMenu ? "hidden" : undefined}>
                 <Settings className="size-3.5" />
-                Settings
+                Models
+                {draftChanges > 0 && (
+                  <span className="inline-flex items-center gap-1 text-xs font-normal text-status-info">
+                    <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
+                    {draftChanges} unsaved
+                  </span>
+                )}
               </Button>
             </SheetTrigger>
             <SheetContent
@@ -754,18 +763,23 @@ export function Controls({
             >
               <SheetHeader className="border-b pr-12">
                 <SheetTitle className="flex items-center gap-2">
-                  Settings
+                  Model lineup
                   <Badge variant="outline" className="font-mono font-normal text-muted-foreground">
                     {entry.loop}
                   </Badge>
                 </SheetTitle>
-                <SheetDescription>
-                  Which model runs each stage of this loop. A saved lineup applies when the supervisor next starts;
-                  Restart applies it now.
-                </SheetDescription>
+                <SheetDescription>Which model runs each stage of this loop.</SheetDescription>
               </SheetHeader>
               <div className="p-4">
-                <LineupEditor loop={entry.loop} role={entry.role} />
+                <LineupEditor
+                  loop={entry.loop}
+                  role={entry.role}
+                  // Restart's own two-click confirm, with its worktree warning, on the card.
+                  onRestart={canRestart && !busy ? () => {
+                    setSettingsOpen(false);
+                    void armRestart();
+                  } : undefined}
+                />
               </div>
             </SheetContent>
           </Sheet>

@@ -19,11 +19,12 @@
  * can never be written.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, Loader2, Plus, RefreshCw, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, CircleCheck, Loader2, Plus, RefreshCw, RotateCcw, RotateCw, TriangleAlert, X } from "lucide-react";
 
 import type {
   HarnessCatalogView,
   JsonObject,
+  LineupIssue,
   LineupPreview,
   LineupRead,
   RunnerCatalogView,
@@ -31,6 +32,14 @@ import type {
   Shadow,
 } from "../../lineup/contracts";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,6 +53,7 @@ import { isRemote } from "./api";
 import { CommandNotice, LocalOnlyNote, send, useCommand, useCommandAvailability } from "./command";
 import { noticeText, type CommandError } from "./command-model";
 import { useLineup, useLineupCatalog } from "./use-reads";
+import { keepLineupDraft, lineupDraft } from "./lineup-drafts";
 
 /* ------------------------------------------------------------ config edits */
 
@@ -333,7 +343,15 @@ function fallbackChoicesFor(
 
 /* -------------------------------------------------------------- component */
 
-type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: Date } | { kind: "failed"; error: CommandError };
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  /** `orchestrator`: the save changed a stage that only applies from the loop's next start. */
+  | { kind: "saved"; at: Date; count: number; orchestrator: boolean }
+  | { kind: "failed"; error: CommandError };
+
+/** The DOM id of a stage's row, so the save bar's problem link can scroll to it. */
+const rowId = (stage: string) => `lineup-stage-${stage.replace(/\./g, "-")}`;
 
 /**
  * `role` is the loop's role from the dashboard's roster read.
@@ -343,8 +361,11 @@ type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: Da
  * PROJECT's `.ralph/config.json`. Without it a triager's form offers five
  * stages, three of which it never runs — and the resolver then refuses the
  * block the form just helped write.
+ *
+ * `onRestart`, when the loop can be restarted, is offered after a save that
+ * changed the orchestrator, which only reads the lineup when the loop starts.
  */
-export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
+export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: string; onRestart?: () => void }) {
   // The reads go through the store (#614); the POSTs below go through the command module (#621).
   const lineup = useLineup(loop, role);
   const [fresh, setFresh] = useState(false);
@@ -356,16 +377,26 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
   const [preview, setPreview] = useState<LineupPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  // Discard asks first, as the dashboard's other destructive buttons do: the first click arms it.
+  const [discardArmed, setDiscardArmed] = useState(false);
   const previewRoute = useCommandAvailability("/api/lineup/preview");
   const saving = useCommand("/api/lineup/save");
 
   // Seeded per snapshot, not per render: an operator's edits survive until a
-  // new read lands (the first one, or the re-read after a save).
+  // new read lands (the first one, or the re-read after a save). A draft kept
+  // from an earlier visit to this sheet is picked up again, but only over the
+  // file it was made from.
   useEffect(() => {
     if (!read) return;
-    setDraft(clone(read.config));
+    const kept = lineupDraft(loop);
+    if (kept !== undefined && kept.base === JSON.stringify(read.config)) {
+      setDraft(clone(kept.config));
+    } else {
+      keepLineupDraft(loop, null);
+      setDraft(clone(read.config));
+    }
     setPreview(null);
-  }, [read]);
+  }, [read, loop]);
 
   // Asking the harnesses is local only; the remote page shows the lineup as read.
   const catalogState: "loading" | "ready" | "failed" = isRemote()
@@ -419,7 +450,9 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
           : result.error.problems !== undefined && result.error.problems.length > 0
             ? result.error.problems
             : [result.error.message === "" ? noticeText(result.error) : result.error.message];
-        setPreview({ root: read.root, project: read.project, loop, valid: false, problems, resolved: null, schema: read.schema, shadows: [] });
+        // A refusal the route could not tie to a stage is shown whole, under the table.
+        const issues = problems.map((problem) => ({ stage: null, field: null, message: problem, problem }));
+        setPreview({ root: read.root, project: read.project, loop, valid: false, problems, issues, resolved: null, schema: read.schema, shadows: [] });
       }
       setPreviewing(false);
     }, 350);
@@ -429,9 +462,28 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
     };
   }, [draft, dirty, loop, read, previewRoute.disabled]);
 
+  // Counted per cell, the way the table marks them, so the bar, the blue cells
+  // and the Models button's badge agree.
+  const changedCells = useMemo(() => {
+    if (!read || !draft) return 0;
+    const live = (preview?.resolved ?? read.resolved).stages;
+    return read.schema.stages.reduce((count, stage) => {
+      const original = stageValues(read.config, loop, stage, read.resolved.stages[stage], read.schema);
+      return count + changedCount(stageChanges(draft, original, loop, stage, live[stage], read.schema));
+    }, 0);
+  }, [read, draft, preview, loop]);
+
+  // A draft outlives the sheet: closing it keeps the edits for the next open.
+  useEffect(() => {
+    if (!read || !draft) return;
+    if (dirty) keepLineupDraft(loop, { base: JSON.stringify(read.config), config: draft, changes: Math.max(1, changedCells) });
+    else keepLineupDraft(loop, null);
+  }, [read, draft, dirty, changedCells, loop]);
+
   const change = (stage: string, edit: StageChange) => {
     if (!read || !draft) return;
     setSave({ kind: "idle" });
+    setDiscardArmed(false);
     // Seeded only from the resolver's own default, never from an environment
     // one-off, which belongs to this run and not in the file.
     const current = (preview?.resolved ?? read.resolved).stages[stage];
@@ -447,20 +499,42 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
     setDraft(unchanged ? clone(read.config) : next);
   };
 
+  /** Drop this loop's own block, so it runs the project's shared lineup again once saved. */
+  const backToShared = () => {
+    if (!read || !draft) return;
+    setSave({ kind: "idle" });
+    setDiscardArmed(false);
+    const next = clone(draft);
+    delete next[loop];
+    setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
+  };
+
   const commit = async () => {
-    if (!draft) return;
+    if (!draft || !read) return;
     setSave({ kind: "saving" });
+    setDiscardArmed(false);
+    const original = stageValues(read.config, loop, "orchestrator", read.resolved.stages.orchestrator, read.schema);
+    const orchestrator = read.schema.stages.includes("orchestrator")
+      && changedCount(stageChanges(draft, original, loop, "orchestrator", (preview?.resolved ?? read.resolved).stages.orchestrator, read.schema)) > 0;
+    const count = Math.max(1, changedCells);
     const result = await saving.send({ loop, role, config: draft });
     if (!result.ok) {
       setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "failed", error: result.error });
       return;
     }
-    setSave({ kind: "saved", at: new Date() });
+    keepLineupDraft(loop, null);
+    setSave({ kind: "saved", at: new Date(), count, orchestrator });
     lineup.reload();
   };
 
   const reset = () => {
     if (!read) return;
+    if (!discardArmed) {
+      setDiscardArmed(true);
+      return;
+    }
+    setDiscardArmed(false);
+    keepLineupDraft(loop, null);
     setDraft(clone(read.config));
     setSave({ kind: "idle" });
   };
@@ -484,28 +558,53 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
   }
 
   const { schema } = read;
-  const hasOwnBlock = isObject(read.config[loop]);
+  // Worded from the draft, so "Go back to shared" reads as done before it is saved.
+  const ownBlock = isObject(draft[loop]);
   const resolved = (preview?.resolved ?? read.resolved).stages;
-  const problems = preview?.problems ?? [];
+  const issues: LineupIssue[] = dirty ? (preview?.issues ?? []) : [];
   const valid = preview ? preview.valid : true;
+  const placed = issues.filter((issue) => issue.stage !== null && schema.stages.includes(issue.stage));
+  const unplaced = issues.filter((issue) => !placed.includes(issue));
+  const firstProblemStage = placed[0]?.stage ?? null;
   const originals = Object.fromEntries(
     schema.stages.map((stage) => [stage, stageValues(read.config, loop, stage, read.resolved.stages[stage], schema)]),
   );
   const groups = stageGroups(schema.stages);
-  // Counted per cell, the way the table marks them, so the bar and the blue cells agree.
-  const changedCells = schema.stages.reduce(
-    (count, stage) => count + changedCount(stageChanges(draft, originals[stage]!, loop, stage, resolved[stage], schema)),
-    0,
-  );
+  const problemCount = issues.length;
+  const changesLabel = changedCells === 0
+    ? "Unsaved: back to the shared lineup"
+    : changedCells === 1 ? "1 unsaved change" : `${changedCells} unsaved changes`;
+  const scrollToStage = (stage: string) => {
+    const row = document.getElementById(rowId(stage));
+    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    row?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border px-3 py-2.5 text-xs">
         <p className="min-w-0 text-muted-foreground">
-          Using <span className="font-medium text-foreground">{hasOwnBlock ? "its own settings" : "the shared defaults"}</span>
-          {hasOwnBlock
-            ? ` · ${read.project} → ${loop} in models.json`
-            : ` · ${read.project}'s default in models.json; the first edit copies them into this loop's own`}
+          {ownBlock ? (
+            <>
+              <span className="font-medium text-foreground">Only this loop</span>
+              {` · overrides ${read.project}'s shared lineup · `}
+              <button
+                type="button"
+                className="text-foreground underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info"
+                onClick={backToShared}
+              >
+                Go back to shared
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-foreground">Shared with all {read.project} loops.</span>
+              {` Editing makes a copy for ${loop} only.`}
+            </>
+          )}
+          <HelpTip label="Where this lineup lives" className="ml-1.5 align-[-2px]">
+            {ownBlock ? `${read.project} → ${loop} in models.json.` : `${read.project}'s default in models.json; the first edit copies it into ${loop}'s own block.`}
+          </HelpTip>
         </p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {catalog ? (
@@ -524,21 +623,23 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
           ) : (
             <span>
               {catalogState === "failed"
-                ? "The harnesses could not be asked; model fields are free text."
+                ? "The harnesses could not be asked; type model ids."
                 : "Asking the harnesses what they can run…"}
             </span>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-6 text-muted-foreground"
-            disabled={catalogState === "loading" || isRemote()}
-            onClick={refreshCatalog}
-            title="Ask the harnesses again"
-          >
-            <RefreshCw className={cn("size-3", catalogState === "loading" && "animate-spin")} />
-            <span className="sr-only">Refresh models</span>
-          </Button>
+          {!isRemote() && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 gap-1.5 px-2 text-xs"
+              disabled={catalogState === "loading"}
+              onClick={refreshCatalog}
+              title="Ask the harnesses again which models they offer"
+            >
+              <RefreshCw className={cn("size-3", catalogState === "loading" && "animate-spin")} />
+              Refresh models
+            </Button>
+          )}
         </div>
       </div>
 
@@ -577,6 +678,8 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
                   original={originals[stage]!}
                   overrides={read.shadows.filter((shadow) => shadow.stage === stage)}
                   catalog={catalog}
+                  catalogLoading={catalogState === "loading"}
+                  issues={placed.filter((issue) => issue.stage === stage)}
                   onChange={(edit) => change(stage, edit)}
                 />
               ))}
@@ -584,11 +687,11 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
           ))}
         </div>
 
-        {dirty && problems.length > 0 && (
-          <BadPanel title="The resolver refuses this lineup">
+        {unplaced.length > 0 && (
+          <BadPanel title="This lineup can't be saved yet">
             <ul className="list-disc space-y-1 pl-4">
-              {problems.map((problem) => (
-                <li key={problem}>{problem}</li>
+              {unplaced.map((issue) => (
+                <li key={issue.problem}>{issue.message}</li>
               ))}
             </ul>
           </BadPanel>
@@ -608,14 +711,12 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
               {dirty ? (
                 <>
                   <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
-                  <span className="font-semibold">
-                    {changedCells === 1 ? "1 unsaved change" : `${changedCells} unsaved changes`}
-                  </span>
+                  <span className="font-semibold">{changesLabel}</span>
                   <span className="text-muted-foreground/50" aria-hidden>·</span>
                   {previewing ? (
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                       <Loader2 aria-hidden className="size-3.5 animate-spin" />
-                      Checking with the resolver…
+                      Checking…
                     </span>
                   ) : valid ? (
                     <span className="inline-flex items-center gap-1.5 text-status-good">
@@ -625,21 +726,40 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-status-bad">
                       <CircleAlert aria-hidden className="size-3.5" />
-                      The resolver refuses it — see above
+                      {problemCount === 1 ? "1 problem" : `${problemCount} problems`}
+                      {firstProblemStage !== null && (
+                        <>
+                          <span aria-hidden>·</span>
+                          <button
+                            type="button"
+                            className="underline underline-offset-2 outline-none hover:text-foreground focus-visible:text-foreground"
+                            onClick={() => scrollToStage(firstProblemStage)}
+                          >
+                            {STAGE_NAMES[firstProblemStage] ?? firstProblemStage}
+                          </button>
+                        </>
+                      )}
                     </span>
                   )}
                 </>
               ) : save.kind === "saved" ? (
                 <span className="inline-flex items-center gap-1.5 text-status-good">
                   <CircleCheck aria-hidden className="size-3.5" />
-                  Saved at {save.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  Saved {save.count === 1 ? "1 change" : `${save.count} changes`} at{" "}
+                  {save.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                 </span>
               ) : (
                 <span className="text-muted-foreground">No unsaved changes</span>
               )}
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Executor and reviewers pick it up on their next call; the orchestrator on the loop's next start.
+              {!dirty && save.kind === "saved"
+                ? save.orchestrator
+                  ? onRestart
+                    ? "The orchestrator change needs a restart to apply."
+                    : "The orchestrator picks it up when the loop next starts."
+                  : "The executor and reviewers use it from their next call."
+                : "Saved changes reach the executor and reviewers on their next call. The orchestrator needs a restart."}
               <HelpTip label="Where the lineup is saved" className="ml-1.5 align-[-2px]">
                 Saving rewrites {read.root}/models.json atomically, and only this project's keys.
               </HelpTip>
@@ -647,18 +767,39 @@ export function LineupEditor({ loop, role }: { loop: string; role?: string }) {
             <LocalOnlyNote route="/api/lineup/save" className="mt-0.5 block" />
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <Button size="sm" variant="ghost" disabled={!dirty || save.kind === "saving"} onClick={reset}>
-              <RotateCcw />
-              Discard
-            </Button>
-            <Button
-              size="sm"
-              disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
-              title={saving.why ?? undefined}
-              onClick={commit}
-            >
-              {save.kind === "saving" ? "Saving…" : "Save lineup"}
-            </Button>
+            {!dirty && save.kind === "saved" && save.orchestrator && onRestart ? (
+              <Button size="sm" onClick={onRestart}>
+                <RotateCw />
+                Restart loop
+              </Button>
+            ) : discardArmed && dirty ? (
+              <>
+                <span className="text-sm font-medium">
+                  Discard {changedCells <= 1 ? "this change" : `${changedCells} changes`}?
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => setDiscardArmed(false)}>
+                  Cancel
+                </Button>
+                <Button size="sm" variant="destructive" onClick={reset}>
+                  Discard
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button size="sm" variant="ghost" disabled={!dirty || save.kind === "saving"} onClick={reset}>
+                  <RotateCcw />
+                  Discard
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
+                  title={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)}
+                  onClick={commit}
+                >
+                  {save.kind === "saving" ? "Saving…" : "Save lineup"}
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -682,15 +823,45 @@ function BadPanel({ title, children }: { title: string; children: ReactNode }) {
 /* --------------------------------------------------------------- one stage */
 
 /**
- * A table cell reads as plain text until its row is hovered, focused or
- * edited; small screens have no hover, so there it is always a box.
+ * A table cell is always drawn as a box with its caret: a cell that only
+ * showed it was editable on hover read as plain text, and was missed.
  */
-function cellTrigger(changed: boolean): string {
+function cellTrigger(changed: boolean, problem = false): string {
   return cn(
-    "h-8 w-full min-w-0 border border-transparent px-2 py-0 text-sm",
-    "group-hover/row:border-border group-focus-within/row:border-border group-data-[edited]/row:border-border max-sm:border-border data-[state=open]:border-border",
-    "[&>svg:last-child]:opacity-0 group-hover/row:[&>svg:last-child]:opacity-100 group-focus-within/row:[&>svg:last-child]:opacity-100 group-data-[edited]/row:[&>svg:last-child]:opacity-100 max-sm:[&>svg:last-child]:opacity-100",
+    "h-8 w-full min-w-0 border border-border px-2 py-0 text-sm",
     changed && "text-status-info",
+    problem && "border-status-bad",
+  );
+}
+
+/** What a stage takes no effort for, said in the cell rather than as a bare dash. */
+function NoEffort({ runner }: { runner: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" className="px-2 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
+          Not used
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4} className="block max-w-64 leading-relaxed">
+        {harnessName(runner)} takes no effort setting for this stage.
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** A model picker while the harnesses are first being asked: the current value, and why it cannot open yet. */
+function LoadingModel({ label, name }: { label: string; name: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className="flex h-8 w-full min-w-0 items-center gap-1.5 border border-border px-2 text-sm text-muted-foreground"
+      title="Asking the harnesses which models they offer…"
+    >
+      <span className="min-w-0 flex-1 truncate">{name || "Loading models…"}</span>
+      <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
+    </div>
   );
 }
 
@@ -767,6 +938,8 @@ function StageRow({
   original,
   overrides,
   catalog,
+  catalogLoading,
+  issues,
   onChange,
 }: {
   stage: string;
@@ -779,9 +952,21 @@ function StageRow({
   /** Environment variables that win over this stage's fields while the supervisor runs. */
   overrides: readonly Shadow[];
   catalog: HarnessCatalogView | null;
+  /** The harnesses are being asked for the first time: no catalogue to pick from yet. */
+  catalogLoading: boolean;
+  /** The resolver's problems with this stage, shown on the row they are about. */
+  issues: readonly LineupIssue[];
   onChange: (edit: StageChange) => void;
 }) {
   const { runner, model, effort, fallback, fallbackEfforts } = stageValues(config, loop, stage, resolved, schema);
+  // What the last harness switch changed besides the harness, with the values
+  // to put back. Shown only while the row still runs that harness.
+  const [switched, setSwitched] = useState<{ runner: string; text: string; undo: StageChange } | null>(null);
+  const note = switched !== null && switched.runner === runner ? switched : null;
+  const edit = (change: StageChange) => {
+    setSwitched(null);
+    onChange(change);
+  };
   const runners = schema.runnersFor[stage] ?? schema.runners;
   const agentTool = schema.agentToolStages.includes(stage);
   const runnerCatalog = catalog?.runners[runner];
@@ -799,23 +984,38 @@ function StageRow({
   const efforts = modelEfforts?.length ? modelEfforts : effortCatalog?.efforts.length ? effortCatalog.efforts : FALLBACK_EFFORTS;
   const pickerChoices = [...choices, ...(model !== "" && !listed ? [{ id: model, label: `${model} (not in catalogue)` }] : [])];
   const useSelect = choices.length > 0 && !custom;
+  // Until the harnesses first answer there is nothing to pick from; say so
+  // rather than dropping the picker to a free-text box.
+  const loadingModels = catalogLoading && runnerCatalog === undefined && !custom && choices.length === 0;
+  const problemField = (field: string) => issues.some((issue) => issue.field === field);
   const aliasOnly = agentTool && runner === "claude" && !isNamedAgent(schema, stage, runner);
   const fallbackChoices = fallbackChoicesFor(stage, runner, model, schema, catalog, config);
 
+  // The chain as it runs: the stage's own, else the resolver's default route.
+  const chain = fallback.length ? fallback : schema.defaultFallbacks;
+  const addable = fallbackChoices.filter((choice) => !chain.includes(choice.id) && !(choice.id === model && choice.runner === runner));
+  // A pick goes ahead of the default route rather than replacing it: the
+  // default (Opus) stays the last resort unless the operator removes it.
+  const addFallback = (id: string) => {
+    const base = [...chain];
+    let at = base.length;
+    while (at > 0 && schema.defaultFallbacks.includes(base[at - 1]!)) at -= 1;
+    edit({ fallback: [...base.slice(0, at), id, ...base.slice(at)] });
+  };
   const setFallbackAt = (index: number, value: string) => {
     const next = [...fallback];
     next[index] = value;
     // Effort belongs to the selected model; a replacement starts at its default.
     const efforts = { ...fallbackEfforts };
     delete efforts[fallback[index]!];
-    onChange({ fallback: next, fallbackEfforts: Object.keys(efforts).length ? efforts : null });
+    edit({ fallback: next, fallbackEfforts: Object.keys(efforts).length ? efforts : null });
   };
   const moveFallback = (index: number, direction: -1 | 1) => {
     const next = [...fallback];
     const target = index + direction;
     if (target < 0 || target >= next.length) return;
     [next[index], next[target]] = [next[target]!, next[index]!];
-    onChange({ fallback: next });
+    edit({ fallback: next });
   };
 
   const changed = stageChanges(config, original, loop, stage, resolved, schema);
@@ -836,7 +1036,7 @@ function StageRow({
   };
   // The harness is put back with its model, effort and fallbacks: they were chosen for it.
   const revertHarness = () =>
-    onChange({
+    edit({
       runner: original.runner,
       model: original.model,
       effort: original.effort === "" ? null : original.effort,
@@ -846,10 +1046,12 @@ function StageRow({
 
   return (
     <div
+      id={rowId(stage)}
       data-edited={edited || undefined}
       className={cn(
-        "group/row border-b border-border/50 last:border-b-0",
+        "group/row scroll-mt-4 border-b border-border/50 last:border-b-0",
         edited && "bg-status-info/[0.06] shadow-[inset_2px_0_0_var(--color-status-info)]",
+        issues.length > 0 && "bg-status-bad/[0.06] shadow-[inset_2px_0_0_var(--color-status-bad)]",
       )}
     >
       <div className="grid grid-cols-1 items-center gap-x-2 gap-y-1.5 py-2 pr-2.5 pl-3 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem]">
@@ -892,15 +1094,36 @@ function StageRow({
                 ? model
                 : (nextChoices[0]?.id ?? knownModels(config, next)[0] ?? "");
               setCustom(false);
+              const dropsEffort = !takesEffort(schema, stage, next);
+              const dropsFallbacks = agentTool && next === "claude";
               onChange({
                 runner: next,
-                ...(!takesEffort(schema, stage, next) ? { effort: null } : {}),
+                ...(dropsEffort ? { effort: null } : {}),
                 model: nextModel,
-                ...(agentTool && next === "claude" ? { fallback: null, fallbackEfforts: null } : {}),
+                ...(dropsFallbacks ? { fallback: null, fallbackEfforts: null } : {}),
+              });
+              // Say what the switch changed besides the harness, so a model,
+              // an effort or a fallback chain is never replaced unseen.
+              const said: string[] = [];
+              if (nextModel !== model) said.push(`Model set to ${modelName(nextModel, next, catalog?.runners[next], schema.aliasTargets) || "none"}`);
+              if (dropsEffort && effort !== "") said.push("effort cleared");
+              if (dropsFallbacks && fallback.length > 0) {
+                said.push(fallback.length === 1 ? "its fallback removed" : `its ${fallback.length} fallbacks removed`);
+              }
+              setSwitched(said.length === 0 ? null : {
+                runner: next,
+                text: `${said.join("; ")}.`.replace(/^./, (first) => first.toUpperCase()),
+                undo: {
+                  runner,
+                  model,
+                  effort: effort === "" ? null : effort,
+                  fallback: fallback.length ? fallback : null,
+                  fallbackEfforts: Object.keys(fallbackEfforts).length ? fallbackEfforts : null,
+                },
               });
             }}
           >
-            <SelectTrigger id={`${stage}-runner`} aria-label={`${name} harness`} className={cellTrigger(changed.runner)}>
+            <SelectTrigger id={`${stage}-runner`} aria-label={`${name} harness`} className={cellTrigger(changed.runner, problemField("runner"))}>
               <SelectValue>
                 <HarnessMark runner={runner} className="size-3.5" />
                 {harnessName(runner)}
@@ -920,10 +1143,12 @@ function StageRow({
         <Cell
           changed={changed.model}
           revertTo={modelName(original.model, original.runner, catalog?.runners[original.runner], schema.aliasTargets)}
-          onRevert={() => onChange({ model: original.model })}
+          onRevert={() => edit({ model: original.model })}
           override={override("model")}
         >
-          {useSelect ? (
+          {loadingModels ? (
+            <LoadingModel label={`${name} model`} name={modelName(model, runner, runnerCatalog, schema.aliasTargets)} />
+          ) : useSelect ? (
             <Select
               value={model}
               onValueChange={(next) => {
@@ -931,10 +1156,10 @@ function StageRow({
                   setCustom(true);
                   return;
                 }
-                onChange({ model: next });
+                edit({ model: next });
               }}
             >
-              <SelectTrigger id={`${stage}-model`} aria-label={`${name} model`} className={cellTrigger(changed.model)}>
+              <SelectTrigger id={`${stage}-model`} aria-label={`${name} model`} className={cellTrigger(changed.model, problemField("model"))}>
                 <SelectValue placeholder="Pick a model">
                   {model === "" ? undefined : modelName(model, runner, runnerCatalog, schema.aliasTargets)}
                 </SelectValue>
@@ -972,8 +1197,8 @@ function StageRow({
               spellCheck={false}
               autoComplete="off"
               placeholder={runner === "opencode" ? "provider/model" : "model id"}
-              onChange={(event) => onChange({ model: event.target.value })}
-              className={cn("h-8 w-full min-w-0 border border-border px-2 py-0 text-sm", changed.model && "text-status-info")}
+              onChange={(event) => edit({ model: event.target.value })}
+              className={cn("h-8 w-full min-w-0 border border-border px-2 py-0 text-sm", changed.model && "text-status-info", problemField("model") && "border-status-bad")}
             />
           )}
         </Cell>
@@ -982,14 +1207,14 @@ function StageRow({
           <Cell
             changed={changed.effort}
             revertTo={effortName(original.effort)}
-            onRevert={() => onChange({ effort: original.effort === "" ? null : original.effort })}
+            onRevert={() => edit({ effort: original.effort === "" ? null : original.effort })}
             override={override("effort")}
           >
             <Select
               value={effort === "" ? "__none" : effort}
-              onValueChange={(next) => onChange({ effort: next === "__none" ? null : next })}
+              onValueChange={(next) => edit({ effort: next === "__none" ? null : next })}
             >
-              <SelectTrigger id={`${stage}-effort`} aria-label={`${name} effort`} className={cellTrigger(changed.effort)}>
+              <SelectTrigger id={`${stage}-effort`} aria-label={`${name} effort`} className={cellTrigger(changed.effort, problemField("effort"))}>
                 <SelectValue>{effortName(effort)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -1003,14 +1228,33 @@ function StageRow({
             </Select>
           </Cell>
         ) : (
-          <span className="hidden px-2 text-sm text-muted-foreground/50 sm:block">
-            <span aria-hidden>—</span>
-            <span className="sr-only">No effort for this stage</span>
-          </span>
+          <NoEffort runner={runner} />
         )}
       </div>
 
-      {!useSelect && (
+      {(note !== null || issues.length > 0) && (
+        <div className="space-y-1 px-3 pb-2">
+          {issues.map((issue) => (
+            <p key={issue.problem} className="text-xs text-status-bad" title={issue.problem}>
+              {issue.message}
+            </p>
+          ))}
+          {note !== null && (
+            <p role="status" className="border-l-2 border-status-info bg-status-info/[0.08] px-2 py-1 text-xs">
+              {note.text}{" "}
+              <button
+                type="button"
+                className="underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info"
+                onClick={() => edit(note.undo)}
+              >
+                Undo
+              </button>
+            </p>
+          )}
+        </div>
+      )}
+
+      {!useSelect && !loadingModels && (
         <>
           <datalist id={listId}>
             {[...new Set([...choices.map((choice) => choice.id), ...suggestions])].map((id) => (
@@ -1050,7 +1294,7 @@ function StageRow({
                           type="button"
                           aria-label="Back to the saved fallback order"
                           onClick={() =>
-                            onChange({
+                            edit({
                               fallback: original.fallback.length ? original.fallback : null,
                               fallbackEfforts: Object.keys(original.fallbackEfforts).length ? original.fallbackEfforts : null,
                             })
@@ -1069,25 +1313,52 @@ function StageRow({
                 Tried top to bottom when {modelName(model, runner, runnerCatalog, schema.aliasTargets) || "the primary model"} fails.
               </p>
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1.5 text-xs"
-              disabled={fallbackChoices.every((choice) => fallback.includes(choice.id) || (choice.id === model && choice.runner === runner))}
-              onClick={() => {
-                const next = fallbackChoices.find((choice) => !fallback.includes(choice.id) && !(choice.id === model && choice.runner === runner));
-                if (next) onChange({ fallback: [...fallback, next.id] });
-              }}
-            >
-              <Plus className="size-3" /> Add fallback
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" disabled={addable.length === 0}>
+                  <Plus className="size-3" /> Add fallback <ChevronDown className="size-3" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-80 min-w-72 overflow-y-auto">
+                {[...new Set(addable.map((choice) => choice.runner))].map((group) => (
+                  <DropdownMenuGroup key={group}>
+                    <DropdownMenuLabel className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <HarnessMark runner={group} className="size-3.5" />
+                      {harnessName(group)}
+                    </DropdownMenuLabel>
+                    {addable.filter((choice) => choice.runner === group).map((choice) => {
+                      const shown = modelName(choice.id, choice.runner, catalog?.runners[choice.runner], schema.aliasTargets);
+                      return (
+                        <DropdownMenuItem key={`${choice.runner}-${choice.id}`} onSelect={() => addFallback(choice.id)}>
+                          {shown}
+                          {!shown.includes(choice.id) && <span className="ml-auto pl-3 text-xs text-muted-foreground">{choice.id}</span>}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuGroup>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           {fallback.length === 0 ? (
-            <p className="border-l py-1.5 pl-3 text-xs text-muted-foreground">
-              Default route: {schema.defaultFallbacks.map((id) => modelName(id, fallbackRunnerFor(id, schema), catalog?.runners[fallbackRunnerFor(id, schema)], schema.aliasTargets)).join(" → ")}
-            </p>
+            <ol className="border-l" aria-label={`Default fallback route for ${name}`}>
+              {schema.defaultFallbacks.map((id, index) => {
+                const routeRunner = fallbackRunnerFor(id, schema);
+                return (
+                  <li key={id} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1 pl-2.5 text-sm">
+                    <span className="text-right text-xs text-muted-foreground">{index + 1}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      <HarnessMark runner={routeRunner} className="size-3.5" />
+                      {modelName(id, routeRunner, catalog?.runners[routeRunner], schema.aliasTargets)}
+                    </span>
+                    <span className="border px-1.5 text-[10px] text-muted-foreground" title="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
+                      default
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
           ) : (
             <ol className="border-l">
               {fallback.map((value, index) => {
@@ -1160,7 +1431,7 @@ function StageRow({
                           const efforts = { ...fallbackEfforts };
                           if (effort === "__none") delete efforts[value];
                           else efforts[value] = effort;
-                          onChange({ fallbackEfforts: Object.keys(efforts).length ? efforts : null });
+                          edit({ fallbackEfforts: Object.keys(efforts).length ? efforts : null });
                         }}
                       >
                         <SelectTrigger aria-label={`${position} effort for ${name}`} className={cn(cellTrigger(false), "max-sm:col-start-2")}>
@@ -1187,7 +1458,7 @@ function StageRow({
                         const next = fallback.filter((_, candidate) => candidate !== index);
                         const efforts = { ...fallbackEfforts };
                         delete efforts[value];
-                        onChange({ fallback: next.length ? next : null, fallbackEfforts: Object.keys(efforts).length ? efforts : null });
+                        edit({ fallback: next.length ? next : null, fallbackEfforts: Object.keys(efforts).length ? efforts : null });
                       }}>
                         <X className="size-3" /><span className="sr-only">Remove fallback</span>
                       </Button>

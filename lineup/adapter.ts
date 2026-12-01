@@ -43,6 +43,7 @@ import {
   MODEL_UPDATE_POLICIES,
   PROVIDER_PREFIXES,
   isRecord,
+  lineupIssues,
   type CatalogModelView,
   type Env,
   type HarnessCatalogView,
@@ -970,14 +971,18 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
       // one, else the coder's: the caller is being handed a refusal, not a
       // form to fill in.
       const runtimeSchema = await schema(role);
-      return { root, project, loop, valid: false, problems: validation.problems, resolved: null, schema: runtimeSchema, shadows: [] };
+      return {
+        root, project, loop, valid: false, problems: validation.problems,
+        issues: lineupIssues(validation.problems, runtimeSchema.stages, { project, loop }),
+        resolved: null, schema: runtimeSchema, shadows: [],
+      };
     }
     const resolved = await resolveCandidateText(text, project, loop, role);
     // The role comes from the resolution, so the rules and the lineup describe
     // the same loop: a schema for another role would offer stages the resolved
     // lineup does not have.
     const runtimeSchema = await schema(resolved.role);
-    return { root, project, loop, valid: true, problems: [], resolved, schema: runtimeSchema, shadows: computeShadows(baseEnv, resolved) };
+    return { root, project, loop, valid: true, problems: [], issues: [], resolved, schema: runtimeSchema, shadows: computeShadows(baseEnv, resolved) };
   };
 
   /** `model-updates.ts` prefixes its refusals the way the resolver does; the operator wants the rest. */
@@ -1084,6 +1089,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
         return { ...(await previewCandidate(root, project, loop, candidate, role)), config: candidate };
       } catch (error) {
         if (!(error instanceof LineupRefusedError)) throw error;
+        const refusedSchema = await schema(role);
         // The candidate validated, but the resolver refused it under the live
         // environment — an override stranded on a stage the edit moved. The
         // edit is kept and the refusal reported in the resolver's own words,
@@ -1094,10 +1100,11 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
           loop,
           valid: false,
           problems: [error.message],
+          issues: lineupIssues([error.message], refusedSchema.stages, { project, loop }),
           resolved: null,
           // The role's rules, not the coder's: one refused edit must not flip
           // the form from three stages back to five.
-          schema: await schema(role),
+          schema: refusedSchema,
           shadows: [],
           config: candidate,
         };
