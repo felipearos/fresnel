@@ -5,20 +5,6 @@ split.
 
 ## Open: fix these
 
-### start-prod-dev.test.ts fails on EADDRINUSE in the concurrent Doppler block (2026-11-27)
-<!-- learning: start-prod-dev-test-port-collision -->
-- **Seen:** merge-queue build 5408 (PR #3914, 2026-11-27): `scripts/start-prod-dev.test.ts > start-prod-dev.sh default (Doppler) mode > takes the Doppler path when LOGGD_MOBILE_SKIP_DOPPLER="0"` — the stub `server.js` died with `Failed to start server. Is port 35143 in use?` (EADDRINUSE); passes 20/20 locally on the same head. The diff never touched scripts/.
-- **Workaround:** treat as a flake not caused by the diff: confirm the log line says EADDRINUSE, run the file locally, then `@mergifyio requeue` once.
-- **Fix:** https://github.com/felipearos/loggd/issues/3922
-- **Change:** in scripts/start-prod-dev.test.ts, let the stub server bind port 0 (or retry on EADDRINUSE) and report the bound port back, instead of picking a random port the concurrent cases and the CI host can race for.
-- **Verify:** run `bun run test scripts/start-prod-dev.test.ts` 50 times in a loop alongside a second instance; zero EADDRINUSE failures.
-
-
-
-
-
-
-
 ### Every PR build red on production-migrations while the prod DB is down (2026-11-23)
 <!-- learning: prod-db-down-migration-check-xx000 -->
 - **Seen:** Buildkite builds 5000-5006 (PRs #3686-#3690, 2026-11-23) all fail only `production-migrations` with "Production migration check failed (classification=ledger-check; host=aws-1-us-east-1.pooler.supabase.com port=6543): Failed query ... code=XX000"; prod DB down since 2026-11-19. No build has passed the step since.
@@ -254,6 +240,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -271,6 +259,7 @@ split.
 | Mobile jest DiaryTab Books empty-state test flakes in quality | #3751 |
 | Mobile jest suites time out at 5000ms in quality when the CI host is loaded | #4117 |
 | Mobile test "draws no section when there is no pin and no recent List" is flaky | #4120 |
+| start-prod-dev.test.ts fails on EADDRINUSE in the concurrent Doppler block | #4113 |
 
 ## Host hygiene: check these first when loops go slow or red
 
