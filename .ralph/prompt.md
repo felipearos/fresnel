@@ -119,8 +119,8 @@ of these, and say which in the comment:
   after the loggd change merges, never edited by hand;
 - an acceptance criterion measured on a live loop over hours or days (a shadow
   run, an overnight run), which no single iteration can observe;
-- a design decision that neither the ticket's parent spec nor the README
-  settles.
+- a design decision that neither the ticket's parent spec nor the operations
+  manual (`docs/operations.md`) settles.
 
 A change to a permission rail (`claude-executor-settings.json`,
 `pr-medic/orchestrator-settings.json`) is ordinary work, provided the ticket

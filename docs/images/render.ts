@@ -74,7 +74,7 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
     const cols = d.months
       .map((m) => `<div class="col"><div class="val">${n(m.merged)}</div><div class="bar" style="height:${pct(m.merged, max)}"></div></div>`)
       .join("");
-    const projected = `<div class="col"><div class="val proj">~${n(d.current.projected)}</div><div class="bar projbar" style="height:${pct(d.current.projected, d.current.projected)}"><div class="now">${n(d.current.merged)}</div><div class="bar" style="height:${pct(d.current.merged, d.current.projected)}"></div></div></div>`;
+    const projected = `<div class="col"><div class="val proj">~${n(d.current.projected)}</div><div class="bar projbar" style="height:${pct(d.current.projected, max)}"><div class="now">${n(d.current.merged)}</div><div class="bar" style="height:${pct(d.current.merged, d.current.projected)}"></div></div></div>`;
     const labels = [...d.months.map((m) => `<div>${m.label}</div>`), `<div>${d.current.label} <i>${n(d.current.merged)} so far</i></div>`].join("");
     const projects = d.projects.map((p) => `<div class="p"><b>${n(p.merged)}</b><span>${p.name}</span></div>`).join("");
     return page(
@@ -248,7 +248,17 @@ async function main(args: string[]): Promise<number> {
     const page = await browser.newPage({ viewport: { width: SIZE, height: SIZE }, deviceScaleFactor: 1 });
     for (const name of chosen) {
       await page.setContent(CARDS[name]!(data), { waitUntil: "networkidle" });
-      await page.evaluate(() => document.fonts.ready);
+      // A fallback font would change the PNG without any change here or in
+      // data.json, so a card whose fonts did not load is refused, not saved.
+      const loaded = await page.evaluate(async () => {
+        // A face downloads only when something asks for it, so ask for one of
+        // each family before checking, rather than for whatever this card used.
+        const faces = ["400 20px Inter", "800 20px Inter", "400 20px 'JetBrains Mono'"];
+        await Promise.all(faces.map((face) => document.fonts.load(face).catch(() => [])));
+        await document.fonts.ready;
+        return faces.every((face) => document.fonts.check(face));
+      });
+      if (!loaded) throw new Error(`${name}: Inter or JetBrains Mono did not load from Google Fonts; refusing to render with a fallback`);
       await page.screenshot({ path: join(dir, `${name}.png`) });
       console.log(`docs/images/${name}.png`);
     }

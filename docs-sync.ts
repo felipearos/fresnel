@@ -23,7 +23,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 /** Which doc describes which code. A path matches the first rule whose pattern it fits. */
@@ -113,7 +113,12 @@ function markdownFiles(root: string): string[] {
     for (const name of readdirSync(dir)) {
       if (skip.has(name)) continue;
       const path = join(dir, name);
-      if (statSync(path).isDirectory()) walk(path);
+      // lstat, so a link is skipped rather than followed: a link to an
+      // ancestor would recurse forever, and one outside the checkout is not
+      // this repository's doc.
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) walk(path);
       else if (name.endsWith(".md")) out.push(path);
     }
   };

@@ -1,9 +1,13 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { brokenLinks, hook, reminders } from "./docs-sync";
 import { scratchDir } from "./test-scratch";
+import { subprocessSuite } from "./test-timeouts";
+
+subprocessSuite("git, and bun running docs-sync.ts hook");
 
 const docs = (texts: Record<string, string>) => (path: string) => texts[path] ?? "";
 const AGENTS = "- `ralph.sh` — the supervisor\n- `dashboard/` — the operator page\n";
@@ -54,6 +58,46 @@ describe("hook", () => {
   });
 });
 
+/** A repository whose `origin/main` is its first commit, so the hook has a base to diff against. */
+function repoWithBase(): string {
+  const root = scratchDir("docs-sync-hook-");
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(root, "AGENTS.md"), "- `ralph.sh` — the supervisor\n");
+  mkdirSync(join(root, "docs"));
+  writeFileSync(join(root, "docs", "operations.md"), "manual\n");
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  return root;
+}
+
+describe("hook on a real repository", () => {
+  it("blocks once with the reminders, then stays quiet for the same changes", () => {
+    const root = repoWithBase();
+    writeFileSync(join(root, "widget.ts"), "export const knob = process.env.RALPH_WIDGET_KNOB;\n");
+    const first = hook({ cwd: root }, {});
+    expect(first).not.toBeNull();
+    const parsed = JSON.parse(first!) as { decision: string; reason: string };
+    expect(parsed.decision).toBe("block");
+    expect(parsed.reason).toContain("`widget.ts`");
+    expect(parsed.reason).toContain("`RALPH_WIDGET_KNOB`");
+    expect(hook({ cwd: root }, {})).toBeNull();
+  });
+
+  it("says nothing when nothing changed, or outside a repository", () => {
+    expect(hook({ cwd: repoWithBase() }, {})).toBeNull();
+    expect(hook({ cwd: scratchDir("docs-sync-nogit-") }, {})).toBeNull();
+  });
+
+  it("exits 0 from the command line whatever it is fed", () => {
+    for (const input of ["not json", "", JSON.stringify({ cwd: "/nonexistent" })]) {
+      const run = spawnSync("bun", [join(import.meta.dirname, "docs-sync.ts"), "hook"], { input, encoding: "utf8" });
+      expect(run.status, input).toBe(0);
+    }
+  });
+});
+
 describe("brokenLinks", () => {
   it("finds a relative link to a missing file and skips URLs, anchors and code", () => {
     const root = scratchDir("docs-sync-");
@@ -63,6 +107,14 @@ describe("brokenLinks", () => {
       join(root, "docs", "a.md"),
       "[ok](../here.md#part) [web](https://example.com) [self](#top) [gone](missing.md)\n```\n[code](nope.md)\n```\n",
     );
+    expect(brokenLinks(root)).toEqual(["docs/a.md → missing.md"]);
+  });
+
+  it("does not follow a directory link, even one back to an ancestor", () => {
+    const root = scratchDir("docs-sync-link-");
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "docs", "a.md"), "[gone](missing.md)\n");
+    symlinkSync(root, join(root, "docs", "loop"));
     expect(brokenLinks(root)).toEqual(["docs/a.md → missing.md"]);
   });
 

@@ -20,11 +20,17 @@ describe("README cards", () => {
     expect(data.coders.reduce((a, c) => a + c.merged, 0)).toBe(data.total);
     expect(data.hours.merged.reduce((a, h) => a + h, 0)).toBe(data.total);
     expect(data.hours.merged).toHaveLength(24);
+    expect(data.qodo.categories.reduce((a, c) => a + c.count, 0)).toBe(data.qodo.findings);
   });
 
   it("draws the snapshot's numbers, not hard-coded ones", () => {
     expect(CARDS.numbers!(data)).toContain("1,262");
     expect(CARDS.numbers!({ ...data, total: 4321 })).toContain("4,321");
     expect(CARDS.qodo!(data)).toContain(`${data.qodo.fixed} of ${data.qodo.findings}`);
+  });
+
+  it("scales the projected month against the tallest bar", () => {
+    const html = CARDS.numbers!({ ...data, current: { ...data.current, projected: 250 } });
+    expect(html).toContain('class="bar projbar" style="height:49.5%"');
   });
 });

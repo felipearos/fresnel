@@ -41,7 +41,9 @@
       { "name": "Reliability", "count": 29 },
       { "name": "Maintainability", "count": 11 },
       { "name": "Security", "count": 10 },
-      { "name": "Performance", "count": 6 }
+      { "name": "Performance", "count": 6 },
+      { "name": "Observability", "count": 4 },
+      { "name": "Testability", "count": 2 }
     ]
   }
 }

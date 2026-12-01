@@ -1364,7 +1364,7 @@ export const RETRY_CEILINGS = { perCandidate: 1, perDay: 6 } as const;
  *
  * The validated key set is deliberately WIDER than the one felipearos/ralph#158
  * lists. `executor-guard/diff-guard.ts` already reads `testTimeoutCeilingMs`
- * and `hookTimeoutCeilingMs` (they shipped with #152) and the README documents
+ * and `hookTimeoutCeilingMs` (they shipped with #152) and docs/operations.md documents
  * them, so refusing them as unknown keys would make a config the harness
  * already honours invalid.
  */

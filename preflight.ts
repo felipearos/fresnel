@@ -6,7 +6,7 @@
  * fail as that prerequisite. It spends a full-price orchestrator turn finding
  * out, and the shapes that failure takes are the expensive ones: a loop whose
  * three labels were never created works through the ENTIRE frontier, fails to
- * claim on each, and ends `DONE` having done nothing (`README.md`, "A missing
+ * claim on each, and ends `DONE` having done nothing (`docs/operations.md`, "A missing
  * label is expensive"); a loop whose `gh` is unauthenticated reads an empty
  * backlog as a drained one. Both cost money to learn.
  *
@@ -107,7 +107,7 @@ const LABEL_LIMIT = 200;
  * What a check came back with.
  *
  * `denied` carries a remedy because the message IS the product: an operator
- * reading it at 2am should not have to open `README.md` to learn which command
+ * reading it at 2am should not have to open `docs/operations.md` to learn which command
  * fixes it. `unavailable` carries none — there is nothing for them to do.
  */
 export type Outcome =
@@ -1653,7 +1653,7 @@ export function checkProjectConfig(root: string = process.cwd()): { result: Chec
         outcome: {
           status: "denied",
           why: (error as Error).message,
-          remedy: "commit a valid .ralph/config.json (see the harness README and examples/.ralph/)",
+          remedy: "commit a valid .ralph/config.json (see the harness's docs/operations.md and examples/.ralph/)",
         },
       },
       config: null,
