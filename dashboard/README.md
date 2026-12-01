@@ -1982,7 +1982,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   to `404.html`, so a static host opens deep links in the app. Serve it from
   a host's root: its asset links are absolute, as the shell's are. The build
   empties its folder first, so it refuses one that is neither empty nor an
-  earlier demo build. `world.test.ts` pins the simulation through the
+  earlier demo build, and the demo's own folder or any folder holding it.
+  `world.test.ts` pins the simulation through the
   aggregate, `router.test.ts` drives the router with an injected clock and
   store, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
