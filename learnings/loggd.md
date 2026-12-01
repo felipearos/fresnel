@@ -27,13 +27,7 @@ split.
 - **Workaround:** a red quality/mobile-jest job whose failures are timeouts in suites the diff doesn't touch is a flake, not a strike. Re-run CI once. If it goes red again, end RETRY_LATER with key ci:buildkite/loggd:quality. Before a `@mergifyio requeue`, run the failing files locally, and only while Buildkite is idle.
 - **Fix:** https://github.com/felipearos/loggd/issues/3863
 
-### Mobile jest DiaryTab Books empty-state test flakes in quality (2026-11-23)
-<!-- learning: diarytab-books-empty-state-flake -->
-- **Seen:** PR #3746 builds 5100 and 5103 (2026-11-23), also builds 5102, 5101, 5099, 5097 (incl. merge-queue branches): quality job, `components/__tests__/DiaryTab.test.tsx` › "names Book Logs and offers a book to log in Books mode" fails `expect(instance).toBeOnTheScreen()`; bk-log marks it confirmed flake.
-- **Workaround:** Not the diff. First red: re-run CI with an empty commit. Second red: RETRY_LATER without re-running; block only at the 4th flake red per harness §5.4.
-- **Fix:** #3749
-- **Seen again:** 2026-11-24
-- **Seen again:** 2026-11-24
+
 
 
 
@@ -266,6 +260,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -280,6 +276,7 @@ split.
 | Every PR is red on production-migrations while main's merged migration is unapplied to prod | #3492 |
 | A mobile dev screening on the emulator cannot be run by a loop | #3524 |
 | Mobile DiaryTab Books-mode empty-state test fails on main and dequeues every PR | #3751 |
+| Mobile jest DiaryTab Books empty-state test flakes in quality | #3751 |
 
 ## Host hygiene: check these first when loops go slow or red
 
