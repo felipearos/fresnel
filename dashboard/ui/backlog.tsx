@@ -43,6 +43,7 @@ import {
   droppedByNumber,
   droppedTip,
   droppedWord,
+  drawnIssues,
   forPerson,
   forYouRows,
   inFlightTip,
@@ -492,7 +493,6 @@ function TicketRows({
   );
 }
 
-
 /* ------------------------------------------------------------------ stuck */
 
 /**
@@ -887,6 +887,7 @@ function TreeRow({
     <>
       <li
         data-issue={node.number}
+        tabIndex={-1}
         className={cn(
           "flex items-stretch gap-1.5 px-3 text-[13px] leading-6 hover:bg-muted/40",
           node.state === "done" && "text-muted-foreground",
@@ -1005,7 +1006,7 @@ function TreeGroupView({
   if (group.complete) notes.push(group.specStillOpen ? "complete, spec still open" : "complete");
   return (
     <li className="py-1.5">
-      <p data-issue={group.spec?.number} className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
+      <p data-issue={group.spec?.number} tabIndex={-1} className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
         {group.spec && (
           <span className="shrink-0 font-mono text-xs text-muted-foreground">
             <IssueLink repoUrl={repoUrl} issue={group.spec.number} />
@@ -1051,23 +1052,6 @@ function TreeGroupView({
       )}
     </li>
   );
-}
-
-/** Every ticket and spec the tree draws a row for; finished specs fold away, so they are left out. */
-function drawnIssues(view: FrontierView): Set<number> {
-  const drawn = new Set<number>();
-  const walk = (nodes: FrontierTreeNode[]) => {
-    for (const node of nodes) {
-      drawn.add(node.number);
-      walk(node.children);
-    }
-  };
-  for (const group of view.tree) {
-    if (group.complete) continue;
-    if (group.spec) drawn.add(group.spec.number);
-    walk(group.roots);
-  }
-  return drawn;
 }
 
 function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | null; id: string }) {
@@ -1250,6 +1234,9 @@ export function Backlog({
     if (!row) return;
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     row.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+    // Focus follows the jump, so Tab and a screen reader carry on from the row
+    // shown, not from a link the switch of view may just have unmounted.
+    row.focus({ preventScroll: true });
     row.animate(
       [{ backgroundColor: "color-mix(in oklch, var(--status-info) 28%, transparent)" }, { backgroundColor: "transparent" }],
       { duration: 1800, easing: "ease-out", delay: still ? 0 : 250 },

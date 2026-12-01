@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import type { ClaimView, FrontierRead, FrontierView, ParkReason, StuckReason } from "../contracts";
+import type {
+  ClaimView,
+  FrontierRead,
+  FrontierTreeGroup,
+  FrontierTreeNode,
+  FrontierView,
+  ParkReason,
+  StuckReason,
+} from "../contracts";
 import {
   type BacklogLoop,
   droppedByNumber,
   droppedTip,
+  drawnIssues,
   droppedWord,
   duration,
   forPerson,
@@ -291,5 +300,38 @@ describe("dropped references", () => {
 
   it("reads a view without the field (an older host's snapshot) as nothing dropped", () => {
     expect(droppedByNumber({} as unknown as FrontierView).size).toBe(0);
+  });
+});
+
+describe("drawnIssues", () => {
+  const node = (number: number, children: FrontierTreeNode[] = []): FrontierTreeNode => ({
+    number,
+    title: `#${number}`,
+    state: "open",
+    stuck: null,
+    detail: null,
+    otherBlockers: [],
+    heldBy: null,
+    frees: 0,
+    human: null,
+    children,
+  });
+  const group = (spec: number | null, roots: FrontierTreeNode[], complete = false): FrontierTreeGroup => ({
+    spec: spec === null ? null : { number: spec, title: null, state: null, detail: null, stuck: null, blockers: [] },
+    under: null,
+    subSpecs: [],
+    total: roots.length,
+    complete,
+    specStillOpen: false,
+    roots,
+  });
+
+  it("takes open specs, their nested tickets and standalone tickets", () => {
+    const drawn = drawnIssues({ tree: [group(10, [node(11, [node(12, [node(13)])])]), group(null, [node(20)])] });
+    expect([...drawn].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 20]);
+  });
+
+  it("leaves out a finished spec, whose rows fold away", () => {
+    expect(drawnIssues({ tree: [group(30, [node(31)], true)] }).size).toBe(0);
   });
 });
