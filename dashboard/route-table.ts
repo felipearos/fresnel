@@ -237,6 +237,12 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   command("/api/evals/improve/propose", "eval-improve-propose"),
   command("/api/evals/set/calibrate", "eval-set-calibrate"),
   command("/api/evals/proposals/open-pr", "eval-proposal-open-pr"),
+  // A Settings proposal (9B): the one combined config edit, relayed so the
+  // remote page can propose it. It only ever opens (or answers) a config PR
+  // against the base branch, after the same shape check here and the same
+  // `project-config` validation on the machine; nothing merges or writes the
+  // checkout. Every other Settings action stays local-only below.
+  command("/api/settings/project", "settings-propose"),
 
   // The project's snapshots and their projections, in the order the bridge
   // reads and pushes them: the dashboard and the loops' controls first, so a
@@ -361,9 +367,6 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // panel's GET /api/sentinel is relayed.
   localOnly("project", "GET", "/api/agents/sentinel"),
   localOnly("project", "POST", "/api/agents/sentinel"),
-  // Saving project settings opens a config PR from the machine's checkout
-  // (agents-routes.ts SETTINGS_PROJECT_PATH); only the GET overview is relayed.
-  localOnly("project", "POST", "/api/settings/project"),
   // Running a gate executes its command on this host, in the project's
   // checkout (agents-routes.ts SETTINGS_GATE_RUN_PATH), so neither starting
   // a run nor reading it is relayed; only the gates list, inside the GET

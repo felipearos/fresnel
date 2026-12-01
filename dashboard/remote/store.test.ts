@@ -243,6 +243,21 @@ describe("as ralph_web", () => {
     await expect(insertCommand("web-open-pr-old", { kind: "shell" })).rejects.toThrow(/command_kind_check/);
   });
 
+  it("takes the settings proposal, and the migration gives it to a store made before it (9B)", async () => {
+    // A store whose check predates the settings kind, as #875's migration left it.
+    await store.owner("alter table ralph.command drop constraint command_kind_check");
+    await store.db.exec(readFileSync(join(import.meta.dirname, "migrations", "20261120-eval-proposal-open-pr-command.sql"), "utf8"));
+    const body = { baseBranch: "release" };
+    await expect(insertCommand("web-settings-old", { kind: "settings-propose", body })).rejects.toThrow(/command_kind_check/);
+    const migration = readFileSync(join(import.meta.dirname, "migrations", "20261201-settings-propose-command.sql"), "utf8");
+    await store.db.exec(migration);
+    // Twice: it is safe to run again.
+    await store.db.exec(migration);
+    await insertCommand("web-settings-old", { kind: "settings-propose", body });
+    await insertCommand("web-settings-old", { kind: "eval-proposal-open-pr", body: { proposal: "prop-1a2b3c4d" } });
+    await expect(insertCommand("web-settings-old", { kind: "shell" })).rejects.toThrow(/command_kind_check/);
+  });
+
   it("is refused the 31st command in a minute for one project, not for another", async () => {
     for (let i = 0; i < 30; i++) await insertCommand("web-rate");
     await expect(insertCommand("web-rate")).rejects.toThrow(/rate-limited/);

@@ -474,8 +474,6 @@ describe("local-only routes", () => {
     // The sentinel's rules form likewise; only its panel read is relayed.
     ["GET", "/api/p/alpha/agents/sentinel"],
     ["POST", "/api/p/alpha/agents/sentinel"],
-    // Project settings are proposed as a PR opened from the machine.
-    ["POST", "/api/p/alpha/settings/project"],
     // A gate run executes on the machine; only the gates list is relayed.
     ["GET", "/api/p/alpha/settings/gates/run"],
     ["POST", "/api/p/alpha/settings/gates/run"],
@@ -827,6 +825,7 @@ describe("command POSTs", () => {
     await post("/api/p/ttl/evals/inbox/dismiss", { entry: "rec-1a2b3c4d" });
     await post("/api/p/ttl/evals/improve/propose", { run: "eval-abc", goal: "quality" });
     await post("/api/p/ttl/evals/proposals/open-pr", { proposal: "prop-1a2b3c4d" });
+    await post("/api/p/ttl/settings/project", { displayName: "Acme app" });
     const ttls = await store.owner<{ kind: string; ttl: number }>(
       "select kind, round(extract(epoch from expires_at - created_at))::int as ttl from ralph.command where project = 'ttl' order by kind",
     );
@@ -845,6 +844,7 @@ describe("command POSTs", () => {
       { kind: "eval-set-keep", ttl: 60 },
       { kind: "eval-set-retire", ttl: 60 },
       { kind: "mark-read", ttl: 600 },
+      { kind: "settings-propose", ttl: 300 },
     ]);
   });
 
@@ -1069,6 +1069,7 @@ describe("every route-table row is answered as its kind says", () => {
     "eval-improve-propose": { run: "eval-abc", goal: "cost" },
     "eval-set-calibrate": { case: "loggd-12", arms: ["opus", "codex"], axis: "correctness", preferred: "opus", reason: "it kept the migration" },
     "eval-proposal-open-pr": { proposal: "prop-1a2b3c4d" },
+    "settings-propose": { baseBranch: "release" },
   };
   const REMOTE_ONLY: Record<RemoteOnlyServes, [status: number, error: string | null]> = {
     bridge: [200, null],

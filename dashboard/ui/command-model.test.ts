@@ -259,15 +259,17 @@ describe("availability", () => {
 });
 
 describe("the route table", () => {
-  it("keeps chat, verifier, sentinel, rerun setup, project settings, the worktrees folder and worktree cleanup, which the remote function never serves, local-only", () => {
+  it("keeps chat, verifier, sentinel, rerun setup, gate runs, the worktrees folder and worktree cleanup, which the remote function never serves, local-only", () => {
     expect(COMMAND_ROUTES["/api/chat/<id>"].remote).toBe("local-only");
     expect(COMMAND_ROUTES["/api/chat"].remote).toBe("local-only");
     expect(COMMAND_ROUTES["/api/agents/verifier"].remote).toBe("local-only");
     expect(COMMAND_ROUTES["/api/agents/sentinel"].remote).toBe("local-only");
     expect(COMMAND_ROUTES["/api/agents/setup"].remote).toBe("local-only");
     expect(availability("/api/agents/setup", { remote: true, bridge: bridge() })).toEqual({ disabled: true, why: "Local dashboard only" });
-    expect(COMMAND_ROUTES["/api/settings/project"].remote).toBe("local-only");
-    expect(availability("/api/settings/project", { remote: true, bridge: bridge() })).toEqual({ disabled: true, why: "Local dashboard only" });
+    // The Settings config proposal relays (9B): only a PR the machine opens, offered while the machine is there.
+    expect(COMMAND_ROUTES["/api/settings/project"].remote).toBe("relay");
+    expect(availability("/api/settings/project", { remote: true, bridge: bridge() })).toEqual({ disabled: false, why: null });
+    expect(COMMAND_ROUTES["/api/settings/gates/stop"].remote).toBe("local-only");
     expect(COMMAND_ROUTES["/api/settings/gates/run"].remote).toBe("local-only");
     expect(availability("/api/settings/gates/run", { remote: true, bridge: bridge() })).toEqual({ disabled: true, why: "Local dashboard only" });
     expect(COMMAND_ROUTES["/api/settings/worktrees"].remote).toBe("local-only");

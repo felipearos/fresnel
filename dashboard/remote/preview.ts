@@ -147,6 +147,7 @@ const ROUTE: Record<RelayedCommandKind, string> = {
   "eval-improve-propose": "/api/evals/improve/propose",
   "eval-set-calibrate": "/api/evals/set/calibrate",
   "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
+  "settings-propose": "/api/settings/project",
 };
 
 let relayDelayMs = 0;

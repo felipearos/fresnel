@@ -50,7 +50,7 @@ create table ralph.viewer (
 create table ralph.command (
   id uuid primary key default gen_random_uuid(),
   project text not null,
-  kind text not null check (kind in ('control','start','restart','stop-now','resume-work','agent-start','mark-read','eval-start','eval-stop','eval-set-add','eval-set-edit','eval-set-retire','eval-set-check','eval-set-keep','eval-inbox-add','eval-inbox-start','eval-inbox-dismiss','eval-improve-propose','eval-set-calibrate','eval-proposal-open-pr')),
+  kind text not null check (kind in ('control','start','restart','stop-now','resume-work','agent-start','mark-read','eval-start','eval-stop','eval-set-add','eval-set-edit','eval-set-retire','eval-set-check','eval-set-keep','eval-inbox-add','eval-inbox-start','eval-inbox-dismiss','eval-improve-propose','eval-set-calibrate','eval-proposal-open-pr','settings-propose')),
   body jsonb not null check (octet_length(body::text) <= 4096),
   state text not null default 'queued' check (state in ('queued','claimed','done','refused','expired','failed')),
   created_at timestamptz not null default now(),

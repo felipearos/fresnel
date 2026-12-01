@@ -4006,7 +4006,7 @@ export const RELAYED_COMMAND_STATES = ["queued", "claimed", "done", "refused", "
 export type RelayedCommandState = (typeof RELAYED_COMMAND_STATES)[number];
 
 /** The closed list of commands the remote dashboard relays to the machine. */
-export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr"] as const;
+export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose"] as const;
 export type RelayedCommandKind = (typeof RELAYED_COMMAND_KINDS)[number];
 
 /** `GET /api/commands/:id` on the remote dashboard: one relayed command. */

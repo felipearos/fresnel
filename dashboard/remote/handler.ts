@@ -169,6 +169,10 @@ export const COMMAND_TTL_SECONDS: Record<RelayedCommandKind, number> = {
   // Opening a PR re-checks the proposal passed and finds an open PR before it
   // opens one: a few minutes late opens the same PR, or answers the one open.
   "eval-proposal-open-pr": 300,
+  // A settings proposal (9B) opens a config PR from the machine's checkout,
+  // after reading its base branch: a few minutes late proposes the same edit,
+  // or answers the PR already open for it.
+  "settings-propose": 300,
 };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
@@ -501,7 +505,7 @@ export function createRemoteHandler({
     await sql(
       `update ralph.command
        set state = 'expired', finished_at = now(),
-           why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' else '60 s' end
+           why = 'the machine did not pick it up within ' || case kind when 'control' then '5 min' when 'mark-read' then '10 min' when 'eval-start' then '5 min' when 'eval-set-add' then '5 min' when 'eval-set-check' then '5 min' when 'eval-inbox-add' then '5 min' when 'eval-inbox-start' then '5 min' when 'eval-improve-propose' then '5 min' when 'eval-proposal-open-pr' then '5 min' when 'settings-propose' then '5 min' else '60 s' end
        where id = $1::uuid and project = $2::text and state = 'queued' and expires_at < now()`,
       [id, project],
     );
