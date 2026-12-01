@@ -161,8 +161,9 @@ export function limitOptions(accounts: readonly ClaudeAccountView[], primary: st
 export function defaultOnLimit(accounts: readonly ClaudeAccountView[], primary: string): string {
   // Only an account that can run is worth switching to; the menu greys the others out too.
   const others = accounts.filter((account) => account.name !== primary && account.loggedIn);
-  if (others.length > 1 && others.length === accounts.filter((account) => account.name !== primary).length) return NEXT_ANY;
-  if (others.length === 1) return `next:${others[0]!.name}`;
+  const everyOther = accounts.filter((account) => account.name !== primary).length;
+  if (others.length > 1 && others.length === everyOther) return NEXT_ANY;
+  if (others.length >= 1) return `next:${others[0]!.name}`;
   return "wait";
 }
 
@@ -411,15 +412,17 @@ export interface RemovalImpact {
  */
 export function removalImpact(view: Pick<ClaudeAccountsView, "accounts" | "project" | "loops">, name: string): RemovalImpact[] {
   const registered = new Set(view.accounts.map((account) => account.name).filter((account) => account !== name));
-  const impact = (who: string, rule: ClaudeAccountsRuleView | null): RemovalImpact | null => {
+  const impact = (who: string, target: ClaudeAccountsTargetView): RemovalImpact | null => {
+    const rule = target.rule;
     if (rule === null || !rule.use.includes(name)) return null;
     const next = rule.use.find((account) => account !== name && registered.has(account));
     if (next === undefined) return { who, fallsTo: MACHINE_LOGIN.toLowerCase(), toMachine: true, keeps: false };
-    return { who, fallsTo: next, toMachine: false, keeps: rule.use[0] !== name };
+    // Only a fallback it is not running on right now: an agent switched onto it (its first account spent) moves.
+    return { who, fallsTo: next, toMachine: false, keeps: rule.use[0] !== name && target.choice.account !== name };
   };
   const followers = view.loops.filter((loop) => !loop.own && loop.source !== "config-loop").map((loop) => loop.loop);
   const projectWho = followers.length === 0 ? ALL_AGENTS : `${ALL_AGENTS} (${followers.join(", ")})`;
-  const project = view.project === null ? null : impact(projectWho, view.project.rule);
-  const loops = view.loops.filter((loop) => loop.own || loop.source === "config-loop").map((loop) => impact(loop.loop, loop.rule));
+  const project = view.project === null ? null : impact(projectWho, view.project);
+  const loops = view.loops.filter((loop) => loop.own || loop.source === "config-loop").map((loop) => impact(loop.loop, loop));
   return [project, ...loops].filter((entry): entry is RemovalImpact => entry !== null);
 }

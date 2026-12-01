@@ -250,6 +250,14 @@ describe("terminalLaunch", () => {
     });
   });
 
+  it("prefers $TERMINAL on macOS too", () => {
+    expect(terminalLaunch(line, "darwin", { TERMINAL: "/opt/homebrew/bin/kitty", SHELL: "/bin/zsh" }, () => false)).toEqual({
+      command: "/opt/homebrew/bin/kitty",
+      args: ["/bin/zsh", "-lc", line],
+      terminal: "/opt/homebrew/bin/kitty",
+    });
+  });
+
   it("runs a login shell that is not POSIX-like under /bin/sh instead", () => {
     expect(terminalLaunch(line, "linux", { DISPLAY: ":0", SHELL: "/usr/bin/nu" }, (command) => command === "kitty")).toMatchObject({ args: ["/bin/sh", "-lc", line] });
   });
@@ -343,6 +351,13 @@ describe("the CLI", () => {
     // The fake terminal is detached and starts on its own time: wait for its file, generously, on a loaded host.
     const patient = { timeout: 10_000, interval: 50 };
     await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe(`-e\n/bin/sh\n-lc\nCLAUDE_CONFIG_DIR=${dir} claude\n`), patient);
+
+    const broken = join(where.root, "broken-terminal");
+    writeFileSync(broken, "#!/bin/sh\nexit 3\n");
+    chmodSync(broken, 0o755);
+    const failed = cli(where, ["login", "--account", "acme-a"], { DISPLAY: ":0", TERMINAL: broken, SHELL: "/bin/sh" });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("exited with status 3");
 
     const headless = cli(where, ["login", "--account", "acme-a"], { DISPLAY: "", WAYLAND_DISPLAY: "", TERMINAL: fake });
     expect(headless.status).toBe(1);

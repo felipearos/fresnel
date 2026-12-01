@@ -87,9 +87,13 @@ function useAccountsCommand(project: string, refresh: () => void) {
   /** Several changes in order, stopping at the first refusal: "Register all", "Switch them". */
   const runAll = async (requests: readonly ClaudeAccountsRequest[]): Promise<Said> => {
     let last: Said = null;
-    for (const request of requests) {
+    for (const [index, request] of requests.entries()) {
       last = await run(request);
-      if (last === null || !last.ok) return last;
+      if (last === null || !last.ok) {
+        // Say what already took effect: the ones before the refusal are not rolled back.
+        if (last === null || index === 0) return last;
+        return { ok: false, text: `${index} of ${requests.length} done, then stopped: ${last.text}` };
+      }
     }
     return last;
   };
@@ -290,11 +294,18 @@ function AssignmentRow({
   const [said, setSaid] = useState<Said>(null);
   /** The request that restores the rule as it was before the last saved change, for Undo while the "Saved" line shows. */
   const [undo, setUndo] = useState<ClaudeAccountsRequest | null>(null);
+  /**
+   * The last change this row saved, until a read reflects it: the next pick
+   * compares with it and Undo restores it, so two quick picks before the
+   * poll catches up never fall back to the stale read.
+   */
+  const [confirmed, setConfirmed] = useState<{ form: RowForm; request: ClaudeAccountsRequest } | null>(null);
   const command = useAccountsCommand(project, refresh);
   const key = `${initial.account}|${initial.onLimit}`;
   // Seeded per read, so a pick shows at once and the next read confirms it.
   useEffect(() => {
     setForm(initial);
+    setConfirmed(null);
   }, [key]);
   // A success line fades; a refusal stays until the next change.
   useEffect(() => {
@@ -308,16 +319,22 @@ function AssignmentRow({
 
   const save = async (next: RowForm) => {
     setForm(next);
-    if (!formChanged(initial, next)) return;
-    const restore = restoreRequest(target, state, loop, own);
+    if (!formChanged(confirmed?.form ?? initial, next)) return;
+    const restore = confirmed?.request ?? restoreRequest(target, state, loop, own);
+    const request = requestFromForm(target, next, accounts);
     setSaid(null);
     setUndo(null);
-    const answer = await command.run(requestFromForm(target, next, accounts));
+    const answer = await command.run(request);
     setSaid(answer !== null && answer.ok ? { ok: true, text: savedLine(target, next, view.project) } : answer);
-    if (answer !== null && answer.ok) setUndo(restore);
+    if (answer !== null && answer.ok) {
+      setUndo(restore);
+      setConfirmed({ form: next, request });
+    }
   };
   const undoLast = async (request: ClaudeAccountsRequest) => {
     setUndo(null);
+    // Until the next read, nothing local is known to be saved: compare the next pick with the read again.
+    setConfirmed(null);
     const answer = await command.run(request);
     setSaid(answer !== null && answer.ok ? { ok: true, text: "Undone" } : answer);
   };

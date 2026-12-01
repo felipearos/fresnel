@@ -90,6 +90,8 @@ describe("the default policy", () => {
   it("never defaults to switching to an account that is not logged in", () => {
     expect(defaultOnLimit([A, { ...B, loggedIn: false }], "acme-a")).toBe("wait");
     expect(defaultOnLimit([A, B, { ...C, loggedIn: false }], "acme-a")).toBe("next:acme-b");
+    const D = { ...account("acme-d"), loggedIn: false };
+    expect(defaultOnLimit([A, B, C, D], "acme-a")).toBe("next:acme-b");
   });
 
   it("applies to a fresh pick, and a change between accounts keeps the policy set", () => {
@@ -270,6 +272,9 @@ describe("removing an account", () => {
       { who: "triager", fallsTo: "machine login", toMachine: true, keeps: false },
     ]);
     expect(removalImpact({ accounts: THREE, project, loops }, "acme-b")).toEqual([{ who: "All agents (coder)", fallsTo: "acme-a", toMachine: false, keeps: true }]);
+    // Running on the fallback now (its first account spent): removing it moves the agent.
+    const switched = { ...project, choice: { verdict: "run" as const, account: "acme-b", detail: "" } };
+    expect(removalImpact({ accounts: THREE, project: switched, loops }, "acme-b")).toEqual([{ who: "All agents (coder)", fallsTo: "acme-a", toMachine: false, keeps: false }]);
     expect(removalImpact({ accounts: THREE, project, loops }, "acme-x")).toEqual([]);
   });
 });

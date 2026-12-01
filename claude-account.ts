@@ -647,6 +647,17 @@ export type TerminalLaunch = { command: string; args: string[]; terminal: string
  * caller (the dashboard's service) has a short one.
  */
 export function terminalLaunch(line: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv, onPath: (command: string) => boolean): TerminalLaunch {
+  const loginShell = env.SHELL?.trim();
+  const shell = loginShell && POSIX_SHELLS.has(basename(loginShell)) ? loginShell : "/bin/sh";
+  const shellArgv = [shell, "-lc", line];
+  // macOS always has a window server; elsewhere a terminal needs a display to open on.
+  if (platform !== "darwin" && !env.DISPLAY && !env.WAYLAND_DISPLAY) return { problem: "no graphical session to open a terminal in (DISPLAY and WAYLAND_DISPLAY are unset)" };
+  const chosen = env.TERMINAL?.trim();
+  // The operator's own terminal wins on every platform; a known one takes its own arguments, any other xterm's `-e`.
+  if (chosen) {
+    const known = TERMINALS.find((terminal) => terminal.name === basename(chosen));
+    return { command: chosen, args: [...(known?.argsBeforeCommand ?? ["-e"]), ...shellArgv], terminal: chosen };
+  }
   if (platform === "darwin") {
     const script = line.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
     return {
@@ -654,16 +665,6 @@ export function terminalLaunch(line: string, platform: NodeJS.Platform, env: Nod
       args: ["-e", `tell application "Terminal" to do script "${script}"`, "-e", 'tell application "Terminal" to activate'],
       terminal: "Terminal",
     };
-  }
-  if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return { problem: "no graphical session to open a terminal in (DISPLAY and WAYLAND_DISPLAY are unset)" };
-  const loginShell = env.SHELL?.trim();
-  const shell = loginShell && POSIX_SHELLS.has(basename(loginShell)) ? loginShell : "/bin/sh";
-  const shellArgv = [shell, "-lc", line];
-  const chosen = env.TERMINAL?.trim();
-  if (chosen) {
-    // A terminal this list knows takes its own arguments; any other gets xterm's `-e`.
-    const known = TERMINALS.find((terminal) => terminal.name === basename(chosen));
-    return { command: chosen, args: [...(known?.argsBeforeCommand ?? ["-e"]), ...shellArgv], terminal: chosen };
   }
   const known = TERMINALS.find((terminal) => onPath(terminal.name));
   if (known === undefined) return { problem: `no terminal found on PATH (tried ${TERMINALS.map((terminal) => terminal.name).join(", ")}); set $TERMINAL` };
@@ -675,7 +676,14 @@ const onPathOf =
   (command: string): boolean =>
     (env.PATH ?? "").split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, command)));
 
-function login(args: string[]): number {
+/**
+ * How long `login` watches a terminal it started before calling it open. Most
+ * terminals hand the window to a server and exit 0 at once, so only a quick
+ * non-zero exit (no display, a bad invocation) counts as a failure.
+ */
+const LOGIN_SETTLE_MS = 1_500;
+
+async function login(args: string[]): Promise<number> {
   const name = flag(args, "--account");
   const account = readRegistry().accounts.find((entry) => entry.name === name);
   if (account === undefined) {
@@ -697,7 +705,18 @@ function login(args: string[]): number {
     console.error(`could not start ${launch.terminal}. ${byHand}`);
     return 1;
   }
+  const early = await new Promise<number | null>((settle) => {
+    const timer = setTimeout(() => settle(null), LOGIN_SETTLE_MS);
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      settle(code ?? (signal === null ? 0 : 1));
+    });
+  });
   child.unref();
+  if (early !== null && early !== 0) {
+    console.error(`${launch.terminal} exited with status ${early} before opening a window. ${byHand}`);
+    return 1;
+  }
   console.log(`opened ${launch.terminal} running ${line}: type /login there`);
   return 0;
 }
@@ -817,7 +836,7 @@ function assign(args: string[], drop: boolean): number {
   return 0;
 }
 
-export function main(args: string[]): number {
+export function main(args: string[]): number | Promise<number> {
   const [command, ...rest] = args;
   // `pick` and `mark` run inside a loop: they never throw at it.
   if (command === "pick") return pick(rest);
@@ -834,7 +853,10 @@ export function main(args: string[]): number {
     if (command === "add") return add(rest);
     if (command === "remove") return remove(rest);
     if (command === "clear") return clear(rest);
-    if (command === "login") return login(rest);
+    if (command === "login") return login(rest).catch((error: unknown) => {
+      console.error((error as Error).message);
+      return 1;
+    });
     if (command === "detect") return detectCommand(rest);
     if (command === "view") return view();
     if (command === "assign") return assign(rest, false);
@@ -848,5 +870,7 @@ export function main(args: string[]): number {
 }
 
 if (import.meta.main) {
-  process.exitCode = main(process.argv.slice(2));
+  void Promise.resolve(main(process.argv.slice(2))).then((code) => {
+    process.exitCode = code;
+  });
 }
