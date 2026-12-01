@@ -294,6 +294,9 @@ export interface ModelUpdateResult {
 export const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A problem the form cannot place on a row: shown whole, under the table. */
+export const unplacedIssue = (problem: string): LineupIssue => ({ stage: null, field: null, message: problem, problem });
+
 const ISSUE_FIELDS: Record<string, string> = {
   runner: "Harness",
   model: "Model",
@@ -303,8 +306,9 @@ const ISSUE_FIELDS: Record<string, string> = {
 };
 
 /**
- * The resolver's problems, each tied to one of `stages` when it is about a
- * block this loop reads (its own, or a `default` it falls back to).
+ * The resolver's problems, each tied to one of `stages` when it is about the
+ * block this loop reads: its own when `ownBlock`, else the `default` it falls
+ * back to. A broken block the loop does not read is never pinned on its rows.
  *
  * The resolver words every stage problem as `models.json '<block>' '<stage>.<field>' …`,
  * `… is missing '<stage>' …` or `… names '<stage>', which a <role> loop does not
@@ -314,15 +318,18 @@ const ISSUE_FIELDS: Record<string, string> = {
 export function lineupIssues(
   problems: readonly string[],
   stages: readonly string[],
-  scope: { project: string; loop: string },
+  scope: { project: string; loop: string; ownBlock: boolean },
 ): LineupIssue[] {
-  const ours = new Set([`${scope.project}.${scope.loop}`, `${scope.project}.default`, "default"]);
+  const ours = new Set(scope.ownBlock ? [`${scope.project}.${scope.loop}`] : [`${scope.project}.default`, "default"]);
+  // Longest first, so `fallbackEfforts` is not read as `fallback` plus a stray suffix.
+  const fields = Object.keys(ISSUE_FIELDS).sort((left, right) => right.length - left.length).join("|");
+  const fieldPattern = new RegExp(`^'([^']+)\\.(${fields})' (.*)$`, "s");
   return problems.map((problem): LineupIssue => {
-    const unplaced = { stage: null, field: null, message: problem, problem };
+    const unplaced = unplacedIssue(problem);
     const block = /^models\.json '([^']+)' (.*)$/s.exec(problem);
     if (!block || !ours.has(block[1]!)) return unplaced;
     const rest = block[2]!;
-    const field = /^'([^']+)\.(runner|model|effort|fallbackEfforts|fallback)' (.*)$/s.exec(rest);
+    const field = fieldPattern.exec(rest);
     if (field && stages.includes(field[1]!)) {
       return { stage: field[1]!, field: field[2]!, message: `${ISSUE_FIELDS[field[2]!]} ${field[3]!}`, problem };
     }

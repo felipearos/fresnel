@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { lineupIssues } from "./contracts";
 
 const STAGES = ["orchestrator", "executor", "mapper", "review.standards", "review.spec"];
-const scope = { project: "acme", loop: "night" };
+const scope = { project: "acme", loop: "night", ownBlock: true };
+const shared = { ...scope, ownBlock: false };
 
 describe("lineupIssues", () => {
   it("ties a field problem on the loop's own block to its stage and drops the block prefix", () => {
@@ -22,7 +23,7 @@ describe("lineupIssues", () => {
     const [issue] = lineupIssues(
       ["models.json 'acme.default' 'review.spec.fallbackEfforts' names 'x', which is not a configured Codex fallback."],
       STAGES,
-      scope,
+      shared,
     );
     expect([issue!.stage, issue!.field]).toEqual(["review.spec", "fallbackEfforts"]);
     expect(issue!.message).toMatch(/^Fallback effort names 'x'/);
@@ -31,7 +32,7 @@ describe("lineupIssues", () => {
   it("places a missing stage and a stage the role does not run", () => {
     const issues = lineupIssues(
       [
-        "models.json 'default' is missing 'mapper'. A block is a complete lineup — name all 5 stages.",
+        "models.json 'acme.night' is missing 'mapper'. A block is a complete lineup — name all 5 stages.",
         "models.json 'acme.night' names 'review.spec', which a triager loop does not run. Its stages are: orchestrator.",
       ],
       STAGES,
@@ -41,6 +42,12 @@ describe("lineupIssues", () => {
       ["mapper", "This stage is not set in the lineup."],
       ["review.spec", "A triager loop does not run this stage."],
     ]);
+  });
+
+  it("pins a default block's problem only on a loop that reads the default", () => {
+    const problem = "models.json 'default' 'mapper.model' must be a non-empty string.";
+    expect(lineupIssues([problem], STAGES, shared)[0]!.stage).toBe("mapper");
+    expect(lineupIssues([problem], STAGES, scope)[0]!.stage).toBeNull();
   });
 
   it("leaves another loop's block, an unknown stage and a whole-file problem unplaced, wording intact", () => {

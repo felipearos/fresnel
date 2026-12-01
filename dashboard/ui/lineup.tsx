@@ -21,15 +21,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, CircleCheck, Loader2, Plus, RefreshCw, RotateCcw, RotateCw, TriangleAlert, X } from "lucide-react";
 
-import type {
-  HarnessCatalogView,
-  JsonObject,
-  LineupIssue,
-  LineupPreview,
-  LineupRead,
-  RunnerCatalogView,
-  RuntimeSchema,
-  Shadow,
+import {
+  unplacedIssue,
+  type HarnessCatalogView,
+  type JsonObject,
+  type LineupIssue,
+  type LineupPreview,
+  type LineupRead,
+  type RunnerCatalogView,
+  type RuntimeSchema,
+  type Shadow,
 } from "../../lineup/contracts";
 import { Button } from "@/components/ui/button";
 import {
@@ -451,7 +452,7 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
             ? result.error.problems
             : [result.error.message === "" ? noticeText(result.error) : result.error.message];
         // A refusal the route could not tie to a stage is shown whole, under the table.
-        const issues = problems.map((problem) => ({ stage: null, field: null, message: problem, problem }));
+        const issues = problems.map(unplacedIssue);
         setPreview({ root: read.root, project: read.project, loop, valid: false, problems, issues, resolved: null, schema: read.schema, shadows: [] });
       }
       setPreviewing(false);
@@ -473,12 +474,16 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
     }, 0);
   }, [read, draft, preview, loop]);
 
+  // A dirty draft with no changed cell is one that only dropped this loop's
+  // own block ("Go back to shared"); it is still one change to save.
+  const changeCount = Math.max(1, changedCells);
+
   // A draft outlives the sheet: closing it keeps the edits for the next open.
   useEffect(() => {
     if (!read || !draft) return;
-    if (dirty) keepLineupDraft(loop, { base: JSON.stringify(read.config), config: draft, changes: Math.max(1, changedCells) });
+    if (dirty) keepLineupDraft(loop, { base: JSON.stringify(read.config), config: draft, changes: changeCount });
     else keepLineupDraft(loop, null);
-  }, [read, draft, dirty, changedCells, loop]);
+  }, [read, draft, dirty, changeCount, loop]);
 
   const change = (stage: string, edit: StageChange) => {
     if (!read || !draft) return;
@@ -513,10 +518,17 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
     if (!draft || !read) return;
     setSave({ kind: "saving" });
     setDiscardArmed(false);
-    const original = stageValues(read.config, loop, "orchestrator", read.resolved.stages.orchestrator, read.schema);
-    const orchestrator = read.schema.stages.includes("orchestrator")
-      && changedCount(stageChanges(draft, original, loop, "orchestrator", (preview?.resolved ?? read.resolved).stages.orchestrator, read.schema)) > 0;
-    const count = Math.max(1, changedCells);
+    // The orchestrator reads the lineup only when the loop starts, so a change
+    // to it is the one a save cannot apply on its own.
+    const orchestrator = read.schema.stages.includes("orchestrator") && changedCount(stageChanges(
+      draft,
+      stageValues(read.config, loop, "orchestrator", read.resolved.stages.orchestrator, read.schema),
+      loop,
+      "orchestrator",
+      (preview?.resolved ?? read.resolved).stages.orchestrator,
+      read.schema,
+    )) > 0;
+    const count = changeCount;
     const result = await saving.send({ loop, role, config: draft });
     if (!result.ok) {
       setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "failed", error: result.error });
@@ -572,8 +584,9 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
   const groups = stageGroups(schema.stages);
   const problemCount = issues.length;
   const changesLabel = changedCells === 0
-    ? "Unsaved: back to the shared lineup"
+    ? isObject(read.config[loop]) && !ownBlock ? "Unsaved: back to the shared lineup" : "Unsaved changes"
     : changedCells === 1 ? "1 unsaved change" : `${changedCells} unsaved changes`;
+  const hasOrchestrator = schema.stages.includes("orchestrator");
   const scrollToStage = (stage: string) => {
     const row = document.getElementById(rowId(stage));
     row?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -758,8 +771,10 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
                   ? onRestart
                     ? "The orchestrator change needs a restart to apply."
                     : "The orchestrator picks it up when the loop next starts."
-                  : "The executor and reviewers use it from their next call."
-                : "Saved changes reach the executor and reviewers on their next call. The orchestrator needs a restart."}
+                  : "Each stage uses it from its next call."
+                : hasOrchestrator
+                  ? "Saved changes reach the executor and reviewers on their next call. The orchestrator needs a restart."
+                  : "Saved changes are used from each stage's next call."}
               <HelpTip label="Where the lineup is saved" className="ml-1.5 align-[-2px]">
                 Saving rewrites {read.root}/models.json atomically, and only this project's keys.
               </HelpTip>
@@ -775,7 +790,7 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
             ) : discardArmed && dirty ? (
               <>
                 <span className="text-sm font-medium">
-                  Discard {changedCells <= 1 ? "this change" : `${changedCells} changes`}?
+                  Discard {changeCount === 1 ? "this change" : `${changeCount} changes`}?
                 </span>
                 <Button size="sm" variant="ghost" onClick={() => setDiscardArmed(false)}>
                   Cancel
@@ -856,7 +871,7 @@ function LoadingModel({ label, name }: { label: string; name: string }) {
     <div
       role="status"
       aria-label={label}
-      className="flex h-8 w-full min-w-0 items-center gap-1.5 border border-border px-2 text-sm text-muted-foreground"
+      className={cn(cellTrigger(false), "flex items-center gap-1.5 text-muted-foreground")}
       title="Asking the harnesses which models they offer…"
     >
       <span className="min-w-0 flex-1 truncate">{name || "Loading models…"}</span>
@@ -960,9 +975,12 @@ function StageRow({
 }) {
   const { runner, model, effort, fallback, fallbackEfforts } = stageValues(config, loop, stage, resolved, schema);
   // What the last harness switch changed besides the harness, with the values
-  // to put back. Shown only while the row still runs that harness.
-  const [switched, setSwitched] = useState<{ runner: string; text: string; undo: StageChange } | null>(null);
-  const note = switched !== null && switched.runner === runner ? switched : null;
+  // to put back. Shown only while the row still holds what the switch made of
+  // it, against the same saved stage: a Discard, a Go back to shared or a save
+  // in between makes its Undo mean something else, so it goes.
+  const [switched, setSwitched] = useState<{ key: string; text: string; undo: StageChange } | null>(null);
+  const switchKey = JSON.stringify([runner, model, effort, fallback, original]);
+  const note = switched !== null && switched.key === switchKey ? switched : null;
   const edit = (change: StageChange) => {
     setSwitched(null);
     onChange(change);
@@ -1096,6 +1114,8 @@ function StageRow({
               setCustom(false);
               const dropsEffort = !takesEffort(schema, stage, next);
               const dropsFallbacks = agentTool && next === "claude";
+              // Straight to onChange, not `edit`: `edit` clears the note this
+              // switch is about to set.
               onChange({
                 runner: next,
                 ...(dropsEffort ? { effort: null } : {}),
@@ -1110,8 +1130,12 @@ function StageRow({
               if (dropsFallbacks && fallback.length > 0) {
                 said.push(fallback.length === 1 ? "its fallback removed" : `its ${fallback.length} fallbacks removed`);
               }
+              const after = stageValues(
+                setStage(config, loop, stage, { runner: next, model: nextModel, ...(dropsEffort ? { effort: null } : {}), ...(dropsFallbacks ? { fallback: null, fallbackEfforts: null } : {}) }, schema.stages),
+                loop, stage, resolved, schema,
+              );
               setSwitched(said.length === 0 ? null : {
-                runner: next,
+                key: JSON.stringify([after.runner, after.model, after.effort, after.fallback, original]),
                 text: `${said.join("; ")}.`.replace(/^./, (first) => first.toUpperCase()),
                 undo: {
                   runner,
@@ -1198,7 +1222,7 @@ function StageRow({
               autoComplete="off"
               placeholder={runner === "opencode" ? "provider/model" : "model id"}
               onChange={(event) => edit({ model: event.target.value })}
-              className={cn("h-8 w-full min-w-0 border border-border px-2 py-0 text-sm", changed.model && "text-status-info", problemField("model") && "border-status-bad")}
+              className={cellTrigger(changed.model, problemField("model"))}
             />
           )}
         </Cell>

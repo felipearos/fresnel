@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { keepLineupDraft, lineupDraft } from "./lineup-drafts";
 
 describe("lineup drafts", () => {
+  // The store is module-wide: a failed assertion must not leave a draft for the next test.
+  afterEach(() => keepLineupDraft("night", null));
+
   it("keeps a loop's draft until it is forgotten, and keeps loops apart", () => {
     const draft = { base: "{}", config: { night: { executor: { runner: "claude", model: "m" } } }, changes: 2 };
     keepLineupDraft("night", draft);
@@ -16,6 +19,5 @@ describe("lineup drafts", () => {
     keepLineupDraft("night", { base: "{}", config: {}, changes: 1 });
     keepLineupDraft("night", { base: "{}", config: { a: 1 }, changes: 3 });
     expect(lineupDraft("night")?.changes).toBe(3);
-    keepLineupDraft("night", null);
   });
 });

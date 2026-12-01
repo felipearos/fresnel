@@ -973,7 +973,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
       const runtimeSchema = await schema(role);
       return {
         root, project, loop, valid: false, problems: validation.problems,
-        issues: lineupIssues(validation.problems, runtimeSchema.stages, { project, loop }),
+        issues: lineupIssues(validation.problems, runtimeSchema.stages, { project, loop, ownBlock: isRecord(view[loop]) }),
         resolved: null, schema: runtimeSchema, shadows: [],
       };
     }
@@ -1100,7 +1100,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
           loop,
           valid: false,
           problems: [error.message],
-          issues: lineupIssues([error.message], refusedSchema.stages, { project, loop }),
+          issues: lineupIssues([error.message], refusedSchema.stages, { project, loop, ownBlock: isRecord(candidate[loop]) }),
           resolved: null,
           // The role's rules, not the coder's: one refused edit must not flip
           // the form from three stages back to five.
