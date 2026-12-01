@@ -62,3 +62,28 @@ export function useLineupDraftCount(loop: string): number {
   const key = lineupDraftKey(loop);
   return useSyncExternalStore(subscribe, () => drafts.get(key)?.changes ?? 0, () => 0);
 }
+
+/**
+ * The run a saved lineup change is still waiting on, per loop: the
+ * orchestrator reads the lineup only when the loop starts, so a save that
+ * changed it leaves the run already going on the previous one. The run is
+ * named so a restart (a new run) clears it without anyone having to; like a
+ * draft it is kept for this page only, since nothing on disk records which
+ * lineup a run started with.
+ */
+const restarts = new Map<string, string>();
+
+/** Remember that `run` of `loop` is on the previous lineup; `null` forgets it. */
+export function keepLineupRestart(loop: string, run: string | null): void {
+  const key = lineupDraftKey(loop);
+  if (run === null ? !restarts.has(key) : restarts.get(key) === run) return;
+  if (run === null) restarts.delete(key);
+  else restarts.set(key, run);
+  notify();
+}
+
+/** The run of `loop` a saved lineup change waits on, or null when none does. */
+export function useLineupRestart(loop: string): string | null {
+  const key = lineupDraftKey(loop);
+  return useSyncExternalStore(subscribe, () => restarts.get(key) ?? null, () => null);
+}

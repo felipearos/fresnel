@@ -1766,16 +1766,18 @@ describe("the loop controls", () => {
     expect(controls).toMatch(/\{ loop: entry\.loop, action, \.\.\.run, \.\.\.body \}/);
   });
 
-  it("sends stop's, Stop now's, restart's, abandon's and release's confirmation only from their second, confirming step", () => {
-    // Exactly one place per destructive action sets the field, and it is that
-    // action's confirm button handler; abandon and release share the claim's,
-    // and the interrupted ticket's release has its own beside Resume work.
-    expect(controls.match(/confirm:\s*true/g) ?? []).toHaveLength(5);
-    expect(controls).toMatch(/void send\("stop-now", \{ \.\.\.\(nowWhy[^\n]*confirm: true \}\)\s*\}\s*>\s*<Zap className="size-3\.5" \/>\s*Confirm stop now/);
-    expect(controls).toMatch(/void send\("release", \{ issue: ticket, confirm: true \}\)\}\s*>\s*<Undo2 className="size-3\.5" \/>\s*Confirm release #\{ticket\}/);
-    expect(controls).toMatch(/void send\(claimArmed\.action, \{ issue: claimArmed\.issue, confirm: true \}\)\}\s*>[\s\S]{0,160}Confirm \{action\}/);
-    expect(controls).toMatch(/void send\("stop", \{[^}]*confirm: true \}\)\s*\}\s*>\s*<CircleStop className="size-3\.5" \/>\s*Confirm stop/);
-    expect(controls).toMatch(/void send\("restart", \{[^}]*confirm: true,?\s*\}\)\s*\}\s*>\s*<RotateCcw className="size-3\.5" \/>\s*Confirm restart/);
+  it("sends stop's, Stop now's, restart's and a give-back's confirmation only from the confirmation dialog", () => {
+    // Exactly one place per destructive action sets the field: the dialog's
+    // confirm handler. Abandon and release share the give-back's.
+    expect(controls.match(/confirm:\s*true/g) ?? []).toHaveLength(4);
+    const confirmed = /const confirmed = \(subject: Confirm\) => \{[\s\S]*?\n  \};/.exec(controls)?.[0] ?? "";
+    expect(confirmed).toMatch(/case "stop":\s*return void send\("stop", \{[^}]*confirm: true \}\)/);
+    expect(confirmed).toMatch(/case "stop-now":\s*return void send\("stop-now", \{[^}]*confirm: true \}\)/);
+    expect(confirmed).toMatch(/case "restart":\s*return void send\("restart", \{[^}]*confirm: true \}\)/);
+    expect(confirmed).toMatch(/case "claim":\s*return void send\(subject\.action, \{ issue: subject\.issue, [^}]*confirm: true \}\)/);
+    // And that handler runs only from the dialog's destructive button.
+    expect(controls).toMatch(/onConfirm=\{confirmed\}/);
+    expect(controls).toMatch(/<Button variant="destructive" disabled=\{busy\} title=\{lockTitle\} onClick=\{\(\) => onConfirm\(confirm\)\}>/);
   });
 
   it("posts start and restart to their routes, start without a confirmation", () => {
@@ -1801,7 +1803,7 @@ describe("the loop controls", () => {
 
   it("asks for a re-issue on needs-reconfirmation rather than resending", () => {
     expect(controls).toContain('"needs-reconfirmation"');
-    expect(controls).toMatch(/Re-issue/);
+    expect(controls).toMatch(/Send to the new run/);
     // A reconfirm flag would send the command to the run the operator named;
     // the page re-issues against the current run instead.
     expect(controls).not.toMatch(/reconfirm:\s*true/);
