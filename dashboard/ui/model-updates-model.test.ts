@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ModelUpdateAgentView, ModelUpdatesView } from "../../lineup/contracts";
-import { answerBody, answerMessage, blockLabel, quietReason, updatePanel } from "./model-updates-model";
+import { answerBody, answerMessage, blockLabel, menuAnswers, quietReason, stageChange, updatePanel } from "./model-updates-model";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const opus = { stage: "orchestrator", model: "claude-opus-5", latest: "claude-opus-5-5" };
@@ -73,5 +73,19 @@ describe("the model-update panel", () => {
     expect(answerMessage(result("update", 2))).toBe("testo: moved 2 stages. It runs the new model from its next start.");
     expect(answerMessage(result("snooze", 0))).toBe("testo: asked again after 2026-11-25.");
     expect(answerMessage(result("auto", 1))).toBe("testo: moves to the latest model by itself at every start; moved 1 stage now.");
+  });
+});
+
+describe("a row's menu and its stages", () => {
+  it("leads with the answer that keeps it updated, then skip and never", () => {
+    expect(menuAnswers({ name: "kip" }).map((choice) => [choice.answer, choice.label])).toEqual([
+      ["auto", "Always keep kip updated"],
+      ["skip", "Skip this release"],
+      ["pin", "Never update kip"],
+    ]);
+  });
+
+  it("says a stage's change without the shared claude- prefix", () => {
+    expect(stageChange({ stage: "implement", model: "claude-opus-5-1", latest: "claude-opus-5-5" })).toBe("implement: opus-5-1 → opus-5-5");
   });
 });

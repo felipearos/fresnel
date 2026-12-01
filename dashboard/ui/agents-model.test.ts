@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type {
   AddAgentResult,
   AgentPreflightView,
+  AgentsView,
   CreateCheckoutResult,
   DeleteAgentResult,
   PendingAgentView,
@@ -18,7 +19,19 @@ import {
   addNotice,
   agentNameProblem,
   checkoutNotice,
+  createNeedsHand,
   deleteNotice,
+  mergeNotice,
+  NAME_POOL,
+  nextAction,
+  prChecksText,
+  readinessGroups,
+  retryLabelsNotice,
+  retryPrNotice,
+  roleCounts,
+  roleCountText,
+  suggestName,
+  takenNames,
   pendingCard,
   preflightLine,
   removeNotice,
@@ -66,42 +79,53 @@ describe("a pending agent's card", () => {
 
 describe("the readiness items on a card", () => {
   const items: ReadinessItem[] = [
-    { key: "roster-pr", label: "roster PR merged", state: "pass", reason: "origin/main lists it in 'loops'" },
-    { key: "labels", label: "claim labels exist", state: "fail", reason: "the project has no nova-done label" },
-    { key: "jav", label: "Jav route exists", state: "unknown", reason: "Jav's config could not be read" },
+    { key: "roster-pr", label: "roster PR merged", state: "pass", effect: "blocks", reason: "origin/main lists it in 'loops'" },
+    { key: "labels", label: "claim labels exist", state: "fail", effect: "blocks", reason: "the project has no nova-done label" },
+    { key: "jav", label: "Jav route exists", state: "unknown", effect: "advisory", reason: "Jav's config could not be read" },
+    { key: "worktree", label: "worktree at the base branch", state: "fail", effect: "start-fixes", reason: "behind" },
+    { key: "lineup", label: "models.json has a loop block", state: "fail", effect: "advisory", reason: "falls back" },
   ];
 
   it("paints each of the three states, and counts what is outstanding", () => {
     const card = pendingCard(agent({ readiness: items }));
     expect(card.readiness).toEqual([
-      // A pass is good; a fail WARNS rather than erring, because nothing here
-      // blocks Start — preflight is the gate, and Start itself moves a ready
-      // agent's checkout up to the base branch.
-      { key: "roster-pr", label: "roster PR merged", state: "pass", tone: "good", reason: items[0]!.reason },
-      { key: "labels", label: "claim labels exist", state: "fail", tone: "warn", reason: items[1]!.reason },
+      { key: "roster-pr", label: "roster PR merged", state: "pass", effect: "blocks", tone: "good", reason: items[0]!.reason },
+      // A failing item paints by what it means for Start: one that blocks it
+      // errs, one Start fixes by itself informs, the rest warn.
+      { key: "labels", label: "claim labels exist", state: "fail", effect: "blocks", tone: "bad", reason: items[1]!.reason },
       // Unknown is neutral, not a warning: a command that could not run says
       // nothing about the agent either way.
-      { key: "jav", label: "Jav route exists", state: "unknown", tone: "neutral", reason: items[2]!.reason },
+      { key: "jav", label: "Jav route exists", state: "unknown", effect: "advisory", tone: "neutral", reason: items[2]!.reason },
+      { key: "worktree", label: "worktree at the base branch", state: "fail", effect: "start-fixes", tone: "info", reason: "behind" },
+      { key: "lineup", label: "models.json has a loop block", state: "fail", effect: "advisory", tone: "warn", reason: "falls back" },
     ]);
-    expect(card.outstanding).toBe(2);
+    expect(card.outstanding).toBe(4);
+  });
+
+  it("groups the lines by what they mean for Start, each group in the server's order", () => {
+    const groups = readinessGroups(pendingCard(agent({ readiness: items })).readiness);
+    expect(groups.blocks.map((line) => line.key)).toEqual(["roster-pr", "labels"]);
+    expect(groups.advisory.map((line) => line.key)).toEqual(["jav", "lineup"]);
+    expect(groups.startFixes.map((line) => line.key)).toEqual(["worktree"]);
   });
 
   it("keeps the server's order, and reads an empty list as nothing outstanding", () => {
     const reversed = pendingCard(agent({ readiness: [...items].reverse() }));
-    expect(reversed.readiness.map((line) => line.key)).toEqual(["jav", "labels", "roster-pr"]);
+    expect(reversed.readiness.map((line) => line.key)).toEqual(["lineup", "worktree", "jav", "labels", "roster-pr"]);
     expect(pendingCard(agent({ readiness: [] })).outstanding).toBe(0);
   });
 
   it("paints the preflight item the card asked its own route for", () => {
     const view: AgentPreflightView = {
       name: "nova",
-      item: { key: "preflight", label: "preflight verdict", state: "fail", reason: "preflight denies the start: loop-labels" },
+      item: { key: "preflight", label: "preflight verdict", state: "fail", effect: "blocks", reason: "preflight denies the start: loop-labels" },
     };
     expect(preflightLine(view)).toEqual({
       key: "preflight",
       label: "preflight verdict",
       state: "fail",
-      tone: "warn",
+      effect: "blocks",
+      tone: "bad",
       reason: "preflight denies the start: loop-labels",
     });
   });
@@ -113,8 +137,86 @@ describe("the name field", () => {
     expect(agentNameProblem("Nova")).toBe("One lowercase word: a-z, then a-z or 0-9.");
     expect(agentNameProblem("nova-2")).toBe("One lowercase word: a-z, then a-z or 0-9.");
     expect(agentNameProblem("nova2")).toBeNull();
-    // A repeat or a stage name is the server's call, answered as a refusal.
+    // A stage name is the server's call, answered as a refusal.
     expect(agentNameProblem("executor")).toBeNull();
+  });
+
+  it("says a name is taken before Create is pressed", () => {
+    expect(agentNameProblem("rafa", new Set(["rafa"]))).toBe("rafa is taken.");
+    expect(agentNameProblem("nova", new Set(["rafa"]))).toBeNull();
+  });
+
+  it("takes the roster's names and the agents being set up", () => {
+    const view: AgentsView = { project: "p", baseBranch: "main", pending: [agent()], roster: [{ name: "rafa", role: "coder" }], problem: null };
+    expect([...takenNames(view)].sort()).toEqual(["nova", "rafa"]);
+    expect(takenNames(null).size).toBe(0);
+  });
+
+  it("suggests a free pool name, moving on with the seed, and never a taken one", () => {
+    expect(suggestName(new Set())).toBe(NAME_POOL[0]);
+    expect(suggestName(new Set([NAME_POOL[0]]))).toBe(NAME_POOL[1]);
+    expect(suggestName(new Set(), 1)).toBe(NAME_POOL[1]);
+    const all = new Set<string>(NAME_POOL);
+    const fallback = suggestName(all);
+    expect(all.has(fallback)).toBe(false);
+    expect(fallback).toMatch(/^[a-z][a-z0-9]*$/);
+  });
+
+  it("counts the roster's roles, saying none yet for a gap", () => {
+    const view: AgentsView = {
+      project: "p",
+      baseBranch: "main",
+      pending: [agent({ role: "triager" })],
+      roster: [
+        { name: "rafa", role: "coder" },
+        { name: "remo", role: "coder" },
+        { name: "tria", role: "triager" },
+      ],
+      problem: null,
+    };
+    expect(roleCounts(view)).toEqual({ coder: 2, triager: 1 });
+    expect(roleCountText(roleCounts(view)["ci-doctor"])).toBe("none yet");
+    expect(roleCountText(2)).toBe("2 on roster");
+  });
+});
+
+describe("a new agent's next step", () => {
+  it("merges an open PR whose checks passed, or that has none", () => {
+    expect(nextAction(agent({ pr: { ...pr, checks: "passing", mergeable: true } }))).toBe("merge");
+    expect(nextAction(agent({ pr: { ...pr, checks: "none", mergeable: null } }))).toBe("merge");
+    // A lookup that did not carry checks leaves the call to GitHub.
+    expect(nextAction(agent())).toBe("merge");
+  });
+
+  it("sends the operator to GitHub while checks run or fail, or the PR conflicts", () => {
+    expect(nextAction(agent({ pr: { ...pr, checks: "pending" } }))).toBe("open-pr");
+    expect(nextAction(agent({ pr: { ...pr, checks: "failing" } }))).toBe("open-pr");
+    expect(nextAction(agent({ pr: { ...pr, checks: "passing", mergeable: false } }))).toBe("open-pr");
+  });
+
+  it("opens the roster PR again when there is none open, and starts once the roster lists it", () => {
+    expect(nextAction(agent({ pr: null }))).toBe("retry-pr");
+    expect(nextAction(agent({ pr: { ...pr, state: "closed" } }))).toBe("retry-pr");
+    expect(nextAction(agent({ status: "ready" }))).toBe("start");
+  });
+
+  it("says the checks in one line", () => {
+    expect(prChecksText({ ...pr, checks: "passing", mergeable: true })).toBe("checks passed · mergeable");
+    expect(prChecksText({ ...pr, checks: "failing", mergeable: false })).toBe("checks failing · has conflicts");
+    expect(prChecksText(pr)).toBe("");
+    expect(prChecksText(null)).toBe("");
+  });
+
+  it("asks for a hand only when a Create step failed", () => {
+    expect(createNeedsHand([{ state: "done" }, { state: "skipped" }])).toBe(false);
+    expect(createNeedsHand([{ state: "done" }, { state: "failed" }])).toBe(true);
+  });
+
+  it("paints a merge and the retries", () => {
+    expect(mergeNotice({ name: "nova", outcome: "merged", pr, why: "merged" }).tone).toBe("good");
+    expect(mergeNotice({ name: "nova", outcome: "refused", pr, why: "checks" })).toEqual({ tone: "bad", title: "Merge refused, nothing was merged", detail: "checks" });
+    expect(retryLabelsNotice({ name: "nova", outcome: "failed", why: "nova-wip" }).tone).toBe("warn");
+    expect(retryPrNotice({ name: "nova", outcome: "opened", pr, why: "opened" }).tone).toBe("good");
   });
 });
 
@@ -152,9 +254,11 @@ describe("answers", () => {
 
   it("paints each delete outcome", () => {
     const base: DeleteAgentResult = { name: "rafa", worktree: "/w", outcome: "deleted", pr, why: "gone" };
-    expect(deleteNotice(base)).toEqual({ tone: "good", title: "Deleted rafa's worktree", detail: "gone" });
+    expect(deleteNotice(base)).toEqual({ tone: "good", title: "Retired rafa", detail: "gone" });
+    expect(deleteNotice({ ...base, pr: null, closedPr: "closed" })).toMatchObject({ tone: "good", title: "Cancelled rafa" });
+    expect(deleteNotice({ ...base, pr: null, closedPr: "failed" })).toMatchObject({ tone: "warn", title: "Cancelled rafa, but its roster PR is still open" });
     expect(deleteNotice({ ...base, outcome: "pr-failed" }).tone).toBe("warn");
-    expect(deleteNotice({ ...base, outcome: "refused" })).toMatchObject({ tone: "bad", title: "Delete refused, nothing was removed" });
+    expect(deleteNotice({ ...base, outcome: "refused" })).toMatchObject({ tone: "bad", title: "Refused, nothing was removed" });
   });
 
   it("paints each create-checkout outcome", () => {
@@ -230,11 +334,11 @@ describe("setup steps", () => {
 });
 
 describe("resuming a new agent's setup", () => {
-  it("lands on the roster PR while it has not merged", () => {
-    expect(resumeStep(agent())).toBe("pr");
+  it("lands on Merge PR while it has not merged", () => {
+    expect(resumeStep(agent())).toBe("merge");
   });
 
-  it("lands on readiness once the roster lists it", () => {
-    expect(resumeStep(agent({ status: "ready" }))).toBe("ready");
+  it("lands on Start once the roster lists it", () => {
+    expect(resumeStep(agent({ status: "ready" }))).toBe("start");
   });
 });

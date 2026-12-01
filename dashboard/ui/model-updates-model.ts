@@ -95,3 +95,25 @@ export function answerMessage(result: ModelUpdateResult): string {
       return `${name}: asked again whenever it falls behind.`;
   }
 }
+
+/** One choice of a card's ⋯ menu: the answer it sends, what it says, and what it does. */
+export interface MenuAnswer {
+  answer: ModelUpdateAnswer;
+  label: string;
+  hint: string;
+}
+
+/**
+ * The answers beyond Update and Not now, most hands-off first. "Always keep
+ * updated" leads: it is the answer that ends the questions by moving, where
+ * Skip and Never end them by staying.
+ */
+export const menuAnswers = (card: Pick<UpdateCard, "name">): MenuAnswer[] => [
+  { answer: "auto", label: `Always keep ${card.name} updated`, hint: "Moves now, and at every start after a release" },
+  { answer: "skip", label: "Skip this release", hint: "Ask again when a newer model ships" },
+  { answer: "pin", label: `Never update ${card.name}`, hint: "Pin its models; no more questions" },
+];
+
+/** A stage's change, short: `implement: opus-5-1 → opus-5-5`, the shared `claude-` prefix dropped. */
+export const stageChange = (stage: { stage: string; model: string; latest: string }): string =>
+  `${stage.stage}: ${stage.model.replace(/^claude-/, "")} → ${stage.latest.replace(/^claude-/, "")}`;

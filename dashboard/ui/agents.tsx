@@ -1,17 +1,17 @@
 /**
  * Growing and shrinking a project's crew: the Add agent dialog, the setup
- * cards of agents the roster does not list yet, Create checkout, Delete agent
- * worktree, and Remove project.
+ * cards of agents the roster does not list yet, Create checkout, the loop
+ * page's worktree actions (Rerun setup, Retire), and Remove project.
  *
  * Every refusal is the server's; the page only offers what it would accept
  * and paints the answer through `agents-model.ts`.
  *
  * Every write goes through the command module (`command.tsx`), which knows
  * each route's remote behaviour: on the remote dashboard only Start goes on
- * to the machine; adding, checking out, deleting and removing make or remove
- * worktrees and open PRs, so they stay local and show disabled.
+ * to the machine; adding, merging, checking out, deleting and removing make
+ * or remove worktrees and PRs, so they stay local and show disabled.
  */
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -20,43 +20,55 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  CircleStop,
   Code,
+  Ellipsis,
   ExternalLink,
   FolderPlus,
   GitMerge,
   GitPullRequest,
   HeartPulse,
   Inbox,
-  Info,
   ListChecks,
+  LoaderCircle,
   Play,
   Plus,
   RotateCw,
   ShieldCheck,
   Siren,
-  Stethoscope,
   Tag,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { LOOP_ROLES, ROLE_SUMMARIES, type LoopRole } from "../contracts";
 import type {
   AddAgentResult,
+  AddProgressView,
+  AddStepKey,
+  AddStepView,
   AgentPreflightView,
   AgentsView,
-  PendingAgentView,
+  ControlResult,
   CreateCheckoutResult,
+  DashboardLoop,
   DeleteAgentResult,
+  MergeRosterPrResult,
+  PendingAgentView,
   RemoveProjectResult,
   RerunSetupResult,
+  RetryLabelsResult,
+  RetryRosterPrResult,
   StartResult,
   WorktreeSetupRecord,
 } from "../contracts";
@@ -64,21 +76,39 @@ import { api } from "./api";
 import { AgentGuide } from "./agent-guide";
 import { CommandNotice, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError } from "./command-model";
+import { requestFor } from "./control-model";
+import { InAppLink } from "./in-app-link";
+import { pagePath } from "./project-model";
 import { RELAY_QUEUED } from "./remote-model";
 import {
+  ADD_STEP_LABELS,
+  ADD_STEP_TONE,
   addNotice,
   agentNameProblem,
+  agentStage,
   checkoutNotice,
+  createNeedsHand,
   deleteNotice,
   FLOW_STEP_LABELS,
   FLOW_STEPS,
+  mergeNotice,
+  nextAction,
+  ownLabels,
   pendingCard,
+  prChecksText,
   preflightLine,
+  readinessGroups,
   removeNotice,
   rerunNotice,
   resumeStep,
+  retryLabelsNotice,
+  retryPrNotice,
+  roleCounts,
+  roleCountText,
   setupLines,
   startNotice,
+  suggestName,
+  takenNames,
   type FlowStep,
   type Notice,
   type PendingCard,
@@ -207,48 +237,61 @@ const READINESS_ICON: Record<Tone, LucideIcon> = {
 };
 
 /**
- * One agent's readiness checklist: the steps of the guide the dashboard can
- * check for it.
- *
- * Nothing here blocks Start — the gate that refuses one is preflight's, and
- * the worktree item Start fixes by itself — so an item that is not a pass
- * reads as a warning with the reason beside it, and an item nothing could be
- * read for reads as neither.
- */
-/**
  * Readiness as a bordered list: one row per item, its label over its reason,
  * the state named on the right. Only the glyph and the state word take the
- * tone, so a long list stays readable. The counted header is for the whole
- * list; a lone preflight line goes without it.
+ * tone, so a long list stays readable. `action` puts a fix beside a row.
  */
-function Readiness({ lines, counted = false }: { lines: ReadinessLine[]; counted?: boolean }) {
+function Readiness({ lines, action }: { lines: ReadinessLine[]; action?: (line: ReadinessLine) => ReactNode }) {
   if (lines.length === 0) return null;
-  const passing = lines.filter((line) => line.state === "pass").length;
   return (
-    <div className="border">
-      {counted && (
-        <p className="flex items-center justify-between border-b px-3 py-2 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
-          <span>Readiness</span>
-          <span>
-            {passing} of {lines.length} pass
-          </span>
-        </p>
-      )}
-      <ul aria-label="Readiness">
-        {lines.map((line) => {
-          const Icon = READINESS_ICON[line.tone];
-          return (
-            <li key={line.key} className="grid grid-cols-[1rem_1fr_auto] items-start gap-2.5 border-b px-3 py-2 text-xs last:border-b-0">
-              <Icon className={cn("mt-px size-3.5 shrink-0", TONE_TEXT[line.tone])} aria-hidden />
-              <span className="min-w-0">
-                <span className="block font-semibold">{line.label}</span>
-                <span className="mt-px block break-words text-muted-foreground">{line.reason}</span>
+    <ul aria-label="Readiness" className="border">
+      {lines.map((line) => {
+        const Icon = READINESS_ICON[line.tone];
+        const fix = action?.(line);
+        return (
+          <li key={line.key} className="grid grid-cols-[1rem_1fr_auto] items-start gap-2.5 border-b px-3 py-2 text-xs last:border-b-0">
+            <Icon className={cn("mt-px size-3.5 shrink-0", TONE_TEXT[line.tone])} aria-hidden />
+            <span className="min-w-0">
+              <span className="block font-semibold">{line.label}</span>
+              <span className="mt-px block break-words text-muted-foreground">{line.reason}</span>
+            </span>
+            {fix ?? (
+              <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[line.tone])}>
+                {line.effect === "start-fixes" && line.state === "fail" ? "on start" : line.state}
               </span>
-              <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[line.tone])}>{line.state}</span>
-            </li>
-          );
-        })}
-      </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const GROUP_TITLES = {
+  blocks: { title: "Blocks Start", hint: "Start is refused while any of these fails." },
+  advisory: { title: "Worth fixing", hint: "Start goes ahead without these, but the loop may struggle." },
+  startFixes: { title: "Start handles", hint: "Start puts these right by itself." },
+} as const;
+
+/**
+ * Readiness grouped by what each item means for Start, so a yellow row no
+ * longer reads like the thing that stops it. Empty groups are left out.
+ */
+function GroupedReadiness({ lines, action }: { lines: ReadinessLine[]; action?: (line: ReadinessLine) => ReactNode }) {
+  const groups = readinessGroups(lines);
+  return (
+    <div className="space-y-3">
+      {(["blocks", "advisory", "startFixes"] as const).map((key) =>
+        groups[key].length === 0 ? null : (
+          <section key={key} className="space-y-1.5" aria-label={GROUP_TITLES[key].title}>
+            <p className="flex items-baseline justify-between gap-2 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <span>{GROUP_TITLES[key].title}</span>
+              <span className="font-normal tracking-normal normal-case">{GROUP_TITLES[key].hint}</span>
+            </p>
+            <Readiness lines={groups[key]} action={action} />
+          </section>
+        ),
+      )}
     </div>
   );
 }
@@ -284,98 +327,6 @@ function SetupSteps({ record }: { record: WorktreeSetupRecord | null }) {
     </ul>
   );
 }
-
-/**
- * The preflight item, asked for rather than polled.
- *
- * `GET /api/agents` is re-read every five seconds and preflight makes three
- * network calls for each agent it judges, so it is a button and not a line:
- * the operator asks once, before pressing Start.
- */
-function PreflightCheck({ name }: { name: string }) {
-  // A read, but it only serves the add flow, so it is offered where Add agent is.
-  const { disabled, why } = useCommandAvailability("/api/agents");
-  const [line, setLine] = useState<ReadinessLine | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const ask = async () => {
-    setBusy(true);
-    setFailure(null);
-    try {
-      const response = await fetch(api(`/api/agents/preflight?name=${encodeURIComponent(name)}`), { cache: "no-store" });
-      // The command module's decoder, so a refusal reads as every notice does.
-      const answer = await decodeAnswer<AgentPreflightView>(response);
-      if (!answer.ok) setFailure(noticeText(answer.error));
-      else if (answer.value === null) setFailure(noticeText(EMPTY_ANSWER));
-      else setLine(preflightLine(answer.value));
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="space-y-1">
-      <Button size="sm" variant="outline" disabled={busy || disabled} title={disabled ? (why ?? undefined) : undefined} onClick={() => void ask()}>
-        <Stethoscope className="size-3.5" />
-        {busy ? "Running preflight…" : line === null ? "Check preflight" : "Check preflight again"}
-      </Button>
-      {/* The preflight GET is no command route; it serves the add flow, so it shares Add agent's lock above. */}
-      <LocalOnlyNote route="/api/agents" className="ml-2" />
-      {line !== null && <Readiness lines={[line]} />}
-      {failure !== null && <p className="text-xs text-status-bad">{failure}</p>}
-    </div>
-  );
-}
-
-/** A glyph per role, so the choices can be told apart before their summaries are read. */
-const ROLE_ICON: Record<LoopRole, LucideIcon> = {
-  coder: Code,
-  triager: ListChecks,
-  "ci-doctor": Activity,
-  "pr-medic": HeartPulse,
-  clerk: Inbox,
-  verifier: ShieldCheck,
-  // It watches the error reporter for new or regressed production errors.
-  sentinel: Siren,
-};
-
-/**
- * The role picker: every role with its summary, since the choice is made once
- * and is hard to undo. One joined grid, like the setup form's toggles; a
- * summary is cut at two lines so the rows stay even, and its title holds the rest.
- */
-function RolePicker({ role, onPick }: { role: LoopRole; onPick: (role: LoopRole) => void }) {
-  return (
-    <div className="grid grid-cols-1 overflow-hidden border sm:grid-cols-2" role="group" aria-label="New agent role">
-      {LOOP_ROLES.map((option) => {
-        const Icon = ROLE_ICON[option];
-        const picked = option === role;
-        return (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={picked}
-            title={ROLE_SUMMARIES[option]}
-            onClick={() => onPick(option)}
-            className={cn(
-              "-mr-px -mb-px border-r border-b px-3 py-2.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40",
-              picked && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
-            )}
-          >
-            <span className="flex items-center gap-2">
-              <Icon aria-hidden className={cn("size-4 shrink-0", picked ? "text-foreground" : "text-muted-foreground")} />
-              <span className="flex-1 font-mono text-xs font-semibold">{option}</span>
-              {picked && <Check aria-hidden className="size-4 shrink-0" />}
-            </span>
-            <span className="mt-1 line-clamp-2 block pl-6 text-xs text-muted-foreground">{ROLE_SUMMARIES[option]}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 const PR_BADGE: Record<"merged" | "open" | "closed", string> = {
   merged: "Merged",
   open: "Waiting to merge",
@@ -391,17 +342,116 @@ const BADGE_TONE: Record<Tone, string> = {
 };
 
 /**
- * The roster PR step as one status card: the PR and its state, what Start
- * will do about it, and — while it waits — that the card refreshes itself,
- * with a Refresh for whoever just merged and will not wait for the poll.
- * "Merged" follows the agent's status, not the PR's own state: the base
- * branch naming the agent is what lets Start through.
+ * The preflight item, asked for rather than polled, and asked for by itself
+ * when the Start step opens.
+ *
+ * `GET /api/agents` is re-read every five seconds and preflight makes three
+ * network calls for each agent it judges, so it never rides that poll: the
+ * Start step asks once as it opens, and again on request.
+ */
+function usePreflight(name: string): {
+  line: ReadinessLine | null;
+  busy: boolean;
+  failure: string | null;
+  disabled: boolean;
+  why: string | null;
+  ask: () => Promise<void>;
+} {
+  // A read, but it only serves the add flow, so it is offered where Add agent is.
+  const { disabled, why } = useCommandAvailability("/api/agents");
+  const [line, setLine] = useState<ReadinessLine | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const ask = useCallback(async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      const response = await fetch(api(`/api/agents/preflight?name=${encodeURIComponent(name)}`), { cache: "no-store" });
+      // The command module's decoder, so a refusal reads as every notice does.
+      const answer = await decodeAnswer<AgentPreflightView>(response);
+      if (!answer.ok) setFailure(noticeText(answer.error));
+      else if (answer.value === null) setFailure(noticeText(EMPTY_ANSWER));
+      else setLine(preflightLine(answer.value));
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [name]);
+  return { line, busy, failure, disabled, why, ask };
+}
+
+/** A glyph per role, so the choices can be told apart before their summaries are read. */
+const ROLE_ICON: Record<LoopRole, LucideIcon> = {
+  coder: Code,
+  triager: ListChecks,
+  "ci-doctor": Activity,
+  "pr-medic": HeartPulse,
+  clerk: Inbox,
+  verifier: ShieldCheck,
+  // It watches the error reporter for new or regressed production errors.
+  sentinel: Siren,
+};
+
+/**
+ * The role picker: every role with its summary and how many roster loops
+ * hold it, so a gap in the crew shows ("none yet") before the choice, which
+ * is hard to undo. A summary is cut at two lines; its title holds the rest.
+ */
+function RolePicker({
+  role,
+  counts,
+  onPick,
+}: {
+  role: LoopRole;
+  counts: Partial<Record<LoopRole, number>>;
+  onPick: (role: LoopRole) => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 overflow-hidden border sm:grid-cols-2" role="group" aria-label="New agent role">
+      {LOOP_ROLES.map((option) => {
+        const Icon = ROLE_ICON[option];
+        const picked = option === role;
+        const count = counts[option];
+        return (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={picked}
+            title={ROLE_SUMMARIES[option]}
+            onClick={() => onPick(option)}
+            className={cn(
+              "-mr-px -mb-px border-r border-b px-3 py-2.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40",
+              picked && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
+            )}
+          >
+            <span className="flex items-center gap-2">
+              <Icon aria-hidden className={cn("size-4 shrink-0", picked ? "text-foreground" : "text-muted-foreground")} />
+              <span className="font-mono text-xs font-semibold">{option}</span>
+              <span className={cn("flex-1 text-[10px]", count ? "text-muted-foreground" : TONE_TEXT.good)}>{roleCountText(count)}</span>
+              {picked && <Check aria-hidden className="size-4 shrink-0" />}
+            </span>
+            <span className="mt-1 line-clamp-2 block pl-6 text-xs text-muted-foreground">{ROLE_SUMMARIES[option]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The roster PR as one status card: the PR and its state, its checks, and —
+ * while it waits — that the card refreshes itself, with a Refresh for
+ * whoever just merged on GitHub and will not wait for the poll. "Merged"
+ * follows the agent's status, not the PR's own state: the base branch naming
+ * the agent is what lets Start through.
  */
 function RosterPrCard({
   name,
   base,
   status,
   card,
+  checks,
   refreshing,
   onRefresh,
 }: {
@@ -409,6 +459,7 @@ function RosterPrCard({
   base: string;
   status: PendingAgentView["status"];
   card: PendingCard;
+  checks: string;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
@@ -438,11 +489,11 @@ function RosterPrCard({
           </span>
         )}
       </div>
-      <p className="px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">{card.startHint}</p>
+      {!merged && checks !== "" && <p className="border-b px-3.5 py-2 text-xs text-muted-foreground">{checks}</p>}
       {!merged && (
-        <p className="flex items-center gap-2 border-t px-3.5 py-2 text-xs text-muted-foreground">
+        <p className="flex items-center gap-2 px-3.5 py-2 text-xs text-muted-foreground">
           <span aria-hidden className="size-1.5 shrink-0 animate-pulse rounded-full bg-status-info" />
-          <span className="flex-1">Checking every few seconds · you can close this and come back from {name}'s setup card</span>
+          <span className="flex-1">Moves on to Start by itself once it merges · you can close this and come back from {name}'s card</span>
           {/* Never disabled: the poll keeps a read out most of the time, and a click then is still a fresh ask. */}
           <Button variant="outline" size="sm" className="shrink-0" onClick={onRefresh}>
             <RotateCw aria-hidden className={cn("size-3.5", refreshing && "animate-spin")} />
@@ -454,22 +505,8 @@ function RosterPrCard({
   );
 }
 
-/** One thing Create agent makes, as a titled row with its glyph. */
-function CreateItem({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
-  return (
-    <li className="grid grid-cols-[2rem_1fr] gap-3 border-b px-3 py-2.5 last:border-b-0">
-      <span className="flex size-8 items-center justify-center border text-muted-foreground">
-        <Icon aria-hidden className="size-4" />
-      </span>
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold">{title}</span>
-        <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{children}</span>
-      </span>
-    </li>
-  );
-}
-
-function FlowSteps({ step }: { step: FlowStep }) {
+/** The flow's steps as a bar; `done` marks the ones behind `step` with a check. */
+function FlowSteps({ step, compact = false }: { step: FlowStep; compact?: boolean }) {
   const at = FLOW_STEPS.indexOf(step);
   return (
     <ol className="flex gap-1" aria-label="Steps">
@@ -480,24 +517,84 @@ function FlowSteps({ step }: { step: FlowStep }) {
           className={cn("flex-1 text-[11px] text-muted-foreground", index === at && "font-semibold text-foreground")}
         >
           <span className={cn("mb-1 block h-0.5 rounded-full bg-border", index <= at && "bg-foreground")} />
-          {index + 1} {FLOW_STEP_LABELS[each]}
+          {compact ? "" : `${index + 1} `}
+          {index === 0 && compact ? "Created" : FLOW_STEP_LABELS[each]}
+          {index < at && <Check aria-hidden className="ml-1 inline size-3" />}
         </li>
       ))}
     </ol>
   );
 }
 
+/** `GET /api/agents/progress` for one name; null when it cannot be read. */
+async function readProgress(name: string): Promise<AddProgressView | null> {
+  try {
+    const response = await fetch(api(`/api/agents/progress?name=${encodeURIComponent(name)}`), { cache: "no-store" });
+    const answer = await decodeAnswer<{ progress: AddProgressView | null }>(response);
+    return answer.ok && answer.value !== null ? answer.value.progress : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How often the dialog asks for Add agent's progress while its POST is out. */
+const PROGRESS_POLL_MS = 700;
+
+const STEP_ICON: Record<AddStepView["state"], LucideIcon> = {
+  waiting: CircleDashed,
+  running: LoaderCircle,
+  done: CircleCheck,
+  failed: CircleAlert,
+  skipped: CircleDashed,
+};
+
+/**
+ * Add agent's four steps as a checklist: live while Create runs, then with a
+ * fix beside any step that failed — Rerun setup, or Retry for the labels or
+ * the roster PR — so a partial Create is finished here, not on another page.
+ */
+function CreateChecklist({
+  steps,
+  fix,
+}: {
+  steps: AddStepView[];
+  /** The fix beside a failed step; null while Create still runs, when there is nothing to fix yet. */
+  fix: ((key: AddStepKey) => ReactNode) | null;
+}) {
+  return (
+    <ul className="border" aria-label="What Create agent did">
+      {steps.map((step) => {
+        const Icon = STEP_ICON[step.state];
+        const tone = ADD_STEP_TONE[step.state];
+        return (
+          <li key={step.key} className="grid grid-cols-[1rem_1fr_auto] items-start gap-2.5 border-b px-3 py-2 text-xs last:border-b-0">
+            <Icon aria-hidden className={cn("mt-px size-3.5 shrink-0", TONE_TEXT[tone], step.state === "running" && "animate-spin")} />
+            <span className="min-w-0">
+              <span className="block font-semibold">{ADD_STEP_LABELS[step.key]}</span>
+              {step.detail !== "" && <span className="mt-px block break-words text-muted-foreground">{step.detail}</span>}
+            </span>
+            {step.state === "failed" && fix !== null ? fix(step.key) : <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[tone])}>{step.state}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** What is open: a fresh Add agent, or the setup of an agent that exists already. */
 type FlowTarget = { kind: "new" } | { kind: "resume"; name: string };
 
+/** The roster PR's number, for a button label: `PR #12`, or `the PR`. */
+const prWord = (card: PendingCard | null): string => card?.pr?.title ?? "the PR";
+
 /**
- * Add agent, as one dialog: name and role, a review of what Create makes, the
- * roster PR, then readiness and Start.
+ * Add agent, as one dialog: Create (name, role, and what Create makes, on one
+ * screen), Merge PR, then Start.
  *
- * Only the first two steps hold state of their own. From Create on, the agent
- * is a worktree the server lists under `pending`, so the later steps paint the
- * polled view and closing the dialog loses nothing: the agent's setup card
- * reopens it at `resumeStep`.
+ * Only Create holds state of its own. From Create on, the agent is a worktree
+ * the server lists under `pending`, so the later steps paint the polled view
+ * and closing the dialog loses nothing: the agent's card reopens it at
+ * `resumeStep`.
  */
 function AddAgentFlow({
   target,
@@ -505,6 +602,7 @@ function AddAgentFlow({
   refreshing,
   onClose,
   onChanged,
+  onStarted,
 }: {
   target: FlowTarget;
   view: AgentsView | null;
@@ -512,50 +610,154 @@ function AddAgentFlow({
   refreshing: boolean;
   onClose: () => void;
   onChanged: () => void;
+  /** Start went through: the dialog closes and the page says so. */
+  onStarted: (name: string) => void;
 }) {
   const [step, setStep] = useState<FlowStep>(() => {
-    if (target.kind === "new") return "name";
+    if (target.kind === "new") return "create";
     const agent = view?.pending.find((each) => each.name === target.name);
-    return agent === undefined ? "pr" : resumeStep(agent);
+    return agent === undefined ? "merge" : resumeStep(agent);
   });
-  const [name, setName] = useState(target.kind === "resume" ? target.name : "");
+  // The taken names as the dialog opened: the poll must not turn the
+  // suggestion it made into a clash once that name is being created.
+  const [taken] = useState(() => takenNames(view));
+  const [seed, setSeed] = useState(0);
+  const [name, setName] = useState(target.kind === "resume" ? target.name : suggestName(taken));
   const [role, setRole] = useState<LoopRole>("coder");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Said | null>(null);
-  // The last Add agent answer's setup run, painted under its notice.
+  // The last Add agent answer's setup run, painted under the checklist.
   const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
+  const [progress, setProgress] = useState<AddStepView[] | null>(null);
   const [guide, setGuide] = useState(false);
   const adding = useCommand("/api/agents");
   const starting = useCommand("/api/agents/start");
-  const problem = agentNameProblem(name);
+  const merging = useCommand("/api/agents/merge");
+  const rerunning = useCommand("/api/agents/setup");
+  const relabelling = useCommand("/api/agents/labels");
+  const reopening = useCommand("/api/agents/roster-pr");
+  const problem = target.kind === "new" && progress === null ? agentNameProblem(name, taken) : null;
   const agent = view?.pending.find((each) => each.name === name) ?? null;
   const card = agent === null ? null : pendingCard(agent);
   const base = view?.baseBranch ?? "the base branch";
+  const counts = roleCounts(view);
+  const preflight = usePreflight(name);
+  const askPreflight = preflight.ask;
+
+  const go = (next: FlowStep) => {
+    setNotice(null);
+    setStep(next);
+  };
+
+  // A merge, here or on GitHub, moves the flow on as soon as the poll sees it.
+  useEffect(() => {
+    if (step === "merge" && agent?.status === "ready") {
+      setNotice(null);
+      setStep("start");
+    }
+  }, [step, agent?.status]);
+
+  // The Start step asks preflight once as it opens: it is the one check that
+  // blocks Start, and nothing else would run it.
+  useEffect(() => {
+    if (step === "start" && agent?.status === "ready" && !preflight.disabled) void askPreflight();
+    // Once per arrival on the step, not on every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, agent?.status === "ready"]);
 
   const create = async () => {
     setBusy(true);
     setSetup(null);
+    setNotice(null);
+    setProgress([
+      { key: "worktree", state: "running", detail: "" },
+      { key: "setup", state: "waiting", detail: "" },
+      { key: "labels", state: "waiting", detail: "" },
+      { key: "pr", state: "waiting", detail: "" },
+    ]);
+    // A finished record is an earlier run's: only an unfinished one is this one's.
+    const poll = setInterval(() => {
+      void readProgress(name).then((read) => {
+        if (read !== null && !read.finished) setProgress(read.steps);
+      });
+    }, PROGRESS_POLL_MS);
     const result = await adding.send<AddAgentResult>({ name, role });
+    clearInterval(poll);
     setBusy(false);
-    if (!result.ok) {
-      setNotice(shown(result.error));
-      return;
-    }
-    // An empty answer says nothing to paint; the poll shows what happened.
-    if (result.value === null) {
-      setNotice(null);
+    if (!result.ok || result.value === null || result.value.outcome === "refused") {
+      // Nothing was created: back to the form, with the reason.
+      setProgress(null);
+      setNotice(!result.ok ? shown(result.error) : result.value === null ? null : addNotice(result.value));
       onChanged();
       return;
     }
-    setNotice(addNotice(result.value));
+    const final = await readProgress(name);
+    const steps = final?.steps ?? null;
+    setProgress(steps);
     setSetup(result.value.setup);
     onChanged();
-    // A refusal created nothing, so the review stays up with the reason.
-    if (result.value.outcome !== "refused") setStep("pr");
+    // Every step done: straight on to the roster PR. A step that failed stays
+    // up here, with its fix beside it.
+    if (steps === null || !createNeedsHand(steps)) go("merge");
+  };
+
+  /** Mark one step of the checklist fixed once its retry went through. */
+  const fixed = (key: AddStepKey, detail: string) =>
+    setProgress((current) => current?.map((entry) => (entry.key === key ? { key, state: "done", detail } : entry)) ?? null);
+
+  const retry = async (key: AddStepKey) => {
+    setBusy(true);
+    setNotice(null);
+    if (key === "setup") {
+      const result = await rerunning.send<RerunSetupResult>({ name });
+      if (!result.ok) setNotice(shown(result.error));
+      else if (result.value !== null) {
+        setSetup(result.value.setup);
+        if (result.value.outcome === "passed") fixed("setup", result.value.why);
+        else setNotice(rerunNotice(result.value));
+      }
+    } else if (key === "labels") {
+      const result = await relabelling.send<RetryLabelsResult>({ name });
+      if (!result.ok) setNotice(shown(result.error));
+      else if (result.value !== null) {
+        if (result.value.outcome === "created") fixed("labels", result.value.why);
+        else setNotice(retryLabelsNotice(result.value));
+      }
+    } else if (key === "pr") {
+      const result = await reopening.send<RetryRosterPrResult>({ name, role: agent?.role ?? role });
+      if (!result.ok) setNotice(shown(result.error));
+      else if (result.value !== null) {
+        if (result.value.outcome === "opened") fixed("pr", result.value.pr?.url ?? result.value.why);
+        else setNotice(retryPrNotice(result.value));
+      }
+    }
+    setBusy(false);
+    onChanged();
+  };
+
+  const merge = async () => {
+    setBusy(true);
+    setNotice(null);
+    const result = await merging.send<MergeRosterPrResult>({ name, confirm: true });
+    setBusy(false);
+    if (!result.ok) setNotice(shown(result.error));
+    else if (result.value !== null) setNotice(mergeNotice(result.value));
+    onChanged();
+  };
+
+  const reopen = async () => {
+    setBusy(true);
+    setNotice(null);
+    const result = await reopening.send<RetryRosterPrResult>({ name, role: agent?.role ?? role });
+    setBusy(false);
+    if (!result.ok) setNotice(shown(result.error));
+    else if (result.value !== null) setNotice(retryPrNotice(result.value));
+    onChanged();
   };
 
   const start = async () => {
     setBusy(true);
+    setNotice(null);
     // Relayed on the remote page: the module follows it, and `starting.queued` says so meanwhile.
     const result = await starting.send<StartResult>({ name });
     setBusy(false);
@@ -563,14 +765,38 @@ function AddAgentFlow({
       setNotice(shown(result.error));
       return;
     }
-    setNotice(result.value === null ? null : startNotice(result.value));
     onChanged();
+    if (result.value?.outcome === "started") {
+      onStarted(name);
+      return;
+    }
+    setNotice(result.value === null ? null : startNotice(result.value));
   };
 
-  const go = (next: FlowStep) => {
-    setNotice(null);
-    setStep(next);
+  const fixButton = (key: AddStepKey): ReactNode => {
+    const command = key === "setup" ? rerunning : key === "labels" ? relabelling : reopening;
+    return (
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={busy || command.disabled}
+        title={command.disabled ? (command.why ?? undefined) : undefined}
+        onClick={() => void retry(key)}
+      >
+        <RotateCw className="size-3" />
+        {key === "setup" ? "Rerun" : "Retry"}
+      </Button>
+    );
   };
+
+  const action = agent === null ? null : nextAction(agent);
+  const preflightRow: ReadinessLine | null =
+    preflight.line ??
+    (preflight.busy
+      ? { key: "preflight", label: "preflight verdict", state: "unknown", effect: "blocks", tone: "info", reason: "checking…" }
+      : null);
+  const startLines = card === null ? [] : [...card.readiness, ...(preflightRow === null ? [] : [preflightRow])];
+  const creating = step === "create" && progress !== null;
 
   return (
     <>
@@ -578,102 +804,138 @@ function AddAgentFlow({
         <DialogContent className="gap-4 sm:max-w-xl">
           {/* Clear of the dialog's close button, which sits over the top-right corner. */}
           <DialogHeader className="pr-10">
-            <DialogTitle>{step === "name" || step === "review" ? `Add an agent to ${view?.project ?? "this project"}` : `Setting up ${name}`}</DialogTitle>
+            <DialogTitle>{step === "create" && !creating ? `Add an agent to ${view?.project ?? "this project"}` : `Setting up ${name}`}</DialogTitle>
             <DialogDescription className="sr-only">Add a new agent, step by step.</DialogDescription>
             <FlowSteps step={step} />
           </DialogHeader>
 
           <div className="min-h-56 space-y-3">
-            {step === "name" && (
+            {step === "create" && !creating && (
               <form
-                id="add-agent-name"
+                id="add-agent-create"
                 className="space-y-3"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (problem === null) go("review");
+                  if (problem === null && !busy && !adding.disabled) void create();
                 }}
               >
                 <div className="space-y-1.5">
                   <Label htmlFor="new-agent-name">Name</Label>
-                  <Input
-                    id="new-agent-name"
-                    autoFocus
-                    placeholder="one lowercase word"
-                    className="font-mono"
-                    value={name}
-                    onChange={(event) => setName(event.target.value.trim())}
-                    aria-invalid={name !== "" && problem !== null}
-                  />
+                  <span className="flex gap-1.5">
+                    <Input
+                      id="new-agent-name"
+                      autoFocus
+                      placeholder="one lowercase word"
+                      className="font-mono"
+                      value={name}
+                      onChange={(event) => setName(event.target.value.trim())}
+                      aria-invalid={name !== "" && problem !== null}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Suggest another name"
+                      title="Suggest another name"
+                      onClick={() => {
+                        setSeed(seed + 1);
+                        setName(suggestName(taken, seed + 1));
+                      }}
+                    >
+                      <RotateCw className="size-3.5" />
+                    </Button>
+                  </span>
                   {name !== "" && problem !== null ? (
                     <p className="text-xs text-status-bad">{problem}</p>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      One lowercase word. It names the agent, its worktree and its{" "}
-                      <code className="font-mono text-foreground/85">{name === "" ? "<name>" : name}-wip</code> claim label.
+                      One lowercase word: the agent, its worktree and its claim labels.
+                      {taken.size > 0 && <> Taken: {[...taken].sort().join(", ")}.</>}
                     </p>
                   )}
                 </div>
-                <div className="space-y-1.5 pt-2">
+                <div className="space-y-1.5 pt-1">
                   <Label>Role</Label>
                   <p className="text-xs text-muted-foreground">Hard to undo once the roster PR merges, so each role says what it does.</p>
-                  <RolePicker role={role} onPick={setRole} />
+                  <RolePicker role={role} counts={counts} onPick={setRole} />
+                </div>
+                <div className="border px-3 py-2.5 text-xs">
+                  <p className="mb-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Create agent will make</p>
+                  <ul className="space-y-1 text-muted-foreground">
+                    <li className="flex gap-2">
+                      <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
+                      <span>
+                        a worktree <span className="font-mono text-foreground">{name || "<name>"}</span> at{" "}
+                        <span className="font-mono text-foreground">{base}</span>, and runs the project's setup steps in it
+                      </span>
+                    </li>
+                    <li className="flex gap-2">
+                      <GitPullRequest aria-hidden className="mt-px size-3.5 shrink-0" />
+                      <span>
+                        a PR adding <span className="font-mono text-foreground">{name || "<name>"}</span> as a{" "}
+                        <span className="font-mono text-foreground">{role}</span> to the roster
+                      </span>
+                    </li>
+                    <li className="flex gap-2">
+                      <Tag aria-hidden className="mt-px size-3.5 shrink-0" />
+                      <span>
+                        labels <span className="font-mono text-foreground">{ownLabels(name || "<name>").join(", ")}</span>, plus any its
+                        role needs
+                      </span>
+                    </li>
+                  </ul>
                 </div>
               </form>
             )}
 
-            {step === "review" && (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Nothing has been created yet. <span className="font-semibold text-foreground">Create agent</span> does these
-                  three things:
-                </p>
-                <ol className="border" aria-label="What Create agent makes">
-                  <CreateItem icon={FolderPlus} title="Worktree">
-                    <span className="font-mono">{name}</span>'s checkout at the workspace path, detached at{" "}
-                    <span className="font-mono">{base}</span>, with its <code className="font-mono">.ralph/loop-name</code> and log
-                    directory.
-                  </CreateItem>
-                  <CreateItem icon={GitPullRequest} title="Roster PR">
-                    Adds <span className="font-mono">{name}</span> as a <span className="font-mono">{role}</span> to the project's{" "}
-                    <code className="font-mono">loops</code>.
-                  </CreateItem>
-                  <CreateItem icon={Tag} title="Labels">
-                    The labels its role needs. Preflight refuses to start an agent that has none.
-                  </CreateItem>
-                </ol>
-                <p className="flex items-start gap-2 text-xs text-muted-foreground">
-                  <Info aria-hidden className="mt-px size-3.5 shrink-0" />
-                  From here on the agent has a setup card on the Agents page, so you can close this dialog at any step and pick it
-                  up from there.
-                </p>
-              </>
-            )}
+            {creating && progress !== null && <CreateChecklist steps={progress} fix={busy && adding.pending ? null : fixButton} />}
 
-            {step === "pr" && (
-              <>
-                {agent === null ? (
-                  <p className="text-sm text-muted-foreground">Reading {name}'s worktree…</p>
-                ) : (
-                  <RosterPrCard name={name} base={base} status={agent.status} card={card!} refreshing={refreshing} onRefresh={onChanged} />
-                )}
-              </>
-            )}
+            {step === "merge" &&
+              (agent === null || card === null ? (
+                <p className="text-sm text-muted-foreground">Reading {name}'s worktree…</p>
+              ) : (
+                <RosterPrCard
+                  name={name}
+                  base={base}
+                  status={agent.status}
+                  card={card}
+                  checks={prChecksText(agent.pr)}
+                  refreshing={refreshing}
+                  onRefresh={onChanged}
+                />
+              ))}
 
-            {step === "ready" && (
-              <>
-                {agent === null ? (
-                  <p className="text-sm text-muted-foreground">
-                    {name} is no longer listed as a new agent; it shows on the Agents page once its supervisor runs.
-                  </p>
-                ) : (
-                  <>
-                    <Readiness lines={card!.readiness} counted />
-                    <PreflightCheck name={name} />
-                    <p className="text-xs text-muted-foreground">Warnings do not block Start; a failing preflight does.</p>
-                  </>
-                )}
-              </>
-            )}
+            {step === "start" &&
+              (agent === null || card === null ? (
+                <p className="text-sm text-muted-foreground">
+                  {name} is no longer listed as a new agent; it shows on the Agents page once its supervisor runs.
+                </p>
+              ) : (
+                <>
+                  <GroupedReadiness
+                    lines={startLines}
+                    action={(line) =>
+                      line.key === "node-modules" && line.state === "fail" ? (
+                        fixButton("setup")
+                      ) : line.key === "preflight" && !preflight.busy ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={preflight.disabled}
+                          title={preflight.disabled ? (preflight.why ?? undefined) : "Check preflight again"}
+                          onClick={() => void askPreflight()}
+                        >
+                          <RotateCw className="size-3" />
+                          {line.state === "pass" ? "Again" : "Check again"}
+                        </Button>
+                      ) : null
+                    }
+                  />
+                  {preflight.failure !== null && <p className="text-xs text-status-bad">Preflight could not be asked: {preflight.failure}</p>}
+                  {/* The preflight GET is no command route; it serves the add flow, so it shares Add agent's lock. */}
+                  <LocalOnlyNote route="/api/agents" />
+                </>
+              ))}
 
             {starting.queued && <p className="text-xs text-muted-foreground">{RELAY_QUEUED}…</p>}
             {notice && <Answer notice={notice} />}
@@ -687,40 +949,54 @@ function AddAgentFlow({
             </Button>
             <span className="flex flex-wrap items-center justify-end gap-2">
               <LocalOnlyNote route="/api/agents" />
-              {step === "review" && (
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => go("name")}>
-                  Back
-                </Button>
-              )}
-              {step === "ready" && (
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => go("pr")}>
-                  Back
-                </Button>
-              )}
-              {step === "name" && (
-                <Button type="submit" form="add-agent-name" size="sm" disabled={problem !== null}>
-                  Next
-                </Button>
-              )}
-              {step === "review" && (
+              {step === "create" && !creating && (
                 <Button
+                  type="submit"
+                  form="add-agent-create"
                   size="sm"
-                  disabled={busy || adding.disabled}
+                  disabled={problem !== null || busy || adding.disabled}
                   title={adding.disabled ? (adding.why ?? undefined) : undefined}
-                  onClick={() => void create()}
                 >
                   <Plus className="size-3.5" />
-                  {busy ? "Creating…" : "Create agent"}
+                  Create agent
                 </Button>
               )}
-              {step === "pr" && (
-                // Not gated on the poll: Start fetches the base branch afresh,
-                // so a merge the last read missed still unlocks it.
-                <Button size="sm" variant={agent?.status === "ready" ? "default" : "outline"} onClick={() => go("ready")}>
-                  {agent?.status === "ready" ? "Next" : "Continue anyway"}
+              {creating && (
+                <Button size="sm" variant={busy ? "outline" : "default"} disabled={busy} onClick={() => go("merge")}>
+                  {busy ? "Creating…" : "Continue"}
                 </Button>
               )}
-              {step === "ready" && (
+              {step === "merge" && action === "merge" && (
+                <Button
+                  size="sm"
+                  disabled={busy || merging.disabled}
+                  title={merging.disabled ? (merging.why ?? undefined) : undefined}
+                  onClick={() => void merge()}
+                >
+                  <GitMerge className="size-3.5" />
+                  {busy ? "Merging…" : `Merge ${prWord(card)}`}
+                </Button>
+              )}
+              {step === "merge" && action === "open-pr" && card?.pr && (
+                <Button size="sm" variant="outline" asChild>
+                  <a href={card.pr.href} target="_blank" rel="noreferrer">
+                    Open {prWord(card)} on GitHub
+                    <ExternalLink className="size-3" />
+                  </a>
+                </Button>
+              )}
+              {step === "merge" && action === "retry-pr" && (
+                <Button
+                  size="sm"
+                  disabled={busy || reopening.disabled}
+                  title={reopening.disabled ? (reopening.why ?? undefined) : undefined}
+                  onClick={() => void reopen()}
+                >
+                  <GitPullRequest className="size-3.5" />
+                  Open roster PR again
+                </Button>
+              )}
+              {step === "start" && (
                 <Button
                   size="sm"
                   disabled={busy || agent === null || starting.disabled}
@@ -742,7 +1018,7 @@ function AddAgentFlow({
             <SheetDescription>What Add agent automates, step by step, with this project's values.</SheetDescription>
           </SheetHeader>
           <div className="px-4 pb-4">
-            <AgentGuide name={name === "" || problem !== null ? null : name} />
+            <AgentGuide name={name === "" || agentNameProblem(name) !== null ? null : name} />
           </div>
         </SheetContent>
       </Sheet>
@@ -751,9 +1027,246 @@ function AddAgentFlow({
 }
 
 /**
- * The agents page's Add agent button, and a setup card for each agent its
- * roster does not list yet. Both open the Add agent dialog: the button fresh,
- * a card at the step its agent has reached.
+ * A new agent's card: where it is (Created, Merge PR, Start), its roster PR
+ * and checks, and its next step as the main button — Merge, Open on GitHub,
+ * Open roster PR again, or Start. Rerun setup and Cancel are under a visible
+ * menu rather than always on the card.
+ */
+function PendingAgentCard({
+  agent,
+  onOpen,
+  onChanged,
+  onStarted,
+}: {
+  agent: PendingAgentView;
+  onOpen: () => void;
+  onChanged: () => void;
+  onStarted: (name: string) => void;
+}) {
+  const card = pendingCard(agent);
+  const action = nextAction(agent);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Said | null>(null);
+  const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [dropLabels, setDropLabels] = useState(false);
+  const merging = useCommand("/api/agents/merge");
+  const starting = useCommand("/api/agents/start");
+  const rerunning = useCommand("/api/agents/setup");
+  const reopening = useCommand("/api/agents/roster-pr");
+  const deleting = useCommand("/api/agents/delete");
+
+  const run = async <T,>(send: () => Promise<{ ok: true; value: T | null } | { ok: false; error: CommandError }>, paint: (value: T) => Said | null) => {
+    setBusy(true);
+    setNotice(null);
+    const result = await send();
+    setBusy(false);
+    setNotice(!result.ok ? shown(result.error) : result.value === null ? null : paint(result.value));
+    onChanged();
+    return result;
+  };
+
+  const start = async () => {
+    const result = await run(() => starting.send<StartResult>({ name: agent.name }), startNotice);
+    if (result.ok && result.value !== null && (result.value as StartResult).outcome === "started") {
+      setNotice(null);
+      onStarted(agent.name);
+    }
+  };
+
+  const primary: ReactNode = (() => {
+    switch (action) {
+      case "merge":
+        return (
+          <Button
+            size="sm"
+            disabled={busy || merging.disabled}
+            title={merging.disabled ? (merging.why ?? undefined) : undefined}
+            onClick={() => void run(() => merging.send<MergeRosterPrResult>({ name: agent.name, confirm: true }), mergeNotice)}
+          >
+            <GitMerge className="size-3.5" />
+            Merge {prWord(card)}
+          </Button>
+        );
+      case "open-pr":
+        return card.pr === null ? null : (
+          <Button size="sm" variant="outline" asChild>
+            <a href={card.pr.href} target="_blank" rel="noreferrer">
+              Open {prWord(card)}
+              <ExternalLink className="size-3" />
+            </a>
+          </Button>
+        );
+      case "retry-pr":
+        return (
+          <Button
+            size="sm"
+            disabled={busy || reopening.disabled || agent.role === null}
+            title={agent.role === null ? "Its role could not be read: open its setup to choose one" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
+            onClick={() => void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)}
+          >
+            <GitPullRequest className="size-3.5" />
+            Open roster PR again
+          </Button>
+        );
+      case "start":
+        return (
+          <Button
+            size="sm"
+            disabled={busy || starting.disabled}
+            title={starting.disabled ? (starting.why ?? undefined) : undefined}
+            onClick={() => void start()}
+          >
+            <Play className="size-3.5" />
+            Start {agent.name}
+          </Button>
+        );
+    }
+  })();
+
+  const checks = prChecksText(agent.pr);
+  return (
+    <div className="space-y-3 rounded-xl border border-dashed bg-card p-4">
+      <div className="flex items-center gap-2">
+        <span className="font-mono font-semibold">{agent.name}</span>
+        <span className="text-xs text-muted-foreground">{agent.role ?? "role unknown"}</span>
+        <span className="flex-1" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon" variant="ghost" className="size-7" aria-label={`More actions for ${agent.name}`} title="More actions">
+              <Ellipsis className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuItem onSelect={onOpen}>
+              <ListChecks />
+              Open setup
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={busy || rerunning.disabled}
+              onSelect={() =>
+                void run(
+                  () => rerunning.send<RerunSetupResult>({ name: agent.name }),
+                  (value) => {
+                    setSetup(value.setup);
+                    return rerunNotice(value);
+                  },
+                )
+              }
+            >
+              <RotateCw />
+              Rerun setup
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" disabled={busy || deleting.disabled} onSelect={() => setCancelling(true)}>
+              <Trash2 />
+              Cancel {agent.name}…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <FlowSteps step={agentStage(agent)} compact />
+      <div className="space-y-0.5 text-xs">
+        {card.pr ? (
+          <a href={card.pr.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-status-info hover:underline">
+            <GitPullRequest className="size-3.5" />
+            {card.pr.label}
+            <ExternalLink className="size-3" />
+          </a>
+        ) : (
+          <p className="text-muted-foreground">No roster PR found</p>
+        )}
+        {agent.status !== "ready" && checks !== "" && <p className="text-muted-foreground">{checks}</p>}
+        {card.readiness.length > 0 && (
+          <p className={card.outstanding === 0 ? TONE_TEXT.good : TONE_TEXT.warn}>
+            {card.outstanding === 0 ? `all ${card.readiness.length} checks pass` : `${card.outstanding} of ${card.readiness.length} checks outstanding`}
+          </p>
+        )}
+      </div>
+      {cancelling ? (
+        <div className="space-y-2 border px-3 py-2.5 text-xs">
+          <p className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Cancel {agent.name} will</p>
+          <ul className="space-y-0.5 text-muted-foreground">
+            <li>remove its worktree</li>
+            {agent.status !== "ready" && card.pr?.state === "open" && <li>close {prWord(card)} and delete its branch</li>}
+            {agent.status === "ready" && <li>open a PR taking it off the roster</li>}
+          </ul>
+          {agent.status !== "ready" && (
+            <label className="flex items-center gap-2">
+              <Checkbox checked={dropLabels} onCheckedChange={(checked) => setDropLabels(checked === true)} />
+              <span>also delete its labels ({ownLabels(agent.name).join(", ")})</span>
+            </label>
+          )}
+          <span className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={busy || deleting.disabled}
+              title={deleting.why ?? undefined}
+              onClick={() => {
+                setCancelling(false);
+                void run(() => deleting.send<DeleteAgentResult>({ name: agent.name, confirm: true, deleteLabels: dropLabels }), deleteNotice);
+              }}
+            >
+              Cancel {agent.name}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setCancelling(false)}>
+              Keep
+            </Button>
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {primary}
+          <Button size="sm" variant="outline" onClick={onOpen}>
+            Open setup
+          </Button>
+        </div>
+      )}
+      {starting.queued && <p className="text-xs text-muted-foreground">{RELAY_QUEUED}…</p>}
+      {notice && <Answer notice={notice} />}
+      <SetupSteps record={setup} />
+    </div>
+  );
+}
+
+/** How long the "Started" toast stays up before it goes by itself. */
+const STARTED_TOAST_MS = 10_000;
+
+/** After Start: a toast with a link to the new agent's page, so the dialog can close. */
+function StartedToast({ project, name, onDismiss }: { project: string; name: string; onDismiss: () => void }) {
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  useEffect(() => {
+    const timer = setTimeout(() => dismiss.current(), STARTED_TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [name]);
+  const href = pagePath(project, `/loops/${encodeURIComponent(name)}`);
+  return (
+    <div
+      role="status"
+      className="fixed right-4 bottom-4 z-50 flex max-w-sm items-start gap-2.5 border border-l-2 border-status-good/35 border-l-status-good bg-popover px-3 py-2.5 text-sm shadow-lg"
+    >
+      <CircleCheck className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT.good)} />
+      <div className="min-w-0 space-y-0.5">
+        <p className={cn("font-semibold", TONE_TEXT.good)}>Started {name}</p>
+        <p className="text-muted-foreground">
+          Its first iteration is starting.{" "}
+          <InAppLink href={href} className="text-status-info hover:underline" onClick={onDismiss}>
+            Open {name} →
+          </InAppLink>
+        </p>
+      </div>
+      <Button size="icon" variant="ghost" className="size-6" aria-label="Dismiss" onClick={onDismiss}>
+        <X className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * The agents page's Add agent button, and a card for each agent its roster
+ * does not list yet. The button opens the Add agent dialog fresh; a card's
+ * Open setup opens it at the step its agent has reached.
  */
 export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
   const agents = useAgents();
@@ -762,30 +1275,21 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
   const unreadable = agents.read.state === "error" ? agents.read.message : null;
   const { refresh } = agents;
   const [flow, setFlow] = useState<FlowTarget | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [notices, setNotices] = useState<Record<string, Said>>({});
+  const [started, setStarted] = useState<string | null>(null);
   const adding = useCommandAvailability("/api/agents");
-  const deleting = useCommand("/api/agents/delete");
   const changed = useCallback(() => {
     refresh();
     onChanged();
   }, [refresh, onChanged]);
-  const remove = async (name: string) => {
-    setBusy(name);
-    const result = await deleting.send<DeleteAgentResult>({ name, confirm: true });
-    const notice = !result.ok ? shown(result.error) : result.value === null ? null : deleteNotice(result.value);
-    setNotices((current) => {
-      const { [name]: _old, ...rest } = current;
-      return notice === null ? rest : { ...rest, [name]: notice };
-    });
-    setBusy(null);
-    changed();
-  };
+  const onStarted = useCallback((name: string) => {
+    setFlow(null);
+    setStarted(name);
+  }, []);
 
   return (
     <section className="space-y-3" aria-label="Add and set up agents">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">Right-click an agent for actions.</p>
+        <p className="text-sm text-muted-foreground">Right-click a running agent for more actions.</p>
         <span className="flex items-center gap-2">
           <LocalOnlyNote route="/api/agents" />
           <Button
@@ -803,56 +1307,15 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
       {view?.problem && <p className="text-xs text-muted-foreground">{view.problem}</p>}
       {view !== null && view.pending.length > 0 && (
         <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Agents being set up">
-          {view.pending.map((agent) => {
-            const card = pendingCard(agent);
-            return (
-              <div key={agent.name} className="space-y-3 rounded-xl border border-dashed bg-card p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold">{agent.name}</span>
-                  <span className="flex items-center gap-2">
-                    {/* The count before the list: whether there is anything
-                        to work through, without opening the dialog. */}
-                    {card.readiness.length > 0 && (
-                      <span className={cn("text-xs", card.outstanding === 0 ? TONE_TEXT.good : TONE_TEXT.warn)}>
-                        {card.outstanding === 0
-                          ? `all ${card.readiness.length} checks pass`
-                          : `${card.outstanding} of ${card.readiness.length} outstanding`}
-                      </span>
-                    )}
-                    <Badge variant="outline" className={TONE_TEXT[card.tone]}>
-                      {card.badge}
-                    </Badge>
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {agent.role ?? "role unknown"} · setting up
-                </p>
-                {card.pr && (
-                  <a href={card.pr.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-status-info hover:underline">
-                    <GitPullRequest className="size-3.5" />
-                    {card.pr.label}
-                    <ExternalLink className="size-3" />
-                  </a>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" onClick={() => setFlow({ kind: "resume", name: agent.name })}>
-                    Resume setup
-                  </Button>
-                  <Confirming
-                    label="Delete worktree…"
-                    confirm={`Delete ${agent.name}'s worktree`}
-                    busy={busy !== null || deleting.disabled}
-                    why={deleting.why}
-                    onConfirm={() => void remove(agent.name)}
-                  />
-                </div>
-                {notices[agent.name] && <Answer notice={notices[agent.name]!} />}
-                {/* A pending agent has never been started, so it cannot be
-                    running: the setup a failed Add agent left is rerun here. */}
-                <RerunAgentSetup loop={agent.name} live={false} onDone={changed} />
-              </div>
-            );
-          })}
+          {view.pending.map((agent) => (
+            <PendingAgentCard
+              key={agent.name}
+              agent={agent}
+              onOpen={() => setFlow({ kind: "resume", name: agent.name })}
+              onChanged={changed}
+              onStarted={onStarted}
+            />
+          ))}
         </div>
       )}
       {flow !== null && (
@@ -863,8 +1326,10 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
           refreshing={agents.busy}
           onClose={() => setFlow(null)}
           onChanged={changed}
+          onStarted={onStarted}
         />
       )}
+      {started !== null && view !== null && <StartedToast project={view.project} name={started} onDismiss={() => setStarted(null)} />}
     </section>
   );
 }
@@ -918,83 +1383,124 @@ export function CreateAgentCheckout({ loop, onCreated }: { loop: string; onCreat
 }
 
 /**
- * Re-run the project's worktree setup steps in a roster loop's worktree, from
- * its page — for a setup that stopped, once whatever stopped it is fixed. The
- * server refuses while its supervisor runs: the steps install into the
- * worktree it is working in.
+ * A roster loop's worktree actions, from its page: Rerun setup (the
+ * project's `worktreeSetup` steps again, for a setup that stopped) and Retire
+ * (remove the worktree and open a PR taking it off the roster). The server
+ * refuses both while its supervisor runs, so while it does the section says
+ * so once, with a Stop beside it, rather than leaving two dead buttons.
  */
-export function RerunAgentSetup({ loop, live, onDone }: { loop: string; live: boolean; onDone: () => void }) {
+export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDone: () => void }) {
+  const { loop } = entry;
+  const live = entry.supervisor !== "dead";
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Said | null>(null);
   const [setup, setSetup] = useState<WorktreeSetupRecord | null>(null);
-  const command = useCommand("/api/agents/setup");
+  const [stopArmed, setStopArmed] = useState(false);
+  const rerun = useCommand("/api/agents/setup");
+  const retire = useCommand("/api/agents/delete");
+  const stop = useCommand("/api/control");
+
+  const sendStop = async () => {
+    setStopArmed(false);
+    setBusy(true);
+    setNotice(null);
+    const [path, body] = requestFor(entry, "stop", { stopKind: "blocked", why: "stopped from the dashboard", confirm: true });
+    const result = await stop.send<ControlResult>(body, {}, path);
+    setBusy(false);
+    setNotice(
+      !result.ok
+        ? shown(result.error)
+        : { tone: "info", title: `Stop sent to ${loop}`, detail: "It stops at its next iteration boundary; these unlock once its supervisor exits." },
+    );
+    onDone();
+  };
+
   return (
-    <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        Runs the project's worktree setup steps again in {loop}'s worktree, in order, stopping at the first one that does
-        not pass. Refused while its supervisor runs.
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy || live || command.disabled}
-        title={command.disabled ? (command.why ?? undefined) : live ? `Stop ${loop} first.` : undefined}
-        onClick={async () => {
-          setBusy(true);
-          setSetup(null);
-          const result = await command.send<RerunSetupResult>({ name: loop });
-          setBusy(false);
-          if (!result.ok) {
-            setNotice(shown(result.error));
-            return;
-          }
-          setNotice(result.value === null ? null : rerunNotice(result.value));
-          setSetup(result.value?.setup ?? null);
-          onDone();
-        }}
-      >
-        <RotateCw className="size-3.5" />
-        {busy ? "Running setup…" : "Rerun setup"}
-      </Button>
-      <LocalOnlyNote route="/api/agents/setup" className="ml-2" />
-      {live && <p className="text-xs text-muted-foreground">Stop {loop} first.</p>}
+    <div className="space-y-3">
+      {live && (
+        <div className="flex flex-wrap items-center gap-2 border border-l-2 border-status-warn/35 border-l-status-warn bg-status-warn/[0.05] px-3 py-2 text-sm">
+          <span className="flex-1">{loop} is running. These need it stopped.</span>
+          {stopArmed ? (
+            <span className="flex gap-2">
+              <Button size="sm" variant="destructive" disabled={busy || stop.disabled} onClick={() => void sendStop()}>
+                <CircleStop className="size-3.5" />
+                Stop at next iteration
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStopArmed(false)}>
+                Cancel
+              </Button>
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || stop.disabled}
+              title={stop.disabled ? (stop.why ?? undefined) : undefined}
+              onClick={() => setStopArmed(true)}
+            >
+              <CircleStop className="size-3.5" />
+              Stop {loop}…
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">Run the project's setup steps again, stopping at the first that fails.</p>
+        <span className="flex items-center gap-2">
+          <LocalOnlyNote route="/api/agents/setup" />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || live || rerun.disabled}
+            title={rerun.disabled ? (rerun.why ?? undefined) : live ? `Stop ${loop} first.` : undefined}
+            onClick={async () => {
+              setBusy(true);
+              setSetup(null);
+              setNotice(null);
+              const result = await rerun.send<RerunSetupResult>({ name: loop });
+              setBusy(false);
+              if (!result.ok) setNotice(shown(result.error));
+              else if (result.value !== null) {
+                setNotice(rerunNotice(result.value));
+                setSetup(result.value.setup);
+              }
+              onDone();
+            }}
+          >
+            <RotateCw className="size-3.5" />
+            {busy && rerun.pending ? "Running setup…" : "Rerun setup"}
+          </Button>
+        </span>
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="text-sm text-muted-foreground">Remove its worktree and open a PR taking {loop} off the roster.</p>
+        <span className="flex items-center gap-2">
+          <LocalOnlyNote route="/api/agents/delete" />
+          <Confirming
+            label={`Retire ${loop}…`}
+            confirm={`Retire ${loop}`}
+            busy={busy}
+            unavailable={live || retire.disabled}
+            why={retire.why ?? (live ? `Stop ${loop} first.` : null)}
+            armedDetails={
+              <p className="text-xs text-muted-foreground">
+                <code>git worktree remove</code> refuses a worktree with changes in it; the roster PR still has to merge.
+              </p>
+            }
+            onConfirm={async () => {
+              setBusy(true);
+              setNotice(null);
+              const result = await retire.send<DeleteAgentResult>({ name: loop, confirm: true });
+              setBusy(false);
+              if (!result.ok) setNotice(shown(result.error));
+              else if (result.value !== null) setNotice(deleteNotice(result.value));
+              onDone();
+            }}
+          />
+        </span>
+      </div>
       {notice && <Answer notice={notice} />}
       <SetupSteps record={setup} />
-    </div>
-  );
-}
-
-/** Delete a roster loop's worktree, from its page. The server refuses while its supervisor runs. */
-export function DeleteAgentWorktree({ loop, live, onDeleted }: { loop: string; live: boolean; onDeleted: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Said | null>(null);
-  const command = useCommand("/api/agents/delete");
-  return (
-    <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        Removes this agent's worktree with <code>git worktree remove</code>, which refuses one with changes in it, and
-        opens a PR taking {loop} out of the project's <code>loops</code>. Refused while its supervisor runs.
-      </p>
-      <Confirming
-        label="Delete agent worktree…"
-        confirm={`Delete ${loop}'s worktree`}
-        busy={busy || live || command.disabled}
-        why={command.why}
-        onConfirm={async () => {
-          setBusy(true);
-          const result = await command.send<DeleteAgentResult>({ name: loop, confirm: true });
-          setBusy(false);
-          if (!result.ok) {
-            setNotice(shown(result.error));
-            return;
-          }
-          setNotice(result.value === null ? null : deleteNotice(result.value));
-          onDeleted();
-        }}
-      />
-      <LocalOnlyNote route="/api/agents/delete" />
-      {live && <p className="text-xs text-muted-foreground">Stop {loop} first.</p>}
-      {notice && <Answer notice={notice} />}
     </div>
   );
 }

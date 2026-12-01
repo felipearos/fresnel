@@ -5,6 +5,14 @@
  */
 import type {
   AddAgentResult,
+  AddStepKey,
+  AddStepState,
+  AgentsView,
+  LoopRole,
+  MergeRosterPrResult,
+  ReadinessEffect,
+  RetryLabelsResult,
+  RetryRosterPrResult,
   AgentPreflightView,
   CreateCheckoutResult,
   DeleteAgentResult,
@@ -28,18 +36,21 @@ export interface Notice {
 }
 
 /**
- * How a readiness item paints. A `fail` is a WARNING and not an error: every
- * item is advisory, the gate a Start is actually refused by is preflight's, and
- * one of them — the worktree's position — Start fixes by itself. `unknown` is
- * neutral rather than warn, because a command that could not run says nothing
- * about the agent.
+ * How a failing readiness item paints, by what it means for Start: one that
+ * blocks it is an error, one Start fixes by itself is information, and the
+ * rest are warnings. A pass is good whatever its effect, and `unknown` is
+ * neutral, because a command that could not run says nothing about the agent.
  */
-const READINESS_TONE: Record<ReadinessState, Tone> = { pass: "good", fail: "warn", unknown: "neutral" };
+const FAIL_TONE: Record<ReadinessEffect, Tone> = { blocks: "bad", advisory: "warn", "start-fixes": "info" };
+
+const readinessTone = (state: ReadinessState, effect: ReadinessEffect): Tone =>
+  state === "pass" ? "good" : state === "unknown" ? "neutral" : FAIL_TONE[effect];
 
 export interface ReadinessLine {
   key: string;
   label: string;
   state: ReadinessState;
+  effect: ReadinessEffect;
   tone: Tone;
   reason: string;
 }
@@ -48,8 +59,22 @@ const readinessLine = (item: ReadinessItem): ReadinessLine => ({
   key: item.key,
   label: item.label,
   state: item.state,
-  tone: READINESS_TONE[item.state],
+  effect: item.effect,
+  tone: readinessTone(item.state, item.effect),
   reason: item.reason,
+});
+
+/** The readiness lines grouped by what they mean for Start, each group in the server's order. */
+export interface ReadinessGroups {
+  blocks: ReadinessLine[];
+  advisory: ReadinessLine[];
+  startFixes: ReadinessLine[];
+}
+
+export const readinessGroups = (lines: readonly ReadinessLine[]): ReadinessGroups => ({
+  blocks: lines.filter((line) => line.effect === "blocks"),
+  advisory: lines.filter((line) => line.effect === "advisory"),
+  startFixes: lines.filter((line) => line.effect === "start-fixes"),
 });
 
 /** The items of an agent's readiness, in the order the server sent them. */
@@ -118,11 +143,52 @@ export function pendingCard(agent: PendingAgentView): PendingCard {
   };
 }
 
-/** The shape a name must have to be sent; the roster rules are the server's. */
-export function agentNameProblem(name: string): string | null {
+/** The shape a name must have to be sent, and whether it is taken; the roster rules are the server's. */
+export function agentNameProblem(name: string, taken: ReadonlySet<string> = new Set()): string | null {
   if (name === "") return "Name the agent.";
-  return /^[a-z][a-z0-9]*$/.test(name) ? null : "One lowercase word: a-z, then a-z or 0-9.";
+  if (!/^[a-z][a-z0-9]*$/.test(name)) return "One lowercase word: a-z, then a-z or 0-9.";
+  return taken.has(name) ? `${name} is taken.` : null;
 }
+
+/** Every name a new agent cannot take: the roster's, and the agents being set up. */
+export const takenNames = (view: AgentsView | null): Set<string> =>
+  new Set([...(view?.roster ?? []).map((entry) => entry.name), ...(view?.pending ?? []).map((agent) => agent.name)]);
+
+/**
+ * Names Add agent offers, so the field starts filled. Short, one lowercase
+ * word, and no one's: a project's own names come from the operator.
+ */
+export const NAME_POOL = [
+  "kip", "nova", "juno", "pax", "ori", "vela", "lumo", "wren", "ivo", "zia",
+  "rho", "tess", "odo", "mira", "beck", "sol", "nilo", "ari", "cato", "dax",
+] as const;
+
+/**
+ * The first pool name not taken, starting `seed` names in, so a reroll moves
+ * on. Past the pool, a pool name with a number. Never one that is taken.
+ */
+export function suggestName(taken: ReadonlySet<string>, seed = 0): string {
+  const free = NAME_POOL.filter((name) => !taken.has(name));
+  if (free.length > 0) return free[((seed % free.length) + free.length) % free.length]!;
+  for (let n = 2; ; n += 1) {
+    const name = `${NAME_POOL[((seed % NAME_POOL.length) + NAME_POOL.length) % NAME_POOL.length]}${n}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+/** How many roster loops hold each role; the agents being set up are not counted. */
+export function roleCounts(view: AgentsView | null): Partial<Record<LoopRole, number>> {
+  const counts: Partial<Record<LoopRole, number>> = {};
+  for (const { role } of view?.roster ?? []) counts[role] = (counts[role] ?? 0) + 1;
+  return counts;
+}
+
+/** A role's count as its tile says it. */
+export const roleCountText = (count: number | undefined): string =>
+  count === undefined || count === 0 ? "none yet" : `${count} on roster`;
+
+/** The labels Create makes for `name`: its own triple. A role's shared vocabulary is the server's to add. */
+export const ownLabels = (name: string): string[] => [`${name}-wip`, `${name}-blocked`, `${name}-done`];
 
 /** Whether a setup run has a step that did not pass; a project with no steps has none. */
 const setupStopped = (record: WorktreeSetupRecord | null): boolean =>
@@ -151,11 +217,17 @@ export function addNotice(result: AddAgentResult): Notice {
 export function deleteNotice(result: DeleteAgentResult): Notice {
   switch (result.outcome) {
     case "deleted":
-      return { tone: "good", title: `Deleted ${result.name}'s worktree`, detail: result.why };
+      if (result.closedPr === "failed") {
+        return { tone: "warn", title: `Cancelled ${result.name}, but its roster PR is still open`, detail: result.why };
+      }
+      if (result.closedPr === "closed" || result.closedPr === "none") {
+        return { tone: "good", title: `Cancelled ${result.name}`, detail: result.why };
+      }
+      return { tone: "good", title: `Retired ${result.name}`, detail: result.why };
     case "pr-failed":
-      return { tone: "warn", title: `Deleted ${result.name}'s worktree, but the roster PR was not opened`, detail: result.why };
+      return { tone: "warn", title: `Removed ${result.name}'s worktree, but the roster PR was not opened`, detail: result.why };
     case "refused":
-      return { tone: "bad", title: "Delete refused, nothing was removed", detail: result.why };
+      return { tone: "bad", title: "Refused, nothing was removed", detail: result.why };
   }
 }
 
@@ -250,22 +322,92 @@ export function removeNotice(result: RemoveProjectResult): Notice {
 }
 
 /**
- * The Add agent dialog's steps, in order. `name` and `review` come before
- * anything exists; `pr` and `ready` describe an agent that does.
+ * The Add agent dialog's steps, in order: `create` makes the agent (name,
+ * role and what Create makes, on one screen), `merge` waits on or merges its
+ * roster PR, `start` checks readiness and starts it.
  */
-export const FLOW_STEPS = ["name", "review", "pr", "ready"] as const;
+export const FLOW_STEPS = ["create", "merge", "start"] as const;
 export type FlowStep = (typeof FLOW_STEPS)[number];
 
 export const FLOW_STEP_LABELS: Record<FlowStep, string> = {
-  name: "Name & role",
-  review: "Review",
-  pr: "Roster PR",
-  ready: "Ready & start",
+  create: "Create",
+  merge: "Merge PR",
+  start: "Start",
 };
+
+/** Add agent's steps as its checklist names them. */
+export const ADD_STEP_LABELS: Record<AddStepKey, string> = {
+  worktree: "Worktree",
+  setup: "Setup steps",
+  labels: "Labels",
+  pr: "Roster PR",
+};
+
+export const ADD_STEP_TONE: Record<AddStepState, Tone> = {
+  waiting: "neutral",
+  running: "info",
+  done: "good",
+  failed: "bad",
+  skipped: "neutral",
+};
+
+/** Whether a finished Create left any step for the operator to fix before going on. */
+export const createNeedsHand = (steps: readonly { state: AddStepState }[]): boolean => steps.some((step) => step.state === "failed");
+
+/** The roster PR's checks, as one line beside it; "" when the read did not carry them. */
+export function prChecksText(pr: RosterPrView | null): string {
+  if (pr === null || pr.checks === undefined) return "";
+  const checks = { passing: "checks passed", pending: "checks running", failing: "checks failing", none: "no checks" }[pr.checks];
+  const mergeable = pr.mergeable === true ? " · mergeable" : pr.mergeable === false ? " · has conflicts" : "";
+  return `${checks}${mergeable}`;
+}
+
+/**
+ * What a new agent's card and dialog offer as their next step. `merge` once
+ * its open roster PR can go (checks passed or none, no conflicts);
+ * `open-pr` while it cannot, to look at it on GitHub; `retry-pr` when there
+ * is no open PR to merge; `start` once the base branch lists it.
+ */
+export type NextAction = "merge" | "open-pr" | "retry-pr" | "start";
+
+export function nextAction(agent: Pick<PendingAgentView, "status" | "pr">): NextAction {
+  if (agent.status === "ready") return "start";
+  const { pr } = agent;
+  if (pr === null || pr.state === "closed") return "retry-pr";
+  if (pr.state === "merged") return "start";
+  const green = pr.checks === undefined || pr.checks === "passing" || pr.checks === "none";
+  return green && pr.mergeable !== false ? "merge" : "open-pr";
+}
+
+/** Which step of the flow a pending agent is on, for its card's progress bar. */
+export const agentStage = (agent: Pick<PendingAgentView, "status">): FlowStep => (agent.status === "ready" ? "start" : "merge");
+
+export function mergeNotice(result: MergeRosterPrResult): Notice {
+  return result.outcome === "merged"
+    ? { tone: "good", title: `Merged ${result.name}'s roster PR`, detail: "Start unlocks as soon as the base branch is read again." }
+    : { tone: "bad", title: "Merge refused, nothing was merged", detail: result.why };
+}
+
+export function retryLabelsNotice(result: RetryLabelsResult): Notice {
+  switch (result.outcome) {
+    case "created":
+      return { tone: "good", title: `${result.name}'s labels are there`, detail: result.why };
+    case "failed":
+      return { tone: "warn", title: `Some of ${result.name}'s labels are still missing`, detail: result.why };
+    case "refused":
+      return { tone: "bad", title: "Retry refused, nothing was created", detail: result.why };
+  }
+}
+
+export function retryPrNotice(result: RetryRosterPrResult): Notice {
+  return result.outcome === "opened"
+    ? { tone: "good", title: `Opened ${result.name}'s roster PR`, detail: result.why }
+    : { tone: "bad", title: "Roster PR not opened", detail: result.why };
+}
 
 /**
  * Where reopening a new agent's setup lands: on its roster PR while that has
  * not merged, and on readiness once it has. The dialog can be closed at any
  * step after Create, so this is read from the server's answer, never kept.
  */
-export const resumeStep = (agent: PendingAgentView): FlowStep => (agent.status === "ready" ? "ready" : "pr");
+export const resumeStep = (agent: PendingAgentView): FlowStep => agentStage(agent);

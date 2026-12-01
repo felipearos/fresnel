@@ -87,7 +87,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
-import { AgentsAdmin, CreateAgentCheckout, DeleteAgentWorktree, RerunAgentSetup } from "./agents";
+import { AgentsAdmin, CreateAgentCheckout, WorktreeActions } from "./agents";
 import { ProjectSettings } from "./settings";
 import { LabelsPage } from "./labels";
 import { Backlog } from "./backlog";
@@ -1519,10 +1519,7 @@ function LoopDetail({
 
               {entry.worktree !== null && (
                 <Section title="Worktree">
-                  <div className="space-y-4">
-                    <RerunAgentSetup loop={entry.loop} live={entry.supervisor !== "dead"} onDone={refresh} />
-                    <DeleteAgentWorktree loop={entry.loop} live={entry.supervisor !== "dead"} onDeleted={refresh} />
-                  </div>
+                  <WorktreeActions entry={entry} onDone={refresh} />
                 </Section>
               )}
 
