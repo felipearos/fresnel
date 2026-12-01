@@ -160,13 +160,15 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
     return () => controller.abort();
   }, [id, refresh]);
 
-  // Read by the Stop & fix loop between its requests: "Stop waiting" must
-  // land before the next re-ask, not a render later. Unmounting (leaving the
-  // page) stops the waiting too, so no loop outlives the panel that shows it.
-  const stopWait = useRef(false);
+  // Which Stop & fix wait is the live one. Each press takes a new
+  // generation; "Stop waiting" and unmounting (leaving the page) bump it, so
+  // an older loop parked in its pause cannot re-ask, write the state, or end
+  // the newer wait. A ref, not state: it must land before the next re-ask,
+  // not a render later.
+  const stopGen = useRef(0);
   useEffect(
     () => () => {
-      stopWait.current = false;
+      stopGen.current += 1;
     },
     [],
   );
@@ -207,9 +209,10 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
      */
     stopAndFix: async () => {
       if (id === null) return;
-      stopWait.current = true;
+      const gen = ++stopGen.current;
+      const live = (): boolean => stopGen.current === gen;
       dispatch({ type: "stop-wait", on: true });
-      while (stopWait.current) {
+      while (live()) {
         const answer = await request<StopAndFixAnswer>("stop", "/api/chat/<id>/stop-and-fix", id, { confirm: true });
         if (answer === null || answer.data === null) {
           if (answer !== null) dispatch({ type: "refused", error: EMPTY_ANSWER });
@@ -221,12 +224,12 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
         // a server that answers `pending` at once from being asked in a spin.
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
-      stopWait.current = false;
-      dispatch({ type: "stop-wait", on: false });
+      // A newer wait owns the flag now; only the live one may clear it.
+      if (live()) dispatch({ type: "stop-wait", on: false });
       void refresh(id);
     },
     stopWaiting: () => {
-      stopWait.current = false;
+      stopGen.current += 1;
       dispatch({ type: "stop-wait", on: false });
     },
     /** End this chat and start another: what a withheld or swept chat leaves the operator. */
