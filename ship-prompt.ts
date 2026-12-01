@@ -101,6 +101,12 @@ export function medicNextStep(wait: WaitResult): string {
         `No required check ever reported on the head. If none will — a pipeline that skipped it —`,
         `take §5.7's blocked path; otherwise ${keep} ${never}`,
       ].join("\n");
+    case "queued":
+      return [
+        `CI has not failed: the build is **queued** behind other builds and no agent has started it`,
+        `(the detail below names them). Do not read \`docker logs\`, re-run or push for it: ${keep}`,
+        never,
+      ].join("\n");
     default:
       // rounds-exhausted, timeout, unreadable — and dequeued, which a CI wait never returns.
       return [`The wait ended as **${wait.outcome}**. Do not wait again from here: ${keep}`, never].join("\n");
@@ -199,6 +205,19 @@ export function nextStep(
         `requeue: journal it, leave the claim, and end with \`<ralph>RETRY_LATER</ralph>\`.`,
         `After the one re-queue of an unchanged head that branch allows, end with`,
         `\`<ralph>AWAIT_PR ${pr} merge</ralph>\`.`,
+      ].join("\n");
+    case "queued":
+      // The build has not started: it waits for an agent slot or a
+      // concurrency group behind other builds on the host (#3451's learning).
+      return [
+        `CI has not failed: the build is **queued** behind other builds and no agent has started`,
+        `it. The detail below names the build and the builds ahead of it; that is the whole`,
+        `diagnosis, so do not read \`docker logs\` or the host's load for it. This is not red and`,
+        `not a flake: never push an empty commit, re-run or re-queue it, and do not spend §5.4's`,
+        `re-run allowance. Do not enqueue either: a merge queue's checks timeout cannot be met`,
+        `while builds wait for a slot. ${again ? `If you have nothing else to push, end with \`<ralph>AWAIT_PR ${pr} ci</ralph>\` and the supervisor waits again; or ` : ""}hand off: put the build`,
+        `number and the builds ahead in the handoff note, journal, leave the claim, and end with`,
+        `\`<ralph>RETRY_LATER</ralph>\` — the next iteration resumes the PR.`,
       ].join("\n");
     case "rounds-exhausted":
       return [
