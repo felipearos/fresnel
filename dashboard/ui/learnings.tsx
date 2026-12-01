@@ -13,7 +13,7 @@
  * `learnings-model.ts`; this file only draws.
  */
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Hourglass } from "lucide-react";
 
 import type { Dashboard, LearningFiledView } from "../contracts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +33,7 @@ import {
   nothingLearned,
   inlinePieces,
   type FilingOutcome,
+  type FixIcon,
   type LearningItem,
   type LearningsFilter,
   type LearningsPanelView,
@@ -77,6 +78,14 @@ function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void
   return { canFile: !command.disabled, pending: command.pending, file };
 }
 
+const FIX_ICONS: Record<FixIcon, typeof Check> = { filed: Check, queued: Hourglass };
+
+function FixIconMark({ icon }: { icon: FixIcon | undefined }) {
+  if (icon === undefined) return null;
+  const Icon = FIX_ICONS[icon];
+  return <Icon aria-hidden="true" className="size-3.5 shrink-0" />;
+}
+
 /**
  * The row's last column, outside the expand trigger so it can hold a link or
  * a button: the ticket, File ticket where the harness can file (not the
@@ -89,13 +98,20 @@ function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingO
   switch (cell.kind) {
     case "link":
       return (
-        <a href={cell.href} target="_blank" rel="noreferrer" className={cn(LINK, "text-xs", cell.tone === "good" && "text-status-good")}>
+        <a
+          href={cell.href}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(LINK, "inline-flex items-center gap-1 text-xs", cell.tone === "good" && "text-status-good")}
+        >
+          <FixIconMark icon={cell.icon} />
           {cell.text}
         </a>
       );
     case "text":
       return (
-        <span className="text-xs text-muted-foreground" title={cell.title ?? undefined}>
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" title={cell.title ?? undefined}>
+          <FixIconMark icon={cell.icon} />
           {cell.text}
         </span>
       );

@@ -110,7 +110,9 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
   if (presence.kind === "hidden") return null;
   if (presence.kind === "remote") return <RemoteFix plugins={presence.plugins} />;
   if (view === null && error === null) {
-    return presence.placeholder === null ? null : (
+    // Only while the first diagnosis is in flight: a server without the doctor
+    // (404/405) answers with nothing to show, and the line must go with it.
+    return presence.placeholder === null || busy !== "diagnose" ? null : (
       <p className="flex items-center gap-2 px-1 text-xs text-muted-foreground" data-doctor-checking>
         <LoaderCircle className="size-3.5 animate-spin" />
         {presence.placeholder}

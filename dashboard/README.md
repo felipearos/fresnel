@@ -813,8 +813,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   (a ticket already named, missing evidence, no such entry) is a `problem`,
   answered 200. Local only: on the remote page the row says "no ticket" where
   File ticket would be. The button sits in the row's last column, and that
-  cell then reads the outcome: "✓ Filed #n", "⏳ Queued" or "Couldn't file ·
-  Retry" (the open entry says why). An entry already queued keeps "⏳ Queued"
+  cell then reads the outcome: "Filed #n" (with a check icon), "Queued" (an
+  hourglass) or "Couldn't file · Retry" (the open entry says why). An entry
+  already queued keeps "Queued"
   in its row and offers **File now** inside the open entry.
 - `GET /api/controls` — every roster loop's control view from one runtime
   read, `{ loops: { <loop>: <control view> } }`, each view exactly what the

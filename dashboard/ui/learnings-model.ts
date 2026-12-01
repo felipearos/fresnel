@@ -275,9 +275,12 @@ export function filingOutcome(view: LearningFiledView): FilingOutcome {
  * the harness can file (`canFile`: not the remote page), else what the Fix
  * line says. An entry with nothing to say stays empty, the quiet way.
  */
+/** The icon a receipt leads with, drawn from the icon pack: filed, or waiting to be. */
+export type FixIcon = "filed" | "queued";
+
 export type FixCell =
-  | { kind: "link"; text: string; href: string; tone: "good" | "muted" }
-  | { kind: "text"; text: string; title: string | null }
+  | { kind: "link"; text: string; href: string; tone: "good" | "muted"; icon?: FixIcon }
+  | { kind: "text"; text: string; title: string | null; icon?: FixIcon }
   | { kind: "file"; title: string | null }
   | { kind: "retry"; text: string; title: string }
   | { kind: "empty" };
@@ -286,9 +289,9 @@ const QUEUED_BY_FILER = "Queued: the findings filer turns it into a ticket at th
 const QUEUED_BY_STARTUP = "Queued: GitHub did not take the issue, so the next loop startup files it";
 
 export function fixCell(item: LearningItem, filed: FilingOutcome | null, canFile: boolean): FixCell {
-  if (filed?.kind === "filed") return { kind: "link", text: `✓ Filed ${filed.label}`, href: filed.href, tone: "good" };
+  if (filed?.kind === "filed") return { kind: "link", text: `Filed ${filed.label}`, href: filed.href, tone: "good", icon: "filed" };
   if (filed?.kind === "queued") {
-    return { kind: "text", text: "⏳ Queued", title: QUEUED_BY_STARTUP };
+    return { kind: "text", text: "Queued", title: QUEUED_BY_STARTUP, icon: "queued" };
   }
   if (filed?.kind === "problem") return { kind: "retry", text: "Couldn't file · Retry", title: filed.text };
   if (item.fix.kind === "ticket") {
@@ -297,7 +300,7 @@ export function fixCell(item: LearningItem, filed: FilingOutcome | null, canFile
       : { kind: "link", text: item.fix.label, href: item.fix.href, tone: "muted" };
   }
   // Queued already: the row says so, and the open entry offers filing it now (`fileNow`).
-  if (item.fix.kind === "queued") return { kind: "text", text: "⏳ Queued", title: QUEUED_BY_FILER };
+  if (item.fix.kind === "queued") return { kind: "text", text: "Queued", title: QUEUED_BY_FILER, icon: "queued" };
   const fileable = item.fileable && item.slug !== null;
   if (fileable && canFile) return { kind: "file", title: null };
   if (item.fix.kind === "operator") return { kind: "text", text: "operator", title: "The Fix is a person's job, not a ticket's" };

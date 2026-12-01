@@ -198,11 +198,12 @@ describe("filing a ticket", () => {
     expect(fixCell(open, null, false)).toEqual({ kind: "text", text: "no ticket", title: "File ticket works on the local dashboard" });
     expect(fixCell(open, { kind: "filed", label: "#431", href: "https://github.com/o/r/issues/431" }, true)).toEqual({
       kind: "link",
-      text: "✓ Filed #431",
+      text: "Filed #431",
       href: "https://github.com/o/r/issues/431",
       tone: "good",
+      icon: "filed",
     });
-    expect(fixCell(open, { kind: "queued" }, true)).toMatchObject({ kind: "text", text: "⏳ Queued" });
+    expect(fixCell(open, { kind: "queued" }, true)).toMatchObject({ kind: "text", text: "Queued", icon: "queued" });
     expect(fixCell(open, { kind: "problem", text: "GitHub refused" }, true)).toEqual({ kind: "retry", text: "Couldn't file · Retry", title: "GitHub refused" });
   });
 
@@ -210,8 +211,8 @@ describe("filing a ticket", () => {
     const open = withEvidence(null);
     expect(fixCell(withEvidence("https://github.com/o/r/issues/9"), null, true)).toEqual({ kind: "link", text: "#9", href: "https://github.com/o/r/issues/9", tone: "muted" });
     const queued = withEvidence("no issue yet.", true);
-    expect(fixCell(queued, null, true)).toMatchObject({ kind: "text", text: "⏳ Queued" });
-    expect(fixCell(queued, null, false)).toMatchObject({ kind: "text", text: "⏳ Queued" });
+    expect(fixCell(queued, null, true)).toMatchObject({ kind: "text", text: "Queued", icon: "queued" });
+    expect(fixCell(queued, null, false)).toMatchObject({ kind: "text", text: "Queued", icon: "queued" });
     // Filing a queued entry now is still offered, inside the open entry.
     expect([fileNow(queued, null, true), fileNow(queued, null, false), fileNow(open, null, true)]).toEqual([true, false, false]);
     const thin = learningsPanel(dashboard(read([{ ...harness, entries: [entry("x", { seen: "s" })] }])))!.rows[0]!.items[0]!;
