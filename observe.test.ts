@@ -451,6 +451,67 @@ describe("the roster, as the observer reads it", () => {
     expect(issueFromBranch("nova/701-push-registration", ["nova"])).toBe(701);
   });
 
+  it("reads the entry shapes the agents actually write", () => {
+    const root = mkdtempSync(join(tmpdir(), "ralph-observer-shapes-"));
+    roots.push(root);
+    const journal = () => [
+      // Signed by the publisher, outcome bold closed after the label, list-form PR.
+      {
+        name: "20261201T120000Z-301-aaaaaaaa-aaa.md",
+        body: "# rulo — #301 widget carve-outs\n\nLoop: **rulo**\n\n**Outcome:** merged — PR #401 (2026-12-01T11:59:00Z)\n\n- **PR:** #401 (merged)\n",
+      },
+      // Unsigned, attributed by the commit that published it.
+      {
+        name: "20261201T110000Z-302-bbbbbbbb-bbb.md",
+        body: "# 2026-12-01 — #302 Gadget details block\n\n**Outcome: merged.** PR #402 merged via the queue.\n",
+        loop: "rulo",
+      },
+      {
+        name: "20261201T100000Z-303-cccccccc-ccc.md",
+        body: "# #303 A handed-off ticket\n\n**Outcome:** handed off. PR #403 waits on review.\n",
+        loop: "rulo",
+      },
+      // A verdict on a ticket: the PR it mentions is not its own.
+      {
+        name: "20261201T090000Z-304-dddddddd-ddd.md",
+        body: "# rulo — #304 widget triage\n\n**Outcome:** triaged (ready)\n\nPR #404 already covers half.\n",
+        loop: "rulo",
+      },
+      // Another loop's entry stays another loop's.
+      { name: "20261201T130000Z-305-eeeeeeee-eee.md", body: "# #305 other\n\n**Outcome:** merged\n", loop: "remo" },
+      // A signature in the body beats the publisher.
+      { name: "20261201T140000Z-306-ffffffff-fff.md", body: "# #306 signed\n\nLoop: **remo**\n\n**Outcome:** merged\n", loop: "rulo" },
+    ];
+    expect(readIssueHistory(root, "rulo", null, 5, journal)).toEqual([
+      expect.objectContaining({ issue: 301, state: "merged", pr: 401, title: "widget carve-outs", detail: null }),
+      expect.objectContaining({ issue: 302, state: "merged", pr: 402, title: "Gadget details block" }),
+      expect.objectContaining({ issue: 303, state: "pr", pr: 403, title: "A handed-off ticket" }),
+      expect.objectContaining({ issue: 304, state: "handoff", pr: null, detail: "ready" }),
+    ]);
+  });
+
+  it("keeps an open outcome's reason, after a dash or inside parentheses", () => {
+    const root = mkdtempSync(join(tmpdir(), "ralph-observer-reasons-"));
+    roots.push(root);
+    const entry = (issue: number, outcome: string) => ({
+      name: `20261201T1${issue}000Z-${issue}-aaaaaaaa-aaa.md`,
+      body: `# #${issue} x\n\n**Outcome:** ${outcome}\n`,
+      loop: "rulo",
+    });
+    const journal = () => [
+      entry(11, "blocked — needs-migration. The code is in draft PR #40."),
+      entry(12, "failed — CI red on the build step"),
+      entry(13, "handed off (RETRY_LATER — external: deploys post no PR status)"),
+      entry(14, "merged — PR #41 (2026-12-01T12:00:00Z)"),
+    ];
+    expect(readIssueHistory(root, "rulo", null, 5, journal)).toEqual([
+      expect.objectContaining({ issue: 14, state: "merged", detail: null }),
+      expect.objectContaining({ issue: 13, state: "handoff", detail: "RETRY_LATER — external: deploys post no PR status" }),
+      expect.objectContaining({ issue: 12, state: "failed", detail: "CI red on the build step" }),
+      expect.objectContaining({ issue: 11, state: "blocked", block: "migration", detail: "needs-migration" }),
+    ]);
+  });
+
   it.each(LOGGD_LOOPS)("attributes a journal entry signed by '%s' to that loop and no other", (loop) => {
     const root = mkdtempSync(join(tmpdir(), "ralph-observer-roster-"));
     roots.push(root);

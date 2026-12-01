@@ -18,6 +18,7 @@ import {
   type TimelineEvent,
 } from "./timeline";
 import { journalLocation } from "./journal-home";
+import { JOURNAL_SIGNATURE, subjectLoop } from "./journal-entry";
 import { RALPH_HOME, projectRoot } from "./paths";
 import { loadProjectConfig } from "./project-config";
 
@@ -113,26 +114,70 @@ export const issueFromBranch = (branch: string | null | undefined, roster: reado
   return value ? Number(value) : null;
 };
 
-// Any loop name the entry is signed with; `journalIssue` keeps only the loop
-// it was asked about, so another loop's entry is never attributed to it.
-const JOURNAL_OWNER = /Loop:\s*\*\*([a-z][a-z0-9]*)\*\*/i;
 
-const journalIssue = (name: string, body: string, loop: string): IssueHistory | null => {
+/**
+ * The outcome in an open `**Outcome:** …` line, which often runs on into the
+ * story (`merged — PR #4072 (…)`, `handed off. PR …`). Cut at the first dash
+ * or sentence end OUTSIDE parentheses, so `handed off (RETRY_LATER — external:
+ * …)` keeps its reason. A blocked or failed outcome given its reason after a
+ * dash (`blocked — needs-migration`) keeps it as `blocked (needs-migration)`:
+ * the block kind and the row's detail are read from that reason.
+ */
+const openOutcome = (line: string): string => {
+  let depth = 0;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (depth > 0) continue;
+    else if (/\s[—–-]\s/.test(line.slice(index, index + 3))) {
+      const head = line.slice(0, index).trim();
+      const tail = line.slice(index + 3).replace(/\.(?:\s.*)?$/, "").trim();
+      return /^(?:blocked|failed)\b/i.test(head) && !head.includes("(") && tail !== "" ? `${head} (${tail})` : head;
+    } else if (char === "." && (index + 1 === line.length || /\s/.test(line[index + 1]!))) {
+      return line.slice(0, index).trim();
+    }
+  }
+  return line.trim();
+};
+
+/**
+ * The entry's outcome, in either spelling the agents write: the template's
+ * `**Outcome: merged.**`, or `**Outcome:** merged …` with the bold closed
+ * after the label — about half of the entries since 2026-11. Reading only the
+ * first hid every entry written the second way.
+ */
+export const journalOutcome = (body: string): string => {
+  const closed = /^\*\*Outcome:\s*([^*\n]+?)\.?\*\*/im.exec(body)?.[1];
+  if (closed !== undefined) return closed.trim();
+  return openOutcome(/^\*\*Outcome:\*\*[ \t]*([^\n]*)$/im.exec(body)?.[1] ?? "");
+};
+
+const journalIssue = (name: string, body: string, loop: string, fallbackLoop?: string): IssueHistory | null => {
   const issue = Number((/^\d{8}T\d{6}Z-(\d+)-/.exec(name))?.[1]);
   const at = journalTime(name);
-  const owner = JOURNAL_OWNER.exec(body)?.[1]?.toLowerCase();
-  const outcome = (/^\*\*Outcome:\s*([^*]+?)\.\*\*/im.exec(body))?.[1]?.trim() ?? "";
+  // Any loop name the entry is signed with, else the loop that published it;
+  // only the loop asked about is kept, so another loop's entry never counts.
+  const owner = (JOURNAL_SIGNATURE.exec(body)?.[1] ?? fallbackLoop)?.toLowerCase();
+  const outcome = journalOutcome(body);
   if (!Number.isInteger(issue) || !at || owner !== loop || !outcome) return null;
 
-  const heading = (/^#\s+[^\n]*?#\d+:\s*(.+)$/m.exec(body))?.[1] ?? null;
+  // `# #858: title`, `# 2026-12-01 — #858 title`, `# remo — #858 title`.
+  const heading = (/^#\s+[^\n]*?#\d+:?[ \t]+(?:[—-][ \t]+)?(\S.*)$/m.exec(body))?.[1] ?? null;
   const title = heading
     ?.replace(/\s*\(PR\s+#\d+,[^)]*\)/i, "")
     .replace(/\s+[—-]\s+(?:MERGED|FAILED|BLOCKED).*$/i, "")
     .trim() ?? null;
-  const prMatch = /PR\s+(?:\*\*)?#(\d+)(?:\*\*)?/i.exec(body);
-  const pr = prMatch ? Number(prMatch[1]) : null;
+  // `PR #939`, `PR **#939**`, and the list form `- **PR:** #4090`.
+  const prMatch = /\bPR\b:?(?:\*\*)?\s*(?:\*\*)?#(\d+)/i.exec(body);
+  const mentioned = prMatch ? Number(prMatch[1]) : null;
   const draft = /\bDRAFT\b|open as a\s+\*\*draft\*\*/i.test(body.slice(0, 1_500));
   const lower = outcome.toLowerCase();
+  // The triager's and the doctors' outcomes (`triaged (ready)`, `rejected (…)`,
+  // `closed (…)`) end their work on the ticket; a PR they mention is someone
+  // else's, so it neither makes the row an open PR nor fills its PR column.
+  const verdict = /^(?:triaged|rejected|closed)\b/.test(lower);
+  const pr = verdict ? null : mentioned;
   const state: IssueState = lower.startsWith("merged")
     ? "merged"
     : lower.startsWith("blocked")
@@ -146,10 +191,41 @@ const journalIssue = (name: string, body: string, loop: string): IssueHistory | 
   return { issue, state, pr, draft, title, detail: reason, block: state === "blocked" ? journalBlockKind(outcome) : null, at };
 };
 
+/**
+ * Who published each recent entry under `dir`, from the commits that added
+ * them: the publisher's subject is `chore(<loop>): journal <project> #<n>`.
+ * One bounded `git log` (about 0.2 s for 300 entries); an entry added by any
+ * other kind of commit is simply not attributed.
+ */
+const PUBLISHERS = new Map<string, string | null>();
+
+const journalPublishers = (git: (args: string[]) => string, ref: string, dir: string, count: number): Map<string, string> => {
+  const output = git([
+    "log", `-n${Math.max(1, count) * 2}`, "--diff-filter=A", "--format=%x00%s", "--name-only", ref, "--",
+    `${dir.replace(/\/+$/, "")}/`,
+  ]);
+  const publishers = new Map<string, string>();
+  for (const commit of output.split("\0").slice(1)) {
+    const [subject = "", ...paths] = commit.split("\n");
+    const loop = subjectLoop(subject);
+    if (!loop) continue;
+    for (const path of paths) {
+      if (path.trim()) publishers.set(path.slice(path.lastIndexOf("/") + 1), loop);
+    }
+  }
+  return publishers;
+};
+
 /** One published journal entry: its file name and body. */
 export interface JournalEntry {
   name: string;
   body: string;
+  /**
+   * The loop that published an UNSIGNED entry, read from its commit subject
+   * (`chore(<loop>): journal …`). Entries from 2026-09 until the publisher
+   * began signing carry no `Loop: **name**`; this is how they still count.
+   */
+  loop?: string;
 }
 
 export type JournalReader = () => JournalEntry[];
@@ -228,6 +304,23 @@ export function harnessJournalReader(
         entries.push({ name: path.slice(path.lastIndexOf("/") + 1), body: bytes.subarray(offset, offset + size).toString("utf8") });
         offset += size + 1;
       }
+      const unsigned = entries.filter((entry) => !JOURNAL_SIGNATURE.test(entry.body));
+      const key = (name: string) => `${repo}\0${ref}\0${dir}\0${name}`;
+      if (unsigned.some((entry) => !PUBLISHERS.has(key(entry.name)))) {
+        try {
+          const publishers = journalPublishers(git, ref, dir, names.length);
+          // Remember every unsigned entry, the unattributable ones too: an
+          // entry is never edited, so the commit that added it never changes,
+          // and a redraw does not pay for the log again.
+          for (const entry of unsigned) PUBLISHERS.set(key(entry.name), publishers.get(entry.name) ?? null);
+        } catch {
+          // Attribution is best effort: the entries themselves were read.
+        }
+      }
+      for (const entry of unsigned) {
+        const publisher = PUBLISHERS.get(key(entry.name));
+        if (publisher) entry.loop = publisher;
+      }
     } catch (error) {
       // No harness repo, no origin/main, or no journal yet: current work remains visible.
       if (options.strict) throw error;
@@ -246,8 +339,8 @@ export function readIssueHistory(
 ): IssueHistory[] {
   const records: IssueHistory[] = [];
   try {
-    for (const { name, body } of readJournal()) {
-      const record = journalIssue(name, body, loop);
+    for (const { name, body, loop: publisher } of readJournal()) {
+      const record = journalIssue(name, body, loop, publisher);
       if (record) records.push(record);
     }
   } catch {
