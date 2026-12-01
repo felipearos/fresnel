@@ -117,7 +117,7 @@ describe("the demo's crew project", () => {
     const ticket = ready.find((entry) => entry.number === filed!.ticketNumber);
     expect(ticket?.title.startsWith("Production error: ")).toBe(true);
     expect(loop("senti").journal?.some((entry) => entry.outcome === "filed" && entry.issue === filed!.ticketNumber)).toBe(true);
-    expect(facts.notifications.senti).toContain('"kind":"sentinel-alert"');
+    expect(facts.sentinel!.issues.today.filed).toBeLessThanOrEqual(facts.sentinel!.rules.maxPerDay);
   });
 
   it("has the verifier follow a merged PR, and finish it with a verdict after its last check-in", () => {
@@ -155,7 +155,7 @@ describe("the demo's crew project", () => {
     expect(heldByDoc).toBe(true);
     expect(greenAgain).toBe(true);
     const { facts, ci } = shown(advance(createWorld(DEMO_SEED), 4 * HOUR));
-    expect(facts.notifications.doc).toContain('"kind":"ci-incident"');
+    expect(facts.notifications.ralph).toContain('"kind":"shared-blocker"');
     expect(ci.main.since).not.toBeNull();
     expect(ci.main.build).not.toBeNull();
     expect(ci.cases.some((entry) => entry.kind === "flake")).toBe(true);
@@ -188,5 +188,31 @@ describe("the demo's crew project", () => {
     }
     expect(spent).toBe(total);
     expect(factsOf(stepped, NOW)).toEqual(factsOf(once, NOW));
+  });
+
+  it("keeps the past as it was when the world runs on", () => {
+    // What a poll at t1 showed must read the same at a later t2: the issues
+    // filed, the builds started and the alerts raised by t1 keep their
+    // numbers, titles and ids, whatever happened after.
+    const t1 = 3 * HOUR;
+    const t2 = 9 * HOUR;
+    const early = crewAt(advance(createWorld(DEMO_SEED), t1));
+    const late = crewAt(advance(createWorld(DEMO_SEED), t2));
+    const filed = (facts: DemoProjectFacts) =>
+      new Map(
+        (facts.sentinel?.issues.issues ?? []).filter((row) => row.ticketNumber !== null).map((row) => [row.ticketNumber!, row.title]),
+      );
+    for (const [number, title] of filed(early)) expect(filed(late).get(number), `sentinel ticket #${number}`).toBe(title);
+    type Build = { number: number; branch: string; startedAt: string };
+    const builds = (facts: DemoProjectFacts, nowMs: number, elapsed: number) =>
+      // Keyed by the simulated start, which does not drift with the clock the way the stamp does.
+      new Map(((facts.ciStore as { builds: Build[] }).builds).map((build) => [Date.parse(build.startedAt) - nowMs + elapsed, `${build.number} ${build.branch}`]));
+    const earlyBuilds = builds(early, NOW, t1);
+    const lateBuilds = builds(late, NOW, t2);
+    expect(earlyBuilds.size).toBeGreaterThan(0);
+    for (const [start, build] of earlyBuilds) expect(lateBuilds.get(start), `the build started at ${start}`).toBe(build);
+    const ids = (text: string) => new Set(text.split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { id: string }).id));
+    const lateIds = ids(late.notifications.ralph!);
+    for (const id of ids(early.notifications.ralph!)) expect(lateIds.has(id), id).toBe(true);
   });
 });

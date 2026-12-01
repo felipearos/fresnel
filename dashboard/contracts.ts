@@ -1313,7 +1313,7 @@ export interface LearningFiledView {
  * Every union below is a hand-kept copy of `ci-doctor/store.ts`'s, for the
  * reason the top of this file gives, and `dashboard/contract-parity.test.ts`
  * is the fence. The ORDER is part of the contract: the lists are compared as
- * arrays, and `dashboard/ci-health.ts` validates a store's JSON against the
+ * arrays, and `dashboard/ci-health-fold.ts` validates a store's JSON against the
  * same list the type is built from.
  */
 

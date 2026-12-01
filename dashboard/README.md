@@ -1985,9 +1985,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   control builders). `router.ts` answers the shell's `/api` reads from it, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
-  `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store,
+  `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the
+  pure fold lives in `ci-health-fold.ts` so the browser can import it;
+  `ci-health.ts` keeps the disk read and re-exports it),
   `notificationFeed` and `mergeFeeds` over each loop's raw feed,
-  `historyView`, and the Sentinel panel as `sentinelPanel` shapes it), and
+  `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
+  answers it, built in the router since the live one needs a filesystem), and
   refuses every other route with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once

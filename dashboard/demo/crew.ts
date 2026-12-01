@@ -94,6 +94,8 @@ const CHECK_IN_MS = 1 * MINUTE;
 /** How long the sentinel takes from seeing an error to drafting, and to filing, the ticket. */
 const DRAFT_MS = 2 * MINUTE;
 const FILE_MS = 3 * MINUTE;
+/** The sentinel's daily cap: above the ~36 sightings a simulated day brings. */
+const SENTINEL_MAX_PER_DAY = 50;
 
 /** The separate random streams, one per entity kind; each entity draws from its own index. */
 const STREAM = { coder: 1, triage: 2, sentinel: 3, ci: 4, titles: 5 } as const;
@@ -679,7 +681,8 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
 
   /* ------------------------------------------------------------ verifier */
   const watches: FollowingWatchView[] = merged
-    .filter((ticket) => ticket.mergeAt + DEPLOY_MS > elapsed - DAY_MS)
+    // A watch opens once the merge has deployed: before that there is no deploy to follow.
+    .filter((ticket) => ticket.mergeAt + DEPLOY_MS <= elapsed && ticket.mergeAt + DEPLOY_MS > elapsed - DAY_MS)
     .reverse()
     .map((ticket) => {
       const deployAt = ticket.mergeAt + DEPLOY_MS;
@@ -737,7 +740,10 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
         regressedAfter: null,
       };
     });
-  const rules: SentinelRules = { ...SENTINEL_RULE_DEFAULTS, enabled: true, mode: "file" };
+  // A daily cap above what a demo day files (a sighting every ~40 minutes):
+  // the simulation files every sighting, and a cap it never enforced would
+  // read "6 of 5 filed today" an hour into a visit.
+  const rules: SentinelRules = { ...SENTINEL_RULE_DEFAULTS, enabled: true, mode: "file", maxPerDay: SENTINEL_MAX_PER_DAY };
   const sentinel = {
     rules,
     issues: {
@@ -762,34 +768,27 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
         : []),
     ];
   });
-  const doctorAlerts: DemoAlert[] = incidents
+  // A red main is one cause every PR waits on, which the live harness pages
+  // as `shared-blocker` (not `ci-incident`, its infrastructure-incident kind).
+  // The sentinel raises no alert per filing: its `sentinel-alert` is the
+  // daily-cap page, and the demo's cap is never reached.
+  const blockerAlerts: DemoAlert[] = incidents
     .filter((incident) => incident.redAt <= elapsed)
     .map((incident) => ({
       at: incident.redAt,
-      kind: "ci-incident",
+      kind: "shared-blocker",
       subject: `${BASE_BRANCH} is red`,
-      body: `${incident.test} fails on ${BASE_BRANCH}; ${DOCTOR} holds regression:${incident.test}.`,
+      body: `${incident.test} fails on ${BASE_BRANCH}; ${DOCTOR} holds regression:${incident.test}, and every PR waits on it.`,
       priority: "high",
       ticket: null,
       iteration: incident.index + 1,
     }));
-  const sentinelAlerts: DemoAlert[] = sightings
-    .filter((sighting) => sighting.issue !== null)
-    .map((sighting) => ({
-      at: sighting.issue!.filedAt,
-      kind: "sentinel-alert",
-      subject: `Filed #${sighting.issue!.number}: ${sighting.title}`,
-      body: `${sighting.events} events from ${sighting.users} users in production.`,
-      priority: "normal",
-      ticket: sighting.issue!.number,
-      iteration: sighting.index + 1,
-    }));
   const notifications: Record<string, string> = {
-    [CODER]: notificationText(runOf(CODER), coderAlerts, stamp),
+    [CODER]: notificationText(runOf(CODER), [...coderAlerts, ...blockerAlerts], stamp),
     [MEDIC]: "",
-    [DOCTOR]: notificationText(runOf(DOCTOR), doctorAlerts, stamp),
+    [DOCTOR]: "",
     [TRIAGER]: "",
-    [SENTINEL]: notificationText(runOf(SENTINEL), sentinelAlerts, stamp),
+    [SENTINEL]: "",
     [VERIFIER]: "",
   };
 

@@ -379,8 +379,9 @@ describe("the demo router", () => {
       }
       finished = watches.find((watch) => watch.pr === watched)?.state === "finished";
       return finished;
-      // Read every half real minute: a check-in is hours apart, and finer steps only cost a loaded host time.
-    }, 30 * SECOND);
+    },
+    // Every half real minute: a check-in is hours apart, and finer steps only cost a loaded host time.
+    30 * SECOND);
     expect(watched, "a PR merged").not.toBeNull();
     expect(finished, `the watch on PR #${watched} finished`).toBe(true);
   });
@@ -400,11 +401,16 @@ describe("the demo router", () => {
       if (dashboard.ciHealth?.view?.cases.some((kase) => kase.kind === "flake")) flaked = true;
       const main = dashboard.ciHealth?.view?.main?.state;
       if (main !== undefined && main !== mains.at(-1)) mains.push(main);
-    });
+      return flaked && /red green/.test(mains.join(" "));
+    },
+    // Every half real minute (five simulated): a red main lasts about ten.
+    30 * SECOND);
     expect(flaked, "a flake case shows").toBe(true);
     expect(mains.join(" "), "main went red, then green again").toMatch(/red green/);
+    // tiny-cli has no doctor and no store: live still reads it, and a missing store folds to the empty view.
     const tiny = await body<Dashboard>(router, "/api/p/tiny-cli/dashboard");
-    expect(tiny.ciHealth ?? null).toBeNull();
+    expect(tiny.ciHealth?.view).toEqual(foldCiHealth(null, CI_RETRY_PER_DAY_DEFAULT, time.now()));
+    expect(ciHealthPanel(tiny), "no doctor rostered, so no panel").toBeNull();
   });
 
   it("raises notifications as events happen", async () => {
@@ -419,8 +425,9 @@ describe("the demo router", () => {
       for (const entry of feed.recent) kinds.add(entry.kind);
       const ralph = await body<{ notifications: { loop: string }[] }>(router, "/api/p/acme-shop/loops/ralph/notifications");
       expect(new Set(ralph.notifications.map((entry) => entry.loop))).toEqual(new Set(ralph.notifications.length === 0 ? [] : ["ralph"]));
+      return grew && ["pr-opened", "gate-failure", "pr-merged", "shared-blocker"].every((kind) => kinds.has(kind));
     });
     expect(grew, "unread and recent grew").toBe(true);
-    expect([...kinds]).toEqual(expect.arrayContaining(["pr-opened", "gate-failure", "pr-merged", "sentinel-alert", "ci-incident"]));
+    expect([...kinds]).toEqual(expect.arrayContaining(["pr-opened", "gate-failure", "pr-merged", "shared-blocker"]));
   });
 });

@@ -35,8 +35,8 @@ import {
 /**
  * Mirrors `CI_HEALTH_VERSION` in `ci-doctor/store.ts`. Exported for
  * `dashboard/contract-parity.test.ts`'s fence, and it is the more dangerous
- * of the two mirrors: a harness that bumped the
- * version while this said `1` would fold every live store to the EMPTY view
+ * of the two store mirrors (`STORE_RELATIVE_PATH` in `ci-health.ts` is the
+ * other): a harness that bumped the version while this said `1` would fold every live store to the EMPTY view
  * with no problem reported, so the panel would show a clean all-zero picture
  * of a project it could not read. `ci-doctor/store.ts` contemplates that bump
  * in its own comment on `gh`.

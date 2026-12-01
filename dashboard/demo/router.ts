@@ -178,11 +178,12 @@ function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealth
 /**
  * The facts with the ci-doctor's raw store folded onto the snapshot, as
  * `adapter.ts` puts `readCiHealth`'s answer there: built once per request, so
- * the aggregate, the controls and the health all read the same fold. A
- * project with no doctor keeps a snapshot without `ciHealth`, as live.
+ * the aggregate, the controls and the health all read the same fold. Folded
+ * for every project, as live reads it whether or not a doctor is rostered: a
+ * project with no store (`ciStore` null) folds to the empty view, as a
+ * missing file does.
  */
 function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts {
-  if (facts.ciStore === null) return facts;
   const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs), problem: null };
   return { ...facts, snapshot: { ...facts.snapshot, ciHealth } };
 }
