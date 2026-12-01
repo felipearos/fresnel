@@ -181,7 +181,7 @@ export function pullGroups(pulls: readonly PullRowView[]): { group: PullGroup; r
   );
 }
 
-/** Keep the rows whose number, title, branch or author contains `query` (case-insensitive). */
+/** Whether any of a row's fields contains `query` (case-insensitive); an empty query matches every row. */
 export function matches(query: string, ...fields: (string | number | null)[]): boolean {
   const needle = query.trim().toLowerCase();
   if (needle === "") return true;

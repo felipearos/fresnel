@@ -53,41 +53,48 @@ import {
   ticketRows,
   type PanelState,
   type PanelTab,
+  type PullGroup,
   type TicketGroup,
   type TicketRow,
 } from "./side-panel-model";
 import { TrackerMark } from "./tracker-marks";
 import { Tip } from "./tip";
 import { useFrontier } from "./use-reads";
+import { typingOrBusy } from "./key-guard";
 
 /* ------------------------------------------------------------------ state */
 
 const STORAGE_KEY = "ralph.dashboard.sidePanel";
 
-/** The panel's tabs and whether it is open, kept per project in this browser. */
+const readPanel = (key: string): PanelState => {
+  try {
+    return restorePanel(window.localStorage.getItem(key));
+  } catch {
+    return restorePanel(null);
+  }
+};
+
+/**
+ * The panel's tabs and whether it is open, kept per project in this browser.
+ * The state is held with the key it belongs to, so the first render after a
+ * project switch already shows that project's tabs, and an update can never
+ * write one project's tabs under another's key.
+ */
 export function usePanelState(project: string): [PanelState, (next: (state: PanelState) => PanelState) => void] {
   const key = `${STORAGE_KEY}.${project}`;
-  const read = (): PanelState => {
-    try {
-      return restorePanel(window.localStorage.getItem(key));
-    } catch {
-      return restorePanel(null);
-    }
-  };
-  const [state, setState] = useState<PanelState>(read);
-  // A project switch reads that project's own tabs.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setState(read()), [key]);
+  const [held, setHeld] = useState(() => ({ key, state: readPanel(key) }));
+  const state = held.key === key ? held.state : readPanel(key);
+  if (held.key !== key) setHeld({ key, state });
   const update = useCallback(
     (next: (state: PanelState) => PanelState) =>
-      setState((current) => {
-        const value = next(current);
+      setHeld((current) => {
+        const value = next(current.key === key ? current.state : readPanel(key));
         try {
           window.localStorage.setItem(key, JSON.stringify(value));
         } catch {
           // Private windows and blocked storage: the panel still works, it just forgets.
         }
-        return value;
+        return { key, state: value };
       }),
     [key],
   );
@@ -127,6 +134,13 @@ const REVIEW_LOOK = {
   "review-required": { icon: CircleDashed, tone: "text-muted-foreground", word: "Review required" },
 } as const;
 
+const PULL_GROUP_LOOK: Record<PullGroup, { icon: LucideIcon; tone: string }> = {
+  failing: CHECK_LOOK.failing,
+  ready: CHECK_LOOK.green,
+  testing: CHECK_LOOK.testing,
+  drafts: { icon: GitPullRequestDraft, tone: "text-muted-foreground" },
+};
+
 function PullIcon({ pull, className }: { pull: Pick<PullRowView, "draft">; className?: string }) {
   return pull.draft ? (
     <GitPullRequestDraft className={cn("text-muted-foreground", className)} aria-hidden />
@@ -147,17 +161,16 @@ export function ProjectSidePanel(props: {
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
 }) {
-  return <SidePanel {...props} frontier={useFrontier(props.project).read} />;
+  const { project, ...rest } = props;
+  return <SidePanel {...rest} frontier={useFrontier(project).read} />;
 }
 
 export function SidePanel({
-  project,
   repoUrl,
   frontier,
   state,
   setState,
 }: {
-  project: string;
   repoUrl: string | null;
   frontier: Read<FrontierRead | null>;
   state: PanelState;
@@ -165,7 +178,9 @@ export function SidePanel({
 }) {
   const data = frontier.state === "loading" ? null : frontier.data;
   const pulls = data?.pulls ?? null;
-  const tickets = useMemo(() => (data?.view ? ticketRows(data.view, data.prs) : null), [data]);
+  // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
+  const linked = trackerKind() === "github";
+  const tickets = useMemo(() => (data?.view ? ticketRows(data.view, linked ? data.prs : null) : null), [data, linked]);
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
   const failing = pulls?.some((pull) => !pull.draft && pull.state === "failing") ?? false;
@@ -173,7 +188,7 @@ export function SidePanel({
   // Escape from a ticket or PR goes back to its list.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isTyping(event.target)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || typingOrBusy(event)) return;
       if (tab?.kind === "ticket") open({ kind: "tickets" });
       if (tab?.kind === "pull") open({ kind: "pulls" });
     };
@@ -185,10 +200,10 @@ export function SidePanel({
   if (tab === null) body = <Launcher open={open} />;
   else if (frontier.state === "loading") body = <ListSkeleton />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
-  else if (tab.kind === "pulls") body = <PullList pulls={pulls} tickets={tickets} open={open} />;
+  else if (tab.kind === "pulls") body = <PullList pulls={pulls} tickets={tickets} linked={linked} open={open} />;
   else if (tab.kind === "ticket") {
-    body = <TicketDetail row={tickets?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} pulls={pulls} open={open} />;
-  } else body = <PullDetail pull={pulls?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} open={open} />;
+    body = <TicketDetail row={tickets?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} pulls={linked ? pulls : null} open={open} />;
+  } else body = <PullDetail pull={pulls?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} linked={linked} open={open} />;
 
   return (
     <aside aria-label="Side panel" className="flex h-full min-w-0 flex-col bg-background">
@@ -238,7 +253,7 @@ export function SidePanel({
           </Button>
         </Tip>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-project={project}>
+      <div className="flex min-h-0 flex-1 flex-col">
         {body}
       </div>
     </aside>
@@ -248,11 +263,6 @@ export function SidePanel({
 function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="ml-1 border px-1 font-mono text-[10px] text-muted-foreground">{children}</kbd>;
 }
-
-const isTyping = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-
-export { isTyping };
 
 function PanelTabButton({
   tab,
@@ -297,7 +307,14 @@ function PanelTabButton({
       title={title}
       onClick={onSelect}
       onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") onSelect();
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect();
+        }
+        if (event.key === "Delete" || event.key === "Backspace") {
+          event.preventDefault();
+          onClose();
+        }
       }}
       onAuxClick={(event) => {
         if (event.button === 1) onClose();
@@ -366,7 +383,7 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "/" && !isTyping(event.target)) {
+      if (event.key === "/" && !event.defaultPrevented && !typingOrBusy(event)) {
         event.preventDefault();
         ref.current?.focus();
       }
@@ -419,6 +436,14 @@ function Row({ glyph, onClick, line1, line2 }: { glyph: ReactNode; onClick: () =
 }
 
 const Sep = () => <span className="text-muted-foreground/40">·</span>;
+
+function Diffstat({ pull }: { pull: Pick<PullRowView, "additions" | "deletions"> }) {
+  return (
+    <span className="shrink-0 font-mono text-[11px]">
+      <span className="text-status-good">+{pull.additions}</span> <span className="text-status-bad">−{pull.deletions}</span>
+    </span>
+  );
+}
 
 function TicketList({ rows, problem, open }: { rows: TicketRow[] | null; problem: string | null; open: (tab: PanelTab) => void }) {
   const [query, setQuery] = useState("");
@@ -500,7 +525,17 @@ function ticketNote(row: TicketRow): string | null {
   return row.detail;
 }
 
-function PullList({ pulls, tickets, open }: { pulls: PullRowView[] | null; tickets: TicketRow[] | null; open: (tab: PanelTab) => void }) {
+function PullList({
+  pulls,
+  tickets,
+  linked,
+  open,
+}: {
+  pulls: PullRowView[] | null;
+  tickets: TicketRow[] | null;
+  linked: boolean;
+  open: (tab: PanelTab) => void;
+}) {
   const [query, setQuery] = useState("");
   const [now] = useState(() => Date.now());
   if (pulls === null) return <Quiet>The pull requests could not be read.</Quiet>;
@@ -516,8 +551,8 @@ function PullList({ pulls, tickets, open }: { pulls: PullRowView[] | null; ticke
         {pullGroups(shown).map(({ group, rows }) => (
           <section key={group}>
             <GroupHeader
-              icon={group === "drafts" ? <GitPullRequestDraft className="size-3.5" aria-hidden /> : (() => {
-                const look = CHECK_LOOK[group === "failing" ? "failing" : group === "ready" ? "green" : "testing"];
+              icon={(() => {
+                const look = PULL_GROUP_LOOK[group];
                 return <look.icon className={cn("size-3.5", look.tone)} aria-hidden />;
               })()}
               label={PULL_GROUP_WORD[group]}
@@ -537,15 +572,15 @@ function PullList({ pulls, tickets, open }: { pulls: PullRowView[] | null; ticke
                       <span className="truncate text-sm">{pull.title}</span>
                       <check.icon className={cn("size-3 shrink-0", check.tone)} aria-label={check.word} />
                       {review && <review.icon className={cn("size-3 shrink-0", review.tone)} aria-label={review.word} />}
-                      <span className="ml-auto shrink-0 font-mono text-[11px]">
-                        <span className="text-status-good">+{pull.additions}</span> <span className="text-status-bad">−{pull.deletions}</span>
+                      <span className="ml-auto">
+                        <Diffstat pull={pull} />
                       </span>
                     </>
                   }
                   line2={
                     <>
                       {pull.author && <span className="shrink-0 font-mono">{pull.author}</span>}
-                      {pull.closes.length > 0 && (
+                      {linked && pull.closes.length > 0 && (
                         <>
                           <Sep />
                           <span className="truncate" title={pull.closes.map((issue) => titleOf(issue) ?? issueRef(issue)).join(", ")}>
@@ -678,6 +713,7 @@ function TicketDetail({
             ...(note ? [[CircleDot, "Why", <span className="text-muted-foreground">{note}</span>] as [LucideIcon, string, ReactNode]] : []),
           ]}
         />
+        {pulls !== null && (
         <Section title="Pull requests" count={linked.length}>
           {linked.length === 0 && <p className="text-xs text-muted-foreground">None open.</p>}
           <div className="space-y-1">
@@ -695,20 +731,32 @@ function TicketDetail({
                   <span className="truncate text-sm">{pull.title}</span>
                   <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[11px]">
                     <check.icon className={cn("size-3", check.tone)} aria-label={check.word} />
-                    <span className="text-status-good">+{pull.additions}</span>
-                    <span className="text-status-bad">−{pull.deletions}</span>
+                    <Diffstat pull={pull} />
                   </span>
                 </button>
               );
             })}
           </div>
         </Section>
+        )}
       </div>
     </>
   );
 }
 
-function PullDetail({ pull, number, repoUrl, open }: { pull: PullRowView | null; number: number; repoUrl: string | null; open: (tab: PanelTab) => void }) {
+function PullDetail({
+  pull,
+  number,
+  repoUrl,
+  linked,
+  open,
+}: {
+  pull: PullRowView | null;
+  number: number;
+  repoUrl: string | null;
+  linked: boolean;
+  open: (tab: PanelTab) => void;
+}) {
   const back = () => open({ kind: "pulls" });
   const [now] = useState(() => Date.now());
   if (pull === null) return <Gone what={`#${number}`} back={back} />;
@@ -752,8 +800,8 @@ function PullDetail({ pull, number, repoUrl, open }: { pull: PullRowView | null;
           </p>
           <p className="mt-3 flex items-center gap-2 font-mono text-xs text-muted-foreground/80">
             <span className="truncate">{pull.head}</span>
-            <span className="ml-auto shrink-0">
-              <span className="text-status-good">+{pull.additions}</span> <span className="text-status-bad">−{pull.deletions}</span>
+            <span className="ml-auto">
+              <Diffstat pull={pull} />
             </span>
           </p>
         </div>
@@ -763,22 +811,24 @@ function PullDetail({ pull, number, repoUrl, open }: { pull: PullRowView | null;
             [Check, "Review", review ? <span className={cn("inline-flex items-center gap-1.5", review.tone)}><review.icon className="size-3.5" aria-hidden />{review.word}</span> : <span className="text-muted-foreground">None required</span>],
           ]}
         />
+        {linked && (
         <Section title="Closes" count={pull.closes.length}>
-          {pull.closes.length === 0 && <p className="text-xs text-muted-foreground">No linked ticket.</p>}
-          <div className="space-y-1">
-            {pull.closes.map((issue) => (
-              <button
-                key={issue}
-                type="button"
-                onClick={() => open({ kind: "ticket", number: issue })}
-                className="flex w-full items-center gap-2 border border-border/60 px-2.5 py-2 text-left hover:bg-accent/60"
-              >
-                <TrackerIcon className="size-3.5 text-muted-foreground" />
-                <span className="font-mono text-xs">{issueRef(issue)}</span>
-              </button>
-            ))}
-          </div>
-        </Section>
+            {pull.closes.length === 0 && <p className="text-xs text-muted-foreground">No linked ticket.</p>}
+            <div className="space-y-1">
+              {pull.closes.map((issue) => (
+                <button
+                  key={issue}
+                  type="button"
+                  onClick={() => open({ kind: "ticket", number: issue })}
+                  className="flex w-full items-center gap-2 border border-border/60 px-2.5 py-2 text-left hover:bg-accent/60"
+                >
+                  <TrackerIcon className="size-3.5 text-muted-foreground" />
+                  <span className="font-mono text-xs">{issueRef(issue)}</span>
+                </button>
+              ))}
+            </div>
+          </Section>
+        )}
       </div>
     </>
   );

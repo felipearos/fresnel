@@ -146,7 +146,8 @@ import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { isTyping, ProjectSidePanel, usePanelState } from "./side-panel";
+import { ProjectSidePanel, usePanelState } from "./side-panel";
+import { typingOrBusy } from "./key-guard";
 import { PAGE_MIN_SIZE, PANEL_SIZE } from "./side-panel-model";
 import {
   type Tone,
@@ -2001,7 +2002,7 @@ function ProjectApp({
   const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "]" && !event.metaKey && !event.ctrlKey && !event.altKey && !isTyping(event.target)) {
+      if (event.key === "]" && !event.defaultPrevented && !typingOrBusy(event)) {
         setPanel((current) => ({ ...current, open: !current.open }));
       }
     };
@@ -2033,7 +2034,7 @@ function ProjectApp({
             go={go}
             onSent={refresh}
           />
-          <SidebarInset className="h-svh overflow-hidden">
+          <SidebarInset>
             <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
               {screen.page !== "factory" && (
@@ -2082,35 +2083,43 @@ function ProjectApp({
                 snapshotAt={feed.state === "ready" ? (feed.snapshotAt ?? null) : null}
               />
             )}
+            {/*
+              The page keeps scrolling the window, as every page's scroll-to-top,
+              the router's scroll restoration and the sticky section strips
+              expect: the group and the page panel drop the library's own
+              overflow, and the side panel sticks under the header instead.
+            */}
             <ResizablePanelGroup
               orientation="horizontal"
-              className="min-h-0 flex-1"
+              className="flex-1"
+              style={{ height: "auto", overflow: "visible" }}
               defaultLayout={split.defaultLayout}
               onLayoutChanged={split.onLayoutChanged}
             >
-              <ResizablePanel id="page" minSize={PAGE_MIN_SIZE} className="flex min-w-0 flex-col overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
-              {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
-              <ProjectPageContext.Provider value={page}>
-                <Outlet />
-              </ProjectPageContext.Provider>
+              <ResizablePanel id="page" minSize={PAGE_MIN_SIZE} className="flex min-w-0 flex-col" style={{ overflow: "visible", maxHeight: "none" }}>
+                <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
+                  {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
+                  <ProjectPageContext.Provider value={page}>
+                    <Outlet />
+                  </ProjectPageContext.Provider>
 
-              <footer className="mt-auto pt-4 text-xs text-muted-foreground">
-                Refreshes every {POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at
-                its next iteration boundary; the outcome shown is what the loop recorded.
-              </footer>
-            </div>
+                  <footer className="mt-auto pt-4 text-xs text-muted-foreground">
+                    Refreshes every {POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at
+                    its next iteration boundary; the outcome shown is what the loop recorded.
+                  </footer>
+                </div>
               </ResizablePanel>
               {panelOpen && (
                 <>
-                  <ResizableHandle />
+                  <ResizableHandle withHandle />
                   <ResizablePanel
                     id="side"
                     defaultSize={PANEL_SIZE.default}
                     minSize={PANEL_SIZE.min}
                     maxSize={PANEL_SIZE.max}
                     groupResizeBehavior="preserve-pixel-size"
-                    className="min-w-0"
+                    className="sticky top-12 h-[calc(100svh-3rem)] min-w-0"
+                    style={{ maxHeight: "calc(100svh - 3rem)" }}
                   >
                     <ProjectSidePanel project={project} repoUrl={repoUrl} state={panel} setState={setPanel} />
                   </ResizablePanel>
