@@ -65,20 +65,27 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const proposing = useCommand("/api/agents/sentinel");
 
-  // The draft follows each new read only where that loses nothing: a clean
-  // draft, or one a save just landed, is replaced; one with unsaved edits
-  // keeps them and takes only `enabled` from the read, so a kill switch flipped
-  // meanwhile neither wipes the edits nor is undone by their later Save.
+  // The draft follows each new read only where that loses nothing: a draft
+  // still equal to the last read, or to the rules a save just sent, is
+  // replaced; one with edits since keeps them and takes only `enabled` from
+  // the read, so a kill switch flipped meanwhile neither wipes the edits nor is
+  // undone by their later Save. Judged against what was sent, not a flag, so
+  // a re-read that fails (and never fires this) cannot leave a later read
+  // free to replace edits made after it.
   const lastBase = useRef<SentinelForm | null>(null);
-  const reseed = useRef(true);
+  const sentDraft = useRef<SentinelForm | null>(null);
   useEffect(() => {
     if (!read) return;
     const next = formFromView(read.rules);
     const before = lastBase.current;
-    const replace = reseed.current;
-    setDraft((prev) => (prev === null || replace || (before !== null && sentinelChangedCount(prev, before) === 0) ? next : { ...prev, enabled: next.enabled }));
+    const saved = sentDraft.current;
+    setDraft((prev) =>
+      prev === null || (before !== null && sentinelChangedCount(prev, before) === 0) || (saved !== null && sentinelChangedCount(prev, saved) === 0)
+        ? next
+        : { ...prev, enabled: next.enabled },
+    );
     lastBase.current = next;
-    reseed.current = false;
+    sentDraft.current = null;
   }, [read]);
 
   const base = read ? formFromView(read.rules) : null;
@@ -146,6 +153,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
       setResult({ kind: "notice", notice: { tone: "bad", text: `Not saved: ${formProblems(draft).join("; ")}` } });
       return;
     }
+    const submitted = draft;
     setSaving(true);
     const sent = await proposing.send<Partial<ProposeSentinelResult>>({ rules });
     setSaving(false);
@@ -163,7 +171,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
     // opened shows as pending so the next save is not offered as if none were.
     // The saved draft is done with: the read replaces it.
     if (body.outcome !== "refused") {
-      reseed.current = true;
+      sentDraft.current = submitted;
       reread();
     }
   };
