@@ -209,7 +209,8 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   // Before the view is in, the families an older harness offered (the form's own fallback judge is on claude).
   const judgeRunners = view?.defaults.judgeRunners ?? ["claude", "codex"];
   const armIssues = armProblems(form.arms);
-  const judgeIssues = judgeProblems(form.judges);
+  // Checked against the harness's runners only once its view is in; the fallback list above is a guess.
+  const judgeIssues = judgeProblems(form.judges, view?.defaults.judgeRunners ?? null);
   const fieldProblem = hasFieldProblems(armIssues) || hasFieldProblems(judgeIssues);
   // Judging opens by itself when a judge field is the reason Start is off, and stays open once it
   // has: deriving it per render would fold it shut (and drop the focused input) on the keystroke that fixes the field.
@@ -219,12 +220,15 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   const setArm = (index: number, patch: Partial<RunForm["arms"][number]>) => set({ arms: form.arms.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)) });
   const setJudge = (index: number, patch: Partial<RunForm["judges"][number]>) => set({ judges: form.judges.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)) });
   // Why Start is off, said before anyone clicks: a field's own problem is beside it, the rest here.
-  const blocker = built.ok ? null : fieldProblem ? "Fix the fields marked above." : built.why;
+  // A field's problem holds Start and the Inbox even when the plan builds: a judge on a family
+  // this harness lacks builds, and only the harness would refuse it.
+  const ready = built.ok && !fieldProblem;
+  const blocker = ready ? null : fieldProblem ? "Fix the fields marked above." : built.ok ? null : built.why;
   const emptyPrs = source === "pr" && form.prs.trim() === "";
 
   const submit = async (): Promise<void> => {
     setNotice(null);
-    if (!built.ok) return;
+    if (!built.ok || !ready) return;
     const result = await start.send<EvalStartResult>({ plan: built.plan });
     onStarted();
     if (!result.ok) setNotice(<CommandNotice error={result.error} />);
@@ -240,7 +244,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   // Puts the plan in the Inbox (#872) for later; it starts nothing.
   const addToInbox = async (): Promise<void> => {
     setNotice(null);
-    if (!built.ok) return;
+    if (!built.ok || !ready) return;
     const why = reason.trim();
     const result = await add.send<EvalInboxWriteResult>(why === "" ? { plan: built.plan } : { plan: built.plan, reason: why });
     if (!result.ok) setNotice(<CommandNotice error={result.error} />);
@@ -398,9 +402,9 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
               <datalist id={modelsId}>{models.map((model) => <option key={model} value={model} />)}</datalist>
               {form.judges.map((judge, index) => (
                 <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[8rem_1fr_10rem_auto]">
-                  <Field label="Family">
+                  <Field label="Family" problem={judgeIssues[index]?.runner}>
                     <Select value={judge.runner} onValueChange={(runner) => setJudge(index, { runner })}>
-                      <SelectTrigger aria-label="Judge family"><SelectValue /></SelectTrigger>
+                      <SelectTrigger aria-label="Judge family" aria-invalid={judgeIssues[index]?.runner !== undefined}><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {judgeFamilies(judgeRunners, judge.runner).map((family) => <SelectItem key={family.value} value={family.value}>{family.label}</SelectItem>)}
                       </SelectContent>
@@ -451,11 +455,11 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
         </div>
         {notice !== null && <div className="text-xs">{notice}</div>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" disabled={!built.ok || start.disabled || start.pending} title={start.why ?? blocker ?? undefined} onClick={() => void submit()}>
+          <Button size="sm" disabled={!ready || start.disabled || start.pending} title={start.why ?? blocker ?? undefined} onClick={() => void submit()}>
             {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start"}
           </Button>
           {!inboxOpen && (
-            <Button size="sm" variant="outline" disabled={!built.ok || add.disabled} title={add.why ?? blocker ?? "Keep this plan in the Inbox to start later"} onClick={() => setInboxOpen(true)}>
+            <Button size="sm" variant="outline" disabled={!ready || add.disabled} title={add.why ?? blocker ?? "Keep this plan in the Inbox to start later"} onClick={() => setInboxOpen(true)}>
               Add to inbox…
             </Button>
           )}
@@ -465,7 +469,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
         {inboxOpen && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
             <Input className="h-8 max-w-72 text-xs" placeholder="Why (optional)" aria-label="Why add to the inbox" value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />
-            <Button size="sm" variant="outline" disabled={!built.ok || add.disabled || add.pending} onClick={() => void addToInbox()}>
+            <Button size="sm" variant="outline" disabled={!ready || add.disabled || add.pending} onClick={() => void addToInbox()}>
               {add.queued ? "Waiting for the machine…" : add.pending ? "Adding…" : "Add"}
             </Button>
             <Button size="sm" variant="ghost" disabled={add.pending} onClick={() => setInboxOpen(false)}>Cancel</Button>

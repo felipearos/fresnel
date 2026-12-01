@@ -167,6 +167,9 @@ export function parsePrs(text: string): number[] | null {
   return [...new Set(parts.map(Number))];
 }
 
+/** An OpenCode model id: `provider/model`, the form the harness's panel parser takes. */
+const OPENCODE_MODEL = /^[^/\s]+\/\S+$/;
+
 /**
  * The plan the form sends, or the first thing wrong with it. Only what the
  * page can judge is judged here; whether it would run is the harness's
@@ -248,6 +251,8 @@ function sharedPlan(form: RunForm): { ok: true; plan: Record<string, unknown> } 
   for (const judge of form.judges) {
     if (judge.model.trim() === "") return { ok: false, why: "Every judge names a model." };
     const name = judge.name.trim() || judge.model.trim();
+    // The harness refuses it too; refused here so neither Start nor the Inbox sends a plan it would reject.
+    if (judge.runner === "opencode" && !OPENCODE_MODEL.test(judge.model.trim())) return { ok: false, why: `Judge ${name}: OpenCode names a model provider/model.` };
     if (judges.has(name)) return { ok: false, why: `Two judges are named ${name}; name one.` };
     judges.add(name);
   }
@@ -963,15 +968,21 @@ export function armProblems(arms: readonly ArmForm[]): { name?: string; overlay?
   });
 }
 
-/** Each judge's own problems: a model, and a name (or, unnamed, a model) no earlier judge has. */
-export function judgeProblems(judges: readonly JudgeForm[]): { model?: string; name?: string }[] {
+/**
+ * Each judge's own problems: a family the harness can judge on (when its
+ * `judgeRunners` are known), a model, and a name (or, unnamed, a model) no
+ * earlier judge has. A judge restored from an older form may be on a runner
+ * this harness does not offer: it stays in the picker, marked, until changed.
+ */
+export function judgeProblems(judges: readonly JudgeForm[], judgeRunners: readonly string[] | null = null): { runner?: string; model?: string; name?: string }[] {
   const seen = new Set<string>();
   return judges.map((judge) => {
-    const problems: { model?: string; name?: string } = {};
+    const problems: { runner?: string; model?: string; name?: string } = {};
+    if (judgeRunners !== null && !judgeRunners.includes(judge.runner)) problems.runner = "This harness cannot judge on it; pick another";
     const model = judge.model.trim();
     if (model === "") problems.model = "Name a model";
     // The harness refuses it too; said here so the form does not wait for the start to find out.
-    else if (judge.runner === "opencode" && !/^[^/\s]+\/\S+$/.test(model)) problems.model = "OpenCode names a model provider/model";
+    else if (judge.runner === "opencode" && !OPENCODE_MODEL.test(model)) problems.model = "OpenCode names a model provider/model";
     const name = judge.name.trim() || model;
     if (name !== "" && seen.has(name)) problems.name = `Another judge is named ${name}; name this one`;
     if (name !== "") seen.add(name);

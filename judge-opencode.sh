@@ -71,12 +71,18 @@ try:
     with open(sys.argv[1]) as f:
         auth = json.load(f)
 except Exception:
-    sys.exit(1)
+    sys.exit(5)
 entry = auth.get(sys.argv[2]) if isinstance(auth, dict) else None
 if not isinstance(entry, dict):
     sys.exit(1)
 sys.exit(0 if entry.get("type") == "api" else 4)
 ' "$HOST_AUTH" "$PROVIDER" || AUTH_STATUS=$?
+if [ "$AUTH_STATUS" -eq 5 ]; then
+  # Not "no credential": a half-written or corrupt file would send the
+  # operator to add a key that is already there.
+  echo "judge-opencode: ${HOST_AUTH} is not readable JSON" >&2
+  exit 2
+fi
 if [ "$AUTH_STATUS" -eq 4 ]; then
   echo "judge-opencode: the ${PROVIDER} credential in ${HOST_AUTH} is not an API key; a judge takes only one (an OAuth refresh in the sandbox would spend the host's token)" >&2
   exit 2
@@ -127,6 +133,11 @@ BWRAP_ARGS=(
   --setenv OPENCODE_CONFIG /ralph-opencode/opencode-judge.jsonc
   --setenv OPENCODE_DISABLE_AUTOUPDATE 1
   --setenv OPENCODE_DISABLE_PRUNE 1
+  # The startup safeguards opencode-run.sh gives every stage: a catalogue
+  # fetch or the native file watcher can stall before the first request, and
+  # a judge that stalls there times out into an abstention.
+  --setenv OPENCODE_DISABLE_MODELS_FETCH 1
+  --setenv OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER 1
   # Either would layer a host config over the judge's rails.
   --unsetenv OPENCODE_CONFIG_DIR
   --unsetenv OPENCODE_CONFIG_CONTENT

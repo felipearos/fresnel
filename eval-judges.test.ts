@@ -55,7 +55,7 @@ describe.skipIf(!bwrapUsable())("codexJudge", () => {
     const call = codexJudge({ model: "m", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env: { ...env, CODEX_HOME: join(dir, "nowhere") } });
     expect(await call("p")).toEqual({
       ok: false,
-      reason: expect.stringMatching(/^judge run failed: exit 2 \(no sandbox: judge-codex: .* has no auth\.json to mount\)$/),
+      reason: expect.stringMatching(/^judge run failed: exit 2 \(judge-codex: .* has no auth\.json to mount\)$/),
     });
     expect(readFileSync(join(dir, "judge.log"), "utf8")).toMatch(/has no auth\.json/);
   });
@@ -91,13 +91,14 @@ function opencodeFixture(provider = "opencode-go", type = "api") {
     "auth=\"$(test -f \"$XDG_DATA_HOME/opencode/auth.json\" && echo mounted || echo missing)\"",
     // What the real binary is handed: its model, the JSON stream, the judge's rails, and no permission override.
     "args=\"$*\"; rails=\"${OPENCODE_CONFIG:-}\"; perm=\"${OPENCODE_PERMISSION:-unset}\"",
-    "export first seen auth args rails perm",
+    "startup=\"${OPENCODE_DISABLE_MODELS_FETCH:-unset}/${OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER:-unset}\"",
+    "export first seen auth args rails perm startup",
     // python3 writes the events, so the stub never hand-escapes JSON inside JSON.
     "python3 -I -c '",
     "import json, os",
     "text = json.dumps({\"first\": os.environ[\"first\"], \"secret\": os.environ[\"seen\"], \"cwd\": os.getcwd(),",
     "                   \"home\": sorted(os.listdir(os.environ[\"HOME\"])), \"auth\": os.environ[\"auth\"],",
-    "                   \"args\": os.environ[\"args\"], \"rails\": os.environ[\"rails\"], \"perm\": os.environ[\"perm\"]})",
+    "                   \"args\": os.environ[\"args\"], \"rails\": os.environ[\"rails\"], \"perm\": os.environ[\"perm\"], \"startup\": os.environ[\"startup\"]})",
     "print(json.dumps({\"type\": \"step_start\", \"part\": {\"messageID\": \"m1\"}}))",
     "print(json.dumps({\"type\": \"text\", \"part\": {\"messageID\": \"m1\", \"type\": \"text\", \"text\": text}}))",
     "'",
@@ -118,6 +119,7 @@ describe.skipIf(!bwrapUsable())("opencodeJudge", () => {
       expect(JSON.parse(answer.text)).toEqual({
         first: "You are judging candidate changes.", secret: "unreadable", cwd: "/tmp/judge", home: [], auth: "mounted",
         args: "run --pure --format json -m opencode-go/kimi-k3 --dir /tmp/judge", rails: "/ralph-opencode/opencode-judge.jsonc", perm: "unset",
+        startup: "1/1",
       });
     }
   });
@@ -128,6 +130,15 @@ describe.skipIf(!bwrapUsable())("opencodeJudge", () => {
     const answer = await call("p");
     expect(answer.ok).toBe(false);
     if (!answer.ok) expect(answer.reason).toMatch(/exit 2 .*no .*opencode-go/);
+  });
+
+  it("says the auth file is corrupt, not that its key is missing, when auth.json is not JSON", async () => {
+    const { dir, env } = opencodeFixture();
+    writeFileSync(join(String(env.XDG_DATA_HOME), "opencode", "auth.json"), "{\"opencode-go\": {\"type\": \"api\"");
+    const call = opencodeJudge({ model: "opencode-go/x", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env });
+    const answer = await call("p");
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.reason).toMatch(/exit 2 \(judge-opencode: .*auth\.json is not readable JSON\)$/);
   });
 
   it("abstains rather than run on an OAuth credential, whose refresh would spend the host's token", async () => {

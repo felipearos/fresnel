@@ -44,6 +44,7 @@ describe("buildPlan", () => {
     [{ arms: [{ name: "x", lineup: "live", overlay: "rel/dir" }] }, "absolute path"],
     [{ judges: [] }, "Add at least one judge"],
     [{ judges: [{ name: "", runner: "claude" as const, model: "m" }, { name: "", runner: "codex" as const, model: "m" }] }, "Two judges are named m"],
+    [{ judges: [{ name: "oc", runner: "opencode" as const, model: "kimi-k2" }] }, "Judge oc: OpenCode names a model provider/model"],
     [{ repo: "app" }, "owner/name"],
   ])("says what is wrong before sending: %#", (over, why) => {
     const built = buildPlan(form(over));
@@ -881,6 +882,13 @@ describe("armProblems and judgeProblems", () => {
       { name: "a", runner: "opencode", model: "claude-opus-5-5" },
       { name: "b", runner: "opencode", model: "moonshotai/kimi-k2" },
     ])).toEqual([{ model: "OpenCode names a model provider/model" }, {}]);
+  });
+
+  it("marks a judge on a family this harness cannot judge on, once its runners are known (#8)", () => {
+    const judges = [{ name: "oc", runner: "opencode", model: "openai/gpt-5.5" }, { name: "c", runner: "claude", model: "claude-opus-5-5" }];
+    expect(judgeProblems(judges, ["claude", "codex"])).toEqual([{ runner: "This harness cannot judge on it; pick another" }, {}]);
+    expect(judgeProblems(judges, ["claude", "opencode", "codex"])).toEqual([{}, {}]);
+    expect(judgeProblems(judges)).toEqual([{}, {}]);
   });
 });
 

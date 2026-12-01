@@ -93,7 +93,9 @@ function sandboxedJudge(script: string, opts: JudgeCallOptions & { model: string
       if (why !== null) return finish({ ok: false, reason: why });
       if (code !== 0) {
         const line = lastJudgeLine(stderr);
-        const detail = code === 2 ? ` (no sandbox: ${line ?? "see the judge log"})` : line === null ? "" : ` (${line})`;
+        // The judge's own line names its cause (a missing sandbox, a missing key, a corrupt auth file);
+        // only an exit 2 with none falls back to the sandbox, the one cause every judge script shares.
+        const detail = line !== null ? ` (${line})` : code === 2 ? " (no sandbox: see the judge log)" : "";
         return finish({ ok: false, reason: `judge run failed: exit ${code}${detail}` });
       }
       if (!existsSync(answer)) return finish({ ok: false, reason: "judge wrote no answer" });
