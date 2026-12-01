@@ -29,7 +29,7 @@ import { createRecordingExecutor, matches, type Answer, type Matcher, type Recor
 export const CLI_DIR = join(__dirname, "..");
 /** The bun the world's adapter is told to use. A fixed fake string: nothing resolves or runs it. */
 export const BUN = "bun";
-/** The python the world's adapter runs `usage.py` under; as fake as {@link BUN}. */
+/** The python the world's adapter runs `usage/usage.py` under; as fake as {@link BUN}. */
 export const PYTHON = "python3";
 /** Where the journal and learnings git reads point (`-C <home>`); never a real repository. */
 export const JOURNAL_HOME = "/journal-home";

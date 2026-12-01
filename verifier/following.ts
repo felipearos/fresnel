@@ -19,7 +19,7 @@
  * Anything that does not match is ignored, never thrown on: one odd record
  * must not blank the whole panel.
  */
-import { projectRoot } from "../paths";
+import { projectRoot } from "../loop/paths";
 import { emptyStore, loadStore, storePathFromGit, type WatchStore } from "./watches";
 
 export const FOLLOWING_VERSION = 1 as const;

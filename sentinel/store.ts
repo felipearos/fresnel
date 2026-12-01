@@ -10,7 +10,7 @@
  *
  * The leases exist because two gates on one host must never hand one issue to
  * two sessions. The gate exits once it hands an issue over, so a lease names
- * the SUPERVISOR, and the heartbeat (`role-leases.ts`) renews it while the
+ * the SUPERVISOR, and the heartbeat (`roles/role-leases.ts`) renews it while the
  * session runs; a lease past its expiry means the holder is gone, not slow.
  *
  * The day ledger counts the tickets filed per UTC day, so the gate can hold
@@ -21,7 +21,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { SentinelMode } from "../project-config";
+import type { SentinelMode } from "../loop/project-config";
 import type { Candidate, Evidence, ReporterKind } from "../reporter/types";
 
 export const SENTINEL_ISSUES_VERSION = 1 as const;
@@ -110,7 +110,7 @@ export interface Recurrence {
   comments: RecurrenceComment[];
 }
 
-/** One holder of an issue lease; the shape `role-leases.ts` renews in any store with `leases`. */
+/** One holder of an issue lease; the shape `roles/role-leases.ts` renews in any store with `leases`. */
 export interface Lease {
   run: string;
   loop: string;
@@ -430,7 +430,7 @@ type Alive = (holder: { pid: number; host: string }) => boolean;
 const thisHost = (): string => process.env.HOSTNAME ?? hostname();
 
 /**
- * Copied from `verifier/watches.ts#holderAlive` (itself `role-leases.ts`'s):
+ * Copied from `verifier/watches.ts#holderAlive` (itself `roles/role-leases.ts`'s):
  * a pid recorded on another host means nothing here, so that holder is alive
  * and left to its expiry. Change those and change this with them.
  */

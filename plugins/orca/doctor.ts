@@ -39,7 +39,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { DISABLE_REPAIR, type DoctorCheck, type DoctorRepair, type DoctorStep, type LoopIdentity } from "../../plugin-doctor";
+import { DISABLE_REPAIR, type DoctorCheck, type DoctorRepair, type DoctorStep, type LoopIdentity } from "../plugin-doctor";
 import { reconcileOrcaConsumerBinding, resolveOrcaConsumer, type AdapterBindingIdentity } from "./binding";
 import { invokeOrca, orcaCli, type Called } from "./cli";
 import {

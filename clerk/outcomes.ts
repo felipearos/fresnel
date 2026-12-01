@@ -38,7 +38,7 @@
  * the save, or a rerun, posts it once; a Slack failure is a note, and the
  * reply is tried again on the next poll.
  */
-import { clerkJira, type ClerkRules } from "../project-config";
+import { clerkJira, type ClerkRules } from "../loop/project-config";
 import { MOVED_LABEL, INTAKE_LABEL, isPlaceholderKey } from "./apply";
 import type { ThreadReplies } from "./apply";
 import { ownsTicket, reportsByKey } from "./confirm";

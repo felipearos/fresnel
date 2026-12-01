@@ -39,7 +39,7 @@ import {
   type LifecycleEvent,
 } from "./lifecycle";
 import { ORCA_BINDING_RELATIVE_PATH } from "./binding";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("runs the Orca lifecycle hooks through bash and bun");
 
@@ -619,7 +619,7 @@ describe("mirroring a run", () => {
   });
 
   it("refuses a stage or stop the durable record would have thrown away", () => {
-    // Both mirrors are fed by one `record()` call site. `loop-state.ts` writes
+    // Both mirrors are fed by one `record()` call site. `loop/loop-state.ts` writes
     // NOTHING for a value outside its roster, so a mirror that accepted one
     // would put an event on the board the durable record does not have — and a
     // bad `--stop` in particular would be mirrored as a *success*, since

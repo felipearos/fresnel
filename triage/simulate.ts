@@ -23,7 +23,7 @@ import {
   type OpenPullRequest,
   type RawIssue,
 } from "../frontier/next-tasks";
-import { leasePathFromGit, readLeaseStore } from "../claim-lease";
+import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import { applySection, issueBodyWithOpMarker } from "./body";
 import { orderOps } from "./order";
 import { isRefLabelOp, type ApplyOp, type TriagePlan } from "./plan";

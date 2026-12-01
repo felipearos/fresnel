@@ -18,7 +18,7 @@ const narrowVersion = (value: unknown): { version: number } => {
 const surface = (overrides: Partial<CliSurface<{ version: number }>> = {}): CliSurface<{ version: number }> =>
   ({
     contract: "state",
-    script: "loop-state.ts",
+    script: "loop/loop-state.ts",
     args: ["--json"],
     narrow: narrowVersion,
     degrade: "loud",
@@ -49,7 +49,7 @@ describe("invocation", () => {
     await reader.read(surface(), { ...call, args: ["--loop", "x"], input: "secret" });
     expect(rec.calls[0]!.invocation).toEqual({
       command: "/bin/bun",
-      args: ["/h/loop-state.ts", "--json", "--loop", "x"],
+      args: ["/h/loop/loop-state.ts", "--json", "--loop", "x"],
       cwd: "/w",
       env: { A: "1" },
       input: "secret",
@@ -72,7 +72,7 @@ describe("classification", () => {
     const error = await reader.read(surface(), call).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(RalphUnavailableError);
     expect((error as RalphUnavailableError).detail).toBe("boom");
-    expect((error as RalphUnavailableError).command).toBe("/bin/bun /h/loop-state.ts --json");
+    expect((error as RalphUnavailableError).command).toBe("/bin/bun /h/loop/loop-state.ts --json");
   });
 
   it("reads a null status as unavailable, naming the status when stderr is empty", async () => {

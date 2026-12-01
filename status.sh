@@ -11,17 +11,17 @@
 set -uo pipefail
 RALPH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 # shellcheck source=project.sh
-. "${RALPH_HOME}/project.sh"
+. "${RALPH_HOME}/loop/project.sh"
 
 # The repository comes from the project's committed `.ralph/config.json`; a
 # panel for a project with no valid config still shows its local state.
-if PROJECT_EXPORTS="$(bun "${RALPH_HOME}/project-config.ts" --export 2>/dev/null)"; then
+if PROJECT_EXPORTS="$(bun "${RALPH_HOME}/loop/project-config.ts" --export 2>/dev/null)"; then
   eval "$PROJECT_EXPORTS"
 fi
 REPO="${RALPH_PROJECT_REPO:-}"
 
 # The roster is the project's: `loops` in its `.ralph/config.json`, exported
-# above as RALPH_PROJECT_LOOPS by the same `project-config.ts` the claim fence
+# above as RALPH_PROJECT_LOOPS by the same `loop/project-config.ts` the claim fence
 # reads it through. A second copy in this script is how the Claimed panel comes
 # to omit a loop: the panel whose entire job is "who has what" is the worst
 # place for a roster that silently runs one name short. The fallback keeps a
@@ -68,24 +68,24 @@ show() {
   # panel below is exactly what this script printed before the record existed —
   # so the fallback is the whole rest of this function, unchanged.
   local state_panel
-  state_panel="$(bun "${RALPH_HOME}/loop-state.ts" status 2>/dev/null || true)"
+  state_panel="$(bun "${RALPH_HOME}/loop/loop-state.ts" status 2>/dev/null || true)"
   if [ -n "$state_panel" ]; then
     printf '%s\n' "$state_panel"
   else
-    dim "no durable state panel (${RALPH_HOME}/loop-state.ts did not run) — process table only"
+    dim "no durable state panel (${RALPH_HOME}/loop/loop-state.ts did not run) — process table only"
   fi
   # Which plugins this loop has on, and whether each is well: one health line,
   # then each enabled plugin's own panel lines indented under it. A plugin is a
   # display of, or a second way into, the record above, so when one is down the
   # panel has to say it is the plugin and not the loop.
   local plugin_line
-  plugin_line="$(bun "${RALPH_HOME}/plugins.ts" status --line 2>/dev/null || true)"
+  plugin_line="$(bun "${RALPH_HOME}/plugins/plugins.ts" status --line 2>/dev/null || true)"
   [ -n "$plugin_line" ] && printf '%s\n' "$plugin_line"
   # And what an operator has told it. A loop showing as `blocked` in the panel
   # above is either waiting on the frontier or held by an operator, and those
   # need different people: this line is the only place that says which.
   local control_line
-  control_line="$(bun "${RALPH_HOME}/controls.ts" status --line 2>/dev/null || true)"
+  control_line="$(bun "${RALPH_HOME}/loop/controls.ts" status --line 2>/dev/null || true)"
   [ -n "$control_line" ] && printf '%s\n' "$control_line"
   local sup suplog pid argv
   # Two filters, because `pgrep -f` alone is wrong twice over. It is
@@ -161,11 +161,11 @@ show() {
   # after a restart wants the denial from the run that died, which scoping to
   # `RALPH_RUN_ID` — unset in this shell anyway — would hide.
   local failures
-  failures="$(bun "${RALPH_HOME}/runner-failure.ts" status 2>/dev/null || true)"
+  failures="$(bun "${RALPH_HOME}/runners/runner-failure.ts" status 2>/dev/null || true)"
   if [ -n "$failures" ]; then
     printf '%s\n' "$failures"
   else
-    dim "no runner failure record (${RALPH_HOME}/runner-failure.ts did not run)"
+    dim "no runner failure record (${RALPH_HOME}/runners/runner-failure.ts did not run)"
   fi
 
   head_ "Claimed"
@@ -230,7 +230,7 @@ show() {
     tail -n +2 .ralph/logs/usage-ledger.tsv | tail -3 |
       awk -F'\t' '{printf "  %-28s %.1fk in / %.1fk out  %s\n", substr($5, 1, 28), ($7 + $9 + $10 + $11) / 1000, $8 / 1000, $6}'
   else
-    dim "no usage ledger yet — ${RALPH_HOME}/usage.py writes it once an iteration runs"
+    dim "no usage ledger yet — ${RALPH_HOME}/usage/usage.py writes it once an iteration runs"
   fi
 
   head_ "Journal"

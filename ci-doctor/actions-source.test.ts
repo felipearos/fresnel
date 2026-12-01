@@ -10,9 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { HelperError } from "../bk-log";
-import type { ActionsJob, ActionsRun } from "../gh-actions-log";
-import type { Gh } from "../pr-wait";
+import { HelperError } from "../ci/bk-log";
+import type { ActionsJob, ActionsRun } from "../ci/gh-actions-log";
+import type { Gh } from "../ci/pr-wait";
 import { fakeActions, type FakeActions } from "./actions-fake";
 import { actionsSource, buildOf } from "./actions-source";
 import { eligibility } from "./revert";

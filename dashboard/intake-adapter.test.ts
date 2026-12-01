@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The intake adapter (felipearos/ralph#459): the real `clerk-intake.ts` run
+ * The intake adapter (felipearos/ralph#459): the real `clerk/clerk-intake.ts` run
  * against a scratch intake project, its narrowing, its cache, and a CLI that
  * cannot run being an unavailable view instead of a throw. Then the local
  * route over it: GET only, and the session always `local`.
@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { createIntakeAdapter, emptyIntake, emptyMetrics, INTAKE_CACHE_MS, narrowIntake, narrowMetrics, type IntakeAdapter } from "./intake-adapter";
 import { handleIntakeRoute } from "./intake-routes";
 import { createRecordingExecutor, type RecordingExecutor } from "./recording-executor";
@@ -51,8 +51,8 @@ describe("the intake adapter over the real CLI", () => {
 });
 
 describe("the intake adapter over an injected executor", () => {
-  const TICKETS = ["/h/clerk-intake.ts", "--json"];
-  const METRICS = ["/h/clerk-intake.ts", "--metrics", "--json"];
+  const TICKETS = ["/h/clerk/clerk-intake.ts", "--json"];
+  const METRICS = ["/h/clerk/clerk-intake.ts", "--metrics", "--json"];
   const intakeOf = (recorder: RecordingExecutor, now: () => number = () => 0) =>
     createIntakeAdapter({ cliDir: "/h", bunPath: "/bin/bun", project: { root: "/w/clara" }, exec: recorder.exec, now });
   const ok = (value: unknown) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
@@ -76,7 +76,7 @@ describe("the intake adapter over an injected executor", () => {
   });
 
   it("is an unavailable view with the reason when the CLI exits non-zero", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/clerk-intake.ts"] }, { status: 1, stdout: "", stderr: "sin config\n" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/clerk/clerk-intake.ts"] }, { status: 1, stdout: "", stderr: "sin config\n" });
     const adapter = intakeOf(recorder, () => Date.parse("2026-11-03T00:00:00.000Z"));
     expect(await adapter.tickets()).toEqual(emptyIntake("No se pudo leer el clerk: sin config"));
     const metrics = await adapter.metrics();
@@ -84,7 +84,7 @@ describe("the intake adapter over an injected executor", () => {
   });
 
   it("is an unavailable view when the CLI does not print JSON", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/clerk-intake.ts"] }, { status: 0, stdout: "hola", stderr: "" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/clerk/clerk-intake.ts"] }, { status: 0, stdout: "hola", stderr: "" });
     const adapter = intakeOf(recorder);
     expect(await adapter.tickets()).toMatchObject({ available: false, reason: "clerk-intake.ts no imprimió JSON." });
     expect(await adapter.metrics()).toMatchObject({ available: false, reason: "clerk-intake.ts no imprimió JSON." });

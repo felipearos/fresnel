@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { Buildkite, HelperError, type Job } from "../bk-log";
+import { Buildkite, HelperError, type Job } from "../ci/bk-log";
 import { classify, checkIncidents, pathsIn, touches } from "./classify";
 import { ORG, PIPELINE, fakeBuildkite, loadBuilds, loadGit, replayGit, type FakeBuildkite } from "./fixture-replay";
 import {

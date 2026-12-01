@@ -12,10 +12,10 @@
  * (`readRule`, `duplicateTarget`). That is what lets the whole rule set be
  * tested without a network.
  */
-import { latestBlockReason, rescuableBlock, withoutEmphasis, type IssueComment } from "../block-reason";
+import { latestBlockReason, rescuableBlock, withoutEmphasis, type IssueComment } from "../claims/block-reason";
 import { READY_LABEL, SPEC_LABEL, URGENT_LABEL, stuckLabelFor, type Ticket } from "../frontier/next-tasks";
-import { sectionIfPresent } from "../sections";
-import type { PlanFences } from "../frontier-gate";
+import { sectionIfPresent } from "../prompts/sections";
+import type { PlanFences } from "../frontier/frontier-gate";
 import {
   BLOCKED_SUFFIX,
   DEFAULT_UNBLOCK_DAYS,
@@ -25,7 +25,7 @@ import {
   leadsWithUnblock,
   rescueBar,
   unblockLead,
-} from "../triage-marker";
+} from "./triage-marker";
 import { KEYED_INTAKE_OUTCOMES } from "./intake";
 import { plannedWrites } from "./order";
 import { DUPLICATE_LABEL, unblockFor, type SectionHeading, type TriageOp, type TriagePlan } from "./plan";
@@ -357,7 +357,7 @@ const coderBlocks = (ticket: Ticket, coders: readonly string[]): string[] =>
 
 /**
  * Text as a QUOTE of it would read: markdown blockquote markers dropped at any
- * depth, emphasis dropped the way `block-reason.ts` drops it, and whitespace
+ * depth, emphasis dropped the way `claims/block-reason.ts` drops it, and whitespace
  * folded like `normalise`.
  *
  * Blockquotes, because the triager is told to quote the text it replaces, and

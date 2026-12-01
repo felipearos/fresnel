@@ -57,7 +57,7 @@ import { ONBOARDING_SURFACE } from "./onboarding-adapter";
 import { RECORDS_SURFACE } from "./records-adapter";
 import { USAGEBAR_SURFACE } from "./usagebar-adapter";
 import { createReconcileAdapter, RECONCILE_SURFACE } from "./reconcile";
-import { NOTIFICATION_KINDS } from "../push-notification";
+import { NOTIFICATION_KINDS } from "../loop/push-notification";
 import { createHandbackAdapter, HANDBACK_SURFACE, PUBLISH_ENV } from "./chat-handback-adapter";
 import { createRecordingExecutor } from "./recording-executor";
 import { RELAY_ROUTES } from "./remote/relay";
@@ -95,12 +95,12 @@ const ALLOWED: Record<string, string[]> = {
   "cli-read.ts": ["node:path", "./contracts", "./executor"],
   // The executor port: the one module that spawns for the adapters.
   "executor.ts": ["node:child_process", "./contracts"],
-  // `../learnings` is the learnings file format, parsed by the same leaf the
+  // `../records/learnings` is the learnings file format, parsed by the same leaf the
   // loop's reader and the journal publisher use — so the dashboard can never
   // disagree with them about what an open entry is. That module imports
   // NOTHING, so there is no loop code behind it and no state; the git reads
   // stay in the adapter, where the command surface is pinned.
-  "learnings.ts": ["../learnings", "./contracts"],
+  "learnings.ts": ["../records/learnings", "./contracts"],
   // Usage tails logs in a dedicated read-only worker, never a subprocess.
   "usage.ts": ["node:fs", "node:path", "node:worker_threads", "./contracts"],
   "usage-worker.ts": ["node:worker_threads", "./usage"],
@@ -115,15 +115,15 @@ const ALLOWED: Record<string, string[]> = {
   // dispatch reads, and can still reach no ralph TypeScript module.
   "control-adapter.ts": ["node:fs", "node:path", "./adapter", "./command-requests", "./contracts", "./executor"],
   "dispatch.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter"],
-  // `../paths` only resolves the harness and project directories; it runs no
+  // `../loop/paths` only resolves the harness and project directories; it runs no
   // loop code and holds no state, so it does not cross the process boundary.
   // `./build` bundles the React shell in memory; it runs no loop code either.
   // The two `../lineup/*` imports build the lineup editor's adapter, whose own
-  // boundary test pins that it reaches `models.ts` by CLI and never a loop.
+  // boundary test pins that it reaches `models/models.ts` by CLI and never a loop.
   "server.ts": [
     "../lineup/adapter",
     "../lineup/config",
-    "../paths",
+    "../loop/paths",
     "./adapter",
     "./agents",
     "./agents-routes",
@@ -214,7 +214,7 @@ const ALLOWED: Record<string, string[]> = {
   // a checkout's `.git` for the project's id and runs no subprocess. The id
   // rule is the harness's `../project-id` (fs/path only, no loop code), so a
   // loop and the registry agree on what a project is called.
-  "projects.ts": ["node:fs", "node:path", "../project-id", "./contracts"],
+  "projects.ts": ["node:fs", "node:path", "../loop/project-id", "./contracts"],
   // The shell build. `writeShell` writes the bundle into the directory it is
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.
@@ -266,18 +266,18 @@ const ALLOWED: Record<string, string[]> = {
   // route. Neither reaches a plugin but through that script.
   "doctor-adapter.ts": ["node:path", "./adapter", "./contracts", "./control-adapter"],
   "doctor-routes.ts": ["./command-requests", "./contracts", "./control-routes", "./doctor-adapter"],
-  // Jav: reaches `jav.ts` by CLI only, and its route is a thin shell over that.
+  // Jav: reaches `models/jav.ts` by CLI only, and its route is a thin shell over that.
   "jav-adapter.ts": ["node:path", "./cli-read", "./contracts", "./executor"],
   "jav-routes.ts": ["./jav-adapter"],
-  // The intake page (#459): reaches `clerk-intake.ts` by CLI only, two
+  // The intake page (#459): reaches `clerk/clerk-intake.ts` by CLI only, two
   // read-only argv shapes, and its route is GET over that and nothing else.
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
   "intake-routes.ts": ["./contracts", "./intake-adapter"],
-  // The project's sleep: reaches `project-sleep.ts` by CLI only, three verbs,
+  // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
   // and its route validates a body and calls one of them.
   "project-sleep-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "project-sleep-routes.ts": ["./command-requests", "./contracts", "./project-sleep-adapter"],
-  // The host's Claude accounts: reaches `claude-account.ts` by CLI only, one
+  // The host's Claude accounts: reaches `runners/claude-account.ts` by CLI only, one
   // read and five writes, and its route validates a body and calls one.
   "claude-accounts-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "claude-accounts-routes.ts": ["./claude-accounts-adapter", "./command-requests", "./contracts"],
@@ -398,12 +398,12 @@ describe("the GUI imports no ralph TypeScript", () => {
   it("pins that the leaf the learnings panel reaches across for really imports nothing", () => {
     // `learnings.ts` is allow-listed above on the stated ground that it imports
     // NOTHING, so no loop code and no state sits behind it. The allow-list
-    // cannot check that — `../learnings` is outside `dashboard/` and does not
+    // cannot check that — `../records/learnings` is outside `dashboard/` and does not
     // match the `ralph/` grep below — so one `import … from "./paths"` added to
     // it later would hand the dashboard the whole harness module graph with
     // this file still green. Every other reach-across here is pinned by a
     // positive assertion; this is that assertion.
-    expect(importsOf(readFileSync(join(HERE, "..", "learnings.ts"), "utf8"))).toEqual([]);
+    expect(importsOf(readFileSync(join(HERE, "..", "records/learnings.ts"), "utf8"))).toEqual([]);
   });
 
   it("does not cross the process boundary by import", () => {
@@ -509,10 +509,10 @@ describe("the remote bridge's surface", () => {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(code(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)|\bexec(File)?(Sync)?\(/);
     }
-    // The one spawn on the bridge's side is `processRedactor`'s `bun runner-failure.ts redact`.
+    // The one spawn on the bridge's side is `processRedactor`'s `bun runners/runner-failure.ts redact`.
     const scrub = code("remote/scrub.ts");
     expect(scrub.match(/\bspawn\(/g)).toHaveLength(1);
-    expect(scrub).toMatch(/const REDACT_SCRIPT = "runner-failure\.ts";/);
+    expect(scrub).toMatch(/const REDACT_SCRIPT = "runners\/runner-failure\.ts";/);
     expect(scrub).toMatch(/const REDACT_ARGS = \["redact"\] as const;/);
   });
 
@@ -587,8 +587,8 @@ describe("the remote bridge's surface", () => {
 describe("the intake page's surface (#459)", () => {
   it("is two read-only argv shapes of clerk-intake.ts, served by GET alone", () => {
     expect(INTAKE_SURFACE).toEqual({
-      tickets: { script: "clerk-intake.ts", args: ["--json"] },
-      metrics: { script: "clerk-intake.ts", args: ["--metrics", "--json"] },
+      tickets: { script: "clerk/clerk-intake.ts", args: ["--json"] },
+      metrics: { script: "clerk/clerk-intake.ts", args: ["--metrics", "--json"] },
     });
     // Whether it can spawn is the import check in "spawns nothing itself"
     // below; this pins that it writes no file of its own.
@@ -616,11 +616,11 @@ describe("the declared read surfaces are a closed list", () => {
   // The Jav page's one write: it saves the operator's edited config. It is
   // declared beside the reads so the list stays closed. The project's sleep
   // and wake are the other two: each sets or clears the one sleep marker
-  // through `project-sleep.ts`, and touches nothing else. Filing a learning is
+  // through `loop/project-sleep.ts`, and touches nothing else. Filing a learning is
   // the last: one named entry through `findings.ts file`, which publishes it.
   // The Claude accounts' five writes edit the host's account registry, an
   // account's limit mark or the project's override, each through one verb of
-  // `claude-account.ts`; its `login` writes nothing but opens a terminal on
+  // `runners/claude-account.ts`; its `login` writes nothing but opens a terminal on
   // this host, so it is declared with them, never among the reads.
   const WRITES = [
     "jav.save",
@@ -677,14 +677,14 @@ describe("the declared read surfaces are a closed list", () => {
   it("pins every argv, written out rather than derived from the constants", () => {
     const argv = Object.fromEntries(Object.entries(declared).map(([name, value]) => [name, argvOf(value)]));
     expect(argv).toEqual({
-      "runtime.loopState": { script: "loop-state.ts", args: ["status", "--json"] },
-      "runtime.observe": { script: "observe.ts", args: ["--json"] },
-      "runtime.claims": { script: "claim-lease.ts", args: ["status", "--json"] },
+      "runtime.loopState": { script: "loop/loop-state.ts", args: ["status", "--json"] },
+      "runtime.observe": { script: "loop/observe.ts", args: ["--json"] },
+      "runtime.claims": { script: "claims/claim-lease.ts", args: ["status", "--json"] },
       "runtime.github": {
         command: "gh",
         args: ["issue", "list", "--state", "open", "--limit", "1000", "--json", "number,title,labels"],
       },
-      "runtime.trackerIssues": { script: "tracker.ts", args: ["list", "--json", "--limit", "1000"] },
+      "runtime.trackerIssues": { script: "tracker/tracker.ts", args: ["list", "--json", "--limit", "1000"] },
       "runtime.pullsOpen": {
         command: "gh",
         args: ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup"],
@@ -693,36 +693,36 @@ describe("the declared read surfaces are a closed list", () => {
         command: "gh",
         args: ["pr", "list", "--state", "merged", "--limit", "300", "--json", "number,closingIssuesReferences,mergedAt"],
       },
-      "runtime.projectConfig": { script: "project-config.ts", args: ["--json"] },
-      "runtime.usage": { script: "usage.py", args: ["--json", "--no-record"] },
+      "runtime.projectConfig": { script: "loop/project-config.ts", args: ["--json"] },
+      "runtime.usage": { script: "usage/usage.py", args: ["--json", "--no-record"] },
       "runtime.journalList": { command: "git", args: ["ls-tree", "--name-only"] },
       "runtime.journalRead": { command: "git", args: ["cat-file", "--batch"] },
       "runtime.learningsShow": { command: "git", args: ["show"] },
       "runtime.learningsRemote": { command: "git", args: ["remote", "get-url", "origin"] },
-      "runtime.timeline": { script: "timeline.ts", args: ["--json"] },
-      "runtime.runnerFailure": { script: "runner-failure.ts", args: ["status", "--json"] },
+      "runtime.timeline": { script: "loop/timeline.ts", args: ["--json"] },
+      "runtime.runnerFailure": { script: "runners/runner-failure.ts", args: ["status", "--json"] },
       "runtime.frontier": { script: join("frontier", "next-tasks.ts"), args: ["--dry-run", "--json"] },
       "runtime.following": { script: join("verifier", "following.ts"), args: ["--json"] },
-      "jav.read": { script: "jav.ts", args: ["--json"] },
+      "jav.read": { script: "models/jav.ts", args: ["--json"] },
       // The one write, pinned to its flag so it cannot grow a second verb.
-      "jav.save": { script: "jav.ts", args: ["--save"] },
-      "intake.tickets": { script: "clerk-intake.ts", args: ["--json"] },
-      "intake.metrics": { script: "clerk-intake.ts", args: ["--metrics", "--json"] },
+      "jav.save": { script: "models/jav.ts", args: ["--save"] },
+      "intake.tickets": { script: "clerk/clerk-intake.ts", args: ["--json"] },
+      "intake.metrics": { script: "clerk/clerk-intake.ts", args: ["--metrics", "--json"] },
       "usagebar.usage": { command: "codexbar", args: ["usage", "--format", "json"] },
       "usagebar.cost": { command: "codexbar", args: ["cost", "--format", "json", "--days", "90"] },
-      "sleep.status": { script: "project-sleep.ts", args: ["status", "--json"] },
+      "sleep.status": { script: "loop/project-sleep.ts", args: ["status", "--json"] },
       // The two writes, each one verb; a sleep adds only `--why` and `--by dashboard`.
-      "sleep.sleep": { script: "project-sleep.ts", args: ["sleep", "--json"] },
-      "sleep.wake": { script: "project-sleep.ts", args: ["wake", "--json"] },
+      "sleep.sleep": { script: "loop/project-sleep.ts", args: ["sleep", "--json"] },
+      "sleep.wake": { script: "loop/project-sleep.ts", args: ["wake", "--json"] },
       // One entry by slug; the adapter adds only `<slug> --scope <scope>`.
-      "findings.file": { script: "findings.ts", args: ["file"] },
-      "accounts.view": { script: "claude-account.ts", args: ["view", "--json"] },
-      "accounts.add": { script: "claude-account.ts", args: ["add"] },
-      "accounts.remove": { script: "claude-account.ts", args: ["remove"] },
-      "accounts.clear": { script: "claude-account.ts", args: ["clear"] },
-      "accounts.login": { script: "claude-account.ts", args: ["login"] },
-      "accounts.assign": { script: "claude-account.ts", args: ["assign"] },
-      "accounts.unassign": { script: "claude-account.ts", args: ["unassign"] },
+      "findings.file": { script: "review/findings.ts", args: ["file"] },
+      "accounts.view": { script: "runners/claude-account.ts", args: ["view", "--json"] },
+      "accounts.add": { script: "runners/claude-account.ts", args: ["add"] },
+      "accounts.remove": { script: "runners/claude-account.ts", args: ["remove"] },
+      "accounts.clear": { script: "runners/claude-account.ts", args: ["clear"] },
+      "accounts.login": { script: "runners/claude-account.ts", args: ["login"] },
+      "accounts.assign": { script: "runners/claude-account.ts", args: ["assign"] },
+      "accounts.unassign": { script: "runners/claude-account.ts", args: ["unassign"] },
     });
     expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", by: "--by", byPage: "dashboard" });
     expect(LEARNINGS_FILE_FLAGS).toEqual({ scope: "--scope" });
@@ -920,7 +920,7 @@ describe("the adapter's command surface is read-only", () => {
       api: ["api"],
     });
     expect(AGENT_SURFACE.preflight).toEqual({
-      script: "preflight.ts",
+      script: "loop/preflight.ts",
       labels: "--labels",
       loop: "--loop",
       role: "--role",
@@ -929,7 +929,7 @@ describe("the adapter's command surface is read-only", () => {
     // `project-config`'s flags: the roster, verifier, sentinel and project settings
     // edits, each printing the edited file for a PR, never writing it.
     expect(AGENT_SURFACE.config).toEqual({
-      script: "project-config.ts",
+      script: "loop/project-config.ts",
       json: "--json",
       at: "--at",
       add: "--add-loop",
@@ -952,10 +952,10 @@ describe("the adapter's command surface is read-only", () => {
     // anything — `models.ts --save`/`--validate` and `jav.ts --save` are the
     // write verbs, and neither is in this surface. `--render-prompt` prints
     // the filled prompt to stdout and writes nothing either.
-    expect(AGENT_SURFACE.models).toEqual({ script: "models.ts", json: "--json", role: "--role", render: "--render-prompt" });
-    expect(AGENT_SURFACE.jav).toEqual({ script: "jav.ts", json: "--json" });
+    expect(AGENT_SURFACE.models).toEqual({ script: "models/models.ts", json: "--json", role: "--role", render: "--render-prompt" });
+    expect(AGENT_SURFACE.jav).toEqual({ script: "models/jav.ts", json: "--json" });
     // The guide is served as the harness file's own bytes, never as a copy.
-    expect(AGENT_SURFACE.guide).toBe("adding-an-agent.md");
+    expect(AGENT_SURFACE.guide).toBe("docs/adding-an-agent.md");
     expect(AGENT_SURFACE.nodeModules).toBe("node_modules");
     // The setup record is written only into an agent's own worktree logs (#694).
     expect(AGENT_SURFACE.worktreeSetupRecord).toBe(`${AGENT_SURFACE.logsDir}/worktree-setup.json`);
@@ -1045,7 +1045,7 @@ describe("the loop reconciler's command surface", () => {
   it("is one command: push-notification's push, with the three variables that attribute it", async () => {
     expect(RECONCILE_SURFACE).toEqual({
       push: {
-        script: "push-notification.ts",
+        script: "loop/push-notification.ts",
         args: ["push"],
         kinds: {
           restarted: "loop-restarted",
@@ -1089,13 +1089,13 @@ describe("the loop reconciler's command surface", () => {
     });
     expect(recorder.calls).toHaveLength(1);
     const { invocation } = recorder.calls[0]!;
-    expect(invocation.args.slice(0, 2)).toEqual(["/h/push-notification.ts", "push"]);
+    expect(invocation.args.slice(0, 2)).toEqual(["/h/loop/push-notification.ts", "push"]);
     expect(invocation.cwd).toBe("/w/loop");
     expect(invocation.env[RECONCILE_SURFACE.push.env.root]).toBe("/w/loop");
     expect(invocation.env[RECONCILE_SURFACE.push.env.run]).toBe("ralph-run-dead");
     // The one `push-notification` verb it may ever name. `record`, `claim`,
     // `finalize` and `reserve` are the loop's own.
-    expect(code.match(/"push-notification\.ts"/g)).toHaveLength(1);
+    expect(code.match(/"loop\/push-notification\.ts"/g)).toHaveLength(1);
     for (const verb of ['"record"', '"claim"', '"finalize"', '"reserve"', '"observation"']) {
       expect(code).not.toContain(verb);
     }
@@ -1143,7 +1143,7 @@ describe("the unblocker chat's command surface", () => {
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       autoAllowBashIfSandboxed: false,
-      excludedCommands: ["gh issue view *", "gh pr view *", "gh pr checks *", "bun /h/bk-log.ts *", "bun /h/tracker.ts view *"],
+      excludedCommands: ["gh issue view *", "gh pr view *", "gh pr checks *", "bun /h/ci/bk-log.ts *", "bun /h/tracker/tracker.ts view *"],
       filesystem: {
         denyRead: ["/tmp", "/var/tmp", "/dev/shm", "/run/user"],
         allowRead: ["/w/loop", "/h", "/r/.git", "/r/.git/worktrees/loop", "/tmp/ralph-chat-c1"],
@@ -1263,7 +1263,7 @@ describe("the unblocker chat's command surface", () => {
   });
 
   it("pins Fix mode to the loop's claude executor's own flags, settings and environment", () => {
-    // The flags `delegate.sh` gives the executor, by value, and read off the
+    // The flags `runners/delegate.sh` gives the executor, by value, and read off the
     // script itself so the two cannot drift: one more flag here is a reach the
     // loop's own executor does not have.
     expect(commandArgs("fix")).toEqual(CHAT_COMMAND.fix);
@@ -1276,10 +1276,10 @@ describe("the unblocker chat's command surface", () => {
       "--setting-sources",
       "project",
     ]);
-    const delegate = readFileSync(join(HERE, "..", "delegate.sh"), "utf8");
+    const delegate = readFileSync(join(HERE, "..", "runners/delegate.sh"), "utf8");
     const invocation = delegate.slice(delegate.indexOf("    claude -p \\"), delegate.indexOf('"${SESSION_ARGS[@]}"'));
     for (const flag of [
-      '--settings "${RALPH_HOME}/claude-executor-settings.json" \\',
+      '--settings "${RALPH_HOME}/runners/claude-executor-settings.json" \\',
       "--dangerously-skip-permissions \\",
       "--strict-mcp-config \\",
       "--setting-sources project \\",
@@ -1292,7 +1292,7 @@ describe("the unblocker chat's command surface", () => {
     // Nothing but the settings: no mounted-tool list, no allowlist, no second root.
     const executor = executorDenies(readFileSync(join(HERE, "..", EXECUTOR_SETTINGS), "utf8"));
     expect(modeArgs("fix", "/h", executor, ROOTS)).toEqual(["--settings", fixSettings(executor, ROOTS)]);
-    // The environment is the executor's allowlist, as `delegate.sh` builds it.
+    // The environment is the executor's allowlist, as `runners/delegate.sh` builds it.
     for (const name of EXECUTOR_ENV.passthrough) expect(delegate).toMatch(new RegExp(`for passthrough in [^\\n]*\\b${name}\\b`));
     expect(delegate).toContain('EXECUTOR_PATH="${RALPH_HOME}/executor-guard/bin:${PATH}"');
     expect(EXECUTOR_ENV.guard).toBe("executor-guard/bin");
@@ -1336,9 +1336,9 @@ describe("the unblocker chat's command surface", () => {
       "Bash(git log:*)",
       "Bash(git diff:*)",
       "Bash(git show:*)",
-      "Bash(bun /h/bk-log.ts:*)",
+      "Bash(bun /h/ci/bk-log.ts:*)",
       // A Linear or Jira ticket's read, through the project's tracker (#339).
-      "Bash(bun /h/tracker.ts view:*)",
+      "Bash(bun /h/tracker/tracker.ts view:*)",
       "--disallowedTools",
       "Edit,Write,NotebookEdit",
       "--settings",
@@ -1442,8 +1442,8 @@ describe("Unblock & resume's command surface", () => {
   it("is a closed list: one ticket read, one comment, one label removal, and the journal publisher", async () => {
     expect(HANDBACK_SURFACE).toEqual({
       gh: { command: "gh", view: ["issue", "view"], fields: "comments,labels", comment: ["issue", "comment"], unlabel: ["issue", "edit"] },
-      tracker: { script: "tracker.ts", view: ["view"], comment: ["comment"], unlabel: ["label", "remove"] },
-      publish: { script: "publish-journal.ts" },
+      tracker: { script: "tracker/tracker.ts", view: ["view"], comment: ["comment"], unlabel: ["label", "remove"] },
+      publish: { script: "records/publish-journal.ts" },
       drafts: ".ralph/logs",
     });
     const recorder = createRecordingExecutor({ fallback: { status: 0, stdout: "", stderr: "" } });
@@ -1458,7 +1458,7 @@ describe("Unblock & resume's command surface", () => {
     expect(view!.args).toEqual(["issue", "view", "7", "--json", "comments,labels"]);
     expect(comment!.args).toEqual(["issue", "comment", "7", "--body=-- not a flag"]);
     expect(unlabel!.args).toEqual(["issue", "edit", "7", "--remove-label=ralph-blocked"]);
-    expect(publish!.args).toEqual(["/h/publish-journal.ts", "--draft", "/w/.ralph/logs/journal-draft-x.md", "--issue", "none"]);
+    expect(publish!.args).toEqual(["/h/records/publish-journal.ts", "--draft", "/w/.ralph/logs/journal-draft-x.md", "--issue", "none"]);
     // The harness is named, never left to the script's own location.
     expect(publish!.env[PUBLISH_ENV.home]).toBe("/h");
   });
@@ -1475,10 +1475,10 @@ describe("Unblock & resume's command surface", () => {
       await adapter.unlabel(7, "ralph-blocked");
       expect(recorder.calls).toHaveLength(3);
       const [view, comment, unlabel] = recorder.calls.map((call) => call.invocation);
-      expect(view).toMatchObject({ command: "bun", args: ["/h/tracker.ts", "view", "7", "--json"] });
-      expect(comment!.args).toEqual(["/h/tracker.ts", "comment", "7", "--body-file", "-"]);
+      expect(view).toMatchObject({ command: "bun", args: ["/h/tracker/tracker.ts", "view", "7", "--json"] });
+      expect(comment!.args).toEqual(["/h/tracker/tracker.ts", "comment", "7", "--body-file", "-"]);
       expect(comment!.input).toBe("-- not a flag");
-      expect(unlabel!.args).toEqual(["/h/tracker.ts", "label", "remove", "7", "ralph-blocked"]);
+      expect(unlabel!.args).toEqual(["/h/tracker/tracker.ts", "label", "remove", "7", "ralph-blocked"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1499,7 +1499,7 @@ describe("the live output pane is read-only", () => {
   const text = source("iteration-output.ts");
 
   it("runs only the harness's redactor, as a filter that writes no file", () => {
-    expect(REDACT_COMMAND).toEqual({ script: "runner-failure.ts", args: ["redact"] });
+    expect(REDACT_COMMAND).toEqual({ script: "runners/runner-failure.ts", args: ["redact"] });
     expect(text.match(/\bspawn\(/g)).toEqual(["spawn("]);
     // `--done` is the one flag that makes the filter touch the disk.
     expect(text).not.toContain('"--done"');
@@ -1737,7 +1737,7 @@ describe("Stop & fix sends the ordinary soft stop and nothing else", () => {
 describe("the control route stays thin", () => {
   it("names no CLI, flag or environment variable, and sends only through dispatch", () => {
     const text = source("control-routes.ts");
-    for (const literal of ["controls.ts", "orchestration", "--payload", "--run", "RALPH_", "process.env"]) {
+    for (const literal of ["loop/controls.ts", "orchestration", "--payload", "--run", "RALPH_", "process.env"]) {
       expect(text).not.toContain(literal);
     }
     expect(text).toMatch(/\bdispatch\(/);
@@ -1746,7 +1746,7 @@ describe("the control route stays thin", () => {
 
   it("keeps the lifecycle routes as thin: no CLI, flag or environment variable, only lifecycle dispatch", () => {
     const text = source("lifecycle-routes.ts");
-    for (const literal of ["start.sh", "loop-state", "controls.ts", "orchestration", "git", "RALPH_", "process.env"]) {
+    for (const literal of ["start.sh", "loop-state", "loop/controls.ts", "orchestration", "git", "RALPH_", "process.env"]) {
       expect(text).not.toContain(literal);
     }
     expect(text).toMatch(/\bstart\(/);

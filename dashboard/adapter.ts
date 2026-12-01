@@ -121,16 +121,16 @@ import {
  * Exported so a regression test can assert it: read-only means these exact
  * argv shapes and nothing else. `observe` is invoked with `RALPH_OBSERVER_ROOT`
  * per worktree; `loop-state` with `RALPH_STATE_ROOT` per configured root.
- * `usage.py` runs in the loop's worktree for its recorded run and session, and
+ * `usage/usage.py` runs in the loop's worktree for its recorded run and session, and
  * `--no-record` is what makes it a read: without it every refresh would append
  * a ledger row and advance the step baseline. The journal is two git reads
  * against the harness checkout, never a fetch.
  */
 export const COMMAND_SURFACE = {
-  loopState: { contract: "loop-state", script: "loop-state.ts", args: ["status", "--json"] },
-  observe: { contract: "observe", script: "observe.ts", args: ["--json"] },
+  loopState: { contract: "loop-state", script: "loop/loop-state.ts", args: ["status", "--json"] },
+  observe: { contract: "observe", script: "loop/observe.ts", args: ["--json"] },
   // The lease store, read-only, under `RALPH_STATE_ROOT` like `loop-state`.
-  claims: { contract: "claim-lease", script: "claim-lease.ts", args: ["status", "--json"] },
+  claims: { contract: "claim-lease", script: "claims/claim-lease.ts", args: ["status", "--json"] },
   // GitHub's half of a claim — the `<loop>-wip` label — from the root checkout.
   github: {
     contract: "gh",
@@ -139,7 +139,7 @@ export const COMMAND_SURFACE = {
   },
   // The same list on a project whose tickets live in Linear or Jira (#339),
   // through the project's tracker, in the shape `gh` answers.
-  trackerIssues: { contract: "tracker", script: "tracker.ts", args: ["list", "--json", "--limit", "1000"] },
+  trackerIssues: { contract: "tracker", script: "tracker/tracker.ts", args: ["list", "--json", "--limit", "1000"] },
   // Where each ticket's PR stands, for the backlog's PR chips: the open PRs
   // with their checks, and the recently merged ones. Both read-only lists.
   // The open list also carries what the side panel's PR rows draw.
@@ -162,8 +162,8 @@ export const COMMAND_SURFACE = {
     command: "gh",
     args: ["pr", "list", "--state", "merged", "--limit", "300", "--json", "number,closingIssuesReferences,mergedAt"],
   },
-  projectConfig: { contract: "project-config", script: "project-config.ts", args: ["--json"] },
-  usage: { contract: "usage", script: "usage.py", args: ["--json", "--no-record"] },
+  projectConfig: { contract: "project-config", script: "loop/project-config.ts", args: ["--json"] },
+  usage: { contract: "usage", script: "usage/usage.py", args: ["--json", "--no-record"] },
   // The ref and directory follow per project: `origin/main` of the harness, or
   // `origin/<journal.branch>` of the project's own repository.
   journalList: { contract: "journal", command: "git", args: ["ls-tree", "--name-only"] },
@@ -173,9 +173,9 @@ export const COMMAND_SURFACE = {
   learningsShow: { contract: "learnings", command: "git", args: ["show"] },
   learningsRemote: { contract: "learnings", command: "git", args: ["remote", "get-url", "origin"] },
   // One worktree's recent activity, under `RALPH_TIMELINE_ROOT`, for the loop's run.
-  timeline: { contract: "timeline", script: "timeline.ts", args: ["--json"] },
+  timeline: { contract: "timeline", script: "loop/timeline.ts", args: ["--json"] },
   // The failure ledger's read half, under `RALPH_PROJECT`, for the loop's run.
-  runnerFailure: { contract: "runner-failure", script: "runner-failure.ts", args: ["status", "--json"] },
+  runnerFailure: { contract: "runner-failure", script: "runners/runner-failure.ts", args: ["status", "--json"] },
   // The backlog as the loops see it, from a root checkout. `--dry-run` is
   // what makes it a read: the flag parser refuses `--json` without it.
   frontier: { contract: "frontier", script: join("frontier", "next-tasks.ts"), args: ["--dry-run", "--json"] },
@@ -272,13 +272,13 @@ export const JOURNAL_WINDOW = 100;
 export { RalphContractError, RalphUnavailableError } from "./cli-read";
 
 export interface RalphAdapterConfig {
-  /** Absolute directory holding the ralph CLI scripts (`loop-state.ts`, `observe.ts`). */
+  /** Absolute directory holding the ralph CLI scripts (`loop/loop-state.ts`, `loop/observe.ts`). */
   cliDir: string;
   /** Absolute repo/checkout roots to enumerate. */
   roots: readonly string[];
   /** Bun executable. Defaults to the running Bun, or `bun` on PATH under a test runner. */
   bunPath?: string;
-  /** Python executable for `usage.py`. Defaults to `python3` on PATH. */
+  /** Python executable for `usage/usage.py`. Defaults to `python3` on PATH. */
   pythonPath?: string;
   /** The harness checkout whose `origin/main` holds the journal. Defaults to `cliDir`. */
   journalHome?: string;
@@ -1286,10 +1286,10 @@ const ENTRY_LOOP = /\bLoop:\s*\*\*([^*\s]+)\*\*/i;
 const ENTRY_TITLE = /^#\s+(.+?)\s*$/m;
 const ENTRY_OUTCOME = /^\*\*Outcome:\s*([^*\n]+?)\.?\*\*/m;
 // `**Outcome:** merged — PR #4072 …`: the bold closes after the label, as about
-// half the entries since 2026-11 write it. Same reading as `observe.ts`.
+// half the entries since 2026-11 write it. Same reading as `loop/observe.ts`.
 const ENTRY_OUTCOME_OPEN = /^\*\*Outcome:\*\*[ \t]*([^\n]*)$/m;
 /**
- * A copy of `observe.ts`'s reading (the dashboard may not import it): the
+ * A copy of `loop/observe.ts`'s reading (the dashboard may not import it): the
  * outcome in an open `**Outcome:** …` line, which often runs on into the
  * story (`merged — PR #4072 (…)`, `handed off. PR …`). Cut at the first dash
  * or sentence end OUTSIDE parentheses, so `handed off (RETRY_LATER — external:
@@ -1326,7 +1326,7 @@ const entryOutcome = (body: string): string | null => {
  *
  * The name carries the time and the issue (`none` when the iteration picked
  * nothing); the body carries the heading, the `**Outcome:**` line and the loop
- * that signed it — the same lines `status.sh` and `observe.ts` read. Markdown
+ * that signed it — the same lines `status.sh` and `loop/observe.ts` read. Markdown
  * is not a contract, so nothing here throws: what the entry does not say is
  * null.
  */
@@ -1379,7 +1379,7 @@ const SESSION_DETAIL = /^session (\S+)$/;
  *
  * `ralph.sh` records `session <uuid>` on `iteration-start`; later events
  * replace that detail, and the record keeps the iteration's session beside it
- * for the rest of the run. Neither: null. `usage.py` would otherwise pick the
+ * for the rest of the run. Neither: null. `usage/usage.py` would otherwise pick the
  * newest transcript in the checkout, which may be an operator's own session
  * rather than the loop's.
  */
@@ -1720,7 +1720,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     narrow: (value) => value,
     degrade: "unavailable",
   };
-  // `usage.py` runs under the configured Python, not bun, so it is declared
+  // `usage/usage.py` runs under the configured Python, not bun, so it is declared
   // as a command over the script's absolute path.
   const usageSurface: CliSurface<UsageView> = {
     contract: COMMAND_SURFACE.usage.contract,
@@ -1734,7 +1734,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     narrow: narrowTimeline,
     degrade: "unavailable",
   };
-  // `runner-failure.ts` exits 0 even when it cannot run, reporting on stderr,
+  // `runners/runner-failure.ts` exits 0 even when it cannot run, reporting on stderr,
   // so a blank stdout is a CLI that did not run (null), not drifted JSON.
   const runnerFailureSurface: CliSurface<RunnerFailuresView | null> = {
     ...COMMAND_SURFACE.runnerFailure,
@@ -1993,9 +1993,9 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   /**
    * The loop's usage for its recorded run and session, or null.
    *
-   * Run in the worktree because `usage.py` finds the transcript by the
+   * Run in the worktree because `usage/usage.py` finds the transcript by the
    * directory Claude Code ran in. A ledger that does not exist leaves the run
-   * scope unknown: `usage.py` would report this session alone as the run.
+   * scope unknown: `usage/usage.py` would report this session alone as the run.
    */
   const usageFor = async (worktree: string, state: LoopStateView | null): Promise<UsageView | null> => {
     if (state === null) return null;
@@ -2113,7 +2113,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   /**
    * The runner failures recorded for the loop's run, or null.
    *
-   * `runner-failure.ts` exits 0 even when it cannot run, reporting on stderr,
+   * `runners/runner-failure.ts` exits 0 even when it cannot run, reporting on stderr,
    * so an empty stdout is a CLI that did not run rather than drifted JSON:
    * the surface's narrow reads it as null.
    */

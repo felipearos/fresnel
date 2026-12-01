@@ -11,7 +11,7 @@
  * `files:read`). Anything else — a link to another service, a deleted file, a
  * stored batch from before files were attached — is linked as it always was.
  */
-import { CLERK_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import type { SlackFile } from "./slack";
 
 /** A file the clerk can copy onto a ticket. */

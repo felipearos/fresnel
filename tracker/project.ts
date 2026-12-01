@@ -1,7 +1,7 @@
 /**
  * The project's tracker, for the harness CLIs that each ran `gh issue` on
- * their own (`issue-spec.ts`, `controls.ts`, `push-notification.ts`,
- * `preflight.ts`; felipearos/ralph#334).
+ * their own (`review/issue-spec.ts`, `loop/controls.ts`, `loop/push-notification.ts`,
+ * `loop/preflight.ts`; felipearos/ralph#334).
  *
  * Those callers keep their own `gh` path on GitHub, argv for argv, because
  * their suites pin it and every live loop runs it; only a project whose
@@ -11,9 +11,9 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
-import { RALPH_HOME } from "../paths";
-import { loadProjectConfig, type TrackerConfig } from "../project-config";
-import { currentProjectId } from "../project-id";
+import { RALPH_HOME } from "../loop/paths";
+import { loadProjectConfig, type TrackerConfig } from "../loop/project-config";
+import { currentProjectId } from "../loop/project-id";
 import { createTracker } from "./index";
 import type { Tracker } from "./types";
 
@@ -40,12 +40,12 @@ export function keyedProjectTracker(root: string): Tracker | null {
 export type TrackerCliResult = { ok: true; stdout: string } | { ok: false; why: string; timedOut: boolean };
 
 /**
- * `tracker.ts` run synchronously, for a caller whose flow is synchronous (a
+ * `tracker/tracker.ts` run synchronously, for a caller whose flow is synchronous (a
  * control's `apply`, a notification). Bounded by `timeoutMs`, like the `gh`
  * call it stands in for; `input` is the stdin a `--body-file -` reads.
  */
 export function runTrackerCli(root: string, args: string[], options: { timeoutMs: number; input?: string }): TrackerCliResult {
-  const result = spawnSync("bun", [join(RALPH_HOME, "tracker.ts"), ...args], {
+  const result = spawnSync("bun", [join(RALPH_HOME, "tracker/tracker.ts"), ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: options.timeoutMs,

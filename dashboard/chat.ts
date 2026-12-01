@@ -16,7 +16,7 @@
  * separate concern; this half must stay safe to call from any read path.
  *
  * WHERE THE SESSION ID ACTUALLY LIVES. Not in the iteration log, which carries
- * only `stream-render.py`'s rendered output. `ralph.sh`'s `say()` writes the
+ * only `runners/stream-render.py`'s rendered output. `ralph.sh`'s `say()` writes the
  * `=== <Loop> iteration N/M (<ts>) session <uuid> ===` header to the
  * SUPERVISOR log, `.ralph/logs/supervisor-<run>.log`. The two are joined by
  * `<ts>`, which is also the iteration log's own name (`iter-<ts>.log`) — so
@@ -81,7 +81,7 @@ const RUN_BANNER = / run \S+ — usage ledger:/;
 export interface ChatLoop {
   name: string;
   worktree: string;
-  /** `loop-state.ts`'s `StopReason`, narrowed to what resolution reads. */
+  /** `loop/loop-state.ts`'s `StopReason`, narrowed to what resolution reads. */
   stopReason: { kind: string; why: string; at?: string } | null;
 }
 
@@ -338,9 +338,9 @@ export const CHAT_COMMAND = {
   ],
   /**
    * Fix mode's flags in place of `args` (#254): the loop's claude EXECUTOR's
-   * own, as `delegate.sh` passes them — `--dangerously-skip-permissions`,
+   * own, as `runners/delegate.sh` passes them — `--dangerously-skip-permissions`,
    * which approves what the settings do not deny (that a settings deny still
-   * bites under it is what `claude-executor-rails-probe.sh` proves),
+   * bites under it is what `runners/claude-executor-rails-probe.sh` proves),
    * `--strict-mcp-config` and `--setting-sources project`. Its `--settings`
    * are `fixSettings`, the executor's whole deny list and more. This is the
    * only place the bypass is spelt, and only `commandArgs("fix")` reaches it;
@@ -368,7 +368,7 @@ export const CHAT_COMMAND = {
  * Every layer was probed against the CLI (2.1.292) with `claude -p`, rather
  * than read off its help:
  *
- *   - `--tools` MOUNTS only Read, Grep, Glob and Bash, as `claude-inspect.sh`
+ *   - `--tools` MOUNTS only Read, Grep, Glob and Bash, as `runners/claude-inspect.sh`
  *     does for the loops' own read-only stages. Without it every built-in tool
  *     is mounted, the Agent tool among them, and that one needs no permission.
  *   - The file tools are confined to two ROOTS: the worktree (the turn's cwd)
@@ -378,13 +378,13 @@ export const CHAT_COMMAND = {
  *     first draft read `/etc/hostname`, and with it `~/.ssh`. That departs from
  *     #253's list, which named them, on purpose.
  *   - `--allowedTools` is the rest of #253's list verbatim: the `gh`, `git` and
- *     `bk-log.ts` prefixes. Anything else is DENIED rather than prompted
+ *     `ci/bk-log.ts` prefixes. Anything else is DENIED rather than prompted
  *     (`dontAsk` and `--permission-prompts none` in `CHAT_COMMAND.args`), so
  *     `echo x > f` comes back in the stream's `permission_denials` and the turn
  *     carries on.
  *   - `--disallowedTools` names the editing tools outright.
  *   - `--settings` carries the denies (`askSettings`): every `Read(...)` rule
- *     `claude-executor-settings.json` holds (read at run time, so the two
+ *     `runners/claude-executor-settings.json` holds (read at run time, so the two
  *     cannot drift), `CHAT_READ_DENY` for what the executor never had to fear
  *     (a worktree's `.env`, `~/.aws`), and `SHELL_READERS`. A `Read` deny
  *     also filters Grep and Glob, which was probed: a worktree Grep skips
@@ -402,7 +402,7 @@ export const CHAT_COMMAND = {
  * `git show`/`git diff`/`git log -p` stay on the allowlist and can print a
  * TRACKED file, which is in the repository's history already.
  *
- * `$RALPH_HOME` in the ticket's `bun $RALPH_HOME/bk-log.ts` is EXPANDED here:
+ * `$RALPH_HOME` in the ticket's `bun $RALPH_HOME/ci/bk-log.ts` is EXPANDED here:
  * a permission rule is matched against the command as written, and the agent
  * writes the path. The preamble names it the same way (`chat-seed.ts`).
  *
@@ -420,15 +420,15 @@ export const ASK_MODE = {
     "Bash(git log:*)",
     "Bash(git diff:*)",
     "Bash(git show:*)",
-    `Bash(bun ${harness}/bk-log.ts:*)`,
+    `Bash(bun ${harness}/ci/bk-log.ts:*)`,
     // A Linear or Jira ticket is read through the project's tracker (#339).
-    `Bash(bun ${harness}/tracker.ts view:*)`,
+    `Bash(bun ${harness}/tracker/tracker.ts view:*)`,
   ],
   disallowed: "Edit,Write,NotebookEdit",
 } as const;
 
 /** The executor's rails, whose `Read(...)` denies Ask mode reuses. */
-export const EXECUTOR_SETTINGS = "claude-executor-settings.json";
+export const EXECUTOR_SETTINGS = "runners/claude-executor-settings.json";
 
 /**
  * Read denies the executor never needed: it runs under `env -i` in a
@@ -455,7 +455,7 @@ export const CHAT_READ_DENY = [
  * The commands in the CLI's own read-only set (`readOnlyValidation.ts`, read
  * out of the 2.1.292 binary) that print a file's content, and so would read
  * past a `Read` deny on a recursive or directory argument. Each is denied in
- * three spellings, as `claude-executor-settings.json` does: which one a CLI
+ * three spellings, as `runners/claude-executor-settings.json` does: which one a CLI
  * version honours has moved.
  */
 export const SHELL_READERS = [
@@ -523,7 +523,7 @@ export function askSettings(executorReads: readonly string[], roots: SandboxRoot
 /**
  * The `--settings` payload of a Fix turn: the executor's rails, never more.
  *
- * Every rule `claude-executor-settings.json` denies, verbatim — its Bash
+ * Every rule `runners/claude-executor-settings.json` denies, verbatim — its Bash
  * denies (`git push`, `gh`, `curl`, migrations, …), its Read denies and its
  * tool denies (Agent, WebFetch, Monitor, …) — read at run time so the two
  * cannot drift. Then Ask's own secret-path protections, kept on purpose:
@@ -621,7 +621,7 @@ export interface SandboxRoots {
  * the allowlist, and `ASK_WRITE_FLAGS` closes the allowlist's one write
  * (`git log --output=`). The network allowlist is EMPTY: `gh` needs its token file
  * (`~/.config/gh`), which the home mask rightly hides from every sandboxed
- * command, so the ticket's three `gh` reads and `bk-log.ts` are
+ * command, so the ticket's three `gh` reads and `ci/bk-log.ts` are
  * `excludedCommands` instead: they run outside the sandbox, still only when
  * the allowlist approves them, and a call chaining anything else onto one
  * stays sandboxed (the CLI's rule: every command in the call must match).
@@ -651,8 +651,8 @@ export const ASK_UNSANDBOXED = (harness: string): string[] => [
   "gh issue view *",
   "gh pr view *",
   "gh pr checks *",
-  `bun ${harness}/bk-log.ts *`,
-  `bun ${harness}/tracker.ts view *`,
+  `bun ${harness}/ci/bk-log.ts *`,
+  `bun ${harness}/tracker/tracker.ts view *`,
 ];
 
 /** Where a chat's sandbox keeps its temp files: one directory per chat. */
@@ -796,7 +796,7 @@ export function modeArgs(mode: ChatMode, harness: string, executor: readonly str
     case "fix":
       // Nothing but the settings: no `--tools`, no allowlist and no
       // `--add-dir`, because the executor is given none of them. What it may
-      // not do is its deny list's business, as it is in `delegate.sh`.
+      // not do is its deny list's business, as it is in `runners/delegate.sh`.
       return ["--settings", fixSettings(executor, roots)];
     case "ask":
       // One argv element per rule: `--allowedTools` is variadic, and a rule
@@ -818,7 +818,7 @@ export function modeArgs(mode: ChatMode, harness: string, executor: readonly str
 
 /**
  * The environment a Fix turn's `claude` runs in: the executor's, built as
- * `delegate.sh` builds `EXECUTOR_ENV` for the claude runner — cleared, then
+ * `runners/delegate.sh` builds `EXECUTOR_ENV` for the claude runner — cleared, then
  * only these. An Ask turn keeps the dashboard's, which its allowlist needs
  * for `gh`; a Fix turn may run any command its deny list does not name, so it
  * gets no secret to run it with, exactly as the executor gets none.
@@ -979,7 +979,7 @@ export interface ChatDeps {
   seedTimeoutMs?: number;
   /** How long the handback's draft turn runs before it is killed. */
   draftTimeoutMs?: number;
-  /** The harness checkout, `$RALPH_HOME`: where Ask mode's `bk-log.ts` lives. */
+  /** The harness checkout, `$RALPH_HOME`: where Ask mode's `ci/bk-log.ts` lives. */
   harness?: string;
   /** Tool install roots a Fix turn's sandbox may read (`toolRootsOf`); none by default. */
   toolRoots?: readonly string[];
@@ -1860,7 +1860,7 @@ export class ChatSessions {
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** `20261007T150600Z`: the journal's own timestamp shape (`publish-journal.ts`'s `DRAFT_NAME`). */
+/** `20261007T150600Z`: the journal's own timestamp shape (`records/publish-journal.ts`'s `DRAFT_NAME`). */
 const compactStamp = (at: Date): string => `${at.toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`;
 
 /**
@@ -1944,7 +1944,7 @@ export function createChatRunner(config: { bunPath: string; cliDir: string; env?
       ...(config.env === undefined ? {} : { env: config.env as Record<string, string | undefined> }),
     }),
     // The checkout the redactor runs from is the harness, `$RALPH_HOME`, and
-    // so is the `bk-log.ts` Ask mode allows.
+    // so is the `ci/bk-log.ts` Ask mode allows.
     harness: config.cliDir,
     // The bun the dashboard runs is the bun a Fix turn's gates run.
     toolRoots: toolRootsOf(config.bunPath),

@@ -5,7 +5,7 @@
  * store must not hand out the same one. The claim is a lease in the store's
  * `leases` map, keyed by the case key, taken under the store lock and good for
  * `CASE_LEASE_SECONDS`. The supervisor's heartbeat renews it for as long as
- * the iteration runs (`role-leases.ts`, #138), so an expiry that has passed
+ * the iteration runs (`roles/role-leases.ts`, #138), so an expiry that has passed
  * means the holder is gone rather than busy.
  *
  * A lease rather than a label because the case is not a GitHub object: a
@@ -14,14 +14,14 @@
  * not a lock file — the holder is an ITERATION that outlives the gate process
  * that started it.
  *
- * Two rules, both from `role-leases.ts` and repeated here because a reader of
+ * Two rules, both from `roles/role-leases.ts` and repeated here because a reader of
  * these leases needs both: ownership is `run` AND `loop` together, and a lease
  * past `expiresAt` is free even when its holder looks alive from another host.
  */
 import { hostname } from "node:os";
 
-import { supervisorPidFrom } from "../frontier-gate";
-import { holderAlive } from "../role-leases";
+import { supervisorPidFrom } from "../frontier/frontier-gate";
+import { holderAlive } from "../roles/role-leases";
 import { CASE_LEASE_SECONDS, withStore, type Lease } from "./store";
 
 /** Who a lease would name. `run` and `loop` together are the owner. */
@@ -40,12 +40,12 @@ export interface Holder {
  * `process.pid`, the lease named a process that was already gone: a second
  * doctor's next poll read the holder as dead and took the case out from under
  * a live iteration, which is the one thing this module exists to prevent.
- * `claim-lease.ts` sets the precedent — it records `RALPH_SUPERVISOR_PID` and
+ * `claims/claim-lease.ts` sets the precedent — it records `RALPH_SUPERVISOR_PID` and
  * the heartbeat rewrites it on every beat.
  */
 export function supervisorPid(env: NodeJS.ProcessEnv = process.env): number {
   // One reading of `RALPH_SUPERVISOR_PID` for the whole harness: the gates ask
-  // `frontier-gate.ts` the same question to decide whether to keep polling, and
+  // `frontier/frontier-gate.ts` the same question to decide whether to keep polling, and
   // a lease recorded against a different pid than the one being watched is the
   // disagreement this module exists to prevent. Only the fallback differs — the
   // gate is spawned by the supervisor, so its parent is the next best answer,
@@ -81,7 +81,7 @@ export function free(
   const lease = leases[key];
   if (lease === undefined) return true;
   if (mine(lease, holder)) return true;
-  // Both answers, in the order `role-leases.ts` gives them. Expiry is the
+  // Both answers, in the order `roles/role-leases.ts` gives them. Expiry is the
   // answer that always arrives: a holder on another host is taken as alive
   // however long ago it died, so nothing but the clock frees its lease.
   // Liveness is the faster one where it applies, and it is why a doctor killed

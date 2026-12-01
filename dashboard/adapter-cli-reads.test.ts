@@ -17,7 +17,7 @@ import type { ExecResult, Executor, Invocation } from "./control-adapter";
 import { createProcessExecutor } from "./executor";
 import { cleanupFixtures, createFixture, writeProjectConfig, type Fixture } from "./fixtures";
 import { createRecordingExecutor, fallThrough, type RecordingExecutor } from "./recording-executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("bun");
 

@@ -33,10 +33,10 @@ import {
   renewLease,
   writeLeaseStore,
   type LeaseStore,
-} from "../claim-lease";
-import { supervisorGone, supervisorPidFrom } from "../frontier-gate";
+} from "../claims/claim-lease";
+import { supervisorGone, supervisorPidFrom } from "../frontier/frontier-gate";
 import { withClaimLock } from "../frontier/next-tasks";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { adoptionMarker, type Unattended } from "./adoption";
 import type { KnownVerdict } from "./known-red";
 import {

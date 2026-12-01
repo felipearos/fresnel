@@ -7,14 +7,14 @@
  * is reported as such, never thrown. Nothing here runs a process.
  *
  * - `.ralph/logs/notifications.jsonl` — every alert the loop raised, and how
- *   each channel took it (`push-notification.ts`).
+ *   each channel took it (`loop/push-notification.ts`).
  * - `.ralph/control/inbox/` and `.ralph/control/processed/` — the commands
  *   waiting for the loop's poll, and the settled ones beside their outcome
- *   files (`control-inbox.ts`).
+ *   files (`loop/control-inbox.ts`).
  * - `.ralph/control/signals.jsonl` — every Stop now refusal and signal
  *   (`interrupt-adapter.ts`).
  * - `.ralph/logs/plugin-doctor.jsonl` — the plugin doctor's repairs
- *   (`plugin-doctor.ts`).
+ *   (`plugins/plugin-doctor.ts`).
  *
  * The read mark, `.ralph/control/notifications-read.json`, is the page's own:
  * which alerts the operator has seen. It lives in the control directory, which

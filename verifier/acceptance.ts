@@ -35,11 +35,11 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { LOGS_RELATIVE_DIR, projectRoot } from "../paths";
-import { currentProjectId } from "../project-id";
-import { freshestConfig } from "../live-rules";
-import { verifierRules, type VerifierRules } from "../project-config";
-import { contextOptions, findChromium, parseRoute, readCredential, runStep, shotFileName, supabaseLogin, type Step } from "../ui-shots";
+import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
+import { currentProjectId } from "../loop/project-id";
+import { freshestConfig } from "../loop/live-rules";
+import { verifierRules, type VerifierRules } from "../loop/project-config";
+import { contextOptions, findChromium, parseRoute, readCredential, runStep, shotFileName, supabaseLogin, type Step } from "../review/ui-shots";
 
 const PREFIX = "verifier-acceptance";
 

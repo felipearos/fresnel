@@ -37,16 +37,16 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { writeInboxCommand, isSafeCommandId } from "../../control-inbox";
+import { writeInboxCommand, isSafeCommandId } from "../../loop/control-inbox";
 import {
   COMMANDS,
   controlEnvelope,
   readControlState,
   type ControlSettled,
   type ControlState,
-} from "../../controls";
-import { writeJsonAtomically } from "../../loop-state";
-import type { PluginEvent } from "../../plugins";
+} from "../../loop/controls";
+import { writeJsonAtomically } from "../../loop/loop-state";
+import type { PluginEvent } from "../plugins";
 import { resolveOrcaConsumer } from "./binding";
 import { invokeOrca, type Called } from "./cli";
 import {

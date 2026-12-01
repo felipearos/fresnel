@@ -187,7 +187,7 @@ export function RoleBadge({ role, className }: { role: LoopRole; className?: str
 /**
  * The observer's headline reading: what the loop is doing now, or the last
  * thing it was seen doing, or why it stopped. Mirrors the boxed "NOW / LAST
- * SEEN / STOPPED" frame in `observe.ts`.
+ * SEEN / STOPPED" frame in `loop/observe.ts`.
  */
 function reading(presence: PresenceView): { label: string; tone: Tone; text: string; stage: string | null } {
   const live = presence.status === "running" && presence.supervisor === "alive";

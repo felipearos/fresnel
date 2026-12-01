@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { askSettings, chatTmpDir, ChatSessions, modeArgs, sandboxEnv, type ChatEvent, type ChatLoop, type SandboxRoots } from "./chat";
 import { bunPath } from "./fixtures";
 import { createRedactor } from "./iteration-output";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 const REPO_ROOT = join(__dirname, "..");
 
@@ -198,9 +198,9 @@ describe("a chat forks the loop's session and then resumes the fork", () => {
     // A harness whose executor rails deny two paths: the Ask turn's settings
     // must carry exactly those, read from the file at run time.
     const harness = join(dir, "harness");
-    mkdirSync(harness);
+    mkdirSync(join(harness, "runners"), { recursive: true });
     writeFileSync(
-      join(harness, "claude-executor-settings.json"),
+      join(harness, "runners/claude-executor-settings.json"),
       JSON.stringify({ permissions: { deny: ["Bash(gh *)", "Read(~/.ssh/**)", "Read(//etc/**)"] } }),
     );
     const chats = chatsWith(dir, claude.bin, "exec cat", { harness });
@@ -228,8 +228,8 @@ describe("a chat forks the loop's session and then resumes the fork", () => {
       "Bash(git log:*)",
       "Bash(git diff:*)",
       "Bash(git show:*)",
-      `Bash(bun ${harness}/bk-log.ts:*)`,
-      `Bash(bun ${harness}/tracker.ts view:*)`,
+      `Bash(bun ${harness}/ci/bk-log.ts:*)`,
+      `Bash(bun ${harness}/tracker/tracker.ts view:*)`,
       "--disallowedTools",
       "Edit,Write,NotebookEdit",
       "--settings",
@@ -318,7 +318,7 @@ describe("a chat forks the loop's session and then resumes the fork", () => {
   it("runs no turn when the executor's read denies cannot be loaded", async () => {
     const dir = scratchDir();
     const claude = fakeClaude(dir);
-    // A harness with no `claude-executor-settings.json`: an Ask turn without
+    // A harness with no `runners/claude-executor-settings.json`: an Ask turn without
     // the executor's denies would read `~/.ssh`, so it is not run at all.
     const chats = chatsWith(dir, claude.bin, "exec cat", { harness: join(dir, "no-harness") });
     const started = chats.start(loopOf(halted(dir)), { kind: "halt" });

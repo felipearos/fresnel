@@ -11,9 +11,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import type { SentinelMode, SentinelRules } from "../project-config";
+import type { SentinelMode, SentinelRules } from "../loop/project-config";
 import type { Candidate, Evidence } from "../reporter/types";
-import { scratchDir } from "../test-scratch";
+import { scratchDir } from "../test-support/test-scratch";
 import { caseText } from "./gate";
 import { DRAFT_EXIT, NOTHING_EXIT, run, USAGE_EXIT, type IssueDeps } from "./issue";
 import { issueKey, readStore, recordCandidate, recordHandover, withStore, type IssueRecord } from "./store";

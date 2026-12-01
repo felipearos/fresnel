@@ -1,7 +1,7 @@
 /**
  * Jav over HTTP: `GET /api/jav` reads the routing, `POST /api/jav/save`
  * validates and writes it. A thin route over the Jav adapter — the candidate
- * is judged by `jav.ts`, and a refused one is a 400 carrying every problem,
+ * is judged by `models/jav.ts`, and a refused one is a 400 carrying every problem,
  * with the file untouched.
  */
 import type { JavAdapter } from "./jav-adapter";

@@ -19,10 +19,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// `removeScratchDir` moved to `test-tmp.ts` with #271, so `test-scratch.ts`'s
+// `removeScratchDir` moved to `test-support/test-tmp.ts` with #271, so `test-support/test-scratch.ts`'s
 // `scratchDir` can use the same retry; it is re-exported here because this is
 // where every caller has always imported it from.
-import { removeScratchDir } from "../test-tmp";
+import { removeScratchDir } from "../test-support/test-tmp";
 
 export { removeScratchDir };
 
@@ -303,7 +303,7 @@ export function createFixture(label: string): Fixture {
   };
 }
 
-/** A complete lease record, as `claim-lease.ts` writes one. */
+/** A complete lease record, as `claims/claim-lease.ts` writes one. */
 export function leaseRecord(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     version: 1,
@@ -448,7 +448,7 @@ export const assistantTurn = (
   message: { id, model, usage },
 });
 
-/** A session transcript where `usage.py` looks for it: `$HOME/.claude/projects/<slug>/`. */
+/** A session transcript where `usage/usage.py` looks for it: `$HOME/.claude/projects/<slug>/`. */
 export function writeTranscript(
   home: string,
   worktree: string,

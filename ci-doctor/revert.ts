@@ -18,7 +18,7 @@
  * What this module deliberately does NOT do is land the pull request. It opens
  * it and stops. Enqueueing is the project's own command, issued by the model
  * from the guidance at the top of its prompt, and the wait belongs to the
- * supervisor (`AWAIT_PR <pr> merge` → `pr-wait.ts`). There is no `gh pr merge`
+ * supervisor (`AWAIT_PR <pr> merge` → `ci/pr-wait.ts`). There is no `gh pr merge`
  * here, no `@mergifyio queue`, and no path that edits `.mergify.yml` — a
  * revert is still an ordinary pull request, and the one thing worse than a red
  * main is an agent that can push past the checks protecting it.
@@ -46,11 +46,11 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-import { CLAIM_REFUSED_EXIT } from "../claim-lease";
+import { CLAIM_REFUSED_EXIT } from "../claims/claim-lease";
 import { DEFAULT_NEVER_TOUCH, matchesGlob } from "../executor-guard/diff-guard";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { URGENT_LABEL } from "../frontier/next-tasks";
-import { projectRoot } from "../paths";
+import { projectRoot } from "../loop/paths";
 
 import {
   ensureCaseIssue,
@@ -117,7 +117,7 @@ export const forwardCaseKey = (sha: string): string => `forward-fix:${sha}`;
 const short = (sha: string): string => sha.slice(0, 10);
 
 /* --------------------------------------------------------------------------
- * Config. Read leniently, never through `project-config.ts`.
+ * Config. Read leniently, never through `loop/project-config.ts`.
  * ----------------------------------------------------------------------- */
 
 /** Reverting is on unless the project turns it off. #162's stated default. */
@@ -663,7 +663,7 @@ export async function fileUrgent(
   };
 }
 
-/** The revert branch, on the repo-wide `$RALPH_LOOP_NAME/<n>-…` convention (`roster-prompt.ts`). #162 wrote the prefix as `doc/`, which is what this renders for a doctor loop named `doc`; the loop name is per-project everywhere else, so it is read rather than assumed. */
+/** The revert branch, on the repo-wide `$RALPH_LOOP_NAME/<n>-…` convention (`models/roster-prompt.ts`). #162 wrote the prefix as `doc/`, which is what this renders for a doctor loop named `doc`; the loop name is per-project everywhere else, so it is read rather than assumed. */
 export const revertBranch = (loop: string, issue: number, sha: string): string => `${loop}/${issue}-revert-${short(sha)}`;
 
 /**

@@ -37,7 +37,7 @@ import {
   type RegistryIssue,
   type Verdict,
 } from "./gate";
-import { supervisorGone, supervisorPidFrom } from "../frontier-gate";
+import { supervisorGone, supervisorPidFrom } from "../frontier/frontier-gate";
 import { emptyStore, failureSignature, type BuildRecord, type Case, type CiHealthStore, type Evidence } from "./store";
 import { checkIncidents, classify, mergeCases } from "./classify";
 
@@ -508,7 +508,7 @@ describe("small pieces", () => {
     // this gate reverted to `process.ppid` — and a reverted doctor's gate is
     // the whole bug back. Spawning the doctor needs a store, a fake `gh` and a
     // clock, so the shape is pinned the way the repo pins its other shapes;
-    // `frontier-gate.test.ts` proves the running behaviour once, on the coder.
+    // `frontier/frontier-gate.test.ts` proves the running behaviour once, on the coder.
     const source = readFileSync(join(__dirname, "gate.ts"), "utf8");
     expect(source).toContain("const supervisorPid = supervisorPidFrom(process.env, process.ppid);");
     expect(source).toContain("if (supervisorGone(supervisorPid)) return \"orphaned\" as const;");

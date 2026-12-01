@@ -16,7 +16,7 @@
  * `duplicate_of` outside this list to a new ticket, so the list is also the
  * boundary of what a report can be merged into.
  */
-import { clerkJira, type ClerkJira } from "../project-config";
+import { clerkJira, type ClerkJira } from "../loop/project-config";
 import { INTAKE_LABEL, MOVED_LABEL, reportPermalinkOf } from "./apply";
 import { jqlString, type JiraClient, type JiraIssue } from "./jira";
 import type { Candidate } from "./plan";

@@ -26,7 +26,7 @@
  * history read covering that window gives every root's `latest_reply`, and
  * only a thread with something newer than `copiedThrough` is read in full.
  */
-import type { ClerkRules } from "../project-config";
+import type { ClerkRules } from "../loop/project-config";
 import { TargetGone, plain, unslack, type WritePort } from "./apply";
 import { isMine, permalink, type Me } from "./reports";
 import { clip } from "./plan";

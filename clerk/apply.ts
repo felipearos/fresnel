@@ -25,7 +25,7 @@
  * report's permalink. A run stopped halfway and run again therefore redoes
  * only what it had not finished, and files nothing twice.
  */
-import { clerkAppLabels, type ClerkMode, type ClerkRules } from "../project-config";
+import { clerkAppLabels, type ClerkMode, type ClerkRules } from "../loop/project-config";
 import type { AppLabels } from "../triage/intake";
 import { attachedBlock, maxBytesOf, type AttachableFile } from "./files";
 import {

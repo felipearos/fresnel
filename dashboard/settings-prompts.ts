@@ -1,6 +1,6 @@
 /**
  * The Settings page's Prompts section (#695): the prompt fragments the
- * project's config names and the prompt `models.ts` renders for each role on
+ * project's config names and the prompt `models/models.ts` renders for each role on
  * the roster.
  *
  * Every read goes through the agents adapter and degrades into the view, as

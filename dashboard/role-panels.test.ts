@@ -1,7 +1,7 @@
 /**
  * What a role's card and page show, in the acceptance criterion's own words.
  *
- * `dashboard/adapter.test.ts` fences this table against `roles.ts` so it
+ * `dashboard/adapter.test.ts` fences this table against `roles/roles.ts` so it
  * cannot drift from the descriptors; this file says what the table is FOR, so
  * a descriptor change that legitimately moves both still has to be read
  * against what an operator sees. The wiring in `ui/app.tsx` is not asserted

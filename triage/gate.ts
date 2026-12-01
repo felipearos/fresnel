@@ -7,7 +7,7 @@
  * by `triage/handoff.ts`, and that move needs `RALPH_CLERK_JIRA_TOKEN`. The
  * token is a gate secret: `ralph.sh`'s `run_intake_gate` exports it to the
  * role's intake gate only, never to a model session. So the move happens
- * here. `frontier-gate.ts` writes only when the supervisor runs it with
+ * here. `frontier/frontier-gate.ts` writes only when the supervisor runs it with
  * `--claim`, and then only to claim the one ticket it reports (#5); this file
  * remains the one place the triager's gate writes.
  *
@@ -28,16 +28,16 @@
  */
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
 
-import { commonStatePath } from "../claim-lease";
+import { commonStatePath } from "../claims/claim-lease";
 import { jiraClient, parseJiraToken, type JiraClient } from "../clerk/jira";
-import { writeInboxCommand } from "../control-inbox";
-import { runFrontierGate } from "../frontier-gate";
-import { projectRoot } from "../paths";
-import { loadProjectConfig, triageRules, type ProjectConfig, type TriageJira } from "../project-config";
-import { currentProjectId } from "../project-id";
-import { push, type NotificationKind } from "../push-notification";
+import { writeInboxCommand } from "../loop/control-inbox";
+import { runFrontierGate } from "../frontier/frontier-gate";
+import { projectRoot } from "../loop/paths";
+import { loadProjectConfig, triageRules, type ProjectConfig, type TriageJira } from "../loop/project-config";
+import { currentProjectId } from "../loop/project-id";
+import { push, type NotificationKind } from "../loop/push-notification";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
-import { writeSpacingMs } from "../triage-apply";
+import { writeSpacingMs } from "./triage-apply";
 import { handOff, pendingHandoffs, type HandoffResult } from "./handoff";
 
 const PREFIX = "triage-gate";

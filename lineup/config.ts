@@ -14,9 +14,9 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_PROJECT, type Env } from "./contracts";
 
 /**
- * The harness checkout holding `models.ts`: this file's parent directory.
+ * The harness checkout holding `models/models.ts`: this file's parent directory.
  *
- * Derived here rather than imported from the harness's `paths.ts`, so the HTTP
+ * Derived here rather than imported from the harness's `loop/paths.ts`, so the HTTP
  * layer imports no `ralph/*.ts` module and lifts out of the repo unchanged.
  */
 export const HARNESS_DIR = realpathSync(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -49,7 +49,7 @@ export interface LineupConfig {
   host: string;
   /** 0 asks the OS for an ephemeral port; the bound port is printed at startup. */
   port: number;
-  /** Absolute repo/checkout roots, each holding the `models.json` it edits. */
+  /** Absolute repo/checkout roots, each holding the `models/models.json` it edits. */
   roots: string[];
   /** Absolute directory holding the ralph CLI scripts. */
   cliDir: string;

@@ -15,7 +15,7 @@
  * The rules are the project's, read from `ciDoctor.fixScope` and
  * `ciDoctor.neverTouch`; the defaults below are loggd's. A refusal is a
  * finding, in this repo's validator shape: an array of problem strings, empty
- * means the diff may land (`triage/validate.ts`, `project-config.ts`).
+ * means the diff may land (`triage/validate.ts`, `loop/project-config.ts`).
  *
  * This file lives beside `guard.ts` and is under the same rule: it is mounted
  * into the executor's sandbox, so it imports nothing from the rest of the
@@ -836,7 +836,7 @@ export function unreadableProblems(diff: string, files: readonly DiffFile[]): st
 /**
  * Every rule this diff breaks. Empty means the doctor may land it.
  *
- * The repo's validator shape (`triage/validate.ts`, `project-config.ts`): a
+ * The repo's validator shape (`triage/validate.ts`, `loop/project-config.ts`): a
  * refusal is a finding a human or a later phase can act on, not an exception.
  */
 export function diffGuardProblems(diff: string, context: DiffGuardContext = {}): string[] {
@@ -862,7 +862,7 @@ export function diffGuardProblems(diff: string, context: DiffGuardContext = {}):
 /**
  * The project's `ciDoctor` rules, read straight from `.ralph/config.json`.
  *
- * Read raw rather than through `project-config.ts`, which DOES validate the
+ * Read raw rather than through `loop/project-config.ts`, which DOES validate the
  * block (#158): this file is mounted into the sandbox and may not import the
  * harness. So the validation is the operator's guarantee and this reader is
  * the sandbox's — an absent or malformed value takes the default, and a config

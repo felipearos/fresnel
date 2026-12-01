@@ -801,7 +801,7 @@ export function LineupEditor({
                   ? "Saved changes reach the executor and reviewers on their next call. The orchestrator needs a restart."
                   : "Saved changes are used from each stage's next call."}
               <HelpTip label="Where the lineup is saved" className="ml-1.5 align-[-2px]">
-                Saving rewrites {read.root}/models.json atomically, and only this project's keys.
+                Saving rewrites {read.root}/models/models.json atomically, and only this project's keys.
               </HelpTip>
             </p>
             <LocalOnlyNote route="/api/lineup/save" className="mt-0.5 block" />

@@ -47,9 +47,9 @@ export const LIFECYCLE_SURFACE = {
     commonDir: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     unpushed: ["log", "--format=%h %s", "--max-count=50", "HEAD", "--not", "--remotes"],
   },
-  /** The claim-lease store, in Git's common directory, as `claim-lease.ts` keeps it. */
+  /** The claim-lease store, in Git's common directory, as `claims/claim-lease.ts` keeps it. */
   leaseStore: "ralph-claim-leases.json",
-  /** Where `claim-lease.ts` falls back to when there is no Git common directory. */
+  /** Where `claims/claim-lease.ts` falls back to when there is no Git common directory. */
   leaseStoreFallback: ".ralph-claim-leases.json",
 } as const;
 
@@ -64,7 +64,7 @@ export const LIFECYCLE_SURFACE = {
  */
 const INHERITED_RUN_ENV = ["RALPH_RUN_ID", "RALPH_SUPERVISOR_PID", ADAPTER_ENV.loopStateRoot] as const;
 
-/** The project variable `project.sh` honours before it looks at the cwd. */
+/** The project variable `loop/project.sh` honours before it looks at the cwd. */
 const PROJECT_ENV = "RALPH_PROJECT";
 
 export const START_OUTCOMES = ["started", "already-running", "failed"] as const;
@@ -358,7 +358,7 @@ export function createRalphLifecycleAdapter(config: LifecycleAdapterConfig): Lif
     // Only a Resume work asks to keep HEAD or names a ticket; an inherited one must not.
     delete env[resume.env];
     delete env[resume.issue];
-    // `project.sh` prefers RALPH_PROJECT over the cwd. The server's own
+    // `loop/project.sh` prefers RALPH_PROJECT over the cwd. The server's own
     // environment may name a different loop's project, and a start anchored
     // there would start the wrong loop, so the configured root is named.
     env[PROJECT_ENV] = worktree;

@@ -4,7 +4,7 @@
  *
  * A form over `GET /api/jav` and `POST /api/jav/save`. Edits are made to a
  * client-side copy through `jav-model.ts`; the save goes through the command
- * module and is judged by `jav.ts`, whose problem list is shown in full when
+ * module and is judged by `models/jav.ts`, whose problem list is shown in full when
  * it refuses.
  */
 import { useEffect, useState } from "react";
@@ -48,7 +48,7 @@ type SaveState =
 /**
  * `intake` is what the routing page cannot work out for itself: how many ready
  * tickets carry no difficulty label, and which loops could label them. Both
- * come from the dashboard feed the caller already polls — `jav.ts` knows the
+ * come from the dashboard feed the caller already polls — `models/jav.ts` knows the
  * roster but not the backlog, so asking it would need a tracker census per
  * page open.
  */

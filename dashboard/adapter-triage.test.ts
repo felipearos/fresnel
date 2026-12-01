@@ -16,7 +16,7 @@ import { createRalphAdapter } from "./adapter";
 import { TRIAGE_MAX_WRITES_DEFAULT } from "./contracts";
 import { triageLimits } from "../triage/validate";
 import { cleanupFixtures, createFixture, writeLoopState, writeProjectConfig, type Fixture } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives the ralph adapter, which spawns bun CLIs");
 

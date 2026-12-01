@@ -148,7 +148,7 @@ describe("stop now", () => {
     if (record.kind !== "exec") throw new Error("unreachable");
     expect(record.invocation.command).toBe("flock");
     expect(record.invocation.args.slice(0, 4)).toEqual(["-n", "-E", "75", join(h.deps.interrupt.worktree, ".ralph/logs/supervisor.lock")]);
-    expect(record.invocation.args.slice(5)).toEqual(["/harness/controls.ts", "interrupted", "--key", "now-1", "--why", "held a turn for an hour"]);
+    expect(record.invocation.args.slice(5)).toEqual(["/harness/loop/controls.ts", "interrupted", "--key", "now-1", "--why", "held a turn for an hour"]);
     expect(record.invocation.env).toMatchObject({ RALPH_RUN_ID: "run-1", RALPH_LOOP_NAME: "ralph", RALPH_PLUGINS: "" });
 
     // Every audit line carries the target, the checks and the operator's reason.

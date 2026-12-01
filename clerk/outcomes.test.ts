@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { report } from "../clerk-metrics";
-import { CLERK_DEFAULTS, type ClerkRules } from "../project-config";
+import { report } from "./clerk-metrics";
+import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { readOnly } from "./confirm";
 import { INTAKE_WORKFLOW, SITE, fakeJira, fakeSlack, type FakeIssue, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
 import { jiraClient } from "./jira";

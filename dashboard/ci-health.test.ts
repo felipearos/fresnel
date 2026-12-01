@@ -710,7 +710,7 @@ describe("the median CI and queue minutes per iteration (#163)", () => {
   });
 
   it("skips a wait that spent its time failing to read the PR, elapsed time and all", () => {
-    // `merge-wait.ts` files an `unreadable` of its own WITH a real elapsed
+    // `ci/merge-wait.ts` files an `unreadable` of its own WITH a real elapsed
     // time. Counting it would describe the loops' GitHub trouble as the
     // queue's latency.
     const root = scratch();

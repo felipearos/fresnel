@@ -29,7 +29,7 @@ import {
   writeTranscript,
   type Fixture,
 } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives the ralph adapter, which spawns bun CLIs");
 
@@ -145,7 +145,7 @@ describe("token usage through the adapter", () => {
   it("reads usage without recording it", () => {
     expect(COMMAND_SURFACE.usage).toEqual({
       contract: "usage",
-      script: "usage.py",
+      script: "usage/usage.py",
       args: ["--json", "--no-record"],
     });
     expect(COMMAND_SURFACE.journalList.args[0]).toBe("ls-tree");

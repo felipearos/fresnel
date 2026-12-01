@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bunPath, cleanupFixtures, createFixture, writeLoopState } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 // Explicit: `beforeAll` starts two children, and a slow start must fail on
 // the inner 45s timer, which prints the child's log, not the hook's budget.

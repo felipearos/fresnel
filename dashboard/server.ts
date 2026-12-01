@@ -20,7 +20,7 @@
  *   - Jav under `/api/jav*`, which writes only the project's block in the
  *     harness's `jav.json`;
  *   - the project's sleep at `/api/sleep` in `project-sleep-routes.ts`, which
- *     sets or clears its one marker through the harness's `project-sleep.ts`;
+ *     sets or clears its one marker through the harness's `loop/project-sleep.ts`;
  *   - filing one learning as a ticket at `/api/learnings/file` in
  *     `learnings-file-routes.ts`, through the harness's `findings.ts file`;
  *   - adding a project (`POST /api/projects`, `GET /api/github/repos`) and
@@ -137,7 +137,7 @@ import { hostAllowed, isShellPath, isTopLevelPage, PROJECTS_HEALTH_PATH, sameSit
 import { accountPlan, mergeDaily, sumSpend } from "./usage";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
-import { RALPH_HOME, projectRoot } from "../paths";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
 
 interface BunServer {
   hostname: string;
@@ -422,7 +422,7 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   claudeAccounts?: ClaudeAccountsAdapter;
   /** Filing one learning as a ticket through the harness's CLI. */
   learningsFile?: LearningsFileAdapter;
-  /** The project's eval runs, through the harness's `experiments.ts`. */
+  /** The project's eval runs, through the harness's `evals/experiments.ts`. */
   evals?: EvalsAdapter;
   /** The Settings page's gate runs, one runner for every project of the server. */
   gates?: GateRunner;

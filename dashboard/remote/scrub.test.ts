@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { bunPath } from "../fixtures";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import { processRedactor, scrub, scrubAll, SCRUBBED, type Redactor } from "./scrub";
 
 subprocessSuite("runs the harness redactor under bun");

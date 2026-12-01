@@ -1,7 +1,7 @@
 /**
  * The "adding a new agent" guide, beside the Add-agent form.
  *
- * It renders `adding-an-agent.md` from the harness checkout — the file the
+ * It renders `docs/adding-an-agent.md` from the harness checkout — the file the
  * operator would otherwise have to find and read — with its Loggd examples
  * rewritten for this project and for the name being typed into the form. The
  * dashboard holds no copy of the steps or of either table: what is not in the

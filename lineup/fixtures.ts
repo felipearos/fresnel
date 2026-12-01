@@ -8,7 +8,7 @@
  * fixtures either.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,10 +48,11 @@ export const config = (extra: JsonObject = {}): JsonObject => ({
   ...extra,
 });
 
-/** A scratch checkout root holding a `models.json`, as an absolute path. */
+/** A scratch checkout root holding a `models/models.json`, as an absolute path. */
 export function rootWith(contents: string = JSON.stringify(config(), null, 2) + "\n"): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ralph-lineup-root-")));
   scratchRoots.push(root);
-  writeFileSync(join(root, "models.json"), contents);
+  mkdirSync(join(root, "models"));
+  writeFileSync(join(root, "models", "models.json"), contents);
   return root;
 }

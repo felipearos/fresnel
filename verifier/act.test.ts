@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { PushInput } from "../push-notification";
+import type { PushInput } from "../loop/push-notification";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import type { ActDeps } from "./act";
 import type { Gh } from "./deploys";

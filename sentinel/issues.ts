@@ -17,8 +17,8 @@
  * A record that does not have the store's shape is skipped, never thrown on:
  * one hand-edited record must not blank the whole panel.
  */
-import { projectRoot } from "../paths";
-import { SENTINEL_MODES, type SentinelMode } from "../project-config";
+import { projectRoot } from "../loop/paths";
+import { SENTINEL_MODES, type SentinelMode } from "../loop/project-config";
 import {
   cycleOf,
   emptyStore,

@@ -3,8 +3,8 @@
  * it answers the `gh api` paths the source reads, as GitHub would at a given
  * moment, the way `fixture-replay.ts`'s `fakeBuildkite` answers Buildkite's.
  */
-import type { ActionsJob, ActionsRun } from "../gh-actions-log";
-import type { Gh, GhResult } from "../pr-wait";
+import type { ActionsJob, ActionsRun } from "../ci/gh-actions-log";
+import type { Gh, GhResult } from "../ci/pr-wait";
 
 export interface FakeActions {
   gh: Gh;

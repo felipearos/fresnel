@@ -45,8 +45,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { LOOP_NAME_RELATIVE_PATH, projectRoot } from "../paths";
-import { clerkJira, clerkRules, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../project-config";
+import { LOOP_NAME_RELATIVE_PATH, projectRoot } from "../loop/paths";
+import { clerkJira, clerkRules, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../loop/project-config";
 import { INTAKE_LABEL, isPlaceholderKey } from "./apply";
 import { attachableFiles, isTooLarge, maxBytesOf, tooLargeLine, type AttachableFile } from "./files";
 import { JIRA_TOKEN_ENV, JiraError, jiraClient, jqlString, parseJiraToken, type JiraAttachment, type JiraClient } from "./jira";
