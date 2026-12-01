@@ -146,6 +146,31 @@ describe("settingsChangeRows", () => {
     ]);
   });
 
+  it("shows the order beside the edit when a list is reordered and edited at once", () => {
+    const base = view({ gates: [{ name: "a", command: "x" }, { name: "b", command: "y" }] });
+    const draft = edited(base, (d) => {
+      d.gates.gates = [
+        { name: "b", command: "z" },
+        { name: "a", command: "x" },
+      ];
+    });
+    expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
+      { key: "gates", label: "Gates", removed: ["b: y"], added: ["b: z"], reordered: true, before: ["a: x", "b: y"], after: ["b: z", "a: x"], count: 1 },
+    ]);
+  });
+
+  it("is no reorder when a gate is only edited in place, or one is added at the end", () => {
+    const base = view({ gates: [{ name: "a", command: "x" }, { name: "b", command: "y" }] });
+    const draft = edited(base, (d) => {
+      d.gates.gates = [
+        { name: "a", command: "x2" },
+        { name: "b", command: "y" },
+        { name: "c", command: "w" },
+      ];
+    });
+    expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)[0]).toMatchObject({ reordered: false, count: 2 });
+  });
+
   it("keeps both orders of reordered setup steps", () => {
     const base = view({
       worktreeSetup: [
@@ -228,6 +253,23 @@ describe("settledSettingsDraft", () => {
     expect(settled.project).toEqual({ displayName: "Acme website", baseBranch: "develop" });
     expect(settled.gates.requiredChecks).toBe("ci / test");
     expect(settingsEditFromDraft(settled, base)).toEqual({ displayName: "Acme website", baseBranch: "develop" });
+  });
+
+  it("settles against a snapshot that landed while the request was pending, so no old value comes back as an edit", () => {
+    const before = view();
+    const submitted = edited(before, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    // A newer snapshot lands mid-request (the display name changed elsewhere,
+    // the base branch moved); the pending draft is rebased onto it.
+    const after = view({ displayName: "Acme (merged)", baseBranch: "develop" });
+    const pending = rebaseSettingsDraft(submitted, before, after);
+    expect(pending.project).toEqual({ displayName: "Acme web", baseBranch: "develop" });
+    const settled = settledSettingsDraft(pending, submitted, after);
+    expect(settled).toEqual(settingsDraftFromView(after));
+    expect(settingsEditFromDraft(settled, after)).toBeNull();
+    // Settled against the snapshot at Send, the old name would read as an edit.
+    expect(settingsEditFromDraft(settledSettingsDraft(pending, submitted, before), after)).toEqual({ displayName: "Acme" });
   });
 
   it("is the view's draft when nothing was typed after Send", () => {

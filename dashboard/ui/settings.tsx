@@ -196,7 +196,12 @@ export function ProjectSettings({ project }: { project: string }) {
     // loop reads (the base branch's config) rather than offering the same PR
     // again; a key edited while the request was in flight keeps that edit.
     if (body.outcome === "proposed" || body.outcome === "reused") {
-      setDraft((current) => (current === null ? current : settledSettingsDraft(current, submitted, sentFrom)));
+      // Against the newest snapshot the draft was rebased onto, not the one
+      // at Send: a snapshot that landed meanwhile is what the loops read now,
+      // and settling a sent key back to an older value would make that value
+      // look like an edit the next proposal sends.
+      const latest = seededFrom.current ?? sentFrom;
+      setDraft((current) => (current === null ? current : settledSettingsDraft(current, submitted, latest)));
       settings.reload();
     }
   };
@@ -1570,12 +1575,26 @@ function ReviewDialog({
           {rows.map((row) => (
             <div key={row.key} className="space-y-1">
               <p className="text-sm font-medium">{row.label}</p>
-              {row.reordered ? (
-                // Nothing dropped or added: the order is the change, so both orders show.
+              {(row.removed.length > 0 || row.added.length > 0) && (
+                <ul className="space-y-0.5 font-mono text-xs">
+                  {row.removed.map((line, index) => (
+                    <li key={`-${index}`} className={cn("break-all", TONE_TEXT.bad)}>
+                      - {line}
+                    </li>
+                  ))}
+                  {row.added.map((line, index) => (
+                    <li key={`+${index}`} className={cn("break-all", TONE_TEXT.good)}>
+                      + {line}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {row.reordered && (
+                // The order is part of the change (gates and steps run in it), so both orders show whole.
                 <div className="grid gap-3 sm:grid-cols-2">
                   {[
-                    { title: "Before", lines: row.before },
-                    { title: "After", lines: row.after },
+                    { title: "Order before", lines: row.before },
+                    { title: "Order after", lines: row.after },
                   ].map(({ title, lines }) => (
                     <div key={title} className="space-y-0.5">
                       <p className="text-xs text-muted-foreground">{title}</p>
@@ -1589,19 +1608,6 @@ function ReviewDialog({
                     </div>
                   ))}
                 </div>
-              ) : (
-                <ul className="space-y-0.5 font-mono text-xs">
-                  {row.removed.map((line, index) => (
-                    <li key={`-${index}`} className={cn("break-all", TONE_TEXT.bad)}>
-                      - {line}
-                    </li>
-                  ))}
-                  {row.added.map((line, index) => (
-                    <li key={`+${index}`} className={cn("break-all", TONE_TEXT.good)}>
-                      + {line}
-                    </li>
-                  ))}
-                </ul>
               )}
             </div>
           ))}

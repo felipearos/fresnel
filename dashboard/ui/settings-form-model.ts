@@ -460,7 +460,9 @@ export const SETTINGS_KEY_LABELS: Record<EditKey, string> = {
  * One changed key as the review dialog lists it: the lines it drops and adds,
  * or that only its order moved, and how many changes it makes (`count`): a
  * scalar is one, a gate or step added, removed or edited is one each, and so
- * is a list entry added or removed; a list only reordered is one.
+ * is a list entry added or removed; a list only reordered is one. When the
+ * order moved (`reordered`), alone or with other changes, the review shows
+ * `before` and `after` whole beside the lines dropped and added.
  */
 export interface ChangeRow {
   key: EditKey;
@@ -510,6 +512,20 @@ function multisetMinus(from: readonly string[], less: readonly string[]): string
   });
 }
 
+/**
+ * Whether the entries both sides keep stand in a different order, matched by
+ * name: a gate or step edited in place keeps its name, so an edit alone is
+ * no reorder, while one moved alongside an edit, an addition or a removal is.
+ */
+function orderChanged(before: [string, string][], after: [string, string][]): boolean {
+  const beforeNames = before.map(([name]) => name);
+  const afterNames = after.map(([name]) => name);
+  const kept = (names: string[], other: string[]): string[] => multisetMinus(names, multisetMinus(names, other));
+  const a = kept(beforeNames, afterNames);
+  const b = kept(afterNames, beforeNames);
+  return a.some((name, index) => name !== b[index]);
+}
+
 /** How many changes one key's edit makes; see `ChangeRow.count`. */
 function changeCount(key: EditKey, before: [string, string][], after: [string, string][], removed: string[], added: string[]): number {
   if (key === "displayName" || key === "baseBranch") return 1;
@@ -548,7 +564,7 @@ export function settingsChangeRows(edit: ProjectEdit | null, view: ProjectSettin
       label: SETTINGS_KEY_LABELS[key],
       removed,
       added,
-      reordered: removed.length === 0 && added.length === 0,
+      reordered: orderChanged(before, after),
       before: before.map(([, line]) => line),
       after: after.map(([, line]) => line),
       count: changeCount(key, before, after, removed, added),
@@ -579,8 +595,10 @@ export function rebaseSettingsDraft(draft: SettingsDraft, from: ProjectSettingsV
 /**
  * The draft once a proposal of `submitted` succeeded: what was sent now
  * lives in its PR, so every key still as it was sent goes back to what the
- * loops read (`view`), while a key edited after Send (the request takes a
- * few seconds) keeps that later edit.
+ * loops read, while a key edited after Send (the request takes a few
+ * seconds) keeps that later edit. `view` must be the newest snapshot the
+ * draft was rebased onto, not the one at Send: settled to an older value, a
+ * sent key would read as an unsent edit against the newer snapshot.
  */
 export function settledSettingsDraft(current: SettingsDraft, submitted: SettingsDraft, view: ProjectSettingsView): SettingsDraft {
   return mergeSettingsDrafts(current, submitted, settingsDraftFromView(view));
