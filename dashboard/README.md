@@ -5,9 +5,10 @@ page: durable loop status and worktree status per loop, token usage, and each
 loop's recent journal entries, served from `GET /api/dashboard` as JSON (cut
 to what the overview draws at `GET /api/loops`, #67) and rendered
 by a React shell at `GET /`. Each loop page also offers the loop controls —
-start, pause, resume, stop, approve, deny, retry, abandon, release and
-restart-to-apply — plus Stop now and the recovery that follows it: Resume work
-and Release. Each loop page also carries the loop's **Notifications** — every
+start, pause, resume, stop, continue (approve), stop loop (deny), retry &
+start, give back (abandon or release) and restart-to-apply — plus Stop now and
+the recovery that follows it: pick up where it left off (Resume work) and give
+the ticket back (Release). Each loop page also carries the loop's **Notifications** — every
 alert it raised, and whether each plugin and the ticket got it — and its
 **History**: every command, Stop now and plugin repair, with its recorded
 outcome.
@@ -1535,28 +1536,45 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - Everything else is 404; any other method is 405.
 
 On the loop page, the header offers **Start** for a loop with no live
-supervisor, and **Pause**, **Restart** and **Stop** for a live one. Stop and
-restart are two-step confirms and send `"confirm": true` only from the
-confirming click. Arming restart reads the checkout report and warns when the
-checkout is dirty or mid-ticket; the warning says that commits, claims and
-uncommitted work stay in the worktree. Resume appears for a pause hold, and
-approve and deny only while the control view shows a pending approval hold.
-**Retry** appears for a loop that stopped `failed` whose supervisor reads as
-dead; it records the linked attempt, which runs when the loop is started. A
-**Claims** notice lists each other run's expired claim with **Abandon…** (not
-while the supervisor's liveness is unknown), and — once the supervisor is dead —
-each of the run's own claims, lapsed or not, with **Release…**; both are
-two-step confirms. **Stop now** sits beside Stop on a live loop. It is a
-two-step confirm with a reason field, and the answer lists every check with the
-signals sent. A loop stopped that way shows an **Interrupted** panel in place of
-Start: the iteration and ticket, then the branch, uncommitted changes and
-unpushed commits from the checkout report, with **Resume work** and
-**Release #n…**. Every command names the run the page last observed; a `needs-reconfirmation`
-result asks the operator to re-issue against the run that now holds the loop
-instead of resending it. The last answer — the recorded outcome, the start
-report, or restart's stop confirmation, start result or halt reason — is shown
-beside the control view: a degraded or unreachable channel, a stop still
-pending, deferred and given-up commands, and the recorded command history.
+supervisor, and **Pause** and **Stop** split buttons for a live one: the left
+half acts after this iteration, the chevron offers "after this phase" (for a
+role with phases), and Stop's chevron also holds **Right now** (Stop now) and
+**Restart with current lineup**. Stop, Stop now, Restart and giving a ticket
+back all confirm in one dialog that says what happens in plain words, shows
+what stays in the worktree (from the checkout report, read when the dialog
+opens), takes an optional reason and folds the mechanics under "Technical
+details"; only its confirm button sends `"confirm": true`. Restart's dialog
+warns when the checkout is dirty or mid-ticket. A pause hold's panel carries
+**Resume**; an approval hold's reads "<loop> is waiting for you" with
+**Continue** (and, when the gate before that phase is still armed, "Continue
+and stop asking before <phase>", which approves and then disarms it),
+**Stop loop** (deny: the run ends as blocked) and, at a phase boundary,
+**Redo <phase>**. **Ask me before** shows one pill per phase; a click arms or
+disarms the gate before it. A loop that stopped `failed` whose supervisor
+reads as dead shows a **Failed** panel with its reason, **Retry & start**
+(records the linked attempt, then starts the loop only if the retry was
+applied) and **Start without retry**. A loop stopped by Stop now shows a
+"stopped mid-ticket" panel in place of Start: the iteration and ticket, then
+the branch, uncommitted changes and unpushed commits from the checkout report,
+with **Pick up where it left off** (Resume work) and **Give #n back…**
+(release). A **Tickets stuck on this loop** notice lists each other run's
+expired claim (sent as abandon; not while the supervisor's liveness is
+unknown) and — once the supervisor is dead — each of the run's own claims,
+lapsed or not (sent as release), each with **Give back…**. The right-click
+menu on a loop card offers the same actions in the same words, state first,
+and opens the same dialog. Every command names the run the page last
+observed; a `needs-reconfirmation` result says "The loop restarted since this
+page loaded" and offers **Send to the new run** instead of resending it. A
+channel command's answer reads as what it does ("Pausing after this
+iteration…", "Will pause after this iteration") and gives way to the state it
+led to once the control view shows it (a pause to the Paused panel). Saving a
+lineup that changes the orchestrator offers **Save & restart now** beside
+**Save for next start**, and while the run that read the previous lineup
+keeps going the page says so, with **Restart now…**. The last answer — the
+recorded outcome, the start report, or restart's stop confirmation, start
+result or halt reason — is shown beside the control view: a degraded or
+unreachable channel, a stop still pending, deferred and given-up commands,
+and the recorded command history.
 
 Beside them, **Notifications** lists the loop's alerts newest first — kind,
 subject, ticket, iteration, time, the redacted body, and a chip per channel that

@@ -4,6 +4,7 @@ import {
   Activity,
   Ban,
   Check,
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   CircleStop,
@@ -36,19 +37,30 @@ import { PHASES as PHASE_NAMES, type Phase } from "../contracts";
 import {
   type Action,
   type Answer,
+  type Confirm,
   type ControlsState,
+  chainContinues,
   controlsFor,
   controlsReducer,
+  headlineOf,
   initialControls,
   reissueOf,
   requestFor,
   scoped,
+  settledBy,
 } from "./control-model";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   ContextMenu,
@@ -57,11 +69,15 @@ import {
   ContextMenuItem,
   ContextMenuLabel,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { IssueLink } from "./label";
 import { LineupEditor } from "./lineup";
-import { useLineupDraftCount } from "./lineup-drafts";
+import { keepLineupRestart, useLineupDraftCount, useLineupRestart } from "./lineup-drafts";
+import { HelpTip } from "./help-tip";
 import { expiry } from "./records";
 import { api } from "./api";
 // Aliased: this file already has its own `CommandNotice`, the answered-command panel.
@@ -85,18 +101,18 @@ const ACTION_LABEL: Record<Action, string> = {
   start: "Start",
   restart: "Restart",
   "stop-now": "Stop now",
-  "resume-work": "Resume work",
+  "resume-work": "Pick up where it left off",
   pause: "Pause",
   resume: "Resume",
   stop: "Stop",
-  approve: "Approve",
-  deny: "Deny",
-  "arm-gate": "Arm gate",
-  "disarm-gate": "Disarm gate",
+  approve: "Continue",
+  deny: "Stop loop",
+  "arm-gate": "Ask before",
+  "disarm-gate": "Stop asking",
   retry: "Retry",
-  abandon: "Abandon",
-  release: "Release",
-  "retry-phase": "Retry phase",
+  abandon: "Give back",
+  release: "Give back",
+  "retry-phase": "Redo",
 };
 
 export const OUTCOME_TONE: Record<ControlResult["outcome"], Tone> = {
@@ -106,15 +122,6 @@ export const OUTCOME_TONE: Record<ControlResult["outcome"], Tone> = {
   refused: "bad",
   "needs-reconfirmation": "warn",
   "not-for-this-loop": "bad",
-};
-
-const OUTCOME_LABEL: Record<ControlResult["outcome"], string> = {
-  applied: "sent",
-  replayed: "was already applied",
-  deferred: "deferred",
-  refused: "refused",
-  "needs-reconfirmation": "needs confirmation",
-  "not-for-this-loop": "went to the wrong loop",
 };
 
 const TONE_PANEL: Record<Tone, string> = {
@@ -145,10 +152,11 @@ function Chip({ children, mono = false }: { children: React.ReactNode; mono?: bo
 }
 
 /**
- * The gates armed before a named phase, each with its disarm, and the choice
- * to arm one more. A gate stays armed across iterations and restarts, so this
- * row is the one place an operator sees what the loop will stop and ask about.
- * Arming while no supervisor runs leaves the command for the next one.
+ * "Ask me before": one pill per phase, pressed when a gate is armed before it.
+ * A gate stays armed across iterations and restarts, so this row is the one
+ * place an operator sees what the loop will stop and ask about. A click arms
+ * or disarms; arming while no supervisor runs leaves the command for the next
+ * one.
  */
 function Gates({
   gates,
@@ -161,52 +169,36 @@ function Gates({
   onArm: (phase: Phase) => void;
   onDisarm: (phase: Phase) => void;
 }) {
-  const unarmed = PHASE_NAMES.filter((phase) => !gates.some((gate) => gate.phase === phase));
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-muted-foreground">{gates.length === 0 ? "No gates armed" : "Asks before"}</span>
-      {gates.map((gate) => (
-        <span
-          key={gate.phase}
-          className="inline-flex items-center gap-1 rounded-md border py-px pr-0.5 pl-1.5 font-mono text-[11px] text-muted-foreground"
-          title={gate.why ?? `armed ${new Date(gate.since).toLocaleString()}`}
-        >
-          {gate.phase}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-5"
+    <div className="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Ask me before">
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
+        Ask me before
+        <HelpTip label="What asking before a phase does">
+          The loop pauses before the phase you pick, every iteration, and waits for you to continue or stop it.
+        </HelpTip>
+      </span>
+      {PHASE_NAMES.map((phase) => {
+        const gate = gates.find((armed) => armed.phase === phase);
+        return (
+          <button
+            key={phase}
+            type="button"
+            aria-pressed={gate !== undefined}
             disabled={busy}
-            aria-label={`Disarm the gate before ${gate.phase}`}
-            onClick={() => onDisarm(gate.phase)}
+            title={gate ? (gate.why ?? `asking since ${new Date(gate.since).toLocaleString()}`) : `Ask before ${phase}`}
+            onClick={() => (gate ? onDisarm(phase) : onArm(phase))}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+              gate
+                ? "border-status-warn/45 bg-status-warn/15 text-status-warn"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
           >
-            <X className="size-3" />
-          </Button>
-        </span>
-      ))}
-      {unarmed.length > 0 && (
-        // Always "" so the trigger shows the placeholder again after a pick:
-        // the pick is an action (arm), not a remembered choice.
-        <Select
-          value=""
-          disabled={busy}
-          onValueChange={(value) => {
-            const phase = unarmed.find((name) => name === value);
-            if (phase !== undefined) onArm(phase);
-          }}
-        >
-          <SelectTrigger size="sm" aria-label="Arm a gate before a phase">
-            <SelectValue placeholder="Arm a gate before…" />
-          </SelectTrigger>
-          <SelectContent>
-            {unarmed.map((phase) => (
-              <SelectItem key={phase} value={phase}>
-                {phase}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
+            {gate && <Check className="size-3" aria-hidden />}
+            {phase}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -315,10 +307,9 @@ function resultLook(result: ControlResult): { tone: Tone; icon: Icon; state: str
     "needs-reconfirmation": TriangleAlert,
     "not-for-this-loop": CircleX,
   };
+  // The headline says whether the loop has it yet; no chip repeats it.
   if (result.outcome === "applied") {
-    return result.recorded
-      ? { tone: "good", icon: icons.applied, state: "confirmed by the loop" }
-      : { tone: "info", icon: icons.applied, state: "applies at the next poll" };
+    return result.recorded ? { tone: "good", icon: icons.applied, state: null } : { tone: "info", icon: icons.applied, state: null };
   }
   return { tone: OUTCOME_TONE[result.outcome], icon: icons[result.outcome], state: null };
 }
@@ -340,11 +331,11 @@ const RESTART_LOOK: Record<RestartResult["outcome"], { tone: Tone; icon: Icon; l
 };
 
 const RESUME_LOOK: Record<ResumeWorkResult["outcome"], { tone: Tone; icon: Icon; label: string }> = {
-  started: { tone: "good", icon: CircleCheck, label: "Resumed in the same worktree" },
-  "already-running": { tone: "neutral", icon: CircleCheck, label: "Resume work: a supervisor was already running" },
-  failed: { tone: "bad", icon: CircleAlert, label: "Resume work failed to start" },
-  refused: { tone: "warn", icon: Ban, label: "Resume work refused, nothing was started" },
-  "not-for-this-loop": { tone: "bad", icon: CircleX, label: "Resume work went to the wrong loop" },
+  started: { tone: "good", icon: CircleCheck, label: "Picked up where it left off, in the same worktree" },
+  "already-running": { tone: "neutral", icon: CircleCheck, label: "Pick up: a supervisor was already running" },
+  failed: { tone: "bad", icon: CircleAlert, label: "Picking up failed to start" },
+  refused: { tone: "warn", icon: Ban, label: "Pick up refused, nothing was started" },
+  "not-for-this-loop": { tone: "bad", icon: CircleX, label: "Pick up went to the wrong loop" },
 };
 
 /** How a Stop now's answer is painted: only a recorded interruption reads as done. */
@@ -359,7 +350,7 @@ function stopNowLook(result: StopNowResult): { tone: Tone; icon: Icon; label: st
     case "survived":
       return { tone: "bad", icon: CircleAlert, label: "Stop now: the supervisor is still running" };
     case "needs-reconfirmation":
-      return { tone: "warn", icon: TriangleAlert, label: "Stop now: the loop is held by another run" };
+      return { tone: "warn", icon: TriangleAlert, label: "Stop now: the loop restarted since this page loaded, nothing was signalled" };
     case "not-for-this-loop":
       return { tone: "bad", icon: CircleX, label: "Stop now went to the wrong loop" };
   }
@@ -488,21 +479,229 @@ async function readCheckout(loop: string): Promise<CheckoutReport> {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
+ * The confirmation every destructive action goes through: Stop (after this
+ * iteration or phase), Stop now, Restart and giving a ticket back. One dialog,
+ * so the right-click menu and the page ask the same way: what happens, in
+ * plain words, what stays in the worktree, an optional reason, and the
+ * mechanics folded away under "Technical details".
+ */
+function ConfirmDialog({
+  entry,
+  confirm,
+  checkout,
+  why,
+  busy,
+  lockTitle,
+  still,
+  onWhy,
+  onCancel,
+  onConfirm,
+}: {
+  entry: DashboardLoop;
+  confirm: Confirm | null;
+  checkout: ControlsState["checkout"];
+  why: string;
+  busy: boolean;
+  lockTitle: string | undefined;
+  /** Drawn in place rather than as a modal: a confirmation seeded by the states gallery. */
+  still: boolean;
+  onWhy: (text: string) => void;
+  onCancel: () => void;
+  onConfirm: (confirm: Confirm) => void;
+}) {
+  const loop = entry.loop;
+  const copy = confirm === null ? null : confirmCopy(loop, confirm);
+  const worktree =
+    checkout === null ? (
+      <p className="text-xs text-muted-foreground">Reading the worktree…</p>
+    ) : "failed" in checkout ? (
+      <p className={cn("text-xs", TONE_TEXT.warn)}>The worktree could not be read: {checkout.failed}</p>
+    ) : confirm?.kind === "restart" ? (
+      <CheckoutWarnings checkout={checkout} />
+    ) : (
+      <InterruptedWork checkout={checkout} />
+    );
+  if (confirm === null || copy === null) return null;
+  const body = (
+    <div className="space-y-3">
+      <div className="rounded-md border bg-muted/20 p-3">
+        <p className="mb-1.5 text-xs font-medium">What stays in the worktree</p>
+        {worktree}
+      </div>
+      <Input
+        aria-label="Reason"
+        placeholder="Reason (optional, kept with the record)"
+        value={why}
+        maxLength={300}
+        disabled={busy}
+        title={lockTitle}
+        onChange={(event) => onWhy(event.target.value)}
+      />
+      {copy.details && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none">Technical details</summary>
+          <p className="mt-1.5">{copy.details}</p>
+        </details>
+      )}
+    </div>
+  );
+  const buttons = (
+    <>
+      <Button variant="outline" onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button variant="destructive" disabled={busy} title={lockTitle} onClick={() => onConfirm(confirm)}>
+        {copy.icon}
+        {copy.confirm}
+      </Button>
+    </>
+  );
+  // The states gallery draws a seeded confirmation in place: a dozen open
+  // modals would stack over the page.
+  if (still) {
+    return (
+      <div role="dialog" aria-label={copy.title} className="grid max-w-lg gap-4 rounded-lg border bg-popover p-5 text-sm text-popover-foreground">
+        <div className="space-y-1.5">
+          <p className="font-medium">{copy.title}</p>
+          <p className="text-muted-foreground">{copy.description}</p>
+        </div>
+        {body}
+        <div className="flex justify-end gap-2">{buttons}</div>
+      </div>
+    );
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{copy.title}</DialogTitle>
+          <DialogDescription>{copy.description}</DialogDescription>
+        </DialogHeader>
+        {body}
+        <DialogFooter>{buttons}</DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** What the confirmation dialog says for each destructive action. */
+function confirmCopy(
+  loop: string,
+  confirm: Confirm,
+): { title: string; description: string; details: string | null; confirm: string; icon: React.ReactNode } {
+  switch (confirm.kind) {
+    case "stop": {
+      const boundary = confirm.scope === "phase" ? "this phase" : "this iteration";
+      return {
+        title: `Stop ${loop} after ${boundary}?`,
+        description: `The loop finishes ${boundary}, then exits. Its claim, branch and worktree stay as they are, and Start runs it again.`,
+        details: "Recorded as a blocked stop. The supervisor stops at the boundary; until then the page shows the stop as pending.",
+        confirm: "Stop",
+        icon: <CircleStop className="size-3.5" />,
+      };
+    }
+    case "stop-now":
+      return {
+        title: `Stop ${loop} right now?`,
+        description:
+          "Cuts the iteration in progress short instead of waiting for its boundary. The ticket stays claimed, and its commits and uncommitted files stay in the worktree, so you can pick up where it left off or give the ticket back.",
+        details:
+          "SIGTERM to the loop's process group, then SIGKILL if it has not ended within 10 seconds. Only the process group named by this checkout's supervisor.pid is signalled, and only once that pid is checked to be this checkout's ralph.sh. Every signal is recorded in .ralph/control/signals.jsonl.",
+        confirm: "Stop now",
+        icon: <Zap className="size-3.5" />,
+      };
+    case "restart":
+      return {
+        title: `Restart ${loop} with the current lineup?`,
+        description:
+          "Stops the loop after this iteration, waits for the supervisor to exit, then starts it again with the saved lineup. It halts without starting if the stop is not confirmed, and can take up to 2 minutes.",
+        details: null,
+        confirm: "Restart",
+        icon: <RotateCcw className="size-3.5" />,
+      };
+    case "claim":
+      return {
+        title: `Give #${confirm.issue} back?`,
+        description:
+          confirm.action === "release"
+            ? `Frees #${confirm.issue} so any loop can take it. The branch, its commits and any uncommitted files stay in this worktree.`
+            : `${loop}'s lease on #${confirm.issue} has run out. Giving it back frees it for any loop; the branch and its commits are kept.`,
+        details:
+          confirm.action === "release"
+            ? "Sent as release: this run gives up its own claim (lease and label)."
+            : "Sent as abandon: takes back a claim whose lease has expired (lease and label).",
+        confirm: `Give #${confirm.issue} back`,
+        icon: <Undo2 className="size-3.5" />,
+      };
+  }
+}
+
+/**
+ * A button with its default action on the left and the alternatives behind a
+ * chevron on the right: Pause and Stop each carry their own "after this
+ * phase", so no separate scope switch has to say which one it changes.
+ */
+function SplitButton({
+  label,
+  icon,
+  variant,
+  disabled,
+  title,
+  onClick,
+  moreLabel,
+  children,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  variant: "outline" | "destructive" | "default";
+  disabled: boolean;
+  title: string | undefined;
+  onClick: () => void;
+  moreLabel: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="inline-flex">
+      <Button size="sm" variant={variant} className="rounded-r-none" disabled={disabled} title={title} onClick={onClick}>
+        {icon}
+        {label}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="icon-sm"
+            variant={variant}
+            className={cn("w-7 rounded-l-none", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
+            disabled={disabled}
+            title={title}
+            aria-label={moreLabel}
+          >
+            <ChevronDown className="size-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/**
  * The buttons at the top of a loop page, and what the last one said back.
  * The rules below are `controlsFor`'s (`ui/control-model.ts`); this
  * component only draws what it returns.
  *
  * Which buttons show is decided from what the observer and the control view
- * say: a loop with no live supervisor can be started; a live one can be paused,
- * stopped or restarted to apply a lineup edit; a paused one resumed; one held
- * on a decision gate approved or denied. One that stopped `failed` can be
- * retried; an expired claim abandoned; and, once its supervisor is known to be gone,
- * the run's own claim released. A live one can also be stopped now, and one
- * stopped that way offers Resume work and Release over what it left in the
- * worktree. Stop, Stop now, restart, abandon and release arm first
- * and send their confirmation only from the second click. Every answer is the recorded
- * outcome, or the honest "sent, not yet applied" — the page never claims a
- * command has landed because the button was pressed.
+ * say: a loop with no live supervisor can be started; a live one paused or
+ * stopped (after this iteration or this phase, right now, or restarted to
+ * apply a lineup edit); a paused one resumed; one held on a decision gate
+ * continued or stopped. One that stopped `failed` offers Retry & start; one
+ * stopped now offers to pick up where it left off or give its ticket back;
+ * expired claims can be given back. Every destructive action asks first in
+ * one dialog. Every answer is the recorded outcome, or the honest "not yet
+ * applied" — the page never claims a command has landed because the button
+ * was pressed.
  */
 export function Controls({
   entry,
@@ -523,7 +722,7 @@ export function Controls({
   children: React.ReactNode;
 }) {
   const [state, dispatch] = useReducer(controlsReducer, initial, initialControls);
-  const { pending, armed, restartArmed, nowArmed, nowWhy, claimArmed, checkout, recovery, last, queued } = state;
+  const { pending, confirm, why, checkout, recovery, last, lastBody, queued } = state;
   // Every Controls route is a relayed one, so `/api/control`'s lock is theirs.
   const command = useCommand("/api/control");
   const lock = { disabled: command.disabled, why: command.why };
@@ -531,12 +730,15 @@ export function Controls({
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Lineup edits outlive the sheet; the Models button says when some are waiting.
   const draftChanges = useLineupDraftCount(entry.loop);
+  // A saved orchestrator change waits for this run to be restarted.
+  const restartRun = useLineupRestart(entry.loop);
   const menuTrigger = useRef<HTMLDivElement>(null);
   const {
+    live,
     hold,
     stopped,
     phases,
-    scope,
+    stopAsking,
     interrupted,
     ticket,
     canStart,
@@ -553,13 +755,13 @@ export function Controls({
     canCreateCheckout,
     canReissue,
     nothingApplies,
-  } = controlsFor(entry, status, state.scope);
+  } = controlsFor(entry, status);
   // The sidebar and the agent cards are narrow: there a hold's decision buttons
   // must sit side by side without crowding the question they answer.
   const holdSize = contextMenu ? "xs" : "sm";
 
   const send = useCallback(
-    async (action: Action, body: Record<string, unknown> = {}) => {
+    async (action: Action, body: Record<string, unknown> = {}): Promise<Answer | null> => {
       dispatch({ type: "send", action, body });
       try {
         const [url, payload] = requestFor(entry, action, body);
@@ -568,11 +770,14 @@ export function Controls({
         // Every control route answers a result: an empty 2xx is no answer at all.
         if (answer.ok && answer.value === null) {
           dispatch({ type: "failed", error: { kind: "Malformed", message: "the route answered with no result", status: null } });
-        } else if (answer.ok) {
-          dispatch({ type: "answer", answer: answer.value! });
-        } else {
-          dispatch({ type: "failed", error: answer.error });
+          return null;
         }
+        if (answer.ok) {
+          dispatch({ type: "answer", answer: answer.value! });
+          return answer.value!;
+        }
+        dispatch({ type: "failed", error: answer.error });
+        return null;
       } finally {
         onSent();
       }
@@ -580,21 +785,43 @@ export function Controls({
     [entry, onSent, command.send],
   );
 
-  // Arming a restart reads what it would leave in the worktree, so the warning
-  // is on screen before the confirming click.
-  const armRestart = useCallback(async () => {
-    dispatch({ type: "arm-restart" });
-    try {
-      dispatch({ type: "checkout-read", report: await readCheckout(entry.loop) });
-    } catch (error) {
-      dispatch({ type: "checkout-failed", message: message(error) });
-    }
-  }, [entry.loop]);
+  /** Commands sent one after another, each only once the last landed (`chainContinues`). */
+  const sendChain = useCallback(
+    async (steps: [Action, Record<string, unknown>][]) => {
+      for (const [action, body] of steps) {
+        const answer = await send(action, body);
+        if (answer === null || !chainContinues(answer)) return;
+      }
+    },
+    [send],
+  );
+
+  const open = (next: Confirm) => dispatch({ type: "open-confirm", confirm: next });
+
+  // Opening a confirmation reads the worktree, so what stays in it is on screen
+  // before the confirming click. A read from an earlier opening is fenced by
+  // the token. A seeded confirmation (the states gallery) that names its own
+  // `checkout` is shown as seeded, never fetched.
+  const seededConfirm = useRef(initial !== undefined && "checkout" in initial ? (initial.confirm ?? null) : null).current;
+  const readToken = useRef(0);
+  useEffect(() => {
+    if (confirm === null || confirm === seededConfirm) return;
+    const token = ++readToken.current;
+    (async () => {
+      try {
+        const report = await readCheckout(entry.loop);
+        if (token === readToken.current) dispatch({ type: "checkout-read", report });
+      } catch (error) {
+        if (token === readToken.current) dispatch({ type: "checkout-failed", message: message(error) });
+      }
+    })();
+  }, [confirm, seededConfirm, entry.loop]);
 
   // An interrupted loop's page reads what it left in the worktree, once, so
-  // the operator sees it before choosing Resume work or Release. A seed that
-  // names `recovery` (even null, the gallery's "reading the worktree") is
-  // shown as seeded, never fetched; captured once so the effect stays stable.
+  // the operator sees it before choosing to pick up or give the ticket back. A
+  // seed that names `recovery` (even null, the gallery's "reading the
+  // worktree") is shown as seeded, never fetched; captured once so the effect
+  // stays stable.
   const seeded = useRef(initial !== undefined && "recovery" in initial).current;
   useEffect(() => {
     if (!interrupted || seeded) return;
@@ -613,7 +840,33 @@ export function Controls({
     };
   }, [interrupted, seeded, entry.loop]);
 
-  const armNow = () => dispatch({ type: "arm-now" });
+  // An answer gives way to the state it led to (a pause to the Paused panel, a
+  // decision to the loop moving on). A seeded answer stays for the gallery.
+  const seededLast = useRef(initial?.last ?? null).current;
+  useEffect(() => {
+    if (last !== null && last !== seededLast && settledBy(last, lastBody, status)) dispatch({ type: "dismiss" });
+  }, [last, lastBody, status, seededLast]);
+
+  // A new run is a restart: whatever lineup was saved is the one it read.
+  useEffect(() => {
+    if (restartRun !== null && entry.run !== null && entry.run !== restartRun) keepLineupRestart(entry.loop, null);
+  }, [restartRun, entry.run, entry.loop]);
+
+  /** Send what a confirmation was opened for, with the reason typed in it. */
+  const confirmed = (subject: Confirm) => {
+    const reason = why.trim();
+    const withWhy = (fallback: string | null) => (reason !== "" ? { why: reason } : fallback === null ? {} : { why: fallback });
+    switch (subject.kind) {
+      case "stop":
+        return void send("stop", { ...scoped(subject.scope), stopKind: "blocked", ...withWhy("stopped from the dashboard"), confirm: true });
+      case "stop-now":
+        return void send("stop-now", { ...withWhy(null), confirm: true });
+      case "restart":
+        return void send("restart", { stopKind: "blocked", ...withWhy("restarted from the dashboard to apply the lineup"), confirm: true });
+      case "claim":
+        return void send(subject.action, { issue: subject.issue, ...withWhy(null), confirm: true });
+    }
+  };
 
   // Remotely, a machine that cannot take commands turns every control off,
   // with the reason on hover; locally the lock never closes.
@@ -621,6 +874,10 @@ export function Controls({
   const lockTitle = lock.disabled ? (lock.why ?? undefined) : undefined;
   const label = (action: Action) => (pending?.action === action ? `${ACTION_LABEL[action]}…` : ACTION_LABEL[action]);
   const question = status?.pendingApprovals[0]?.question ?? hold?.why;
+  const stale = live && entry.run !== null && restartRun === entry.run;
+  const failure = canRetry ? entry.stopReason : null;
+  const retryAndStart = () => void sendChain([["retry", {}], ["start", {}]]);
+  const continueAndStopAsking = (phase: Phase) => void sendChain([["approve", {}], ["disarm-gate", { phase }]]);
 
   return (
     <div className="space-y-3">
@@ -634,29 +891,61 @@ export function Controls({
             </ContextMenuTrigger>
             <ContextMenuContent aria-label={`${entry.loop} actions`}>
               <ContextMenuLabel>{entry.loop}</ContextMenuLabel>
+              {/* What the loop's state asks for comes first; the page links and Models last. */}
+              {canRetry && <>
+                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={retryAndStart}><RotateCw />Retry &amp; start</ContextMenuItem>
+                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("start")}><Play />Start without retry</ContextMenuItem>
+              </>}
+              {canStart && !canRetry && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("start")}><Play />Start</ContextMenuItem>}
+              {interrupted && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("resume-work")}><Play />Pick up where it left off</ContextMenuItem>}
+              {interrupted && ticket !== null && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => open({ kind: "claim", action: "release", issue: ticket })}><Undo2 />Give #{ticket} back…</ContextMenuItem>}
+              {recoverable.map(({ claim, action }) => (
+                <ContextMenuItem key={`${action}-${claim.issue}`} disabled={busy} title={lockTitle} onSelect={() => open({ kind: "claim", action, issue: claim.issue })}>
+                  <Undo2 />Give #{claim.issue} back…
+                </ContextMenuItem>
+              ))}
+              {canDecide && <>
+                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("approve")}><Check />Continue</ContextMenuItem>
+                {stopAsking && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => continueAndStopAsking(stopAsking)}><Check />Continue and stop asking before {stopAsking}</ContextMenuItem>}
+              </>}
+              {canResume && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("resume")}><Play />Resume</ContextMenuItem>}
+              {retryable && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("retry-phase")}><RotateCw />Redo {retryable}</ContextMenuItem>}
+              {canDecide && <ContextMenuItem disabled={busy} title={lockTitle} variant="destructive" onSelect={() => void send("deny")}><X />Stop loop</ContextMenuItem>}
+              {canPause && (phases ? (
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger disabled={busy} title={lockTitle}><Pause />Pause</ContextMenuSubTrigger>
+                  <ContextMenuSubContent>
+                    <ContextMenuItem disabled={busy} onSelect={() => void send("pause")}>After this iteration</ContextMenuItem>
+                    <ContextMenuItem disabled={busy} onSelect={() => void send("pause", scoped("phase"))}>After this phase</ContextMenuItem>
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+              ) : (
+                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("pause")}><Pause />Pause</ContextMenuItem>
+              ))}
+              {canStop && (
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger disabled={busy} title={lockTitle} className="text-destructive"><CircleStop />Stop</ContextMenuSubTrigger>
+                  <ContextMenuSubContent>
+                    <ContextMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</ContextMenuItem>
+                    {phases && <ContextMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</ContextMenuItem>}
+                    <ContextMenuSeparator />
+                    <ContextMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop-now" })}><Zap />Right now…</ContextMenuItem>
+                    {canRestart && <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem disabled={busy} onSelect={() => open({ kind: "restart" })}><RotateCcw />Restart with current lineup…</ContextMenuItem>
+                    </>}
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+              )}
+              {unavailable && <ContextMenuItem disabled>Controls load with the next refresh</ContextMenuItem>}
+              <ContextMenuSeparator />
               <ContextMenuItem onSelect={() => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`)}><Activity />View details</ContextMenuItem>
               <ContextMenuItem onSelect={() => setSettingsOpen(true)}><Settings />Models{draftChanges > 0 && <span className="ml-auto text-xs text-status-info">{draftChanges} unsaved</span>}</ContextMenuItem>
-              <ContextMenuSeparator />
-              {canStart && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("start")}><Play />Start</ContextMenuItem>}
-              {canPause && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("pause")}><Pause />Pause</ContextMenuItem>}
-              {canPause && phases && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("pause", scoped("phase"))}><Pause />Pause at next phase</ContextMenuItem>}
-              {canResume && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("resume")}><Play />Resume</ContextMenuItem>}
-              {canRetry && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("retry")}><RotateCw />Retry</ContextMenuItem>}
-              {retryable && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("retry-phase")}><RotateCw />Retry {retryable}</ContextMenuItem>}
-              {canDecide && <>
-                <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void send("approve")}><Check />Approve</ContextMenuItem>
-                <ContextMenuItem disabled={busy} title={lockTitle} variant="destructive" onSelect={() => void send("deny")}><X />Deny</ContextMenuItem>
-              </>}
-              {unavailable && <ContextMenuItem disabled>Controls unavailable; waiting for refresh</ContextMenuItem>}
-              {canRestart && <ContextMenuItem disabled={busy} title={lockTitle} onSelect={() => void armRestart()}><RotateCcw />Restart…</ContextMenuItem>}
-              {canStop && <ContextMenuItem disabled={busy} title={lockTitle} variant="destructive" onSelect={() => dispatch({ type: "arm-stop", scope: "iteration" })}><CircleStop />Stop…</ContextMenuItem>}
-              {canStop && phases && <ContextMenuItem disabled={busy} title={lockTitle} variant="destructive" onSelect={() => dispatch({ type: "arm-stop", scope: "phase" })}><CircleStop />Stop at next phase…</ContextMenuItem>}
-              {canStop && <ContextMenuItem disabled={busy} title={lockTitle} variant="destructive" onSelect={armNow}><Zap />Stop now…</ContextMenuItem>}
               {canCreateCheckout && (
                 // The request itself belongs on the loop page, where its
                 // answer has somewhere to be read, so this item says where it
                 // goes rather than offering what the card cannot do. No
-                // ellipsis: in this UI that marks a two-step confirm.
+                // ellipsis: in this UI that marks a confirmation.
                 <ContextMenuItem onSelect={() => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`)}>
                   <FolderPlus />Create checkout on its page
                 </ContextMenuItem>
@@ -664,8 +953,8 @@ export function Controls({
             </ContextMenuContent>
           </ContextMenu>
         ) : children}
-        <div className={cn("ml-auto flex flex-wrap items-center justify-end gap-2", contextMenu && !armed && "hidden")}>
-          {!contextMenu && canStart && (
+        <div className={cn("ml-auto flex flex-wrap items-center justify-end gap-2", contextMenu && "hidden")}>
+          {!contextMenu && canStart && !canRetry && (
             <Button size="sm" disabled={busy} title={lockTitle} onClick={() => void send("start")}>
               <Play className="size-3.5 fill-current" />
               {label("start")}
@@ -677,69 +966,52 @@ export function Controls({
               {label("resume")}
             </Button>
           )}
-          {!contextMenu && canRetry && (
-            <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("retry")}>
-              <RotateCw className="size-3.5" />
-              {label("retry")}
-            </Button>
-          )}
-          {!contextMenu && phases && (canPause || canStop) && (
-            <Select value={scope} disabled={busy} onValueChange={(value) => dispatch({ type: "choose-scope", scope: value === "phase" ? "phase" : "iteration" })}>
-              <SelectTrigger size="sm" aria-label="Where Pause and Stop apply" title={lockTitle}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="iteration">At next iteration</SelectItem>
-                <SelectItem value="phase">At next phase</SelectItem>
-              </SelectContent>
-            </Select>
-          )}
-          {!contextMenu && canPause && (
-            <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("pause", scoped(scope))}>
+          {!contextMenu && canPause && (phases ? (
+            <SplitButton
+              label={label("pause")}
+              icon={<Pause className="size-3.5 fill-current" />}
+              variant="outline"
+              disabled={busy}
+              title={lockTitle}
+              onClick={() => void send("pause")}
+              moreLabel="More pause options"
+            >
+              <DropdownMenuItem onSelect={() => void send("pause")}>After this iteration</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void send("pause", scoped("phase"))}>After this phase</DropdownMenuItem>
+            </SplitButton>
+          ) : (
+            <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("pause")}>
               <Pause className="size-3.5 fill-current" />
               {label("pause")}
             </Button>
-          )}
-          {!contextMenu && canRestart && !restartArmed && (
-            <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void armRestart()}>
-              <RotateCcw className="size-3.5" />
-              {label("restart")}
-            </Button>
-          )}
-          {canStop &&
-            (armed ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={busy} title={lockTitle}
-                  onClick={() =>
-                    void send("stop", { ...scoped(scope), stopKind: "blocked", why: "stopped from the dashboard", confirm: true })
-                  }
-                >
-                  <CircleStop className="size-3.5" />
-                  Confirm stop{scope === "phase" && " at next phase"}
-                </Button>
-                <Button size="sm" variant="ghost" disabled={busy} title={lockTitle} onClick={() => dispatch({ type: "cancel-stop" })}>
-                  Cancel
-                </Button>
-              </>
-            ) : (
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={busy} title={lockTitle}
-                onClick={() => dispatch({ type: "arm-stop", scope: state.scope })}
-              >
-                <CircleStop className="size-3.5" />
-                {label("stop")}
-              </Button>
-            ))}
-          {!contextMenu && canStop && !nowArmed && (
-            <Button size="sm" variant="outline" className={TONE_TEXT.bad} disabled={busy} title={lockTitle} onClick={armNow}>
-              <Zap className="size-3.5" />
-              {label("stop-now")}
-            </Button>
+          ))}
+          {!contextMenu && canStop && (
+            <SplitButton
+              label={label("stop")}
+              icon={<CircleStop className="size-3.5" />}
+              variant="destructive"
+              disabled={busy}
+              title={lockTitle}
+              onClick={() => open({ kind: "stop", scope: "iteration" })}
+              moreLabel="More stop options"
+            >
+              <DropdownMenuItem onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</DropdownMenuItem>
+              {phases && <DropdownMenuItem onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</DropdownMenuItem>}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={() => open({ kind: "stop-now" })}>
+                <Zap />
+                Right now (cut it short)…
+              </DropdownMenuItem>
+              {canRestart && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => open({ kind: "restart" })}>
+                    <RotateCcw />
+                    Restart with current lineup…
+                  </DropdownMenuItem>
+                </>
+              )}
+            </SplitButton>
           )}
           <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
             <SheetTrigger asChild>
@@ -774,108 +1046,37 @@ export function Controls({
                 <LineupEditor
                   loop={entry.loop}
                   role={entry.role}
-                  // Restart's own two-click confirm, with its worktree warning, on the card.
+                  // Restart's own confirmation, with its worktree warning, over the page.
                   onRestart={canRestart && !busy ? () => {
                     setSettingsOpen(false);
-                    void armRestart();
+                    open({ kind: "restart" });
                   } : undefined}
+                  // The run going now read the previous lineup: the page says so until it is restarted.
+                  onOrchestratorSaved={live && entry.run !== null ? () => keepLineupRestart(entry.loop, entry.run) : undefined}
                 />
               </div>
             </SheetContent>
           </Sheet>
           {nothingApplies && (
             <span className="text-sm text-muted-foreground">
-              {entry.present ? "No action applies to this loop right now." : "No checkout to act on."}
+              {entry.present ? "No action applies to this loop right now." : "No checkout yet: create one below to run this loop."}
             </span>
           )}
         </div>
       </div>
 
-      {restartArmed && (
-        <Notice
-          tone="warn"
-          icon={RotateCcw}
-          title="Restart to apply"
-          meta={entry.run && <Chip mono>{entry.run}</Chip>}
-          hint="It halts without starting if the stop stays pending or unreachable, and can wait up to 2 minutes."
-          actions={
-            <>
-              <Button size="sm" variant="ghost" disabled={busy} title={lockTitle} onClick={() => dispatch({ type: "cancel-restart" })}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={busy} title={lockTitle}
-                onClick={() =>
-                  void send("restart", {
-                    stopKind: "blocked",
-                    why: "restarted from the dashboard to apply the lineup",
-                    confirm: true,
-                  })
-                }
-              >
-                <RotateCcw className="size-3.5" />
-                Confirm restart
-              </Button>
-            </>
-          }
-        >
-          <p className="mb-2">
-            Stop the loop at its next iteration boundary, wait until the stop is confirmed and the supervisor has
-            exited, then start it again with the current lineup.
-          </p>
-          {checkout === null ? (
-            <p className="text-xs text-muted-foreground">Reading the checkout…</p>
-          ) : "failed" in checkout ? (
-            <p className={cn("text-xs", TONE_TEXT.warn)}>Checkout unknown: {checkout.failed}</p>
-          ) : (
-            <CheckoutWarnings checkout={checkout} />
-          )}
-        </Notice>
-      )}
-
-      {nowArmed && (
-        <Notice
-          tone="bad"
-          icon={Zap}
-          title="Stop now"
-          meta={entry.run && <Chip mono>{entry.run}</Chip>}
-          hint="Only the process group named by this checkout's supervisor.pid is signalled, and only once that pid is checked to be this checkout's ralph.sh. Every signal is recorded in .ralph/control/signals.jsonl."
-          actions={
-            <>
-              <Button size="sm" variant="ghost" disabled={busy} title={lockTitle} onClick={() => dispatch({ type: "cancel-now" })}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={busy} title={lockTitle}
-                onClick={() =>
-                  void send("stop-now", { ...(nowWhy.trim() === "" ? {} : { why: nowWhy.trim() }), confirm: true })
-                }
-              >
-                <Zap className="size-3.5" />
-                Confirm stop now
-              </Button>
-            </>
-          }
-        >
-          <p className="mb-2">
-            End the iteration in progress now, without waiting for its boundary: SIGTERM to the loop's process group,
-            then SIGKILL if it has not ended within 10 seconds. The ticket stays claimed, and its commits and
-            uncommitted files stay in the worktree for Resume work or Release.
-          </p>
-          <Input
-            aria-label="Why stop it now"
-            placeholder="Why (kept with the stop and in the signal record)"
-            value={nowWhy}
-            maxLength={300}
-            disabled={busy} title={lockTitle}
-            onChange={(event) => dispatch({ type: "edit-why", text: event.target.value })}
-          />
-        </Notice>
-      )}
+      <ConfirmDialog
+        entry={entry}
+        confirm={confirm}
+        checkout={checkout}
+        why={why}
+        busy={busy}
+        lockTitle={lockTitle}
+        still={confirm !== null && confirm === seededConfirm}
+        onWhy={(text) => dispatch({ type: "edit-why", text })}
+        onCancel={() => dispatch({ type: "close-confirm" })}
+        onConfirm={confirmed}
+      />
 
       {queued && (
         <Notice tone="info" icon={Clock} title="Relayed">
@@ -889,11 +1090,63 @@ export function Controls({
         </Notice>
       )}
 
+      {!contextMenu && stale && (
+        <Notice
+          tone="info"
+          icon={RotateCcw}
+          title="Running with the previous lineup"
+          hint="The orchestrator reads the lineup only when the loop starts."
+          actions={
+            canRestart && (
+              <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => open({ kind: "restart" })}>
+                <RotateCcw className="size-3.5" />
+                Restart now…
+              </Button>
+            )
+          }
+        >
+          The saved lineup changed the orchestrator; this run started before that.
+        </Notice>
+      )}
+
+      {!contextMenu && failure && (
+        <Notice
+          tone="bad"
+          icon={CircleAlert}
+          title="Failed"
+          meta={
+            <>
+              {entry.issue !== null && (
+                <Chip mono>
+                  <IssueLink repoUrl={entry.repoUrl} issue={entry.issue} />
+                </Chip>
+              )}
+              <Age iso={failure.at} />
+            </>
+          }
+          hint="Retry & start clears the failure and runs the loop again. Start without retry starts it over the recorded failure."
+          actions={
+            <>
+              <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("start")}>
+                <Play className="size-3.5" />
+                Start without retry
+              </Button>
+              <Button size="sm" disabled={busy} title={lockTitle} onClick={retryAndStart}>
+                <RotateCw className="size-3.5" />
+                {pending?.action === "retry" || pending?.action === "start" ? "Retry & start…" : "Retry & start"}
+              </Button>
+            </>
+          }
+        >
+          {failure.why}
+        </Notice>
+      )}
+
       {!contextMenu && interrupted && (
         <Notice
           tone="warn"
           icon={Zap}
-          title="Interrupted"
+          title={ticket !== null ? `${entry.loop} was stopped mid-ticket` : `${entry.loop} was stopped mid-iteration`}
           meta={
             <>
               {stopped?.iteration != null && <Chip>iteration {stopped.iteration}</Chip>}
@@ -906,42 +1159,27 @@ export function Controls({
               {stopped && <Age iso={stopped.at} />}
             </>
           }
-          hint="Resume work starts the loop again in this worktree, on the same branch and claim; it never resets to the base branch. Release gives the ticket back and leaves the branch and commits as they are."
+          hint="Picking up starts the loop again in this worktree, on the same branch and claim; it never resets to the base branch. Giving the ticket back frees it for any loop and keeps the branch and its commits."
           actions={
-            claimArmed?.action === "release" && claimArmed.issue === ticket ? (
-              <>
-                <Button size="sm" variant="ghost" disabled={busy} title={lockTitle} onClick={() => dispatch({ type: "cancel-claim" })}>
-                  Cancel
-                </Button>
+            // Stacked, primary first: two long labels side by side would squeeze the worktree report.
+            <div className="flex flex-col items-stretch gap-2">
+              <Button size="sm" disabled={busy} title={lockTitle} onClick={() => void send("resume-work")}>
+                <Play className="size-3.5 fill-current" />
+                {label("resume-work")}
+              </Button>
+              {ticket !== null && (
                 <Button
                   size="sm"
-                  variant="destructive"
-                  disabled={busy} title={lockTitle}
-                  onClick={() => void send("release", { issue: ticket, confirm: true })}
+                  variant="outline"
+                  disabled={busy}
+                  title={lockTitle}
+                  onClick={() => open({ kind: "claim", action: "release", issue: ticket })}
                 >
                   <Undo2 className="size-3.5" />
-                  Confirm release #{ticket}
+                  Give #{ticket} back…
                 </Button>
-              </>
-            ) : (
-              <>
-                {ticket !== null && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy} title={lockTitle}
-                    onClick={() => dispatch({ type: "arm-claim", claim: { action: "release", issue: ticket } })}
-                  >
-                    <Undo2 className="size-3.5" />
-                    {label("release")} #{ticket}…
-                  </Button>
-                )}
-                <Button size="sm" disabled={busy} title={lockTitle} onClick={() => void send("resume-work")}>
-                  <Play className="size-3.5 fill-current" />
-                  {label("resume-work")}
-                </Button>
-              </>
-            )
+              )}
+            </div>
           }
         >
           <p>{stopped?.why ?? entry.stopReason?.why ?? "stopped now"}</p>
@@ -960,51 +1198,33 @@ export function Controls({
         <Notice
           tone="neutral"
           icon={LockOpen}
-          title="Claims"
-          hint="Abandon takes back a claim whose lease has expired. Release gives up this run's own claim so another loop can take the ticket."
+          title={interrupted ? "Other tickets stuck on this loop" : "Tickets stuck on this loop"}
+          hint="Giving a ticket back frees it for any loop. The branch and its commits are kept."
         >
           <ul className="space-y-2">
-            {recoverable.map(({ claim, action }) => {
-              const confirming = claimArmed?.action === action && claimArmed.issue === claim.issue;
-              return (
-                <li key={`${action}-${claim.issue}`} className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="font-mono">
-                      <IssueLink repoUrl={entry.repoUrl} issue={claim.issue} />
-                    </span>
-                    {claim.title && <span className="min-w-0 truncate">{claim.title}</span>}
-                    <Chip>{claim.status}</Chip>
-                    <span className="text-xs text-muted-foreground">{expiry(claim)}</span>
+            {recoverable.map(({ claim, action }) => (
+              <li key={`${action}-${claim.issue}`} className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="font-mono">
+                    <IssueLink repoUrl={entry.repoUrl} issue={claim.issue} />
                   </span>
-                  {confirming ? (
-                    <span className="flex items-center gap-2">
-                      <Button size="sm" variant="ghost" disabled={busy} title={lockTitle} onClick={() => dispatch({ type: "cancel-claim" })}>
-                        Cancel
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={busy} title={lockTitle}
-                        onClick={() => void send(claimArmed.action, { issue: claimArmed.issue, confirm: true })}
-                      >
-                        {action === "abandon" ? <Unplug className="size-3.5" /> : <Undo2 className="size-3.5" />}
-                        Confirm {action} #{claim.issue}
-                      </Button>
-                    </span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy} title={lockTitle}
-                      onClick={() => dispatch({ type: "arm-claim", claim: { action, issue: claim.issue } })}
-                    >
-                      {action === "abandon" ? <Unplug className="size-3.5" /> : <Undo2 className="size-3.5" />}
-                      {label(action)}…
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
+                  {claim.title && <span className="min-w-0 truncate">{claim.title}</span>}
+                  <span className="text-xs text-muted-foreground">
+                    {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim)}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  title={lockTitle}
+                  onClick={() => open({ kind: "claim", action, issue: claim.issue })}
+                >
+                  <Undo2 className="size-3.5" />
+                  Give back…
+                </Button>
+              </li>
+            ))}
           </ul>
         </Notice>
       )}
@@ -1023,50 +1243,69 @@ export function Controls({
           title={
             hold.kind === "pause"
               ? hold.phase
-                ? `Held before ${hold.phase}`
+                ? `Paused before ${hold.phase}`
                 : "Paused"
-              : "Awaiting a decision"
+              : `${entry.loop} is waiting for you`
           }
           meta={
             <>
-              {hold.kind === "approval" && hold.phase && <Chip mono>held before {hold.phase}</Chip>}
+              {hold.kind === "approval" && hold.phase && <Chip mono>before {hold.phase}</Chip>}
               {hold.gate && <Chip mono>{hold.gate} gate</Chip>}
               <Age iso={hold.since} />
             </>
           }
           hint={
             [
-              canDecide ? "Approve lets the loop continue; Deny stops it as blocked." : null,
-              retryable ? `Retry runs ${retryable} again in a fresh session, then goes on to ${hold.phase}.` : null,
+              canDecide ? "Stop loop ends this run as blocked." : null,
+              retryable ? `Redo runs ${retryable} again in a fresh session, then goes on to ${hold.phase}.` : null,
             ]
               .filter(Boolean)
               .join(" ") || undefined
           }
           actions={
-            retryable && !canDecide ? (
-              <Button size={holdSize} variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("retry-phase")}>
-                <RotateCw className="size-3.5" />
-                {pending?.action === "retry-phase" ? `Retry ${retryable}…` : `Retry ${retryable}`}
-              </Button>
-            ) : canDecide && (
-              <>
-                {/* A gate held at a phase boundary can also send the finished phase back. */}
-                {retryable && (
-                  <Button size={holdSize} variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("retry-phase")}>
-                    <RotateCw className="size-3.5" />
-                    {pending?.action === "retry-phase" ? `Retry ${retryable}…` : `Retry ${retryable}`}
+            <>
+              {retryable && (
+                <Button size={holdSize} variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("retry-phase")}>
+                  <RotateCw className="size-3.5" />
+                  {pending?.action === "retry-phase" ? `Redo ${retryable}…` : `Redo ${retryable}`}
+                </Button>
+              )}
+              {canResume && (
+                <Button size={holdSize} disabled={busy} title={lockTitle} onClick={() => void send("resume")}>
+                  <Play className="size-3.5 fill-current" />
+                  {label("resume")}
+                </Button>
+              )}
+              {canDecide && (
+                <>
+                  <Button size={holdSize} variant="outline" className={TONE_TEXT.bad} disabled={busy} title={lockTitle} onClick={() => void send("deny")}>
+                    <CircleStop className="size-3.5" />
+                    {label("deny")}
                   </Button>
-                )}
-                <Button size={holdSize} variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("deny")}>
-                  <X className="size-3.5" />
-                  {label("deny")}
-                </Button>
-                <Button size={holdSize} disabled={busy} title={lockTitle} onClick={() => void send("approve")}>
-                  <Check className="size-3.5" />
-                  {label("approve")}
-                </Button>
-              </>
-            )
+                  {stopAsking ? (
+                    <SplitButton
+                      label={label("approve")}
+                      icon={<Check className="size-3.5" />}
+                      variant="default"
+                      disabled={busy}
+                      title={lockTitle}
+                      onClick={() => void send("approve")}
+                      moreLabel="More ways to continue"
+                    >
+                      <DropdownMenuItem onSelect={() => void send("approve")}>Continue</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => continueAndStopAsking(stopAsking)}>
+                        Continue and stop asking before {stopAsking}
+                      </DropdownMenuItem>
+                    </SplitButton>
+                  ) : (
+                    <Button size={holdSize} disabled={busy} title={lockTitle} onClick={() => void send("approve")}>
+                      <Check className="size-3.5" />
+                      {label("approve")}
+                    </Button>
+                  )}
+                </>
+              )}
+            </>
           }
         >
           {hold.kind === "approval" ? question : hold.why}
@@ -1121,7 +1360,7 @@ export function Controls({
           onDismiss={() => dispatch({ type: "dismiss" })}
           hint={
             last.stop?.outcome === "needs-reconfirmation"
-              ? `Nothing was stopped: the loop is now held by ${entry.run ?? "another run"}. Restart again to address that run.`
+              ? "Nothing was stopped: the loop restarted since this page loaded. Restart again to restart the new run."
               : undefined
           }
         >
@@ -1182,17 +1421,17 @@ export function Controls({
         last.action !== "resume-work" && (
         <CommandNotice
           result={last}
-          currentRun={entry.run}
+          body={lastBody}
           busy={busy || !canReissue}
           onDismiss={() => dispatch({ type: "dismiss" })}
           onReissue={() => {
             // Re-issued against the run the loop holds now, from a fresh read,
-            // and only when the operator asks. The destructive ones still arm
-            // their confirmation (the reducer re-arms those; a plain command
+            // and only when the operator asks. The destructive ones still ask
+            // first (the reducer reopens their confirmation; a plain command
             // is sent from here, since the reducer cannot send).
-            const next = reissueOf(state.last);
+            const next = reissueOf(state.last, state.lastBody);
             dispatch({ type: "reissue" });
-            if (next?.kind === "send") void send(next.action);
+            if (next?.kind === "send") void send(next.action, next.body);
           }}
         />
       )}
@@ -1203,43 +1442,38 @@ export function Controls({
 /** The answer to one of the channel's commands. */
 function CommandNotice({
   result,
-  currentRun,
+  body,
   busy,
   onDismiss,
   onReissue,
 }: {
   result: ControlResult;
-  currentRun: string | null;
+  body: Record<string, unknown> | null;
   busy: boolean;
   onDismiss: () => void;
   onReissue: () => void;
 }) {
   const look = resultLook(result);
+  const { title, hint } = headlineOf(result, body);
+  const reissue = reissueOf(result, body);
   return (
     <Notice
       tone={look.tone}
       icon={look.icon}
-      title={`${ACTION_LABEL[result.action]} ${OUTCOME_LABEL[result.outcome]}`}
+      title={title}
       meta={
         <>
           {look.state && <Chip>{look.state}</Chip>}
-          {result.issue !== null && <Chip mono>#{result.issue}</Chip>}
           {result.stop && <Chip>{result.stop.kind} stop</Chip>}
           <Age iso={result.at} />
         </>
       }
       onDismiss={onDismiss}
-      hint={
-        result.outcome === "needs-reconfirmation"
-          ? `Nothing was sent: the loop is now held by ${currentRun ?? "another run"}.`
-          : result.action === "retry" && result.outcome === "applied" && result.recorded
-            ? "Recorded; the attempt runs when the loop is started."
-            : undefined
-      }
+      hint={hint ?? undefined}
       actions={
         result.outcome === "needs-reconfirmation" && (
           <Button size="sm" variant="outline" disabled={busy} onClick={onReissue}>
-            Re-issue against {currentRun ?? "the current run"}
+            {reissue?.kind === "confirm" ? "Send to the new run…" : "Send to the new run"}
           </Button>
         )
       }

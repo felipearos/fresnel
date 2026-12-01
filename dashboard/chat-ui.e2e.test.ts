@@ -267,9 +267,11 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
 
     // A command from the sidebar's loop menu goes to the project on screen, not the one the page opened on.
     await page.locator('[data-sidebar="sidebar"] a[href="/p/widgets/loops/wido"]').click({ button: "right" });
+    // Pause is a submenu: after this iteration, or after this phase.
+    await page.getByRole("menuitem", { name: "Pause", exact: true }).click();
     const [sent] = await Promise.all([
       page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.startsWith("/api/")),
-      page.getByRole("menuitem", { name: "Pause", exact: true }).click(),
+      page.getByRole("menuitem", { name: "After this iteration", exact: true }).click(),
     ]);
     expect(new URL(sent.url()).pathname).toMatch(/^\/api\/p\/widgets\//);
     await page.context().close();

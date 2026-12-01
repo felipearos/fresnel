@@ -363,10 +363,23 @@ const rowId = (stage: string) => `lineup-stage-${stage.replace(/\./g, "-")}`;
  * stages, three of which it never runs — and the resolver then refuses the
  * block the form just helped write.
  *
- * `onRestart`, when the loop can be restarted, is offered after a save that
- * changed the orchestrator, which only reads the lineup when the loop starts.
+ * `onRestart`, when the loop can be restarted, is offered for a draft or a
+ * save that changes the orchestrator, which only reads the lineup when the
+ * loop starts: "Save & restart" saves and then asks to restart in one go.
+ * `onOrchestratorSaved` hears of such a save, so the page can say the running
+ * loop is still on the previous lineup.
  */
-export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: string; onRestart?: () => void }) {
+export function LineupEditor({
+  loop,
+  role,
+  onRestart,
+  onOrchestratorSaved,
+}: {
+  loop: string;
+  role?: string;
+  onRestart?: () => void;
+  onOrchestratorSaved?: () => void;
+}) {
   // The reads go through the store (#614); the POSTs below go through the command module (#621).
   const lineup = useLineup(loop, role);
   const [fresh, setFresh] = useState(false);
@@ -479,6 +492,20 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
   // own block ("Go back to shared"); it is still one change to save.
   const changeCount = Math.max(1, changedCells);
 
+  // The orchestrator reads the lineup only when the loop starts, so a change
+  // to it is the one a save cannot apply on its own.
+  const orchestratorChanged = useMemo(() => {
+    if (!read || !draft || !read.schema.stages.includes("orchestrator")) return false;
+    return changedCount(stageChanges(
+      draft,
+      stageValues(read.config, loop, "orchestrator", read.resolved.stages.orchestrator, read.schema),
+      loop,
+      "orchestrator",
+      (preview?.resolved ?? read.resolved).stages.orchestrator,
+      read.schema,
+    )) > 0;
+  }, [read, draft, preview, loop]);
+
   // A draft outlives the sheet: closing it keeps the edits for the next open.
   useEffect(() => {
     if (!read || !draft) return;
@@ -515,20 +542,12 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
     setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
   };
 
-  const commit = async () => {
+  /** `restart`: ask to restart the loop once the save lands ("Save & restart"). */
+  const commit = async (restart = false) => {
     if (!draft || !read) return;
     setSave({ kind: "saving" });
     setDiscardArmed(false);
-    // The orchestrator reads the lineup only when the loop starts, so a change
-    // to it is the one a save cannot apply on its own.
-    const orchestrator = read.schema.stages.includes("orchestrator") && changedCount(stageChanges(
-      draft,
-      stageValues(read.config, loop, "orchestrator", read.resolved.stages.orchestrator, read.schema),
-      loop,
-      "orchestrator",
-      (preview?.resolved ?? read.resolved).stages.orchestrator,
-      read.schema,
-    )) > 0;
+    const orchestrator = orchestratorChanged;
     const count = changeCount;
     const submitted = JSON.stringify(draft);
     const result = await saving.send({ loop, role, config: draft });
@@ -541,6 +560,8 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
     if (JSON.stringify(lineupDraft(draftKey)?.config) === submitted) keepLineupDraft(draftKey, null);
     setSave({ kind: "saved", at: new Date(), count, orchestrator });
     lineup.reload();
+    if (orchestrator) onOrchestratorSaved?.();
+    if (orchestrator && restart) onRestart?.();
   };
 
   const reset = () => {
@@ -809,14 +830,38 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
                   <RotateCcw />
                   Discard
                 </Button>
-                <Button
-                  size="sm"
-                  disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
-                  title={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)}
-                  onClick={commit}
-                >
-                  {save.kind === "saving" ? "Saving…" : "Save lineup"}
-                </Button>
+                {/* An orchestrator change only applies from the next start: offer both. */}
+                {dirty && orchestratorChanged && onRestart ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
+                      title={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)}
+                      onClick={() => void commit()}
+                    >
+                      Save for next start
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
+                      title={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)}
+                      onClick={() => void commit(true)}
+                    >
+                      <RotateCw />
+                      {save.kind === "saving" ? "Saving…" : "Save & restart now"}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
+                    title={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)}
+                    onClick={() => void commit()}
+                  >
+                    {save.kind === "saving" ? "Saving…" : "Save lineup"}
+                  </Button>
+                )}
               </>
             )}
           </div>
