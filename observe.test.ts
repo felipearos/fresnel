@@ -490,6 +490,28 @@ describe("the roster, as the observer reads it", () => {
     ]);
   });
 
+  it("keeps an open outcome's reason, after a dash or inside parentheses", () => {
+    const root = mkdtempSync(join(tmpdir(), "ralph-observer-reasons-"));
+    roots.push(root);
+    const entry = (issue: number, outcome: string) => ({
+      name: `20261201T1${issue}000Z-${issue}-aaaaaaaa-aaa.md`,
+      body: `# #${issue} x\n\n**Outcome:** ${outcome}\n`,
+      loop: "rulo",
+    });
+    const journal = () => [
+      entry(11, "blocked — needs-migration. The code is in draft PR #40."),
+      entry(12, "failed — CI red on the build step"),
+      entry(13, "handed off (RETRY_LATER — external: deploys post no PR status)"),
+      entry(14, "merged — PR #41 (2026-12-01T12:00:00Z)"),
+    ];
+    expect(readIssueHistory(root, "rulo", null, 5, journal)).toEqual([
+      expect.objectContaining({ issue: 14, state: "merged", detail: null }),
+      expect.objectContaining({ issue: 13, state: "handoff", detail: "RETRY_LATER — external: deploys post no PR status" }),
+      expect.objectContaining({ issue: 12, state: "failed", detail: "CI red on the build step" }),
+      expect.objectContaining({ issue: 11, state: "blocked", block: "migration", detail: "needs-migration" }),
+    ]);
+  });
+
   it.each(LOGGD_LOOPS)("attributes a journal entry signed by '%s' to that loop and no other", (loop) => {
     const root = mkdtempSync(join(tmpdir(), "ralph-observer-roster-"));
     roots.push(root);

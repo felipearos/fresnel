@@ -292,6 +292,8 @@ describe("the journal through the adapter", () => {
     expect(outcome("# #12 x\n\n**Outcome:** rejected (not a flake)\n")).toBe("rejected (not a flake)");
     expect(outcome("# #12 x\n\n**Outcome: merged.** PR #40.\n")).toBe("merged");
     expect(outcome("# #12 x\n\n**Outcome:**\n")).toBeNull();
+    expect(outcome("# #12 x\n\n**Outcome:** blocked — needs-migration. More.\n")).toBe("blocked (needs-migration)");
+    expect(outcome("# #12 x\n\n**Outcome:** handed off (RETRY_LATER — external). More\n")).toBe("handed off (RETRY_LATER — external)");
   });
 
   it("narrows an entry without inventing what it does not say", () => {

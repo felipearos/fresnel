@@ -116,6 +116,32 @@ export const issueFromBranch = (branch: string | null | undefined, roster: reado
 
 
 /**
+ * The outcome in an open `**Outcome:** …` line, which often runs on into the
+ * story (`merged — PR #4072 (…)`, `handed off. PR …`). Cut at the first dash
+ * or sentence end OUTSIDE parentheses, so `handed off (RETRY_LATER — external:
+ * …)` keeps its reason. A blocked or failed outcome given its reason after a
+ * dash (`blocked — needs-migration`) keeps it as `blocked (needs-migration)`:
+ * the block kind and the row's detail are read from that reason.
+ */
+const openOutcome = (line: string): string => {
+  let depth = 0;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (depth > 0) continue;
+    else if (/\s[—–-]\s/.test(line.slice(index, index + 3))) {
+      const head = line.slice(0, index).trim();
+      const tail = line.slice(index + 3).replace(/\.(?:\s.*)?$/, "").trim();
+      return /^(?:blocked|failed)\b/i.test(head) && !head.includes("(") && tail !== "" ? `${head} (${tail})` : head;
+    } else if (char === "." && (index + 1 === line.length || /\s/.test(line[index + 1]!))) {
+      return line.slice(0, index).trim();
+    }
+  }
+  return line.trim();
+};
+
+/**
  * The entry's outcome, in either spelling the agents write: the template's
  * `**Outcome: merged.**`, or `**Outcome:** merged …` with the bold closed
  * after the label — about half of the entries since 2026-11. Reading only the
@@ -124,10 +150,7 @@ export const issueFromBranch = (branch: string | null | undefined, roster: reado
 export const journalOutcome = (body: string): string => {
   const closed = /^\*\*Outcome:\s*([^*\n]+?)\.?\*\*/im.exec(body)?.[1];
   if (closed !== undefined) return closed.trim();
-  const open = /^\*\*Outcome:\*\*[ \t]*([^\n]*)$/im.exec(body)?.[1] ?? "";
-  // The line often runs on into the story (`merged — PR #4072 (…)`, `handed
-  // off. PR …`): keep only the outcome before the first dash or sentence end.
-  return open.replace(/\s[—–-]\s.*$/, "").replace(/\.(?:\s.*)?$/, "").trim();
+  return openOutcome(/^\*\*Outcome:\*\*[ \t]*([^\n]*)$/im.exec(body)?.[1] ?? "");
 };
 
 const journalIssue = (name: string, body: string, loop: string, fallbackLoop?: string): IssueHistory | null => {
