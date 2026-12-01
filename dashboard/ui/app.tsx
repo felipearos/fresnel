@@ -619,8 +619,11 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
   const headline = [cardLead(entry), entry.branch].filter(Boolean);
   // The chat's sheet sits beside the card's link, not in it: a portal's
   // clicks still bubble through the React tree, and would navigate away.
-  const talking = useTalk(entry.loop, null);
+  const chatWith = useTalk(entry.loop, null);
+  // Once a chat exists the card keeps offering it, even after Stop & fix or a
+  // resume made the loop live again and `talkOnCard` no longer would.
   const talk = talkOnCard(entry);
+  const offerTalk = talk || chatWith.chat.state.chat !== null;
   const { project } = useProjectPage();
 
   return (
@@ -725,10 +728,10 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                   <StopReason
                     reason={entry.stopReason}
                     action={
-                      talk && (
+                      offerTalk && (
                         <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <TalkButton label={`Investigate with ${entry.loop}`} status={talking.status} onClick={() => talking.setOpen(true)} />
-                          {talking.status === "none" && <span className="text-xs text-muted-foreground">read-only until you choose Fix</span>}
+                          <TalkButton label={`Investigate with ${entry.loop}`} status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
+                          {chatWith.status === "none" && <span className="text-xs text-muted-foreground">read-only until you choose Fix</span>}
                         </div>
                       )
                     }
@@ -736,7 +739,7 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                 )}
                 {entry.retry && <RetryState retry={entry.retry} />}
                 {/* A loop stopped with no reason recorded has no box to put Talk in. */}
-                {talk && !entry.stopReason && <TalkButton label="Ask why it stopped" status={talking.status} onClick={() => talking.setOpen(true)} />}
+                {offerTalk && !entry.stopReason && <TalkButton label="Ask why it stopped" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />}
               </>
             )}
           </CardContent>
@@ -751,8 +754,8 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
         </Card>
       </div>
     </RouterLink>
-    {(talk || talking.open || talking.chat.state.chat !== null) && (
-      <ChatSheet chat={talking.chat} loop={entry.loop} live={entry.supervisor === "alive"} open={talking.open} onOpenChange={talking.setOpen} />
+    {(offerTalk || chatWith.open) && (
+      <ChatSheet chat={chatWith.chat} loop={entry.loop} live={entry.supervisor === "alive"} open={chatWith.open} onOpenChange={chatWith.setOpen} />
     )}
     </>
   );

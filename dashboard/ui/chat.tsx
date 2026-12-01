@@ -49,6 +49,7 @@ import {
   answerBlocks,
   type AnswerBlock,
   type ChatPending,
+  type ChatControls,
   type ChatState,
   type Entry,
   type StatusTone,
@@ -75,7 +76,7 @@ const TONE_BORDER: Record<StatusTone, string> = {
 const RETRY_MS = 3000;
 
 /** What an empty chat offers to send with one press: the questions an operator asks first. */
-const STARTERS = ["Why did it stop?", "What would fix it?", "Is it safe to just retry?"];
+const STARTERS = ["Why did it stop?", "What would fix it?", "Safe to retry?"];
 
 /**
  * One GET of the chat's own state. Reads are not commands, so they stay a
@@ -159,8 +160,18 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
   }, [id, refresh]);
 
   // Read by the Stop & fix loop between its requests: "Stop waiting" must
-  // land before the next re-ask, not a render later.
+  // land before the next re-ask, not a render later. Unmounting (leaving the
+  // page) stops the waiting too, so no loop outlives the panel that shows it.
   const stopWait = useRef(false);
+  useEffect(
+    () => () => {
+      stopWait.current = false;
+    },
+    [],
+  );
+  // One handback POST at a time: two quick presses both read the same
+  // render's state, and the reducer alone cannot stop the second request.
+  const confirming = useRef(false);
 
   /** One write to the chat, with its refusal shown in the server's words; null when it was refused. */
   const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown): Promise<{ data: T | null } | null> => {
@@ -205,6 +216,9 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
         }
         dispatch({ type: "stop-answer", answer: answer.data });
         if (answer.data.outcome !== "pending") break;
+        // Each request already waited out the server's window; a pause keeps
+        // a server that answers `pending` at once from being asked in a spin.
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
       stopWait.current = false;
       dispatch({ type: "stop-wait", on: false });
@@ -234,12 +248,14 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
     /** Post the summary and resume: from the editor, or again (Retry) after a refused step. */
     confirm: async () => {
       const begun = id === null ? null : beginConfirm(state);
-      if (id === null || begun === null) return;
+      if (id === null || begun === null || confirming.current) return;
+      confirming.current = true;
       dispatch({ type: "confirm-begin" });
       const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id } });
       if (!answer.ok) dispatch({ type: "confirm-failed", error: answer.error });
       else if (answer.value === null) dispatch({ type: "confirm-failed", error: EMPTY_ANSWER });
       else dispatch({ type: "handback-answer", result: answer.value });
+      confirming.current = false;
       void refresh(id);
     },
   };
@@ -410,9 +426,7 @@ function EmptyChat({ outline, disabled, onAsk }: { outline: SeedOutlineItem[]; d
 }
 
 /** Ask or Fix, as a pill: each says what it allows, Fix is confirmed before it is asked for, and the server may still refuse it. */
-function ModePill({ state, live, onMode }: { state: ChatState; live: boolean; onMode: (mode: ChatMode) => void }) {
-  const controls = chatControls(state, live);
-  const loop = state.loop ?? "the loop";
+function ModePill({ state, controls, loop, onMode }: { state: ChatState; controls: ChatControls; loop: string; onMode: (mode: ChatMode) => void }) {
   const [arming, setArming] = useState(false);
   useEffect(() => {
     if (state.mode === "fix") setArming(false);
@@ -484,9 +498,19 @@ function ModePill({ state, live, onMode }: { state: ChatState; live: boolean; on
 }
 
 /** Stop & fix: confirmed, then a card that waits for the iteration to end and switches by itself. */
-function StopAndFix({ state, live, onStop, onStopWaiting }: { state: ChatState; live: boolean; onStop: () => void; onStopWaiting: () => void }) {
-  const controls = chatControls(state, live);
-  const loop = state.loop ?? "the loop";
+function StopAndFix({
+  state,
+  controls,
+  loop,
+  onStop,
+  onStopWaiting,
+}: {
+  state: ChatState;
+  controls: ChatControls;
+  loop: string;
+  onStop: () => void;
+  onStopWaiting: () => void;
+}) {
   const [arming, setArming] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const progress = stopProgress(state, now);
@@ -509,13 +533,13 @@ function StopAndFix({ state, live, onStop, onStopWaiting }: { state: ChatState; 
               Stop waiting
             </Button>
           ) : (
-            <Button size="xs" variant="outline" disabled={!controls.stopAndFix.enabled && state.pending !== null} onClick={onStop}>
+            <Button size="xs" variant="outline" disabled={!controls.stopAndFix.enabled} onClick={onStop}>
               Keep waiting
             </Button>
           )}
         </div>
         <p className="text-muted-foreground">
-          Waiting for its current iteration to finish{progress.elapsed === null ? "" : ` · ${progress.elapsed}`}.
+          Waiting for its current iteration to finish{progress.elapsed === null ? "" : ` · stop sent ${progress.elapsed} ago`}.
         </p>
         <div className="h-1 overflow-hidden rounded-full bg-muted">
           <div className={cn("h-full w-1/3 rounded-full bg-status-info", progress.waiting && "animate-pulse")} />
@@ -542,6 +566,7 @@ function StopAndFix({ state, live, onStop, onStopWaiting }: { state: ChatState; 
           <Button
             size="xs"
             variant="outline"
+            data-chat-stop-confirm=""
             className="border-status-warn/60 text-status-warn hover:text-status-warn"
             disabled={!controls.stopAndFix.enabled}
             onClick={() => {
@@ -567,7 +592,7 @@ function StopAndFix({ state, live, onStop, onStopWaiting }: { state: ChatState; 
       onClick={() => setArming(true)}
       className="max-w-full whitespace-normal"
     >
-      <Square /> {controls.stopAndFix.label}
+      <Square /> Stop &amp; fix
     </Button>
   );
 }
@@ -651,6 +676,7 @@ function HandbackAnswer({
  */
 function Handback({
   state,
+  loop,
   loopHref,
   onEdit,
   onConfirm,
@@ -659,6 +685,7 @@ function Handback({
   onClose,
 }: {
   state: ChatState;
+  loop: string;
   loopHref: string;
   onEdit: (text: string) => void;
   onConfirm: () => void;
@@ -669,7 +696,6 @@ function Handback({
   const stage = state.handback;
   const steps = handbackProgress(state.events);
   if (stage.stage === "closed") return null;
-  const loop = state.loop ?? "the loop";
   const target = state.ticket === null ? null : `#${state.ticket}`;
   return (
     <div data-chat-handback="" className="space-y-2 rounded-lg border border-status-good/40 p-3">
@@ -746,6 +772,7 @@ function Handback({
 
 /** Where a chat that cannot go on says so, in place of a composer that would only be disabled. */
 function EndedChat({ state, onRestart }: { state: ChatState; onRestart: () => void }) {
+  // Not a composer, disabled: a chat that cannot go on says so and offers the one thing left.
   const withheld = state.status === "withheld";
   const why = withheld
     ? "The chat's output could not be redacted, so it was withheld."
@@ -795,7 +822,7 @@ export function ChatSheet({
   const controls = chatControls(state, live);
   const entries = transcript(state.events);
   const source = state.chat === null ? null : sourceLine(state.chat);
-  const ended = state.status === "withheld" || state.status === "closed" || state.connection === "gone" || (state.chat === null && state.refusal !== null);
+  const ended = controls.ended;
   const loopHref = page(`/loops/${encodeURIComponent(loop)}`);
   const ask = async (text: string) => {
     if (text === "" || !controls.composer.enabled) return;
@@ -838,8 +865,8 @@ export function ChatSheet({
             </div>
           </SheetDescription>
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <ModePill state={state} live={live} onMode={(mode) => void actions.mode(mode)} />
-            <StopAndFix state={state} live={live} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
+            <ModePill state={state} controls={controls} loop={loop} onMode={(mode) => void actions.mode(mode)} />
+            <StopAndFix state={state} controls={controls} loop={loop} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
           </div>
         </SheetHeader>
 
@@ -915,19 +942,21 @@ export function ChatSheet({
               ) : (
                 <Handback
                   state={state}
+                  loop={loop}
                   loopHref={loopHref}
                   onEdit={(text) => dispatch({ type: "handback-edit", text })}
                   onConfirm={() => void actions.confirm()}
+                  // The refused answer stays open with its summary, so Retry
+                  // sends the same text once the files are dealt with.
                   onAskAbout={(text) => {
                     setDraft(text);
-                    dispatch({ type: "handback-close" });
                     composerRef.current?.focus();
                   }}
                   onDismiss={() => dispatch({ type: "handback-close" })}
                   onClose={() => onOpenChange(false)}
                 />
               )}
-              {!controls.unblock.enabled && controls.unblock.why?.startsWith("chat first") && state.handback.stage === "closed" && (
+              {controls.unblockNeedsChat && state.handback.stage === "closed" && (
                 <p className="text-center text-[11px] text-muted-foreground">Ask the agent something first: the summary is drafted from the conversation.</p>
               )}
             </>

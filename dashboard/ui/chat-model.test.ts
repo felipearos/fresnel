@@ -336,7 +336,7 @@ describe("the buttons", () => {
 
     const running = chatControls(ready(), true);
     expect(running.fix).toEqual({ enabled: false, why: "the loop is running: Fix needs a stopped loop — use Stop & fix" });
-    expect(running.stopAndFix).toMatchObject({ shown: true, enabled: true, label: "Stop & fix" });
+    expect(running.stopAndFix).toMatchObject({ shown: true, enabled: true });
     expect(running.fixHint).toBe("Fix needs a stopped loop, and remo is running. Stop & fix stops it after its current iteration.");
     expect(running.composer.enabled).toBe(true);
   });
@@ -365,6 +365,9 @@ describe("the buttons", () => {
     expect(controls.composer.enabled).toBe(false);
     expect(stopProgress(waiting, Date.parse("2026-10-07T10:04:30.000Z"))).toEqual({ since: stopEvent.at, elapsed: "4m", waiting: true });
     expect(stopProgress(waiting, Date.parse("2026-10-07T10:00:12.000Z"))?.elapsed).toBe("12s");
+    // A second Stop & fix counts from its own stop, not the one before it.
+    const again = reduceChat({ ...ready(), events: [stopEvent] }, { type: "pending", pending: "stop" });
+    expect(stopProgress({ ...again, stopping: true }, Date.parse("2026-10-07T10:04:30.000Z"))).toMatchObject({ since: null, elapsed: null });
 
     // The window ran out: still stopping, and the panel asks again by itself.
     const pending = reduceChat(waiting, { type: "stop-answer", answer: stopAnswer("pending", true) });
@@ -403,10 +406,14 @@ describe("the buttons", () => {
     expect(chatControls(ready({ status: "withheld" }), false).composer.why).toBe("the chat's output was withheld; start a new one");
     expect(chatControls(ready({ connection: "gone" }), false).unblock.enabled).toBe(false);
     expect(chatControls(initialChat, false).composer.why).toBe("the chat is starting");
+    expect(chatControls(ready({ status: "closed" }), false).ended).toBe(true);
+    expect(chatControls({ ...initialChat, refusal: { kind: "Network", message: "down", status: null } }, false)).toMatchObject({ ended: true });
+    expect(chatControls(ready(), false).ended).toBe(false);
   });
 
   it("offers Unblock & resume once the agent has answered, while the summary is not already being written", () => {
     expect(chatControls(ready(), false).unblock).toEqual({ enabled: false, why: "chat first: the decision summary is drafted from the conversation" });
+    expect(chatControls(ready(), false).unblockNeedsChat).toBe(true);
     const answered = ready({ events: [event("operator", "why?"), event("agent", "{}"), event("turn-end")] });
     expect(chatControls(answered, false).unblock.enabled).toBe(true);
     expect(chatControls({ ...answered, handback: { stage: "editing", text: "x", note: null } }, false).unblock.enabled).toBe(false);
@@ -423,6 +430,9 @@ describe("the Talk button's state", () => {
     expect(talkState(state, answer.seq)).toBe("unread");
     expect(talkState(state, end.seq)).toBe("open");
     expect(talkState(ready(), 0)).toBe("open");
+    // A chat that cannot go on is not offered as one to continue.
+    expect(talkState({ ...state, status: "withheld" }, 0)).toBe("none");
+    expect(talkState({ ...state, connection: "gone" }, 0)).toBe("none");
   });
 });
 

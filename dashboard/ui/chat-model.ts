@@ -440,6 +440,8 @@ export interface ChatState {
    * waiting, and once the wait settles either way.
    */
   stopWait: boolean;
+  /** The newest event held when this Stop & fix began: its progress counts from the first `stop` after it, not an older one's. */
+  stopFrom: number;
   handback: HandbackStage;
 }
 
@@ -459,6 +461,7 @@ export const initialChat: ChatState = {
   refusal: null,
   stop: null,
   stopWait: false,
+  stopFrom: 0,
   handback: { stage: "closed" },
 };
 
@@ -526,8 +529,17 @@ export function reduceChat(state: ChatState, action: ChatAction): ChatState {
     }
     case "connection":
       return { ...state, connection: action.connection };
-    case "pending":
-      return { ...state, pending: action.pending, refusal: null, turnFrom: action.pending === "turn" ? (state.events.at(-1)?.seq ?? 0) : state.turnFrom };
+    case "pending": {
+      const newest = state.events.at(-1)?.seq ?? 0;
+      return {
+        ...state,
+        pending: action.pending,
+        refusal: null,
+        turnFrom: action.pending === "turn" ? newest : state.turnFrom,
+        // A re-ask of the same stop keeps counting from where it began.
+        stopFrom: action.pending === "stop" && !state.stopping ? newest : state.stopFrom,
+      };
+    }
     case "refused":
       return { ...state, pending: null, refusal: action.error };
     case "settled":
@@ -608,10 +620,14 @@ export interface ChatControls {
   /** Back to Ask: always allowed, unconfirmed. */
   ask: Control;
   /** Shown only while the loop's supervisor is alive, the chat is in Ask and no stop is out yet. */
-  stopAndFix: Control & { shown: boolean; label: string };
+  stopAndFix: Control & { shown: boolean };
   /** Why Fix is locked on a running loop, said under the mode switch rather than only on hover; null otherwise. */
   fixHint: string | null;
   unblock: Control;
+  /** Unblock & resume is waiting for the agent's first answer, which the panel says in words under it. */
+  unblockNeedsChat: boolean;
+  /** The chat cannot go on (withheld, closed, swept, or never started): the panel offers a new one instead of a composer. */
+  ended: boolean;
   /** A one-line status the panel shows above the composer, or null. */
   banner: { tone: StatusTone; text: string } | null;
 }
@@ -627,13 +643,15 @@ const off = (why: string): Control => ({ enabled: false, why });
  * flight disables the rest, as the server would refuse them (409) anyway.
  */
 export function chatControls(state: ChatState, live: boolean): ChatControls {
-  const ended =
+  const endedWhy =
     state.status === "withheld"
       ? "the chat's output was withheld; start a new one"
       : state.status === "closed" || state.connection === "gone"
         ? "this chat has ended; start a new one"
         : state.chat === null
-          ? "the chat is starting"
+          ? state.refusal !== null
+            ? "the chat could not start; start a new one"
+            : "the chat is starting"
           : null;
   const busy =
     state.pending === "turn" || state.status === "running"
@@ -647,7 +665,8 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
             : state.pending !== null
               ? "waiting on the server"
               : null;
-  const blocked = ended ?? busy;
+  const blocked = endedWhy ?? busy;
+  const ended = state.status === "withheld" || state.status === "closed" || state.connection === "gone" || (state.chat === null && state.refusal !== null);
   const loop = state.loop ?? "the loop";
 
   const fixWhileLive = state.mode === "fix" && live ? "the loop is running again: Fix needs a stopped loop — go back to Ask, or Stop & fix" : null;
@@ -670,10 +689,9 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
   const stopAndFix = {
     shown: state.mode === "ask" && live && !stopOut,
     ...(blocked !== null ? off(blocked) : on),
-    label: "Stop & fix",
   };
   const fixHint =
-    state.mode === "ask" && live && !stopOut && ended === null
+    state.mode === "ask" && live && !stopOut && endedWhy === null
       ? `Fix needs a stopped loop, and ${loop} is running. Stop & fix stops it after its current iteration.`
       : null;
 
@@ -681,10 +699,11 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
   // to be one: an agent turn that ended. Before that the draft would be the
   // agent guessing from the seed alone.
   const answered = state.events.some((event) => event.kind === "turn-end");
+  const unblockNeedsChat = blocked === null && !answered;
   const unblock =
     blocked !== null
       ? off(blocked)
-      : !answered
+      : unblockNeedsChat
         ? off("chat first: the decision summary is drafted from the conversation")
         : state.handback.stage !== "closed" && state.handback.stage !== "answered"
           ? off("the decision is being written")
@@ -699,7 +718,7 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
         ? { tone: "warn", text: fixWhileLive }
         : null;
 
-  return { composer, fix, ask, stopAndFix, fixHint, unblock, banner };
+  return { composer, fix, ask, stopAndFix, fixHint, unblock, unblockNeedsChat, ended, banner };
 }
 
 /**
@@ -709,7 +728,7 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
  */
 export function stopProgress(state: ChatState, nowMs: number): { since: string | null; elapsed: string | null; waiting: boolean } | null {
   if (state.pending !== "stop" && !state.stopping) return null;
-  const since = [...state.events].reverse().find((event) => event.kind === "stop")?.at ?? null;
+  const since = state.events.find((event) => event.kind === "stop" && event.seq > state.stopFrom)?.at ?? null;
   const ms = since === null ? Number.NaN : nowMs - Date.parse(since);
   const elapsed = Number.isNaN(ms) || ms < 0 ? null : ms < 60_000 ? `${Math.floor(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m`;
   return { since, elapsed, waiting: state.pending === "stop" || state.stopWait };
@@ -723,7 +742,9 @@ export function stopProgress(state: ChatState, nowMs: number): { since: string |
 export type TalkState = "none" | "answering" | "unread" | "open";
 
 export function talkState(state: ChatState, seen: number): TalkState {
-  if (state.chat === null) return "none";
+  // An ended chat cannot be continued: the button offers what it did before
+  // one existed, and the sheet then offers a new chat.
+  if (state.chat === null || chatControls(state, false).ended) return "none";
   if (state.pending === "turn" || state.status === "running") return "answering";
   const newest = [...state.events].reverse().find((event) => event.kind === "agent" || event.kind === "turn-end" || event.kind === "withheld");
   return newest !== undefined && newest.seq > seen ? "unread" : "open";

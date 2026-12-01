@@ -13,6 +13,7 @@
  * the word `dirty` is refused at the worktree step with two dirty paths, and
  * a turn containing `fail` ends in a withheld chat.
  */
+import { seedOutline } from "./chat-seed";
 import type {
   ChatEvent,
   ChatEventsPage,
@@ -24,7 +25,6 @@ import type {
   HandbackStep,
   HandbackStepResult,
   Liveness,
-  SeedOutlineItem,
   StartedChat,
   StopAndFixAnswer,
 } from "./contracts";
@@ -220,14 +220,24 @@ export function createPreviewChat(loops: PreviewChatLoops) {
       // A halt resolves to the halting iteration's session; a ticket, in the
       // preview, to nothing — so both of the header's readings can be seen.
       const target = ticket ?? loop.ticket;
-      const outline: SeedOutlineItem[] = [
-        target === null
-          ? { section: "block", label: "Block comment", note: "no ticket attached", found: false }
-          : { section: "block", label: `Block comment on #${target}`, note: "other · PR #2020", found: true },
-        { section: "stop", label: "Stop reason", note: loop.halted ? "blocked" : "none recorded", found: loop.halted },
-        { section: "journal", label: "Journal entry", note: "none found", found: false },
-        { section: "log", label: "Iteration log", note: loop.halted ? "last 80 lines" : "none traced", found: loop.halted },
-      ];
+      // The same outline the server builds, over canned evidence, so the
+      // preview cannot drift from what a real chat lists.
+      const outline = seedOutline({
+        loop: name,
+        worktree: loop.worktree,
+        harness: "/opt/ralph",
+        stopReason: loop.halted ? { kind: "blocked", why: "(preview)" } : null,
+        session: null,
+        source: null,
+        why: null,
+        log: loop.halted ? "iter-20261007T105001.log" : null,
+        tail: loop.halted ? Array.from({ length: 80 }, () => "") : null,
+        evidence: {
+          ticket: target,
+          block: target === null ? null : { kind: "other", reason: null, pr: 2020, migration: null, at: null },
+          journal: null,
+        },
+      });
       const started: StartedChat =
         ticket === null && loop.halted
           ? { id, session: "5f0c2a9e-7d41-4b8e-9c55-0a6f1e2d3b4c", source: "iter-20261007T105001.log → supervisor-run-remo-01.log", why: null, outline }

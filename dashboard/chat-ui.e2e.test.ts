@@ -184,7 +184,7 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await panel.locator("[data-chat-fix-hint]", { hasText: "ralph is running" }).waitFor();
     // Stopping a live loop is confirmed first, then one card waits and switches by itself.
     await panel.getByRole("button", { name: "Stop & fix" }).click();
-    await panel.getByRole("button", { name: "Stop & fix" }).click();
+    await panel.locator("[data-chat-stop-confirm]").click();
     await panel.locator("[data-chat-stop]", { hasText: "Stopping ralph" }).waitFor();
     await panel.locator('[data-chat="mode"]', { hasText: "Fix on" }).waitFor();
     await expect.poll(() => panel.getByRole("radio", { name: "Fix" }).getAttribute("aria-checked")).toBe("true");
