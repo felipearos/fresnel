@@ -217,6 +217,9 @@ export function addNotice(result: AddAgentResult): Notice {
 export function deleteNotice(result: DeleteAgentResult): Notice {
   switch (result.outcome) {
     case "deleted":
+      if (result.branchLeft === true) {
+        return { tone: "warn", title: `Cancelled ${result.name}, but its roster branch is still on origin`, detail: result.why };
+      }
       if (result.closedPr === "failed") {
         return { tone: "warn", title: `Cancelled ${result.name}, but its roster PR is still open`, detail: result.why };
       }

@@ -121,7 +121,9 @@ export const AGENT_SURFACE = {
     prCreate: ["pr", "create"],
     // A roster PR's checks and mergeability ride the same call, so the Merge
     // button on a new agent's card costs the page's poll no extra request.
-    prList: ["pr", "list", "--state", "all", "--limit", "1", "--json", "url,state,headRefName,mergeable,statusCheckRollup"],
+    // Five, not one, and the head's repository with them: a fork can open a PR
+    // from a branch of the same name, and only this repository's is the roster's.
+    prList: ["pr", "list", "--state", "all", "--limit", "5", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
     // Merging a new agent's roster PR from its card: squash, as every roster
     // PR is merged, and never `--admin`, so branch protection still decides.
     prMerge: ["pr", "merge", "--squash"],
@@ -908,10 +910,10 @@ export function rollUpChecks(rollup: unknown): PrChecksState {
 
 const PR_STATES: Record<string, RosterPrState> = { OPEN: "open", MERGED: "merged", CLOSED: "closed" };
 
-/** Narrow `gh pr list --json url,state,headRefName` to its first PR. */
+/** Narrow `gh pr list --json url,state,headRefName` to its first PR whose head is this repository's. */
 export function parsePrList(result: ExecResult): Read<RosterPrView | null> {
   const listed = parsePrs(result);
-  return listed.ok ? { ok: true, value: listed.value[0] ?? null } : listed;
+  return listed.ok ? { ok: true, value: listed.value.find((pr) => pr.fromFork !== true) ?? null } : listed;
 }
 
 /** Every PR `gh pr list --json url,state,headRefName` printed; one it cannot read fails the read. */
@@ -935,6 +937,8 @@ function parsePrs(result: ExecResult): Read<RosterPrView[]> {
     // Only a read that asked for them carries these; the rules-PR lists do not.
     if ("statusCheckRollup" in entry) pr.checks = rollUpChecks(entry.statusCheckRollup);
     if ("mergeable" in entry) pr.mergeable = entry.mergeable === "MERGEABLE" ? true : entry.mergeable === "CONFLICTING" ? false : null;
+    if (typeof entry.isCrossRepository === "boolean") pr.fromFork = entry.isCrossRepository;
+    if (typeof entry.baseRefName === "string") pr.base = entry.baseRefName;
     prs.push(pr);
   }
   return { ok: true, value: prs };

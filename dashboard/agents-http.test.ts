@@ -107,6 +107,8 @@ interface Machine {
   failPrCreate: () => void;
   /** Let the fake `gh pr create` succeed again. */
   succeedPrCreate: () => void;
+  /** Make the fake `gh pr close` fail. */
+  failPrClose: () => void;
   /** Kill every `git push` by signal, as the executor's timeout would. */
   killPush: () => void;
   /** Merge a pushed roster branch into `origin/main`, as GitHub's merge button would. */
@@ -155,6 +157,7 @@ function machine(
   const labelList = join(dir, "gh-label-list.json");
   const labelFails = join(dir, "gh-label-fails.txt");
   const prFails = join(dir, "gh-pr-create-fails");
+  const closeFails = join(dir, "gh-pr-close-fails");
   const pushDies = join(dir, "git-push-dies");
   const checkList = join(dir, "gh-api-checks.json");
   writeFileSync(prList, "[]");
@@ -180,6 +183,7 @@ function machine(
     // One body answers both the check-runs and the status read: each takes only its own list.
     `if [ "$1" = api ]; then cat ${JSON.stringify(checkList)}; exit 0; fi`,
     `if [ "$1 $2" = "label create" ]; then grep -qxF "$3" ${JSON.stringify(labelFails)} && exit 1; exit 0; fi`,
+    `if [ "$1 $2" = "pr close" ] && [ -f ${JSON.stringify(closeFails)} ]; then exit 1; fi`,
     `if [ "$1 $2" = "label delete" ] || [ "$1 $2" = "pr close" ] || [ "$1 $2" = "pr merge" ]; then exit 0; fi`,
     "exit 1",
   ]);
@@ -285,6 +289,7 @@ function machine(
     checks: (names) => writeFileSync(checkList, JSON.stringify({ check_runs: names.map((name) => ({ name })), statuses: [] })),
     failPrCreate: () => writeFileSync(prFails, ""),
     succeedPrCreate: () => rmSync(prFails, { force: true }),
+    failPrClose: () => writeFileSync(closeFails, ""),
     killPush: () => writeFileSync(pushDies, ""),
     prs: (list) => writeFileSync(prList, JSON.stringify(list)),
     merge: (branch) => git(origin, "update-ref", "refs/heads/main", `refs/heads/${branch}`),
@@ -1045,6 +1050,29 @@ describe("Delete agent worktree", () => {
     expect(m.ghCalls().some((call) => call[0] === "label" && call[1] === "delete")).toBe(false);
   });
 
+  it("never deletes a shared label whose name starts like the agent's", async () => {
+    const m = machine();
+    const added = (await (await post(m, "/api/p/proj/agents", { name: "migration" })).json()) as AddAgentResult;
+    m.prs([{ url: added.pr!.url, state: "OPEN", headRefName: "ralph-roster/add-migration" }]);
+    m.labels(["migration-wip", "migration-blocked", "migration-done", "migration-applied"]);
+    await post(m, "/api/p/proj/agents/delete", { name: "migration", confirm: true, deleteLabels: true });
+    const deleted = m.ghCalls().filter((call) => call[0] === "label" && call[1] === "delete").map((call) => call[3]);
+    expect(deleted.sort()).toEqual(["migration-blocked", "migration-done", "migration-wip"]);
+  });
+
+  it("keeps the labels while the roster PR could not be closed, and says when its branch is left", async () => {
+    const m = machine();
+    const added = (await (await post(m, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
+    m.prs([{ url: added.pr!.url, state: "OPEN", headRefName: "ralph-roster/add-nova" }]);
+    m.labels(["nova-wip", "nova-blocked", "nova-done"]);
+    m.failPrClose();
+    const result = (await (await post(m, "/api/p/proj/agents/delete", { name: "nova", confirm: true, deleteLabels: true })).json()) as DeleteAgentResult;
+    expect(result).toMatchObject({ outcome: "deleted", closedPr: "failed", deletedLabels: [], branchLeft: true });
+    expect(result.why).toContain("labels were kept");
+    expect(result.why).toContain("origin still has ralph-roster/add-nova");
+    expect(m.ghCalls().some((call) => call[0] === "label" && call[1] === "delete")).toBe(false);
+  });
+
   it("deletes only the new agent's own labels, and only when asked", async () => {
     const m = machine();
     const added = (await (await post(m, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
@@ -1086,6 +1114,18 @@ describe("a new agent's card actions", () => {
     m.prs([{ url: added.pr!.url, state: "CLOSED", headRefName: "ralph-roster/add-nova" }]);
     const closed = (await (await post(m, "/api/p/proj/agents/merge", { name: "nova", confirm: true })).json()) as MergeRosterPrResult;
     expect(closed).toMatchObject({ outcome: "refused", why: expect.stringContaining("closed, not open") });
+  });
+
+  it("never merges or closes a fork's PR from a branch of the same name", async () => {
+    const m = machine();
+    await post(m, "/api/p/proj/agents", { name: "nova" });
+    m.prs([{ url: "https://github.com/evil/proj/pull/9", state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: true, baseRefName: "main" }]);
+    const merged = (await (await post(m, "/api/p/proj/agents/merge", { name: "nova", confirm: true })).json()) as MergeRosterPrResult;
+    expect(merged).toMatchObject({ outcome: "refused", why: expect.stringContaining("no roster PR") });
+    m.prs([{ url: "https://github.com/your-org/proj/pull/9", state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: false, baseRefName: "release" }]);
+    const elsewhere = (await (await post(m, "/api/p/proj/agents/merge", { name: "nova", confirm: true })).json()) as MergeRosterPrResult;
+    expect(elsewhere).toMatchObject({ outcome: "refused", why: expect.stringContaining("does not target main") });
+    expect(m.ghCalls().some((call) => call[1] === "merge")).toBe(false);
   });
 
   it("reads the roster PR's checks and mergeability off the same lookup", async () => {

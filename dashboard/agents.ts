@@ -256,6 +256,14 @@ const readBaseConfig = async (deps: AgentsDeps, config: AgentProjectConfig, cwd?
   return readConfig(deps, { ...(cwd === undefined ? {} : { at: cwd }), ref: baseRef(config) });
 };
 
+/**
+ * Whether a roster PR is one the dashboard could have opened: from this
+ * repository (the lookup already skips forks) and into the base branch. The
+ * branch name alone is predictable, so merge and close ask this first.
+ */
+const ownRosterPr = (pr: RosterPrView, config: AgentProjectConfig): boolean =>
+  pr.fromFork !== true && (pr.base === undefined || pr.base === config.baseBranch);
+
 const findPr = async (deps: AgentsDeps, repo: string, edit: RosterEdit, name: string): Promise<RosterPrView | null> => {
   const found = await deps.agents.findPr(repo, deps.agents.branchFor(edit, name));
   return found.ok ? found.value : null;
@@ -1214,6 +1222,7 @@ export async function mergeRosterPr(deps: AgentsDeps, request: { name: string })
   if (location.status === "ready") return refused(`${config.baseBranch} already lists ${name}: there is nothing to merge`, pr);
   if (pr === null) return refused(`no roster PR for ${name} could be found`);
   if (pr.state !== "open") return refused(`its roster PR is ${pr.state}, not open`, pr);
+  if (!ownRosterPr(pr, config)) return refused(`${pr.url} does not target ${config.baseBranch} from this repository, so it is not merged from here`, pr);
   const merged = await deps.agents.mergePr(pr.url);
   if (!merged.ok) return refused(`GitHub did not merge ${pr.url}: ${merged.why}`, pr);
   return { name, outcome: "merged", pr: { ...pr, state: "merged" }, why: `merged ${pr.url} into ${config.baseBranch}` };
@@ -1914,9 +1923,17 @@ export async function rerunWorktreeSetup(deps: AgentsDeps, request: { name: stri
 }
 
 /**
- * Delete the labels that are `name`'s own — the `<name>-*` ones its role's
- * set names — which the project has. A shared label (`ready-for-agent`, a
- * role's vocabulary) is never touched: other loops read it.
+ * A loop's own labels: exactly the triple `preflight.ts`'s `requiredLabels`
+ * gives every loop, spelled here because the dashboard imports no ralph
+ * TypeScript. Never a prefix match over a role's set: a coder's includes the
+ * shared `migration-applied`, which an agent named `migration` would match.
+ */
+export const ownLabelTriple = (name: string): string[] => [`${name}-wip`, `${name}-blocked`, `${name}-done`];
+
+/**
+ * Delete the labels that are `name`'s own (`ownLabelTriple`) which the
+ * project has. A shared label (`ready-for-agent`, a role's vocabulary) is
+ * never touched: other loops read it.
  */
 async function deleteOwnLabels(
   deps: AgentsDeps,
@@ -1924,13 +1941,10 @@ async function deleteOwnLabels(
   name: string,
 ): Promise<{ deleted: string[]; problem: string | null }> {
   const { agents } = deps;
-  // The triple is the same for every role; asking as a coder names it.
-  const wanted = await agents.labels(name, "coder");
-  if (!wanted.ok) return { deleted: [], problem: `its labels could not be worked out: ${wanted.why}` };
   const existing = await labelNames(deps, config.repo);
   if (!existing.ok) return { deleted: [], problem: `the project's labels could not be read: ${existing.why}` };
   const have = new Map(existing.value.map((label) => [label.toLowerCase(), label]));
-  const own = wanted.value.filter((label) => label.toLowerCase().startsWith(`${name}-`) && have.has(label.toLowerCase()));
+  const own = ownLabelTriple(name).filter((label) => have.has(label.toLowerCase()));
   const deleted: string[] = [];
   const failed: string[] = [];
   for (const label of own) {
@@ -2000,19 +2014,34 @@ export async function deleteAgent(deps: AgentsDeps, request: { name: string; del
     const open = await findPr(deps, config.value.repo, "add", name);
     const notes: string[] = [`removed ${target.path}`];
     let closedPr: DeleteAgentResult["closedPr"] = "none";
-    if (open?.state === "open") {
+    if (open?.state === "open" && !ownRosterPr(open, config.value)) {
+      notes.push(`${open.url} does not target ${config.value.baseBranch}, so it was left alone`);
+    } else if (open?.state === "open") {
       const closed = await agents.closePr(open.url);
       closedPr = closed.ok ? "closed" : "failed";
       notes.push(closed.ok ? `closed ${open.url}` : `${open.url} could not be closed (${closed.why}); close it rather than merge it`);
     }
+    // A branch no closed PR took with it stays on origin, and Add agent
+    // refuses the name while it is there: say so rather than claim it is free.
+    let branchLeft = false;
+    if (closedPr !== "closed") {
+      const branch = agents.branchFor("add", name);
+      const left = await agents.remoteBranch(branch);
+      branchLeft = left.ok && left.value;
+      if (branchLeft) notes.push(`origin still has ${branch}; delete it before adding ${name} again`);
+    }
     const deletedLabels: string[] = [];
-    if (deleteLabels) {
+    // Not while its add PR may still be open: merged later, it would add an
+    // agent whose own labels are gone.
+    if (deleteLabels && closedPr === "failed") {
+      notes.push("its labels were kept, since its roster PR is still open");
+    } else if (deleteLabels) {
       const dropped = await deleteOwnLabels(deps, config.value, name);
       deletedLabels.push(...dropped.deleted);
       if (dropped.deleted.length > 0) notes.push(`deleted ${dropped.deleted.join(", ")}`);
       if (dropped.problem !== null) notes.push(dropped.problem);
     }
-    return { name, worktree: target.path, outcome: "deleted", pr: null, closedPr, deletedLabels, why: notes.join("; ") };
+    return { name, worktree: target.path, outcome: "deleted", pr: null, closedPr, deletedLabels, branchLeft, why: notes.join("; ") };
   }
   // A roster loop: its labels stay whatever was asked, since issues may still
   // carry them until the removal PR merges and its claims are settled.

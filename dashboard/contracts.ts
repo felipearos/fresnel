@@ -2768,6 +2768,10 @@ export interface RosterPrView {
   checks?: PrChecksState;
   /** Whether GitHub can merge it as it stands; null while GitHub is still working it out. Absent where not asked. */
   mergeable?: boolean | null;
+  /** Its head is in another repository (a fork). Absent where not asked. */
+  fromFork?: boolean;
+  /** The branch it merges into. Absent where not asked. */
+  base?: string;
 }
 
 export const PR_CHECKS_STATES = ["passing", "pending", "failing", "none"] as const;
@@ -3030,6 +3034,8 @@ export interface DeleteAgentResult {
    * none to close (`none`). Null for a roster loop, whose removal opens a PR.
    */
   closedPr?: "closed" | "failed" | "none" | null;
+  /** Its `ralph-roster/add-<name>` branch is still on origin, so Add agent refuses the name until it is deleted. */
+  branchLeft?: boolean;
   /**
    * The agent's own labels deleted on request, by name; empty when none were
    * asked for or deleted. Only a new agent's: a roster loop's labels stay, as

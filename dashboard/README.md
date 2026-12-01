@@ -637,8 +637,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   removing it (`ralph-roster/remove-<name>`). For a new agent the base branch
   never listed, its open roster PR is closed instead (`gh pr close
   --delete-branch`, so the name can be added again; `closedPr` says how that
-  went), and with `deleteLabels: true` its own `<name>-*` labels are deleted
-  (`deletedLabels`); a shared label is never touched.
+  went). A PR from a fork, or into another branch, is left alone. When no
+  closed PR took the `ralph-roster/add-<name>` branch with it, `branchLeft`
+  says it is still on origin, where Add agent refuses the name until it is
+  deleted. With `deleteLabels: true` its own `<name>-wip/-blocked/-done`
+  labels are deleted (`deletedLabels`), but not while its PR could not be
+  closed; a shared label is never touched.
 - `GET /api/agents/progress?name=<name>` — Add agent's per-step record
   (`worktree`, `setup`, `labels`, `pr`, each `waiting | running | done |
   failed | skipped` with a one-line `detail`), kept in memory for the latest
@@ -646,7 +650,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ progress: null }` before any run. Local-only.
 - `POST /api/agents/merge` `{ name, confirm: true }` — squash-merge a new
   agent's open roster PR (`gh pr merge --squash`, never `--admin`: required
-  checks and reviews still decide). `{ name, outcome: "merged" | "refused",
+  checks and reviews still decide). Only a PR from this repository into the
+  base branch: the lookup skips forks, whose branch names are predictable. `{ name, outcome: "merged" | "refused",
   pr, why }`. The roster PR lookup on `GET /api/agents` carries the PR's
   `checks` (`passing | pending | failing | none`) and `mergeable` from the
   same `gh pr list` call, so the card offers Merge only when it can go.

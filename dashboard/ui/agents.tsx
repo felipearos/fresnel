@@ -645,8 +645,10 @@ function AddAgentFlow({
   const relabelling = useCommand("/api/agents/labels");
   const reopening = useCommand("/api/agents/roster-pr");
   // Checked only before Create: once it runs, the poll lists the name as pending.
-  const problem = target.kind === "new" && progress === null ? agentNameProblem(name, taken) : null;
-  const clashes = target.kind === "new" && progress === null && !typed && taken.has(name);
+  // Before Create only: once it answers, the agent's own name is taken.
+  const naming = target.kind === "new" && step === "create" && progress === null;
+  const problem = naming ? agentNameProblem(name, taken) : null;
+  const clashes = naming && !typed && taken.has(name);
   useEffect(() => {
     if (clashes) setName(suggestName(takenNames(view), seed));
   }, [clashes, view, seed]);
@@ -661,7 +663,10 @@ function AddAgentFlow({
   const base = view?.baseBranch ?? "the base branch";
   // The role a roster PR is opened with again: the one Create was given, else
   // the one its PR branch names. Neither known, no retry is offered.
-  const retryRole: LoopRole | null = agent?.role ?? (target.kind === "new" ? role : null);
+  // A resumed agent whose role cannot be read (no PR branch to read it from)
+  // gets the picker back, so its roster PR can still be opened again.
+  const [rolePicked, setRolePicked] = useState(false);
+  const retryRole: LoopRole | null = agent?.role ?? (target.kind === "new" || rolePicked ? role : null);
   const counts = roleCounts(view);
   const preflight = usePreflight(name);
   const askPreflight = preflight.ask;
@@ -697,12 +702,16 @@ function AddAgentFlow({
     // One read at a time, and none painted once this run is over. A finished
     // record is an earlier run's: only an unfinished one is this one's.
     let reading = false;
+    let polled: AddStepView[] | null = null;
     const poll = setInterval(() => {
       if (reading) return;
       reading = true;
       void readProgress(name).then((read) => {
         reading = false;
-        if (current() && read !== null && !read.finished) setProgress(read.steps);
+        if (current() && read !== null && !read.finished) {
+          polled = read.steps;
+          setProgress(read.steps);
+        }
       });
     }, PROGRESS_POLL_MS);
     const result = await adding.send<AddAgentResult>({ name, role });
@@ -720,7 +729,8 @@ function AddAgentFlow({
     }
     const final = await readProgress(name);
     if (run.current !== answered) return;
-    const steps = final?.steps ?? null;
+    // An unreadable final record keeps the last one polled rather than losing the checklist.
+    const steps = final?.steps ?? polled;
     setProgress(steps);
     setSetup(result.value.setup);
     onChanged();
@@ -926,6 +936,22 @@ function AddAgentFlow({
 
             {creating && progress !== null && <CreateChecklist steps={progress} fix={busy && adding.pending ? null : fixButton} />}
 
+            {step === "merge" && agent !== null && agent.role === null && target.kind === "resume" && action === "retry-pr" && (
+              <div className="space-y-1.5">
+                <Label>Role</Label>
+                <p className="text-xs text-muted-foreground">
+                  {name}'s role could not be read: there is no roster PR to read it from. Choose the role its roster PR adds it as.
+                </p>
+                <RolePicker
+                  role={role}
+                  counts={counts}
+                  onPick={(picked) => {
+                    setRole(picked);
+                    setRolePicked(true);
+                  }}
+                />
+              </div>
+            )}
             {step === "merge" &&
               (agent === null || card === null ? (
                 <p className="text-sm text-muted-foreground">Reading {name}'s worktree…</p>
@@ -953,6 +979,8 @@ function AddAgentFlow({
                     action={(line) =>
                       line.key === "node-modules" && line.state === "fail" ? (
                         fixButton("setup")
+                      ) : line.key === "labels" && line.state === "fail" ? (
+                        fixButton("labels")
                       ) : line.key === "preflight" && !preflight.busy ? (
                         <Button
                           size="xs"
@@ -1098,6 +1126,9 @@ function PendingAgentCard({
   const rerunning = useCommand("/api/agents/setup");
   const reopening = useCommand("/api/agents/roster-pr");
   const deleting = useCommand("/api/agents/delete");
+  const relabelling = useCommand("/api/agents/labels");
+  // Create could not make every label: Start stays refused until a retry does.
+  const labelsMissing = agent.readiness.some((item) => item.key === "labels" && item.state === "fail");
 
   const run = async <T,>(send: () => Promise<{ ok: true; value: T | null } | { ok: false; error: CommandError }>, paint: (value: T) => Said | null) => {
     setBusy(true);
@@ -1169,9 +1200,13 @@ function PendingAgentCard({
         return (
           <Button
             size="sm"
-            disabled={busy || reopening.disabled || agent.role === null}
-            title={agent.role === null ? "Its role could not be read" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
-            onClick={() => void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)}
+            disabled={busy || reopening.disabled}
+            title={agent.role === null ? "Its role could not be read: choose one in its setup" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
+            onClick={() =>
+              agent.role === null
+                ? onOpen()
+                : void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)
+            }
           >
             <GitPullRequest className="size-3.5" />
             Open roster PR again
@@ -1223,6 +1258,15 @@ function PendingAgentCard({
               <RotateCw />
               Rerun setup
             </DropdownMenuItem>
+            {labelsMissing && (
+              <DropdownMenuItem
+                disabled={busy || relabelling.disabled}
+                onSelect={() => void run(() => relabelling.send<RetryLabelsResult>({ name: agent.name }), retryLabelsNotice)}
+              >
+                <Tag />
+                Retry labels
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem variant="destructive" disabled={busy || deleting.disabled} onSelect={() => setCancelling(true)}>
               <Trash2 />
               {retiring ? `Retire ${agent.name}…` : `Cancel ${agent.name}…`}
