@@ -328,13 +328,15 @@ export function harnessJournalReader(
         const publisher = PUBLISHERS.get(key(entry.name));
         if (publisher) entry.loop = publisher;
       }
-      return { entries, complete };
+      // A batch that stopped short (a missing object, a lazy fetch that
+      // failed) may read whole on the next try, so only a full one is cached.
+      return { entries, complete: complete && entries.length === names.length };
     };
     try {
       // One cheap spawn: where the cache lives, and the commit the ref names.
       const [commonDir = "", commit = ""] = git(["rev-parse", "--git-common-dir", `${ref}^{commit}`]).split("\n");
       if (commonDir === "" || !/^[0-9a-f]{7,64}$/.test(commit)) throw new Error(`cannot resolve ${ref} in ${repo}`);
-      return withJournalCache(journalCachePath(resolve(repo, commonDir), repo, ref, dir), commit, () => readCommit(commit));
+      return withJournalCache(journalCachePath(resolve(repo, commonDir), ref, dir), commit, () => readCommit(commit));
     } catch (error) {
       // No harness repo, no origin/main, or no journal yet: current work remains visible.
       if (options.strict) throw error;

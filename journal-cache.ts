@@ -43,11 +43,21 @@ export const systemIo: CacheIo = {
 
 export const LOCK_WAIT_MS = 3_000;
 export const LOCK_POLL_MS = 25;
-export const LOCK_STALE_MS = 30_000;
+// Above the holder's worst case (three git reads of 10 s each), so a slow but
+// live holder is never taken for a dead one.
+export const LOCK_STALE_MS = 45_000;
+// Bumped whenever observe.ts changes what it derives from the journal, so a
+// deploy never serves the old reading until the next journal commit.
+export const CACHE_VERSION = 1;
 
-/** `<common-dir>/ralph-journal-cache/<sha256(repo, ref, dir)>.json`. */
-export function journalCachePath(commonDir: string, repo: string, ref: string, dir: string): string {
-  const hash = createHash("sha256").update(`${repo}\0${ref}\0${dir}`).digest("hex");
+/**
+ * `<common-dir>/ralph-journal-cache/<sha256(common-dir, ref, dir)>.json`.
+ * Keyed on the common dir, never a worktree path: a project-side journal
+ * (`journal.branch`) is read from each worktree of the project, and all of
+ * them must find one cache.
+ */
+export function journalCachePath(commonDir: string, ref: string, dir: string): string {
+  const hash = createHash("sha256").update(`${commonDir}\0${ref}\0${dir}`).digest("hex");
   return join(commonDir, "ralph-journal-cache", `${hash}.json`);
 }
 
@@ -57,7 +67,7 @@ export function readJournalCache(path: string, commit: string): CachedJournalEnt
     const value: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (typeof value !== "object" || value === null) return null;
     const { commit: cached, entries } = value as { commit?: unknown; entries?: unknown };
-    if (cached !== commit || !Array.isArray(entries)) return null;
+    if (cached !== commit || !Array.isArray(entries) || (value as { version?: unknown }).version !== CACHE_VERSION) return null;
     const result: CachedJournalEntry[] = [];
     for (const entry of entries as unknown[]) {
       if (typeof entry !== "object" || entry === null) return null;
@@ -77,7 +87,7 @@ export function writeJournalCache(path: string, commit: string, entries: readonl
   const temp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(temp, JSON.stringify({ commit, entries }));
+    writeFileSync(temp, JSON.stringify({ version: CACHE_VERSION, commit, entries }));
     renameSync(temp, path);
   } catch {
     try { unlinkSync(temp); } catch { /* never written */ }
@@ -98,9 +108,10 @@ const takeLock = (lock: string): Lock => {
 
 /**
  * The journal at `commit`: from the cache when a reader already wrote it,
- * else from `read`, written for the next reader when the read was complete. Only one reader per commit reads git; the others wait
- * for its file at most `LOCK_WAIT_MS`, then read git themselves without
- * caching. A lock older than `LOCK_STALE_MS` belonged to a reader that died
+ * else from `read`, written for the next reader when the read was complete.
+ * Only one reader per commit reads git; the others wait for its file at most
+ * `LOCK_WAIT_MS` (less when the holder lets go without writing), then read
+ * git themselves. A lock older than `LOCK_STALE_MS` belonged to a reader that died
  * mid-read: it is removed and taken over. Errors from `read` propagate.
  */
 export function withJournalCache(

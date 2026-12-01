@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  CACHE_VERSION,
   LOCK_POLL_MS,
+  LOCK_STALE_MS,
   LOCK_WAIT_MS,
   journalCachePath,
   readJournalCache,
@@ -17,7 +19,7 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const cachePath = () => {
   const root = mkdtempSync(join(tmpdir(), "journal-cache-")); roots.push(root);
-  return journalCachePath(join(root, ".git"), root, "origin/main", "journal");
+  return journalCachePath(join(root, ".git"), "origin/main", "journal");
 };
 const COMMIT = "a".repeat(40);
 const ENTRIES = [{ name: "20261201T100000Z-1-a.md", body: "one" }, { name: "20261201T110000Z-2-b.md", body: "two", loop: "remo" }];
@@ -66,7 +68,7 @@ describe("journal cache", () => {
   it("reads a malformed file as a miss", () => {
     const path = cachePath();
     writeJournalCache(path, COMMIT, ENTRIES);
-    for (const bad of ["{", "null", JSON.stringify({ commit: COMMIT, entries: [{ name: "x", body: 1 }] }), JSON.stringify({ commit: COMMIT, entries: [{ name: "x", body: "y", loop: 2 }] })]) {
+    for (const bad of ["{", "null", JSON.stringify({ version: CACHE_VERSION, commit: COMMIT, entries: [{ name: "x", body: 1 }] }), JSON.stringify({ version: CACHE_VERSION, commit: COMMIT, entries: [{ name: "x", body: "y", loop: 2 }] }), JSON.stringify({ version: CACHE_VERSION + 1, commit: COMMIT, entries: ENTRIES }), JSON.stringify({ commit: COMMIT, entries: ENTRIES })]) {
       writeFileSync(path, bad);
       expect(readJournalCache(path, COMMIT)).toBeNull();
     }
@@ -93,7 +95,7 @@ describe("journal cache", () => {
 
   it("takes over a stale lock", () => {
     const path = cachePath(); const lock = holdLock(path);
-    const old = (Date.now() - 60_000) / 1000; utimesSync(lock, old, old);
+    const old = (Date.now() - 2 * LOCK_STALE_MS) / 1000; utimesSync(lock, old, old);
     const { io, sleeps } = fakeIo();
     const read = vi.fn(() => ({ entries: ENTRIES, complete: true }));
     expect(withJournalCache(path, COMMIT, read, io)).toEqual(ENTRIES);

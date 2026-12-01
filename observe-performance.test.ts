@@ -101,6 +101,15 @@ describe("bounded observer reads", () => {
     }
   });
 
+  it("does not cache a batch that stopped short, so the next read tries git again", () => {
+    const root = repo(); const names = ["journal/20260920T120000Z-1-a.md", "journal/20260920T120000Z-2-b.md"];
+    // Signed, so no publisher lookup: only the short batch can keep it uncached.
+    const body = "Loop: **remo**";
+    vi.mocked(execFileSync).mockReturnValueOnce(revParse(root, "e1")).mockReturnValueOnce(names.join("\n")).mockReturnValueOnce(`abc blob ${body.length}\n${body}\nmissing missing\n`);
+    expect(harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal" })()).toEqual([{ name: "20260920T120000Z-1-a.md", body }]);
+    expect(existsSync(join(root, ".git", "ralph-journal-cache")) ? readdirSync(join(root, ".git", "ralph-journal-cache")).filter((name) => name.endsWith(".json")) : []).toEqual([]);
+  });
+
   it("retains complete entries when the batch reaches its output cap", () => {
     const root = scratch();
     const names = ["journal/20260920T120000Z-1-a.md", "journal/20260920T120000Z-2-b.md"];
@@ -153,6 +162,21 @@ describe("bounded observer reads", () => {
     expect(journalCalls()).toEqual(["ls-tree", "cat-file", "log"]);
   });
 
+  it("shares one cache between the worktrees of one repository", () => {
+    // A project-side journal (`journal.branch`) is read from each worktree's
+    // own checkout: the cache is keyed on the common dir, not the worktree.
+    const root = repo(); mkdirSync(join(root, "journal"));
+    writeFileSync(join(root, "journal", "20261201T100000Z-11-a.md"), "# #11 a\n\nLoop: **remo**\n");
+    git(root, "add", "."); git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "journal");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const peer = join(scratch(), "peer"); git(root, "worktree", "add", "-q", "--detach", peer);
+    vi.mocked(execFileSync).mockClear();
+    const first = harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal" })();
+    expect(harnessJournalReader(peer, peer, { RALPH_JOURNAL_DIR: "journal" })()).toEqual(first);
+    const reads = vi.mocked(execFileSync).mock.calls.map(([, args]) => (args as string[])[2]).filter((sub) => sub === "ls-tree" || sub === "cat-file");
+    expect(reads).toEqual(["ls-tree", "cat-file"]);
+  });
+
   it("reads a corrupt cache file as a miss", () => {
     const root = repo(); mkdirSync(join(root, "journal"));
     writeFileSync(join(root, "journal", "20261201T100000Z-11-a.md"), "# #11 a\n\nLoop: **remo**\n");
@@ -164,7 +188,7 @@ describe("bounded observer reads", () => {
     const dir = join(root, ".git", "ralph-journal-cache");
     const [file] = readdirSync(dir).filter((name) => name.endsWith(".json"));
     const commit = git(root, "rev-parse", "HEAD").trim();
-    for (const corrupt of ["{", "[]", JSON.stringify({ commit, entries: [{ name: 1, body: "x" }] }), JSON.stringify({ commit, entries: {} })]) {
+    for (const corrupt of ["{", "[]", JSON.stringify({ version: 1, commit, entries: [{ name: 1, body: "x" }] }), JSON.stringify({ version: 1, commit, entries: {} })]) {
       writeFileSync(join(dir, file!), corrupt);
       vi.mocked(execFileSync).mockClear();
       expect(read()).toEqual(first);
