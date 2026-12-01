@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="ralph-demo" content="1" />
+    <title>Software Factory demo</title>
+    <link rel="stylesheet" href="../ui/globals.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Module scripts run in document order: the boot installs the demo's
+         fetch and EventSource before the shell's first request. -->
+    <script type="module" src="./boot.ts"></script>
+    <script type="module" src="../ui/main.tsx"></script>
+  </body>
+</html>

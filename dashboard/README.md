@@ -1957,6 +1957,30 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   commands. `remote-ui.e2e.test.ts` drives it in chromium: each bridge banner
   state, the stale snapshot stamp, the control lock, a relayed command's
   queued answer, and the local-only affordances.
+- `demo/` — the demo (#99): the real, unforked shell over a seeded,
+  simulated factory (one project, `tiny-cli`, with one coder) that runs
+  entirely in the browser, with no server. `world.ts` is the simulation;
+  `router.ts` answers the shell's `/api` reads from it, every view derived by
+  the same pure functions the live dashboard uses, and refuses every other
+  route with `501 NotInDemo`. `index.html` loads `boot.ts` before
+  `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
+  goes to one router (its world kept in `localStorage`
+  `software-factory.demo`; blocked storage just starts fresh), replaces
+  `EventSource` with one that is closed at once and says the stream is
+  unavailable (the remote dashboard's answer), so the shell polls and the
+  loop page's Live output shows it unconnected, and adds a banner
+  fixed at the bottom ("Demo — a simulated factory; nothing here is real.")
+  whose **Reset demo** posts `/api/demo/reset` and reloads `/`.
+  `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
+  `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
+  fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static
+  folder (default `dashboard/demo/dist/`, ignored) with `index.html` copied
+  to `404.html`, so a static host opens deep links in the app.
+  `router.test.ts` drives the router with an injected clock and store,
+  `parity.test.ts` decides every route-table row once (answered or
+  `NotInDemo`), so a new row fails until someone decides, `browser-safe.test.ts` that
+  nothing the router imports needs Node or Bun, and `build.test.ts` builds
+  the folder through `bun` and checks its document, links and bundle.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
   `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s; the

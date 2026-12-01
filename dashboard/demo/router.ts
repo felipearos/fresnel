@@ -16,6 +16,7 @@
 import { aggregateDashboard } from "../aggregate";
 import { json } from "../command-requests";
 import type {
+  AgentsView,
   ControlsView,
   HistoryView,
   NotificationsView,
@@ -68,6 +69,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/notifications",
   "GET /api/setup",
   "GET /api/sleep",
+  "GET /api/agents",
   "GET /api/projects",
   "GET /api/projects/health",
 ];
@@ -190,6 +192,15 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         return json(notificationsOf(facts, generatedAt));
       case "/api/setup":
         return json({ project: facts.project.id, status: "ready", baseBranch: "main", pr: null } satisfies ProjectSetupView);
+      case "/api/agents":
+        // The roster as the world holds it, every agent set up: nothing is pending in the demo.
+        return json({
+          project: facts.project.id,
+          baseBranch: "main",
+          pending: [],
+          roster: facts.snapshot.roster.map(({ name, role }) => ({ name, role })),
+          problem: null,
+        } satisfies AgentsView);
       case "/api/sleep":
         return json({ asleep: false, since: null, why: null, by: null, problem: null } satisfies ProjectSleepView);
     }

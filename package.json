@@ -18,6 +18,8 @@
     "dashboard:preview": "bun dashboard/preview.ts",
     "dashboard:dev": "bun dashboard/dev.ts",
     "dashboard:remote-preview": "bun dashboard/remote/preview.ts",
+    "dashboard:demo": "bun dashboard/demo/serve.ts",
+    "demo:build": "bun dashboard/demo/build.ts",
     "lineup": "bun lineup/server.ts",
     "findings:reconcile": "bun findings.ts reconcile",
     "experiment": "bun experiments.ts"

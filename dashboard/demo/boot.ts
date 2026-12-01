@@ -1,0 +1,181 @@
+/**
+ * The demo's boot (#99): runs in the visitor's browser before the dashboard
+ * shell, and puts the seeded world of `router.ts` behind the shell's own
+ * `/api` requests, so the real, unforked shell draws a simulated factory with
+ * no server at all.
+ *
+ * - `window.fetch` answers same-origin `/api/...` from one demo router and
+ *   passes everything else (the shell's assets, any other origin) through.
+ * - `window.EventSource` is a stand-in that is closed at once and says the
+ *   stream is unavailable: there is no live stream, so the shell polls.
+ * - A banner, outside React's `#root`, says it is a demo and resets the world.
+ */
+import { createDemoRouter, DEMO_RESET_PATH, type DemoStore } from "./router";
+
+/** Where the visitor's world is kept between visits. */
+const STORAGE_KEY = "software-factory.demo";
+
+/**
+ * Every access is guarded: a blocked or full storage (private mode, a
+ * disabled cookie setting) only means the world starts fresh each visit.
+ */
+const store: DemoStore = {
+  load() {
+    try {
+      return window.localStorage.getItem(STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  },
+  save(value) {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, value);
+    } catch {
+      // Unsaved: the next visit starts a fresh world.
+    }
+  },
+  clear() {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Nothing kept, nothing to clear.
+    }
+  },
+};
+
+// One router for the page: the world it advances is the one every view reads.
+const answer = createDemoRouter({ now: () => Date.now(), store });
+
+const originalFetch = window.fetch.bind(window);
+
+/** The absolute URL a fetch input names, resolved the way the browser would. */
+function urlOf(input: RequestInfo | URL): URL {
+  if (input instanceof Request) return new URL(input.url);
+  return new URL(input instanceof URL ? input.href : input, window.location.href);
+}
+
+async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  let url: URL;
+  try {
+    url = urlOf(input);
+  } catch {
+    return originalFetch(input, init);
+  }
+  if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/")) return originalFetch(input, init);
+  // Rebuilt with the absolute URL: the router matches on it, and a relative
+  // string is not a valid `Request` URL outside a document's own fetch.
+  const source = input instanceof Request ? input : undefined;
+  const method = init?.method ?? source?.method ?? "GET";
+  const headers = new Headers(init?.headers ?? source?.headers);
+  const hasBody = method !== "GET" && method !== "HEAD";
+  const body = !hasBody ? undefined : init?.body !== undefined ? init.body : source ? await source.arrayBuffer() : undefined;
+  return answer(new Request(url.href, { method, headers, body: body ?? undefined }));
+}
+
+window.fetch = demoFetch as typeof window.fetch;
+
+/**
+ * A demo has no live stream. The stand-in answers like the remote dashboard's
+ * unrelayed stream: closed at once, with an `unavailable` event (on which
+ * `ui/live-stream.ts` falls back to polling and never reopens) and then an
+ * error (the loop page's Live output shows it is not connected). It never
+ * throws: a component that opens one directly (`ui/output.tsx`) would take the
+ * page down to its error boundary.
+ */
+class NoEventSource extends EventTarget {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
+  readonly url: string;
+  readonly withCredentials = false;
+  readonly readyState = 2;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+
+  constructor(url: string | URL) {
+    super();
+    this.url = String(url);
+    // After the caller has attached its handlers, as a real connection would fail.
+    setTimeout(() => {
+      this.dispatchEvent(new Event("unavailable"));
+      const error = new Event("error");
+      this.onerror?.(error);
+      this.dispatchEvent(error);
+    }, 0);
+  }
+
+  close(): void {
+    // Already closed; nothing to stop.
+  }
+}
+
+window.EventSource = NoEventSource as unknown as typeof EventSource;
+
+/** The bar's height, reserved under the page and under the shell's fixed panels. */
+const BANNER_HEIGHT = "2.5rem";
+
+/**
+ * The banner's look, and the room it keeps. Unlayered rules outrank the
+ * shell's Tailwind utilities (which live in a cascade layer), so the shell's
+ * fixed sidebar and side sheets end above the bar instead of under it, with
+ * no edit to the shell's own sources.
+ */
+const BANNER_CSS = `
+:root { --demo-banner-height: calc(${BANNER_HEIGHT} + env(safe-area-inset-bottom, 0px)); }
+body { padding-bottom: var(--demo-banner-height); }
+[data-slot="sidebar-container"],
+[data-slot="sheet-content"][data-side="left"],
+[data-slot="sheet-content"][data-side="right"] { bottom: var(--demo-banner-height); height: auto; }
+[data-slot="sheet-content"][data-side="bottom"] { bottom: var(--demo-banner-height); }
+.demo-banner {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483000;
+  box-sizing: border-box; min-height: var(--demo-banner-height);
+  padding: 0.375rem 0.75rem calc(0.375rem + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.25rem 0.75rem;
+  /* Fixed colours: readable on the shell's dark theme without its variables. */
+  background: #3b2f0b; color: #fde68a; border-top: 1px solid #a16207;
+  font: 500 0.8125rem/1.3 system-ui, sans-serif; text-align: center;
+}
+.demo-banner button {
+  background: transparent; color: #fde68a; border: 1px solid #ca8a04; border-radius: 0.375rem;
+  padding: 0.125rem 0.625rem; font: inherit; cursor: pointer;
+}
+.demo-banner button:hover { background: #4d3d0f; }
+.demo-banner button:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
+.demo-banner button:disabled { opacity: 0.6; cursor: default; }
+`;
+
+/** Plain DOM outside React's `#root`: the demo adds the banner, the shell never knows. */
+function addBanner(): void {
+  const style = document.createElement("style");
+  style.textContent = BANNER_CSS;
+  document.head.append(style);
+
+  const banner = document.createElement("div");
+  banner.className = "demo-banner";
+  banner.setAttribute("role", "region");
+  banner.setAttribute("aria-label", "Demo");
+  banner.setAttribute("data-demo-banner", "");
+
+  const text = document.createElement("span");
+  text.textContent = "Demo — a simulated factory; nothing here is real.";
+
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.textContent = "Reset demo";
+  reset.addEventListener("click", () => {
+    reset.disabled = true;
+    // Through the router itself: the reset is the demo's own route. The page
+    // reloads at `/` even if it failed, so a click never leaves it stuck.
+    void answer(new Request(new URL(DEMO_RESET_PATH, window.location.href).href, { method: "POST" }))
+      .catch(() => undefined)
+      .finally(() => window.location.assign("/"));
+  });
+
+  banner.append(text, reset);
+  document.body.append(banner);
+}
+
+if (document.body) addBanner();
+else document.addEventListener("DOMContentLoaded", addBanner, { once: true });
