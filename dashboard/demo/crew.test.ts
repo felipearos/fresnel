@@ -133,6 +133,44 @@ describe("the demo's crew project", () => {
     expect(loop("veri").journal?.some((entry) => entry.outcome === "verified")).toBe(true);
   });
 
+  it("keeps every deployed watch, a finished one older than a day included, each opened at its deploy", () => {
+    const { facts, dashboard } = shown(advance(createWorld(DEMO_SEED), 40 * HOUR));
+    const merged = (facts.snapshot.frontier?.prs ?? []).filter((entry) => entry.state === "merged");
+    const watches = dashboard.following!.view!.watches;
+    // At most the latest merge is still deploying, so has no watch yet.
+    expect(watches.length).toBeGreaterThanOrEqual(merged.length - 1);
+    const opened = watches.map((watch) => Date.parse(watch.openedAt));
+    const finishedOpened = watches.filter((watch) => watch.state === "finished").map((watch) => Date.parse(watch.openedAt));
+    expect(Math.max(...opened) - Math.min(...finishedOpened)).toBeGreaterThan(24 * HOUR);
+    expect(watches.every((watch) => watch.openedAt >= watch.deployedAt!)).toBe(true);
+  });
+
+  it("orders watches as the live view does, and records a check-in only once the verifier finishes it", () => {
+    let overlapping = false;
+    let checking = false;
+    for (const { minute, dashboard, loop } of minutes(14 * 60)) {
+      if (minute % 2 !== 0) continue;
+      const watches = dashboard.following?.view?.watches ?? [];
+      const progress = watches.filter((watch) => watch.state === "in-progress");
+      const finishedAt = watches.findIndex((watch) => watch.state === "finished");
+      if (finishedAt !== -1) expect(watches.slice(finishedAt).every((watch) => watch.state === "finished")).toBe(true);
+      const due = progress.map((watch) => watch.nextCheckIn?.dueAt ?? "\uffff");
+      expect(due).toEqual([...due].sort());
+      const opened = watches.filter((watch) => watch.state === "finished").map((watch) => watch.openedAt);
+      expect(opened).toEqual([...opened].sort().reverse());
+      if (progress.length >= 2) overlapping = true;
+      const working = loop("veri").issue;
+      if (working !== null) {
+        const watch = watches.find((entry) => entry.ticket === working);
+        // The loop is still on this check-in: the watch has no verdict from it yet.
+        expect(watch?.state).toBe("in-progress");
+        checking = true;
+      }
+    }
+    expect(overlapping, "two watches in progress at once").toBe(true);
+    expect(checking, "the verifier seen mid check-in").toBe(true);
+  });
+
   it("turns main red after a merge, with doc holding the regression, then green again", () => {
     let red = false;
     let heldByDoc = false;

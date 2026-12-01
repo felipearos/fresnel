@@ -353,6 +353,22 @@ function pullStateAt(ticket: Ticket, at: number): PullState | null {
 }
 
 const utcDay = (iso: string): string => iso.slice(0, 10);
+/** When the verifier finishes a merge's check-in at `hours` after its deploy: the minute of work the loop shows, then its result. */
+const checkInEnd = (ticket: Ticket, hours: number): number => ticket.mergeAt + DEPLOY_MS + hours * HOUR + CHECK_IN_MS;
+
+/** The live Following view's order (`verifier/following.ts`): in progress first, soonest check-in on top; then finished, newest first. */
+function compareWatches(a: FollowingWatchView, b: FollowingWatchView): number {
+  if (a.state !== b.state) return a.state === "in-progress" ? -1 : 1;
+  if (a.state === "in-progress") {
+    const dueA = a.nextCheckIn?.dueAt ?? "\uffff";
+    const dueB = b.nextCheckIn?.dueAt ?? "\uffff";
+    if (dueA !== dueB) return dueA < dueB ? -1 : 1;
+  } else if (a.openedAt !== b.openedAt) {
+    return a.openedAt > b.openedAt ? -1 : 1;
+  }
+  return a.pr - b.pr;
+}
+
 const commitOf = (number: number): string => ((Math.imul(number, 2_654_435_761) >>> 0).toString(16).padStart(8, "0") + "c0ffee").repeat(3).slice(0, 40);
 
 /** One raw build record of the ci-doctor's store, as `ci-doctor/store.ts`'s `BuildRecord` spells it. */
@@ -513,8 +529,8 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
       .filter((sighting) => sighting.issue !== null)
       .map((sighting) => ({ at: sighting.issue!.filedAt, issue: sighting.issue!.number, loop: SENTINEL, title: sighting.issue!.title, outcome: "filed" })),
     ...merged
-      .filter((ticket) => ticket.mergeAt + DEPLOY_MS + CHECK_INS.at(-1)! * HOUR <= elapsed)
-      .map((ticket) => ({ at: ticket.mergeAt + DEPLOY_MS + CHECK_INS.at(-1)! * HOUR, issue: ticket.issue.number, loop: VERIFIER, title: ticket.issue.title, outcome: "verified" })),
+      .filter((ticket) => checkInEnd(ticket, CHECK_INS.at(-1)!) <= elapsed)
+      .map((ticket) => ({ at: checkInEnd(ticket, CHECK_INS.at(-1)!), issue: ticket.issue.number, loop: VERIFIER, title: ticket.issue.title, outcome: "verified" })),
   ];
   const journal: JournalEntryView[] = entries
     .sort((left, right) => left.at - right.at || (left.loop < right.loop ? -1 : left.loop > right.loop ? 1 : 0))
@@ -682,11 +698,12 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
   /* ------------------------------------------------------------ verifier */
   const watches: FollowingWatchView[] = merged
     // A watch opens once the merge has deployed: before that there is no deploy to follow.
-    .filter((ticket) => ticket.mergeAt + DEPLOY_MS <= elapsed && ticket.mergeAt + DEPLOY_MS > elapsed - DAY_MS)
-    .reverse()
-    .map((ticket) => {
+    // Every watch stays, finished or not: the live store keeps them, so the demo does too.
+    .filter((ticket) => ticket.mergeAt + DEPLOY_MS <= elapsed)
+    .map((ticket): FollowingWatchView => {
       const deployAt = ticket.mergeAt + DEPLOY_MS;
-      const done = CHECK_INS.filter((hours) => deployAt + hours * HOUR <= elapsed).length;
+      // A check-in counts once its minute of work ends, as the verifier loop above shows it running until then.
+      const done = CHECK_INS.filter((hours) => checkInEnd(ticket, hours) <= elapsed).length;
       const finished = done === CHECK_INS.length;
       const next = finished ? null : CHECK_INS[done]!;
       return {
@@ -698,7 +715,7 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
         mergedAt: stamp(ticket.mergeAt),
         deployedAt: stamp(deployAt),
         deployUrl: null,
-        openedAt: stamp(ticket.mergeAt),
+        openedAt: stamp(deployAt),
         state: finished ? "finished" : "in-progress",
         nextCheckIn: next === null ? null : { offsetHours: next, dueAt: stamp(deployAt + next * HOUR) },
         checkInsDone: done,
@@ -709,7 +726,8 @@ export function crewFacts(seed: number, elapsed: number, nowMs: number): DemoPro
         wouldBe: [],
         notVerifiableLive: [],
       };
-    });
+    })
+    .sort(compareWatches);
 
   /* ------------------------------------------------------------ sentinel */
   const today = utcDay(new Date(nowMs).toISOString());
