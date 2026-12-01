@@ -1,0 +1,170 @@
+/**
+ * The closed-issue census, read incrementally (#115).
+ *
+ * The full read (`gh issue list --state closed --limit 1000`) takes ~9 s on a
+ * big repo and every frontier read makes it. The closed set changes slowly,
+ * so a cache of the last full answer plus "what changed since" gives the same
+ * list for one cheap search. Any doubt about the cache — missing, torn,
+ * another repo's, a delta that may be truncated, a delta that failed — falls
+ * back to the full read, which is exactly what ran before (house rule 1: the
+ * cache can only make the read faster, never wrong or stuck).
+ */
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+import { commonStatePath } from "../claim-lease";
+import type { TrackerClosedIssue } from "./types";
+
+/** Raw text in and out; `load` is null when nothing is stored, and may throw. */
+export interface ClosedCensusStore {
+  load(): string | null;
+  save(text: string): void;
+}
+
+/** One issue the delta read returns: any state, so a reopened one can leave the cache. */
+export interface ClosedCensusDeltaIssue extends TrackerClosedIssue {
+  /** gh reports "OPEN" or "CLOSED"; compared case-insensitively. */
+  state: string;
+}
+
+interface CensusCache {
+  version: 1;
+  scope: string;
+  syncedAt: string;
+  issues: TrackerClosedIssue[];
+}
+
+/**
+ * Look back this far before the last sync. GitHub's search index lags writes,
+ * and the host clock and GitHub's disagree a little; re-reading a few minutes
+ * twice costs nothing, missing a close would hide it until the next full read.
+ */
+const DELTA_MARGIN_MS = 10 * 60 * 1000;
+
+/** The cache file, in git's common dir: one per project, shared by every worktree and loop. */
+export function closedCensusPath(gitDir = process.cwd()): string {
+  return commonStatePath("ralph-closed-census.json", gitDir);
+}
+
+export function fileClosedCensusStore(path: string): ClosedCensusStore {
+  return {
+    load() {
+      try {
+        return readFileSync(path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    },
+    save(text) {
+      // Write a unique sibling, then rename over: loops on one host sync at
+      // the same moments, and a reader must see one whole file or the other.
+      mkdirSync(dirname(path), { recursive: true });
+      const temp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+      try {
+        writeFileSync(temp, text);
+        renameSync(temp, path);
+      } catch (error) {
+        try {
+          unlinkSync(temp);
+        } catch {}
+        throw error;
+      }
+    },
+  };
+}
+
+/** `YYYY-MM-DDTHH:MM:SSZ`: GitHub's search qualifier does not take milliseconds. */
+function searchTime(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function isIssue(value: unknown): value is TrackerClosedIssue {
+  const issue = value as TrackerClosedIssue | null;
+  return (
+    typeof issue === "object" &&
+    issue !== null &&
+    typeof issue.number === "number" &&
+    typeof issue.title === "string" &&
+    typeof issue.body === "string"
+  );
+}
+
+/** The cache for this scope, or null on anything short of a well-formed match. */
+function readCache(store: ClosedCensusStore, scope: string): CensusCache | null {
+  try {
+    const text = store.load();
+    if (text === null) return null;
+    const cache = JSON.parse(text) as Partial<CensusCache> | null;
+    if (typeof cache !== "object" || cache === null) return null;
+    if (cache.version !== 1 || cache.scope !== scope) return null;
+    if (typeof cache.syncedAt !== "string" || Number.isNaN(Date.parse(cache.syncedAt))) return null;
+    if (!Array.isArray(cache.issues) || !cache.issues.every(isIssue)) return null;
+    return cache as CensusCache;
+  } catch {
+    return null;
+  }
+}
+
+export interface SyncClosedIssuesOptions {
+  store: ClosedCensusStore;
+  /** What the cache belongs to (the pinned repo, or "" unpinned); another scope's cache is a miss. */
+  scope: string;
+  /** Today's full read, newest first. */
+  full: () => Promise<TrackerClosedIssue[]>;
+  /** Issues of any state updated at or after `sinceIso`. */
+  delta: (sinceIso: string) => Promise<ClosedCensusDeltaIssue[]>;
+  /** The census bound; a delta this long may be truncated. */
+  limit: number;
+  now?: () => number;
+  warn?: (message: string) => void;
+}
+
+/** The closed issues, from the cache plus what changed since it when it can, else in full. */
+export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promise<TrackerClosedIssue[]> {
+  const { store, scope, limit } = options;
+  const now = options.now ?? Date.now;
+  const warn = options.warn ?? ((message: string) => console.error(message));
+  // Stamped before any read: whatever changes while the read runs is then
+  // inside the next delta's window rather than behind it.
+  const startedAt = now();
+
+  const save = (issues: TrackerClosedIssue[]): void => {
+    const cache: CensusCache = { version: 1, scope, syncedAt: new Date(startedAt).toISOString(), issues };
+    try {
+      store.save(JSON.stringify(cache));
+    } catch (error) {
+      warn(`closed-census: could not save the cache: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const fullRead = async (): Promise<TrackerClosedIssue[]> => {
+    const issues = await options.full();
+    save(issues);
+    return issues;
+  };
+
+  const cache = readCache(store, scope);
+  if (cache === null) return fullRead();
+
+  let changed: ClosedCensusDeltaIssue[];
+  try {
+    changed = await options.delta(searchTime(Date.parse(cache.syncedAt) - DELTA_MARGIN_MS));
+  } catch {
+    return fullRead();
+  }
+  // At the bound the search may have cut changes off; only a full read is sure.
+  if (changed.length >= limit) return fullRead();
+
+  const merged = new Map(cache.issues.map((issue) => [issue.number, issue]));
+  for (const issue of changed) {
+    if (issue.state.toUpperCase() === "CLOSED") {
+      merged.set(issue.number, { number: issue.number, title: issue.title, body: issue.body });
+    } else {
+      merged.delete(issue.number);
+    }
+  }
+  // Newest first and cut to the bound, so the oldest fall out as they do in the full read.
+  const issues = [...merged.values()].sort((a, b) => b.number - a.number).slice(0, limit);
+  save(issues);
+  return issues;
+}

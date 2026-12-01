@@ -19,6 +19,7 @@ import {
   type RateLimitSignal,
   type RetryBudget,
 } from "../frontier/github-rate-limit";
+import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
 import { CommandError, run } from "./command";
 import {
   TrackerIssueNotFoundError,
@@ -202,6 +203,11 @@ export interface GithubTrackerOptions {
   gh?: (args: string[]) => Promise<string>;
   /** Reads. Defaults to `gh` with the frontier's rate-limit retry and budget. */
   read?: (args: string[]) => Promise<string>;
+  /**
+   * Where `closedIssues` keeps its last answer, so a read only asks for what
+   * changed since (#115). Absent, every call is the full read, as before.
+   */
+  closedCensus?: ClosedCensusStore;
 }
 
 /** `gh` with the rate-limit retry every frontier read gets, sharing one budget per adapter. */
@@ -354,18 +360,43 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       }));
     },
 
-    closedIssues: () =>
-      readJson<TrackerClosedIssue[]>([
-        "issue",
-        "list",
-        ...repoFlag,
-        "--state",
-        "closed",
-        "--limit",
-        String(CLOSED_ISSUE_CENSUS_LIMIT),
-        "--json",
-        "number,title,body",
-      ]),
+    closedIssues: () => {
+      const full = (): Promise<TrackerClosedIssue[]> =>
+        readJson<TrackerClosedIssue[]>([
+          "issue",
+          "list",
+          ...repoFlag,
+          "--state",
+          "closed",
+          "--limit",
+          String(CLOSED_ISSUE_CENSUS_LIMIT),
+          "--json",
+          "number,title,body",
+        ]);
+      const store = options.closedCensus;
+      if (store === undefined) return full();
+      return syncClosedIssues({
+        store,
+        scope: pinned ? repo : "",
+        full,
+        delta: (since) =>
+          readJson<ClosedCensusDeltaIssue[]>([
+            "issue",
+            "list",
+            ...repoFlag,
+            "--state",
+            "all",
+            "--search",
+            `updated:>=${since}`,
+            "--limit",
+            String(CLOSED_ISSUE_CENSUS_LIMIT),
+            "--json",
+            "number,title,body,state",
+          ]),
+        limit: CLOSED_ISSUE_CENSUS_LIMIT,
+        warn: (message) => console.error(message),
+      });
+    },
 
     async issue(number): Promise<TrackerIssueDetail> {
       const view = await readJson<GhIssueView>(

@@ -150,6 +150,19 @@ export function trackerContract(name: string, setup: ContractSetup): void {
       expect(closed[0]!.title).toBe("Done slice");
     });
 
+    it("keeps the closed issues current across reads: a new close, an edited body, a reopen", async () => {
+      const tracker = await fresh();
+      // The first read is what a cached census would remember.
+      expect((await tracker.closedIssues()).map((issue) => issue.number)).toEqual([4]);
+      await tracker.cancel(2);
+      await tracker.editBody(4, "Edited after it closed.");
+      const closed = await tracker.closedIssues();
+      expect(closed.map((issue) => issue.number).sort((a, b) => a - b)).toEqual([2, 4]);
+      expect(closed.find((issue) => issue.number === 4)!.body).toBe("Edited after it closed.");
+      await tracker.reopen(4);
+      expect((await tracker.closedIssues()).map((issue) => issue.number)).toEqual([2]);
+    });
+
     it("reads one issue in full, comments oldest first", async () => {
       const tracker = await fresh();
       const issue = await tracker.issue(2);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { ClosedCensusStore } from "./closed-census";
 import { CommandError } from "./command";
 import { trackerContract, type Seed } from "./contract";
 import { createGithubTracker, missingIssueNumber } from "./github";
@@ -166,22 +167,27 @@ function emulatedGh(seed: Seed) {
           issue.labels = issue.labels.filter((label) => label !== name);
         }
         if (assignee !== undefined && !issue.assignees.includes(assignee)) issue.assignees.push(assignee);
+        // GitHub bumps updatedAt on every edit; the closed-census delta reads by it.
+        issue.updatedAt = new Date().toISOString();
         return "";
       }
       case "comment":
         issue.comments.push({ body: flag(args, "--body")!, createdAt: "2026-10-20T12:00:00Z" });
+        issue.updatedAt = new Date().toISOString();
         return "";
       case "close":
         if (issue.state === "CLOSED") fail(`issue #${issue.number} is already closed`);
         issue.state = "CLOSED";
         issue.closedAt = new Date().toISOString();
         issue.closedAs = flag(args, "--reason") ?? "completed";
+        issue.updatedAt = new Date().toISOString();
         return "";
       case "reopen":
         if (issue.state !== "CLOSED") fail(`issue #${issue.number} is already open`);
         issue.state = "OPEN";
         issue.closedAt = null;
         issue.closedAs = undefined;
+        issue.updatedAt = new Date().toISOString();
         return "";
       default:
         return fail(`unexpected gh ${args.join(" ")}`);
@@ -202,6 +208,33 @@ trackerContract("github (emulated gh)", {
   make: (seed) => {
     const { gh } = emulatedGh(seed);
     return createGithubTracker({ repo: REPO, owner: seed.self, gh, read: gh });
+  },
+});
+
+/** A cache that lives as long as one tracker, as the file does across a loop's reads. */
+function memoryStore(): ClosedCensusStore & { text: string | null } {
+  const store = {
+    text: null as string | null,
+    load: () => store.text,
+    save: (text: string) => {
+      store.text = text;
+    },
+  };
+  return store;
+}
+
+trackerContract("github (emulated gh, warm closed-census cache)", {
+  kind: "github",
+  ref: (number) => `#${number}`,
+  movesStates: false,
+  openState: null,
+  createsLabels: true,
+  cancelsAs: "canceled",
+  listsPullRequests: false,
+  raisesNotFound: true,
+  make: (seed) => {
+    const { gh } = emulatedGh(seed);
+    return createGithubTracker({ repo: REPO, owner: seed.self, gh, read: gh, closedCensus: memoryStore() });
   },
 });
 
