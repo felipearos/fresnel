@@ -451,13 +451,16 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     // the form asks for it.
     let requiredChecks: string[] = [];
     let checksRead = false;
-    if (repo !== null) {
+    // A guessed base branch's checks are not the project's: none are read or
+    // preselected, and the operator names them once the branch is right.
+    if (repo !== null && !base.guessed) {
       const [runs, statuses] = await Promise.all([
         gh(root, SURFACE.gh.checkRuns(repo, baseBranch)),
         gh(root, SURFACE.gh.commitStatus(repo, baseBranch)),
       ]);
-      // Checks read off a guessed branch are not the project's.
-      checksRead = !base.guessed && (succeeded(runs) || succeeded(statuses));
+      // Read only when both answered: one empty answer cannot vouch for the
+      // checks the other would have listed. What either listed still counts.
+      checksRead = succeeded(runs) && succeeded(statuses);
       requiredChecks = requiredChecksFrom(
         succeeded(runs) ? runs.stdout : null,
         succeeded(statuses) ? statuses.stdout : null,

@@ -547,6 +547,15 @@ describe("setting a project up", () => {
     expect(defaults.body).toMatchObject({ checksSeen: [], checksRead: false });
   });
 
+  it("does not vouch for the checks when only one of the two reads answered", async () => {
+    const m = machine("setup-defaults-status-down");
+    await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
+    rmSync(join(m.root, "gh-status.json"));
+    const defaults = await m.request("GET", "/api/p/widget/setup/defaults");
+    // The check run read still counts; the list is not taken as complete.
+    expect(defaults.body).toMatchObject({ checksSeen: ["test"], checksRead: false });
+  });
+
   it("offers the root's dotenv files, marked by whether git ignores them, and never a committed template", async () => {
     const m = machine("setup-env-files", { seedFiles: { ".gitignore": ".env.local\n", ".env.example": "KEY=\n" } });
     const path = m.localClone("widget");

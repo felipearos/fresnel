@@ -532,6 +532,8 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
         if (ask !== asked.current) return;
         // An empty 2xx is not an answer validate gives; it is not read as a clean check.
         if (!answer.ok || answer.value === null) {
+          // The last answer was about another candidate: its problems no longer hold this one back.
+          setProblems(null);
           setChecked({ candidate, failed: true });
           return;
         }
