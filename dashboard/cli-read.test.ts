@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import type { ExecResult } from "./control-adapter";
@@ -258,5 +258,91 @@ describe("TTL cache", () => {
     })).rejects.toThrow("x");
     expect(await cache.get("k", async () => ++loads)).toBe(2);
     expect(await cache.get("k", async () => ++loads)).toBe(2);
+  });
+
+  it("staleWhileRevalidate serves the old value past ttl while one refresh runs", async () => {
+    const clock = { t: 0 };
+    const cache = createTtlCache<number>({ ttlMs: 1_000, now: () => clock.t, staleWhileRevalidate: true });
+    let loads = 0;
+    expect(await cache.get("k", async () => ++loads)).toBe(1);
+    clock.t = 1_000;
+    let resolveRefresh!: (value: number) => void;
+    const refresh = new Promise<number>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    let refreshSettled = false;
+    void refresh.then(() => {
+      refreshSettled = true;
+    });
+    const slowLoad = () => {
+      loads += 1;
+      return refresh;
+    };
+    // Resolves to the old value while the refresh's deferred is still unresolved.
+    expect(await cache.get("k", slowLoad)).toBe(1);
+    expect(refreshSettled).toBe(false);
+    expect(await cache.get("k", slowLoad)).toBe(1);
+    expect(await cache.get("k", slowLoad)).toBe(1);
+    expect(loads).toBe(2);
+    resolveRefresh(2);
+    await refresh;
+    clock.t = 1_500;
+    await vi.waitFor(async () => expect(await cache.get("k", async () => ++loads)).toBe(2));
+    expect(loads).toBe(2);
+  });
+
+  it("staleWhileRevalidate drops the value when a refresh rejects; the next get loads in the foreground", async () => {
+    const clock = { t: 0 };
+    const cache = createTtlCache<number>({ ttlMs: 1_000, now: () => clock.t, staleWhileRevalidate: true });
+    let loads = 0;
+    expect(await cache.get("k", async () => ++loads)).toBe(1);
+    clock.t = 1_000;
+    let rejectRefresh!: (error: Error) => void;
+    const refresh = new Promise<number>((_resolve, reject) => {
+      rejectRefresh = reject;
+    });
+    const failingLoad = () => {
+      loads += 1;
+      return refresh;
+    };
+    expect(await cache.get("k", failingLoad)).toBe(1);
+    expect(await cache.get("k", failingLoad)).toBe(1);
+    expect(loads).toBe(2);
+    rejectRefresh(new Error("refresh failed"));
+    await expect(refresh).rejects.toThrow("refresh failed");
+    // Foreground now: the caller awaits the new load and sees its rejection.
+    await vi.waitFor(async () => {
+      await expect(cache.get("k", async () => {
+        loads += 1;
+        throw new Error("foreground failed");
+      })).rejects.toThrow("foreground failed");
+    });
+    let resolveForeground!: (value: number) => void;
+    const foreground = new Promise<number>((resolve) => {
+      resolveForeground = resolve;
+    });
+    let got: number | undefined;
+    const pending = cache.get("k", () => foreground).then((value) => {
+      got = value;
+    });
+    await Promise.resolve();
+    expect(got).toBeUndefined();
+    resolveForeground(7);
+    await pending;
+    expect(got).toBe(7);
+  });
+
+  it("view with staleWhileRevalidate returns the stale read past ttl and makes one new call", async () => {
+    const { rec, clock, reader } = setup();
+    const s = surface({ ttlMs: 1_000, staleWhileRevalidate: true });
+    const first = await reader.view(s, call);
+    expect(first.view).toEqual({ version: 1 });
+    rec.fallback = ok('{"version":2}');
+    clock.t = 1_000;
+    expect(await reader.view(s, call)).toBe(first);
+    expect(await reader.view(s, call)).toBe(first);
+    expect(rec.calls).toHaveLength(2);
+    await vi.waitFor(async () => expect((await reader.view(s, call)).view).toEqual({ version: 2 }));
+    expect(rec.calls).toHaveLength(2);
   });
 });
