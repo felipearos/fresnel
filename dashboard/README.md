@@ -336,10 +336,24 @@ and Resume work answer 409 `ProjectNotReady` until it is.
 A project that is not ready shows setup in place of its agents: while it needs
 setup, a form pre-filled from git (base branch, origin), `gh` (repo, login),
 `package.json` scripts (`test`, `typecheck`, `lint`, run by the lockfile's
-package manager), the repo name, secrets `none` and loops `["ralph"]`; while
-the PR is open, a link to it. The form is validated by running
-`project-config --json` against the candidate in a scratch root, and lists every
-problem at once. Submitting refuses a dirty main checkout, and a `ralph-setup`
+package manager), the repo name, secrets `none` and loops `["ralph"]`. Its
+header is a checklist of the four sections (Repository, Loops & merging,
+Tracker, Secrets), each done or saying what is left, a click from its section.
+Repository is one summary row while git and gh supplied its values, and asks
+only for one they could not (a guessed base branch, a missing gh login), with
+the fix. Loops & merging groups what runs before a loop opens its PR (the
+gates, as chips with an editor behind **Edit**) and before it merges: **Wait
+for CI checks**, a tick list of the checks the base branch reported, or
+**Merge when the gates pass**, which is the acknowledgement an empty
+`requiredChecks` needs. Linear and Jira **Connect** in one step (tested, then
+the token saved on this host); a single team or project is picked for you.
+Secrets offers the root's dotenv files, marked by whether git ignores them, or
+Doppler, through the host's own `doppler login`. The candidate is checked a
+moment after each edit by running `project-config --json` against it in a
+scratch root, and each problem shows under its section in plain words; one
+button opens the PR. While the PR is open the card follows it: opened, CI (its
+checks counted from `gh pr view`), the merge, the loops starting, and a recap
+of the config read from the local `ralph-setup` branch. Submitting refuses a dirty main checkout, and a `ralph-setup`
 branch on origin that the dashboard did not push; one it did push (an attempt
 whose `gh pr create` failed) is resumed by opening its PR. Otherwise it switches the main checkout to
 `ralph-setup` from `origin/<baseBranch>`, writes the config and the prompt,
@@ -469,7 +483,18 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `GET /api/github/repos` — `{ repos: [{ nameWithOwner, description, isPrivate }] }`.
 - `GET /api/setup` — `{ project, status, baseBranch, pr }`, or 503
   `ProjectStatusUnknown` while `gh` cannot list the setup PR.
-- `GET /api/setup/defaults` — `{ project, config }`, the pre-filled candidate.
+- `GET /api/setup` while pending: `pr` also carries `checks` (`{ total,
+  passed, failed, pending }`, null when `gh pr view` fails) and `recap` (the
+  setup branch's loops, required checks, tracker and secrets; null when the
+  local branch cannot be read).
+- `GET /api/setup/defaults` — `{ project, config, detected, checksSeen,
+  gatesFrom, envFiles }`: the pre-filled candidate; which of repo, owner and
+  base branch git and gh supplied; the checks the base branch reported; where
+  the gates came from; and the root's dotenv files with whether git ignores
+  each (names only).
+- `POST /api/setup/secrets/test` — `{ runner: "doppler", project? }` →
+  `{ ok, workplace, projects, configs? }` or `{ ok: false, reason, message }`:
+  what the host's `doppler` CLI is signed in to. Local only; no token crosses it.
 - `POST /api/setup/validate` — `{ config }` → `{ valid, problems }`.
 - `POST /api/setup` — `{ config }` → `{ project, branch, files, pr: { url } }`;
   422 `InvalidConfig` with `problems`; 409 `NotNeedingSetup`, `CheckoutDirty`

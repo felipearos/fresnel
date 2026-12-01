@@ -170,11 +170,12 @@ on GitHub whatever the tracker; only the tickets move.
 
 **Connect it from the dashboard.** In the project's setup form, the Tracker
 section takes the token (a Linear personal API key, or a Jira site, account
-email and API token), tests it, and lists what it can see. Pick the team or
-project, the state a claim moves to and the state a finished ticket moves to
-(preselected to `In Progress` and `Done` when the tracker has them), and an
-optional scope label. **Save connection** stores the token on this machine; the
-`tracker` block goes into `.ralph/config.json` through the setup PR:
+email and API token). **Connect** tests it and, once the tracker accepts it,
+stores it on this machine in the same step. Pick the team or project (the only
+one the token sees is picked for you), the state a claim moves to and the
+state a finished ticket moves to (preselected to `In Progress` and `Done` when
+the tracker has them), and an optional scope label; the `tracker` block goes
+into `.ralph/config.json` through the setup PR:
 
 ```json
 "tracker": { "kind": "linear", "team": "AND", "workspace": "exampleorg", "scopeLabel": "acme-backoffice" }

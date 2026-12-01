@@ -181,12 +181,19 @@ describe("the setup form", () => {
     expect(configFromForm(dotenv, form).secrets).toEqual({ runner: "none", withhold: ["DB_URL"] });
   });
 
-  it("passes a doppler block through unchanged when the choice is left alone", () => {
+  it("round-trips a doppler block, and writes one with the picked project and config", () => {
     const doppler = { ...defaults, secrets: { runner: "doppler", project: "acme", config: "dev", withhold: ["X"] } };
     const form = formFromConfig(doppler);
-    expect(form.secretsRunner).toBe("doppler");
+    expect(form).toMatchObject({ secretsRunner: "doppler", secretsProject: "acme", secretsConfig: "dev" });
     expect(configFromForm(doppler, form)).toEqual(doppler);
     expect(configFromForm(doppler, { ...form, secretsRunner: "none" }).secrets).toEqual({ runner: "none", withhold: ["X"] });
+    const picked: SetupForm = { ...formFromConfig(defaults), secretsRunner: "doppler", secretsProject: " widget ", secretsConfig: "prd" };
+    expect(configFromForm(defaults, picked).secrets).toEqual({ runner: "doppler", project: "widget", config: "prd", withhold: [] });
+  });
+
+  it("passes a runner the form does not offer through unchanged when the choice is left alone", () => {
+    const vault = { ...defaults, secrets: { runner: "vault", path: "x", withhold: [] } };
+    expect(configFromForm(vault, formFromConfig(vault))).toEqual(vault);
   });
 
   it("lists the files the setup PR writes where they really go, project-relative", () => {
@@ -227,10 +234,17 @@ describe("the setup form", () => {
     expect(configFromForm(defaults, form).requiredChecks).toEqual(["test", "Vercel – loggd", "buildkite/loggd"]);
   });
 
-  it("asks for an acknowledgement when no required check is named", () => {
+  it("waits for CI when the base branch reported checks, and merges on the gates when it reported none", () => {
+    expect(formFromConfig(defaults).mergeMode).toBe("ci");
     expect(mergesWithoutCi(formFromConfig(defaults))).toBe(false);
-    expect(mergesWithoutCi({ ...formFromConfig(defaults), requiredChecks: " , " })).toBe(true);
+    expect(formFromConfig({ ...defaults, requiredChecks: [] }).mergeMode).toBe("gates");
     expect(mergesWithoutCi(formFromConfig({ ...defaults, requiredChecks: [] }))).toBe(true);
+  });
+
+  it("sends no required checks while merging on the gates, and keeps the ticked ones for a switch back", () => {
+    const form: SetupForm = { ...formFromConfig(defaults), mergeMode: "gates" };
+    expect(configFromForm(defaults, form).requiredChecks).toEqual([]);
+    expect(configFromForm(defaults, { ...form, mergeMode: "ci" }).requiredChecks).toEqual(["test"]);
   });
 });
 
@@ -281,11 +295,12 @@ describe("the Tracker connector's model", () => {
     expect(JSON.stringify(trackerBlock(jira))).not.toContain('"t"');
   });
 
-  it("holds the setup PR until the connection is picked and saved", () => {
+  it("holds the setup PR until the tracker is connected and its team and states are picked", () => {
     expect(trackerHold(EMPTY_TRACKER, false)).toBeNull();
-    expect(trackerHold({ ...linear, key: "" }, false)).toBe("pick the Linear team first");
-    expect(trackerHold({ ...jira, done: "" }, false)).toBe("pick the claimed and done states first");
-    expect(trackerHold(linear, false)).toBe("save the tracker connection first, so the loops can reach it");
+    expect(trackerHold(linear, false)).toBe("connect Linear");
+    expect(trackerHold({ ...jira, done: "" }, false)).toBe("connect Jira");
+    expect(trackerHold({ ...linear, key: "" }, true)).toBe("pick the Linear team");
+    expect(trackerHold({ ...jira, done: "" }, true)).toBe("pick the claimed and finished states");
     expect(trackerHold(linear, true)).toBeNull();
   });
 

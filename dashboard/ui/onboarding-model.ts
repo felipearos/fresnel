@@ -186,6 +186,13 @@ export interface SetupForm {
   /** Comma-separated check names; a name may hold spaces (`Vercel – app`). */
   requiredChecks: string;
   /**
+   * When a loop merges: once the required checks pass on CI, or as soon as
+   * its own gates pass. Choosing `gates` is the acknowledgement the server
+   * wants for an empty `requiredChecks`; the ticked checks are kept, unsent,
+   * so switching back does not lose them.
+   */
+  mergeMode: "ci" | "gates";
+  /**
    * Where the loops' secrets come from: none, or a dotenv file on the host.
    * Any other runner the defaults name (doppler) is held as its raw string,
    * so leaving the choice alone passes the defaults' block through untouched.
@@ -193,14 +200,18 @@ export interface SetupForm {
   secretsRunner: SecretsChoice | (string & {});
   /** The dotenv file's path, relative to the project root or absolute; only sent for `dotenv`. */
   secretsFile: string;
+  /** The Doppler project and config the loops run under; only sent for `doppler`. */
+  secretsProject: string;
+  secretsConfig: string;
 }
 
-/** The secrets runners the form offers; a doppler scope is set up by hand, not here. */
-export type SecretsChoice = "none" | "dotenv";
+/** The secrets runners the form offers, each one the harness runs (`ralph.sh`'s `RALPH_SECRETS_RUNNER`). */
+export type SecretsChoice = "none" | "dotenv" | "doppler";
 
 export const SECRETS_CHOICES: readonly { runner: SecretsChoice; label: string }[] = [
   { runner: "none", label: "None" },
   { runner: "dotenv", label: "Dotenv file" },
+  { runner: "doppler", label: "Doppler" },
 ];
 
 const secretsOf = (config: Record<string, unknown>): Record<string, unknown> | null =>
@@ -219,6 +230,9 @@ function secretsFromForm(defaults: Record<string, unknown>, form: SetupForm): Re
   const base = secretsOf(defaults);
   const withhold = Array.isArray(base?.withhold) ? base.withhold : [];
   if (form.secretsRunner === "dotenv") return { runner: "dotenv", file: form.secretsFile.trim(), withhold };
+  if (form.secretsRunner === "doppler") {
+    return { runner: "doppler", project: form.secretsProject.trim(), config: form.secretsConfig.trim(), withhold };
+  }
   if (form.secretsRunner !== "none" && base !== null && base.runner === form.secretsRunner) return base;
   return { runner: form.secretsRunner, withhold };
 }
@@ -279,10 +293,14 @@ export function gateChips(form: SetupForm): GateChip[] {
 }
 
 /**
- * Whether the form names no required check, so loops would merge without
- * waiting for CI: the form asks for an acknowledgement before the PR opens.
+ * Whether loops will merge without waiting for CI: the operator chose to
+ * merge when the gates pass, which sends the acknowledgement the server
+ * wants for an empty `requiredChecks`.
  */
-export const mergesWithoutCi = (form: SetupForm): boolean => checkNames(form.requiredChecks).length === 0;
+export const mergesWithoutCi = (form: SetupForm): boolean => form.mergeMode === "gates";
+
+/** The required check names the form holds, as the config would get them while waiting for CI. */
+export const requiredCheckNames = (form: SetupForm): string[] => [...new Set(checkNames(form.requiredChecks))];
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -298,9 +316,13 @@ export function formFromConfig(config: Record<string, unknown>): SetupForm {
       .join("\n"),
     loops: Array.isArray(config.loops) ? config.loops.map(String).join(", ") : "",
     requiredChecks: Array.isArray(config.requiredChecks) ? config.requiredChecks.map(String).join(", ") : "",
+    // Checks found on the base branch mean wait for them; none found, merge on the gates.
+    mergeMode: Array.isArray(config.requiredChecks) && config.requiredChecks.length > 0 ? "ci" : "gates",
     // No block, or one without a runner, is today's default: none.
     secretsRunner: text(secretsOf(config)?.runner) || "none",
     secretsFile: text(secretsOf(config)?.file),
+    secretsProject: text(secretsOf(config)?.project),
+    secretsConfig: text(secretsOf(config)?.config),
   };
 }
 
@@ -343,7 +365,7 @@ export function configFromForm(
     displayName: form.displayName.trim(),
     gates,
     loops: loopNames(form.loops),
-    requiredChecks: checkNames(form.requiredChecks),
+    requiredChecks: form.mergeMode === "gates" ? [] : checkNames(form.requiredChecks),
     secrets: secretsFromForm(defaults, form),
     ...(tracker === null ? {} : { tracker }),
   };
@@ -442,13 +464,14 @@ export function trackerBlock(draft: TrackerDraft): Record<string, unknown> | nul
 
 /**
  * Why the setup PR cannot open yet on account of the tracker, or null when it
- * can. A Linear or Jira config whose token was never saved would give the
- * loops a tracker they cannot reach.
+ * can. Connect tests the token and saves it in one step, so a Linear or Jira
+ * config is never sent with a token the loops could not reach.
  */
 export function trackerHold(draft: TrackerDraft, saved: boolean): string | null {
   if (draft.kind === "github") return null;
-  if (draft.key.trim() === "") return `pick the ${draft.kind === "linear" ? "Linear team" : "Jira project"} first`;
-  if (draft.claimed === "" || draft.done === "") return "pick the claimed and done states first";
-  if (!saved) return "save the tracker connection first, so the loops can reach it";
+  const name = draft.kind === "linear" ? "Linear" : "Jira";
+  if (!saved) return `connect ${name}`;
+  if (draft.key.trim() === "") return `pick the ${draft.kind === "linear" ? "Linear team" : "Jira project"}`;
+  if (draft.claimed === "" || draft.done === "") return "pick the claimed and finished states";
   return null;
 }
