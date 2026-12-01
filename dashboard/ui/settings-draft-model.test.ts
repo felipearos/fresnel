@@ -463,4 +463,14 @@ describe("relayedEditTooLarge (9B)", () => {
     expect(new TextEncoder().encode(JSON.stringify({ displayName: name })).length).toBe(4096);
     expect(relayedEditTooLarge({ displayName: name })).toBe(true);
   });
+
+  it("measures as the store does, so an edit under the cap compact but over it as jsonb text is too large", () => {
+    const stamp = { id: "00000000-0000-0000-0000-000000000000", via: "remote" };
+    const checks = Array.from({ length: 300 }, (_, index) => `c${index}`);
+    const compact = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+    const room = 4096 - compact({ requiredChecks: checks, ...stamp });
+    const edit = { requiredChecks: [...checks.slice(0, -1), `${checks.at(-1)}${"x".repeat(room - 1)}`] };
+    expect(compact({ ...edit, ...stamp })).toBe(4095);
+    expect(relayedEditTooLarge(edit)).toBe(true);
+  });
 });

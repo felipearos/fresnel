@@ -16,7 +16,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import api, { handlerFromEnv } from "../../api/index";
-import { coderRoster, SNAPSHOT_SCHEMA } from "../contracts";
+import { coderRoster, jsonbTextBytes, SNAPSHOT_SCHEMA } from "../contracts";
 import type { BridgeStatusView, ProjectHealthView, RelayAccepted, RelayedCommandView, RuntimeSnapshot, VersionsView } from "../contracts";
 import { createRalphControlAdapter, type Executor } from "../control-adapter";
 import { createRecordsAdapter } from "../records-adapter";
@@ -705,6 +705,25 @@ describe("command POSTs", () => {
     const big = await post("/api/p/shape/control", { ...PAUSE, why: "x".repeat(4096) });
     expect(big.status).toBe(413);
     expect(await commandsOf("shape")).toEqual([]);
+  });
+
+  it("answers 413, not a store error, for a body under 4 KB compact but over it as the store measures jsonb (9B)", async () => {
+    await bridge({ leaseSeconds: 45 });
+    const { post } = remote();
+    // Many short entries: each ',' is one more byte in jsonb's text than in the compact form.
+    const checks = Array.from({ length: 300 }, (_, index) => `c${index}`);
+    const stamped = (edit: Record<string, unknown>) => ({ ...edit, id: "00000000-0000-0000-0000-000000000000", via: "remote" });
+    let edit: Record<string, unknown> = { requiredChecks: checks };
+    // Pad the last entry until the stamped body is just under the cap, compact.
+    const compact = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+    const room = 4096 - compact(stamped(edit));
+    edit = { requiredChecks: [...checks.slice(0, -1), `${checks.at(-1)}${"x".repeat(room - 1)}`] };
+    expect(compact(stamped(edit))).toBe(4095);
+    expect(jsonbTextBytes(stamped(edit))).toBeGreaterThan(4096);
+    const answer = await post("/api/p/jsonb-size/settings/project", edit);
+    expect(answer.status).toBe(413);
+    expect(await answer.json()).toMatchObject({ error: "BodyTooLarge" });
+    expect(await commandsOf("jsonb-size")).toEqual([]);
   });
 
   describe("a malformed body gets the local route's 400, and no row", () => {

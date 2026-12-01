@@ -4015,6 +4015,27 @@ export type RelayedCommandKind = (typeof RELAYED_COMMAND_KINDS)[number];
  */
 export const RELAYED_COMMAND_BODY_MAX_BYTES = 4096;
 
+/** The separators a JSON value's compact form holds: one ':' per key, one ',' between entries. */
+function separators(value: unknown): number {
+  if (Array.isArray(value)) return Math.max(value.length - 1, 0) + value.reduce((sum: number, entry) => sum + separators(entry), 0);
+  if (typeof value === "object" && value !== null) {
+    // As JSON.stringify writes it: an undefined field is left out.
+    const entries = Object.values(value).filter((entry) => entry !== undefined);
+    return entries.length + Math.max(entries.length - 1, 0) + entries.reduce((sum: number, entry) => sum + separators(entry), 0);
+  }
+  return 0;
+}
+
+/**
+ * The byte length `ralph.command`'s check reads, `octet_length(body::text)`:
+ * Postgres prints a jsonb with a space after every ':' and ',', so it is the
+ * compact UTF-8 bytes plus one per separator. Measuring the compact form
+ * alone let a body just under the cap pass the function and fail the insert.
+ */
+export function jsonbTextBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length + separators(value);
+}
+
 /** `GET /api/commands/:id` on the remote dashboard: one relayed command. */
 export interface RelayedCommandView {
   id: string;

@@ -8,7 +8,7 @@
  * proposal then refuses is two rules. `settings-form-parity.test.ts` runs
  * both over the same cases.
  */
-import { RELAYED_COMMAND_BODY_MAX_BYTES, type ProjectEdit, type ProjectSettingsView, type ProposeProjectResult, type SetWorktreesResult } from "../contracts";
+import { jsonbTextBytes, RELAYED_COMMAND_BODY_MAX_BYTES, type ProjectEdit, type ProjectSettingsView, type ProposeProjectResult, type SetWorktreesResult } from "../contracts";
 import type { Tone } from "./agents-model";
 
 export interface ProjectForm {
@@ -758,5 +758,6 @@ const RELAY_STAMP = { id: "00000000-0000-0000-0000-000000000000", via: "remote" 
  */
 export function relayedEditTooLarge(edit: ProjectEdit | null): boolean {
   if (edit === null) return false;
-  return new TextEncoder().encode(JSON.stringify({ ...edit, ...RELAY_STAMP })).length > RELAYED_COMMAND_BODY_MAX_BYTES;
+  // As the store's check reads it: jsonb's text, a space after each ':' and ','.
+  return jsonbTextBytes({ ...edit, ...RELAY_STAMP }) > RELAYED_COMMAND_BODY_MAX_BYTES;
 }

@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { jsonbTextBytes } from "../contracts";
 import { createTestStore, TEST_BRIDGE_UID, withPsqlVariables, type StoreRole, type TestStore } from "./test-store";
 
 let store: TestStore;
@@ -109,6 +110,21 @@ describe("as ralph_web", () => {
     await expect(
       store.as("ralph_web", "insert into ralph.command (project, kind, body, expires_at, state) values ('web-cols', 'control', '{}', now(), 'claimed')"),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  it("measures a body as its check does: jsonbTextBytes is octet_length(body::text) (9B)", async () => {
+    const bodies: unknown[] = [
+      {},
+      [],
+      { displayName: "Acme app", id: "3f9c1e2a-7b4d-4c1e-9a2b-1c2d3e4f5a6b", via: "remote" },
+      { gates: [{ name: "lint", command: "bun run lint, then: check" }], requiredChecks: ["ci / test (linux, node20)", "a:b"], refuseFiles: [] },
+      { worktreeSetup: [{ name: "install", command: "bun install", timeoutSeconds: 120, installsDependencies: true }], nested: [[1, 2], { a: null, b: false }] },
+      { displayName: "Ñandú — café, \"quoted\" and \\ back", empty: "" },
+    ];
+    for (const body of bodies) {
+      const [row] = await store.owner<{ bytes: number }>("select octet_length($1::text::jsonb::text)::int as bytes", [JSON.stringify(body)]);
+      expect(jsonbTextBytes(body), JSON.stringify(body)).toBe(row!.bytes);
+    }
   });
 
   it("is refused an unknown kind, a body over 4 KB and an expiry over 10 minutes out", async () => {

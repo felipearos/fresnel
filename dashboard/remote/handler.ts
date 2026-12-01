@@ -44,6 +44,7 @@ import { gunzipSync } from "node:zlib";
 
 import {
   GLOBAL_SNAPSHOT_PROJECT,
+  jsonbTextBytes,
   RELAYED_COMMAND_BODY_MAX_BYTES,
   SNAPSHOT_SCHEMA,
   type BridgeStatusView,
@@ -539,8 +540,11 @@ export function createRemoteHandler({
     const fields = parsed as Record<string, unknown>;
     // The id is the idempotency key every local write path records the command under.
     const id = newId();
-    const body = JSON.stringify({ ...fields, id, via: "remote" });
-    if (new TextEncoder().encode(body).length > COMMAND_BODY_MAX_BYTES) {
+    const stamped = { ...fields, id, via: "remote" };
+    const body = JSON.stringify(stamped);
+    // Measured as the store's check reads it (jsonb's text, a space after
+    // each ':' and ','), not the compact form, which is shorter.
+    if (jsonbTextBytes(stamped) > COMMAND_BODY_MAX_BYTES) {
       return failure(413, "BodyTooLarge", `a command body is at most ${COMMAND_BODY_MAX_BYTES} bytes`);
     }
     // What a click acts on, for the duplicate window: a loop or agent, or a
@@ -580,6 +584,11 @@ export function createRemoteHandler({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("bridge-not-live")) return bridgeNotLive();
+      // A backstop: a body the measure above let through but the store's own
+      // length check refused is still too large, not a server fault.
+      if (message.includes("command_body_check")) {
+        return failure(413, "BodyTooLarge", `a command body is at most ${COMMAND_BODY_MAX_BYTES} bytes`);
+      }
       if (message.includes("rate-limited")) {
         return failure(429, "RateLimited", "this project has had 30 commands in the last minute; wait a moment");
       }
