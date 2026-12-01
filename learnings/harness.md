@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### A host lease times out while CI never drains the shared host (2026-12-01)
+<!-- learning: host-lease-drain-timeout-busy-ci -->
+- **Seen:** ralph #3863, 2026-12-01: AWAIT_HOST for a `taskset -c 0-3` mobile jest before/after measurement was refused on drain-timeout after 5400s; Buildkite kept starting jobs (build 5737 onward) the whole time.
+- **Workaround:** a ticket whose hard criterion needs an on-host measurement blocks after one refused lease; push the branch with the committed fix and write the exact commands to run into the stuck comment so a person (or a later iteration on an idle host) can finish it.
+- **Fix:** https://github.com/felipearos/software-factory/issues/90
+
 ### delegate.sh exits 4 for every slice: Codex usage limit (2026-11-28)
 <!-- learning: codex-executor-usage-limit -->
 - **Seen:** loggd PR #4012 (ticket #3374), 2026-11-28: the one delegate.sh call exited 4 with a Codex usage limit lasting until 2026-12-22 23:32, and produced no diff.
