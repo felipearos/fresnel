@@ -1,0 +1,231 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+
+import type { ProjectSettingsView } from "../contracts";
+import {
+  fieldProblems,
+  gateEnvVar,
+  gateRowState,
+  kebabName,
+  settingsChangeRows,
+  settingsDraftFromView,
+  settingsEditFromDraft,
+  settingsEditProblems,
+  settingsSectionChanges,
+  setupBudget,
+  stepRowState,
+  type SettingsDraft,
+} from "./settings-form-model";
+
+function view(config: Partial<NonNullable<ProjectSettingsView["config"]>> = {}): ProjectSettingsView {
+  return {
+    project: "acme",
+    checkout: { path: "/home/op/acme", addedAt: null },
+    worktreesDir: "/home/op/wt",
+    worktreesDefault: true,
+    defaultWorktreesDir: "/home/op/wt",
+    config: {
+      repo: "example-org/acme",
+      owner: null,
+      baseBranch: "main",
+      displayName: "Acme",
+      gates: [{ name: "lint", command: "bun run lint" }],
+      requiredChecks: ["ci / test"],
+      refuseFiles: [".env.local"],
+      worktreeSetup: [{ name: "install", command: "bun install", timeoutSeconds: 120, installsDependencies: true }],
+      ...config,
+    },
+    problems: [],
+    worktrees: [],
+    worktreesProblem: null,
+  };
+}
+
+const edited = (base: ProjectSettingsView, change: (draft: SettingsDraft) => void): SettingsDraft => {
+  const draft = settingsDraftFromView(base);
+  change(draft);
+  return draft;
+};
+
+describe("kebabName", () => {
+  it.each([
+    ["Unit Tests", "unit-tests"],
+    ["type_check", "type-check"],
+    ["lint", "lint"],
+    ["e2e!", "e2e"],
+    ["a  b", "a-b"],
+    ["-lead", "lead"],
+    ["unit-", "unit-"],
+    ["Ünit", "nit"],
+  ])("%s -> %s", (typed, name) => {
+    expect(kebabName(typed)).toBe(name);
+  });
+
+  it("names the env var a gate exports", () => {
+    expect(gateEnvVar("unit-tests")).toBe("RALPH_GATE_UNIT_TESTS");
+  });
+});
+
+describe("settingsEditFromDraft", () => {
+  it("is null when nothing changed", () => {
+    const base = view();
+    expect(settingsEditFromDraft(settingsDraftFromView(base), base)).toBeNull();
+  });
+
+  it("combines every changed key into one edit", () => {
+    const base = view();
+    const draft = edited(base, (d) => {
+      d.project.displayName = "Acme web";
+      d.gates.gates.push({ name: "test", command: "bun run test" });
+      d.setup.steps[0]!.timeoutSeconds = "90";
+    });
+    expect(settingsEditFromDraft(draft, base)).toEqual({
+      displayName: "Acme web",
+      gates: [
+        { name: "lint", command: "bun run lint" },
+        { name: "test", command: "bun run test" },
+      ],
+      worktreeSetup: [{ name: "install", command: "bun install", timeoutSeconds: 90, installsDependencies: true }],
+    });
+  });
+
+  it("collects the problems of every changed key", () => {
+    const base = view();
+    const draft = edited(base, (d) => {
+      d.project.baseBranch = "a b";
+      d.gates.gates.push({ name: "", command: "x" });
+    });
+    expect(settingsEditProblems(draft, base)).toEqual(["'baseBranch' must be a branch name", "gate name 2 must not be empty"]);
+  });
+});
+
+describe("settingsChangeRows", () => {
+  it("lists one row per changed key, old and new", () => {
+    const base = view();
+    const draft = edited(base, (d) => {
+      d.project.displayName = "Acme web";
+      d.gates.requiredChecks = "ci / test\nci / lint";
+      d.setup.steps = [];
+    });
+    expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
+      { key: "displayName", label: "Display name", removed: ["Acme"], added: ["Acme web"], reordered: false },
+      { key: "requiredChecks", label: "Required CI checks", removed: [], added: ["ci / lint"], reordered: false },
+      { key: "worktreeSetup", label: "Worktree setup", removed: ["install: bun install (120 s, dependency install)"], added: [], reordered: false },
+    ]);
+  });
+
+  it("says a list was only reordered", () => {
+    const base = view({ gates: [{ name: "a", command: "x" }, { name: "b", command: "y" }] });
+    const draft = edited(base, (d) => d.gates.gates.reverse());
+    expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
+      { key: "gates", label: "Gates", removed: [], added: [], reordered: true },
+    ]);
+  });
+
+  it("is empty for no edit", () => {
+    expect(settingsChangeRows(null, view())).toEqual([]);
+  });
+});
+
+describe("settingsSectionChanges", () => {
+  it("counts the changed keys per band", () => {
+    expect(settingsSectionChanges({ displayName: "x", baseBranch: "y", refuseFiles: [], worktreeSetup: [] })).toEqual({ project: 2, gates: 1, worktrees: 1 });
+    expect(settingsSectionChanges(null)).toEqual({ project: 0, gates: 0, worktrees: 0 });
+  });
+});
+
+describe("row states", () => {
+  const base = view();
+  const seed = settingsDraftFromView(base);
+  it("tells a gate row apart as same, changed or new", () => {
+    expect(gateRowState({ name: "lint", command: "bun run lint" }, seed.gates.gates)).toBe("same");
+    expect(gateRowState({ name: "lint", command: "oxlint" }, seed.gates.gates)).toBe("changed");
+    expect(gateRowState({ name: "test", command: "x" }, seed.gates.gates)).toBe("new");
+  });
+  it("tells a step row apart the same way, a blank limit as the default", () => {
+    expect(stepRowState({ name: "install", command: "bun install", timeoutSeconds: "", installsDependencies: true }, seed.setup.steps)).toBe("same");
+    expect(stepRowState({ name: "install", command: "bun install", timeoutSeconds: "60", installsDependencies: true }, seed.setup.steps)).toBe("changed");
+    expect(stepRowState({ name: "copy-env", command: "cp", timeoutSeconds: "", installsDependencies: false }, seed.setup.steps)).toBe("new");
+  });
+});
+
+describe("setupBudget", () => {
+  it("gives each step its share, the default for a blank limit and none for a bad one", () => {
+    expect(
+      setupBudget({
+        steps: [
+          { name: "a", command: "x", timeoutSeconds: "10", installsDependencies: false },
+          { name: "b", command: "x", timeoutSeconds: "", installsDependencies: false },
+          { name: "c", command: "x", timeoutSeconds: "soon", installsDependencies: false },
+        ],
+      }),
+    ).toEqual({ segments: [{ name: "a", seconds: 10 }, { name: "b", seconds: 120 }, { name: "c", seconds: 0 }], total: 130, max: 150, over: false });
+  });
+});
+
+describe("fieldProblems", () => {
+  const draft = edited(view(), (d) => {
+    d.gates.gates = [
+      { name: "lint", command: "" },
+      { name: "", command: "x" },
+      { name: "dup", command: "a" },
+      { name: "dup", command: "b" },
+      { name: "env", command: "y" },
+    ];
+    d.setup.steps = [
+      { name: "", command: "x", timeoutSeconds: "500", installsDependencies: false },
+      { name: "a", command: "", timeoutSeconds: "", installsDependencies: false },
+    ];
+  });
+
+  it("puts each server-worded problem on its field, in plain words", () => {
+    const problems = fieldProblems(
+      [
+        "'displayName' must be a non-empty single-line string",
+        "'baseBranch' must be a branch name",
+        "gate name 2 must not be empty",
+        "gate name 'dup' is listed more than once",
+        "gate name 'env' is reserved: the harness exports its own RALPH_GATE_ENV",
+        "'gates.lint' must be a one-line command",
+        "'requiredChecks' must be an array of check names",
+        "'refuseFiles[0]' must be relative to the project root",
+        "'worktreeSetup[0].name' must be lowercase kebab-case; got \"\"",
+        "'worktreeSetup[1].command' must be a one-line command",
+        "'worktreeSetup[0].timeoutSeconds' must be a whole number of seconds from 1 to 150; got 500",
+        "'worktreeSetup' may take at most 150 s in all (...); these add up to 620 s",
+        "something new",
+      ],
+      draft,
+    );
+    expect(problems.map(({ field, text }) => [field, text])).toEqual([
+      [{ kind: "displayName" }, "Enter a name, on one line"],
+      [{ kind: "baseBranch" }, "Not a branch name"],
+      [{ kind: "gate", index: 1, part: "name" }, "Name this gate"],
+      [{ kind: "gate", index: 2, part: "name" }, "Another gate has this name"],
+      [{ kind: "gate", index: 3, part: "name" }, "Another gate has this name"],
+      [{ kind: "gate", index: 4, part: "name" }, "Reserved: the harness sets $RALPH_GATE_ENV itself"],
+      [{ kind: "gate", index: 0, part: "command" }, "Enter a one-line command"],
+      [{ kind: "requiredChecks" }, "Check names only"],
+      [{ kind: "refuseFiles", index: 0 }, ".env.local must be relative to the project root"],
+      [{ kind: "step", index: 0, part: "name" }, "Name this step"],
+      [{ kind: "step", index: 1, part: "command" }, "Enter a one-line command"],
+      [{ kind: "step", index: 0, part: "timeoutSeconds" }, "1 to 150 seconds"],
+      [{ kind: "setupTotal" }, "The steps add up to 620 s; the limit is 150 s"],
+      [{ kind: "other" }, "something new"],
+    ]);
+  });
+
+  it("keeps the server's words beside the plain ones", () => {
+    expect(fieldProblems(["'baseBranch' must be a branch name"], draft)[0]!.message).toBe("'baseBranch' must be a branch name");
+  });
+
+  it("words a bad gate or step name", () => {
+    const named = edited(view(), (d) => {
+      d.gates.gates = [{ name: "Lint", command: "x" }];
+      d.setup.steps = [{ name: "Install", command: "x", timeoutSeconds: "", installsDependencies: false }];
+    });
+    expect(
+      fieldProblems(["gate name 'Lint' must be lowercase kebab-case", "'worktreeSetup[0].name' must be lowercase kebab-case; got \"Install\""], named).map((p) => p.text),
+    ).toEqual(["Use lowercase letters, digits and dashes, starting with a letter", "Use lowercase letters, digits and dashes, starting with a letter"]);
+  });
+});

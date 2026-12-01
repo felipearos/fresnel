@@ -408,3 +408,223 @@ export function worktreesSaveNotice(result: SetWorktreesResult): ProjectSaveNoti
     text: `Saved: new worktrees go in ${result.worktreesDir}${result.worktreesDefault ? " (default)" : ""}`,
   };
 }
+
+/* ------------------------------------------------------- the shared draft */
+
+/**
+ * The Settings page's one draft: the Project fields, the Gates band and the
+ * Worktree setup steps are edited in place and proposed together, as one
+ * config PR, so renaming a project and adding a gate is one PR to merge
+ * rather than two that touch the same file.
+ */
+export interface SettingsDraft {
+  project: ProjectForm;
+  gates: GatesForm;
+  setup: SetupForm;
+}
+
+export function settingsDraftFromView(view: ProjectSettingsView): SettingsDraft {
+  return { project: projectFormFromView(view), gates: gatesFormFromView(view), setup: setupFormFromView(view) };
+}
+
+/** Every key the draft changes, merged into the one body `POST /api/settings/project` takes; null when it changes nothing. */
+export function settingsEditFromDraft(draft: SettingsDraft, view: ProjectSettingsView): ProjectEdit | null {
+  const edit: ProjectEdit = {
+    ...projectEditFromForm(draft.project, view),
+    ...gatesEditFromForm(draft.gates, view),
+    ...setupEditFromForm(draft.setup, view),
+  };
+  return Object.keys(edit).length === 0 ? null : edit;
+}
+
+/** The problems of every key the draft would send, in the server's words. */
+export function settingsEditProblems(draft: SettingsDraft, view: ProjectSettingsView): string[] {
+  return [...projectEditProblems(draft.project, view), ...gatesEditProblems(draft.gates, view), ...setupEditProblems(draft.setup, view)];
+}
+
+type EditKey = keyof ProjectEdit;
+
+const CHANGE_ORDER: readonly EditKey[] = ["displayName", "baseBranch", "gates", "requiredChecks", "refuseFiles", "worktreeSetup"];
+
+export const SETTINGS_KEY_LABELS: Record<EditKey, string> = {
+  displayName: "Display name",
+  baseBranch: "Base branch",
+  gates: "Gates",
+  requiredChecks: "Required CI checks",
+  refuseFiles: "Files that block startup",
+  worktreeSetup: "Worktree setup",
+};
+
+/** One changed key as the review dialog lists it: the lines it drops and adds, or that only its order moved. */
+export interface ChangeRow {
+  key: EditKey;
+  label: string;
+  removed: string[];
+  added: string[];
+  reordered: boolean;
+}
+
+const stepLine = (step: { name: string; command: string; timeoutSeconds: number; installsDependencies: boolean }): string =>
+  `${step.name}: ${step.command} (${step.timeoutSeconds} s${step.installsDependencies ? ", dependency install" : ""})`;
+
+function linesOf(key: EditKey, source: ProjectEdit | NonNullable<ProjectSettingsView["config"]>): string[] {
+  switch (key) {
+    case "displayName":
+    case "baseBranch": {
+      const value = source[key];
+      return value === undefined || value === null ? [] : [value];
+    }
+    case "gates":
+      return (source.gates ?? []).map((gate) => `${gate.name}: ${gate.command}`);
+    case "requiredChecks":
+    case "refuseFiles":
+      return [...(source[key] ?? [])];
+    case "worktreeSetup":
+      return (source.worktreeSetup ?? []).map((step) =>
+        stepLine({ ...step, timeoutSeconds: step.timeoutSeconds ?? SETUP_DEFAULT_SECONDS, installsDependencies: step.installsDependencies ?? false }),
+      );
+  }
+}
+
+/** The edit as review rows, old against new, in the order the server's PR names the keys. */
+export function settingsChangeRows(edit: ProjectEdit | null, view: ProjectSettingsView): ChangeRow[] {
+  if (edit === null || view.config === null) return [];
+  const config = view.config;
+  return CHANGE_ORDER.filter((key) => edit[key] !== undefined).map((key) => {
+    const before = linesOf(key, config);
+    const after = linesOf(key, edit);
+    const removed = before.filter((line) => !after.includes(line));
+    const added = after.filter((line) => !before.includes(line));
+    return { key, label: SETTINGS_KEY_LABELS[key], removed, added, reordered: removed.length === 0 && added.length === 0 };
+  });
+}
+
+/** How many changed keys fall in each band, for the section nav's badges. */
+export function settingsSectionChanges(edit: ProjectEdit | null): { project: number; gates: number; worktrees: number } {
+  const has = (key: EditKey): number => (edit !== null && edit[key] !== undefined ? 1 : 0);
+  return {
+    project: has("displayName") + has("baseBranch"),
+    gates: has("gates") + has("requiredChecks") + has("refuseFiles"),
+    worktrees: has("worktreeSetup"),
+  };
+}
+
+/**
+ * A typed gate or step name as the harness takes it: lowercase, words joined
+ * by dashes, nothing else. Run on every keystroke, so a trailing dash stays
+ * (the next letter follows it); a leading one, which no name may start with, goes.
+ */
+export function kebabName(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+/, "");
+}
+
+/** The variable the harness exports a gate's command under. */
+export const gateEnvVar = (name: string): string => gateVar(name);
+
+export type RowState = "same" | "changed" | "new";
+
+/** Whether a gate row is the saved gate of its name, an edit of it, or a gate the config does not have. */
+export function gateRowState(row: GatesForm["gates"][number], seed: GatesForm["gates"]): RowState {
+  const saved = seed.find((gate) => gate.name === row.name);
+  if (saved === undefined) return "new";
+  return saved.command === row.command ? "same" : "changed";
+}
+
+/** As `gateRowState`, for a setup step; a blank limit is the default, as the edit sends it. */
+export function stepRowState(row: SetupForm["steps"][number], seed: SetupForm["steps"]): RowState {
+  const saved = seed.find((step) => step.name === row.name);
+  if (saved === undefined) return "new";
+  const limit = (text: string): number | string => setupTimeoutValue(text) ?? SETUP_DEFAULT_SECONDS;
+  const same =
+    saved.command === row.command && limit(saved.timeoutSeconds) === limit(row.timeoutSeconds) && saved.installsDependencies === row.installsDependencies;
+  return same ? "same" : "changed";
+}
+
+/** Each step's share of the setup budget, as the stacked bar draws it. */
+export function setupBudget(form: SetupForm): { segments: { name: string; seconds: number }[]; total: number; max: number; over: boolean } {
+  const segments = form.steps.map((step) => {
+    const limit = setupTimeoutValue(step.timeoutSeconds);
+    return { name: step.name, seconds: limit === undefined ? SETUP_DEFAULT_SECONDS : validLimit(limit) ? limit : 0 };
+  });
+  const total = setupTotalSeconds(form);
+  return { segments, total, max: SETUP_MAX_SECONDS, over: total > SETUP_MAX_SECONDS };
+}
+
+/* --------------------------------------------- problems, on their fields */
+
+export type ProblemField =
+  | { kind: "displayName" }
+  | { kind: "baseBranch" }
+  | { kind: "gate"; index: number; part: "name" | "command" }
+  | { kind: "requiredChecks" }
+  | { kind: "refuseFiles"; index: number }
+  | { kind: "step"; index: number; part: "name" | "command" | "timeoutSeconds" }
+  | { kind: "setupTotal" }
+  | { kind: "other" };
+
+/** A problem on the field that caused it: `text` in plain words for the page, `message` in the server's. */
+export interface FieldProblem {
+  field: ProblemField;
+  text: string;
+  message: string;
+}
+
+const NAME_RULE = "Use lowercase letters, digits and dashes, starting with a letter";
+
+/**
+ * The server-worded problems (the parity checks keep that wording) placed
+ * on the fields they are about, with words an operator reads at a glance. A
+ * gate problem names the gate, not its row, so it lands on every row of that
+ * name; a message this does not know stays whole, on no field.
+ */
+export function fieldProblems(messages: readonly string[], draft: SettingsDraft): FieldProblem[] {
+  const out: FieldProblem[] = [];
+  const gateRows = (name: string): number[] =>
+    draft.gates.gates.flatMap((gate, index) => (gate.name === name ? [index] : []));
+  const onGates = (message: string, name: string, part: "name" | "command", text: string): void => {
+    const rows = gateRows(name);
+    if (rows.length === 0) out.push({ field: { kind: "other" }, text: message, message });
+    for (const index of rows) out.push({ field: { kind: "gate", index, part }, text, message });
+  };
+  for (const message of messages) {
+    let match: RegExpMatchArray | null;
+    if (message.startsWith("'displayName' ")) out.push({ field: { kind: "displayName" }, text: "Enter a name, on one line", message });
+    else if (message.startsWith("'baseBranch' ")) out.push({ field: { kind: "baseBranch" }, text: "Not a branch name", message });
+    else if ((match = message.match(/^gate name (\d+) must not be empty$/)))
+      out.push({ field: { kind: "gate", index: Number(match[1]) - 1, part: "name" }, text: "Name this gate", message });
+    else if ((match = message.match(/^gate name '(.*)' is listed more than once$/))) onGates(message, match[1]!, "name", "Another gate has this name");
+    else if ((match = message.match(/^gate name '(.*)' must be lowercase kebab-case$/))) onGates(message, match[1]!, "name", NAME_RULE);
+    else if ((match = message.match(/^gate name '(.*)' is reserved: the harness exports its own (\S+)$/)))
+      onGates(message, match[1]!, "name", `Reserved: the harness sets $${match[2]} itself`);
+    else if ((match = message.match(/^'gates\.(.*)' must be a one-line command$/))) onGates(message, match[1]!, "command", "Enter a one-line command");
+    else if (message.startsWith("'requiredChecks' ")) out.push({ field: { kind: "requiredChecks" }, text: "Check names only", message });
+    else if ((match = message.match(/^'refuseFiles\[(\d+)\]' (.*)$/))) {
+      const index = Number(match[1]);
+      const path = gatesFormList(draft.gates.refuseFiles)[index] ?? "";
+      out.push({ field: { kind: "refuseFiles", index }, text: `${path} ${match[2]}`, message });
+    } else if ((match = message.match(/^'worktreeSetup\[(\d+)\]\.(name|command|timeoutSeconds)' (.*)$/))) {
+      const index = Number(match[1]);
+      const part = match[2] as "name" | "command" | "timeoutSeconds";
+      const rest = match[3]!;
+      const text =
+        part === "command"
+          ? "Enter a one-line command"
+          : part === "timeoutSeconds"
+            ? `1 to ${SETUP_MAX_SECONDS} seconds`
+            : rest.includes("is a duplicate")
+              ? "Another step has this name"
+              : (draft.setup.steps[index]?.name ?? "") === ""
+                ? "Name this step"
+                : NAME_RULE;
+      out.push({ field: { kind: "step", index, part }, text, message });
+    } else if ((match = message.match(/^'worktreeSetup' may take at most .*add up to (\d+) s$/)))
+      out.push({ field: { kind: "setupTotal" }, text: `The steps add up to ${match[1]} s; the limit is ${SETUP_MAX_SECONDS} s`, message });
+    else out.push({ field: { kind: "other" }, text: message, message });
+  }
+  return out;
+}

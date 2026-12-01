@@ -93,3 +93,20 @@ export function gateRunAvailability(
 export function keepPolling(run: GateRunView | null): boolean {
   return run !== null && run.state === "running";
 }
+
+/** A run in flight's clock, `m:ss` since it started, ticking on the page. */
+export function formatGateElapsed(startedAt: string, now: number): string {
+  const start = Date.parse(startedAt);
+  const seconds = Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 1000)) : 0;
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** What a gate's row says while another gate runs: the server takes one run per project at a time. */
+export function gateWaitingFor(run: GateRunView | null, gate: string): string | null {
+  return run !== null && run.state === "running" && run.gate !== gate ? `Waits for ${run.gate}` : null;
+}
+
+/** The last run ended badly: the nav flags the Gates band, and the row opens its output. */
+export function gateRunFailed(run: GateRunView | null): boolean {
+  return run !== null && (run.state === "failed" || run.state === "timeout");
+}

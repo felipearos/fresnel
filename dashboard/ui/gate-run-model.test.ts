@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { GateRunView } from "../contracts";
-import { formatGateDuration, gateRunAvailability, gateRunResult, gateRunStatus, keepPolling } from "./gate-run-model";
+import { formatGateDuration, formatGateElapsed, gateRunAvailability, gateRunFailed, gateRunResult, gateRunStatus, gateWaitingFor, keepPolling } from "./gate-run-model";
 
 function run(overrides: Partial<GateRunView> = {}): GateRunView {
   return {
@@ -101,5 +101,38 @@ describe("keepPolling", () => {
     expect(keepPolling(null)).toBe(false);
     expect(keepPolling(run({ state: "running" }))).toBe(true);
     for (const state of ["passed", "failed", "timeout"] as const) expect(keepPolling(run({ state }))).toBe(false);
+  });
+});
+
+describe("formatGateElapsed", () => {
+  it("counts minutes and seconds since the start", () => {
+    const start = "2026-11-04T15:00:00.000Z";
+    expect(formatGateElapsed(start, Date.parse(start) + 23_400)).toBe("0:23");
+    expect(formatGateElapsed(start, Date.parse(start) + 125_000)).toBe("2:05");
+  });
+  it("never goes negative or reads an unreadable start", () => {
+    expect(formatGateElapsed("2026-11-04T15:00:00.000Z", 0)).toBe("0:00");
+    expect(formatGateElapsed("soon", 1)).toBe("0:00");
+  });
+});
+
+describe("gateWaitingFor", () => {
+  it("names the gate another row waits on", () => {
+    expect(gateWaitingFor(run({ state: "running", gate: "lint" }), "test")).toBe("Waits for lint");
+  });
+  it("is null for the running gate itself, a settled run or none", () => {
+    expect(gateWaitingFor(run({ state: "running", gate: "test" }), "test")).toBeNull();
+    expect(gateWaitingFor(run({ state: "failed", gate: "lint" }), "test")).toBeNull();
+    expect(gateWaitingFor(null, "test")).toBeNull();
+  });
+});
+
+describe("gateRunFailed", () => {
+  it("is a failure or a timeout, not a pass or a run in flight", () => {
+    expect(gateRunFailed(run({ state: "failed" }))).toBe(true);
+    expect(gateRunFailed(run({ state: "timeout" }))).toBe(true);
+    expect(gateRunFailed(run({ state: "passed" }))).toBe(false);
+    expect(gateRunFailed(run({ state: "running" }))).toBe(false);
+    expect(gateRunFailed(null)).toBe(false);
   });
 });
