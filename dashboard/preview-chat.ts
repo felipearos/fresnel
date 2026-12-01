@@ -24,6 +24,7 @@ import type {
   HandbackStep,
   HandbackStepResult,
   Liveness,
+  SeedOutlineItem,
   StartedChat,
   StopAndFixAnswer,
 } from "./contracts";
@@ -218,10 +219,19 @@ export function createPreviewChat(loops: PreviewChatLoops) {
       const id = crypto.randomUUID().slice(0, 12);
       // A halt resolves to the halting iteration's session; a ticket, in the
       // preview, to nothing — so both of the header's readings can be seen.
+      const target = ticket ?? loop.ticket;
+      const outline: SeedOutlineItem[] = [
+        target === null
+          ? { section: "block", label: "Block comment", note: "no ticket attached", found: false }
+          : { section: "block", label: `Block comment on #${target}`, note: "other · PR #2020", found: true },
+        { section: "stop", label: "Stop reason", note: loop.halted ? "blocked" : "none recorded", found: loop.halted },
+        { section: "journal", label: "Journal entry", note: "none found", found: false },
+        { section: "log", label: "Iteration log", note: loop.halted ? "last 80 lines" : "none traced", found: loop.halted },
+      ];
       const started: StartedChat =
         ticket === null && loop.halted
-          ? { id, session: "5f0c2a9e-7d41-4b8e-9c55-0a6f1e2d3b4c", source: "iter-20261007T105001.log → supervisor-run-remo-01.log", why: null }
-          : { id, session: null, source: null, why: `none of the newest 40 iteration logs records a block of #${ticket ?? "?"} by '${name}' (preview)` };
+          ? { id, session: "5f0c2a9e-7d41-4b8e-9c55-0a6f1e2d3b4c", source: "iter-20261007T105001.log → supervisor-run-remo-01.log", why: null, outline }
+          : { id, session: null, source: null, why: `none of the newest 40 iteration logs records a block of #${ticket ?? "?"} by '${name}' (preview)`, outline };
       chats.set(id, {
         view: {
           ...started,

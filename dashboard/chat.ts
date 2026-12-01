@@ -45,7 +45,7 @@ import { randomUUID } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import { buildSeed, HANDBACK_DRAFT_PROMPT, modeNotice, NO_EVIDENCE, SEED_LOG_LINES, type ChatEvidence } from "./chat-seed";
+import { buildSeed, HANDBACK_DRAFT_PROMPT, modeNotice, NO_EVIDENCE, SEED_LOG_LINES, seedOutline, type ChatEvidence, type SeedOutlineItem } from "./chat-seed";
 import { createRedactor, readLogTail, type OutputIO } from "./iteration-output";
 
 export type ChatIO = Pick<typeof nodeFs, "readdirSync" | "readFileSync">;
@@ -917,6 +917,8 @@ export interface StartedChat {
   source: string | null;
   /** Why there is no session to resume, when there is none. */
   why: string | null;
+  /** What the first turn sends, section by section, for the panel to list before it is sent. */
+  outline: SeedOutlineItem[];
 }
 
 export interface ChatView extends StartedChat {
@@ -1012,6 +1014,8 @@ interface ChatRecord {
    * null after. It never leaves this record unredacted.
    */
   seed: string | null;
+  /** The seed's sections, without their text: kept after the seed is sent, so a reopened panel can list them. */
+  outline: SeedOutlineItem[];
   /** The one-shot filter redacting the seed, while it runs. */
   seeding: import("node:child_process").ChildProcess | null;
   /** The forked session, learned from the stream's `system/init` event. */
@@ -1106,7 +1110,7 @@ export class ChatSessions {
     this.sweep();
     const base = resolveSession(loop, target, this.io);
     const id = this.newId();
-    const seed = buildSeed({
+    const seedInput = {
       loop: loop.name,
       worktree: loop.worktree,
       harness: this.harness,
@@ -1117,7 +1121,9 @@ export class ChatSessions {
       log: base.log,
       tail: base.log === null ? null : readLogTail(loop.worktree, base.log, { lines: SEED_LOG_LINES, io: this.io }),
       evidence,
-    });
+    };
+    const seed = buildSeed(seedInput);
+    const outline = seedOutline(seedInput);
     this.chats.set(id, {
       id,
       project,
@@ -1130,6 +1136,7 @@ export class ChatSessions {
       stopKey: null,
       told: "ask",
       seed,
+      outline,
       seeding: null,
       fork: null,
       status: "idle",
@@ -1147,7 +1154,7 @@ export class ChatSessions {
       turns: 0,
       touched: this.now().getTime(),
     });
-    return { id, session: base.session, source: base.source, why: base.why };
+    return { id, session: base.session, source: base.source, why: base.why, outline };
   }
 
   /**
@@ -1181,6 +1188,7 @@ export class ChatSessions {
       fork: chat.fork,
       source: chat.base.source,
       why: chat.base.why,
+      outline: chat.outline,
       mode: chat.mode,
       stopping: chat.stopKey !== null,
       status: chat.status,

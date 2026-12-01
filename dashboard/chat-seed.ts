@@ -227,3 +227,54 @@ export function buildSeed(input: SeedInput): string {
   const fence = fenceFor(body);
   return `${fence} operator-chat\n${body}\n${fence}\n`;
 }
+
+/** One section of the seed, as the panel lists it before the first turn. */
+export interface SeedOutlineItem {
+  section: "block" | "stop" | "journal" | "log";
+  label: string;
+  /** A fact about the section (a kind, a PR, a file name, a line count), or what is missing. */
+  note: string | null;
+  found: boolean;
+}
+
+/**
+ * What the first turn will send, before it is sent: one line per section of
+ * `buildSeed`, so the operator knows what the agent is looking at before
+ * asking it anything.
+ *
+ * It does not go through the redactor — the seed is redacted on the first
+ * turn, and only then — so it carries facts the dashboard already shows
+ * unredacted elsewhere (a block's kind and PR, a stop's kind, a journal
+ * entry's file name, a line count) and none of the free text the seed
+ * quotes: no block reason, stop why, journal title or log line.
+ */
+export function seedOutline(input: SeedInput): SeedOutlineItem[] {
+  const { ticket, block } = input.evidence;
+  const blockItem: SeedOutlineItem =
+    ticket === null
+      ? { section: "block", label: "Block comment", note: "no ticket attached", found: false }
+      : block === null
+        ? { section: "block", label: `Block comment on #${ticket}`, note: "none found", found: false }
+        : {
+            section: "block",
+            label: `Block comment on #${ticket}`,
+            note: [block.kind, block.pr === null ? null : `PR #${block.pr}`, block.migration === null ? null : "migration"].filter((part) => part !== null).join(" · "),
+            found: true,
+          };
+  const stop = input.stopReason;
+  const entry = journalEntryFor(input.evidence.journal, input.session, ticket);
+  return [
+    blockItem,
+    stop === null
+      ? { section: "stop", label: "Stop reason", note: "none recorded", found: false }
+      : { section: "stop", label: "Stop reason", note: stop.kind, found: true },
+    entry === null
+      ? { section: "journal", label: "Journal entry", note: "none found", found: false }
+      : { section: "journal", label: "Journal entry", note: entry.name, found: true },
+    input.log === null
+      ? { section: "log", label: "Iteration log", note: "none traced", found: false }
+      : input.tail === null
+        ? { section: "log", label: "Iteration log", note: "could not be read", found: false }
+        : { section: "log", label: "Iteration log", note: `last ${input.tail.length} lines`, found: true },
+  ];
+}

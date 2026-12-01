@@ -94,22 +94,32 @@ function treeLabels(view: FrontierView, ticket: number): (string | null)[] {
 
 const ITERATION_STAMP = /iter-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.log/;
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /**
- * The header's one line about where the chat's session came from.
+ * The header's one line about where the chat's session came from, put as the
+ * thing an operator judges the chat by: whether the agent remembers its run.
  *
+ * `text` leads (does it remember?), `detail` says which run or why not, and
+ * `title` keeps the whole record — the iteration's stamp and the session it
+ * forks — for a hover, since it is what a bug report needs and nobody else.
  * The server names the iteration by its log (`iter-<stamp>.log → supervisor-<run>.log`);
- * the iteration's number is not on the wire, so the stamp it opened at is
- * what identifies it. A fresh session says why there was none to resume, in
- * the server's words: that is the thing an operator needs to judge how much
- * the agent will remember.
+ * its number is not on the wire, so the stamp it opened at identifies it.
  */
-export function sourceLine(chat: Pick<StartedChat, "session" | "source" | "why">): { resumed: boolean; text: string } {
+export function sourceLine(chat: Pick<StartedChat, "session" | "source" | "why">): { resumed: boolean; text: string; detail: string; title: string } {
   if (chat.session === null) {
-    return { resumed: false, text: `Fresh session — no resumable session: ${chat.why ?? "the server gave no reason"}` };
+    const why = chat.why ?? "the server gave no reason";
+    return { resumed: false, text: "Starting fresh", detail: `no run to resume: ${why}`, title: `Fresh session — no resumable session: ${why}` };
   }
   const stamp = chat.source === null ? null : ITERATION_STAMP.exec(chat.source);
   const iteration = stamp === null ? "the halting iteration" : `iteration ${stamp[1]}-${stamp[2]}-${stamp[3]} ${stamp[4]}:${stamp[5]}:${stamp[6]} UTC`;
-  return { resumed: true, text: `Resumed from ${iteration} · forked from session ${chat.session.slice(0, 8)}` };
+  const when = stamp === null ? "the halting iteration" : `${MONTHS[Number(stamp[2]) - 1] ?? stamp[2]} ${Number(stamp[3])}, ${stamp[4]}:${stamp[5]} UTC`;
+  return {
+    resumed: true,
+    text: "Remembers its last run",
+    detail: when,
+    title: `Resumed from ${iteration} · forked from session ${chat.session.slice(0, 8)}`,
+  };
 }
 
 /* ---------------------------------------------------------- the transcript */
@@ -343,9 +353,12 @@ export function transcript(events: readonly ChatEvent[]): Entry[] {
         break;
       case "handback": {
         // The draft and the decision are summaries, and a summary is shown
-        // whole where it is edited; the stream says only that it happened.
+        // whole where it is edited: a line saying only that one was drafted
+        // or confirmed repeats the panel, so it is not drawn. One that failed
+        // still is — that is news.
         const outcome = event.outcome ?? "done";
         const step = event.step ?? "draft";
+        if ((step === "draft" || step === "decision") && (outcome === "asked" || outcome === "confirmed" || outcome === "done")) break;
         entries.push({
           kind: "status",
           seq: event.seq,
@@ -389,15 +402,16 @@ export type ChatConnection = "connecting" | "open" | "reconnecting" | "gone";
 export type ChatPending = "start" | "turn" | "mode" | "stop" | "draft" | "confirm" | "close";
 
 /**
- * Unblock & resume's own steps, on the page: ask for a draft, edit it, arm
- * the confirm, send it. `refused`/`failed` keep the text, so a dirty worktree
- * cleaned up in Fix can be handed back again without retyping.
+ * Unblock & resume's own steps, on the page: ask for a draft, edit it, send
+ * it. The panel lists what sending does beside the one button, so the list is
+ * the confirm and there is no separate armed step. `refused`/`failed` keep
+ * the text, so a dirty worktree cleaned up can be handed back again (Retry)
+ * without retyping.
  */
 export type HandbackStage =
   | { stage: "closed" }
   | { stage: "drafting" }
   | { stage: "editing"; text: string; note: string | null }
-  | { stage: "armed"; text: string }
   | { stage: "sending"; text: string }
   | { stage: "answered"; text: string; result: HandbackResult };
 
@@ -420,6 +434,12 @@ export interface ChatState {
   refusal: CommandError | null;
   /** The last Stop & fix answer that did not switch: `pending`, `refused`, `unknown`. */
   stop: StopAndFixAnswer | null;
+  /**
+   * The panel re-asks Stop & fix by itself while the stop is pending, so the
+   * operator is not the one pressing "keep waiting". Off when they stop
+   * waiting, and once the wait settles either way.
+   */
+  stopWait: boolean;
   handback: HandbackStage;
 }
 
@@ -438,6 +458,7 @@ export const initialChat: ChatState = {
   pending: null,
   refusal: null,
   stop: null,
+  stopWait: false,
   handback: { stage: "closed" },
 };
 
@@ -453,13 +474,12 @@ export type ChatAction =
   | { type: "sent" }
   | { type: "reset" }
   | { type: "stop-answer"; answer: StopAndFixAnswer }
+  | { type: "stop-wait"; on: boolean }
   | { type: "confirm-begin" }
   | { type: "confirm-failed"; error: CommandError }
   | { type: "handback-open" }
   | { type: "drafted"; text: string; note: string | null }
   | { type: "handback-edit"; text: string }
-  | { type: "handback-arm" }
-  | { type: "handback-disarm" }
   | { type: "handback-answer"; result: HandbackResult }
   | { type: "handback-close" };
 
@@ -479,7 +499,7 @@ export function reduceChat(state: ChatState, action: ChatAction): ChatState {
       const events = merge(state.events, view.events);
       return {
         ...state,
-        chat: { id: view.id, session: view.session, source: view.source, why: view.why },
+        chat: { id: view.id, session: view.session, source: view.source, why: view.why, outline: view.outline },
         loop: view.loop,
         ticket: view.ticket,
         mode: view.mode,
@@ -531,21 +551,18 @@ export function reduceChat(state: ChatState, action: ChatAction): ChatState {
         mode: action.answer.mode,
         stopping: action.answer.stopping,
         stop: action.answer.outcome === "fix" ? null : action.answer,
+        stopWait: action.answer.outcome === "pending" && state.stopWait,
       };
+    case "stop-wait":
+      return { ...state, stopWait: action.on };
     case "handback-open":
       return { ...state, handback: { stage: "drafting" }, pending: "draft", refusal: null };
     case "drafted":
       return { ...state, pending: null, handback: { stage: "editing", text: action.text, note: action.note } };
     case "handback-edit":
-      return state.handback.stage === "editing" || state.handback.stage === "armed" || state.handback.stage === "answered"
+      return state.handback.stage === "editing" || state.handback.stage === "answered"
         ? { ...state, handback: { stage: "editing", text: action.text, note: null } }
         : state;
-    case "handback-arm":
-      return state.handback.stage === "editing" && state.handback.text.trim() !== ""
-        ? { ...state, handback: { stage: "armed", text: state.handback.text } }
-        : state;
-    case "handback-disarm":
-      return state.handback.stage === "armed" ? { ...state, handback: { stage: "editing", text: state.handback.text, note: null } } : state;
     case "handback-answer":
       return {
         ...state,
@@ -557,11 +574,17 @@ export function reduceChat(state: ChatState, action: ChatAction): ChatState {
   }
 }
 
-/** The send a confirmed handback carries, with the stage moved to `sending`. */
+/**
+ * The send a confirmed handback carries, with the stage moved to `sending`:
+ * from the editor, or again from a refused or failed answer (Retry), with
+ * the same text. Never an empty summary, and never twice at once.
+ */
 export function beginConfirm(state: ChatState): { state: ChatState; summary: string } | null {
-  if (state.handback.stage !== "armed") return null;
-  const summary = state.handback.text.trim();
-  return { state: { ...state, pending: "confirm", refusal: null, handback: { stage: "sending", text: state.handback.text } }, summary };
+  const stage = state.handback;
+  if (stage.stage !== "editing" && !(stage.stage === "answered" && stage.result.outcome !== "resumed")) return null;
+  const summary = stage.text.trim();
+  if (summary === "") return null;
+  return { state: { ...state, pending: "confirm", refusal: null, handback: { stage: "sending", text: stage.text } }, summary };
 }
 
 /** Restore the editor after a confirm the server refused outright (a 4xx/5xx, not a step). */
@@ -584,8 +607,10 @@ export interface ChatControls {
   fix: Control;
   /** Back to Ask: always allowed, unconfirmed. */
   ask: Control;
-  /** Shown only while the loop's supervisor is alive and the chat is in Ask. */
+  /** Shown only while the loop's supervisor is alive, the chat is in Ask and no stop is out yet. */
   stopAndFix: Control & { shown: boolean; label: string };
+  /** Why Fix is locked on a running loop, said under the mode switch rather than only on hover; null otherwise. */
+  fixHint: string | null;
   unblock: Control;
   /** A one-line status the panel shows above the composer, or null. */
   banner: { tone: StatusTone; text: string } | null;
@@ -623,6 +648,7 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
               ? "waiting on the server"
               : null;
   const blocked = ended ?? busy;
+  const loop = state.loop ?? "the loop";
 
   const fixWhileLive = state.mode === "fix" && live ? "the loop is running again: Fix needs a stopped loop — go back to Ask, or Stop & fix" : null;
   const composer = blocked !== null ? off(blocked) : fixWhileLive !== null ? off(fixWhileLive) : on;
@@ -639,36 +665,68 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
             : on;
   const ask = state.mode === "ask" ? off("the chat is in Ask") : blocked !== null ? off(blocked) : on;
 
-  const stopShown = state.mode === "ask" && (live || state.stopping);
+  // Once a stop is out, the progress card (`stopProgress`) stands in for the button.
+  const stopOut = state.pending === "stop" || state.stopping;
   const stopAndFix = {
-    shown: stopShown,
+    shown: state.mode === "ask" && live && !stopOut,
     ...(blocked !== null ? off(blocked) : on),
-    label: state.pending === "stop" ? "Stopping — waiting for the iteration boundary" : state.stopping ? "Keep waiting for the stop" : "Stop & fix",
+    label: "Stop & fix",
   };
+  const fixHint =
+    state.mode === "ask" && live && !stopOut && ended === null
+      ? `Fix needs a stopped loop, and ${loop} is running. Stop & fix stops it after its current iteration.`
+      : null;
 
+  // Unblock & resume drafts its summary from the conversation, so there has
+  // to be one: an agent turn that ended. Before that the draft would be the
+  // agent guessing from the seed alone.
+  const answered = state.events.some((event) => event.kind === "turn-end");
   const unblock =
     blocked !== null
       ? off(blocked)
-      : state.handback.stage !== "closed" && state.handback.stage !== "answered"
-        ? off("the decision is being written")
-        : on;
+      : !answered
+        ? off("chat first: the decision summary is drafted from the conversation")
+        : state.handback.stage !== "closed" && state.handback.stage !== "answered"
+          ? off("the decision is being written")
+          : on;
 
+  // A pending stop is the progress card's to show; the banner says only how
+  // a stop ended when it did not switch.
   const banner: ChatControls["banner"] =
-    state.pending === "stop" || (state.stopping && state.pending === null && state.stop === null)
-      ? { tone: "info", text: "Stopping — waiting for the iteration boundary" }
-      : state.stop !== null
-        ? {
-            tone: state.stop.outcome === "pending" ? "info" : "warn",
-            text:
-              state.stop.outcome === "pending"
-                ? `Fix pending: ${state.stop.why}. Still in Ask; press again to keep waiting on the same stop.`
-                : `Stop & fix ${state.stop.outcome}: ${state.stop.why}. Still in Ask.`,
-          }
-        : fixWhileLive !== null
-          ? { tone: "warn", text: fixWhileLive }
-          : null;
+    state.stop !== null && state.stop.outcome !== "pending" && !stopOut
+      ? { tone: "warn", text: `Stop & fix ${state.stop.outcome}: ${state.stop.why}. Still in Ask.` }
+      : fixWhileLive !== null
+        ? { tone: "warn", text: fixWhileLive }
+        : null;
 
-  return { composer, fix, ask, stopAndFix, unblock, banner };
+  return { composer, fix, ask, stopAndFix, fixHint, unblock, banner };
+}
+
+/**
+ * The card a Stop & fix shows while the loop finishes its iteration: since
+ * when (the stream's `stop` event), and whether the panel is still waiting by
+ * itself. Null when no stop is out.
+ */
+export function stopProgress(state: ChatState, nowMs: number): { since: string | null; elapsed: string | null; waiting: boolean } | null {
+  if (state.pending !== "stop" && !state.stopping) return null;
+  const since = [...state.events].reverse().find((event) => event.kind === "stop")?.at ?? null;
+  const ms = since === null ? Number.NaN : nowMs - Date.parse(since);
+  const elapsed = Number.isNaN(ms) || ms < 0 ? null : ms < 60_000 ? `${Math.floor(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m`;
+  return { since, elapsed, waiting: state.pending === "stop" || state.stopWait };
+}
+
+/**
+ * What the Talk button says about a chat while its sheet is closed: none
+ * yet, the agent answering, an answer the operator has not seen (anything
+ * newer than `seen`, the newest event they had in view), or open and read.
+ */
+export type TalkState = "none" | "answering" | "unread" | "open";
+
+export function talkState(state: ChatState, seen: number): TalkState {
+  if (state.chat === null) return "none";
+  if (state.pending === "turn" || state.status === "running") return "answering";
+  const newest = [...state.events].reverse().find((event) => event.kind === "agent" || event.kind === "turn-end" || event.kind === "withheld");
+  return newest !== undefined && newest.seq > seen ? "unread" : "open";
 }
 
 /* ------------------------------------------------------------ the requests */

@@ -15,7 +15,9 @@ import {
   pageNeedsView,
   reduceChat,
   sourceLine,
+  stopProgress,
   talkOnCard,
+  talkState,
   transcript,
   answerBlocks,
   TOOL_TEXT_MAX,
@@ -38,7 +40,7 @@ const event = (kind: ChatEvent["kind"], text = "", extra: Partial<ChatEvent> = {
 const ready = (overrides: Partial<ChatState> = {}): ChatState => ({
   ...initialChat,
   connection: "open",
-  chat: { id: "c1", session: "abcdef12-3456", source: "iter-20261007T105001.log → supervisor-run.log", why: null },
+  chat: { id: "c1", session: "abcdef12-3456", source: "iter-20261007T105001.log → supervisor-run.log", why: null, outline: [] },
   loop: "remo",
   ticket: 1040,
   status: "idle",
@@ -141,14 +143,18 @@ describe("the source header", () => {
   it("says which iteration a resumed chat forked", () => {
     expect(sourceLine({ session: "abcdef12-3456-7890", source: "iter-20261007T105001.log → supervisor-run.log", why: null })).toEqual({
       resumed: true,
-      text: "Resumed from iteration 2026-10-07 10:50:01 UTC · forked from session abcdef12",
+      text: "Remembers its last run",
+      detail: "Oct 7, 10:50 UTC",
+      title: "Resumed from iteration 2026-10-07 10:50:01 UTC · forked from session abcdef12",
     });
   });
 
   it("says why a fresh session had nothing to resume", () => {
     expect(sourceLine({ session: null, source: null, why: "no stop reason recorded" })).toEqual({
       resumed: false,
-      text: "Fresh session — no resumable session: no stop reason recorded",
+      text: "Starting fresh",
+      detail: "no run to resume: no stop reason recorded",
+      title: "Fresh session — no resumable session: no stop reason recorded",
     });
   });
 });
@@ -167,6 +173,8 @@ describe("the transcript", () => {
       event("agent", JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "a.ts" } }] } })),
       event("turn-end"),
       event("stop", "stopping — waiting for the iteration boundary", { mode: "ask" }),
+      event("handback", "summary drafted", { step: "draft", outcome: "done" }),
+      event("handback", "summary confirmed", { step: "decision", outcome: "confirmed" }),
       event("handback", "comment posted", { step: "comment", outcome: "done" }),
       event("withheld", "output withheld: the redactor exited"),
     ];
@@ -180,6 +188,8 @@ describe("the transcript", () => {
     expect(entries[6]).toMatchObject({ source: "stop", label: "Stop & fix" });
     expect(entries[7]).toMatchObject({ source: "handback", label: "Comment · done", tone: "good" });
     expect(entries[8]).toMatchObject({ source: "withheld", tone: "bad" });
+    // A drafted or confirmed summary is shown where it is edited, not as a line; a failed draft is.
+    expect(transcript([event("handback", "draft failed", { step: "draft", outcome: "failed" })])).toMatchObject([{ label: "Draft · failed", tone: "bad" }]);
   });
 
   it("folds each tool call and its result into one card", () => {
@@ -282,9 +292,8 @@ describe("reduceChat", () => {
     const editing = reduceChat(drafting, { type: "drafted", text: "What was wrong: …", note: null });
     expect(editing.handback).toEqual({ stage: "editing", text: "What was wrong: …", note: null });
     const edited = reduceChat(editing, { type: "handback-edit", text: "Decided: rebaseline." });
-    const armed = reduceChat(edited, { type: "handback-arm" });
-    expect(armed.handback).toEqual({ stage: "armed", text: "Decided: rebaseline." });
-    const confirm = beginConfirm(armed)!;
+    // One press sends it: the panel's list of what sending does is the confirm.
+    const confirm = beginConfirm(edited)!;
     expect(confirm.summary).toBe("Decided: rebaseline.");
     expect(confirm.state).toMatchObject({ pending: "confirm", handback: { stage: "sending" } });
     const result: HandbackResult = {
@@ -293,15 +302,18 @@ describe("reduceChat", () => {
     };
     const answered = reduceChat(confirm.state, { type: "handback-answer", result });
     expect(answered.handback).toMatchObject({ stage: "answered", text: "Decided: rebaseline.", result: { dirty: ["src/a.ts"] } });
+    // Retry sends the same text again from a refused answer, never from a resumed one.
+    expect(beginConfirm(answered)?.summary).toBe("Decided: rebaseline.");
+    const resumed = reduceChat(confirm.state, { type: "handback-answer", result: { ...result, outcome: "resumed", step: null, dirty: [] } });
+    expect(beginConfirm(resumed)).toBeNull();
     const failed = confirmFailed(confirm.state, { kind: "HandbackInFlight", message: "", status: 409 });
     expect(failed.handback).toEqual({ stage: "editing", text: "Decided: rebaseline.", note: null });
     expect(failed).toMatchObject({ pending: null, refusal: { kind: "HandbackInFlight", status: 409 } });
   });
 
-  it("does not arm an empty summary", () => {
-    const editing = reduceChat(ready(), { type: "drafted", text: "", note: "DraftFailed: error_max_turns" });
-    expect(editing.handback).toEqual({ stage: "editing", text: "", note: "DraftFailed: error_max_turns" });
-    expect(reduceChat(editing, { type: "handback-arm" }).handback.stage).toBe("editing");
+  it("does not send an empty summary", () => {
+    const editing = reduceChat(ready(), { type: "drafted", text: "  ", note: "DraftFailed: error_max_turns" });
+    expect(editing.handback).toEqual({ stage: "editing", text: "  ", note: "DraftFailed: error_max_turns" });
     expect(beginConfirm(editing)).toBeNull();
   });
 });
@@ -320,9 +332,12 @@ describe("the buttons", () => {
     expect(stopped.stopAndFix.shown).toBe(false);
     expect(stopped.composer.enabled).toBe(true);
 
+    expect(stopped.fixHint).toBeNull();
+
     const running = chatControls(ready(), true);
     expect(running.fix).toEqual({ enabled: false, why: "the loop is running: Fix needs a stopped loop — use Stop & fix" });
     expect(running.stopAndFix).toMatchObject({ shown: true, enabled: true, label: "Stop & fix" });
+    expect(running.fixHint).toBe("Fix needs a stopped loop, and remo is running. Stop & fix stops it after its current iteration.");
     expect(running.composer.enabled).toBe(true);
   });
 
@@ -340,21 +355,38 @@ describe("the buttons", () => {
     expect(controls.ask.enabled).toBe(true);
   });
 
-  it("shows the wait while Stop & fix is out, and Fix pending when the window ran out", () => {
-    const waiting = chatControls(ready({ pending: "stop", stopping: true }), true);
-    expect(waiting.stopAndFix).toMatchObject({ shown: true, enabled: false, label: "Stopping — waiting for the iteration boundary" });
-    expect(waiting.banner).toEqual({ tone: "info", text: "Stopping — waiting for the iteration boundary" });
-    expect(waiting.composer.enabled).toBe(false);
+  it("swaps Stop & fix for a progress card while the stop is out, and keeps waiting by itself", () => {
+    const stopEvent = event("stop", "stopping remo at the iteration boundary", { at: "2026-10-07T10:00:00.000Z" });
+    const waiting = { ...ready({ pending: "stop", stopping: true, stopWait: true }), events: [stopEvent] };
+    const controls = chatControls(waiting, true);
+    expect(controls.stopAndFix.shown).toBe(false);
+    expect(controls.fixHint).toBeNull();
+    expect(controls.banner).toBeNull();
+    expect(controls.composer.enabled).toBe(false);
+    expect(stopProgress(waiting, Date.parse("2026-10-07T10:04:30.000Z"))).toEqual({ since: stopEvent.at, elapsed: "4m", waiting: true });
+    expect(stopProgress(waiting, Date.parse("2026-10-07T10:00:12.000Z"))?.elapsed).toBe("12s");
 
-    const pending = reduceChat(ready({ pending: "stop" }), { type: "stop-answer", answer: stopAnswer("pending", true) });
-    const controls = chatControls(pending, true);
-    expect(controls.stopAndFix).toMatchObject({ shown: true, enabled: true, label: "Keep waiting for the stop" });
-    expect(controls.banner?.text).toMatch(/^Fix pending: the supervisor is still running after 2 minutes/);
-    expect(controls.fix.enabled).toBe(false);
+    // The window ran out: still stopping, and the panel asks again by itself.
+    const pending = reduceChat(waiting, { type: "stop-answer", answer: stopAnswer("pending", true) });
+    expect(pending).toMatchObject({ stopping: true, stopWait: true });
+    expect(chatControls(pending, true).banner).toBeNull();
+    expect(chatControls(pending, true).fix.enabled).toBe(false);
+
+    // Stop waiting: the card stays (the stop is still out) but says it is not waiting.
+    const idle = reduceChat(pending, { type: "stop-wait", on: false });
+    expect(stopProgress(idle, Date.parse("2026-10-07T10:05:00.000Z"))).toMatchObject({ waiting: false });
 
     const switched = reduceChat(pending, { type: "stop-answer", answer: stopAnswer("fix", false) });
-    expect(switched).toMatchObject({ mode: "fix", stopping: false, stop: null });
+    expect(switched).toMatchObject({ mode: "fix", stopping: false, stop: null, stopWait: false });
+    expect(stopProgress(switched, 0)).toBeNull();
     expect(chatControls(switched, false).composer.enabled).toBe(true);
+  });
+
+  it("says how a stop ended when it did not switch", () => {
+    const refused = reduceChat(ready({ pending: "stop", stopWait: true }), { type: "stop-answer", answer: { ...stopAnswer("refused", false), why: "the stop was rejected" } });
+    expect(refused.stopWait).toBe(false);
+    expect(chatControls(refused, true).banner).toEqual({ tone: "warn", text: "Stop & fix refused: the stop was rejected. Still in Ask." });
+    expect(chatControls(refused, true).stopAndFix.shown).toBe(true);
   });
 
   it("holds every button while a turn runs or a handback is in flight", () => {
@@ -373,9 +405,24 @@ describe("the buttons", () => {
     expect(chatControls(initialChat, false).composer.why).toBe("the chat is starting");
   });
 
-  it("offers Unblock & resume while the summary is not already being written", () => {
-    expect(chatControls(ready(), false).unblock.enabled).toBe(true);
-    expect(chatControls(ready({ handback: { stage: "editing", text: "x", note: null } }), false).unblock.enabled).toBe(false);
+  it("offers Unblock & resume once the agent has answered, while the summary is not already being written", () => {
+    expect(chatControls(ready(), false).unblock).toEqual({ enabled: false, why: "chat first: the decision summary is drafted from the conversation" });
+    const answered = ready({ events: [event("operator", "why?"), event("agent", "{}"), event("turn-end")] });
+    expect(chatControls(answered, false).unblock.enabled).toBe(true);
+    expect(chatControls({ ...answered, handback: { stage: "editing", text: "x", note: null } }, false).unblock.enabled).toBe(false);
+  });
+});
+
+describe("the Talk button's state", () => {
+  it("says whether a chat is answering, has an answer not yet seen, or is read", () => {
+    expect(talkState(initialChat, 0)).toBe("none");
+    expect(talkState(ready({ status: "running" }), 0)).toBe("answering");
+    const answer = event("agent", "{}");
+    const end = event("turn-end");
+    const state = ready({ events: [event("operator", "why?"), answer, end] });
+    expect(talkState(state, answer.seq)).toBe("unread");
+    expect(talkState(state, end.seq)).toBe("open");
+    expect(talkState(ready(), 0)).toBe("open");
   });
 });
 

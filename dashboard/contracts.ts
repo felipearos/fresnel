@@ -3534,6 +3534,16 @@ export interface StartedChat {
   source: string | null;
   /** Why there is no session to resume, when there is none. */
   why: string | null;
+  /** What the first turn sends, section by section, for the panel to list before it is sent. */
+  outline: SeedOutlineItem[];
+}
+
+/** One section of the first turn's evidence seed, without its text (`chat-seed.ts`'s `seedOutline`). */
+export interface SeedOutlineItem {
+  section: "block" | "stop" | "journal" | "log";
+  label: string;
+  note: string | null;
+  found: boolean;
 }
 
 /** What `GET /api/chat/:id` answers, and `POST /api/chat/:id/mode`. */

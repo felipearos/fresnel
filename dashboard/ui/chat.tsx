@@ -1,7 +1,23 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ChevronDown, CircleAlert, History, LifeBuoy, MessageSquare, Send, ShieldAlert, Sparkles, Square, Wrench } from "lucide-react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  History,
+  LifeBuoy,
+  LoaderCircle,
+  MessageSquare,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  Wrench,
+} from "lucide-react";
 
-import type { ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
+import type { ChatEventsPage, ChatMode, ChatView, HandbackResult, SeedOutlineItem, StartedChat, StopAndFixAnswer } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -12,9 +28,10 @@ import { Conversation, ConversationContent, ConversationScrollButton } from "@/c
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput, type ToolState } from "@/components/ai-elements/tool";
 import { cn } from "@/lib/utils";
-import { api } from "./api";
+import { api, page } from "./api";
 import { CommandNotice, send } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type CommandPath, type Result } from "./command-model";
+import { InAppLink } from "./in-app-link";
 import {
   beginConfirm,
   chatControls,
@@ -26,6 +43,8 @@ import {
   pageNeedsView,
   reduceChat,
   sourceLine,
+  stopProgress,
+  talkState,
   transcript,
   answerBlocks,
   type AnswerBlock,
@@ -33,6 +52,7 @@ import {
   type ChatState,
   type Entry,
   type StatusTone,
+  type TalkState,
 } from "./chat-model";
 
 const TONE_TEXT: Record<StatusTone, string> = {
@@ -54,6 +74,9 @@ const TONE_BORDER: Record<StatusTone, string> = {
 /** How long a failed poll waits before the next, so a down server is not hammered. */
 const RETRY_MS = 3000;
 
+/** What an empty chat offers to send with one press: the questions an operator asks first. */
+const STARTERS = ["Why did it stop?", "What would fix it?", "Is it safe to just retry?"];
+
 /**
  * One GET of the chat's own state. Reads are not commands, so they stay a
  * plain fetch; the answer is decoded the way a command's is, so a refusal
@@ -64,7 +87,11 @@ async function readChat<T>(path: string, signal?: AbortSignal): Promise<Result<T
   return decodeAnswer<T>(response, signal);
 }
 
-/** The chat's state and the requests that move it; one chat per sheet, kept across closing it. */
+/**
+ * The chat's state and the requests that move it. Held by whoever shows the
+ * Talk button, not by the sheet, so the button can say a chat is answering or
+ * has an answer waiting while the sheet is closed.
+ */
 function useChat(loop: string, ticket: number | null, open: boolean) {
   const [state, dispatch] = useReducer(reduceChat, initialChat);
   const id = state.chat?.id ?? null;
@@ -131,6 +158,10 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
     return () => controller.abort();
   }, [id, refresh]);
 
+  // Read by the Stop & fix loop between its requests: "Stop waiting" must
+  // land before the next re-ask, not a render later.
+  const stopWait = useRef(false);
+
   /** One write to the chat, with its refusal shown in the server's words; null when it was refused. */
   const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown): Promise<{ data: T | null } | null> => {
     dispatch({ type: "pending", pending });
@@ -156,14 +187,32 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
       if (answer.data !== null) dispatch({ type: "view", view: answer.data });
       dispatch({ type: "settled" });
     },
+    /**
+     * Stop the loop and switch to Fix, waiting as long as it takes. Each
+     * request waits out the server's window; a `pending` answer is asked
+     * again (the server waits on the same stop, never sends a second) until
+     * it switches, refuses, or the operator stops waiting.
+     */
     stopAndFix: async () => {
       if (id === null) return;
-      const answer = await request<StopAndFixAnswer>("stop", "/api/chat/<id>/stop-and-fix", id, { confirm: true });
-      if (answer !== null) {
-        if (answer.data !== null) dispatch({ type: "stop-answer", answer: answer.data });
-        else dispatch({ type: "refused", error: EMPTY_ANSWER });
+      stopWait.current = true;
+      dispatch({ type: "stop-wait", on: true });
+      while (stopWait.current) {
+        const answer = await request<StopAndFixAnswer>("stop", "/api/chat/<id>/stop-and-fix", id, { confirm: true });
+        if (answer === null || answer.data === null) {
+          if (answer !== null) dispatch({ type: "refused", error: EMPTY_ANSWER });
+          break;
+        }
+        dispatch({ type: "stop-answer", answer: answer.data });
+        if (answer.data.outcome !== "pending") break;
       }
+      stopWait.current = false;
+      dispatch({ type: "stop-wait", on: false });
       void refresh(id);
+    },
+    stopWaiting: () => {
+      stopWait.current = false;
+      dispatch({ type: "stop-wait", on: false });
     },
     /** End this chat and start another: what a withheld or swept chat leaves the operator. */
     restart: async () => {
@@ -182,6 +231,7 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
       const error = answer.ok ? EMPTY_ANSWER : answer.error;
       dispatch({ type: "drafted", text: "", note: `${noticeText(error)} — write the decision yourself` });
     },
+    /** Post the summary and resume: from the editor, or again (Retry) after a refused step. */
     confirm: async () => {
       const begun = id === null ? null : beginConfirm(state);
       if (id === null || begun === null) return;
@@ -195,6 +245,25 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
   };
 
   return { state, dispatch, actions };
+}
+
+export type Chat = ReturnType<typeof useChat>;
+
+/**
+ * A Talk button and its chat: whether the sheet is open, the chat itself,
+ * and what the button says about it. `seen` is the newest event the operator
+ * had in front of them, so an answer that lands while the sheet is closed
+ * shows on the button as unread.
+ */
+export function useTalk(loop: string, ticket: number | null) {
+  const [open, setOpen] = useState(false);
+  const chat = useChat(loop, ticket, open);
+  const newest = chat.state.events.at(-1)?.seq ?? 0;
+  const [seen, setSeen] = useState(0);
+  useEffect(() => {
+    if (open) setSeen(newest);
+  }, [open, newest]);
+  return { open, setOpen, chat, status: talkState(chat.state, open ? newest : seen) };
 }
 
 /* ---------------------------------------------------------------- pieces */
@@ -240,7 +309,22 @@ function FixBadge() {
   );
 }
 
-function EntryView({ entry }: { entry: Entry }) {
+/** A mode switch, drawn across the transcript so the turns after it read as under the new rails. */
+function ModeDivider({ entry, loop }: { entry: Extract<Entry, { kind: "status" }>; loop: string }) {
+  const fix = entry.label === "Fix";
+  return (
+    <div data-chat="mode" className={cn("flex items-center gap-2 text-xs", fix ? "text-status-warn" : "text-status-info")} title={entry.text}>
+      <span className={cn("h-px flex-1", fix ? "bg-status-warn/40" : "bg-status-info/40")} />
+      <span className="flex shrink-0 items-center gap-1 font-medium">
+        {fix ? <Wrench className="size-3" /> : <MessageSquare className="size-3" />}
+        {fix ? `Fix on · ${loop} can edit its worktree` : "Back to Ask · read-only"}
+      </span>
+      <span className={cn("h-px flex-1", fix ? "bg-status-warn/40" : "bg-status-info/40")} />
+    </div>
+  );
+}
+
+function EntryView({ entry, loop }: { entry: Entry; loop: string }) {
   switch (entry.kind) {
     case "operator":
       return (
@@ -256,7 +340,7 @@ function EntryView({ entry }: { entry: Entry }) {
         <Collapsible data-chat="seed" className="group rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
           <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1 text-left select-none">
             <ChevronDown className="size-3 -rotate-90 transition-transform group-data-[state=open]:rotate-0" />
-            Evidence sent with the first turn
+            Evidence sent with the first message
           </CollapsibleTrigger>
           <CollapsibleContent>
             <pre className="mt-2 max-h-60 overflow-auto font-mono whitespace-pre-wrap break-words">{entry.text}</pre>
@@ -276,30 +360,65 @@ function EntryView({ entry }: { entry: Entry }) {
         </Message>
       );
     case "status":
+      if (entry.source === "mode") return <ModeDivider entry={entry} loop={loop} />;
       return (
         <div data-chat={entry.source} className={cn("rounded-md border-l-2 py-1 pl-3 text-xs", TONE_BORDER[entry.tone])}>
           <span className={cn("font-medium", TONE_TEXT[entry.tone])}>{entry.label}</span>
-          {entry.text !== "" && entry.source === "handback" && entry.label.startsWith("Draft · done") ? (
-            <span className="text-muted-foreground"> — summary drafted</span>
-          ) : entry.text !== "" && entry.label.startsWith("Decision") ? (
-            <span className="text-muted-foreground"> — summary confirmed</span>
-          ) : (
-            entry.text !== "" && <span className="break-words text-muted-foreground"> — {entry.text}</span>
-          )}
+          {entry.text !== "" && <span className="break-words text-muted-foreground"> — {entry.text}</span>}
         </div>
       );
   }
 }
 
-/** Ask or Fix, as a pill: Fix is confirmed before it is asked for, and the server may still refuse it. */
+/**
+ * The empty chat: what the first message will carry, and the questions an
+ * operator asks first, one press each.
+ */
+function EmptyChat({ outline, disabled, onAsk }: { outline: SeedOutlineItem[]; disabled: boolean; onAsk: (text: string) => void }) {
+  return (
+    <div data-chat-empty="" className="space-y-3">
+      <p className="text-sm text-muted-foreground">Read-only: nothing you say here reaches the loop until you unblock it.</p>
+      {outline.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border p-3 text-xs" data-chat-outline="">
+          <p className="font-medium tracking-wide text-muted-foreground uppercase">Sent with your first message</p>
+          <ul className="space-y-1">
+            {outline.map((item) => (
+              <li key={item.section} className="flex items-start gap-1.5">
+                {item.found ? (
+                  <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-status-good" />
+                ) : (
+                  <CircleSlash className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                )}
+                <span className={cn("min-w-0 break-words", !item.found && "text-muted-foreground")}>
+                  {item.label}
+                  {item.note !== null && <span className="text-muted-foreground"> · {item.note}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {STARTERS.map((text) => (
+          <Button key={text} size="xs" variant="outline" className="rounded-full" disabled={disabled} onClick={() => onAsk(text)}>
+            {text}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Ask or Fix, as a pill: each says what it allows, Fix is confirmed before it is asked for, and the server may still refuse it. */
 function ModePill({ state, live, onMode }: { state: ChatState; live: boolean; onMode: (mode: ChatMode) => void }) {
   const controls = chatControls(state, live);
+  const loop = state.loop ?? "the loop";
   const [arming, setArming] = useState(false);
   useEffect(() => {
     if (state.mode === "fix") setArming(false);
   }, [state.mode]);
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       <ToggleGroup
         type="single"
         size="sm"
@@ -316,36 +435,43 @@ function ModePill({ state, live, onMode }: { state: ChatState; live: boolean; on
           value="ask"
           disabled={state.mode !== "ask" && !controls.ask.enabled}
           title={controls.ask.why ?? "Read-only tools"}
-          className="h-auto py-1 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-status-info/15 data-[state=on]:text-status-info"
+          className="h-auto gap-1 py-1 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-status-info/15 data-[state=on]:text-status-info"
         >
-          Ask
+          Ask <span className="text-[11px] opacity-70">· read-only</span>
         </ToggleGroupItem>
         <ToggleGroupItem
           value="fix"
           disabled={state.mode !== "fix" && !controls.fix.enabled}
-          title={controls.fix.why ?? "The loop's executor rails, in its worktree"}
-          className="h-auto py-1 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-status-warn/15 data-[state=on]:text-status-warn"
+          title={controls.fix.why ?? "Edits the loop's worktree, under its executor's limits"}
+          className="h-auto gap-1 py-1 text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-status-warn/15 data-[state=on]:text-status-warn"
         >
-          Fix
+          Fix <span className="text-[11px] opacity-70">· edits worktree</span>
         </ToggleGroupItem>
       </ToggleGroup>
+      {controls.fixHint !== null && (
+        <p data-chat-fix-hint="" className="text-xs text-muted-foreground">
+          {controls.fixHint}
+        </p>
+      )}
       {arming && state.mode === "ask" && (
         <div className="space-y-2 rounded-md border border-status-warn/40 p-3 text-xs">
-          <p>
-            Fix runs the agent under the loop's executor rails, in its worktree, able to edit it. The server checks the loop
-            is stopped first.
+          <p className="font-medium">Let {loop} edit its worktree?</p>
+          <p className="text-muted-foreground">
+            It can change files and run commands in its checkout, with the same limits as the loop (no commits, pushes or
+            secrets). Switch back to Ask any time.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
               size="xs"
-              variant="destructive"
+              variant="outline"
+              className="border-status-warn/60 text-status-warn hover:text-status-warn"
               disabled={!controls.fix.enabled}
               onClick={() => {
                 setArming(false);
                 onMode("fix");
               }}
             >
-              Switch to Fix
+              <Wrench /> Switch to Fix
             </Button>
             <Button size="xs" variant="ghost" onClick={() => setArming(false)}>
               Cancel
@@ -357,33 +483,203 @@ function ModePill({ state, live, onMode }: { state: ChatState; live: boolean; on
   );
 }
 
-/** Unblock & resume: the draft, the operator's edit, the confirm, and each step's outcome. */
+/** Stop & fix: confirmed, then a card that waits for the iteration to end and switches by itself. */
+function StopAndFix({ state, live, onStop, onStopWaiting }: { state: ChatState; live: boolean; onStop: () => void; onStopWaiting: () => void }) {
+  const controls = chatControls(state, live);
+  const loop = state.loop ?? "the loop";
+  const [arming, setArming] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const progress = stopProgress(state, now);
+  const ticking = progress !== null;
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ticking]);
+
+  if (progress !== null) {
+    return (
+      <div data-chat-stop="" className="space-y-2 rounded-md border border-status-info/40 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 font-medium text-status-info">
+            {progress.waiting ? <LoaderCircle className="size-3.5 animate-spin" /> : <Square className="size-3.5" />} Stopping {loop}
+          </p>
+          {progress.waiting ? (
+            <Button size="xs" variant="ghost" onClick={onStopWaiting}>
+              Stop waiting
+            </Button>
+          ) : (
+            <Button size="xs" variant="outline" disabled={!controls.stopAndFix.enabled && state.pending !== null} onClick={onStop}>
+              Keep waiting
+            </Button>
+          )}
+        </div>
+        <p className="text-muted-foreground">
+          Waiting for its current iteration to finish{progress.elapsed === null ? "" : ` · ${progress.elapsed}`}.
+        </p>
+        <div className="h-1 overflow-hidden rounded-full bg-muted">
+          <div className={cn("h-full w-1/3 rounded-full bg-status-info", progress.waiting && "animate-pulse")} />
+        </div>
+        <p>
+          {progress.waiting ? (
+            <>
+              Switches to <span className="font-medium text-status-warn">Fix</span> by itself once it stops.
+            </>
+          ) : (
+            "Not waiting: the stop is still out, so Keep waiting picks it up where it was."
+          )}
+        </p>
+      </div>
+    );
+  }
+  if (!controls.stopAndFix.shown) return null;
+  if (arming) {
+    return (
+      <div className="space-y-2 rounded-md border border-status-warn/40 p-3 text-xs">
+        <p className="font-medium">Stop {loop} and switch to Fix?</p>
+        <p className="text-muted-foreground">{loop} finishes its current iteration first; this chat switches to Fix once it has stopped.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            className="border-status-warn/60 text-status-warn hover:text-status-warn"
+            disabled={!controls.stopAndFix.enabled}
+            onClick={() => {
+              setArming(false);
+              onStop();
+            }}
+          >
+            <Square /> Stop &amp; fix
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => setArming(false)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={!controls.stopAndFix.enabled}
+      title={controls.stopAndFix.why ?? "Stop the loop after its current iteration, then switch to Fix"}
+      onClick={() => setArming(true)}
+      className="max-w-full whitespace-normal"
+    >
+      <Square /> {controls.stopAndFix.label}
+    </Button>
+  );
+}
+
+/** How the latest handback went, with the next thing to do from there. */
+function HandbackAnswer({
+  result,
+  loopHref,
+  onRetry,
+  onAskAbout,
+  onClose,
+}: {
+  result: HandbackResult;
+  loopHref: string;
+  onRetry: () => void;
+  onAskAbout: (text: string) => void;
+  onClose: () => void;
+}) {
+  if (result.outcome === "resumed") {
+    return (
+      <div data-chat-outcome="resumed" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-good/40 p-2 text-xs">
+        <p className="flex min-w-0 items-center gap-1.5 font-medium text-status-good">
+          <CircleCheck className="size-3.5 shrink-0" /> {result.loop} resumed
+        </p>
+        <div className="flex gap-2">
+          <Button size="xs" variant="outline" asChild>
+            <InAppLink href={loopHref}>
+              View loop <ArrowUpRight />
+            </InAppLink>
+          </Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  const tone = result.outcome === "failed" ? "bad" : "warn";
+  return (
+    <div data-chat-outcome={result.outcome} className={cn("space-y-2 rounded-md border p-2 text-xs", TONE_BORDER[tone])}>
+      <p className={cn("font-medium", TONE_TEXT[tone])}>
+        {result.dirty.length > 0 ? "Can't resume yet" : `${result.outcome} at ${result.step ?? "?"}`}
+      </p>
+      <p className="break-words text-muted-foreground">
+        {result.dirty.length > 0
+          ? `${result.dirty.length} uncommitted ${result.dirty.length === 1 ? "file" : "files"} in ${result.loop}'s worktree. Commit, stash or discard ${result.dirty.length === 1 ? "it" : "them"}, then retry.`
+          : result.why}
+      </p>
+      {result.dirty.length > 0 && (
+        <ul className="font-mono break-all">
+          {result.dirty.map((path) => (
+            <li key={path}>{path}</li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {result.dirty.length > 0 && (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              onAskAbout(
+                `Unblock & resume was refused: these files are uncommitted in the worktree:\n${result.dirty.map((path) => `- ${path}`).join("\n")}\nWhich of these changes should be kept, and which can be discarded?`,
+              )
+            }
+          >
+            <MessageSquare /> Ask {result.loop} about them
+          </Button>
+        )}
+        <Button size="xs" variant="outline" onClick={onRetry}>
+          <RotateCcw /> Retry
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Unblock & resume, in the footer so it is always in view: the draft, the
+ * operator's edit, what posting it does, one button, and each step's outcome.
+ */
 function Handback({
   state,
+  loopHref,
   onEdit,
-  onArm,
-  onDisarm,
   onConfirm,
+  onAskAbout,
+  onDismiss,
   onClose,
 }: {
   state: ChatState;
+  loopHref: string;
   onEdit: (text: string) => void;
-  onArm: () => void;
-  onDisarm: () => void;
   onConfirm: () => void;
+  onAskAbout: (text: string) => void;
+  onDismiss: () => void;
   onClose: () => void;
 }) {
   const stage = state.handback;
   const steps = handbackProgress(state.events);
   if (stage.stage === "closed") return null;
-  const target = state.ticket === null ? "no ticket" : `#${state.ticket}`;
+  const loop = state.loop ?? "the loop";
+  const target = state.ticket === null ? null : `#${state.ticket}`;
   return (
     <div data-chat-handback="" className="space-y-2 rounded-lg border border-status-good/40 p-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-medium">Unblock &amp; resume</p>
+        <p className="flex items-center gap-1.5 text-sm font-medium">
+          <LifeBuoy className="size-4" /> Unblock &amp; resume
+        </p>
         {(stage.stage === "editing" || stage.stage === "answered") && (
-          <Button size="xs" variant="ghost" onClick={onClose}>
-            Close
+          <Button size="xs" variant="ghost" onClick={onDismiss}>
+            Not now
           </Button>
         )}
       </div>
@@ -392,36 +688,37 @@ function Handback({
       ) : (
         <>
           {stage.stage === "editing" && stage.note !== null && <p className="text-xs text-status-warn">{stage.note}</p>}
-          <Textarea
-            aria-label="Decision summary"
-            rows={6}
-            readOnly={stage.stage === "sending"}
-            value={stage.text}
-            placeholder="What was wrong, what was decided, what the loop should do next"
-            onChange={(event) => onEdit(event.target.value)}
-          />
+          {stage.stage !== "answered" || stage.result.outcome !== "resumed" ? (
+            <Textarea
+              aria-label="Decision summary"
+              rows={4}
+              className="max-h-48"
+              readOnly={stage.stage === "sending"}
+              value={stage.text}
+              placeholder="What was wrong, what was decided, what the loop should do next"
+              onChange={(event) => onEdit(event.target.value)}
+            />
+          ) : null}
           {stage.stage === "editing" && (
-            <Button size="sm" disabled={stage.text.trim() === ""} onClick={onArm}>
-              Hand back…
-            </Button>
-          )}
-          {stage.stage === "armed" && (
-            <div className="space-y-2 rounded-md border border-status-warn/40 p-2 text-xs">
-              <p>
-                This posts the summary as an "Operator decision" on {target}, drops <code>{state.loop}-blocked</code>,
-                publishes a journal entry and starts {state.loop}.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button size="xs" onClick={onConfirm}>
-                  Confirm &amp; resume
-                </Button>
-                <Button size="xs" variant="ghost" onClick={onDisarm}>
-                  Back to editing
-                </Button>
+            <>
+              <div className="space-y-0.5 text-xs text-muted-foreground">
+                <p>Then it will:</p>
+                <ul className="list-inside list-disc">
+                  {target !== null && <li>post it as an "Operator decision" on {target}</li>}
+                  {target !== null && (
+                    <li>
+                      remove <code>{loop}-blocked</code>
+                    </li>
+                  )}
+                  <li>write a journal entry and restart {loop}</li>
+                </ul>
               </div>
-            </div>
+              <Button className="w-full" size="sm" disabled={stage.text.trim() === ""} onClick={onConfirm}>
+                Post &amp; resume {loop}
+              </Button>
+            </>
           )}
-          {stage.stage === "sending" && <p className="animate-pulse text-xs text-muted-foreground">Handing back…</p>}
+          {stage.stage === "sending" && <p className="animate-pulse text-xs text-muted-foreground">Posting and resuming {loop}…</p>}
         </>
       )}
       {steps.length > 0 && (
@@ -442,23 +739,28 @@ function Handback({
           ))}
         </ol>
       )}
-      {stage.stage === "answered" && (
-        <div className="space-y-1 text-xs">
-          <p className={cn("font-medium", stage.result.outcome === "resumed" ? "text-status-good" : "text-status-warn")}>
-            {stage.result.outcome === "resumed" ? `${stage.result.loop} resumed` : `${stage.result.outcome} at ${stage.result.step ?? "?"}`}: {stage.result.why}
-          </p>
-          {stage.result.dirty.length > 0 && (
-            <div>
-              <p className="text-muted-foreground">Uncommitted in the worktree:</p>
-              <ul className="font-mono break-all">
-                {stage.result.dirty.map((path) => (
-                  <li key={path}>{path}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
+      {stage.stage === "answered" && <HandbackAnswer result={stage.result} loopHref={loopHref} onRetry={onConfirm} onAskAbout={onAskAbout} onClose={onClose} />}
+    </div>
+  );
+}
+
+/** Where a chat that cannot go on says so, in place of a composer that would only be disabled. */
+function EndedChat({ state, onRestart }: { state: ChatState; onRestart: () => void }) {
+  const withheld = state.status === "withheld";
+  const why = withheld
+    ? "The chat's output could not be redacted, so it was withheld."
+    : state.chat === null
+      ? "The chat could not start."
+      : "This chat has ended.";
+  return (
+    <div data-chat-ended="" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-bad/40 p-3 text-xs">
+      <p className="flex min-w-0 items-start gap-1.5 text-status-bad">
+        {withheld ? <ShieldAlert className="mt-0.5 size-3.5 shrink-0" /> : <CircleAlert className="mt-0.5 size-3.5 shrink-0" />}
+        <span className="break-words">{why} A new chat starts over from the evidence; this transcript is not kept.</span>
+      </p>
+      <Button size="sm" onClick={onRestart}>
+        Start a new chat
+      </Button>
     </div>
   );
 }
@@ -471,12 +773,15 @@ function Handback({
  * about what may be pressed is `chat-model.ts`'s.
  */
 export function ChatSheet({
+  chat,
   loop,
   ticket = null,
   live,
   open,
   onOpenChange,
 }: {
+  /** From `useTalk`: the chat lives with the Talk button, so the button can show its state. */
+  chat: Chat;
   loop: string;
   ticket?: number | null;
   /** The loop's supervisor is alive, from the dashboard's own poll. */
@@ -484,17 +789,20 @@ export function ChatSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { state, dispatch, actions } = useChat(loop, ticket, open);
+  const { state, dispatch, actions } = chat;
   const [draft, setDraft] = useState("");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const controls = chatControls(state, live);
   const entries = transcript(state.events);
   const source = state.chat === null ? null : sourceLine(state.chat);
-  const submit = async () => {
-    const text = draft.trim();
+  const ended = state.status === "withheld" || state.status === "closed" || state.connection === "gone" || (state.chat === null && state.refusal !== null);
+  const loopHref = page(`/loops/${encodeURIComponent(loop)}`);
+  const ask = async (text: string) => {
     if (text === "" || !controls.composer.enabled) return;
     setDraft("");
     if (!(await actions.send(text))) setDraft(text);
   };
+  const submit = () => ask(draft.trim());
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -513,13 +821,17 @@ export function ChatSheet({
                     Could not start: <CommandNotice error={state.refusal} />
                   </div>
                 ) : (
-                  <span>Resolving the session behind the block…</span>
+                  <span>Finding the session behind the block…</span>
                 )
               ) : (
                 <>
-                  {source.resumed ? <History className="mt-0.5 size-3.5 shrink-0" /> : <Sparkles className="mt-0.5 size-3.5 shrink-0" />}
-                  <span className="min-w-0 break-words" title={state.chat?.source ?? undefined}>
-                    {source.text}
+                  {source.resumed ? (
+                    <History className="mt-0.5 size-3.5 shrink-0 text-status-good" />
+                  ) : (
+                    <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-warn" />
+                  )}
+                  <span className="min-w-0 break-words" title={source.title}>
+                    <span className={cn("font-medium", source.resumed ? "text-status-good" : "text-status-warn")}>{source.text}</span> · {source.detail}
                   </span>
                 </>
               )}
@@ -527,59 +839,27 @@ export function ChatSheet({
           </SheetDescription>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <ModePill state={state} live={live} onMode={(mode) => void actions.mode(mode)} />
-            {controls.stopAndFix.shown && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!controls.stopAndFix.enabled}
-                title={controls.stopAndFix.why ?? "Soft-stop the loop at its iteration boundary, then switch to Fix"}
-                onClick={() => void actions.stopAndFix()}
-                className="max-w-full whitespace-normal"
-              >
-                <Square /> {controls.stopAndFix.label}
-              </Button>
-            )}
+            <StopAndFix state={state} live={live} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
           </div>
         </SheetHeader>
 
         <Conversation className="min-h-0" data-chat-transcript="">
           <ConversationContent className="gap-4 p-4">
-          {entries.length === 0 && state.chat !== null && (
-            <p className="text-sm text-muted-foreground">
-              Ask why it stopped. The first turn carries the block comment, the stop reason, the journal entry and the
-              iteration log's tail. Nothing reaches the loop unless you hand it back.
-            </p>
-          )}
-          {entries.map((entry) => (
-            <EntryView key={entry.seq} entry={entry} />
-          ))}
-          <Handback
-            state={state}
-            onEdit={(text) => dispatch({ type: "handback-edit", text })}
-            onArm={() => dispatch({ type: "handback-arm" })}
-            onDisarm={() => dispatch({ type: "handback-disarm" })}
-            onConfirm={() => void actions.confirm()}
-            onClose={() => dispatch({ type: "handback-close" })}
-          />
+            {entries.length === 0 && state.chat !== null && !ended && (
+              <EmptyChat outline={state.chat.outline} disabled={!controls.composer.enabled} onAsk={(text) => void ask(text)} />
+            )}
+            {entries.map((entry) => (
+              <EntryView key={entry.seq} entry={entry} loop={loop} />
+            ))}
           </ConversationContent>
           <ConversationScrollButton className="bottom-2" />
         </Conversation>
 
         <div className="space-y-2 border-t p-4">
-          {state.status === "withheld" && (
-            <p className="flex items-start gap-1.5 text-xs text-status-bad">
-              <ShieldAlert className="mt-0.5 size-3.5 shrink-0" /> The chat's output could not be redacted, so it was withheld.
-            </p>
-          )}
           {controls.banner !== null && (
             <p data-chat-banner="" className={cn("text-xs", TONE_TEXT[controls.banner.tone])}>
               {controls.banner.text}
             </p>
-          )}
-          {(state.status === "withheld" || state.status === "closed" || state.connection === "gone" || (state.chat === null && state.refusal !== null)) && (
-            <Button size="xs" variant="outline" onClick={() => void actions.restart()}>
-              Start a new chat
-            </Button>
           )}
           {state.refusal !== null && state.chat !== null && (
             <div data-chat-refusal="" className="flex items-start gap-1.5 text-xs text-status-bad">
@@ -589,77 +869,125 @@ export function ChatSheet({
               </div>
             </div>
           )}
-          <form
-            className="flex items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
-            <Textarea
-              aria-label="Message"
-              rows={2}
-              value={draft}
-              disabled={!controls.composer.enabled}
-              placeholder={controls.composer.why ?? (state.mode === "fix" ? "Tell it what to fix…" : "Ask why it is blocked…")}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          {ended ? (
+            <EndedChat state={state} onRestart={() => void actions.restart()} />
+          ) : (
+            <>
+              <form
+                className="flex items-end gap-2"
+                onSubmit={(event) => {
                   event.preventDefault();
                   void submit();
-                }
-              }}
-              className="flex-1 resize-none"
-            />
-            <Button type="submit" size="icon" aria-label="Send" disabled={!controls.composer.enabled || draft.trim() === ""}>
-              <Send />
-            </Button>
-          </form>
-          <Button
-            size="sm"
-            variant="outline"
-            className="w-full"
-            disabled={!controls.unblock.enabled}
-            title={controls.unblock.why ?? "Draft a decision summary, edit it, then post it and restart the loop"}
-            onClick={() => void actions.draft()}
-          >
-            <LifeBuoy /> Unblock &amp; resume
-          </Button>
+                }}
+              >
+                <Textarea
+                  ref={composerRef}
+                  aria-label="Message"
+                  rows={2}
+                  value={draft}
+                  disabled={!controls.composer.enabled}
+                  placeholder={controls.composer.why ?? (state.mode === "fix" ? "Tell it what to fix…" : "Ask why it is blocked…")}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      void submit();
+                    }
+                  }}
+                  className="flex-1 resize-none"
+                />
+                <Button type="submit" size="icon" aria-label="Send" disabled={!controls.composer.enabled || draft.trim() === ""}>
+                  <Send />
+                </Button>
+              </form>
+              <p className="text-right text-[11px] text-muted-foreground">Ctrl/⌘ + Enter to send · Enter for a new line</p>
+              {state.handback.stage === "closed" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full"
+                  disabled={!controls.unblock.enabled}
+                  title={controls.unblock.why ?? "Draft a decision summary, edit it, then post it and restart the loop"}
+                  onClick={() => void actions.draft()}
+                >
+                  <LifeBuoy /> Unblock &amp; resume
+                </Button>
+              ) : (
+                <Handback
+                  state={state}
+                  loopHref={loopHref}
+                  onEdit={(text) => dispatch({ type: "handback-edit", text })}
+                  onConfirm={() => void actions.confirm()}
+                  onAskAbout={(text) => {
+                    setDraft(text);
+                    dispatch({ type: "handback-close" });
+                    composerRef.current?.focus();
+                  }}
+                  onDismiss={() => dispatch({ type: "handback-close" })}
+                  onClose={() => onOpenChange(false)}
+                />
+              )}
+              {!controls.unblock.enabled && controls.unblock.why?.startsWith("chat first") && state.handback.stage === "closed" && (
+                <p className="text-center text-[11px] text-muted-foreground">Ask the agent something first: the summary is drafted from the conversation.</p>
+              )}
+            </>
+          )}
         </div>
       </SheetContent>
     </Sheet>
   );
 }
 
+/** What the Talk button says, given its chat's state: short, since it sits in a narrow card. */
+function talkLabel(status: TalkState, idle: string): ReactNode {
+  switch (status) {
+    case "none":
+      return idle;
+    case "answering":
+      return "Answering…";
+    case "unread":
+      return (
+        <>
+          <span className="size-1.5 shrink-0 rounded-full bg-status-info" aria-hidden="true" />
+          New answer
+        </>
+      );
+    case "open":
+      return "Continue chat";
+  }
+}
+
 /**
  * The Talk button. It stops the click where it is pressed: on a loop card it
- * sits inside the card's link, which would otherwise navigate away.
+ * sits inside the card's link, which would otherwise navigate away. `label`
+ * is what it says before a chat exists; after, it says how the chat stands.
  */
-export function TalkButton({ onClick, className }: { onClick: () => void; className?: string }) {
+export function TalkButton({ onClick, label, status = "none", className }: { onClick: () => void; label: string; status?: TalkState; className?: string }) {
   return (
     <Button
       size="xs"
       variant="outline"
-      className={className}
+      className={cn("h-auto max-w-full whitespace-normal", status === "unread" && "border-status-info/60 text-status-info", className)}
       data-talk=""
+      data-talk-state={status}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
         onClick();
       }}
     >
-      <MessageSquare /> Talk
+      <MessageSquare /> {talkLabel(status, label)}
     </Button>
   );
 }
 
-/** Talk and its sheet together, for a place that is not itself a link. */
+/** Talk and its sheet together, for a place that is not itself a link (a stuck backlog row). */
 export function Talk({ loop, ticket = null, live, className }: { loop: string; ticket?: number | null; live: boolean; className?: string }) {
-  const [open, setOpen] = useState(false);
+  const talk = useTalk(loop, ticket);
   return (
     <>
-      <TalkButton className={className} onClick={() => setOpen(true)} />
-      <ChatSheet loop={loop} ticket={ticket} live={live} open={open} onOpenChange={setOpen} />
+      <TalkButton className={className} label={`Ask ${loop}`} status={talk.status} onClick={() => talk.setOpen(true)} />
+      <ChatSheet chat={talk.chat} loop={loop} ticket={ticket} live={live} open={talk.open} onOpenChange={talk.setOpen} />
     </>
   );
 }

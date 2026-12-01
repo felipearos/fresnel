@@ -108,7 +108,7 @@ import { IssueLink, LabelText } from "./label";
 import { PluginDoctor } from "./doctor";
 import { AuditHistory, NotificationsOverview, NotificationsPanel } from "./feed";
 import { LiveOutput } from "./output";
-import { ChatSheet, TalkButton } from "./chat";
+import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { ClaimsList, JournalList, Ownership, RunnerFailure, TokenUsage, unattributedRows } from "./records";
 import { LoopUsage, UsageOverview } from "./usage";
@@ -297,7 +297,8 @@ const STOP_ICON: Record<StopKind, React.ComponentType<{ className?: string }>> =
   interrupted: Zap,
 };
 
-function StopReason({ reason }: { reason: NonNullable<DashboardLoop["stopReason"]> }) {
+/** A loop's stop reason; `action` is what to do about it (the card's Talk), drawn inside it, beside the problem. */
+function StopReason({ reason, action = null }: { reason: NonNullable<DashboardLoop["stopReason"]>; action?: React.ReactNode }) {
   const Icon = STOP_ICON[reason.kind];
   return (
     <Alert variant={reason.kind === "failed" ? "destructive" : "default"} className="bg-transparent">
@@ -306,6 +307,7 @@ function StopReason({ reason }: { reason: NonNullable<DashboardLoop["stopReason"
       <AlertDescription>
         <p>{reason.why}</p>
         <p className="text-xs tabular-nums">{new Date(reason.at).toLocaleString()}</p>
+        {action}
       </AlertDescription>
     </Alert>
   );
@@ -617,7 +619,7 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
   const headline = [cardLead(entry), entry.branch].filter(Boolean);
   // The chat's sheet sits beside the card's link, not in it: a portal's
   // clicks still bubble through the React tree, and would navigate away.
-  const [talking, setTalking] = useState(false);
+  const talking = useTalk(entry.loop, null);
   const talk = talkOnCard(entry);
   const { project } = useProjectPage();
 
@@ -719,9 +721,22 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                   <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} compact />
                 )}
                 {entry.stateProblem && <StateProblem problem={entry.stateProblem} />}
-                {entry.stopReason && <StopReason reason={entry.stopReason} />}
+                {entry.stopReason && (
+                  <StopReason
+                    reason={entry.stopReason}
+                    action={
+                      talk && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <TalkButton label={`Investigate with ${entry.loop}`} status={talking.status} onClick={() => talking.setOpen(true)} />
+                          {talking.status === "none" && <span className="text-xs text-muted-foreground">read-only until you choose Fix</span>}
+                        </div>
+                      )
+                    }
+                  />
+                )}
                 {entry.retry && <RetryState retry={entry.retry} />}
-                {talk && <TalkButton onClick={() => setTalking(true)} />}
+                {/* A loop stopped with no reason recorded has no box to put Talk in. */}
+                {talk && !entry.stopReason && <TalkButton label="Ask why it stopped" status={talking.status} onClick={() => talking.setOpen(true)} />}
               </>
             )}
           </CardContent>
@@ -736,7 +751,9 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
         </Card>
       </div>
     </RouterLink>
-    {(talk || talking) && <ChatSheet loop={entry.loop} live={entry.supervisor === "alive"} open={talking} onOpenChange={setTalking} />}
+    {(talk || talking.open || talking.chat.state.chat !== null) && (
+      <ChatSheet chat={talking.chat} loop={entry.loop} live={entry.supervisor === "alive"} open={talking.open} onOpenChange={talking.setOpen} />
+    )}
     </>
   );
 }
