@@ -102,8 +102,7 @@ export function switchNotice(result: RulesSaveResult, owner: RulesOwner, enabled
 }
 
 /**
- * The kill switch strip's words (#2 of the header-sheets pass): what state the
- * agent is in, the one verb that changes it, and where that change lands.
+ * The kill switch strip's words: what state the agent is in, the one verb that changes it, and where that change lands.
  * The strip saves at once, unlike the rules below it, so it says so in place
  * of the rules' Save.
  */

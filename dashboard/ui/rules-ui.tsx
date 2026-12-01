@@ -29,7 +29,8 @@ import { SENSITIVITIES, SENSITIVITY_LABELS } from "./rules-save-model";
  */
 export function SaveBanner({ notice, children }: { notice: SaveNotice; children?: ReactNode }) {
   const bad = notice.tone === "bad";
-  const warn = notice.tone === "warn" || (notice.url !== undefined && notice.tone !== "good");
+  // A PR is amber whatever its tone: the rules wait on its merge, unlike a commit.
+  const warn = !bad && (notice.tone === "warn" || notice.url !== undefined);
   const Icon = bad ? CircleAlert : warn ? TriangleAlert : CircleCheck;
   return (
     <Alert
@@ -292,13 +293,11 @@ export function UnitField({
  * silently. `dirty` is how many fields differ; 0 closes at once.
  */
 export function GuardedSheet({
-  trigger,
   open,
   onOpenChange,
   dirty,
   children,
 }: {
-  trigger?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dirty: number;
@@ -314,7 +313,6 @@ export function GuardedSheet({
           else onOpenChange(next);
         }}
       >
-        {trigger}
         <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">{children}</SheetContent>
       </Sheet>
       <Dialog open={asking} onOpenChange={setAsking}>

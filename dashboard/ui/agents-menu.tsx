@@ -25,7 +25,7 @@ import { isRemote } from "./api";
 import { JavSettings } from "./jav";
 import { GuardedSheet } from "./rules-ui";
 import { SentinelSettings } from "./sentinel";
-import { useJav, useSentinelRules, useVerifierRules } from "./use-reads";
+import { useJav, useRulesOnlyRefresh, useSentinelRules, useVerifierRules } from "./use-reads";
 import { VerifierSettings } from "./verifier";
 
 const DOT: Record<MenuTone, string> = {
@@ -76,6 +76,8 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
   // menu or the routing sheet opens, so neither shows a routing (or a failed
   // read) older than the moment someone looked.
   const reloadJav = javRead.reload;
+  const refreshVerifier = useRulesOnlyRefresh("verifier");
+  const refreshSentinel = useRulesOnlyRefresh("sentinel");
 
   const [probed, setProbed] = useState<Partial<Record<"verifier" | "sentinel", MenuEntry>>>({});
   const onVerifier = useCallback((entry: MenuEntry) => setProbed((now) => ({ ...now, verifier: entry })), []);
@@ -102,7 +104,15 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
     <>
       {probeVerifier && <VerifierProbe onView={onVerifier} />}
       {probeSentinel && <SentinelProbe onView={onSentinel} />}
-      <DropdownMenu onOpenChange={(next) => next && reloadJav()}>
+      <DropdownMenu
+        onOpenChange={(next) => {
+          if (!next) return;
+          // Each row as of the moment someone looked: a switch PR merged elsewhere shows here.
+          reloadJav();
+          if (probeVerifier) refreshVerifier();
+          if (probeSentinel) refreshSentinel();
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button size="sm" variant="outline" aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}>
             <span className={cn("size-1.5 rounded-full", DOT[tone])} aria-hidden />

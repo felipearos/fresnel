@@ -12,7 +12,7 @@
  * checks are `sentinel-form-model.ts`'s copy of the harness's, so Save is only
  * offered for rules the save would accept.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
 import { SENTINEL_RULE_DEFAULTS, type ProposeSentinelResult, type SentinelMode } from "../contracts";
@@ -26,6 +26,7 @@ import {
   applySentinelPreset,
   fieldProblems,
   formFromView,
+  formProblems,
   rulesFromForm,
   saveNotice,
   sentinelChangedCount,
@@ -64,9 +65,20 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const proposing = useCommand("/api/agents/sentinel");
 
-  // Seeded per snapshot, not per render, so edits survive until a new read lands.
+  // The draft follows each new read only where that loses nothing: a clean
+  // draft, or one a save just landed, is replaced; one with unsaved edits
+  // keeps them and takes only `enabled` from the read, so a kill switch flipped
+  // meanwhile neither wipes the edits nor is undone by their later Save.
+  const lastBase = useRef<SentinelForm | null>(null);
+  const reseed = useRef(true);
   useEffect(() => {
-    if (read) setDraft(formFromView(read.rules));
+    if (!read) return;
+    const next = formFromView(read.rules);
+    const before = lastBase.current;
+    const replace = reseed.current;
+    setDraft((prev) => (prev === null || replace || (before !== null && sentinelChangedCount(prev, before) === 0) ? next : { ...prev, enabled: next.enabled }));
+    lastBase.current = next;
+    reseed.current = false;
   }, [read]);
 
   const base = read ? formFromView(read.rules) : null;
@@ -103,6 +115,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
         pending={read.pending}
         command={proposing}
         route="/api/agents/sentinel"
+        onDirtyChange={onDirtyChange}
         onSent={() => {
           sentinel.reload();
           refreshCard();
@@ -128,7 +141,11 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
 
   const commit = async () => {
     const rules = rulesFromForm(draft);
-    if (rules === null) return;
+    if (rules === null) {
+      // Save is offered only without field problems; should the two checks ever part, say so rather than do nothing.
+      setResult({ kind: "notice", notice: { tone: "bad", text: `Not saved: ${formProblems(draft).join("; ")}` } });
+      return;
+    }
     setSaving(true);
     const sent = await proposing.send<Partial<ProposeSentinelResult>>({ rules });
     setSaving(false);
@@ -144,7 +161,11 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
     setResult({ kind: "notice", notice: saveNotice(body as ProposeSentinelResult) });
     // Re-read, so committed rules show as the base branch's, and a PR just
     // opened shows as pending so the next save is not offered as if none were.
-    if (body.outcome !== "refused") reread();
+    // The saved draft is done with: the read replaces it.
+    if (body.outcome !== "refused") {
+      reseed.current = true;
+      reread();
+    }
   };
 
   // The switch saves at once (#789), through the same route as the rules: the

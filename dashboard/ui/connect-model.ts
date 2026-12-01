@@ -59,3 +59,7 @@ export function connectionFromForm(form: ConnectForm, kind: "verifier" | "sentin
     sentry,
   };
 }
+
+/** How many fields differ from the empty form: what a close would drop. */
+export const connectChanged = (form: ConnectForm): number =>
+  (Object.keys(EMPTY_CONNECT) as ConnectField[]).filter((key) => form[key].trim() !== EMPTY_CONNECT[key]).length;

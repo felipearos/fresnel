@@ -13,6 +13,7 @@ import {
   strandedLabels,
   SUGGESTED_LABELS,
   starterConfig,
+  starterLabels,
   toggleRoute,
 } from "./jav-model";
 
@@ -131,5 +132,12 @@ describe("javChangedCount", () => {
     expect(javChangedCount(addLabel(routed, "difficulty:medium"), routed)).toBe(1);
     expect(javChangedCount(removeLabel(routed, routed.labels[0]!), routed)).toBe(1);
     expect(javChangedCount(toggleRoute(routed, "rafa", routed.labels[0]!), routed)).toBe(1);
+  });
+});
+
+describe("setEnabled with reserved labels", () => {
+  it("never starts from a label the loop already uses", () => {
+    expect(setEnabled(off, true, ["difficulty:easy"]).labels).toEqual(["difficulty:medium", "difficulty:hard"]);
+    expect(starterLabels(off, ["difficulty:easy"])).toEqual(["difficulty:medium", "difficulty:hard"]);
   });
 });

@@ -3244,8 +3244,8 @@ function main(argv: string[]): number {
   // The rules come on stdin as JSON: the dashboard's form sends a whole object.
   const setVerifier = mode === "--set-verifier";
   const setSentinel = mode === "--set-sentinel";
-  const connectV = mode === "--connect-verifier";
-  const connectS = mode === "--connect-sentinel";
+  const connectVerifierMode = mode === "--connect-verifier";
+  const connectSentinelMode = mode === "--connect-sentinel";
   // Likewise the Settings form's project values and gates.
   const setProject = mode === "--set-project";
   // Three questions about one loop, answered from the same roster lookup: which
@@ -3269,20 +3269,20 @@ function main(argv: string[]): number {
     );
     return 2;
   };
-  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject && !connectV && !connectS) return usage();
+  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject && !connectVerifierMode && !connectSentinelMode) return usage();
   if (ref === undefined || (ref !== null && (mode === "--export" || roleOf !== undefined))) return usage();
   if ((edit !== undefined && edit.startsWith("--")) || (roleOf !== undefined && roleOf.startsWith("--"))) return usage();
   if (role === undefined || (role !== null && (mode !== "--add-loop" || role.startsWith("--")))) return usage();
   const root = projectRoot();
   try {
-    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject || connectV || connectS) {
+    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject || connectVerifierMode || connectSentinelMode) {
       const source = ref === null ? join(root, CONFIG_RELATIVE_PATH) : `${ref}:${CONFIG_RELATIVE_PATH}`;
       const text = ref === null ? readFileSync(source, "utf8") : readProjectConfigAt(root, ref);
-      if (connectV || connectS) {
+      if (connectVerifierMode || connectSentinelMode) {
         const loopIndex = argv.indexOf("--loop");
         const loop = loopIndex === -1 ? undefined : argv[loopIndex + 1];
         if (loopIndex !== -1 && (loop === undefined || loop.startsWith("--"))) return usage();
-        const connect = connectV ? connectVerifier : connectSentinel;
+        const connect = connectVerifierMode ? connectVerifier : connectSentinel;
         process.stdout.write(connect(text, JSON.parse(readFileSync(0, "utf8")), source, loop));
       } else if (setVerifier) {
         process.stdout.write(editVerifier(text, JSON.parse(readFileSync(0, "utf8")), source));

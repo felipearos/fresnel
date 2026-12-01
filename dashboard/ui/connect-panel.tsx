@@ -5,7 +5,7 @@
  * entry when the roster lacks it). Its words and checks are
  * `connect-model.ts`'s and `rules-save-model.ts`'s, which are tested.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ExternalLink, Info } from "lucide-react";
 
 import type { RosterPrView, RulesSaveResult } from "../contracts";
@@ -17,7 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { CommandNotice, LocalOnlyNote, type Command } from "./command";
 import type { CommandError } from "./command-model";
-import { EMPTY_CONNECT, connectionFromForm, connectProblems, type ConnectField, type ConnectForm, type DeploySource } from "./connect-model";
+import { EMPTY_CONNECT, connectChanged, connectionFromForm, connectProblems, type ConnectField, type ConnectForm, type DeploySource } from "./connect-model";
 import { connectNotice, type RulesOwner, type SaveNotice } from "./rules-save-model";
 import { FixNote, SaveBanner } from "./rules-ui";
 
@@ -60,6 +60,7 @@ export function ConnectPanel({
   pending,
   command,
   route,
+  onDirtyChange,
   onSent,
 }: {
   owner: RulesOwner;
@@ -69,18 +70,22 @@ export function ConnectPanel({
   pending: RosterPrView | null;
   command: Command;
   route: "/api/agents/verifier" | "/api/agents/sentinel";
+  /** How many fields hold typed values, for the sheet's close guard; 0 once the setup PR is opened. */
+  onDirtyChange?: (dirty: number) => void;
   onSent: (result: RulesSaveResult) => void;
 }) {
   const [form, setForm] = useState<ConnectForm>(EMPTY_CONNECT);
   const [touched, setTouched] = useState<Set<ConnectField>>(new Set());
   const [state, setState] = useState<ConnectState>({ kind: "idle" });
+  const typed = state.kind === "done" && state.notice.tone !== "bad" ? 0 : connectChanged(form);
+  useEffect(() => onDirtyChange?.(typed), [typed, onDirtyChange]);
   const problems = connectProblems(form, owner);
   const problemCount = Object.keys(problems).length;
   const edit = (key: ConnectField, value: string) => {
     setForm({ ...form, [key]: value });
     setTouched(new Set([...touched, key]));
   };
-  const Name = owner === "verifier" ? "Verifier" : "Sentinel";
+  const title = owner === "verifier" ? "Verifier" : "Sentinel";
 
   // A setup PR already open: the block lands when it merges, so a second form would only be refused.
   if (pending !== null) {
@@ -226,10 +231,11 @@ export function ConnectPanel({
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
         <Button size="sm" disabled={state.kind === "sending" || command.disabled || loop === null} title={command.why ?? undefined} onClick={submit}>
-          {state.kind === "sending" ? "Opening the PR…" : `Set up ${Name}`}
+          {state.kind === "sending" ? "Opening the PR…" : `Set up ${title}`}
         </Button>
         <LocalOnlyNote route={route} />
         <FixNote count={touched.size > 0 ? problemCount : 0} />
+        {loop === null && <span className="text-xs text-status-warn">No loop holds the {owner} role yet: add one on the Agents page first.</span>}
       </div>
     </div>
   );

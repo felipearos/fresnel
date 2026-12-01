@@ -34,7 +34,8 @@ export function agentEntry(
   if (!rostered) return { sheet, label, state: "no loop", tone: "idle", available: false };
   if (remote) return { sheet, label, state: "local only", tone: "idle", available: false };
   if (view === null) return { sheet, label, state: "…", tone: "idle", available: true };
-  if (!view.configured) return { sheet, label, state: view.pending ? "setup PR open" : "not set up", tone: "warn", available: true };
+  // The menu reads `?pending=skip`, so an open setup PR is not known here; the sheet shows it.
+  if (!view.configured) return { sheet, label, state: "not set up", tone: "warn", available: true };
   if (view.rules?.enabled === false) return { sheet, label, state: "off", tone: "warn", available: true };
   return { sheet, label, state: `on · ${view.rules?.mode ?? "observe"}`, tone: "good", available: true };
 }

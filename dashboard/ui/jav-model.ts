@@ -18,16 +18,20 @@ export const SUGGESTED_LABELS = ["difficulty:easy", "difficulty:medium", "diffic
  * Routes a loop already has are kept: they still win over `default`.
  */
 export function starterConfig(config: JavConfigView, reserved: readonly string[] = []): JavConfigView {
-  const added = SUGGESTED_LABELS.filter((label) => !reserved.includes(label) && !config.labels.includes(label));
+  const added = starterLabels(config, reserved);
   const labels = [...config.labels, ...added];
   const fallback = config.routes[DEFAULT_ROUTE] ?? [];
   const routes = { ...config.routes, [DEFAULT_ROUTE]: labels.filter((label) => fallback.includes(label) || added.includes(label)) };
   return { ...config, labels, routes };
 }
 
-export function setEnabled(config: JavConfigView, enabled: boolean): JavConfigView {
+/** The labels the starter would add: the suggested ones the loop does not reserve and the config does not list. */
+export const starterLabels = (config: JavConfigView, reserved: readonly string[] = []): string[] =>
+  SUGGESTED_LABELS.filter((label) => !reserved.includes(label) && !config.labels.includes(label));
+
+export function setEnabled(config: JavConfigView, enabled: boolean, reserved: readonly string[] = []): JavConfigView {
   // A first switch-on starts from the starter, not from bare labels nobody takes.
-  if (enabled && config.labels.length === 0) return { ...starterConfig(config), enabled };
+  if (enabled && config.labels.length === 0) return { ...starterConfig(config, reserved), enabled };
   return { ...config, enabled };
 }
 

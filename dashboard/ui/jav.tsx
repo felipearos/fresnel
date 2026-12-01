@@ -20,7 +20,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   DEFAULT_ROUTE,
-  SUGGESTED_LABELS,
   addLabel,
   idleLoops,
   javChangedCount,
@@ -30,6 +29,7 @@ import {
   sameConfig,
   setEnabled,
   starterConfig,
+  starterLabels,
   strandedLabels,
   toggleRoute,
 } from "./jav-model";
@@ -79,15 +79,16 @@ export function JavSettings({
   }, [read]);
 
   // At least 1 whenever the configs differ at all (a reorder counts no label or tick), so the note never says "no unsaved" over an enabled Save.
-  const changes =
-    read && draft && read !== superseded && !sameConfig(draft, read.config) ? Math.max(1, javChangedCount(draft, read.config)) : 0;
+  // Judged exactly as `dirty` below (a failed re-read ends the wait too), so the note and the close guard never disagree with Save.
+  const waiting = read !== null && read === superseded && jav.read.state !== "error";
+  const changes = read && draft && !waiting && !sameConfig(draft, read.config) ? Math.max(1, javChangedCount(draft, read.config)) : 0;
   useEffect(() => onDirtyChange?.(changes), [changes, onDirtyChange]);
 
   if (loadError) {
     return (
       <Alert variant="destructive" className="bg-transparent">
         <CircleAlert />
-        <AlertTitle>Jav could not be read</AlertTitle>
+        <AlertTitle>The routing could not be read</AlertTitle>
         <AlertDescription>
           <p className="whitespace-pre-wrap">{loadError}</p>
         </AlertDescription>
@@ -105,8 +106,9 @@ export function JavSettings({
   }
 
   // A failed re-read keeps the superseded data as its last, so it must end the wait too, or Save would stay held.
-  const pending = read === superseded && jav.read.state !== "error";
+  const pending = waiting;
   const dirty = !pending && !sameConfig(draft, read.config);
+  const starter = starterLabels(draft, read.reserved);
   const edit = (next: JavConfigView) => {
     setDraft(next);
     if (save.kind !== "saving") setSave({ kind: "idle" });
@@ -163,7 +165,7 @@ export function JavSettings({
         <Checkbox
           className="mt-0.5"
           checked={draft.enabled}
-          onCheckedChange={(checked) => edit(setEnabled(draft, checked === true))}
+          onCheckedChange={(checked) => edit(setEnabled(draft, checked === true, read.reserved))}
         />
         <span className="space-y-1">
           <span className="block text-sm font-medium">Route tickets by difficulty</span>
@@ -175,21 +177,23 @@ export function JavSettings({
         </span>
       </label>
 
-      {draft.labels.length === 0 && (
+      {draft.labels.length === 0 && starter.length > 0 && (
         <section className="space-y-2 border p-4">
-          <h3 className="text-sm font-medium">Start from easy, medium and hard</h3>
+          <h3 className="text-sm font-medium">Start from the usual labels</h3>
           <p className="text-sm text-muted-foreground">
-            Adds {SUGGESTED_LABELS.map((label, index) => (
+            Adds{" "}
+            {starter.map((label, index) => (
               <span key={label}>
-                {index > 0 && (index === SUGGESTED_LABELS.length - 1 ? " and " : ", ")}
+                {index > 0 && (index === starter.length - 1 ? " and " : ", ")}
                 <span className="font-mono">{label}</span>
               </span>
-            ))}{" "}
-            with every coder taking all three. Untick below to send a label to fewer loops.
+            ))}
+            , taken by every coder through the <span className="font-mono">any other coder</span> row. To specialise a loop, tick
+            the labels it should take on its own row: it then takes only those.
           </p>
           <Button size="sm" onClick={() => edit(starterConfig(draft, read.reserved))}>
             <Sparkles />
-            Use easy / medium / hard
+            Use {starter.map((label) => label.replace(/^difficulty:/, "")).join(" / ")}
           </Button>
         </section>
       )}
