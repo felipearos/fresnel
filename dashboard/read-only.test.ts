@@ -436,7 +436,7 @@ describe("the remote bridge's surface", () => {
   it("keeps every spec-named local-only path local-only or relayed in the route table", () => {
     // `/api/setup/*` by name, so dropping one of its rows fails here too; and
     // any further row under it must be local-only as well.
-    const setup = ["/api/setup/defaults", "/api/setup/validate", "/api/setup/tracker/test", "/api/setup/tracker/save"];
+    const setup = ["/api/setup/defaults", "/api/setup/validate", "/api/setup/tracker/test", "/api/setup/tracker/save", "/api/setup/secrets/test"];
     for (const path of new Set(ROUTE_TABLE.map((entry) => entry.path).filter((path) => path.startsWith("/api/setup/")))) {
       expect(setup, `${path} is pinned`).toContain(path);
     }
@@ -1620,7 +1620,7 @@ describe("onboarding writes only onto what it creates", () => {
     expect(deletes).toEqual([["update-ref", "-d", "refs/heads/ralph-setup", "main"]]);
   });
 
-  it("runs gh only to list, clone, view, read the login and the base branch's checks, list PRs and create the setup PR", () => {
+  it("runs gh only to list, clone, view, read the login and the base branch's checks, list PRs, read the setup PR's checks and create it", () => {
     const verbs = argvsOf(ONBOARDING_SURFACE.gh).map((argv) => `${argv[0]} ${argv[1]}`);
     expect(verbs.sort()).toEqual([
       "api repos/main/commits/x/check-runs?per_page=100",
@@ -1629,6 +1629,7 @@ describe("onboarding writes only onto what it creates", () => {
       "pr create",
       "pr list",
       "pr list",
+      "pr view",
       "repo clone",
       "repo list",
       "repo view",
@@ -1636,6 +1637,14 @@ describe("onboarding writes only onto what it creates", () => {
     // `gh api` only ever reads: no method, no fields.
     for (const argv of argvsOf(ONBOARDING_SURFACE.gh).filter((argv) => argv[0] === "api")) {
       for (const flag of ["-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"]) expect(argv).not.toContain(flag);
+    }
+  });
+
+  it("asks Doppler only who it is signed in as and what it lists, never for a secret", () => {
+    const argvs = argvsOf(ONBOARDING_SURFACE.doppler);
+    expect(argvs.map((argv) => argv[0]).sort()).toEqual(["configs", "me", "projects"]);
+    for (const argv of argvs) {
+      for (const verb of ["secrets", "run", "setup", "login", "logout", "configure", "import"]) expect(argv).not.toContain(verb);
     }
   });
 

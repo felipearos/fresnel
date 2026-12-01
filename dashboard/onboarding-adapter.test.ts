@@ -12,6 +12,11 @@ import {
   parseSetupBase,
   repoFromRemote,
   requiredChecksFrom,
+  envFilesIn,
+  parseDopplerMe,
+  parseDopplerNames,
+  parsePrChecks,
+  parseSetupRecap,
 } from "./onboarding-adapter";
 import { createRecordingExecutor } from "./recording-executor";
 
@@ -196,5 +201,69 @@ describe("the operations, over the executor the adapter owns", () => {
     expect(recorder.calls.map(({ invocation: { command, args, cwd } }) => ({ command, args, cwd }))).toEqual([
       { command: "git", args: ["rev-parse", "--show-toplevel"], cwd: "/repo" },
     ]);
+  });
+});
+
+describe("the setup form's extra reads", () => {
+  it("keeps the root's dotenv files and drops committed templates and look-alikes", () => {
+    expect(envFilesIn([".env.local", "package.json", ".env", ".env.example", ".env.sample", ".envrc", ".env.production"])).toEqual([
+      ".env",
+      ".env.local",
+      ".env.production",
+    ]);
+  });
+
+  it("counts a PR's checks by outcome, a running one as pending, and refuses what does not read", () => {
+    const rollup = {
+      statusCheckRollup: [
+        { conclusion: "SUCCESS" },
+        { conclusion: "SKIPPED" },
+        { status: "QUEUED", conclusion: "" },
+        { state: "PENDING" },
+        { conclusion: "TIMED_OUT" },
+        { state: "ERROR" },
+      ],
+    };
+    expect(parsePrChecks(JSON.stringify(rollup))).toEqual({ total: 6, passed: 2, failed: 2, pending: 2 });
+    expect(parsePrChecks(JSON.stringify({ statusCheckRollup: [] }))).toEqual({ total: 0, passed: 0, failed: 0, pending: 0 });
+    expect(parsePrChecks("not json")).toBeNull();
+    expect(parsePrChecks("{}")).toBeNull();
+  });
+
+  it("recaps a setup config's loops, checks, tracker and secrets", () => {
+    expect(
+      parseSetupRecap(
+        JSON.stringify({
+          loops: ["ralph", { name: "doctor", role: "ci-doctor" }],
+          requiredChecks: ["test"],
+          tracker: { kind: "linear", team: "WID", states: {} },
+          secrets: { runner: "doppler", project: "widget", config: "prd", withhold: [] },
+        }),
+      ),
+    ).toEqual({
+      loops: ["ralph", "doctor"],
+      requiredChecks: ["test"],
+      tracker: { kind: "linear", key: "WID" },
+      secrets: { runner: "doppler", project: "widget", config: "prd" },
+    });
+    expect(parseSetupRecap(JSON.stringify({ secrets: { runner: "dotenv", file: ".env.local" } }))).toEqual({
+      loops: [],
+      requiredChecks: [],
+      tracker: { kind: "github" },
+      secrets: { runner: "dotenv", file: ".env.local" },
+    });
+    expect(parseSetupRecap("[")).toBeNull();
+  });
+
+  it("reads Doppler's workplace and its project and config names", () => {
+    expect(parseDopplerMe(JSON.stringify({ workplace: { name: "Acme" } }))).toBe("Acme");
+    expect(parseDopplerMe(JSON.stringify({ name: "token" }))).toBe("");
+    expect(parseDopplerMe("Doppler Error")).toBeNull();
+    expect(parseDopplerNames(JSON.stringify([{ slug: "widget", name: "Widget" }, { name: "only-name" }, {}]), "slug")).toEqual([
+      "widget",
+      "only-name",
+    ]);
+    expect(parseDopplerNames(JSON.stringify([{ name: "dev" }, { name: "prd" }]), "name")).toEqual(["dev", "prd"]);
+    expect(parseDopplerNames("{}", "name")).toBeNull();
   });
 });

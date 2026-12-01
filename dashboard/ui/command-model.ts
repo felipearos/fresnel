@@ -86,6 +86,7 @@ const DECLARED = [
   ["POST", "/api/setup/validate"],
   ["POST", "/api/setup/tracker/test"],
   ["POST", "/api/setup/tracker/save"],
+  ["POST", "/api/setup/secrets/test"],
   ["POST", "/api/projects"],
   ["POST", "/api/projects/remove"],
   ["POST", "/api/projects/pick-folder"],

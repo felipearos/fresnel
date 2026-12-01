@@ -2646,14 +2646,83 @@ export interface ProjectSetupView {
   /** The branch the config must reach. */
   baseBranch: string;
   /** The open setup PR; null unless `setup-pending`. */
-  pr: { number: number | null; url: string } | null;
+  pr: SetupPrView | null;
+}
+
+/**
+ * The open setup PR as the pending card shows it. `checks` and `recap` are
+ * best-effort reads: null when gh or git could not answer, never a refusal.
+ */
+export interface SetupPrView {
+  number: number | null;
+  url: string;
+  /** Every check the PR's head reported so far, counted by outcome. */
+  checks?: SetupPrChecks | null;
+  /** What the config on the setup branch sets up, read from the local branch. */
+  recap?: SetupRecap | null;
+}
+
+export interface SetupPrChecks {
+  total: number;
+  passed: number;
+  failed: number;
+  pending: number;
+}
+
+/** The setup branch's config, cut down to what the pending card names. */
+export interface SetupRecap {
+  loops: string[];
+  requiredChecks: string[];
+  /** `github`, or the Linear team / Jira project the loops claim from. */
+  tracker: { kind: "github" } | { kind: "linear" | "jira"; key: string };
+  /** `none`, the dotenv file, or the Doppler project/config. */
+  secrets: { runner: "none" } | { runner: "dotenv"; file: string } | { runner: "doppler"; project: string; config: string } | { runner: string };
 }
 
 /** `GET /api/p/:project/setup/defaults`: a candidate config pre-filled from git, `gh` and `package.json`. */
 export interface SetupDefaultsView {
   project: string;
   config: Record<string, unknown>;
+  /**
+   * Which repository values git and gh actually supplied. A false one is a
+   * guess (the folder's name, `main`) or blank, and the form asks for it.
+   */
+  detected?: { repo: boolean; owner: boolean; baseBranch: boolean };
+  /** The checks the base branch's latest commit reported: the tick list's rows. */
+  checksSeen?: string[];
+  /** Where the suggested gates came from, or null when there were none to suggest. */
+  gatesFrom?: "package.json" | null;
+  /**
+   * The dotenv files at the project's root (`.env`, `.env.local`, …; not the
+   * committed `.example`/`.sample`/`.template` ones), each with whether git
+   * ignores it, which a project-relative secrets file must be. Names only:
+   * nothing is read from them.
+   */
+  envFiles?: { path: string; ignored: boolean }[];
 }
+
+/**
+ * `POST /api/p/:project/setup/secrets/test`: what the host's secrets manager
+ * can see. Doppler is the one the harness runs today; it signs in with its own
+ * CLI (`doppler login`), so the request carries no token.
+ */
+export interface SecretsConnectRequest {
+  runner: "doppler";
+  /** List this project's configs too. */
+  project?: string;
+}
+
+export type SecretsConnectReport =
+  | {
+      ok: true;
+      runner: "doppler";
+      /** The Doppler workplace the CLI is signed in to. */
+      workplace: string;
+      projects: string[];
+      /** The named project's configs; absent unless a project was asked for. */
+      configs?: string[];
+    }
+  | { ok: false; reason: "missing" | "signed-out" | "unreachable"; message: string };
 
 /** `POST /api/p/:project/setup/validate`: every problem `project-config` finds, at once. */
 export interface SetupValidation {

@@ -19,6 +19,9 @@
  *     Linear or Jira token can see, and `POST /api/setup/tracker/save` stores
  *     it on this host for the project's loops after testing it again. Both
  *     hand the token to `tracker.ts` on stdin and to nothing else.
+ *   - the Secrets connector: `POST /api/setup/secrets/test` asks the host's
+ *     Doppler CLI what it is signed in to and which projects and configs it
+ *     sees. Doppler keeps its own sign-in, so no token crosses this route.
  *
  * A refusal is answered with its status and `{ error, message }`, plus `path`
  * when a clone target already exists and `problems` when a config is invalid.
@@ -40,6 +43,7 @@ import type {
   SetupDefaultsView,
   SetupSubmitResult,
   SetupValidation,
+  SecretsConnectReport,
   TrackerConnectReport,
   TrackerSaveResult,
 } from "./contracts";
@@ -54,6 +58,7 @@ export const DEFAULTS_PATH = "/api/setup/defaults";
 export const VALIDATE_PATH = "/api/setup/validate";
 export const TRACKER_TEST_PATH = "/api/setup/tracker/test";
 export const TRACKER_SAVE_PATH = "/api/setup/tracker/save";
+export const SECRETS_TEST_PATH = "/api/setup/secrets/test";
 
 const methodNotAllowed = (allow: string): Response =>
   new Response("method not allowed", { status: 405, headers: { allow } });
@@ -129,8 +134,12 @@ export async function handleSetupRoute(
   project: ProjectView,
   onboarding: Onboarding,
 ): Promise<Response | null> {
-  if (![SETUP_PATH, DEFAULTS_PATH, VALIDATE_PATH, TRACKER_TEST_PATH, TRACKER_SAVE_PATH].includes(pathname)) return null;
+  if (![SETUP_PATH, DEFAULTS_PATH, VALIDATE_PATH, TRACKER_TEST_PATH, TRACKER_SAVE_PATH, SECRETS_TEST_PATH].includes(pathname)) return null;
   try {
+    if (pathname === SECRETS_TEST_PATH) {
+      if (request.method !== "POST") return methodNotAllowed("POST");
+      return json((await onboarding.testSecrets(project, await readBody(request))) satisfies SecretsConnectReport);
+    }
     if (pathname === TRACKER_TEST_PATH || pathname === TRACKER_SAVE_PATH) {
       if (request.method !== "POST") return methodNotAllowed("POST");
       const body = await readBody(request);

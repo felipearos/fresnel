@@ -122,6 +122,35 @@ function machine(
     }),
   );
   writeFileSync(commitStatus, JSON.stringify({ state: "success", statuses: [{ context: "buildkite/widget", state: "success" }] }));
+  // The setup PR's checks so far: one passed, one running, one failed status.
+  const prChecks = join(root, "gh-pr-checks.json");
+  writeFileSync(
+    prChecks,
+    JSON.stringify({
+      statusCheckRollup: [
+        { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+        { __typename: "CheckRun", name: "lint", status: "IN_PROGRESS", conclusion: "" },
+        { __typename: "StatusContext", context: "buildkite/widget", state: "FAILURE" },
+      ],
+    }),
+  );
+  // A fake Doppler CLI, signed in until `doppler-signed-out` exists.
+  const dopplerOut = join(root, "doppler-signed-out");
+  writeFileSync(
+    join(bin, "doppler"),
+    [
+      "#!/usr/bin/env bash",
+      `if [ -e ${JSON.stringify(dopplerOut)} ]; then echo "Doppler Error: you must provide a token" >&2; exit 1; fi`,
+      'case "$1" in',
+      "  me) echo '{\"workplace\":{\"name\":\"Acme\"},\"name\":\"cli\"}' ;;",
+      "  projects) echo '[{\"slug\":\"widget\",\"name\":\"Widget\"},{\"slug\":\"gadget\",\"name\":\"Gadget\"}]' ;;",
+      '  configs) if [ "$3" = widget ]; then echo \'[{"name":"dev"},{"name":"prd"}]\'; else echo "Doppler Error: Could not find requested project" >&2; exit 1; fi ;;',
+      '  *) echo "unexpected doppler $*" >&2; exit 1 ;;',
+      "esac",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "doppler"), 0o755);
   writeFileSync(
     repos,
     JSON.stringify([
@@ -145,6 +174,7 @@ function machine(
       `  "api repos/acme/widget/commits/main/check-runs?per_page=100") cat ${JSON.stringify(checkRuns)} ;;`,
       `  "api repos/acme/widget/commits/main/status") cat ${JSON.stringify(commitStatus)} ;;`,
       `  "pr list") if [ -e ${JSON.stringify(prs)} ]; then cat ${JSON.stringify(prs)}; else echo '[]'; fi ;;`,
+      `  "pr view") cat ${JSON.stringify(prChecks)} ;;`,
       '  "pr create")',
       `    if [ -e ${JSON.stringify(createFails)} ]; then rm ${JSON.stringify(createFails)}; echo "HTTP 502: Bad Gateway" >&2; exit 1; fi`,
       `    echo '[{"number":7,"url":"https://github.com/acme/widget/pull/7","headRefName":"ralph-setup","baseRefName":"main","state":"OPEN"}]' >${JSON.stringify(prs)}`,
@@ -279,7 +309,10 @@ function machine(
     if (scope === "pr list") writeFileSync(prListDown, "");
   };
 
-  return { root, home, origin, registry, request, ghCalls, localClone, mergeSetup, started, failNextPrCreate, ghOutage };
+  /** Sign the fake Doppler CLI out, or back in. */
+  const dopplerSignedIn = (signedIn: boolean): void => (signedIn ? rmSync(dopplerOut, { force: true }) : writeFileSync(dopplerOut, ""));
+
+  return { root, home, origin, registry, request, ghCalls, localClone, mergeSetup, started, failNextPrCreate, ghOutage, dopplerSignedIn };
 }
 
 describe("adding a local project", () => {
@@ -495,7 +528,42 @@ describe("setting a project up", () => {
     await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
     const defaults = await m.request("GET", "/api/p/widget/setup/defaults");
     expect(defaults.status).toBe(200);
-    expect(defaults.body).toEqual({ project: "widget", config: candidate() });
+    expect(defaults.body).toEqual({
+      project: "widget",
+      config: candidate(),
+      detected: { repo: true, owner: true, baseBranch: true },
+      checksSeen: ["test", "buildkite/widget"],
+      gatesFrom: "package.json",
+      envFiles: [],
+    });
+  });
+
+  it("offers the root's dotenv files, marked by whether git ignores them, and never a committed template", async () => {
+    const m = machine("setup-env-files", { seedFiles: { ".gitignore": ".env.local\n", ".env.example": "KEY=\n" } });
+    const path = m.localClone("widget");
+    writeFileSync(join(path, ".env"), "KEY=1\n");
+    writeFileSync(join(path, ".env.local"), "KEY=2\n");
+    await m.request("POST", "/api/projects", { source: "local", path });
+    const defaults = await m.request("GET", "/api/p/widget/setup/defaults");
+    expect(defaults.body.envFiles).toEqual([
+      { path: ".env", ignored: false },
+      { path: ".env.local", ignored: true },
+    ]);
+  });
+
+  it("asks the host's Doppler CLI what it is signed in to, and says how to sign in when it is not", async () => {
+    const m = machine("setup-doppler");
+    await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
+    const listed = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler" });
+    expect(listed.body).toEqual({ ok: true, runner: "doppler", workplace: "Acme", projects: ["widget", "gadget"] });
+    const configs = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler", project: "widget" });
+    expect(configs.body).toMatchObject({ ok: true, configs: ["dev", "prd"] });
+    m.dopplerSignedIn(false);
+    const out = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler" });
+    expect(out.body).toMatchObject({ ok: false, reason: "signed-out" });
+    expect(out.body.message).toContain("doppler login");
+    const wrong = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "vault" });
+    expect(wrong.status).toBe(422);
   });
 
   it("shows every problem project-config finds, at once", async () => {
@@ -566,7 +634,17 @@ describe("setting a project up", () => {
       project: "widget",
       status: "setup-pending",
       baseBranch: "main",
-      pr: { number: 7, url: "https://github.com/acme/widget/pull/7" },
+      pr: {
+        number: 7,
+        url: "https://github.com/acme/widget/pull/7",
+        checks: { total: 3, passed: 1, failed: 1, pending: 1 },
+        recap: {
+          loops: ["ralph"],
+          requiredChecks: ["test", "buildkite/widget"],
+          tracker: { kind: "github" },
+          secrets: { runner: "none" },
+        },
+      },
     });
     const again = await m.request("POST", "/api/p/widget/setup", { config: candidate() });
     expect(again.status).toBe(409);

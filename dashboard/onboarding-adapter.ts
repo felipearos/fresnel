@@ -14,9 +14,12 @@
  * `symbolic-ref`, `remote get-url`, `status`, `gh repo list`, `gh repo view`,
  * `gh api user`, the base branch's check runs and commit status through
  * `gh api`, `gh pr list`, `ls-remote` and `log` of the setup branch,
- * `check-ignore` of the setup files, the harness's `project-config --json`,
- * and the host's folder dialog (`zenity`, or `osascript` on macOS), which
- * only prints the folder chosen.
+ * `check-ignore` of the setup files and of the root's dotenv files, `show`
+ * of the setup branch's config, `gh pr view` of the setup PR's checks, the
+ * harness's `project-config --json`, Doppler's `me`, `projects` and
+ * `configs` (the CLI's own sign-in; no token passes through here), and the
+ * host's folder dialog (`zenity`, or `osascript` on macOS), which only prints
+ * the folder chosen.
  * Writes, each onto something the dashboard creates: `gh repo clone` into a
  * directory that does not exist yet; `fetch` of the base branch;
  * `switch -C ralph-setup` (the dashboard's own branch, recreated from the
@@ -29,7 +32,7 @@
 import { join, resolve } from "node:path";
 
 import { defaultBunPath, isRecord } from "./adapter";
-import { GITHUB_REPO, type Env, type GithubRepoView } from "./contracts";
+import { GITHUB_REPO, type Env, type GithubRepoView, type SetupRecap } from "./contracts";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 
 /** The branch a setup PR is opened from. Not a loop's `<loop>/<n>-…` shape. */
@@ -90,6 +93,14 @@ export const ONBOARDING_SURFACE = {
      * attempt removes the branch it made when it made no commit on it.
      */
     dropSetup: (sha: string): string[] => ["update-ref", "-d", `refs/heads/${SETUP_BRANCH}`, sha],
+    /**
+     * The config on a setup branch, for the pending card's recap: the local
+     * branch setup committed on, else the last fetch of origin's. No network.
+     */
+    setupConfig: (ref: "local" | "origin"): string[] => [
+      "show",
+      `${ref === "local" ? `refs/heads/${SETUP_BRANCH}` : `refs/remotes/origin/${SETUP_BRANCH}`}:${CONFIG_FILE}`,
+    ],
   },
   gh: {
     command: "gh",
@@ -112,6 +123,8 @@ export const ONBOARDING_SURFACE = {
      * (still on its own branch) cannot tell. Without `--head`, as `setupPr`.
      */
     setupBase: ["pr", "list", "--state", "all", "--json", "headRefName,baseRefName,state,mergedAt,createdAt", "--limit", "100"],
+    /** The setup PR's checks so far, for the pending card. */
+    prChecks: (url: string): string[] => ["pr", "view", url, "--json", "statusCheckRollup"],
     prCreate: (base: string, title: string, body: string): string[] => [
       "pr",
       "create",
@@ -148,6 +161,17 @@ export const ONBOARDING_SURFACE = {
    * The Tracker connector's two harness calls (#338). The request, token
    * included, goes on stdin; argv carries no secret.
    */
+  /**
+   * The Secrets connector's reads of the host's Doppler CLI, which signs in
+   * with `doppler login`: who it is signed in as, the projects it can see,
+   * and one project's configs.
+   */
+  doppler: {
+    command: "doppler",
+    me: ["me", "--json"],
+    projects: ["projects", "--json"],
+    configs: (project: string): string[] => ["configs", "--project", project, "--json"],
+  },
   tracker: {
     script: "tracker.ts",
     connectTest: ["connect-test"],
@@ -180,6 +204,8 @@ export interface OnboardingAdapter {
    * request carries the token, so argv never does.
    */
   tracker(args: readonly string[], input: string): Promise<ExecResult>;
+  /** `doppler <args>`, run from the host's home; a CLI that is not installed answers a null status. */
+  doppler(args: readonly string[]): Promise<ExecResult>;
   /** The host's folder dialog opened at `home`, and what the operator did with it. */
   pickFolder(): Promise<FolderPick>;
 }
@@ -244,6 +270,7 @@ export function createOnboardingAdapter(config: OnboardingAdapterConfig): Onboar
         env,
         input,
       }),
+    doppler: (args) => exec(invocation(ONBOARDING_SURFACE.doppler.command, home, args)),
     pickFolder: async () => {
       const platform = config.platform ?? process.platform;
       const picker = platform === "linux" || platform === "darwin" ? ONBOARDING_SURFACE.folderPicker[platform] : null;
@@ -488,4 +515,93 @@ export function gatesFromPackageJson(text: string | null, lockfiles: readonly st
     if (typeof scripts[name] === "string") gates[name] = `${runner} ${name}`;
   }
   return gates;
+}
+
+/** Committed stand-ins for a dotenv file, never the file itself. */
+const ENV_TEMPLATE = /\.(example|sample|template|dist)$/i;
+
+/** The dotenv files among a root's entries, sorted: `.env`, `.env.local`, `.env.production`, … */
+export function envFilesIn(names: readonly string[]): string[] {
+  return names.filter((name) => /^\.env(\..+)?$/.test(name) && !ENV_TEMPLATE.test(name)).sort();
+}
+
+/**
+ * Count `gh pr view --json statusCheckRollup`: a check run by its conclusion
+ * (or as pending while it has none), a commit status by its state. Null when
+ * the answer does not read.
+ */
+export function parsePrChecks(stdout: string): { total: number; passed: number; failed: number; pending: number } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || !Array.isArray(value.statusCheckRollup)) return null;
+  const counts = { total: 0, passed: 0, failed: 0, pending: 0 };
+  for (const entry of value.statusCheckRollup) {
+    if (!isRecord(entry)) continue;
+    const outcome = String(entry.conclusion ?? entry.state ?? "").toUpperCase();
+    counts.total += 1;
+    if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(outcome)) counts.passed += 1;
+    else if (["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(outcome)) counts.failed += 1;
+    else counts.pending += 1;
+  }
+  return counts;
+}
+
+/** The pending card's recap of a setup branch's `.ralph/config.json`, or null when it does not read. */
+export function parseSetupRecap(text: string): SetupRecap | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value)) return null;
+  const strings = (list: unknown): string[] => (Array.isArray(list) ? list.flatMap((item) => (typeof item === "string" ? [item] : isRecord(item) && typeof item.name === "string" ? [item.name] : [])) : []);
+  const str = (field: unknown): string => (typeof field === "string" ? field : "");
+  const tracker = value.tracker;
+  const secrets = isRecord(value.secrets) ? value.secrets : {};
+  const runner = str(secrets.runner) || "none";
+  return {
+    loops: strings(value.loops),
+    requiredChecks: strings(value.requiredChecks),
+    tracker:
+      isRecord(tracker) && (tracker.kind === "linear" || tracker.kind === "jira")
+        ? { kind: tracker.kind, key: str(tracker.kind === "linear" ? tracker.team : tracker.project) }
+        : { kind: "github" },
+    secrets:
+      runner === "dotenv"
+        ? { runner, file: str(secrets.file) }
+        : runner === "doppler"
+          ? { runner, project: str(secrets.project), config: str(secrets.config) }
+          : { runner },
+  };
+}
+
+/** The workplace `doppler me --json` names, or "" when it names none. */
+export function parseDopplerMe(stdout: string): string | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (!isRecord(value)) return null;
+    return isRecord(value.workplace) && typeof value.workplace.name === "string" ? value.workplace.name : "";
+  } catch {
+    return null;
+  }
+}
+
+/** The names `doppler projects --json` (`slug`) or `doppler configs --json` (`name`) list. */
+export function parseDopplerNames(stdout: string, key: "slug" | "name"): string[] | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (!Array.isArray(value)) return null;
+    return value.flatMap((entry) => {
+      if (!isRecord(entry)) return [];
+      const name = typeof entry[key] === "string" ? entry[key] : typeof entry.name === "string" ? entry.name : null;
+      return name === null || name === "" ? [] : [name as string];
+    });
+  } catch {
+    return null;
+  }
 }
