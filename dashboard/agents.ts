@@ -28,9 +28,16 @@
  */
 import { createHash } from "node:crypto";
 
-import { READINESS_ITEMS, javRoutedRoles } from "./contracts";
+import { ADD_STEPS, READINESS_ITEMS, javRoutedRoles } from "./contracts";
 import type {
   AddAgentResult,
+  AddProgressView,
+  AddStepKey,
+  AddStepState,
+  MergeRosterPrResult,
+  ReadinessEffect,
+  RetryLabelsResult,
+  RetryRosterPrResult,
   AgentPreflightView,
   AgentsView,
   CreateCheckoutResult,
@@ -85,6 +92,58 @@ export interface AgentsDeps {
   mergedFetches?: MergedFetches;
   /** The last rules-PR lookup each kind and repo answered; no caching when absent. */
   rulesPrs?: RulesPrCache;
+  /** Where Add agent reports its progress; the module's own when absent. */
+  addProgress?: AddProgressStore;
+}
+
+/**
+ * The latest Add agent run per project and name, step by step, for
+ * `GET /api/agents/progress` to answer while the `POST` that runs it is still
+ * out. In memory and per process: a run is seconds to minutes long, and a
+ * server that restarts mid-run has lost the `POST` that would have used it.
+ */
+export interface AddProgressStore {
+  now(): Date;
+  readonly runs: Map<string, AddProgressView>;
+}
+
+const moduleAddProgress: AddProgressStore = { now: () => new Date(), runs: new Map() };
+
+const progressKey = (project: string, name: string): string => `${project}\u0000${name}`;
+
+interface AddTracker {
+  step(key: AddStepKey, state: AddStepState, detail?: string): void;
+  /** Every step not yet ended is skipped, and the run is marked finished. */
+  finish(): void;
+}
+
+/** Begin a run's record, its first step running. */
+function trackAdd(deps: AgentsDeps, name: string): AddTracker {
+  const store = deps.addProgress ?? moduleAddProgress;
+  const view: AddProgressView = {
+    name,
+    startedAt: store.now().toISOString(),
+    steps: ADD_STEPS.map((key) => ({ key, state: key === "worktree" ? "running" : "waiting", detail: "" })),
+    finished: false,
+  };
+  store.runs.set(progressKey(deps.agents.project, name), view);
+  return {
+    step(key, state, detail = "") {
+      view.steps = view.steps.map((entry) => (entry.key === key ? { key, state, detail } : entry));
+    },
+    finish() {
+      view.steps = view.steps.map((entry) =>
+        entry.state === "waiting" || entry.state === "running" ? { ...entry, state: "skipped" } : entry,
+      );
+      view.finished = true;
+    },
+  };
+}
+
+/** The latest Add agent run for `name` on this server, as `GET /api/agents/progress` answers it; null when there has been none. */
+export function addProgress(deps: AgentsDeps, name: string): AddProgressView | null {
+  const view = (deps.addProgress ?? moduleAddProgress).runs.get(progressKey(deps.agents.project, name));
+  return view === undefined ? null : { ...view, steps: view.steps.map((entry) => ({ ...entry })) };
 }
 
 /**
@@ -252,21 +311,29 @@ async function openConfigPr(deps: AgentsDeps, config: AgentProjectConfig, pr: Co
   return commit.ok ? pushConfigPr(deps, config, pr, commit.value) : commit;
 }
 
+/** What the roster PR adding or removing `name` is called and says. */
+const rosterPr = (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string): ConfigPr => ({
+  branch: deps.agents.branchFor(edit, name),
+  title: edit === "add" ? `Ralph roster: add ${name}` : `Ralph roster: remove ${name}`,
+  body:
+    edit === "add"
+      ? `Adds \`${name}\` to \`loops\` in \`.ralph/config.json\`.\n\nIts worktree is ready; the dashboard keeps its Start refused until this merges into \`${config.baseBranch}\`.`
+      : `Removes \`${name}\` from \`loops\` in \`.ralph/config.json\`.\n\nIts worktree was deleted from the dashboard.`,
+});
+
 /** The roster PR adding or removing `name`. */
 const openRosterPr = (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string, text: string): Promise<Read<RosterPrView>> =>
-  openConfigPr(
-    deps,
-    config,
-    {
-      branch: deps.agents.branchFor(edit, name),
-      title: edit === "add" ? `Ralph roster: add ${name}` : `Ralph roster: remove ${name}`,
-      body:
-        edit === "add"
-          ? `Adds \`${name}\` to \`loops\` in \`.ralph/config.json\`.\n\nIts worktree is ready; the dashboard keeps its Start refused until this merges into \`${config.baseBranch}\`.`
-          : `Removes \`${name}\` from \`loops\` in \`.ralph/config.json\`.\n\nIts worktree was deleted from the dashboard.`,
-    },
-    text,
-  );
+  openConfigPr(deps, config, rosterPr(deps, config, edit, name), text);
+
+/** Open the PR for a roster branch already on origin: the push went through, the `gh pr create` after it did not. */
+async function openPushedRosterPr(deps: AgentsDeps, config: AgentProjectConfig, name: string): Promise<Read<RosterPrView>> {
+  const { branch, title, body } = rosterPr(deps, config, "add", name);
+  const created = await named(deps.agents.createPr({ repo: config.repo, base: config.baseBranch, branch, title, body }), "gh pr create");
+  if (!created.ok) return created;
+  const url = created.value.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("http")).pop();
+  if (url === undefined) return { ok: false, why: "gh pr create printed no PR URL" };
+  return { ok: true, value: { url, branch, state: "open" } };
+}
 
 /* ------------------------------------------------------- readiness */
 
@@ -299,10 +366,27 @@ const ITEM_LABELS: Record<ReadinessItemKey, string> = {
   preflight: "preflight verdict",
 };
 
+/**
+ * What each item failing means for Start (`ReadinessEffect`). The roster PR
+ * and preflight are the gate itself; the labels are what preflight's
+ * `loop-labels` check denies over; the worktree's position `prepareStart`
+ * moves up by itself; the rest leave a loop that starts and struggles.
+ */
+const ITEM_EFFECTS: Record<ReadinessItemKey, ReadinessEffect> = {
+  "roster-pr": "blocks",
+  worktree: "start-fixes",
+  labels: "blocks",
+  lineup: "advisory",
+  jav: "advisory",
+  "node-modules": "advisory",
+  preflight: "blocks",
+};
+
 const item = (key: ReadinessItemKey, state: ReadinessState, reason: string): ReadinessItem => ({
   key,
   label: ITEM_LABELS[key],
   state,
+  effect: ITEM_EFFECTS[key],
   reason,
 });
 
@@ -677,18 +761,20 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
     project: agents.project,
     baseBranch: null,
     pending: [],
+    roster: [],
     problem: null,
     ...fields,
   });
   const config = await readConfig(deps);
   if (!config.ok) return answer({ problem: `cannot read the project config: ${config.why}` });
+  const roster = (config.value.roster ?? []).map(({ name, role }) => ({ name, role }));
   const listed = await agents.listWorktrees();
-  if (!listed.ok) return answer({ baseBranch: config.value.baseBranch, problem: `cannot list the project's worktrees: ${listed.why}` });
+  if (!listed.ok) return answer({ baseBranch: config.value.baseBranch, roster, problem: `cannot list the project's worktrees: ${listed.why}` });
   const candidates = listed.value.flatMap(({ path }) => {
     const name = agents.readLoopName(path);
     return name !== null && !config.value.loops.includes(name) ? [{ name, worktree: path }] : [];
   });
-  if (candidates.length === 0) return answer({ baseBranch: config.value.baseBranch });
+  if (candidates.length === 0) return answer({ baseBranch: config.value.baseBranch, roster });
   let base = await readConfig(deps, { ref: baseRef(config.value) });
   const onBase = (name: string): boolean => base.ok && base.value.loops.includes(name);
   // The PRs of the agents the base does not list yet, read before the base is
@@ -731,6 +817,7 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
   return answer({
     baseBranch: config.value.baseBranch,
     pending,
+    roster,
     problem: base.ok ? null : `cannot read the roster on ${baseRef(config.value)}: ${base.why}`,
   });
 }
@@ -940,6 +1027,8 @@ async function makeWorktree(
   worktree: string,
   ref: string,
   steps: readonly WorktreeSetupStepConfig[],
+  /** Called once the worktree exists and is provisioned, before its setup steps run. */
+  onMade?: () => void,
 ): Promise<Made> {
   const added = await deps.agents.addWorktree(worktree, ref);
   if (!added.ok) {
@@ -961,6 +1050,7 @@ async function makeWorktree(
   // exactly as before. A step that did not pass leaves the worktree where it
   // is — removing it would throw away the output the operator needs, and
   // Rerun setup re-runs the steps in place.
+  onMade?.();
   if (steps.length === 0) return { ok: true, setup: null };
   const setup = await runSetup(deps, worktree, steps);
   const failed = failedStep(setup);
@@ -982,19 +1072,31 @@ async function makeWorktree(
  * names none behaves exactly as it did before roles.
  */
 export async function addAgent(deps: AgentsDeps, request: { name: string; role?: LoopRole }): Promise<AddAgentResult> {
+  const track = trackAdd(deps, request.name);
+  try {
+    return await addAgentTracked(deps, request, track);
+  } finally {
+    track.finish();
+  }
+}
+
+async function addAgentTracked(deps: AgentsDeps, request: { name: string; role?: LoopRole }, track: AddTracker): Promise<AddAgentResult> {
   const { agents } = deps;
   const { name, role = "coder" } = request;
   const worktree = agents.worktreeFor(name);
-  const refused = (reason: string): AddAgentResult => ({
-    name,
-    worktree,
-    outcome: "refused",
-    status: null,
-    pr: null,
-    labels: null,
-    setup: null,
-    why: reason,
-  });
+  const refused = (reason: string): AddAgentResult => {
+    track.step("worktree", "failed", reason);
+    return {
+      name,
+      worktree,
+      outcome: "refused",
+      status: null,
+      pr: null,
+      labels: null,
+      setup: null,
+      why: reason,
+    };
+  };
 
   const config = await readConfig(deps);
   if (!config.ok) return refused(`cannot read the project config: ${config.why}`);
@@ -1024,8 +1126,14 @@ export async function addAgent(deps: AgentsDeps, request: { name: string; role?:
       (labels === null ? "" : `. Its labels also need a hand: ${labels}`) +
       (setupNote === null ? "" : `. Its setup also needs a hand: ${setupNote}`),
   });
-  const made = await makeWorktree(deps, name, worktree, baseRef(config.value), config.value.worktreeSetup);
+  const hasSetup = config.value.worktreeSetup.length > 0;
+  const made = await makeWorktree(deps, name, worktree, baseRef(config.value), config.value.worktreeSetup, () => {
+    track.step("worktree", "done", worktree);
+    track.step("setup", hasSetup ? "running" : "skipped", hasSetup ? "" : "the project has no setup steps");
+  });
+  if (!made.ok && made.stopped === "provision") track.step("worktree", "failed", made.why);
   if (!made.ok && made.stopped !== "setup") return made.stopped === "provision" ? partial(made.why, null) : refused(made.why);
+  if (hasSetup) track.step("setup", made.ok ? "done" : "failed", made.ok ? `${config.value.worktreeSetup.length} step(s) passed` : made.why);
   // A setup step that did not pass does not stop Add agent: the worktree is
   // the agent's whatever its dependencies, and the roster PR does not depend
   // on them. So the labels and the PR go ahead, `outcome` stays what the PR
@@ -1035,8 +1143,12 @@ export async function addAgent(deps: AgentsDeps, request: { name: string; role?:
   const setupNote = made.ok ? null : made.why;
   // Before the PR, because the labels are the new loop's own and a PR that
   // could not be opened is no reason to leave them uncreated.
+  track.step("labels", "running");
   const labels = await createLabels(deps, config.value, name, role);
+  track.step("labels", labels === null ? "done" : "failed", labels ?? "every label it needs is there");
+  track.step("pr", "running");
   const pr = await openRosterPr(deps, config.value, "add", name, edited.value);
+  track.step("pr", pr.ok ? "done" : "failed", pr.ok ? pr.value.url : pr.why);
   if (!pr.ok) return partial(`the roster PR was not opened: ${pr.why}`, labels, setup, setupNote);
   return {
     name,
@@ -1051,6 +1163,90 @@ export async function addAgent(deps: AgentsDeps, request: { name: string; role?:
       (labels === null ? "" : `. Its labels need a hand: ${labels}`) +
       (setupNote === null ? "" : `. Its setup needs a hand: ${setupNote}`),
   };
+}
+
+/**
+ * A pending agent, its roster PR and its role, for the routes that act on
+ * its card (merge, retry labels, retry the PR): the same reads
+ * `listPendingAgents` makes for one card, without the readiness fold.
+ */
+async function pendingAgent(
+  deps: AgentsDeps,
+  name: string,
+): Promise<Read<{ config: AgentProjectConfig; location: PendingAgentLocation; pr: RosterPrView | null; role: LoopRole | null }>> {
+  const location = await locatePendingAgent(deps, name);
+  if (!location.ok) return location;
+  const config = await readConfig(deps);
+  if (!config.ok) return { ok: false, why: `cannot read the project config: ${config.why}` };
+  const pr = await findPr(deps, config.value.repo, "add", name);
+  const base = await readConfig(deps, { ref: baseRef(config.value) });
+  const { role } = await roleOf(deps, config.value, { name, status: location.value.status, pr }, base);
+  return { ok: true, value: { config: config.value, location: location.value, pr, role } };
+}
+
+/**
+ * Squash-merge a new agent's roster PR from its card. GitHub's own rules —
+ * required checks, reviews, a merge queue — decide whether it goes: the
+ * dashboard never passes `--admin`, and a refusal comes back in GitHub's words.
+ */
+export async function mergeRosterPr(deps: AgentsDeps, request: { name: string }): Promise<MergeRosterPrResult> {
+  const { name } = request;
+  const refused = (why: string, pr: RosterPrView | null = null): MergeRosterPrResult => ({ name, outcome: "refused", pr, why });
+  const found = await pendingAgent(deps, name);
+  if (!found.ok) return refused(found.why);
+  const { pr, location, config } = found.value;
+  if (location.status === "ready") return refused(`${config.baseBranch} already lists ${name}: there is nothing to merge`, pr);
+  if (pr === null) return refused(`no roster PR for ${name} could be found`);
+  if (pr.state !== "open") return refused(`its roster PR is ${pr.state}, not open`, pr);
+  const merged = await deps.agents.mergePr(pr.url);
+  if (!merged.ok) return refused(`GitHub did not merge ${pr.url}: ${merged.why}`, pr);
+  return { name, outcome: "merged", pr: { ...pr, state: "merged" }, why: `merged ${pr.url} into ${config.baseBranch}` };
+}
+
+/** Create a new agent's missing labels again, after Add agent could not. */
+export async function retryAgentLabels(deps: AgentsDeps, request: { name: string }): Promise<RetryLabelsResult> {
+  const { name } = request;
+  const found = await pendingAgent(deps, name);
+  if (!found.ok) return { name, outcome: "refused", why: found.why };
+  const { config, role } = found.value;
+  if (role === null) return { name, outcome: "refused", why: `${name}'s role could not be read, and its labels are its role's` };
+  const failed = await createLabels(deps, config, name, role);
+  return failed === null
+    ? { name, outcome: "created", why: `the project has every label a ${role} needs` }
+    : { name, outcome: "failed", why: failed };
+}
+
+/**
+ * Open a new agent's roster PR again, after Add agent made its worktree but
+ * could not open one. The role is the request's: with no PR there is no
+ * branch to read it from, and the dialog that retries still holds it.
+ */
+export async function retryRosterPr(deps: AgentsDeps, request: { name: string; role: LoopRole }): Promise<RetryRosterPrResult> {
+  const { name, role } = request;
+  const refused = (why: string, pr: RosterPrView | null = null): RetryRosterPrResult => ({ name, outcome: "refused", pr, why });
+  const found = await pendingAgent(deps, name);
+  if (!found.ok) return refused(found.why);
+  const { config, pr, location } = found.value;
+  if (location.status === "ready") return refused(`${config.baseBranch} already lists ${name}`, pr);
+  if (pr !== null && pr.state !== "closed") return refused(`${name} already has a roster PR (${pr.url}, ${pr.state})`, pr);
+  const branch = deps.agents.branchFor("add", name);
+  const pushed = await deps.agents.remoteBranch(branch);
+  if (!pushed.ok) return refused(`cannot tell whether origin has ${branch}: ${pushed.why}`);
+  // Add agent pushes before it opens the PR, so the usual failure leaves the
+  // branch on origin with no PR: open one from it rather than push again.
+  if (pushed.value && pr === null) {
+    const reopened = await openPushedRosterPr(deps, config, name);
+    if (!reopened.ok) return refused(`the roster PR was not opened: ${reopened.why}`);
+    return { name, outcome: "opened", pr: reopened.value, why: `opened ${reopened.value.url} from ${branch}` };
+  }
+  if (pushed.value) return refused(`origin already has ${branch}; delete that branch first`);
+  const fetched = await deps.agents.fetch(config.baseBranch);
+  if (!fetched.ok) return refused(`could not fetch ${baseRef(config)}: ${fetched.why}`);
+  const edited = await deps.agents.editRoster("add", name, baseRef(config), role);
+  if (!edited.ok) return refused(edited.why);
+  const opened = await openRosterPr(deps, config, "add", name, edited.value);
+  if (!opened.ok) return refused(`the roster PR was not opened: ${opened.why}`);
+  return { name, outcome: "opened", pr: opened.value, why: `opened ${opened.value.url}` };
 }
 
 /* ------------------------------------------------------- rules saves */
@@ -1701,13 +1897,40 @@ export async function rerunWorktreeSetup(deps: AgentsDeps, request: { name: stri
 }
 
 /**
+ * Delete the labels that are `name`'s own — the `<name>-*` ones its role's
+ * set names — which the project has. A shared label (`ready-for-agent`, a
+ * role's vocabulary) is never touched: other loops read it.
+ */
+async function deleteOwnLabels(
+  deps: AgentsDeps,
+  config: AgentProjectConfig,
+  name: string,
+): Promise<{ deleted: string[]; problem: string | null }> {
+  const { agents } = deps;
+  // The triple is the same for every role; asking as a coder names it.
+  const wanted = await agents.labels(name, "coder");
+  if (!wanted.ok) return { deleted: [], problem: `its labels could not be worked out: ${wanted.why}` };
+  const existing = await labelNames(deps, config.repo);
+  if (!existing.ok) return { deleted: [], problem: `the project's labels could not be read: ${existing.why}` };
+  const have = new Map(existing.value.map((label) => [label.toLowerCase(), label]));
+  const own = wanted.value.filter((label) => label.toLowerCase().startsWith(`${name}-`) && have.has(label.toLowerCase()));
+  const deleted: string[] = [];
+  const failed: string[] = [];
+  for (const label of own) {
+    const dropped = await agents.deleteLabel(config.repo, have.get(label.toLowerCase())!);
+    (dropped.ok ? deleted : failed).push(label);
+  }
+  return { deleted, problem: failed.length === 0 ? null : `these labels could not be deleted: ${failed.join(", ")}` };
+}
+
+/**
  * Delete an agent's worktree: refused while its supervisor is alive or unseen,
  * while a worktree setup runs in it, and for the main checkout. Otherwise `git worktree remove`, then the PR
  * removing the name from `loops` when the base branch lists it.
  */
-export async function deleteAgent(deps: AgentsDeps, request: { name: string }): Promise<DeleteAgentResult> {
+export async function deleteAgent(deps: AgentsDeps, request: { name: string; deleteLabels?: boolean }): Promise<DeleteAgentResult> {
   const { agents } = deps;
-  const { name } = request;
+  const { name, deleteLabels = false } = request;
   const refused = (worktree: string | null, reason: string): DeleteAgentResult => ({
     name,
     worktree,
@@ -1753,17 +1976,26 @@ export async function deleteAgent(deps: AgentsDeps, request: { name: string }): 
   const removed = await agents.removeWorktree(target.path);
   if (!removed.ok) return refused(target.path, `git worktree remove refused: ${removed.why}`);
   if (text === null) {
+    // Never on the base branch: undo what Add agent made. Its open roster PR
+    // is closed (and its branch deleted, so the name can be added again), and
+    // on request its own `<name>-*` labels go too. Each is reported, never
+    // fatal: the worktree, the part that mattered, is already gone.
     const open = await findPr(deps, config.value.repo, "add", name);
-    return {
-      name,
-      worktree: target.path,
-      outcome: "deleted",
-      pr: null,
-      why:
-        open?.state === "open"
-          ? `removed ${target.path}; ${name} was never on ${config.value.baseBranch}, so close ${open.url} rather than merge it`
-          : `removed ${target.path}; ${name} is not on ${config.value.baseBranch}, so the roster needs no PR`,
-    };
+    const notes: string[] = [`removed ${target.path}`];
+    let closedPr: DeleteAgentResult["closedPr"] = "none";
+    if (open?.state === "open") {
+      const closed = await agents.closePr(open.url);
+      closedPr = closed.ok ? "closed" : "failed";
+      notes.push(closed.ok ? `closed ${open.url}` : `${open.url} could not be closed (${closed.why}); close it rather than merge it`);
+    }
+    const deletedLabels: string[] = [];
+    if (deleteLabels) {
+      const dropped = await deleteOwnLabels(deps, config.value, name);
+      deletedLabels.push(...dropped.deleted);
+      if (dropped.deleted.length > 0) notes.push(`deleted ${dropped.deleted.join(", ")}`);
+      if (dropped.problem !== null) notes.push(dropped.problem);
+    }
+    return { name, worktree: target.path, outcome: "deleted", pr: null, closedPr, deletedLabels, why: notes.join("; ") };
   }
   const pr = await openRosterPr(deps, config.value, "remove", name, text);
   if (!pr.ok) {

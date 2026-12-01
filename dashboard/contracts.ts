@@ -2759,7 +2759,19 @@ export interface RosterPrView {
   url: string;
   branch: string;
   state: RosterPrState;
+  /**
+   * The PR's checks rolled up, when the read asked for them (the roster PR
+   * lookup does; the rules-PR lookups do not): `passing` when every check
+   * succeeded or was skipped, `failing` when any failed, `pending` while any
+   * runs, `none` when the PR reports none. Absent where nothing was asked.
+   */
+  checks?: PrChecksState;
+  /** Whether GitHub can merge it as it stands; null while GitHub is still working it out. Absent where not asked. */
+  mergeable?: boolean | null;
 }
+
+export const PR_CHECKS_STATES = ["passing", "pending", "failing", "none"] as const;
+export type PrChecksState = (typeof PR_CHECKS_STATES)[number];
 
 export const READINESS_STATES = ["pass", "fail", "unknown"] as const;
 /**
@@ -2786,12 +2798,24 @@ export const READINESS_ITEMS = [
 ] as const;
 export type ReadinessItemKey = (typeof READINESS_ITEMS)[number];
 
+/**
+ * What an item that does not pass means for Start, so the card can group the
+ * checklist by consequence rather than make the operator work it out:
+ * `blocks` — Start is refused while it fails (the roster PR, the labels
+ * preflight's `loop-labels` check requires, preflight itself);
+ * `start-fixes` — Start puts it right by itself (the worktree's position);
+ * `advisory` — worth fixing, but Start goes ahead without it.
+ */
+export const READINESS_EFFECTS = ["blocks", "start-fixes", "advisory"] as const;
+export type ReadinessEffect = (typeof READINESS_EFFECTS)[number];
+
 /** One readiness check of a new agent, as its card shows it. */
 export interface ReadinessItem {
   key: ReadinessItemKey;
   /** The item's name on the card, e.g. `roster PR merged`. */
   label: string;
   state: ReadinessState;
+  effect: ReadinessEffect;
   /**
    * One line: why it reads that way, and for anything but a pass what would
    * change it. It is all the card shows beside the state, so a reason that
@@ -2838,6 +2862,12 @@ export interface AgentsView {
   project: string;
   baseBranch: string | null;
   pending: PendingAgentView[];
+  /**
+   * The loops the project's roster lists, with each one's role, as the main
+   * checkout's config holds them: Add agent names the taken names and counts
+   * each role from it. Empty when the roster could not be read.
+   */
+  roster: { name: string; role: LoopRole }[];
   /** Why the base branch's roster could not be read; every agent then reads as pending. */
   problem: string | null;
 }
@@ -2993,7 +3023,67 @@ export interface DeleteAgentResult {
    */
   outcome: "deleted" | "pr-failed" | "refused";
   pr: RosterPrView | null;
+  /**
+   * For an agent the base branch never listed: whether its open roster PR was
+   * closed (`closed`), could not be (`failed`, and `why` says so), or there was
+   * none to close (`none`). Null for a roster loop, whose removal opens a PR.
+   */
+  closedPr?: "closed" | "failed" | "none" | null;
+  /** The agent's own labels deleted on request, by name; empty when none were asked for or deleted. */
+  deletedLabels?: string[];
   why: string;
+}
+
+/** `POST /api/agents/merge`'s answer: a new agent's roster PR, squash-merged from the dashboard. */
+export interface MergeRosterPrResult {
+  name: string;
+  /** `merged`: GitHub accepted the merge. `refused`: nothing was merged, and `why` says why. */
+  outcome: "merged" | "refused";
+  pr: RosterPrView | null;
+  why: string;
+}
+
+/** `POST /api/agents/labels`'s answer: a new agent's missing labels, created again. */
+export interface RetryLabelsResult {
+  name: string;
+  outcome: "created" | "failed" | "refused";
+  why: string;
+}
+
+/** `POST /api/agents/roster-pr`'s answer: a new agent's roster PR, opened again after it failed. */
+export interface RetryRosterPrResult {
+  name: string;
+  outcome: "opened" | "refused";
+  pr: RosterPrView | null;
+  why: string;
+}
+
+/**
+ * The four things Add agent does, in order, as `GET /api/agents/progress`
+ * reports them while it runs: the worktree, its setup steps, the labels, the
+ * roster PR.
+ */
+export const ADD_STEPS = ["worktree", "setup", "labels", "pr"] as const;
+export type AddStepKey = (typeof ADD_STEPS)[number];
+export const ADD_STEP_STATES = ["waiting", "running", "done", "failed", "skipped"] as const;
+export type AddStepState = (typeof ADD_STEP_STATES)[number];
+
+export interface AddStepView {
+  key: AddStepKey;
+  state: AddStepState;
+  /** One line once it ended: what it made, or why it stopped; "" while waiting or running. */
+  detail: string;
+}
+
+/** `GET /api/agents/progress?name=`: the latest Add agent run for that name on this server, or null. */
+export interface AddProgressView {
+  name: string;
+  /** When the run began, ISO. */
+  startedAt: string;
+  /** Every step, in `ADD_STEPS` order. */
+  steps: AddStepView[];
+  /** The run has answered: no step will change again. */
+  finished: boolean;
 }
 
 /**

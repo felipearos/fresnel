@@ -349,6 +349,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // items themselves ride on `/api/agents` above, which IS a snapshot.
   localOnly("project", "GET", "/api/agents/guide"),
   localOnly("project", "GET", "/api/agents/preflight"),
+  // Add agent's progress is the in-memory record of a POST this machine runs.
+  localOnly("project", "GET", "/api/agents/progress"),
   // The verifier's rules are read off the machine's base branch and its POST
   // opens a PR there, so neither is in the snapshot nor relayed
   // (agents-routes.ts VERIFIER_PATH).
@@ -381,6 +383,11 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   localOnly("project", "POST", "/api/setup/tracker/test"),
   localOnly("project", "POST", "/api/setup/tracker/save"),
   localOnly("project", "POST", "/api/agents/delete"),
+  // Merging a roster PR, and retrying a new agent's labels or roster PR, run
+  // gh with this machine's credentials, like Add agent itself.
+  localOnly("project", "POST", "/api/agents/merge"),
+  localOnly("project", "POST", "/api/agents/labels"),
+  localOnly("project", "POST", "/api/agents/roster-pr"),
   // Create checkout makes a worktree, which stays local like Add agent.
   localOnly("project", "POST", "/api/agents/checkout"),
   // Rerun setup runs the project's worktreeSetup commands on this host, in a
