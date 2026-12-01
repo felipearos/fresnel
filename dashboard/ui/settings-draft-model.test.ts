@@ -9,6 +9,7 @@ import {
   gateVar,
   projectFormProblems,
   rebaseSettingsDraft,
+  settledSettingsDraft,
   settingsChangeTotal,
   setupFormProblems,
   kebabName,
@@ -113,18 +114,54 @@ describe("settingsChangeRows", () => {
       d.setup.steps = [];
     });
     expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
-      { key: "displayName", label: "Display name", removed: ["Acme"], added: ["Acme web"], reordered: false, count: 1 },
-      { key: "requiredChecks", label: "Required CI checks", removed: [], added: ["ci / lint"], reordered: false, count: 1 },
-      { key: "worktreeSetup", label: "Worktree setup", removed: ["install: bun install (120 s, dependency install)"], added: [], reordered: false, count: 1 },
+      { key: "displayName", label: "Display name", removed: ["Acme"], added: ["Acme web"], reordered: false, before: ["Acme"], after: ["Acme web"], count: 1 },
+      {
+        key: "requiredChecks",
+        label: "Required CI checks",
+        removed: [],
+        added: ["ci / lint"],
+        reordered: false,
+        before: ["ci / test"],
+        after: ["ci / test", "ci / lint"],
+        count: 1,
+      },
+      {
+        key: "worktreeSetup",
+        label: "Worktree setup",
+        removed: ["install: bun install (120 s, dependency install)"],
+        added: [],
+        reordered: false,
+        before: ["install: bun install (120 s, dependency install)"],
+        after: [],
+        count: 1,
+      },
     ]);
   });
 
-  it("says a list was only reordered", () => {
+  it("keeps both orders of a reordered gate list", () => {
     const base = view({ gates: [{ name: "a", command: "x" }, { name: "b", command: "y" }] });
     const draft = edited(base, (d) => d.gates.gates.reverse());
     expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
-      { key: "gates", label: "Gates", removed: [], added: [], reordered: true, count: 1 },
+      { key: "gates", label: "Gates", removed: [], added: [], reordered: true, before: ["a: x", "b: y"], after: ["b: y", "a: x"], count: 1 },
     ]);
+  });
+
+  it("keeps both orders of reordered setup steps", () => {
+    const base = view({
+      worktreeSetup: [
+        { name: "copy-env", command: "cp a b", timeoutSeconds: 10, installsDependencies: false },
+        { name: "install", command: "bun install", timeoutSeconds: 120, installsDependencies: true },
+      ],
+    });
+    const draft = edited(base, (d) => d.setup.steps.reverse());
+    const [row] = settingsChangeRows(settingsEditFromDraft(draft, base), base);
+    expect(row).toMatchObject({
+      key: "worktreeSetup",
+      reordered: true,
+      before: ["copy-env: cp a b (10 s)", "install: bun install (120 s, dependency install)"],
+      after: ["install: bun install (120 s, dependency install)", "copy-env: cp a b (10 s)"],
+      count: 1,
+    });
   });
 
   it("is empty for no edit", () => {
@@ -171,6 +208,34 @@ describe("change counts", () => {
     });
     const [row] = settingsChangeRows(settingsEditFromDraft(draft, base), base);
     expect(row).toMatchObject({ key: "refuseFiles", removed: [".env"], added: [], reordered: false, count: 1 });
+  });
+});
+
+describe("settledSettingsDraft", () => {
+  it("clears what was sent and keeps what was typed while the request was in flight", () => {
+    const base = view();
+    const submitted = edited(base, (d) => {
+      d.project.displayName = "Acme web";
+      d.gates.requiredChecks = "ci / test\nci / lint";
+    });
+    // Typed after Send: a new base branch, and the display name edited again.
+    const current = edited(base, (d) => {
+      d.project.displayName = "Acme website";
+      d.project.baseBranch = "develop";
+      d.gates.requiredChecks = "ci / test\nci / lint";
+    });
+    const settled = settledSettingsDraft(current, submitted, base);
+    expect(settled.project).toEqual({ displayName: "Acme website", baseBranch: "develop" });
+    expect(settled.gates.requiredChecks).toBe("ci / test");
+    expect(settingsEditFromDraft(settled, base)).toEqual({ displayName: "Acme website", baseBranch: "develop" });
+  });
+
+  it("is the view's draft when nothing was typed after Send", () => {
+    const base = view();
+    const submitted = edited(base, (d) => {
+      d.setup.steps = [];
+    });
+    expect(settledSettingsDraft(submitted, submitted, base)).toEqual(settingsDraftFromView(base));
   });
 });
 

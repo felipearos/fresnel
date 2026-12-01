@@ -98,6 +98,7 @@ import {
   settingsChangeTotal,
   settingsSectionChanges,
   rebaseSettingsDraft,
+  settledSettingsDraft,
   setupBudget,
   stepRowState,
   worktreesEditFromForm,
@@ -174,7 +175,10 @@ export function ProjectSettings({ project }: { project: string }) {
   };
 
   const propose = async () => {
-    if (edit === null || messages.length > 0) return;
+    if (edit === null || messages.length > 0 || draft === null || view === null) return;
+    // What this request sends, kept to settle against: the operator may type on while it is in flight.
+    const submitted = draft;
+    const sentFrom = view;
     const result = await proposing.send<Partial<ProposeProjectResult>>(edit);
     setReviewing(false);
     // A refusal sets no new snapshot, so the draft stays as typed.
@@ -188,11 +192,11 @@ export function ProjectSettings({ project }: { project: string }) {
       return;
     }
     setSent({ kind: "done", notice: projectSaveNotice(body as ProposeProjectResult) });
-    // Proposed: the PR holds the change now, so the page goes back to what a
-    // loop reads (the base branch's config) rather than keeping a draft that
-    // would offer the same PR again.
+    // Proposed: the PR holds what was sent, so those keys go back to what a
+    // loop reads (the base branch's config) rather than offering the same PR
+    // again; a key edited while the request was in flight keeps that edit.
     if (body.outcome === "proposed" || body.outcome === "reused") {
-      if (view !== null) setDraft(settingsDraftFromView(view));
+      setDraft((current) => (current === null ? current : settledSettingsDraft(current, submitted, sentFrom)));
       settings.reload();
     }
   };
@@ -1567,7 +1571,24 @@ function ReviewDialog({
             <div key={row.key} className="space-y-1">
               <p className="text-sm font-medium">{row.label}</p>
               {row.reordered ? (
-                <p className="text-xs text-muted-foreground">Same entries, new order.</p>
+                // Nothing dropped or added: the order is the change, so both orders show.
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[
+                    { title: "Before", lines: row.before },
+                    { title: "After", lines: row.after },
+                  ].map(({ title, lines }) => (
+                    <div key={title} className="space-y-0.5">
+                      <p className="text-xs text-muted-foreground">{title}</p>
+                      <ol className="list-decimal space-y-0.5 pl-5 font-mono text-xs">
+                        {lines.map((line, index) => (
+                          <li key={index} className="break-all">
+                            {line}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <ul className="space-y-0.5 font-mono text-xs">
                   {row.removed.map((line, index) => (

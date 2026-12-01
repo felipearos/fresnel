@@ -468,6 +468,9 @@ export interface ChangeRow {
   removed: string[];
   added: string[];
   reordered: boolean;
+  /** The whole list before and after, in order: what a reorder shows, since it has no line to drop or add. */
+  before: string[];
+  after: string[];
   count: number;
 }
 
@@ -546,6 +549,8 @@ export function settingsChangeRows(edit: ProjectEdit | null, view: ProjectSettin
       removed,
       added,
       reordered: removed.length === 0 && added.length === 0,
+      before: before.map(([, line]) => line),
+      after: after.map(([, line]) => line),
       count: changeCount(key, before, after, removed, added),
     };
   });
@@ -568,8 +573,21 @@ export function settingsSectionChanges(rows: readonly ChangeRow[]): { project: n
  * send every other key's old value back and silently revert it.
  */
 export function rebaseSettingsDraft(draft: SettingsDraft, from: ProjectSettingsView, to: ProjectSettingsView): SettingsDraft {
-  const base = settingsDraftFromView(from);
-  const next = settingsDraftFromView(to);
+  return mergeSettingsDrafts(draft, settingsDraftFromView(from), settingsDraftFromView(to));
+}
+
+/**
+ * The draft once a proposal of `submitted` succeeded: what was sent now
+ * lives in its PR, so every key still as it was sent goes back to what the
+ * loops read (`view`), while a key edited after Send (the request takes a
+ * few seconds) keeps that later edit.
+ */
+export function settledSettingsDraft(current: SettingsDraft, submitted: SettingsDraft, view: ProjectSettingsView): SettingsDraft {
+  return mergeSettingsDrafts(current, submitted, settingsDraftFromView(view));
+}
+
+/** Three ways per key: `mine` where it differs from `base`, else `theirs`. */
+function mergeSettingsDrafts(draft: SettingsDraft, base: SettingsDraft, next: SettingsDraft): SettingsDraft {
   const pick = <T>(mine: T, theirs: T, original: T, same: (a: T, b: T) => boolean): T => (same(mine, original) ? theirs : mine);
   const sameText = (a: string, b: string): boolean => a === b;
   const sameLines = (a: string, b: string): boolean => sameList(gatesFormList(a), gatesFormList(b), sameText);

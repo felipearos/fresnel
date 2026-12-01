@@ -1,6 +1,7 @@
 /**
- * A list typed as chips: Enter or a comma adds what is typed, Backspace on an
- * empty field takes the last chip back, and each chip's X removes it. Used
+ * A list typed as chips: Enter or leaving the field adds what is typed as one
+ * entry (commas included: see `chip-input-model.ts`), Backspace on an empty
+ * field takes the last chip back, and each chip's X removes it. Used
  * where a form keeps a list of short names (check names, paths) that a
  * one-per-line textarea made easy to mistype.
  */
@@ -8,6 +9,7 @@ import { X } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { chipsAfterCommit } from "./chip-input-model";
 
 export function ChipInput({
   id,
@@ -27,10 +29,9 @@ export function ChipInput({
 }) {
   const [typed, setTyped] = useState("");
   const add = (text: string) => {
-    const entry = text.trim();
     setTyped("");
-    if (entry === "" || values.includes(entry)) return;
-    onChange([...values, entry]);
+    const next = chipsAfterCommit(values, text);
+    if (next.length !== values.length) onChange(next);
   };
   return (
     <div
@@ -61,19 +62,8 @@ export function ChipInput({
         className={cn("min-w-32 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground", mono && "font-mono text-xs")}
         value={typed}
         placeholder={values.length === 0 ? placeholder : "Add…"}
-        onChange={(event) => {
-          const text = event.target.value;
-          // A comma ends an entry, as Enter does, so a pasted "a, b" lands as two.
-          if (text.includes(",")) {
-            const parts = text.split(",");
-            const last = parts.pop() ?? "";
-            const fresh = parts.map((part) => part.trim()).filter((part) => part !== "" && !values.includes(part));
-            if (fresh.length > 0) onChange([...values, ...new Set(fresh)]);
-            setTyped(last);
-            return;
-          }
-          setTyped(text);
-        }}
+        // A paste lands here as typed text, whole, and is committed as one entry.
+        onChange={(event) => setTyped(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
