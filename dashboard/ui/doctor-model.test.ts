@@ -101,7 +101,7 @@ describe("what one check offers", () => {
     expect(disableOffer(orca([failing("cli", [])]))).toBeNull();
   });
 
-  it("says how many checks Fix all takes on: those with a default repair", () => {
+  it("says how many checks Fix all gets through before a check it has no default for", () => {
     expect(fixAllLabel(1)).toBe("Fix 1 check");
     expect(fixAllLabel(3)).toBe("Fix 3 checks");
     const plugin = orca([
@@ -109,7 +109,14 @@ describe("what one check offers", () => {
       failing("runtime", [{ id: "serve", label: "Serve", default: true }]),
       { ...failing("run", []), status: "skipped" },
     ]);
-    expect(fixAllCount(plugin)).toBe(1);
+    // Fix all stops at the first failing check with no default, so it fixes nothing here.
+    expect(fixAllCount(plugin)).toBe(0);
+    const later = orca([
+      failing("runtime", [{ id: "serve", label: "Serve", default: true }]),
+      failing("cli", [{ id: DOCTOR_DISABLE_REPAIR, label: "Disable", default: false }]),
+      failing("backoff", [{ id: "retry-now", label: "Retry", default: true }]),
+    ]);
+    expect(fixAllCount(later)).toBe(1);
   });
 });
 

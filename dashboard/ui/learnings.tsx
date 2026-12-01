@@ -6,10 +6,11 @@
  * Kept quiet on purpose: one line per entry (title, sightings, ticket), the
  * only colour a count that keeps recurring. An entry opens in place to its
  * Workaround, the line an operator came for; the rest of its fields sit behind
- * "details". The one write is File ticket, in the row's last column, which
- * asks the harness to file the entry now (`POST /api/learnings/file`); the
- * files themselves are only ever edited by the journal publisher. Every
- * decision is in `learnings-model.ts`; this file only draws.
+ * "details". The one write is File ticket — in the row's last column, or
+ * "File now" inside an entry already queued — which asks the harness to
+ * file the entry now (`POST /api/learnings/file`); the files themselves are
+ * only ever edited by the journal publisher. Every decision is in
+ * `learnings-model.ts`; this file only draws.
  */
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
@@ -62,11 +63,6 @@ function Inline({ text }: { text: string }) {
 
 const LINK = "text-status-info underline-offset-2 hover:underline";
 
-/**
- * The row's last column, outside the expand trigger so it can hold a link or
- * a button: the ticket, File ticket where the harness can file (not the
- * remote page), then what the filing did, in the same place.
- */
 /** One entry's File ticket: the route's state and the send, shared by the row's cell and the open entry's "File now". */
 function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void) {
   const command = useCommand(FILE_ROUTE);
@@ -81,6 +77,11 @@ function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void
   return { canFile: !command.disabled, pending: command.pending, file };
 }
 
+/**
+ * The row's last column, outside the expand trigger so it can hold a link or
+ * a button: the ticket, File ticket where the harness can file (not the
+ * remote page), then what the filing did, in the same place.
+ */
 function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingOutcome | null; filing: ReturnType<typeof useFiling> }) {
   const cell = fixCell(item, filed, filing.canFile);
   const { pending, file } = filing;
@@ -110,6 +111,7 @@ function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingO
           type="button"
           className="text-xs text-status-bad underline-offset-2 hover:underline disabled:opacity-60"
           title={cell.title}
+          aria-label={`${cell.text}: ${cell.title}`}
           disabled={pending}
           onClick={() => void file()}
         >
@@ -174,6 +176,7 @@ function Entry({ item }: { item: LearningItem }) {
             </button>
           )}
         </div>
+        {filed?.kind === "problem" && <p className="mt-1.5 text-xs text-status-bad">Not filed: {filed.text}</p>}
         {details && (
           <div className="mt-2 space-y-1 text-xs text-muted-foreground">
             {more.map(([label, text]) => (

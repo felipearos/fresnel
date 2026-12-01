@@ -80,12 +80,20 @@ export function disableOffer(plugin: DoctorPluginView): { check: string; label: 
 }
 
 /**
- * How many failing checks Fix all takes on: those with a default repair. A
- * check whose only repair is turning the plugin off is not one — Fix all never
- * applies that — so counting it would promise a fix that stops at once.
+ * How many failing checks Fix all gets through. It walks the failing checks in
+ * order, repairing each with its default, and stops at the first that has none
+ * (plugin-doctor.ts) — turning the plugin off is never a default — so only the
+ * failing checks before that one count. Zero: Fix all would fix nothing.
  */
-export const fixAllCount = (plugin: DoctorPluginView): number =>
-  plugin.checks.filter((check) => check.status === "fail" && checkRepairs(check).some((repair) => repair.default)).length;
+export function fixAllCount(plugin: DoctorPluginView): number {
+  let count = 0;
+  for (const check of plugin.checks) {
+    if (check.status !== "fail") continue;
+    if (!checkRepairs(check).some((repair) => repair.default)) break;
+    count += 1;
+  }
+  return count;
+}
 
 export const fixAllLabel = (count: number): string => `Fix ${plural(count, "check")}`;
 

@@ -407,8 +407,9 @@ filter change goes back to the first page, the minute's refresh does not.
     Entrar button counts down the `retry-after` ("Espera 0:47"). The field is
     focused, and selected after a miss. While the metrics are locked the
     sidebar's Métricas item carries a lock; once open, one line above the
-    tables reads "Sesión abierta · Métricas calculadas HH:MM" with **Cerrar
-    sesión**, and says so when a logout fails.
+    tables reads "Sesión abierta · Métricas calculadas HH:MM (Hora de Chile)"
+    (with the date too when they were computed on an earlier day) with
+    **Cerrar sesión**, and says so when a logout fails.
 - **Who can open it.** The main remote deployment sits behind Vercel
   Authentication, so only the operator can open it there. For the team, a
   second Vercel project can serve the page alone:
@@ -813,7 +814,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   answered 200. Local only: on the remote page the row says "no ticket" where
   File ticket would be. The button sits in the row's last column, and that
   cell then reads the outcome: "✓ Filed #n", "⏳ Queued" or "Couldn't file ·
-  Retry".
+  Retry" (the open entry says why). An entry already queued keeps "⏳ Queued"
+  in its row and offers **File now** inside the open entry.
 - `GET /api/controls` — every roster loop's control view from one runtime
   read, `{ loops: { <loop>: <control view> } }`, each view exactly what the
   per-loop route below answers. The overview's loop cards read this one route
@@ -1456,8 +1458,8 @@ a record that cannot be read is a sentence in its panel, never a failed page.
 When a plugin is enabled for the project, the loop page shows a **Fix** panel
 per plugin: its checks in order, whether each passed and what failed, a button
 for each repair a failed check offers (the default one first, as the primary
-button), **Fix N checks** (Fix all, counting the checks it has a default
-repair for), **Re-check**, and the loop's repair history. What a repair or
+button), **Fix N checks** (Fix all, counting the failing checks it gets
+through before one with no default repair, where it stops), **Re-check**, and the loop's repair history. What a repair or
 Fix all did is said on the check it touched ("Fixed · <repair>", "Repair
 failed: …"); why a Fix all stopped is the card's description. Turning the
 plugin off is not a per-check repair: the card's footer offers it once
