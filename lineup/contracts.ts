@@ -307,8 +307,9 @@ const ISSUE_FIELDS: Record<string, string> = {
 
 /**
  * The resolver's problems, each tied to one of `stages` when it is about the
- * block this loop reads: its own when `ownBlock`, else the `default` it falls
- * back to. A broken block the loop does not read is never pinned on its rows.
+ * block this loop reads — `reads`, as `models.json` names it (`acme.night`,
+ * `acme.@triager`, `acme.default` or `default`). A broken block the loop does
+ * not read is never pinned on its rows.
  *
  * The resolver words every stage problem as `models.json '<block>' '<stage>.<field>' …`,
  * `… is missing '<stage>' …` or `… names '<stage>', which a <role> loop does not
@@ -318,9 +319,9 @@ const ISSUE_FIELDS: Record<string, string> = {
 export function lineupIssues(
   problems: readonly string[],
   stages: readonly string[],
-  scope: { project: string; loop: string; ownBlock: boolean },
+  scope: { reads: string },
 ): LineupIssue[] {
-  const ours = new Set(scope.ownBlock ? [`${scope.project}.${scope.loop}`] : [`${scope.project}.default`, "default"]);
+  const ours = new Set([scope.reads]);
   // Longest first, so `fallbackEfforts` is not read as `fallback` plus a stray suffix.
   const fields = Object.keys(ISSUE_FIELDS).sort((left, right) => right.length - left.length).join("|");
   const fieldPattern = new RegExp(`^'([^']+)\\.(${fields})' (.*)$`, "s");
@@ -332,6 +333,11 @@ export function lineupIssues(
     const field = fieldPattern.exec(rest);
     if (field && stages.includes(field[1]!)) {
       return { stage: field[1]!, field: field[2]!, message: `${ISSUE_FIELDS[field[2]!]} ${field[3]!}`, problem };
+    }
+    // The resolver's other phrasing of a field it refuses on a stage.
+    const sets = /^sets '([A-Za-z]+)' on '([^']+)'/.exec(rest);
+    if (sets && sets[1]! in ISSUE_FIELDS && stages.includes(sets[2]!)) {
+      return { stage: sets[2]!, field: sets[1]!, message: rest.replace(/^s/, "S"), problem };
     }
     const missing = /^is missing '([^']+)'/.exec(rest);
     if (missing && stages.includes(missing[1]!)) {

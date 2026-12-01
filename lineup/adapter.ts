@@ -957,6 +957,19 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
     return mergeProjectView(current, project, view);
   };
 
+  /**
+   * The block a loop resolves from in `file`, named as the resolver's problems
+   * name it: its own, else its role's `@<role>`, else the project's `default`,
+   * else the file's — the order `models.ts` reads them in.
+   */
+  const readsBlock = (file: JsonObject, project: string, loop: string, role?: string): string => {
+    const block = isRecord(file[project]) ? file[project] : {};
+    if (isRecord(block[loop])) return `${project}.${loop}`;
+    if (role !== undefined && isRecord(block[`@${role}`])) return `${project}.@${role}`;
+    if (isRecord(block.default)) return `${project}.default`;
+    return "default";
+  };
+
   const previewCandidate = async (
     root: string,
     project: string,
@@ -964,7 +977,8 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
     view: JsonObject,
     role?: string,
   ): Promise<LineupPreview> => {
-    const text = serializeConfig(await fileFor(root, project, loop, view));
+    const file = await fileFor(root, project, loop, view);
+    const text = serializeConfig(file);
     const validation = await validateText(text, { project, loop, role });
     if (!validation.valid) {
       // No resolution to read a role off, so the caller's role if it named
@@ -973,7 +987,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
       const runtimeSchema = await schema(role);
       return {
         root, project, loop, valid: false, problems: validation.problems,
-        issues: lineupIssues(validation.problems, runtimeSchema.stages, { project, loop, ownBlock: isRecord(view[loop]) }),
+        issues: lineupIssues(validation.problems, runtimeSchema.stages, { reads: readsBlock(file, project, loop, role) }),
         resolved: null, schema: runtimeSchema, shadows: [],
       };
     }
@@ -1090,6 +1104,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
       } catch (error) {
         if (!(error instanceof LineupRefusedError)) throw error;
         const refusedSchema = await schema(role);
+        const refusedFile = await fileFor(root, project, loop, candidate);
         // The candidate validated, but the resolver refused it under the live
         // environment — an override stranded on a stage the edit moved. The
         // edit is kept and the refusal reported in the resolver's own words,
@@ -1100,7 +1115,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
           loop,
           valid: false,
           problems: [error.message],
-          issues: lineupIssues([error.message], refusedSchema.stages, { project, loop, ownBlock: isRecord(candidate[loop]) }),
+          issues: lineupIssues([error.message], refusedSchema.stages, { reads: readsBlock(refusedFile, project, loop, role) }),
           resolved: null,
           // The role's rules, not the coder's: one refused edit must not flip
           // the form from three stages back to five.

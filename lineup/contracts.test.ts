@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { lineupIssues } from "./contracts";
 
 const STAGES = ["orchestrator", "executor", "mapper", "review.standards", "review.spec"];
-const scope = { project: "acme", loop: "night", ownBlock: true };
-const shared = { ...scope, ownBlock: false };
+const scope = { reads: "acme.night" };
+const shared = { reads: "acme.default" };
 
 describe("lineupIssues", () => {
   it("ties a field problem on the loop's own block to its stage and drops the block prefix", () => {
@@ -44,10 +44,21 @@ describe("lineupIssues", () => {
     ]);
   });
 
-  it("pins a default block's problem only on a loop that reads the default", () => {
-    const problem = "models.json 'default' 'mapper.model' must be a non-empty string.";
+  it("pins a problem only on a loop that reads that block", () => {
+    const problem = "models.json 'acme.default' 'mapper.model' must be a non-empty string.";
     expect(lineupIssues([problem], STAGES, shared)[0]!.stage).toBe("mapper");
     expect(lineupIssues([problem], STAGES, scope)[0]!.stage).toBeNull();
+    // A loop on its role's default reads that block, not the project's default.
+    const role = "models.json 'acme.@triager' 'mapper.model' must be a non-empty string.";
+    expect(lineupIssues([role], STAGES, { reads: "acme.@triager" })[0]!.stage).toBe("mapper");
+    expect(lineupIssues([problem], STAGES, { reads: "acme.@triager" })[0]!.stage).toBeNull();
+  });
+
+  it("reads the resolver's \"sets '<field>' on '<stage>'\" phrasing", () => {
+    const problem = "models.json 'acme.night' sets 'effort' on 'mapper', but nothing passes an effort to it on 'opencode'. Remove it.";
+    expect(lineupIssues([problem], STAGES, scope)).toEqual([
+      { stage: "mapper", field: "effort", message: "Sets 'effort' on 'mapper', but nothing passes an effort to it on 'opencode'. Remove it.", problem },
+    ]);
   });
 
   it("leaves another loop's block, an unknown stage and a whole-file problem unplaced, wording intact", () => {

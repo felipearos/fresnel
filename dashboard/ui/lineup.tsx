@@ -54,7 +54,7 @@ import { isRemote } from "./api";
 import { CommandNotice, LocalOnlyNote, send, useCommand, useCommandAvailability } from "./command";
 import { noticeText, type CommandError } from "./command-model";
 import { useLineup, useLineupCatalog } from "./use-reads";
-import { keepLineupDraft, lineupDraft } from "./lineup-drafts";
+import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
 
 /* ------------------------------------------------------------ config edits */
 
@@ -382,6 +382,7 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
   const [discardArmed, setDiscardArmed] = useState(false);
   const previewRoute = useCommandAvailability("/api/lineup/preview");
   const saving = useCommand("/api/lineup/save");
+  const draftKey = lineupDraftKey(loop);
 
   // Seeded per snapshot, not per render: an operator's edits survive until a
   // new read lands (the first one, or the re-read after a save). A draft kept
@@ -389,15 +390,15 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
   // file it was made from.
   useEffect(() => {
     if (!read) return;
-    const kept = lineupDraft(loop);
+    const kept = lineupDraft(draftKey);
     if (kept !== undefined && kept.base === JSON.stringify(read.config)) {
       setDraft(clone(kept.config));
     } else {
-      keepLineupDraft(loop, null);
+      keepLineupDraft(draftKey, null);
       setDraft(clone(read.config));
     }
     setPreview(null);
-  }, [read, loop]);
+  }, [read, draftKey]);
 
   // Asking the harnesses is local only; the remote page shows the lineup as read.
   const catalogState: "loading" | "ready" | "failed" = isRemote()
@@ -481,9 +482,9 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
   // A draft outlives the sheet: closing it keeps the edits for the next open.
   useEffect(() => {
     if (!read || !draft) return;
-    if (dirty) keepLineupDraft(loop, { base: JSON.stringify(read.config), config: draft, changes: changeCount });
-    else keepLineupDraft(loop, null);
-  }, [read, draft, dirty, changeCount, loop]);
+    if (dirty) keepLineupDraft(draftKey, { base: JSON.stringify(read.config), config: draft, changes: changeCount });
+    else keepLineupDraft(draftKey, null);
+  }, [read, draft, dirty, changeCount, draftKey]);
 
   const change = (stage: string, edit: StageChange) => {
     if (!read || !draft) return;
@@ -529,12 +530,15 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
       read.schema,
     )) > 0;
     const count = changeCount;
+    const submitted = JSON.stringify(draft);
     const result = await saving.send({ loop, role, config: draft });
     if (!result.ok) {
       setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "failed", error: result.error });
       return;
     }
-    keepLineupDraft(loop, null);
+    // Only the draft this save sent is now on disk: an edit made while it was
+    // in flight (and kept by closing the sheet) is newer, and stays.
+    if (JSON.stringify(lineupDraft(draftKey)?.config) === submitted) keepLineupDraft(draftKey, null);
     setSave({ kind: "saved", at: new Date(), count, orchestrator });
     lineup.reload();
   };
@@ -546,7 +550,7 @@ export function LineupEditor({ loop, role, onRestart }: { loop: string; role?: s
       return;
     }
     setDiscardArmed(false);
-    keepLineupDraft(loop, null);
+    keepLineupDraft(draftKey, null);
     setDraft(clone(read.config));
     setSave({ kind: "idle" });
   };
@@ -979,7 +983,8 @@ function StageRow({
   // it, against the same saved stage: a Discard, a Go back to shared or a save
   // in between makes its Undo mean something else, so it goes.
   const [switched, setSwitched] = useState<{ key: string; text: string; undo: StageChange } | null>(null);
-  const switchKey = JSON.stringify([runner, model, effort, fallback, original]);
+  const ownBlock = isObject(config[loop]);
+  const switchKey = JSON.stringify([runner, model, effort, fallback, original, ownBlock]);
   const note = switched !== null && switched.key === switchKey ? switched : null;
   const edit = (change: StageChange) => {
     setSwitched(null);
@@ -1135,7 +1140,8 @@ function StageRow({
                 loop, stage, resolved, schema,
               );
               setSwitched(said.length === 0 ? null : {
-                key: JSON.stringify([after.runner, after.model, after.effort, after.fallback, original]),
+                // A switch always leaves the loop with its own block (the edit copies it in).
+                key: JSON.stringify([after.runner, after.model, after.effort, after.fallback, original, true]),
                 text: `${said.join("; ")}.`.replace(/^./, (first) => first.toUpperCase()),
                 undo: {
                   runner,
