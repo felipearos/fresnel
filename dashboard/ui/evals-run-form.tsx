@@ -23,12 +23,15 @@ import {
   defaultForm,
   estimate,
   estimateChips,
+  hasFieldProblems,
   judgeProblems,
   judgingSummary,
   knownJudgeModels,
   knownOverlays,
   MAX_ARMS,
   MAX_CLERK_CAP,
+  MAX_TRIAL_MINUTES,
+  MIN_TRIAL_MINUTES,
   restoreForm,
   setShortVersion,
   setTagsOffered,
@@ -135,7 +138,10 @@ function OverlayField({ value, known, problem, label, onChange }: {
   label: string;
   onChange: (overlay: string) => void;
 }) {
-  const [typing, setTyping] = useState(() => value.trim() !== "" && !known.some((entry) => entry.path === value.trim()));
+  // Only an "Other path…" pick with nothing typed yet needs remembering; a typed path that is not
+  // a known one reads as Other on its own, so the picker follows the runs list as it refreshes.
+  const [otherPicked, setOtherPicked] = useState(false);
+  const typing = otherPicked || (value.trim() !== "" && !known.some((entry) => entry.path === value.trim()));
   const input = <Input value={value} placeholder="/home/…/overlays/short-coder" aria-label={label} onChange={(event) => onChange(event.target.value)} />;
   if (known.length === 0) return <Field label="Prompt overlay (optional)" problem={problem}>{input}</Field>;
   const picked = typing ? OTHER_OVERLAY : value.trim() === "" ? NO_OVERLAY : value.trim();
@@ -144,7 +150,7 @@ function OverlayField({ value, known, problem, label, onChange }: {
       <Select
         value={picked}
         onValueChange={(choice) => {
-          setTyping(choice === OTHER_OVERLAY);
+          setOtherPicked(choice === OTHER_OVERLAY);
           onChange(choice === NO_OVERLAY || choice === OTHER_OVERLAY ? "" : choice);
         }}
       >
@@ -182,7 +188,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   const [open, setOpen] = useState(true);
   // Ticket and repo are rarely set: folded unless the saved form already holds one.
   const [prDetails, setPrDetails] = useState(() => form.ticket.trim() !== "" || form.repo.trim() !== "");
-  const set = (patch: Partial<RunForm>) => setForm({ ...form, ...patch });
+  const set = (patch: Partial<RunForm>) => setForm((current) => ({ ...current, ...patch }));
   // Saved only once the view is in: a form seeded before it holds fallback
   // defaults, and storing those would outlive the view's own on every reload.
   useEffect(() => { if (view !== null) saveForm(project, form); }, [view, project, form]);
@@ -199,12 +205,12 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   const lineups = ["live", ...(view?.lineups ?? [])];
   const overlays = knownOverlays(view);
   const models = knownJudgeModels(view);
-  const arms = armProblems(form.arms);
-  const judges = judgeProblems(form.judges);
-  const fieldProblem = arms.some((entry) => Object.keys(entry).length > 0) || judges.some((entry) => Object.keys(entry).length > 0);
+  const armIssues = armProblems(form.arms);
+  const judgeIssues = judgeProblems(form.judges);
+  const fieldProblem = hasFieldProblems(armIssues) || hasFieldProblems(judgeIssues);
   // Judging opens by itself when a judge field is the reason Start is off.
   const [judgingOpen, setJudgingOpen] = useState(false);
-  const judgingShown = judgingOpen || judges.some((entry) => Object.keys(entry).length > 0);
+  const judgingShown = judgingOpen || hasFieldProblems(judgeIssues);
   const setArm = (index: number, patch: Partial<RunForm["arms"][number]>) => set({ arms: form.arms.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)) });
   const setJudge = (index: number, patch: Partial<RunForm["judges"][number]>) => set({ judges: form.judges.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)) });
   // Why Start is off, said before anyone clicks: a field's own problem is beside it, the rest here.
@@ -348,8 +354,8 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Arms</p>
           {form.arms.map((arm, index) => (
             <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[10rem_12rem_1fr_auto]">
-              <Field label="Name" problem={arms[index]?.name}>
-                <Input value={arm.name} aria-invalid={arms[index]?.name !== undefined} onChange={(event) => setArm(index, { name: slugArmName(event.target.value) })} />
+              <Field label="Name" problem={armIssues[index]?.name}>
+                <Input value={arm.name} aria-invalid={armIssues[index]?.name !== undefined} onChange={(event) => setArm(index, { name: slugArmName(event.target.value) })} />
               </Field>
               <Field label="Lineup">
                 <Select value={arm.lineup} onValueChange={(lineup) => setArm(index, { lineup })}>
@@ -360,11 +366,9 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
                 </Select>
               </Field>
               <OverlayField
-                // Keyed by arm count so removing an arm does not hand one row's typing state to the next.
-                key={`${index}-${form.arms.length}`}
                 value={arm.overlay}
                 known={overlays}
-                problem={arms[index]?.overlay}
+                problem={armIssues[index]?.overlay}
                 label={`${arm.name} prompt overlay`}
                 onChange={(overlay) => setArm(index, { overlay })}
               />
@@ -398,10 +402,10 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
                       </SelectContent>
                     </Select>
                   </Field>
-                  <Field label="Model" problem={judges[index]?.model}>
-                    <Input list={modelsId} value={judge.model} aria-invalid={judges[index]?.model !== undefined} onChange={(event) => setJudge(index, { model: event.target.value })} />
+                  <Field label="Model" problem={judgeIssues[index]?.model}>
+                    <Input list={modelsId} value={judge.model} aria-invalid={judgeIssues[index]?.model !== undefined} onChange={(event) => setJudge(index, { model: event.target.value })} />
                   </Field>
-                  <Field label="Name (optional)" problem={judges[index]?.name}>
+                  <Field label="Name (optional)" problem={judgeIssues[index]?.name}>
                     <Input value={judge.name} onChange={(event) => setJudge(index, { name: event.target.value })} />
                   </Field>
                   <Button variant="ghost" size="icon-sm" className="mt-5" aria-label="Remove judge" disabled={form.judges.length === 1} onClick={() => set({ judges: form.judges.filter((_, at) => at !== index) })}>
@@ -421,7 +425,15 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
                 </Select>
               </Field>
               <Field label="Trial cap (minutes)">
-                <Input type="number" min={10} max={240} value={form.trialMinutes} onChange={(event) => set({ trialMinutes: Math.max(10, Number(event.target.value) || 90) })} />
+                <Input
+                  type="number"
+                  min={MIN_TRIAL_MINUTES}
+                  max={MAX_TRIAL_MINUTES}
+                  value={Number.isNaN(form.trialMinutes) ? "" : form.trialMinutes}
+                  // Clamped on blur, not per keystroke, so 120 can be typed through 1 and 12; the plan refuses what is still out of range.
+                  onChange={(event) => set({ trialMinutes: event.target.value === "" ? Number.NaN : Number(event.target.value) })}
+                  onBlur={() => set({ trialMinutes: Number.isNaN(form.trialMinutes) ? 90 : Math.min(MAX_TRIAL_MINUTES, Math.max(MIN_TRIAL_MINUTES, Math.round(form.trialMinutes))) })}
+                />
               </Field>
             </div>
           </CollapsibleContent>

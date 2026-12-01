@@ -11,7 +11,7 @@
  * set `relayEvalPatches`. Every decision is in `evals-model.ts`.
  */
 import { ChevronRight, CircleAlert, Flag } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -335,6 +335,9 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
   const headline = runHeadline(run);
   const progress = runProgress(run);
   const contested = run.cases.filter((entry) => entry.contested.length > 0).length;
+  // Controlled, so a run link or a fresh start opens a card that is already drawn and folded.
+  const [open, setOpen] = useState(run.running || highlighted);
+  useEffect(() => { if (highlighted) setOpen(true); }, [highlighted]);
   const stopRun = async (): Promise<void> => {
     const result = await stop.send<EvalStopResult>({ run: run.dir });
     onChanged();
@@ -344,7 +347,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
   };
   return (
     // The anchor a proposal's run link and a fresh start scroll to (#874): runs are named by id.
-    <Collapsible id={`eval-run-${run.id}`} defaultOpen={run.running || highlighted}>
+    <Collapsible id={`eval-run-${run.id}`} open={open} onOpenChange={setOpen}>
       <Card className={cn("gap-3 py-4 shadow-none transition-shadow", highlighted && "ring-2 ring-status-info")}>
         <CardHeader className="px-5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -362,7 +365,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
           {progress !== null && (
             <div className="space-y-1 pt-1">
               {progress.total !== null && <Progress value={progress.total === 0 ? 0 : (progress.done / progress.total) * 100} className="h-1" aria-label="Cases done" />}
-              <p className="text-xs text-muted-foreground tabular-nums">{progress.label}{progress.done === 0 ? " · the first trial waits for the host lease and a Claude window" : ""}</p>
+              <p className="text-xs text-muted-foreground tabular-nums">{progress.label}{progress.done === 0 ? " · trials may wait for the host lease and a Claude window" : ""}</p>
             </div>
           )}
           {headline !== null && <p className={cn("mt-1 rounded-md border px-3 py-2 text-sm", HEADLINE_TONE[headline.tone])}>{headline.text}</p>}
@@ -477,7 +480,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
               </Fold>
             )}
             {plot !== null && (
-              <Fold title="Quality vs cost">
+              <Fold title="Quality vs cost" status={`${plot.points.length} arms, cost in ${plot.unit === "usd" ? "dollars" : "tokens"}`}>
                 <QualityCostChart plot={plot} />
               </Fold>
             )}
@@ -622,6 +625,13 @@ export function EvalsPage() {
   // Controlled, so a proposal's run link can switch to Runs (#874).
   const [tab, setTab] = useState<EvalsTab>("runs");
   const [highlight, setHighlight] = useState<string | null>(null);
+  // The pending look-up and outline timers, so a second run link cancels the first's and nothing fires after unmount.
+  const timers = useRef<number[]>([]);
+  const clearTimers = (): void => {
+    for (const handle of timers.current) window.clearTimeout(handle);
+    timers.current = [];
+  };
+  useEffect(() => clearTimers, []);
   // The counts read the same polled reads the screens do, so a tab says what waits behind it.
   const { read: inboxRead } = useEvalInbox();
   const { read: proposalsRead } = useEvalProposals();
@@ -630,22 +640,24 @@ export function EvalsPage() {
   const inboxCount = inboxRead.state === "loading" ? 0 : inboxRead.data?.entries.length ?? 0;
   const setCount = attentionCount(setRead.state === "loading" ? null : setRead.data, proposals);
   const prCount = openablePrCount(proposals);
+  const later = (fn: () => void, ms: number): void => { timers.current.push(window.setTimeout(fn, ms)); };
   const openRun = (id: string): void => {
+    clearTimers();
     setTab("runs");
     setHighlight(id);
-    window.setTimeout(() => setHighlight((current) => (current === id ? null : current)), OPEN_RUN_WAIT_MS + HIGHLIGHT_MS);
     // The Runs screen mounts on the switch and its read may still be loading
     // (a fresh start is not in it until the refresh), so look for the card
-    // until it draws and give up quietly if it never does.
+    // until it draws, then drop the outline; give up quietly if it never does.
     const until = Date.now() + OPEN_RUN_WAIT_MS;
     const look = (): void => {
       const card = document.getElementById(`eval-run-${id}`);
       if (card !== null) {
         card.scrollIntoView({ behavior: "smooth", block: "start" });
-        window.setTimeout(() => setHighlight((current) => (current === id ? null : current)), HIGHLIGHT_MS);
-      } else if (Date.now() < until) window.setTimeout(look, OPEN_RUN_POLL_MS);
+        later(() => setHighlight(null), HIGHLIGHT_MS);
+      } else if (Date.now() < until) later(look, OPEN_RUN_POLL_MS);
+      else setHighlight(null);
     };
-    window.setTimeout(look, 0);
+    later(look, 0);
   };
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as EvalsTab)} className="gap-4">

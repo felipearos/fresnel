@@ -69,6 +69,9 @@ export interface RunForm {
 
 export const MAX_ARMS = 6;
 export const MAX_CLERK_CAP = 50;
+/** The trial cap's bounds, in minutes: the field's own min and max, checked again before a plan is sent. */
+export const MIN_TRIAL_MINUTES = 10;
+export const MAX_TRIAL_MINUTES = 240;
 
 /** The form a new run opens with: two arms on the live lineup and the view's default panel. */
 export function defaultForm(view: EvalsView | null): RunForm {
@@ -239,6 +242,7 @@ function sharedPlan(form: RunForm): { ok: true; plan: Record<string, unknown> } 
     names.add(arm.name);
     if (arm.overlay.trim() !== "" && !arm.overlay.trim().startsWith("/")) return { ok: false, why: `Arm ${arm.name}: the overlay is an absolute path to a directory of prompt files.` };
   }
+  if (!Number.isInteger(form.trialMinutes) || form.trialMinutes < MIN_TRIAL_MINUTES || form.trialMinutes > MAX_TRIAL_MINUTES) return { ok: false, why: `The trial cap is ${MIN_TRIAL_MINUTES} to ${MAX_TRIAL_MINUTES} minutes.` };
   if (form.judges.length === 0) return { ok: false, why: "Add at least one judge." };
   const judges = new Set<string>();
   for (const judge of form.judges) {
@@ -936,8 +940,6 @@ export function proposalVerdictSummary(verdict: EvalProposalRowView["verdict"]):
   return { headline, conditions: verdict.conditions.map((condition) => ({ pass: condition.pass, label: guardrailConditionLabel(condition) })) };
 }
 
-// ---- The Evals UX pass: fields that say their own problem, pickers fed from past runs, the
-// estimate as figures, a run's headline and progress, and the test set's setup checklist. ----
 
 /**
  * An arm name as the operator types it, slugged on the fly: lowercase, and a
@@ -991,6 +993,9 @@ export function knownOverlays(view: Pick<EvalsView, "runs"> | null): KnownOverla
   return [...found.values()];
 }
 
+/** Whether any arm or judge field carries a problem of its own: Start then points at the fields instead of repeating them. */
+export const hasFieldProblems = (problems: readonly object[]): boolean => problems.some((entry) => Object.keys(entry).length > 0);
+
 /** The judge models to suggest: the default panel's first, then any a past run's panel used. */
 export function knownJudgeModels(view: Pick<EvalsView, "runs" | "defaults"> | null): string[] {
   const models = [...(view?.defaults.panel ?? []), ...(view?.runs ?? []).flatMap((run) => run.panel)].map((judge) => judge.model.trim());
@@ -1009,12 +1014,12 @@ const hoursFigure = (seconds: number): string => (seconds / 3600).toFixed(second
 
 /** A token count in the estimate's short form: `~3.1M`, `~850k`. */
 const tokensFigure = (tokens: number): string =>
-  tokens >= 1_000_000 ? `~${(tokens / 1_000_000).toFixed(1)}M` : `~${Math.round(tokens / 1000).toLocaleString("en-US")}k`;
+  tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : `${Math.round(tokens / 1000).toLocaleString("en-US")}k`;
 
 /**
- * The estimate as figures to scan (#3 of the UX pass): trials, hours, tokens
- * and judge calls, each a range from the first trial to every repeat. Same
- * numbers as `estimate`, whose sentence stays the chips' tooltip.
+ * The estimate as figures to scan: trials, hours, tokens and judge calls,
+ * each a range from the first trial to every repeat (a repeat is judged
+ * again). Same numbers as `estimate`, whose sentence stays the chips' tooltip.
  */
 export function estimateChips(form: RunForm, history: EvalsView["history"] | null, setCases: readonly EvalSetRowView[] = []): string[] {
   const { trials, worst } = estimate(form, history, setCases);
@@ -1024,10 +1029,11 @@ export function estimateChips(form: RunForm, history: EvalsView["history"] | nul
   const per = history?.trialSeconds ?? null;
   if (per === null) chips.push(`≤ ${range(hoursFigure(trials * form.trialMinutes * 60), hoursFigure(worst * form.trialMinutes * 60))} h at the cap`);
   else chips.push(`${range(hoursFigure(trials * per), hoursFigure(worst * per))} h`);
-  if (history?.trialTokens != null) chips.push(`${tokensFigure(trials * history.trialTokens)} tokens`);
+  if (history?.trialTokens != null) chips.push(`${range(tokensFigure(trials * history.trialTokens), tokensFigure(worst * history.trialTokens))} tokens`);
   const cases = form.source === "clerk" ? form.cap : form.source === "set" ? selectSetCases(setCases, form).length : 1;
   const judges = form.judges.length * cases;
-  chips.push(`${judges} judge call${judges === 1 ? "" : "s"}`);
+  const judgesWorst = judges * (1 + form.repeats);
+  chips.push(`${range(String(judges), String(judgesWorst))} judge call${judgesWorst === 1 ? "" : "s"}`);
   return chips;
 }
 
@@ -1039,20 +1045,40 @@ export function estimateChips(form: RunForm, history: EvalsView["history"] | nul
 export function runProgress(run: Pick<EvalRunView, "running" | "cases" | "source">): { done: number; total: number | null; label: string } | null {
   if (!run.running) return null;
   const done = run.cases.length;
-  const total = run.source.kind === "pr" ? 1
-    : run.source.kind === "set" && run.source.cases.length > 0 ? Math.max(done, run.source.cases.filter((id) => !(run.source as { unrunnable: { id: string }[] }).unrunnable.some((entry) => entry.id === id)).length)
-    : null;
+  const source = run.source;
+  let total: number | null = null;
+  if (source.kind === "pr") total = 1;
+  else if (source.kind === "set" && source.cases.length > 0) {
+    const unrunnable = new Set(source.unrunnable.map((entry) => entry.id));
+    total = Math.max(done, source.cases.filter((id) => !unrunnable.has(id)).length);
+  }
   const cases = (n: number) => `case${n === 1 ? "" : "s"}`;
   return { done, total, label: total === null ? `${done} ${cases(done)} done` : `${done} of ${total} ${cases(total)} done` };
 }
 
+/** An arm's mean panel score per axis over every case and judge; an axis nobody scored is left out. */
+function axisMeans(run: Pick<EvalRunView, "cases">, arm: string): Partial<Record<EvalAxis, number>> {
+  const means: Partial<Record<EvalAxis, number>> = {};
+  for (const axis of EVAL_AXES) {
+    const scores = run.cases.flatMap((entry) => entry.arms.filter((entry) => entry.arm === arm).flatMap((entry) => entry.axes.map((judge) => judge.scores[axis])))
+      .filter((score): score is number => score !== null);
+    if (scores.length > 0) means[axis] = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+  }
+  return means;
+}
+
+/** The smallest quality gap the headline calls a win: below it the arms read as tied. */
+const HEADLINE_TIE = 0.05;
+
 /**
- * A finished run's answer in one sentence (#5 of the UX pass): which arm the
- * panel scored higher, by how much and at what cost against the other, with
- * the noise floor's word on the gap and the guardrails' verdict when the run
- * has them. The pair is the guardrails' when present, else the first arm
- * against the best-scored other one. A gap under 0.05 is no winner. Null
- * while running or when fewer than two arms carry a panel score.
+ * A finished run's answer in one sentence: which arm the panel scored higher,
+ * by how much and at what cost against the other, with the noise floor's word
+ * on the gap and the guardrails' verdict when the run has them. The pair is
+ * the guardrails' when present, else the first arm against the best-scored
+ * other one. A gap under 0.05, or one the noise floor calls within, is no
+ * winner; an axis the winner trails on is named, so a mixed result never
+ * reads as a clean win. Null while running or when fewer than two arms carry
+ * a panel score.
  */
 export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "warn" | "muted" } | null {
   const plot = qualityCostPlot(run);
@@ -1069,19 +1095,25 @@ export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "war
   const q = (entry: QualityCostPoint) => (entry.quality ?? 0).toFixed(1);
   const guard = run.guardrails == null || run.guardrails.goals.length === 0 ? "" : ` Guardrails: ${run.guardrails.goals.map((goal) => `${goal.goal} ${goal.pass ? "pass" : "fail"}`).join(", ")}.`;
   const diff = (challenger.quality ?? 0) - (base.quality ?? 0);
-  if (Math.abs(diff) < 0.05) return { text: `No clear winner on quality: ${challenger.arm} ${q(challenger)}, ${base.arm} ${q(base)}.${guard}`, tone: "muted" };
-  const [winner, loser] = diff > 0 ? [challenger, base] : [base, challenger];
   const gap = run.noise?.gaps.find((entry) => (entry.arm === challenger.arm && entry.vs === base.arm) || (entry.arm === base.arm && entry.vs === challenger.arm));
   const verdict = gap?.judge.verdict;
-  const noise = verdict === "beyond" || verdict === "within" ? `, ${verdict} the noise floor` : "";
-  let cost = "";
+  if (Math.abs(diff) < HEADLINE_TIE) return { text: `No clear winner on quality: ${challenger.arm} ${q(challenger)}, ${base.arm} ${q(base)}.${guard}`, tone: "muted" };
+  if (verdict === "within") return { text: `No clear winner: ${challenger.arm} ${q(challenger)} against ${base.arm} ${q(base)} is within the noise floor.${guard}`, tone: "muted" };
+  const [winner, loser] = diff > 0 ? [challenger, base] : [base, challenger];
+  const noise = verdict === "beyond" ? ", beyond the noise floor" : "";
+  const winnerAxes = axisMeans(run, winner.arm);
+  const loserAxes = axisMeans(run, loser.arm);
+  const trails = EVAL_AXES.filter((axis) => winnerAxes[axis] !== undefined && loserAxes[axis] !== undefined && loserAxes[axis]! - winnerAxes[axis]! >= HEADLINE_TIE);
+  const mixed = trails.length === 0 ? "" : `, though it trails on ${trails.map((axis) => EVAL_AXIS_LABELS[axis]).join(", ")}`;
+  let cost = " (cost unknown)";
   if (winner.cost !== null && loser.cost !== null && loser.cost > 0) {
     const change = Math.round(((winner.cost - loser.cost) / loser.cost) * 100);
-    cost = change === 0 ? " at the same cost" : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${winner.costPartial || loser.costPartial ? " (partial)" : ""}`;
+    const partial = winner.costPartial || loser.costPartial ? " (partial)" : "";
+    cost = change === 0 ? ` at the same cost${partial}` : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${partial}`;
   }
   return {
-    text: `${winner.arm} beats ${loser.arm} on quality (${q(winner)} vs ${q(loser)}${noise})${cost}.${guard}`,
-    tone: verdict === "within" ? "warn" : "ok",
+    text: `${winner.arm} beats ${loser.arm} on quality (${q(winner)} vs ${q(loser)}${noise})${cost}${mixed}.${guard}`,
+    tone: trails.length > 0 ? "warn" : "ok",
   };
 }
 
@@ -1102,7 +1134,7 @@ export interface SetupStep { key: "cases" | "checks" | "noise" | "run"; label: s
 export const SETUP_MIN_CASES = 5;
 
 /**
- * The order a new test set is made useful in (#8 of the UX pass): enough
+ * The order a new test set is made useful in: enough
  * cases, each graded objectively (held-out tests or a check, not gates
  * alone), a fresh noise floor, and a first set run. Null once every step is
  * done, so an established set shows no checklist.

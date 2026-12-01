@@ -38,6 +38,7 @@ describe("buildPlan", () => {
     [{ prs: "" }, "Name the merged PR numbers"],
     [{ ticket: "oa-12" }, "The ticket is #<number>"],
     [{ arms: [] }, "Add at least one arm"],
+    [{ trialMinutes: 1 }, "The trial cap is 10 to 240 minutes"],
     [{ arms: [{ name: "a", lineup: "live", overlay: "" }] }, "not \"a\""],
     [{ arms: [{ name: "x", lineup: "live", overlay: "" }, { name: "x", lineup: "live", overlay: "" }] }, "Two arms are named x"],
     [{ arms: [{ name: "x", lineup: "live", overlay: "rel/dir" }] }, "absolute path"],
@@ -109,6 +110,7 @@ describe("buildPlan", () => {
     [{ since: "10/01/2026" }, "YYYY-MM-DD"],
     [{ since: "2026-02-30" }, "YYYY-MM-DD"],
     [{ arms: [] }, "Add at least one arm"],
+    [{ trialMinutes: 1 }, "The trial cap is 10 to 240 minutes"],
     [{ judges: [] }, "Add at least one judge"],
   ])("refuses a clerk plan it cannot send: %#", (over, why) => {
     const built = buildPlan(form({ source: "clerk", clerk: "clara", ...over }));
@@ -841,7 +843,6 @@ describe("proposalVerdictSummary", () => {
   });
 });
 
-// ---- Evals UX pass: inline field problems, pickers, the estimate chips, run headline, set checklist ----
 
 describe("slugArmName", () => {
   it("lowercases and turns runs of other characters into one dash, keeping a trailing one while typing", () => {
@@ -907,9 +908,9 @@ describe("judgingSummary", () => {
 });
 
 describe("estimateChips", () => {
-  it("turns the estimate into figures: trials, hours, tokens and judge calls", () => {
+  it("turns the estimate into ranges to every repeat: trials, hours, tokens and judge calls", () => {
     const history = { trialSeconds: 2520, trialTokens: 1_550_000, trials: 4 };
-    expect(estimateChips(form(), history)).toEqual(["2–6 trials", "1.4–4.2 h", "~3.1M tokens", "1 judge call"]);
+    expect(estimateChips(form(), history)).toEqual(["2–6 trials", "1.4–4.2 h", "3.1M–9.3M tokens", "1–3 judge calls"]);
   });
 
   it("falls back to the cap without history, and drops the range with no repeats", () => {
@@ -962,12 +963,21 @@ describe("runHeadline", () => {
   it("calls a gap under 0.05 a tie, and says where it sits against the noise floor", () => {
     expect(runHeadline(run(3.5, 3.52))?.text).toBe("No clear winner on quality: short 3.5, live 3.5.");
     const noise = { state: "fresh", gaps: [{ arm: "short", vs: "live", objective: { gap: null, verdict: null }, judge: { gap: 0.5, verdict: "within" } }] };
-    expect(runHeadline(run(3.4, 3.9, { noise } as unknown as Partial<EvalRunView>))).toEqual({ text: "short beats live on quality (3.9 vs 3.4, within the noise floor) at 18% lower cost.", tone: "warn" });
+    expect(runHeadline(run(3.4, 3.9, { noise } as unknown as Partial<EvalRunView>))).toEqual({ text: "No clear winner: short 3.9 against live 3.4 is within the noise floor.", tone: "muted" });
+    const beyond = { state: "fresh", gaps: [{ arm: "short", vs: "live", objective: { gap: null, verdict: null }, judge: { gap: 0.5, verdict: "beyond" } }] };
+    expect(runHeadline(run(3.4, 3.9, { noise: beyond } as unknown as Partial<EvalRunView>))?.text).toBe("short beats live on quality (3.9 vs 3.4, beyond the noise floor) at 18% lower cost.");
   });
 
   it("follows the guardrails' pair and appends their verdict per goal", () => {
     const guardrails = { baseline: "live", proposal: "short", goals: [{ goal: "quality", pass: true, conditions: [] }, { goal: "cost", pass: false, conditions: [] }] };
     expect(runHeadline(run(3.4, 3.9, { guardrails } as unknown as Partial<EvalRunView>))?.text).toBe("short beats live on quality (3.9 vs 3.4) at 18% lower cost. Guardrails: quality pass, cost fail.");
+  });
+
+  it("names an axis the winner trails on, and says when the cost is unknown or partial", () => {
+    const mixed = { ...scored("short", 4), axes: [{ judge: "opus", scores: { correctness: 4, scope: 3, tests: 4, maintainability: 4, review: 4 }, better: "" }] };
+    expect(runHeadline(run(3.5, 4, { cases: [entry({ arms: [scored("live", 3.5), mixed]})] }))).toEqual({ text: "short beats live on quality (3.8 vs 3.5) at 18% lower cost, though it trails on Scope.", tone: "warn" });
+    expect(runHeadline(run(3.4, 3.9, { totals: [total("live", null), total("short", null)] }))?.text).toBe("short beats live on quality (3.9 vs 3.4) (cost unknown).");
+    expect(runHeadline(run(3.4, 3.9, { totals: [total("live", 40), { ...total("short", 32.8), costPartial: true }] }))?.text).toBe("short beats live on quality (3.9 vs 3.4) at 18% lower cost (partial).");
   });
 
   it("is null while running, with fewer than two scored arms, or no panel score", () => {
@@ -1011,7 +1021,7 @@ describe("setupChecklist", () => {
   });
 });
 
-describe("attentionCount and passedProposals", () => {
+describe("attentionCount and openablePrCount", () => {
   it("adds the improver's set suggestions, the cases to calibrate and the saturated ones", () => {
     const view = { cases: [row({ saturation: { saturated: true, passes: 3, window: 3 } }), row()], calibrationSuggestions: [{}, {}] } as unknown as EvalSetView;
     const proposals = [{ kind: "case", status: "suggested" }, { kind: "prompt-overlay", status: "suggested" }, { kind: "check", status: "confirmed" }] as unknown as EvalProposalRowView[];

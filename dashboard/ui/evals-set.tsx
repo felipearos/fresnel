@@ -14,7 +14,7 @@
  * summary-only project edits notes blind. Every decision is in `evals-model.ts`.
  */
 import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Ellipsis, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -63,6 +63,7 @@ import {
   type SetupStep,
 } from "./evals-model";
 import { Quiet } from "./label";
+import { screenProject } from "./screen-project";
 import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals } from "./use-reads";
 
 const Field = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
@@ -554,20 +555,50 @@ const STEP_MARK: Record<SetupStep["state"], { Icon: typeof Circle; className: st
   todo: { Icon: Circle, className: "text-muted-foreground" },
 };
 
+const StepIcon = ({ state }: { state: SetupStep["state"] }) => {
+  const { Icon } = STEP_MARK[state];
+  return <Icon aria-hidden="true" className="size-3.5" />;
+};
+
+/** Where a project remembers its set was ready once: a checklist that came back over a stale floor would only nag. */
+const readyKey = (project: string | null): string => `ralph.evals.setReady.${project ?? "_"}`;
+
+function loadReady(project: string | null): boolean {
+  try {
+    return localStorage.getItem(readyKey(project)) === "1";
+  } catch {
+    // Storage blocked: the checklist shows whenever the set is not ready.
+    return false;
+  }
+}
+
+function saveReady(project: string | null): void {
+  try {
+    localStorage.setItem(readyKey(project), "1");
+  } catch {
+    // Storage blocked: the checklist just comes back on the next unready read.
+  }
+}
+
 /**
  * Get this set ready: the order a new set becomes useful in (cases, checks,
  * the noise floor, a first run), each step with the button that does it.
- * Gone once every step is done (`setupChecklist` is then null).
+ * Gone once every step is done (`setupChecklist` is then null), and for good
+ * after that or after Hide: a stale floor or a retired case later should not
+ * bring a beginner's checklist back to an established set.
  */
-function SetupChecklist({ steps, onAdd, onMeasure }: { steps: SetupStep[]; onAdd: () => void; onMeasure: () => void }) {
+function SetupChecklist({ steps, onAdd, onMeasure, onHide }: { steps: SetupStep[]; onAdd: () => void; onMeasure: () => void; onHide: () => void }) {
   return (
     <Card className="gap-2 py-4 shadow-none">
-      <CardHeader className="px-5"><CardTitle className="text-sm">Get this set ready</CardTitle></CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between px-5">
+        <CardTitle className="text-sm">Get this set ready</CardTitle>
+        <Button size="xs" variant="ghost" onClick={onHide}>Hide</Button>
+      </CardHeader>
       <CardContent className="px-5">
         <ol className="space-y-1.5 text-sm">
           {steps.map((step, index) => (
             <li key={step.key} className={cn("flex flex-wrap items-center gap-2", STEP_MARK[step.state].className)}>
-              {(() => { const { Icon } = STEP_MARK[step.state]; return <Icon aria-hidden="true" className="size-3.5" />; })()}
+              <StepIcon state={step.state} />
               <span>{index + 1}. {step.label}</span>
               {step.detail !== null && <span className="text-xs text-muted-foreground">({step.detail})</span>}
               {step.key === "cases" && step.state !== "done" && <Button size="xs" variant="outline" onClick={onAdd}>Add case</Button>}
@@ -595,14 +626,25 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   const { read: proposalsRead, refresh: refreshProposals } = useEvalProposals();
   const [sheet, setSheet] = useState<"add" | "noise" | null>(null);
   const [attentionOpen, setAttentionOpen] = useState(false);
+  const project = screenProject();
+  const [ready, setReady] = useState(() => loadReady(project));
+  const hideChecklist = (): void => { saveReady(project); setReady(true); };
+  const loaded = read.state === "loading" ? null : read.data;
+  // A set that reaches ready is remembered, so the checklist stays gone (see SetupChecklist).
+  useEffect(() => {
+    if (!ready && loaded != null && loaded.problem === null && setupChecklist(loaded) === null) {
+      saveReady(project);
+      setReady(true);
+    }
+  }, [ready, loaded, project]);
   if (read.state === "loading") return <Skeleton className="h-64" />;
   const view = read.data;
   // The arm count and panel come from the evals view; before it is in, the card opens on 3 and the default panel.
   const evals = evalsRead.state === "loading" ? null : evalsRead.data;
-  const proposals = proposalsRead.state !== "loading" && proposalsRead.data !== null ? proposalsRead.data.proposals : [];
+  const proposals = proposalsRead.state === "loading" ? [] : proposalsRead.data?.proposals ?? [];
   const saturatedCount = (view?.cases ?? []).filter((row) => saturationNote(row) !== null).length;
   const attention = attentionCount(view, proposals);
-  const steps = view === null || view.problem !== null ? null : setupChecklist(view);
+  const steps = ready || view === null || view.problem !== null ? null : setupChecklist(view);
   const noiseState = view?.noiseFloor?.state ?? "missing";
   return (
     <div className="space-y-4">
@@ -635,7 +677,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
         </Alert>
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
-      {steps !== null && <SetupChecklist steps={steps} onAdd={() => setSheet("add")} onMeasure={() => setSheet("noise")} />}
+      {steps !== null && <SetupChecklist steps={steps} onAdd={() => setSheet("add")} onMeasure={() => setSheet("noise")} onHide={hideChecklist} />}
       {attention > 0 && (
         <Collapsible open={attentionOpen} onOpenChange={setAttentionOpen} className="rounded-md border border-status-warn/40 px-4 py-2">
           <CollapsibleTrigger className="group flex w-full items-center gap-1.5 text-left text-sm">
