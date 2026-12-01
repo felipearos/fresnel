@@ -400,6 +400,9 @@ describe("the buttons", () => {
       expect(controls.unblock.enabled).toBe(false);
     }
     expect(chatControls(ready({ handingBack: true }), false).unblock.why).toBe("handing back to the loop");
+    // Retry after asking about dirty files waits for that answer: the server refuses a handback mid-turn.
+    expect(chatControls(ready({ status: "running" }), false).post).toEqual({ enabled: false, why: "the agent is answering" });
+    expect(chatControls(ready(), false).post.enabled).toBe(true);
   });
 
   it("ends everything on a withheld or closed chat", () => {

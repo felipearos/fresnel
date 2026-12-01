@@ -50,6 +50,7 @@ import {
   type AnswerBlock,
   type ChatPending,
   type ChatControls,
+  type Control,
   type ChatState,
   type Entry,
   type StatusTone,
@@ -600,12 +601,14 @@ function StopAndFix({
 /** How the latest handback went, with the next thing to do from there. */
 function HandbackAnswer({
   result,
+  post,
   loopHref,
   onRetry,
   onAskAbout,
   onClose,
 }: {
   result: HandbackResult;
+  post: Control;
   loopHref: string;
   onRetry: () => void;
   onAskAbout: (text: string) => void;
@@ -662,7 +665,7 @@ function HandbackAnswer({
             <MessageSquare /> Ask {result.loop} about them
           </Button>
         )}
-        <Button size="xs" variant="outline" onClick={onRetry}>
+        <Button size="xs" variant="outline" disabled={!post.enabled} title={post.why ?? undefined} onClick={onRetry}>
           <RotateCcw /> Retry
         </Button>
       </div>
@@ -676,6 +679,7 @@ function HandbackAnswer({
  */
 function Handback({
   state,
+  post,
   loop,
   loopHref,
   onEdit,
@@ -685,6 +689,7 @@ function Handback({
   onClose,
 }: {
   state: ChatState;
+  post: Control;
   loop: string;
   loopHref: string;
   onEdit: (text: string) => void;
@@ -739,7 +744,7 @@ function Handback({
                   <li>write a journal entry and restart {loop}</li>
                 </ul>
               </div>
-              <Button className="w-full" size="sm" disabled={stage.text.trim() === ""} onClick={onConfirm}>
+              <Button className="w-full" size="sm" disabled={stage.text.trim() === "" || !post.enabled} title={post.why ?? undefined} onClick={onConfirm}>
                 Post &amp; resume {loop}
               </Button>
             </>
@@ -765,7 +770,7 @@ function Handback({
           ))}
         </ol>
       )}
-      {stage.stage === "answered" && <HandbackAnswer result={stage.result} loopHref={loopHref} onRetry={onConfirm} onAskAbout={onAskAbout} onClose={onClose} />}
+      {stage.stage === "answered" && <HandbackAnswer result={stage.result} post={post} loopHref={loopHref} onRetry={onConfirm} onAskAbout={onAskAbout} onClose={onClose} />}
     </div>
   );
 }
@@ -942,6 +947,7 @@ export function ChatSheet({
               ) : (
                 <Handback
                   state={state}
+                  post={controls.post}
                   loop={loop}
                   loopHref={loopHref}
                   onEdit={(text) => dispatch({ type: "handback-edit", text })}

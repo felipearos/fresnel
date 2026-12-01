@@ -624,6 +624,12 @@ export interface ChatControls {
   /** Why Fix is locked on a running loop, said under the mode switch rather than only on hover; null otherwise. */
   fixHint: string | null;
   unblock: Control;
+  /**
+   * Post & resume and Retry, once the summary is written: held while a turn
+   * or another request is in flight, which the server refuses a handback
+   * during (409) — the operator may have asked the agent about dirty files.
+   */
+  post: Control;
   /** Unblock & resume is waiting for the agent's first answer, which the panel says in words under it. */
   unblockNeedsChat: boolean;
   /** The chat cannot go on (withheld, closed, swept, or never started): the panel offers a new one instead of a composer. */
@@ -718,7 +724,9 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
         ? { tone: "warn", text: fixWhileLive }
         : null;
 
-  return { composer, fix, ask, stopAndFix, fixHint, unblock, unblockNeedsChat, ended, banner };
+  const post = blocked !== null ? off(blocked) : on;
+
+  return { composer, fix, ask, stopAndFix, fixHint, unblock, post, unblockNeedsChat, ended, banner };
 }
 
 /**
