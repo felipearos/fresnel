@@ -14,7 +14,9 @@
  *     it: setup switches a project's main checkout to its setup branch, which
  *     would change the harness under every running loop. Another clone of the
  *     same repo is an ordinary project.
- *   - GitHub add clones `owner/name` into `~/<name>` with `gh repo clone`,
+ *   - GitHub add clones `owner/name` into `<parent>/<name>` with `gh repo clone`,
+ *     where `parent` is the operator's choice or the folder most registered
+ *     projects sit in (else `~`),
  *     then is exactly a local add. It never clones over anything: when the
  *     target exists it refuses and names the checkout, which can be registered
  *     as a local project instead — unless the target is the harness, which is
@@ -57,6 +59,7 @@ import {
   type FolderPickResult,
   type GithubRepoView,
   type ProjectSetupView,
+  type ProjectSourcesView,
   type ProjectStatus,
   type ProjectView,
   type SetupDefaultsView,
@@ -87,6 +90,7 @@ import {
   type OnboardingAdapter,
 } from "./onboarding-adapter";
 import { ProjectRegistryError, projectIdFor, type ProjectRegistry } from "./projects";
+import { defaultCloneParent, expandHome, scanCheckouts } from "./checkout-scan";
 
 /** A refusal with its HTTP status and a name the page can branch on. */
 export class OnboardingError extends Error {
@@ -103,7 +107,10 @@ export class OnboardingError extends Error {
 
 export interface Onboarding {
   addLocal(path: string): Promise<AddProjectResult>;
-  addFromGithub(repo: string): Promise<AddProjectResult>;
+  /** Clone into `<parent>/<name>`; `parent` defaults to `sources().cloneParent`. */
+  addFromGithub(repo: string, parent?: string | null): Promise<AddProjectResult>;
+  /** The checkouts found on this host and where a clone lands by default. */
+  sources(): Promise<ProjectSourcesView>;
   githubRepos(): Promise<GithubRepoView[]>;
   /** The folder chosen in the host's folder dialog, or null when it was closed. */
   pickFolder(): Promise<FolderPickResult>;
@@ -293,7 +300,9 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     }
   };
 
-  const addLocal = async (path: string): Promise<AddProjectResult> => {
+  const addLocal = async (typed: string): Promise<AddProjectResult> => {
+    // `~/widget` is what an operator types; it means the host's home.
+    const path = expandHome(typed, adapter.home);
     if (!isAbsolute(path)) {
       throw new OnboardingError(422, "RelativePath", `a project path must be absolute; got '${path}'`);
     }
@@ -307,10 +316,31 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return register(resolve(path), "local");
   };
 
-  const addFromGithub = async (repo: string): Promise<AddProjectResult> => {
+  const cloneParent = (): string =>
+    defaultCloneParent(
+      registry
+        .list()
+        .map((entry) => entry.path)
+        .filter((path) => !isHarness(path)),
+      adapter.home,
+    );
+
+  const addFromGithub = async (repo: string, typedParent?: string | null): Promise<AddProjectResult> => {
     if (!GITHUB_REPO.test(repo)) throw new OnboardingError(422, "InvalidRepo", `'${repo}' is not 'owner/name'`);
     refuseReadOnly(registry);
-    const target = join(adapter.home, repo.split("/")[1]!);
+    const parent = typedParent === undefined || typedParent === null ? cloneParent() : expandHome(typedParent, adapter.home);
+    if (!isAbsolute(parent)) {
+      throw new OnboardingError(422, "RelativePath", `the folder to clone into must be absolute; got '${typedParent}'`);
+    }
+    let parentIsDirectory = false;
+    try {
+      parentIsDirectory = statSync(parent).isDirectory();
+    } catch {
+      // Missing: refused below.
+    }
+    // Never made here: a typo'd folder should be named, not created.
+    if (!parentIsDirectory) throw new OnboardingError(422, "NoSuchDirectory", `no directory at ${parent} to clone into`);
+    const target = join(resolve(parent), repo.split("/")[1]!);
     // Never offered as the existing checkout to register.
     if (isHarness(target)) {
       refuseHarness(target, `Clone ${repo} into another directory and add it as a local checkout instead.`);
@@ -332,6 +362,18 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     const list = await gh(adapter.home, SURFACE.gh.repoList);
     if (!succeeded(list)) throw new OnboardingError(502, "GithubUnavailable", `gh repo list: ${failureOf(list, "gh repo list")}`);
     return parseRepoList(list.stdout);
+  };
+
+  const sources = async (): Promise<ProjectSourcesView> => {
+    const registered = registry.list();
+    const home = resolve(adapter.home);
+    // Home, a usual projects folder, and wherever registered projects sit,
+    // so a checkout beside one already added is found however deep it is.
+    const roots = [home, join(home, "Projects"), ...registered.map((entry) => dirname(entry.path))];
+    const checkouts = scanCheckouts(roots)
+      .filter((path) => !isHarness(path))
+      .map((path) => ({ path, registered: registered.find((entry) => physical(entry.path) === physical(path))?.id ?? null }));
+    return { home, cloneParent: cloneParent(), checkouts };
   };
 
   const pickFolder = async (): Promise<FolderPickResult> => {
@@ -616,7 +658,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { saved: true };
   };
 
-  return { addLocal, addFromGithub, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker };
+  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker };
 }
 
 /** The connector's request, refused with the field at fault; the token itself is never quoted. */

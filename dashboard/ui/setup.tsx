@@ -4,7 +4,7 @@
  * logic is in `onboarding-model.ts`; validation is `project-config`'s, run by
  * the server.
  */
-import { CheckCircle2, ExternalLink, File, FolderGit2, GitBranch, GitPullRequest, KeyRound, Loader2, Repeat2, type LucideIcon } from "lucide-react";
+import { ArrowRight, CheckCircle2, ExternalLink, File, FolderGit2, GitBranch, GitPullRequest, KeyRound, Loader2, Repeat2, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -65,7 +65,7 @@ export function SetupPanel({ setup, onSubmitted }: { setup: ProjectSetupView; on
       </Card>
     );
   }
-  return <SetupFormCard baseBranch={panel.baseBranch} onSubmitted={onSubmitted} />;
+  return <SetupFormCard project={setup.project} baseBranch={panel.baseBranch} onSubmitted={onSubmitted} />;
 }
 
 type FieldKey = Exclude<keyof SetupForm, "gates" | "secretsRunner" | "secretsFile">;
@@ -169,7 +169,7 @@ const loopCount = (form: SetupForm): string => {
   return count === 0 ? "" : ` · ${count} loop${count === 1 ? "" : "s"}`;
 };
 
-function SetupFormCard({ baseBranch, onSubmitted }: { baseBranch: string; onSubmitted: () => void }) {
+function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; baseBranch: string; onSubmitted: () => void }) {
   const [defaults, setDefaults] = useState<Record<string, unknown> | null>(null);
   const [form, setForm] = useState<SetupForm | null>(null);
   const [problems, setProblems] = useState<string[] | null>(null);
@@ -243,9 +243,31 @@ function SetupFormCard({ baseBranch, onSubmitted }: { baseBranch: string; onSubm
 
   return (
     <Card>
+      {/* The next step after adding a project, said as one: what setup is and what follows it, before the details. */}
       <CardHeader>
-        <CardTitle>Set up this project</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <ArrowRight aria-hidden className="size-4 text-status-info" />
+          Next: set up {project}
+        </CardTitle>
         <CardDescription className="grid gap-3">
+          <p className="text-foreground/85">
+            Choose its checks, loops and tracker. Ralph opens a setup PR, and agents start once it merges.
+          </p>
+          {form !== null && !setup.disabled && (
+            <Button
+              type="button"
+              size="sm"
+              className="justify-self-start"
+              onClick={() => {
+                const first = document.getElementById("setup-repo");
+                first?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+                first?.focus({ preventScroll: true });
+              }}
+            >
+              Start setup
+              <ArrowRight />
+            </Button>
+          )}
           <p>
             No <code className="font-mono text-foreground/85">.ralph/config.json</code> on{" "}
             <code className="font-mono text-foreground/85">origin/{baseBranch}</code> yet. Opening the setup PR writes:

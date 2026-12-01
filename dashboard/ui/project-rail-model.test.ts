@@ -102,6 +102,33 @@ describe("the project rail", () => {
     expect(rail.live[0]!.agents).toHaveLength(6);
   });
 
+  it("wears a moon on an asleep project, says since when and why, and calls a working agent still finishing", () => {
+    const since = "2026-10-28T14:02:00Z";
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [
+        health("acme", [agent("ralph", { loopStatus: "running", stage: "iteration", lastEvent: "phase" }), agent("rafa")], {
+          sleep: { since, why: "deploy freeze" },
+        }),
+        health("dormant", [agent("ralph", dead)], { sleep: null }),
+      ],
+      selectedLoops: [loop({})],
+      selectedSleep: { since, why: null },
+      onFloor: false,
+      formatInstant: () => "14:02",
+    });
+    const tile = (id: string) => [...rail.live, ...rail.dormant].find((entry) => entry.id === id)!;
+    expect(tile("acme")).toMatchObject({
+      asleep: { since, why: "deploy freeze" },
+      lines: ["acme", "Asleep since 14:02 — deploy freeze", "1 still finishing · 1 idle", expect.any(String)],
+    });
+    expect(tile("loggd")).toMatchObject({ asleep: { since, why: null }, lines: ["loggd", "Asleep since 14:02", "1 still finishing"] });
+    expect(tile("dormant").asleep).toBeNull();
+    expect(tile("fresh").asleep).toBeNull();
+  });
+
   it("lights no project on the floor, and opens a project's agents from it", () => {
     const rail = railView({ projects, selected: "loggd", rest: "/factory", health: [], selectedLoops: [], onFloor: true });
     expect([...rail.live, ...rail.dormant].find((tile) => tile.id === "loggd")).toMatchObject({ active: false, href: "/p/loggd/" });

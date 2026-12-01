@@ -277,17 +277,27 @@ Every page lives under `/p/:project/…` and every API route under
 `/api/p/:project/…`; an unknown project is a 404. Unscoped legacy URLs keep
 working: a page (`/loops/rafa`, `/usage`, …) redirects into the first
 registered project, and an API path (`/api/loops`, …) is answered as that
-project's. `/` opens the project last used in this browser. The sidebar header
-is the project switcher; its last item, **Add project**, opens a dialog with
-two tabs:
+project's. `/` opens the project last used in this browser; with none
+registered it asks where the first one is (on this machine or on GitHub) and
+opens the dialog on that tab. **Add project** — the dashed tile right after
+the projects in the rail, the floor's header button, or the `a` key — opens a
+dialog with two tabs:
 
-- **Local** registers a git checkout by absolute path. A relative path, a
-  missing or non-git directory, and a project already registered are refused
-  with the reason. A second repo with the same directory name gets `<name>-2`.
-- **GitHub** lists repos with `gh repo list`, or takes a pasted `owner/name`,
-  and clones with `gh repo clone` into `~/<name>`. If that directory exists it
-  clones nothing and offers to register the existing checkout as a local
-  project instead. After the clone it is exactly a local add.
+- **Local** lists the git checkouts found on this host (a bounded scan of
+  `~`, `~/Projects` and the folders registered projects sit in, three levels
+  deep; ones already added are marked) and takes a path, absolute or `~/…`.
+  A relative path, a missing or non-git directory, and a project already
+  registered are refused with the reason, under the field. A second repo with
+  the same directory name gets `<name>-2`.
+- **GitHub** lists repos with `gh repo list`, or takes a pasted `owner/name` or
+  GitHub URL, and clones with `gh repo clone` into `<folder>/<name>`, where
+  the folder is the one most registered projects sit in (else `~`) unless
+  **Change** names another. If the target exists it clones nothing and offers
+  to register the existing checkout as a local project instead. After the
+  clone it is exactly a local add.
+
+A toast says the project was added, and its page leads with the setup form
+when it has no Ralph config yet.
 
 Adding projects does not multiply the dashboard's cost. Only the project the
 page shows gets the **full snapshot** (`gh` issues, frontier, claims, usage
@@ -438,16 +448,22 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `GET /api/projects` — `{ projects: [{ id, path, addedAt, source }] }`, in
   registration order.
 - `GET /api/projects/health?selected=<id>` — `{ selected, projects: [{ project,
-  readAt, health, needsYou, needs: [{ loop, reason }], loops, running, problem
-  }] }`: every registered project but `selected`, in registration order, from
+  readAt, health, needsYou, needs: [{ loop, reason }], loops, running, problem,
+  sleep }] }`: every registered project but `selected`, in registration order, from
   the local health read (no `gh`, cached 30s per project; while another
   project's page streams, that project's hub re-reads it on change and
   refreshes the cache, #729). `reason` is
   `approval`, `blocked` or `errored`. A project that cannot be read is
-  `unknown` with its `problem`, never a failed response. Served at the top
-  level, not per project.
-- `POST /api/projects` — `{ source: "local", path }` or
-  `{ source: "github", repo }`; 201 `{ project, status }`, or a refusal
+  `unknown` with its `problem`, never a failed response. `sleep` is
+  `{ since, why }` while the project is asleep (the rail's moon), null awake,
+  and absent when the sleep CLI could not be read; it is cached with the
+  health, and a sleep or wake from the page drops that cache. Served at the
+  top level, not per project.
+- `GET /api/projects/sources` — `{ home, cloneParent, checkouts: [{ path,
+  registered }] }`: the checkouts the add dialog offers and the folder a clone
+  lands in by default. Local only.
+- `POST /api/projects` — `{ source: "local", path }` (absolute or `~/…`) or
+  `{ source: "github", repo, parent? }` (`parent`: the folder to clone into); 201 `{ project, status }`, or a refusal
   `{ error, message }` (`path` on `CloneTargetExists`). `status` is null when
   the project registered but its setup state could not be read.
 - `GET /api/github/repos` — `{ repos: [{ nameWithOwner, description, isPrivate }] }`.

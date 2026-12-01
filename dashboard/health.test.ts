@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { coderRoster } from "./contracts";
 import type { LocalSnapshot, LoopStatus } from "./contracts";
 import type { ControlStatusRead, ControlStatusView } from "./control-adapter";
-import { cachedRead, needsYouFor, problemKindOf, projectHealth, readProjectHealth, type HealthLoop } from "./health";
+import { cachedRead, healthSleep, needsYouFor, problemKindOf, projectHealth, readProjectHealth, type HealthLoop } from "./health";
 import { accountPlan } from "./usage";
 
 const AT = "2026-09-23T12:00:00.000Z";
@@ -170,6 +170,31 @@ describe("reading a project's health", () => {
   });
 });
 
+describe("a project's sleep on its health", () => {
+  const awake = { asleep: false, since: null, why: null, by: null, problem: null };
+  const asleep = { asleep: true, since: AT, why: "deploy freeze", by: "dashboard", problem: null };
+
+  it("is the since and why while asleep, null while awake, and absent when unreadable", () => {
+    expect(healthSleep(asleep)).toEqual({ since: AT, why: "deploy freeze" });
+    expect(healthSleep(awake)).toBeNull();
+    expect(healthSleep({ ...awake, problem: "bun not found" })).toBeUndefined();
+  });
+
+  it("rides on the health read, and a sleep read that throws costs only the moon", async () => {
+    const base = { project: "widgets", local: async (): Promise<LocalSnapshot> => ({ loops: [] }) as unknown as LocalSnapshot, controlStatus: async () => ({ kind: "none" }) as ControlStatusRead };
+    expect((await readProjectHealth({ ...base, sleep: async () => asleep })).sleep).toEqual({ since: AT, why: "deploy freeze" });
+    expect((await readProjectHealth({ ...base, sleep: async () => awake })).sleep).toBeNull();
+    const failed = await readProjectHealth({
+      ...base,
+      sleep: async () => {
+        throw new Error("spawn failed");
+      },
+    });
+    expect(failed).not.toHaveProperty("sleep");
+    expect(failed.health).toBe("idle");
+  });
+});
+
 describe("a cached read", () => {
   it("serves one read per TTL, shares one in flight, and retries after a failure", async () => {
     let nowMs = 0;
@@ -214,6 +239,30 @@ describe("a cached read", () => {
     expect(await read()).toBe(7);
     nowMs = 39_999;
     expect(await read()).toBe(7);
+  });
+
+  it("reads afresh after an invalidate, and a read out at the time does not cache its older answer", async () => {
+    let reads = 0;
+    let release = (_value: number): void => undefined;
+    const read = cachedRead(
+      () =>
+        new Promise<number>((resolve) => {
+          reads += 1;
+          release = resolve;
+        }),
+      30_000,
+      () => 0,
+    );
+    const first = read();
+    read.invalidate();
+    release(1);
+    expect(await first).toBe(1);
+    const second = read();
+    expect(reads).toBe(2);
+    release(2);
+    expect(await second).toBe(2);
+    expect(await read()).toBe(2);
+    expect(reads).toBe(2);
   });
 });
 

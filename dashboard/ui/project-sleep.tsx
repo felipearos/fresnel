@@ -9,7 +9,7 @@
  * needs no confirmation; it only lets them go on. Local only, like the route:
  * the remote page reads nothing here and so draws nothing.
  */
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -19,8 +19,35 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
-import { settleToggle, SLEEP_EXPLANATION, sleepBody, sleepState, WAKE_BODY, whyHint } from "./project-sleep-model";
+import { asleepLine, settleToggle, SLEEP_EXPLANATION, sleepBody, sleepState, WAKE_BODY, whyHint } from "./project-sleep-model";
+import { toast } from "./toast";
 import { useProjectSleep } from "./use-reads";
+
+/** A project's sleep as the rail and the floor know it: asleep since when and why, null awake, undefined unread. */
+export type KnownSleep = { since: string; why: string | null } | null | undefined;
+
+/**
+ * Every project's sleep for the rail and the floor's cards, from reads the
+ * page already makes: the health read carries the other projects', and the
+ * selected one's comes from the read its banner polls. `refresh` re-reads
+ * both after a sleep or wake, so the moon moves at once.
+ */
+export interface ProjectSleeps {
+  of: (project: string) => KnownSleep;
+  refresh: () => void;
+}
+export const ProjectSleepsContext = createContext<ProjectSleeps>({ of: () => undefined, refresh: () => undefined });
+export const useProjectSleeps = (): ProjectSleeps => useContext(ProjectSleepsContext);
+
+/** What a sleep says once it lands: sleep is soft, so the toast says when it takes hold. */
+const sleptToast = (project: string): void => {
+  toast({
+    tone: "info",
+    title: `${project} is asleep`,
+    description: "Agents finish their current iteration, then wait until you wake the project.",
+    key: `sleep:${project}`,
+  });
+};
 
 /**
  * The confirmation a sleep asks for, with its optional reason. Shared by the
@@ -31,10 +58,13 @@ export function ProjectSleepDialog({
   project,
   open,
   onOpenChange,
+  onSettled,
 }: {
   project: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** After the sleep was asked for, whatever came of it: the rail and floor re-read. */
+  onSettled?: () => void;
 }) {
   const { refresh } = useProjectSleep(project);
   const command = useCommand("/api/sleep");
@@ -52,9 +82,12 @@ export function ProjectSleepDialog({
     const result = await command.send<ProjectSleepView>(sleepBody(why), { project });
     // Read again whatever the answer: a failed write may still have landed.
     refresh();
+    onSettled?.();
     const settled = settleToggle(true, result);
-    if (settled.ok) close();
-    else setFailure(settled.message);
+    if (settled.ok) {
+      sleptToast(project);
+      close();
+    } else setFailure(settled.message);
   };
 
   return (
@@ -96,21 +129,29 @@ export function ProjectSleepDialog({
   );
 }
 
-/** Wake `project`, settled to a failure message or null. Needs no confirmation: it only lets the agents go on. */
-export async function wakeProject(project: string, refresh: () => void): Promise<string | null> {
+/**
+ * Wake `project`, and say how it went in a toast: woken, or why not. Needs no
+ * confirmation: it only lets the agents go on. Answers whether it woke.
+ */
+export async function wakeProject(project: string, refresh: () => void): Promise<boolean> {
   const result = await send<ProjectSleepView>("/api/sleep", WAKE_BODY, { project });
   refresh();
   const settled = settleToggle(false, result);
-  return settled.ok ? null : settled.message;
+  toast(
+    settled.ok
+      ? { tone: "success", title: `${project} is awake`, description: "Agents go on with their next iteration.", key: `sleep:${project}` }
+      : { tone: "error", title: `${project} did not wake`, description: settled.message, key: `sleep:${project}` },
+  );
+  return settled.ok;
 }
 
 export function ProjectSleepToggle({ project }: { project: string }) {
   const { read, refresh } = useProjectSleep(project);
+  const sleeps = useProjectSleeps();
   const state = sleepState(read);
   const { disabled, why } = useCommandAvailability("/api/sleep");
   const [confirming, setConfirming] = useState(false);
   const [waking, setWaking] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
 
   if (state.kind === "hidden") return null;
   if (state.kind === "unknown") {
@@ -122,30 +163,22 @@ export function ProjectSleepToggle({ project }: { project: string }) {
   }
   if (state.kind === "asleep") {
     return (
-      <span className="flex items-center gap-2">
-        {failure !== null && (
-          <span className="max-w-64 truncate text-xs text-status-bad" title={failure}>
-            {failure}
-          </span>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={waking || disabled}
-          title={why ?? "Let every agent go on with its next iteration"}
-          onClick={() => {
-            setFailure(null);
-            setWaking(true);
-            void wakeProject(project, refresh).then((message) => {
-              setWaking(false);
-              setFailure(message);
-            });
-          }}
-        >
-          <Sun className="size-3.5" />
-          {waking ? "Waking…" : "Wake project"}
-        </Button>
-      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={waking || disabled}
+        title={why ?? "Let every agent go on with its next iteration"}
+        onClick={() => {
+          setWaking(true);
+          void wakeProject(project, () => {
+            refresh();
+            sleeps.refresh();
+          }).then(() => setWaking(false));
+        }}
+      >
+        <Sun className="size-3.5" />
+        {waking ? "Waking…" : "Wake project"}
+      </Button>
     );
   }
   return (
@@ -155,15 +188,12 @@ export function ProjectSleepToggle({ project }: { project: string }) {
         variant="outline"
         disabled={disabled}
         title={why ?? "Pause every agent of the project at its next iteration boundary"}
-        onClick={() => {
-          setFailure(null);
-          setConfirming(true);
-        }}
+        onClick={() => setConfirming(true)}
       >
         <Moon className="size-3.5" />
         Sleep project
       </Button>
-      <ProjectSleepDialog project={project} open={confirming} onOpenChange={setConfirming} />
+      <ProjectSleepDialog project={project} open={confirming} onOpenChange={setConfirming} onSettled={sleeps.refresh} />
     </>
   );
 }
@@ -208,6 +238,53 @@ export function ProjectSleepMenuItems({
           {state.kind === "unknown" ? "Sleep unreadable" : state.kind === "hidden" ? "Checking sleep…" : "Sleep project…"}
         </ContextMenuItem>
       )}
+    </>
+  );
+}
+
+/**
+ * Sleep… / Wake on a floor card: the visible way in, beside the rail's
+ * right-click menu, so it works on touch and without knowing the menu is
+ * there. Reads the sleep the page already has; draws nothing until it is
+ * known, nor on the remote page, whose sleep route is local only.
+ */
+export function ProjectSleepButton({ project }: { project: string }) {
+  const sleeps = useProjectSleeps();
+  const known = sleeps.of(project);
+  const { disabled } = useCommandAvailability("/api/sleep");
+  const [confirming, setConfirming] = useState(false);
+  const [waking, setWaking] = useState(false);
+  if (disabled || known === undefined) return null;
+  if (known !== null) {
+    return (
+      <span className="flex items-center gap-2">
+        <span className="inline-flex items-center gap-1 text-xs text-status-info" title={asleepLine(known)}>
+          <Moon aria-hidden className="size-3" />
+          Asleep
+        </span>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={waking}
+          title="Let every agent go on with its next iteration"
+          onClick={() => {
+            setWaking(true);
+            void wakeProject(project, sleeps.refresh).then(() => setWaking(false));
+          }}
+        >
+          <Sun />
+          {waking ? "Waking…" : "Wake"}
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <>
+      <Button size="xs" variant="ghost" title="Pause every agent of the project at its next iteration boundary" onClick={() => setConfirming(true)}>
+        <Moon />
+        Sleep…
+      </Button>
+      {confirming && <ProjectSleepDialog project={project} open onOpenChange={setConfirming} onSettled={sleeps.refresh} />}
     </>
   );
 }

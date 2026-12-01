@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   addRequest,
   cloneTarget,
+  fieldRefusal,
+  pathOf,
+  readAs,
+  repoOf,
+  tildify,
   configFromForm,
   filterRepos,
   formFromConfig,
@@ -25,15 +30,58 @@ import {
 } from "./onboarding-model";
 
 describe("the add-project request", () => {
-  it("sends an absolute local path, and explains a relative or empty one", () => {
+  it("sends an absolute or ~ local path, and explains a relative or empty one", () => {
     expect(addRequest("local", " /home/me/widget ")).toEqual({ body: { source: "local", path: "/home/me/widget" } });
-    expect(addRequest("local", "widget")).toEqual({ error: "The path must be absolute, starting with /." });
+    expect(addRequest("local", "~/widget/")).toEqual({ body: { source: "local", path: "~/widget" } });
+    expect(addRequest("local", "file:///home/me/widget")).toEqual({ body: { source: "local", path: "/home/me/widget" } });
+    expect(addRequest("local", "widget")).toEqual({ error: "Use a full path, starting with / or ~/." });
+    expect(addRequest("local", "~other/widget")).toMatchObject({ error: expect.any(String) });
     expect(addRequest("local", "")).toMatchObject({ error: expect.any(String) });
   });
 
-  it("sends owner/name for GitHub, and explains anything else", () => {
+  it("sends owner/name for GitHub, read from a pasted URL, and explains anything else", () => {
     expect(addRequest("github", "acme/widget")).toEqual({ body: { source: "github", repo: "acme/widget" } });
+    expect(addRequest("github", "https://github.com/acme/widget.git")).toEqual({ body: { source: "github", repo: "acme/widget" } });
     expect(addRequest("github", "widget")).toMatchObject({ error: expect.stringContaining("owner/name") });
+  });
+
+  it("sends the folder to clone into only when one is given", () => {
+    expect(addRequest("github", "acme/widget", " ~/src ")).toEqual({ body: { source: "github", repo: "acme/widget", parent: "~/src" } });
+    expect(addRequest("github", "acme/widget", "")).toEqual({ body: { source: "github", repo: "acme/widget" } });
+  });
+
+  it("reads pasted repos and paths the way they will be sent", () => {
+    expect(repoOf("https://github.com/acme/widget")).toBe("acme/widget");
+    expect(repoOf("github.com/acme/widget/tree/main/src")).toBe("acme/widget");
+    expect(repoOf("git@github.com:acme/widget.git")).toBe("acme/widget");
+    expect(repoOf(" acme/widget.git ")).toBe("acme/widget");
+    expect(repoOf("acme/widget/")).toBe("acme/widget");
+    expect(repoOf("widget")).toBe("widget");
+    expect(pathOf("/")).toBe("/");
+    expect(pathOf("/home/me/widget///")).toBe("/home/me/widget");
+  });
+
+  it("points out a rewrite only when the input changed and reads valid", () => {
+    expect(readAs("github", "https://github.com/acme/widget")).toBe("acme/widget");
+    expect(readAs("github", "acme/widget")).toBeNull();
+    expect(readAs("github", "https://gitlab.com/acme/widget")).toBeNull();
+    expect(readAs("local", "/home/me/widget/")).toBe("/home/me/widget");
+    expect(readAs("local", "/home/me/widget")).toBeNull();
+  });
+
+  it("writes the home folder as ~", () => {
+    expect(tildify("/home/me/Projects", "/home/me")).toBe("~/Projects");
+    expect(tildify("/home/me", "/home/me")).toBe("~");
+    expect(tildify("/home/meow/x", "/home/me")).toBe("/home/meow/x");
+    expect(tildify("/srv/x", null)).toBe("/srv/x");
+  });
+
+  it("puts a refusal about the typed path under the field, and the rest in the alert", () => {
+    expect(fieldRefusal({ kind: "NotAGitRepository", message: "/x is not a git repository", status: 422 })).toBe(
+      "/x is not a git repository",
+    );
+    expect(fieldRefusal({ kind: "CloneTargetExists", message: "exists", status: 409, path: "/x" })).toBeNull();
+    expect(fieldRefusal({ kind: "CloneFailed", message: "gh failed", status: 502 })).toBeNull();
   });
 
   it("filters repos by name or description", () => {
@@ -264,8 +312,9 @@ describe("the trackers the connector offers", () => {
 });
 
 describe("cloneTarget", () => {
-  it("names the ~/<name> folder the server clones into", () => {
+  it("names the <parent>/<name> folder the server clones into", () => {
     expect(cloneTarget(" you/widget ")).toEqual({ repo: "you/widget", folder: "~/widget" });
+    expect(cloneTarget("https://github.com/you/widget", "~/Projects/")).toEqual({ repo: "you/widget", folder: "~/Projects/widget" });
   });
 
   it("is null until the input is a whole owner/name", () => {

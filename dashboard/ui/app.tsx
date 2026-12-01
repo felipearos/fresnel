@@ -131,20 +131,22 @@ import {
   useProjectSetup,
   useProjects,
   useProjectsHealth,
+  useProjectSleep,
   useUsage,
 } from "./use-reads";
 import { landingProject, pagePath, parseLocation } from "./project-model";
-import { ProjectRail } from "./project-rail";
+import { AddProjectButton, ProjectRail } from "./project-rail";
 import { usePreloadHref } from "./in-app-link";
 import { IntakeNotFound, IntakePage } from "./intake";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
 import { ModelUpdatesPanel } from "./model-updates";
-import { ProjectSleepBanner, ProjectSleepToggle } from "./project-sleep";
+import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, useProjectSleeps, type ProjectSleeps } from "./project-sleep";
+import { sleepState } from "./project-sleep-model";
 import { railView } from "./project-rail-model";
-import { AddProjectDialog } from "./add-project";
+import { AddProjectDialog, FirstProjectSources } from "./add-project";
 import { SetupPanel } from "./setup";
-import { setupStamp, type SetupStamp } from "./onboarding-model";
+import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import {
@@ -1759,7 +1761,8 @@ function AppSidebar({
       }
     : {};
   const onFloor = screen.page === "factory";
-  const rail = railView({ projects, selected: project, rest, health, selectedLoops: data?.loops ?? null, onFloor });
+  const selectedSleep = useProjectSleeps().of(project) ?? null;
+  const rail = railView({ projects, selected: project, rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep });
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -1966,28 +1969,28 @@ function NoProjectYet({
   projects: ReturnType<typeof useProjects>["read"];
   go: (path: string, options?: { replace?: boolean }) => void;
 }) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<AddTab | null>(null);
   const addLock = useCommandAvailability("/api/projects");
   const list = projects.state === "loading" ? null : (projects.data?.projects ?? null);
   return (
     <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-4 px-6">
       {list !== null && list.length === 0 ? (
         <>
-          <Alert>
-            <AlertTitle>No project is registered</AlertTitle>
-            <AlertDescription>
-              Add one from a local checkout or from GitHub, or start the dashboard from a project checkout.
-            </AlertDescription>
-          </Alert>
-          <Button disabled={addLock.disabled} onClick={() => setAdding(true)}>
-            Add project
-          </Button>
+          <div className="grid gap-1">
+            <h1 className="text-lg font-semibold">Add your first project</h1>
+            <p className="text-sm text-muted-foreground">Ralph runs agents on a git repo. Where's yours?</p>
+          </div>
+          <FirstProjectSources disabled={addLock.disabled} onPick={setAdding} />
+          {/* No "start the dashboard from a checkout" here: the server seeds only a
+              missing registry from its cwd, so with an empty one already written
+              that advice would do nothing. */}
           <LocalOnlyNote route="/api/projects" className="text-center" />
           <AddProjectDialog
-            open={adding}
-            onOpenChange={setAdding}
+            open={adding !== null}
+            initialTab={adding ?? "local"}
+            onOpenChange={(open) => !open && setAdding(null)}
             onAdded={(result) => {
-              setAdding(false);
+              setAdding(null);
               go(pagePath(result.project.id, "/"));
             }}
           />
@@ -2036,84 +2039,112 @@ function ProjectApp({
   // Every other project, read locally for the switcher. The server reads each
   // at most every 30 seconds however often this asks; while the stream is
   // live it is refreshed when another project's hub reports a change (`_/health`).
-  const others = useProjectsHealth(project).read;
+  const { read: others, refresh: refreshOthers } = useProjectsHealth(project);
   const health = others.state === "loading" ? null : (others.data?.projects ?? null);
+  // Every project's sleep for the rail's moon and the floor's cards: the
+  // others' from the health read, this one's from the read its banner polls.
+  const { read: ownSleepRead, refresh: refreshOwnSleep } = useProjectSleep(project);
+  const ownSleep = sleepState(ownSleepRead);
+  const sleeps = useMemo<ProjectSleeps>(
+    () => ({
+      of: (id) => {
+        if (id === project) {
+          if (ownSleep.kind === "asleep") return { since: ownSleep.since, why: ownSleep.why };
+          return ownSleep.kind === "awake" ? null : undefined;
+        }
+        const entry = health?.find((view) => view.project === id);
+        return entry === undefined ? undefined : entry.sleep;
+      },
+      refresh: () => {
+        refreshOthers();
+        refreshOwnSleep();
+      },
+    }),
+    [project, ownSleep, health, refreshOthers, refreshOwnSleep],
+  );
   // Remote only: whether the machine is there, for the banner and the control lock.
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
 
   return (
-    <BridgeContext.Provider value={bridgeStatus}>
-      {/* Wide enough for the project rail beside the pages; collapsed, and on the floor, only the rail shows. */}
-      <SidebarProvider
-        style={
-          {
-            "--sidebar-width": screen.page === "factory" ? RAIL_WIDTH : "19.5rem",
-            "--sidebar-width-icon": RAIL_WIDTH,
-          } as React.CSSProperties
-        }
-      >
-        <AppSidebar
-          screen={screen}
-          feed={feed}
-          navigate={navigate}
-          project={project}
-          projects={projects}
-          health={health}
-          setup={stamp}
-          rest={rest}
-          go={go}
-          onSent={refresh}
-        />
-        <SidebarInset>
-          <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
-            {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
-            {screen.page !== "factory" && (
-              <>
-                <SidebarTrigger className="-ml-1" />
-                <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-              </>
-            )}
-            <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
-            {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}
-            {screen.page !== "factory" && (
-              <div className="ml-auto flex items-center gap-3">
-                <div className="hidden items-center gap-2 sm:flex">
-                  <FeedStamp feed={feed} setup={stamp} />
-                  <LiveNote status={liveStatus} />
+    <ProjectSleepsContext.Provider value={sleeps}>
+      <BridgeContext.Provider value={bridgeStatus}>
+        {/* Wide enough for the project rail beside the pages; collapsed, and on the floor, only the rail shows. */}
+        <SidebarProvider
+          style={
+            {
+              "--sidebar-width": screen.page === "factory" ? RAIL_WIDTH : "19.5rem",
+              "--sidebar-width-icon": RAIL_WIDTH,
+            } as React.CSSProperties
+          }
+        >
+          <AppSidebar
+            screen={screen}
+            feed={feed}
+            navigate={navigate}
+            project={project}
+            projects={projects}
+            health={health}
+            setup={stamp}
+            rest={rest}
+            go={go}
+            onSent={refresh}
+          />
+          <SidebarInset>
+            <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
+              {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
+              {screen.page !== "factory" && (
+                <>
+                  <SidebarTrigger className="-ml-1" />
+                  <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+                </>
+              )}
+              <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
+              {screen.page === "factory" && (
+                <div className="ml-auto">
+                  <AddProjectButton />
                 </div>
-                {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
-                <ProjectSleepToggle project={project} />
-                <VerifierSheet data={feed.state === "loading" ? null : feed.data} />
-                <SentinelSheet data={feed.state === "loading" ? null : feed.data} />
-                <RoutingSheet data={feed.state === "loading" ? null : feed.data} />
-              </div>
+              )}
+              {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}
+              {screen.page !== "factory" && (
+                <div className="ml-auto flex items-center gap-3">
+                  <div className="hidden items-center gap-2 sm:flex">
+                    <FeedStamp feed={feed} setup={stamp} />
+                    <LiveNote status={liveStatus} />
+                  </div>
+                  {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
+                  <ProjectSleepToggle project={project} />
+                  <VerifierSheet data={feed.state === "loading" ? null : feed.data} />
+                  <SentinelSheet data={feed.state === "loading" ? null : feed.data} />
+                  <RoutingSheet data={feed.state === "loading" ? null : feed.data} />
+                </div>
+              )}
+            </header>
+            {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
+            <ProjectSleepBanner project={project} />
+            {isRemote() && (
+              <BridgeBanner
+                status={bridgeStatus}
+                error={bridge.state === "error" ? bridge.message : null}
+                snapshotAt={feed.state === "ready" ? (feed.snapshotAt ?? null) : null}
+              />
             )}
-          </header>
-          {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
-          <ProjectSleepBanner project={project} />
-          {isRemote() && (
-            <BridgeBanner
-              status={bridgeStatus}
-              error={bridge.state === "error" ? bridge.message : null}
-              snapshotAt={feed.state === "ready" ? (feed.snapshotAt ?? null) : null}
-            />
-          )}
-          <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
-            {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
-            <ProjectPageContext.Provider value={page}>
-              <Outlet />
-            </ProjectPageContext.Provider>
+            <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
+              {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
+              <ProjectPageContext.Provider value={page}>
+                <Outlet />
+              </ProjectPageContext.Provider>
 
-            <footer className="mt-auto pt-4 text-xs text-muted-foreground">
-              Refreshes every {POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at
-              its next iteration boundary; the outcome shown is what the loop recorded.
-            </footer>
-          </div>
-        </SidebarInset>
-      </SidebarProvider>
-    </BridgeContext.Provider>
+              <footer className="mt-auto pt-4 text-xs text-muted-foreground">
+                Refreshes every {POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at
+                its next iteration boundary; the outcome shown is what the loop recorded.
+              </footer>
+            </div>
+          </SidebarInset>
+        </SidebarProvider>
+      </BridgeContext.Provider>
+    </ProjectSleepsContext.Provider>
   );
 }
 

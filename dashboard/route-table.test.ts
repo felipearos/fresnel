@@ -146,6 +146,7 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/projects/remove", "global", "local-only POST /api/projects/remove"],
   ["POST", "/api/projects/pick-folder", "global", "local-only POST /api/projects/pick-folder"],
   ["GET", "/api/github/repos", "global", "local-only GET /api/github/repos"],
+  ["GET", "/api/projects/sources", "global", "local-only GET /api/projects/sources"],
 ];
 
 const describeRow = (row: RouteRow): string => {

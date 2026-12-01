@@ -446,6 +446,7 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // The folder dialog would open on the machine, not in front of whoever is remote.
   localOnly("global", "POST", "/api/projects/pick-folder"),
   localOnly("global", "GET", "/api/github/repos"),
+  localOnly("global", "GET", "/api/projects/sources"),
 ];
 
 /* ------------------------------------------------------------ bridge lists */

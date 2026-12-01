@@ -293,7 +293,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.getByText(".ralph/preview-prompt.md").waitFor();
     await page.getByRole("tab", { name: "coder (as rafa)" }).waitFor();
 
-    // Add project, the last tile of the project rail.
+    // Add project, the dashed tile after the projects in the rail.
     const addProject = page.getByRole("button", { name: /Add project/ });
     await addProject.waitFor();
     expect(await addProject.isDisabled()).toBe(true);

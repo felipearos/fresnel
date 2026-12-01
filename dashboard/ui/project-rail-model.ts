@@ -14,6 +14,7 @@
 import type { DashboardLoop, HealthAgentView, ProjectHealthView, ProjectView } from "../contracts";
 import { type AgentState, agentState } from "./factory-model";
 import { type HealthTone, switcherView, switcherHealth } from "./project-model";
+import { asleepLine, type FormatInstant } from "./project-sleep-model";
 
 /** How many agent squares a tile draws before it says "+n". */
 export const RAIL_AGENTS = 6;
@@ -34,6 +35,8 @@ export interface RailTile {
   more: number;
   /** Hover text, line by line. */
   lines: string[];
+  /** Put to sleep from the page or the CLI: the tile wears a moon in place of its health dot. Null while awake or unread. */
+  asleep: { since: string; why: string | null } | null;
 }
 
 export interface RailView {
@@ -114,14 +117,17 @@ const STATE_WORD: Record<AgentState, string> = {
   down: "down",
 };
 
-/** "2 working · 1 waiting · 3 idle". */
-function census(states: readonly AgentState[]): string {
+/**
+ * "2 working · 1 waiting · 3 idle". Asleep, a working agent is one still
+ * finishing the iteration it was in, and is called that: sleep is soft.
+ */
+function census(states: readonly AgentState[], asleep = false): string {
   if (states.length === 0) return "no agents";
   const counts = new Map<AgentState, number>();
   for (const state of states) counts.set(state, (counts.get(state) ?? 0) + 1);
   return [...counts.entries()]
     .sort(([a], [b]) => ORDER[a] - ORDER[b])
-    .map(([state, count]) => `${count} ${STATE_WORD[state]}`)
+    .map(([state, count]) => `${count} ${asleep && state === "working" ? "still finishing" : STATE_WORD[state]}`)
     .join(" · ");
 }
 
@@ -144,6 +150,8 @@ export function railView({
   health,
   selectedLoops,
   onFloor,
+  selectedSleep = null,
+  formatInstant,
 }: {
   projects: readonly ProjectView[] | null;
   selected: string;
@@ -152,6 +160,10 @@ export function railView({
   /** The selected project's loops, from the snapshot the page polls; null while it loads. */
   selectedLoops: readonly DashboardLoop[] | null;
   onFloor: boolean;
+  /** The selected project's own sleep, from the read its banner polls; health leaves that project out. */
+  selectedSleep?: { since: string; why: string | null } | null;
+  /** How the moon's "since" reads; injected so a test does not depend on the host's locale. */
+  formatInstant?: FormatInstant;
 }): RailView {
   const switcher = switcherView(projects, selected, rest, health);
   const marks = projectMarks(switcher.items.map((item) => item.id));
@@ -166,6 +178,7 @@ export function railView({
     const sorted = [...(states ?? [])].sort((a, b) => ORDER[a] - ORDER[b]);
     const tone = item.id === selected ? (states === null ? null : ownTone(states)) : (item.health?.tone ?? null);
     const healthLine = item.id === selected ? null : read === null ? null : switcherHealth(read).label;
+    const asleep = item.id === selected ? selectedSleep : (read?.sleep ?? null);
     const tile: RailTile = {
       id: item.id,
       mark: marks.get(item.id)!,
@@ -175,13 +188,19 @@ export function railView({
       tone,
       agents: sorted.slice(0, RAIL_AGENTS),
       more: Math.max(sorted.length - RAIL_AGENTS, 0),
-      lines: [item.id, ...(states === null ? [] : [census(states)]), ...(healthLine === null ? [] : [healthLine])],
+      lines: [
+        item.id,
+        ...(asleep === null ? [] : [asleepLine(asleep, formatInstant)]),
+        ...(states === null ? [] : [census(states, asleep !== null)]),
+        ...(healthLine === null ? [] : [healthLine]),
+      ],
+      asleep,
     };
     // Dormant only on a read that says so: a project not read yet is not folded away.
     // A folder that never opted in has no loops to wake, so it sits with the dormant ones.
     const notSetUp = item.id !== selected && read?.problemKind === "not-set-up";
-    const asleep = notSetUp || (states !== null && states.every((state) => state === "down") && tone !== "bad");
-    (asleep && !tile.active ? dormant : live).push(tile);
+    const quiet = notSetUp || (states !== null && states.every((state) => state === "down") && tone !== "bad");
+    (quiet && !tile.active ? dormant : live).push(tile);
   }
   return { live, dormant };
 }
