@@ -16,6 +16,26 @@
  */
 import type { BacktestTicket } from "./backtest";
 import { MAX_DIFF_CHARS, shuffleArms, type ArmId, type JudgeCall, type JudgeResult } from "./backtest-judge";
+import { RUNNERS, type Runner } from "./models";
+
+/**
+ * Whether each runner models.json defines has a sandboxed judge. Keyed by every
+ * `Runner`, so a runner added to models.ts is a type error here until someone
+ * says whether it can judge; `false` refuses it when a config is parsed, never
+ * at judging time. The factory table in eval-judges.ts is typed against
+ * `JudgeRunner`, so this list and the calls cannot drift.
+ */
+const SANDBOXED_JUDGE = { claude: true, opencode: true, codex: true } as const satisfies Record<Runner, boolean>;
+
+/** A runner a panel judge may be on. */
+export type JudgeRunner = { [R in Runner]: (typeof SANDBOXED_JUDGE)[R] extends true ? R : never }[Runner];
+
+export function isJudgeRunner(runner: Runner): runner is JudgeRunner {
+  return SANDBOXED_JUDGE[runner];
+}
+
+/** The runners a judge may be on, in models.json's RUNNERS order. */
+export const JUDGE_RUNNERS: readonly JudgeRunner[] = RUNNERS.filter(isJudgeRunner);
 
 /** What each judge scores every candidate on. `review` is how well the change took review, first head to final. */
 export const AXES = ["correctness", "scope", "tests", "maintainability", "review"] as const;
@@ -33,7 +53,8 @@ export interface JudgeSpec {
   /** Shown in reports; unique within a panel. */
   name: string;
   /** The model family: two judges of one runner never contest each other. */
-  runner: "claude" | "codex";
+  runner: JudgeRunner;
+  /** An `opencode` judge's model is `provider/model`, as OpenCode names it. */
   model: string;
 }
 

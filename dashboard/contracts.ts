@@ -3664,7 +3664,8 @@ export const EVAL_AXES = ["correctness", "scope", "tests", "maintainability", "r
 export type EvalAxis = (typeof EVAL_AXES)[number];
 
 export interface EvalArmConfigView { name: string; lineup: string; overlay: string | null }
-export interface EvalJudgeView { name: string; runner: "claude" | "codex"; model: string }
+/** `runner` is any runner the harness can sandbox a judge on (`defaults.judgeRunners`); the harness owns the list. */
+export interface EvalJudgeView { name: string; runner: string; model: string }
 
 /** One arm on one case: its trial's numbers and every judge's scores. The reference is arm `a`. */
 export interface EvalCaseArmView {
@@ -3817,8 +3818,11 @@ export interface EvalsView {
    * so the Run card asks a checkout path for every one.
    */
   clerkRepos: string[];
-  /** `noiseFloorArms`: the identical arms a noise-floor run uses (#859). */
-  defaults: { panel: EvalJudgeView[]; trialMinutes: number; repeats: number; noiseFloorArms: number };
+  /**
+   * `noiseFloorArms`: the identical arms a noise-floor run uses (#859).
+   * `judgeRunners`: the runners a panel judge may be on, in the harness's order (#8).
+   */
+  defaults: { panel: EvalJudgeView[]; trialMinutes: number; repeats: number; noiseFloorArms: number; judgeRunners: string[] };
   history: { trialSeconds: number | null; trialTokens: number | null; trials: number };
   /** Whether the remote page may open a trial's patch: the project's `relayEvalPatches` opt-in (#825). */
   relayPatches: boolean;
