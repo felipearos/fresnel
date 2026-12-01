@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatSessions, type ChatEvent, type ChatLoop } from "./chat";
-import { buildSeed, journalEntryFor, SEED_LINE_CHARS, type ChatEvidence, type SeedInput } from "./chat-seed";
+import { buildSeed, journalEntryFor, SEED_LINE_CHARS, seedOutline, type ChatEvidence, type SeedInput } from "./chat-seed";
 import type { JournalEntryView } from "./contracts";
 import { bunPath } from "./fixtures";
 import { createRedactor } from "./iteration-output";
@@ -151,6 +151,36 @@ describe("the seed, as text", () => {
     expect(seed.endsWith("\n~~~~~~~\n")).toBe(true);
     expect(seed).toContain(`${"x".repeat(SEED_LINE_CHARS - 1)}…`);
     expect(seed).not.toContain("x".repeat(SEED_LINE_CHARS));
+  });
+});
+
+describe("the seed's outline, shown before the first turn", () => {
+  it("names each section the first turn sends, with facts and no quoted text", () => {
+    expect(seedOutline(input())).toEqual([
+      { section: "block", label: "Block comment on #2013", note: "other · PR #2020", found: true },
+      { section: "stop", label: "Stop reason", note: "blocked", found: true },
+      { section: "journal", label: "Journal entry", note: "20261007T132808Z-2013-5e6fce5f-e1c.md", found: true },
+      { section: "log", label: "Iteration log", note: "last 3 lines", found: true },
+    ]);
+    // The outline skips the redactor, so it may carry no free text: not the
+    // block's reason, the stop's why, a journal title or a log line.
+    const text = JSON.stringify(seedOutline(input()));
+    for (const quoted of ["loop token", "iteration 7 blocked", "visual baseline", "artifact not readable"]) expect(text).not.toContain(quoted);
+  });
+
+  it("says what is missing, as the seed does", () => {
+    expect(seedOutline(input({ stopReason: null, log: null, tail: null, evidence: { ticket: 2013, block: null, journal: null } }))).toEqual([
+      { section: "block", label: "Block comment on #2013", note: "none found", found: false },
+      { section: "stop", label: "Stop reason", note: "none recorded", found: false },
+      { section: "journal", label: "Journal entry", note: "none found", found: false },
+      { section: "log", label: "Iteration log", note: "none traced", found: false },
+    ]);
+    expect(seedOutline(input({ log: "iter-1.log", tail: null, evidence: { ticket: null, block: null, journal: JOURNAL } }))).toEqual([
+      { section: "block", label: "Block comment", note: "no ticket attached", found: false },
+      { section: "stop", label: "Stop reason", note: "blocked", found: true },
+      { section: "journal", label: "Journal entry", note: "20261007T132808Z-2013-5e6fce5f-e1c.md", found: true },
+      { section: "log", label: "Iteration log", note: "could not be read", found: false },
+    ]);
   });
 });
 

@@ -94,10 +94,11 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await panel.waitFor();
     // The card's link did not navigate: the click stayed on the button.
     expect(new URL(page.url()).pathname).not.toContain("/loops/");
-    await expect.poll(() => panel.locator("[data-chat-source]").innerText()).toMatch(/^Resumed from iteration 2026-10-07 10:50:01 UTC/);
+    await expect.poll(() => panel.locator("[data-chat-source]").innerText()).toMatch(/^Remembers its last run · Oct 7, 10:50 UTC/);
+    // Before the first message: what it will carry, and a question to send with one press.
+    await panel.locator("[data-chat-outline]", { hasText: "Iteration log" }).waitFor();
 
-    await panel.getByLabel("Message").fill("why are you blocked?");
-    await panel.getByRole("button", { name: "Send" }).click();
+    await panel.getByRole("button", { name: "Why did it stop?" }).click();
     await panel.locator('[data-chat="agent"]', { hasText: "(preview) I stopped because" }).waitFor();
     await panel.locator('[data-chat="seed"]').waitFor();
 
@@ -129,18 +130,19 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     // Fix on a stopped loop: confirmed first, then the mode line on the stream.
     await panel.getByRole("radio", { name: "Fix" }).click();
     await panel.getByRole("button", { name: "Switch to Fix" }).click();
-    await panel.locator('[data-chat="mode"]', { hasText: "Fix mode" }).waitFor();
+    await panel.locator('[data-chat="mode"]', { hasText: "Fix on" }).waitFor();
     await panel.getByRole("radio", { name: "Ask" }).click();
-    await panel.locator('[data-chat="mode"]', { hasText: "Ask mode" }).waitFor();
+    await panel.locator('[data-chat="mode"]', { hasText: "Back to Ask" }).waitFor();
     await shot(page, "chat-desktop.png");
 
     await panel.getByRole("button", { name: "Unblock & resume" }).click();
     const summary = panel.getByLabel("Decision summary");
     await expect.poll(() => summary.inputValue()).toMatch(/What was decided: revert the lazy loader/);
     await summary.fill("Operator: revert the lazy loader for posters only, then rerun the gate.");
-    await panel.getByRole("button", { name: "Hand back…" }).click();
-    await panel.getByRole("button", { name: "Confirm & resume" }).click();
-    await panel.getByText("remo resumed").waitFor();
+    // One press: the panel lists what posting does, so there is no second confirm.
+    await panel.getByRole("button", { name: "Post & resume remo" }).click();
+    await panel.locator('[data-chat-outcome="resumed"]', { hasText: "remo resumed" }).waitFor();
+    await panel.getByRole("link", { name: "View loop" }).waitFor();
     for (const step of ["worktree", "comment", "label", "journal", "restart"]) {
       await expect.poll(() => panel.locator(`[data-chat-handback] [data-step="${step}"]`).innerText()).toMatch(/done/);
     }
@@ -154,15 +156,22 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     const row = page.locator("li", { hasText: "Import CSV from Letterboxd" });
     await row.locator("[data-talk]").click();
     const panel = page.locator("[data-chat-panel]");
-    await expect.poll(() => panel.locator("[data-chat-source]").innerText()).toMatch(/^Fresh session — no resumable session:/);
+    await expect.poll(() => panel.locator("[data-chat-source]").innerText()).toMatch(/^Starting fresh · no run to resume:/);
+    // Unblock & resume drafts from the conversation, so it waits for one.
+    await expect.poll(() => panel.getByRole("button", { name: "Unblock & resume" }).isDisabled()).toBe(true);
+    await panel.getByLabel("Message").fill("why are you blocked?");
+    await panel.getByRole("button", { name: "Send" }).click();
+    await panel.locator('[data-chat="agent"]', { hasText: "(preview) I stopped because" }).waitFor();
     await panel.getByRole("button", { name: "Unblock & resume" }).click();
     const summary = panel.getByLabel("Decision summary");
     await expect.poll(() => summary.inputValue()).not.toBe("");
     await summary.fill("Leave it dirty for now.");
-    await panel.getByRole("button", { name: "Hand back…" }).click();
-    await panel.getByRole("button", { name: "Confirm & resume" }).click();
-    await panel.getByText("refused at worktree").waitFor();
-    await panel.getByText("src/media/poster-grid.tsx").waitFor();
+    await panel.getByRole("button", { name: "Post & resume remo" }).click();
+    await panel.locator("[data-chat-outcome]", { hasText: "Can't resume yet" }).waitFor();
+    await panel.locator("[data-chat-outcome]", { hasText: "src/media/poster-grid.tsx" }).waitFor();
+    // The next step is offered: ask the agent about the files, which fills the composer.
+    await panel.getByRole("button", { name: "Ask remo about them" }).click();
+    await expect.poll(() => panel.getByLabel("Message").inputValue()).toContain("src/media/poster-grid.tsx");
     await page.context().close();
   });
 
@@ -172,9 +181,12 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await page.locator("li", { hasText: "Episode progress sync" }).locator("[data-talk]").click();
     const panel = page.locator("[data-chat-panel]");
     await expect.poll(() => panel.getByRole("radio", { name: "Fix" }).isDisabled()).toBe(true);
+    await panel.locator("[data-chat-fix-hint]", { hasText: "ralph is running" }).waitFor();
+    // Stopping a live loop is confirmed first, then one card waits and switches by itself.
     await panel.getByRole("button", { name: "Stop & fix" }).click();
-    await panel.locator("[data-chat-banner]", { hasText: "Stopping — waiting for the iteration boundary" }).waitFor();
-    await panel.locator('[data-chat="mode"]', { hasText: "Fix mode" }).waitFor();
+    await panel.locator("[data-chat-stop-confirm]").click();
+    await panel.locator("[data-chat-stop]", { hasText: "Stopping ralph" }).waitFor();
+    await panel.locator('[data-chat="mode"]', { hasText: "Fix on" }).waitFor();
     await expect.poll(() => panel.getByRole("radio", { name: "Fix" }).getAttribute("aria-checked")).toBe("true");
     await page.context().close();
   });
