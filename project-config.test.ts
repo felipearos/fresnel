@@ -1019,7 +1019,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
 
   it("connects a rostered verifier with no block: writes the connection alone, rules left to their defaults", () => {
     const { verifier: _v, ...unblocked } = WATCHED;
-    const connection = { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" } };
+    const connection = { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "web" } };
     const connected = connectVerifier(`${JSON.stringify(unblocked, null, 2)}\n`, connection);
     expect(JSON.parse(connected).verifier).toEqual(connection);
     expect(verifierRules(parseProjectConfig(connected))!.mode).toBe("observe");
@@ -1028,23 +1028,23 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   it("refuses to repoint a verifier that has a block, a rule key, a non-object, and a bad URL", () => {
     const { verifier: _v, ...unblocked } = WATCHED;
     const bare = JSON.stringify(unblocked);
-    const connection = { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" } };
+    const connection = { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "web" } };
     expect(() => connectVerifier(watchedText, connection)).toThrow("'verifier' is already set up");
     expect(() => connectVerifier(bare, { ...connection, mode: "act" })).toThrow("refused 'mode'");
     expect(() => connectVerifier(bare, [])).toThrow("the verifier connection must be an object");
-    expect(() => connectVerifier(bare, { ...connection, productionUrl: "loggd.app" })).toThrow("'verifier.productionUrl' must be an absolute http(s) URL");
+    expect(() => connectVerifier(bare, { ...connection, productionUrl: "app.example.com" })).toThrow("'verifier.productionUrl' must be an absolute http(s) URL");
   });
 
   it("connects a rostered sentinel with no block, and refuses one that has a block", () => {
     const { sentinel: _s, ...unblocked } = SENTRIED;
-    const reporter = { kind: "sentry", org: "loggd", project: "web" };
+    const reporter = { kind: "sentry", org: "acme", project: "web" };
     expect(JSON.parse(connectSentinel(JSON.stringify(unblocked), { reporter })).sentinel).toEqual({ reporter });
     expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
     expect(() => connectSentinel(JSON.stringify(unblocked), { reporter, maxPerDay: 2 })).toThrow("refused 'maxPerDay'");
   });
 
   it("adds a first verifier's roster entry in the same edit, which alone is refused without the block", () => {
-    const connection = { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" } };
+    const connection = { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "web" } };
     const text = `${JSON.stringify(LOGGD, null, 2)}\n`;
     const connected = JSON.parse(connectVerifier(text, connection, undefined, "veri"));
     expect(connected.loops).toEqual([...LOGGD.loops, { name: "veri", role: "verifier" }]);
@@ -1058,7 +1058,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   it("--connect-verifier prints the ref's config with the stdin connection", () => {
     const { verifier: _v, ...unblocked } = WATCHED;
     const root = repoAt(unblocked);
-    const connection = { productionUrl: "https://loggd.app", deploy: { source: "vercel", project: "prj" }, sentry: { org: "loggd", project: "web" } };
+    const connection = { productionUrl: "https://app.example.com", deploy: { source: "vercel", project: "prj" }, sentry: { org: "acme", project: "web" } };
     const out = spawnSync(bun, [cli, "--connect-verifier", "--at", "base"], {
       encoding: "utf8",
       input: JSON.stringify(connection),
