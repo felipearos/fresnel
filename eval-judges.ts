@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { claudeJudge, type JudgeCall } from "./backtest-judge";
-import type { JudgeSpec } from "./eval-panel";
+import type { JudgeRunner, JudgeSpec } from "./eval-panel";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 
@@ -105,5 +105,11 @@ function sandboxedJudge(script: string, opts: JudgeCallOptions & { model: string
 /** The call for one judge on the panel, by its family. */
 export type JudgeFactory = (spec: JudgeSpec, opts: JudgeCallOptions) => JudgeCall;
 
-export const productionJudge: JudgeFactory = (spec, opts) =>
-  spec.runner === "codex" ? codexJudge({ ...opts, model: spec.model }) : claudeJudge({ ...opts, model: spec.model });
+/** One call per runner a judge may be on: a runner eval-panel.ts lets judge with no entry here is a type error. */
+const JUDGES: Record<JudgeRunner, (opts: JudgeCallOptions & { model: string }) => JudgeCall> = {
+  claude: claudeJudge,
+  opencode: opencodeJudge,
+  codex: codexJudge,
+};
+
+export const productionJudge: JudgeFactory = (spec, opts) => JUDGES[spec.runner]({ ...opts, model: spec.model });

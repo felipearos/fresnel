@@ -200,6 +200,7 @@ describe("listRuns", () => {
     expect(view.runs.map((run) => run.dir)).toEqual(["eval-abc"]);
     expect(view.lineups).toEqual(["sonnet-coder"]);
     expect(view.defaults.panel[0]).toEqual({ name: "opus", runner: "claude", model: "claude-opus-5-5" });
+    expect(view.defaults.judgeRunners).toEqual(["claude", "opencode", "codex"]);
     expect(view.defaults).toMatchObject({ trialMinutes: 90, repeats: 2, noiseFloorArms: 3 });
     expect(view.history).toEqual({ trialSeconds: 600, trialTokens: 150, trials: 3 });
   });

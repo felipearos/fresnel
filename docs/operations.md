@@ -4227,8 +4227,9 @@ existing configs and the nightly unit keep working.
 
 ### The judge panel and the analyst
 
-`scoring.judge.panel` lists the judges, each a `runner` (`claude` or `codex`)
-and a `model`, with a `name` when two share a model. A config that names
+`scoring.judge.panel` lists the judges, each a `runner` (any runner
+`models.json` defines whose judge can be sandboxed: `claude`, `opencode` or
+`codex`; the Run screen lists them) and a `model`, with a `name` when two share a model. A config that names
 neither a panel nor `scoring.judge.model` (no `judge` block, or one with only a
 `seed`) is judged by the default panel: `opus` (Claude, `claude-opus-5-5`) and
 `gpt` (Codex, the first `codex` model the harness's `models.json` names) — the
@@ -4268,6 +4269,13 @@ Codex cannot run without a shell, and its read-only sandbox does not scope
 reads, so without bubblewrap a judge could read the scoring clone and tell the
 human's diff from the agents'. No `bwrap` or no `auth.json` is that judge
 abstaining, logged in `scoring-logs/judge-<name>.log`.
+
+An OpenCode judge runs the same way through `judge-opencode.sh`: bubblewrap
+over an empty directory, with only OpenCode's `auth.json` mounted. Its `model`
+is `provider/model`, as OpenCode names it; the config is refused without the
+`/`. An OpenCode judge that is not logged in abstains, and the report gives
+the script's reason. A runner `models.json` adds with no sandboxed judge is
+refused when the config is parsed, never at judging time.
 
 The **analyst** runs once after the panel (`scoring.analyst`, on by default on
 `claude-opus-5-5`; `false` turns it off). Unlike the judges it is told which

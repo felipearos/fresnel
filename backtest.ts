@@ -17,8 +17,9 @@ import { JIRA_TOKEN_ENV, JiraError, jiraClient, jqlString, parseJiraToken, type 
 import { clerkMetricsPath, readEvents, type MovedEvent } from "./clerk/metrics";
 import { PULLS_PER_REPO, pullsCachePath, pullsNaming, readPulls, spawnGh, type GhRunner } from "./clerk/pulls";
 import { clerkStorePath } from "./clerk/store";
-import type { ContestedRule, JudgeSpec } from "./eval-panel";
+import { isJudgeRunner, JUDGE_RUNNERS, type ContestedRule, type JudgeSpec } from "./eval-panel";
 import { fetchFromTracker } from "./issue-spec";
+import { RUNNERS, type Runner } from "./models";
 import { clerkRules, loadProjectConfig } from "./project-config";
 import { projectRosterEntries, roleOf } from "./roster";
 import { keyedProjectTracker } from "./tracker/project";
@@ -433,8 +434,11 @@ function parsePanel(value: unknown): JudgeSpec[] {
     const at = `scoring.judge.panel[${index}]`;
     if (!object(entry)) return fail(`${at} must be an object with runner and model`);
     onlyKeys(entry, ["name", "runner", "model"], `${at}.`);
-    if (entry.runner !== "claude" && entry.runner !== "codex") fail(`${at}.runner must be claude or codex`);
+    if (typeof entry.runner !== "string" || !(RUNNERS as readonly string[]).includes(entry.runner)) fail(`${at}.runner must be one of the runners models.json defines: ${RUNNERS.join(", ")}`);
+    // A runner models.json knows but no sandbox wraps is refused here, not when the panel first calls it.
+    if (!isJudgeRunner(entry.runner as Runner)) fail(`${at}.runner ${entry.runner as string} has no sandboxed judge; a judge may be on ${JUDGE_RUNNERS.join(", ")}`);
     if (typeof entry.model !== "string" || entry.model.trim() === "") fail(`${at}.model must be a model id`);
+    if (entry.runner === "opencode" && !(entry.model as string).includes("/")) fail(`${at}.model must be provider/model for an opencode judge, as OpenCode names it`);
     if (entry.name !== undefined && (typeof entry.name !== "string" || !KEBAB.test(entry.name))) fail(`${at}.name must be kebab-case`);
     // The model id names the judge unless the config does: two judges on one model need names.
     const name = (entry.name as string | undefined) ?? (entry.model as string);
