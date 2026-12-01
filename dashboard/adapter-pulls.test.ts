@@ -132,9 +132,9 @@ describe("narrowing the open gh pr list to the side panel's rows", () => {
     ]);
   });
 
-  it("reads an empty or unknown review decision as none", () => {
+  it("reads an empty review decision as none, and an unknown one as drift", () => {
     expect(narrowPullRows([row({ reviewDecision: "" })])[0]?.review).toBeNull();
-    expect(narrowPullRows([row({ reviewDecision: "SOMETHING_NEW" })])[0]?.review).toBeNull();
+    expect(() => narrowPullRows([row({ reviewDecision: "SOMETHING_NEW" })])).toThrow(RalphContractError);
   });
 
   it("throws on a drifted shape rather than drawing a guess", () => {

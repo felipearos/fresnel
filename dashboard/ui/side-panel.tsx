@@ -163,14 +163,20 @@ function PullIcon({ pull, className }: { pull: Pick<PullRowView, "draft">; class
 
 /* ------------------------------------------------------------------ panel */
 
+export type TrackerState = "loading" | "failed" | "known";
+
 /**
  * The panel for one project. The frontier is read only while the panel is
  * mounted, so a closed panel costs no poll beyond what the open page already makes.
  */
 export function ProjectSidePanel(props: {
   project: string;
-  /** Whether this project's snapshot has set the tracker links yet; until then a ticket's prefix and link would be the last project's. */
-  trackerKnown: boolean;
+  /**
+   * Whether this project's snapshot has set the tracker links: still loading,
+   * failed before it ever answered, or known. Until known a ticket's prefix
+   * and link would be the last project's.
+   */
+  tracker: TrackerState;
   repoUrl: string | null;
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
@@ -180,13 +186,13 @@ export function ProjectSidePanel(props: {
 }
 
 export function SidePanel({
-  trackerKnown,
+  tracker,
   repoUrl,
   frontier,
   state,
   setState,
 }: {
-  trackerKnown: boolean;
+  tracker: TrackerState;
   repoUrl: string | null;
   frontier: Read<FrontierRead | null>;
   state: PanelState;
@@ -214,9 +220,10 @@ export function SidePanel({
 
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} />;
-  else if (frontier.state === "loading" || !trackerKnown) body = <ListSkeleton />;
+  else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
+  else if (frontier.state === "loading" || tracker === "loading") body = <ListSkeleton />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
-  else if (tab.kind === "pulls") body = <PullList pulls={pulls} tickets={tickets} linked={linked} open={open} />;
+  else if (tab.kind === "pulls") body = <PullList pulls={pulls} problem={data?.pullsProblem ?? null} tickets={tickets} linked={linked} open={open} />;
   else if (tab.kind === "ticket") {
     body = <TicketDetail row={tickets?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} pulls={linked ? pulls : null} open={open} />;
   } else body = <PullDetail pull={pulls?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} linked={linked} open={open} />;
@@ -543,18 +550,20 @@ function ticketNote(row: TicketRow): string | null {
 
 function PullList({
   pulls,
+  problem,
   tickets,
   linked,
   open,
 }: {
   pulls: PullRowView[] | null;
+  problem: string | null;
   tickets: TicketRow[] | null;
   linked: boolean;
   open: (tab: PanelTab) => void;
 }) {
   const [query, setQuery] = useState("");
   const now = useNow();
-  if (pulls === null) return <Quiet>The pull requests could not be read.</Quiet>;
+  if (pulls === null) return <Quiet>The pull requests could not be read{problem ? `: ${problem}` : "."}</Quiet>;
   const shown = pulls.filter((pull) => matches(query, pull.number, pull.title, pull.head, pull.author));
   const titleOf = (issue: number) => tickets?.find((row) => row.number === issue)?.title;
   return (

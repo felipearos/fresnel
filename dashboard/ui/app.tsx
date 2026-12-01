@@ -146,7 +146,7 @@ import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { ProjectSidePanel, usePanelState } from "./side-panel";
+import { ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
 import { typingOrBusy } from "./key-guard";
 import { PAGE_MIN_SIZE, PANEL_SIZE } from "./side-panel-model";
 import {
@@ -1979,8 +1979,8 @@ function ProjectApp({
   const liveStatus = useLiveStream(project, roster === null ? [] : roster.loops.map((loop) => loop.loop));
   // Every view below names tickets the way this project's tracker does.
   // A failed poll keeps its last answer, which still names this project's tracker.
-  const trackerKnown = feed.state !== "loading" && feed.data != null;
-  if (trackerKnown) setTrackerLinks(feed.data?.tracker);
+  const tracker: TrackerState = feed.state !== "loading" && feed.data != null ? "known" : feed.state === "error" ? "failed" : "loading";
+  if (feed.state !== "loading" && feed.data != null) setTrackerLinks(feed.data.tracker);
   const { read: setup, refresh: refreshSetup } = useProjectSetup(project);
   const stamp = setupStamp(setup.state === "loading" ? null : setup.data);
   // Every other project, read locally for the switcher. The server reads each
@@ -2146,7 +2146,7 @@ function ProjectApp({
                     className="sticky top-12 h-[calc(100svh-3rem)] min-w-0"
                     style={{ maxHeight: "calc(100svh - 3rem)" }}
                   >
-                    <ProjectSidePanel project={project} trackerKnown={trackerKnown} repoUrl={repoUrl} state={panel} setState={setPanel} />
+                    <ProjectSidePanel project={project} tracker={tracker} repoUrl={repoUrl} state={panel} setState={setPanel} />
                   </ResizablePanel>
                 </>
               )}

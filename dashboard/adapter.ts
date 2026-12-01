@@ -732,7 +732,9 @@ const REVIEW_OF: Record<string, ReviewDecision> = {
  * (newest first). Every field the read asks for must have its type, or the
  * list fails as drift rather than drawing a guess; the two `gh` legitimately
  * leaves empty read as none: `author` is null for a deleted account, and
- * `reviewDecision` is "" on a repository that requires no review.
+ * `reviewDecision` is "" on a repository that requires no review. A review
+ * decision this does not know is drift too: read as none, a PR that still
+ * needs review would be drawn as ready to merge.
  */
 export function narrowPullRows(open: unknown): PullRowView[] {
   const contract = "gh-pulls";
@@ -760,7 +762,7 @@ export function narrowPullRows(open: unknown): PullRowView[] {
       draft: pr.isDraft,
       head: string(contract, `${path}.headRefName`, pr.headRefName),
       author,
-      review: review === "" ? null : (REVIEW_OF[review] ?? null),
+      review: review === "" ? null : (REVIEW_OF[review] ?? fail(contract, `${path}.reviewDecision`, `expected a known review decision, got ${describe(review)}`)),
       additions: count("additions"),
       deletions: count("deletions"),
       closes: list("closingIssuesReferences").map((reference, at) =>
@@ -1902,19 +1904,24 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const pullsMergedSurface: CliSurface<unknown> = { ...COMMAND_SURFACE.pullsMerged, narrow: (value) => value, degrade: "any" };
 
   /** The PR-status chips beside the backlog; any failure costs only the chips. */
-  const pullsFor = async (root: string): Promise<{ prs: PullStatusView[] | null; pulls: PullRowView[] | null }> => {
+  const pullsFor = async (
+    root: string,
+  ): Promise<{ prs: PullStatusView[] | null; pulls: PullRowView[] | null; pullsProblem: string | null }> => {
     const call = { cwd: root, env: baseEnv };
     const [open, merged] = await Promise.all([reader.read(pullsOpenSurface, call), reader.read(pullsMergedSurface, call)]);
-    const settle = <T>(narrow: () => T): T | null => {
+    const settle = <T>(narrow: () => T): { value: T | null; problem: string | null } => {
       try {
-        return narrow();
-      } catch {
-        return null;
+        return { value: narrow(), problem: null };
+      } catch (error) {
+        // Drift costs this list, not the frontier; its reason travels with the read.
+        return { value: null, problem: error instanceof Error ? error.message : String(error) };
       }
     };
+    const rows = open === null ? { value: null, problem: "gh pr list could not be read" } : settle(() => narrowPullRows(open));
     return {
-      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged)),
-      pulls: open === null ? null : settle(() => narrowPullRows(open)),
+      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged)).value,
+      pulls: rows.value,
+      pullsProblem: rows.problem,
     };
   };
 
@@ -1939,7 +1946,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     frontierCache.get(root, async () => {
       // Read beside the census, not after it, and never able to fail it: a
       // PR read that errors costs the chips, not the backlog.
-      const [read, { prs, pulls }] = await Promise.all([
+      const [read, { prs, pulls, pullsProblem }] = await Promise.all([
         // From the main checkout, so gh resolves the repo and no loop's
         // identity is picked up; the config from wherever one is. No
         // rate-limit patience: the script would sleep out a throttle past
@@ -1952,14 +1959,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         pullsFor(root),
       ]);
       if (read.view !== null) {
-        const fresh: FrontierRead = { ...read, prs, pulls, failedAt: null };
+        const fresh: FrontierRead = { ...read, prs, pulls, pullsProblem, failedAt: null };
         lastGoodFrontier.set(root, fresh);
         return fresh;
       }
       const last = lastGoodFrontier.get(root);
-      if (last === undefined) return { ...read, prs, pulls, failedAt: null };
+      if (last === undefined) return { ...read, prs, pulls, pullsProblem, failedAt: null };
       // The PR chips are separate reads: keep this refresh's when they read.
-      return { ...last, prs: prs ?? last.prs ?? null, pulls: pulls ?? last.pulls ?? null, problem: read.problem, failedAt: read.readAt };
+      return { ...last, prs: prs ?? last.prs ?? null, pulls: pulls ?? last.pulls ?? null, pullsProblem, problem: read.problem, failedAt: read.readAt };
     });
 
   /**

@@ -999,6 +999,8 @@ export interface FrontierRead {
    * unknown.
    */
   pulls?: PullRowView[] | null;
+  /** Why `pulls` is null: `gh` could not be read, or its answer drifted from the shape the rows need. */
+  pullsProblem?: string | null;
 }
 
 /** How many open PRs the `gh pr list` read asks for; a list this long may be cut short. */
@@ -1206,7 +1208,7 @@ export type FrontierOverviewView = Omit<FrontierView, "tree">;
  * and the side panel draw (`GET /api/frontier` carries them), and with the
  * tree-less view.
  */
-export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls" | "view"> {
+export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls" | "pullsProblem" | "view"> {
   view: FrontierOverviewView | null;
 }
 
