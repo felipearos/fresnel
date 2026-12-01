@@ -74,7 +74,7 @@ describe.skipIf(!bwrapUsable())("codexJudge", () => {
  * what it found in HOME: a judge that could read the scoring clone could tell
  * the human's diff from the agents'.
  */
-function opencodeFixture(provider = "opencode-go") {
+function opencodeFixture(provider = "opencode-go", type = "api") {
   const dir = scratchDir("judge-opencode-");
   const bin = join(dir, "bin");
   const dataHome = join(dir, "data");
@@ -82,19 +82,22 @@ function opencodeFixture(provider = "opencode-go") {
   mkdirSync(bin);
   mkdirSync(join(dataHome, "opencode"), { recursive: true });
   mkdirSync(join(dir, "scoring-clone"));
-  writeFileSync(join(dataHome, "opencode", "auth.json"), JSON.stringify({ [provider]: { type: "api", key: "sk-test" } }));
+  writeFileSync(join(dataHome, "opencode", "auth.json"), JSON.stringify({ [provider]: { type, key: "sk-test" } }));
   writeFileSync(secret, "the human wrote candidate 2\n");
   writeFileSync(join(bin, "opencode"), [
     "#!/usr/bin/env bash",
     "first=\"$(head -1)\"",
     "if cat \"$SECRET_PATH\" >/dev/null 2>&1; then seen=read; else seen=unreadable; fi",
     "auth=\"$(test -f \"$XDG_DATA_HOME/opencode/auth.json\" && echo mounted || echo missing)\"",
-    "export first seen auth",
+    // What the real binary is handed: its model, the JSON stream, the judge's rails, and no permission override.
+    "args=\"$*\"; rails=\"${OPENCODE_CONFIG:-}\"; perm=\"${OPENCODE_PERMISSION:-unset}\"",
+    "export first seen auth args rails perm",
     // python3 writes the events, so the stub never hand-escapes JSON inside JSON.
     "python3 -I -c '",
     "import json, os",
     "text = json.dumps({\"first\": os.environ[\"first\"], \"secret\": os.environ[\"seen\"], \"cwd\": os.getcwd(),",
-    "                   \"home\": sorted(os.listdir(os.environ[\"HOME\"])), \"auth\": os.environ[\"auth\"]})",
+    "                   \"home\": sorted(os.listdir(os.environ[\"HOME\"])), \"auth\": os.environ[\"auth\"],",
+    "                   \"args\": os.environ[\"args\"], \"rails\": os.environ[\"rails\"], \"perm\": os.environ[\"perm\"]})",
     "print(json.dumps({\"type\": \"step_start\", \"part\": {\"messageID\": \"m1\"}}))",
     "print(json.dumps({\"type\": \"text\", \"part\": {\"messageID\": \"m1\", \"type\": \"text\", \"text\": text}}))",
     "'",
@@ -114,6 +117,7 @@ describe.skipIf(!bwrapUsable())("opencodeJudge", () => {
     if (answer.ok) {
       expect(JSON.parse(answer.text)).toEqual({
         first: "You are judging candidate changes.", secret: "unreadable", cwd: "/tmp/judge", home: [], auth: "mounted",
+        args: "run --pure --format json -m opencode-go/kimi-k3 --dir /tmp/judge", rails: "/ralph-opencode/opencode-judge.jsonc", perm: "unset",
       });
     }
   });
@@ -124,6 +128,23 @@ describe.skipIf(!bwrapUsable())("opencodeJudge", () => {
     const answer = await call("p");
     expect(answer.ok).toBe(false);
     if (!answer.ok) expect(answer.reason).toMatch(/exit 2 .*no .*opencode-go/);
+  });
+
+  it("abstains rather than run on an OAuth credential, whose refresh would spend the host's token", async () => {
+    const { dir, env } = opencodeFixture("opencode-go", "oauth");
+    const call = opencodeJudge({ model: "opencode-go/x", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env });
+    const answer = await call("p");
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.reason).toMatch(/exit 2 .*not an API key/);
+  });
+
+  it("says how a run that wrote no events exited, instead of blaming the model", async () => {
+    const { dir, env } = opencodeFixture();
+    writeFileSync(join(dir, "bin", "opencode"), "#!/usr/bin/env bash\ncat >/dev/null\nexit 7\n");
+    const call = opencodeJudge({ model: "opencode-go/x", cwd: dir, logPath: join(dir, "judge.log"), timeoutMs: 20_000, env });
+    const answer = await call("p");
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.reason).toMatch(/exit 3 .*opencode exited 7 with no events/);
   });
 
   it("is a failed call that carries the error when the credential is refused at run time", async () => {

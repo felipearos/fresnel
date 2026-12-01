@@ -544,6 +544,7 @@ describe("parseBacktest", () => {
     [{ ...base, scoring: { analyst: { model: "" } } }, "scoring.analyst.model must be a model id"],
     [{ ...base, scoring: { judge: { panel: [{ runner: "gemini", model: "g" }] } } }, "scoring.judge.panel[0].runner must be one of the runners models.json defines: claude, opencode, codex"],
     [{ ...base, scoring: { judge: { panel: [{ runner: "opencode", model: "kimi-k2" }] } } }, "scoring.judge.panel[0].model must be provider/model for an opencode judge"],
+    [{ ...base, scoring: { judge: { panel: [{ runner: "opencode", model: "moonshotai/" }] } } }, "scoring.judge.panel[0].model must be provider/model for an opencode judge"],
     [{ ...base, scoring: { judge: { panel: [{ runner: "claude", model: "m" }, { runner: "claude", model: "m" }] } } }, "scoring.judge.panel[1] is a second judge named m"],
     [{ ...base, lineup: null, arms: [] }, "arms must be a non-empty list"],
     [{ ...base, scoring: { judge: { contested: "spread" } } }, "scoring.judge.contested must be \"inversion\" or { spread: <points above 0, at most 4> }"],

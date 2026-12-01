@@ -970,6 +970,8 @@ export function judgeProblems(judges: readonly JudgeForm[]): { model?: string; n
     const problems: { model?: string; name?: string } = {};
     const model = judge.model.trim();
     if (model === "") problems.model = "Name a model";
+    // The harness refuses it too; said here so the form does not wait for the start to find out.
+    else if (judge.runner === "opencode" && !/^[^/\s]+\/\S+$/.test(model)) problems.model = "OpenCode names a model provider/model";
     const name = judge.name.trim() || model;
     if (name !== "" && seen.has(name)) problems.name = `Another judge is named ${name}; name this one`;
     if (name !== "") seen.add(name);

@@ -438,7 +438,7 @@ function parsePanel(value: unknown): JudgeSpec[] {
     // A runner models.json knows but no sandbox wraps is refused here, not when the panel first calls it.
     if (!isJudgeRunner(entry.runner as Runner)) fail(`${at}.runner ${entry.runner as string} has no sandboxed judge; a judge may be on ${JUDGE_RUNNERS.join(", ")}`);
     if (typeof entry.model !== "string" || entry.model.trim() === "") fail(`${at}.model must be a model id`);
-    if (entry.runner === "opencode" && !(entry.model as string).includes("/")) fail(`${at}.model must be provider/model for an opencode judge, as OpenCode names it`);
+    if (entry.runner === "opencode" && !/^[^/\s]+\/\S+$/.test(entry.model as string)) fail(`${at}.model must be provider/model for an opencode judge, as OpenCode names it`);
     if (entry.name !== undefined && (typeof entry.name !== "string" || !KEBAB.test(entry.name))) fail(`${at}.name must be kebab-case`);
     // The model id names the judge unless the config does: two judges on one model need names.
     const name = (entry.name as string | undefined) ?? (entry.model as string);

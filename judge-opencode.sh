@@ -60,15 +60,28 @@ fi
 # Checked before the run, so a judge with no key for its provider abstains with
 # that reason instead of a provider error deep in the event stream. Only the
 # key names are read; -I keeps the host's site-packages and cwd out of it.
-if ! python3 -I -c '
+# Only an API-key credential: auth.json is mounted read-only into a throwaway
+# home, so an OAuth entry that refreshes inside the sandbox would rotate the
+# host's refresh token and lose the new one, logging every OpenCode stage on
+# this host out.
+AUTH_STATUS=0
+python3 -I -c '
 import json, sys
 try:
     with open(sys.argv[1]) as f:
         auth = json.load(f)
 except Exception:
     sys.exit(1)
-sys.exit(0 if isinstance(auth, dict) and sys.argv[2] in auth else 1)
-' "$HOST_AUTH" "$PROVIDER"; then
+entry = auth.get(sys.argv[2]) if isinstance(auth, dict) else None
+if not isinstance(entry, dict):
+    sys.exit(1)
+sys.exit(0 if entry.get("type") == "api" else 4)
+' "$HOST_AUTH" "$PROVIDER" || AUTH_STATUS=$?
+if [ "$AUTH_STATUS" -eq 4 ]; then
+  echo "judge-opencode: the ${PROVIDER} credential in ${HOST_AUTH} is not an API key; a judge takes only one (an OAuth refresh in the sandbox would spend the host's token)" >&2
+  exit 2
+fi
+if [ "$AUTH_STATUS" -ne 0 ]; then
   echo "judge-opencode: ${HOST_AUTH} has no credential for provider ${PROVIDER}" >&2
   exit 2
 fi
@@ -117,6 +130,10 @@ BWRAP_ARGS=(
   # Either would layer a host config over the judge's rails.
   --unsetenv OPENCODE_CONFIG_DIR
   --unsetenv OPENCODE_CONFIG_CONTENT
+  # A permission override would hand a tool back; a stage's database path is
+  # a host path the sandbox does not have.
+  --unsetenv OPENCODE_PERMISSION
+  --unsetenv OPENCODE_DB
   --setenv TMPDIR /tmp
   --setenv PATH /usr/local/bin:/usr/bin
 )
@@ -184,6 +201,12 @@ with open(answer_path, "w", encoding="utf-8") as f:
 ' "$OUT/events.jsonl" "$OUT/answer.txt" > "$OUT/why.txt"
 PARSED=$?
 set -e
+# An empty stream from a run that failed is a sandbox or binary that never
+# started, not a model that never answered: say how it exited.
+if [ "$PARSED" -ne 0 ] && [ "$STATUS" -ne 0 ] && [ ! -s "$OUT/events.jsonl" ]; then
+  echo "judge-opencode: opencode exited ${STATUS} with no events (see the judge log)" >&2
+  exit 3
+fi
 if [ "$PARSED" -ne 0 ]; then
   WHY="$(head -1 "$OUT/why.txt" 2>/dev/null || true)"
   echo "judge-opencode: ${WHY:-no answer in the event stream}" >&2

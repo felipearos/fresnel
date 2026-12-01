@@ -23,7 +23,7 @@ import { gradeRun, round2, type RunGrades } from "./eval-grade";
 import type { GuardrailVerdict } from "./eval-guardrails";
 import { reportJudgeAccuracy, type CalibratedCase, type JudgeAccuracy } from "./eval-judge-accuracy";
 import { NOISE_FLOOR_FILE, noiseFloorSettings, readFloorFile, type NoiseReport, type NoiseSpread } from "./eval-noise-floor";
-import { AXES, contestedRuleLabel, JUDGE_RUNNERS, type Axis, type JudgeSpec } from "./eval-panel";
+import { AXES, contestedRuleLabel, JUDGE_RUNNERS, type Axis, type JudgeRunner, type JudgeSpec } from "./eval-panel";
 import { JIRA_TOKEN_ENV, parseJiraToken } from "./clerk/jira";
 import { selectCases } from "./eval-set-source";
 import { readSet as readEvalSet, type EvalCase } from "./evals-set";
@@ -175,10 +175,12 @@ export interface EvalRunsView {
   runs: EvalRunSummary[];
   /** The lineup files an arm can name, besides `live`. */
   lineups: string[];
-  /** What the Run screen starts from. */
-  /** `noiseFloorArms`: the project's identical arms per noise-floor run (#859), so the screen shows the trial count before a measurement. */
-  /** `judgeRunners`: the runners a judge may be on, in models.json's RUNNERS order. */
-  defaults: { panel: JudgeSpec[]; judgeRunners: string[]; trialMinutes: number; repeats: number; noiseFloorArms: number };
+  /**
+   * What the Run screen starts from. `noiseFloorArms`: the project's identical arms per noise-floor run (#859),
+   * so the screen shows the trial count before a measurement. `judgeRunners`: the runners a judge may be on,
+   * in models.json's RUNNERS order (#8).
+   */
+  defaults: { panel: JudgeSpec[]; judgeRunners: JudgeRunner[]; trialMinutes: number; repeats: number; noiseFloorArms: number };
   /** Past trials of this project, for the Run screen's estimate; null with none. */
   history: { trialSeconds: number | null; trialTokens: number | null; trials: number };
   /** The project's `relayEvalPatches`: whether its trials' patches may leave the host (#825). */

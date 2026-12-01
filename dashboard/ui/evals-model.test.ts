@@ -875,6 +875,13 @@ describe("armProblems and judgeProblems", () => {
       { name: "", runner: "codex", model: "claude-opus-5-5" },
     ])).toEqual([{ model: "Name a model" }, {}, { name: "Another judge is named claude-opus-5-5; name this one" }]);
   });
+
+  it("asks an OpenCode judge for a provider/model id (#8)", () => {
+    expect(judgeProblems([
+      { name: "a", runner: "opencode", model: "claude-opus-5-5" },
+      { name: "b", runner: "opencode", model: "moonshotai/kimi-k2" },
+    ])).toEqual([{ model: "OpenCode names a model provider/model" }, {}]);
+  });
 });
 
 describe("judgeFamilies (#8)", () => {
