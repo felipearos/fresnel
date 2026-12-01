@@ -44,6 +44,7 @@ import { gunzipSync } from "node:zlib";
 
 import {
   GLOBAL_SNAPSHOT_PROJECT,
+  RELAYED_COMMAND_BODY_MAX_BYTES,
   SNAPSHOT_SCHEMA,
   type BridgeStatusView,
   type IntakeSessionView,
@@ -126,9 +127,11 @@ const VERSION_KEY = /^\S{1,120}$/;
 /** One `viewer` write per project per instance per this long. */
 export const VIEWER_THROTTLE_MS = 15_000;
 /** A command POST's body, as sent and as stored. `ralph.command` checks the same. */
-export const COMMAND_BODY_MAX_BYTES = 4096;
+export const COMMAND_BODY_MAX_BYTES = RELAYED_COMMAND_BODY_MAX_BYTES;
 /** The same `(project, kind, loop or case, action)` within this long is the same click. */
 const DUPLICATE_WINDOW = "3 seconds";
+/** The kinds whose duplicate is the same whole body (less the relay's stamps), not the same loop and action. */
+const WHOLE_BODY_KINDS: readonly RelayedCommandKind[] = ["settings-propose"];
 
 /**
  * The latest time the bridge may start a command, by kind (spec §5, "TTL"): a
@@ -544,6 +547,12 @@ export function createRemoteHandler({
     // test-set case (#856), so retiring two cases in turn is two commands.
     const loop = typeof fields.loop === "string" ? fields.loop : typeof fields.name === "string" ? fields.name : typeof fields.case === "string" ? fields.case : null;
     const action = typeof fields.action === "string" ? fields.action : null;
+    // A settings proposal names no loop, agent or case: what it acts on is the
+    // whole edit, so only the same edit is the same click. Two different
+    // proposals within the window are two rows (a fix resent after a refusal,
+    // or another tab's edit), never one answered with the other's outcome.
+    const { id: _stampId, via: _stampVia, ...edit } = fields;
+    const sameBody = WHOLE_BODY_KINDS.includes(kind) ? JSON.stringify(edit) : null;
 
     let row: CommandRow | undefined;
     try {
@@ -555,6 +564,7 @@ export function createRemoteHandler({
            where project = $1::text and kind = $2::text
              and coalesce(body ->> 'loop', body ->> 'name', body ->> 'case') is not distinct from $5::text
              and body ->> 'action' is not distinct from $6::text
+             and ($8::text is null or (body - 'id' - 'via') = $8::text::jsonb)
              and created_at > now() - interval '${DUPLICATE_WINDOW}'
            order by created_at desc limit 1
          ), inserted as (
@@ -565,7 +575,7 @@ export function createRemoteHandler({
            returning ${COMMAND_COLUMNS}
          )
          select * from inserted union all select * from existing`,
-        [project, kind, body, ttlSeconds[kind] ?? COMMAND_TTL_SECONDS[kind], loop, action, id],
+        [project, kind, body, ttlSeconds[kind] ?? COMMAND_TTL_SECONDS[kind], loop, action, id, sameBody],
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

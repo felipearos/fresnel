@@ -113,6 +113,7 @@ import {
   SETUP_DEFAULT_SECONDS,
   settingsChangeRows,
   settingsDraftFromView,
+  relayedEditTooLarge,
   settingsEditFromDraft,
   settingsEditProblems,
   settingsChangeTotal,
@@ -200,6 +201,8 @@ export function ProjectSettings({ project }: { project: string }) {
   const messages = editable ? settingsEditProblems(draft, view) : [];
   const problems = editable ? fieldProblems(messages, draft) : [];
   const rows = view === null ? [] : settingsChangeRows(edit, view);
+  // The relay stores a body of at most 4 KiB: past it, say so here rather than meet a bare 413.
+  const tooLong = remote && relayedEditTooLarge(edit);
   const sections = settingsSectionChanges(rows);
   const model = view === null ? null : settingsModel(view);
   const prunable = cleanUpCandidates(view).length;
@@ -370,6 +373,7 @@ export function ProjectSettings({ project }: { project: string }) {
               count={settingsChangeTotal(rows)}
               labels={rows.map((row) => row.label)}
               problems={problems.length}
+              tooLong={tooLong}
               loose={problems.filter((problem) => problem.field.kind === "other")}
               sent={sent}
               onDismiss={() => setSent(null)}
@@ -1877,6 +1881,7 @@ function PendingBar({
   count,
   labels,
   problems,
+  tooLong,
   loose,
   sent,
   onDismiss,
@@ -1887,6 +1892,8 @@ function PendingBar({
   count: number;
   labels: string[];
   problems: number;
+  /** Too long to relay from the remote page. */
+  tooLong: boolean;
   loose: FieldProblem[];
   sent: Sent | null;
   onDismiss: () => void;
@@ -1937,11 +1944,16 @@ function PendingBar({
             <Button size="sm" variant="ghost" onClick={onDiscard}>
               Discard
             </Button>
-            <Button size="sm" disabled={problems > 0} onClick={onReview}>
+            <Button size="sm" disabled={problems > 0 || tooLong} onClick={onReview}>
               <GitPullRequest />
               Review and open PR
             </Button>
           </div>
+          {tooLong && (
+            <p className={cn("mt-1.5 text-xs", TONE_TEXT.warn)}>
+              Too long to send from the remote page (4 KB at most). Propose fewer changes at a time, or this edit from the local dashboard.
+            </p>
+          )}
           {loose.length > 0 && <FieldError problems={loose.map((problem) => problem.text)} />}
         </div>
       )}

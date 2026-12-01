@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView } from "../contracts";
 import {
+  relayedEditTooLarge,
   fieldProblems,
   gateRowState,
   gatesFormProblems,
@@ -448,5 +449,18 @@ describe("fieldProblems places every parity-pinned message shape", () => {
     const placed = fieldProblems([message], draft);
     expect(placed.length).toBeGreaterThan(0);
     for (const problem of placed) expect(problem.field.kind, message).not.toBe("other");
+  });
+});
+
+describe("relayedEditTooLarge (9B)", () => {
+  it("is false for no edit and a small one, and true once the stamped body passes the relay's cap", () => {
+    expect(relayedEditTooLarge(null)).toBe(false);
+    expect(relayedEditTooLarge({ displayName: "Acme app" })).toBe(false);
+    const gates = Array.from({ length: 60 }, (_, index) => ({ name: `gate-${index}`, command: `bun run check:${"x".repeat(40)}` }));
+    expect(relayedEditTooLarge({ gates })).toBe(true);
+    // The stamps count: a body just under the cap alone is over it once stamped.
+    const name = "a".repeat(4096 - JSON.stringify({ displayName: "" }).length);
+    expect(new TextEncoder().encode(JSON.stringify({ displayName: name })).length).toBe(4096);
+    expect(relayedEditTooLarge({ displayName: name })).toBe(true);
   });
 });

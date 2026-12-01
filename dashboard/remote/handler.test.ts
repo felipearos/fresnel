@@ -808,6 +808,20 @@ describe("command POSTs", () => {
     expect(await commandsOf("double")).toHaveLength(3);
   });
 
+  it("make one row of a double settings proposal, and two rows of two different ones, within 3 s (9B)", async () => {
+    await bridge({ leaseSeconds: 45 });
+    const { post } = remote();
+    const first = (await (await post("/api/p/double-settings/settings/project", { baseBranch: "main", displayName: "Acme" })).json()) as RelayAccepted;
+    // The same edit, keys in another order: the same click.
+    const again = (await (await post("/api/p/double-settings/settings/project", { displayName: "Acme", baseBranch: "main" })).json()) as RelayAccepted;
+    expect(again.relay.id).toBe(first.relay.id);
+    expect(await commandsOf("double-settings")).toHaveLength(1);
+    // A different edit is its own command, never answered with the first one's outcome.
+    const other = (await (await post("/api/p/double-settings/settings/project", { displayName: "Acme app" })).json()) as RelayAccepted;
+    expect(other.relay.id).not.toBe(first.relay.id);
+    expect(await commandsOf("double-settings")).toHaveLength(2);
+  });
+
   it("set each kind's TTL", async () => {
     await bridge({ leaseSeconds: 45 });
     const { post } = remote();

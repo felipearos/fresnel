@@ -8,7 +8,7 @@
  * proposal then refuses is two rules. `settings-form-parity.test.ts` runs
  * both over the same cases.
  */
-import type { ProjectEdit, ProjectSettingsView, ProposeProjectResult, SetWorktreesResult } from "../contracts";
+import { RELAYED_COMMAND_BODY_MAX_BYTES, type ProjectEdit, type ProjectSettingsView, type ProposeProjectResult, type SetWorktreesResult } from "../contracts";
 import type { Tone } from "./agents-model";
 
 export interface ProjectForm {
@@ -746,4 +746,17 @@ export function fieldProblems(messages: readonly string[], draft: SettingsDraft)
     else out.push({ field: { kind: "other" }, text: message, message });
   }
   return out;
+}
+
+/** What the remote function adds to a relayed body: a UUID `id` and `"via": "remote"`. */
+const RELAY_STAMP = { id: "00000000-0000-0000-0000-000000000000", via: "remote" };
+
+/**
+ * Whether an edit is too long to relay (9B): the remote function stores the
+ * body with its stamps and refuses one past the cap with a bare 413. The page
+ * says so beside the edit instead, and the local page proposes it as usual.
+ */
+export function relayedEditTooLarge(edit: ProjectEdit | null): boolean {
+  if (edit === null) return false;
+  return new TextEncoder().encode(JSON.stringify({ ...edit, ...RELAY_STAMP })).length > RELAYED_COMMAND_BODY_MAX_BYTES;
 }

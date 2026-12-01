@@ -4008,6 +4008,12 @@ export type RelayedCommandState = (typeof RELAYED_COMMAND_STATES)[number];
 /** The closed list of commands the remote dashboard relays to the machine. */
 export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose"] as const;
 export type RelayedCommandKind = (typeof RELAYED_COMMAND_KINDS)[number];
+/**
+ * The most a relayed command's stored body may be, the relay's `id` and `via`
+ * stamps included: the remote function answers 413 past it, and
+ * `ralph.command` checks the same.
+ */
+export const RELAYED_COMMAND_BODY_MAX_BYTES = 4096;
 
 /** `GET /api/commands/:id` on the remote dashboard: one relayed command. */
 export interface RelayedCommandView {

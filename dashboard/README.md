@@ -636,9 +636,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `command-requests.ts`, which drops the relay's own `id` and `via` stamps),
   and the machine runs this route as it does locally, so the remote page can
   only ever propose a config PR, validated the same way; nothing it sends
-  merges the PR or writes the checkout. Its TTL is 5 min; like every relayed
-  body it is at most 4096 bytes, so a very long edit is refused (413) there and
-  proposed from the local page. A store created
+  merges the PR or writes the checkout. Its TTL is 5 min. Like every relayed
+  body it is at most 4096 bytes with the stamps (`RELAYED_COMMAND_BODY_MAX_BYTES`):
+  the remote page says so beside an edit past it and offers no Review, so it is
+  proposed in parts or from the local page. Its duplicate window matches the
+  whole edit, not a loop and action: a double click is one command, and a
+  different edit within 3 s is its own. A store created
   before it needs `remote/migrations/20261201-settings-propose-command.sql`.
   Every other Settings write (gate runs, the worktrees folder, cleanup) and
   the suggestions and folder-check reads stay local-only.
