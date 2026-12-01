@@ -44,14 +44,16 @@ const DOT: Record<MenuTone, string> = {
 function VerifierProbe({ onView }: { onView: (entry: MenuEntry) => void }) {
   const read = useVerifierRules().read;
   const view = read.state === "loading" ? null : read.data;
-  useEffect(() => onView(agentEntry("verifier", { rostered: true, remote: false, view })), [view, onView]);
+  const failed = read.state === "error";
+  useEffect(() => onView(agentEntry("verifier", { rostered: true, remote: false, view, failed })), [view, failed, onView]);
   return null;
 }
 
 function SentinelProbe({ onView }: { onView: (entry: MenuEntry) => void }) {
   const read = useSentinelRules().read;
   const view = read.state === "loading" ? null : read.data;
-  useEffect(() => onView(agentEntry("sentinel", { rostered: true, remote: false, view })), [view, onView]);
+  const failed = read.state === "error";
+  useEffect(() => onView(agentEntry("sentinel", { rostered: true, remote: false, view, failed })), [view, failed, onView]);
   return null;
 }
 
@@ -96,7 +98,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
   const entries: MenuEntry[] = [
     probeVerifier && probed.verifier ? probed.verifier : agentEntry("verifier", { rostered: verifierLoop !== null, remote, view: null }),
     probeSentinel && probed.sentinel ? probed.sentinel : agentEntry("sentinel", { rostered: sentinelLoop !== null, remote, view: null }),
-    routingEntry(javView),
+    routingEntry(javView, jav.state === "error"),
   ];
   const tone = worstTone(entries);
 

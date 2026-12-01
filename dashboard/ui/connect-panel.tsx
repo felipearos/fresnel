@@ -21,7 +21,7 @@ import { EMPTY_CONNECT, connectChanged, connectionFromForm, connectProblems, typ
 import { connectNotice, type RulesOwner, type SaveNotice } from "./rules-save-model";
 import { FixNote, SaveBanner } from "./rules-ui";
 
-type ConnectState = { kind: "idle" } | { kind: "sending" } | { kind: "done"; notice: SaveNotice } | { kind: "refused"; error: CommandError };
+type ConnectState = { kind: "idle" } | { kind: "sending" } | { kind: "done"; notice: SaveNotice; opened: boolean } | { kind: "refused"; error: CommandError };
 
 function TextField({
   id,
@@ -77,7 +77,8 @@ export function ConnectPanel({
   const [form, setForm] = useState<ConnectForm>(EMPTY_CONNECT);
   const [touched, setTouched] = useState<Set<ConnectField>>(new Set());
   const [state, setState] = useState<ConnectState>({ kind: "idle" });
-  const typed = state.kind === "done" && state.notice.tone !== "bad" ? 0 : connectChanged(form);
+  // Only an opened PR ends the form's job: a refusal or a PR that failed to open leaves the typed values worth guarding.
+  const typed = state.kind === "done" && state.opened ? 0 : connectChanged(form);
   useEffect(() => onDirtyChange?.(typed), [typed, onDirtyChange]);
   const problems = connectProblems(form, owner);
   const problemCount = Object.keys(problems).length;
@@ -119,11 +120,13 @@ export function ConnectPanel({
       return;
     }
     if (result.value === null) {
-      setState({ kind: "done", notice: { tone: "bad", text: "Not set up: the server answered nothing" } });
+      setState({ kind: "done", notice: { tone: "bad", text: "Not set up: the server answered nothing" }, opened: false });
       return;
     }
-    setState({ kind: "done", notice: connectNotice(result.value, owner) });
-    if (result.value.outcome !== "refused") onSent(result.value);
+    const opened = result.value.outcome === "proposed" || result.value.outcome === "committed";
+    setState({ kind: "done", notice: connectNotice(result.value, owner), opened });
+    // Re-read only once a PR exists: the sheet then shows it as pending.
+    if (opened) onSent(result.value);
   };
 
   return (

@@ -28,11 +28,14 @@ const LABELS: Record<MenuSheet, string> = { verifier: "Verifier", sentinel: "Sen
  */
 export function agentEntry(
   sheet: "verifier" | "sentinel",
-  { rostered, remote, view }: { rostered: boolean; remote: boolean; view: VerifierView | SentinelView | null },
+  { rostered, remote, view, failed = false }: { rostered: boolean; remote: boolean; view: VerifierView | SentinelView | null; failed?: boolean },
 ): MenuEntry {
   const label = LABELS[sheet];
   if (!rostered) return { sheet, label, state: "no loop", tone: "idle", available: false };
   if (remote) return { sheet, label, state: "local only", tone: "idle", available: false };
+  // A failed read is never shown as healthy: not a "…" still loading, nor the
+  // last state it read, which may since have changed.
+  if (failed) return { sheet, label, state: "unreadable", tone: "bad", available: true };
   if (view === null) return { sheet, label, state: "…", tone: "idle", available: true };
   // The menu reads `?pending=skip`, so an open setup PR is not known here; the sheet shows it.
   if (!view.configured) return { sheet, label, state: "not set up", tone: "warn", available: true };
@@ -41,8 +44,9 @@ export function agentEntry(
 }
 
 /** The routing row: its problems first, since every loop's pick fails while it has any. */
-export function routingEntry(view: JavView | null): MenuEntry {
+export function routingEntry(view: JavView | null, failed = false): MenuEntry {
   const base = { sheet: "routing" as const, label: LABELS.routing, available: true };
+  if (failed) return { ...base, state: "unreadable", tone: "bad" };
   if (view === null) return { ...base, state: "…", tone: "idle" };
   const problems = view.problems.length;
   if (problems > 0) return { ...base, state: `${problems} ${problems === 1 ? "problem" : "problems"}`, tone: "bad" };

@@ -33,6 +33,14 @@ describe("routingEntry", () => {
   });
 });
 
+describe("a failed read", () => {
+  it("is a warning row, never a neutral \"…\" or the last state it read", () => {
+    expect(agentEntry("verifier", { rostered: true, remote: false, view: null, failed: true })).toMatchObject({ state: "unreadable", tone: "bad" });
+    expect(agentEntry("verifier", { rostered: true, remote: false, view: VIEW, failed: true })).toMatchObject({ state: "unreadable", tone: "bad" });
+    expect(routingEntry(JAV, true)).toMatchObject({ state: "unreadable", tone: "bad" });
+  });
+});
+
 describe("worstTone", () => {
   it("is the worst row's tone", () => {
     expect(worstTone([routingEntry(JAV), routingEntry({ ...JAV, problems: ["x"] })])).toBe("bad");
