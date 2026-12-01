@@ -373,8 +373,8 @@ describe("the demo router", () => {
       const watches = dashboard.following?.view?.watches ?? [];
       if (watched === null) {
         const merged = frontier.prs.find((pull) => pull.state === "merged");
-        if (merged === undefined) return;
-        expect(watches.some((watch) => watch.pr === merged.pr), `a watch for merged PR #${merged.pr}`).toBe(true);
+        // The watch opens once the merge has deployed, a few simulated minutes after it lands.
+        if (merged === undefined || !watches.some((watch) => watch.pr === merged.pr)) return;
         watched = merged.pr;
       }
       finished = watches.find((watch) => watch.pr === watched)?.state === "finished";

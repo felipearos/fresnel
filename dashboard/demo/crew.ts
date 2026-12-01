@@ -450,7 +450,8 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
       // passes after it. Only once the fix is in may a merge start a new
       // incident, so two never overlap, nor overwrite one case's state.
       if (open !== undefined && ticket.mergeAt < open.fixAt) {
-        if (ticket.mergeAt + MAIN_BUILD_MS < open.fixAt) heldBy.set(ticket.seq, open);
+        // A held build fails no earlier than the regression's own red, so main never reads red before it does.
+        if (Math.max(ticket.mergeAt + MAIN_BUILD_MS, open.redAt) < open.fixAt) heldBy.set(ticket.seq, open);
         return;
       }
       const random = streamOf(seed, STREAM.ci, ticket.seq);
@@ -531,7 +532,8 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
     if (ticket.mergeAt > elapsed) continue;
     const caused = sim.incidentOf.get(ticket.seq) ?? null;
     const incident = caused ?? sim.heldBy.get(ticket.seq) ?? null;
-    const finishedAt = caused?.redAt ?? ticket.mergeAt + MAIN_BUILD_MS;
+    const held = sim.heldBy.get(ticket.seq);
+    const finishedAt = caused?.redAt ?? (held === undefined ? ticket.mergeAt + MAIN_BUILD_MS : Math.max(ticket.mergeAt + MAIN_BUILD_MS, held.redAt));
     specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident, fixes: null });
     if (caused !== null) {
       specs.push({ startedAt: caused.fixAt - MAIN_BUILD_MS, finishedAt: caused.fixAt, passed: true, branch: base, pr: null, test: null, incident: null, fixes: caused });
@@ -586,6 +588,10 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
       continue;
     }
     if (spec.passed) {
+      // Once main is red only the fix turns it green: a merge from just before
+      // the breaking one can still finish green after the red, and that says
+      // nothing about the regression.
+      if (main.state === "red" && spec.fixes === null) continue;
       main = main.state === "green" ? { ...main, build: spec.number } : { state: "green", since: stamp(spec.finishedAt), build: spec.number };
       continue;
     }
@@ -639,11 +645,23 @@ interface Work {
   lastEndAt: number | null;
 }
 
+/**
+ * The seed a project's streams draw from: the world's, salted with the
+ * project's id. Every stream is keyed by kind and index alone, so without the
+ * salt each project's first coder (and its sentinel) would draw the same
+ * numbers and move in step with every other project's.
+ */
+function projectSeed(spec: CrewSpec, seed: number): number {
+  let hash = seed >>> 0;
+  for (let position = 0; position < spec.id.length; position++) hash = Math.imul(hash ^ spec.id.charCodeAt(position), 16_777_619) >>> 0;
+  return hash;
+}
+
 /** The project's facts at real time `nowMs`, `elapsed` simulated ms into a world of `seed`. */
 export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: number): DemoProjectFacts {
   const stamp = stamperOf(elapsed, nowMs);
   const now = stamp(elapsed);
-  const sim = simulate(spec, seed, elapsed);
+  const sim = simulate(spec, projectSeed(spec, seed), elapsed);
   const { tickets, units, sightings, incidents } = sim;
   const roster = rosterOf(spec);
   const base = spec.baseBranch;

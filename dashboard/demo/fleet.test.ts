@@ -174,6 +174,24 @@ describe("the demo fleet at scale", () => {
     }
     expect(sawFixing).toBe(true);
     expect(sawFixed).toBe(true);
+    // Minute by minute over the first hours too, where two merges a few seconds apart can straddle a red.
+    for (let elapsed = MINUTE; elapsed <= 6 * HOUR; elapsed += MINUTE) {
+      const store = crewFacts(STOREFRONT, DEMO_SEED, elapsed, T0).ciStore as Store;
+      const fixing = Object.values(store.cases).some((kase) => kase.kind === "regression" && kase.state === "fixing");
+      expect(store.main.state, `at ${elapsed / MINUTE}m`).toBe(fixing ? "red" : "green");
+    }
+  });
+
+  it("runs each project on draws of its own, not in step with the others", () => {
+    // The first merge's time: the same instant in every project would mean the first coders move in step.
+    const first = (spec: CrewSpec) =>
+      crewFacts(spec, DEMO_SEED, 6 * HOUR, T0)
+        .snapshot.frontier!.prs!.filter((pull) => pull.state === "merged")
+        .map((pull) => pull.mergedAt!)
+        .sort()[0];
+    const firsts = [STOREFRONT, POCKET, LEDGER_API].map(first);
+    expect(firsts.every((at) => at !== undefined)).toBe(true);
+    expect(new Set(firsts).size).toBe(firsts.length);
   });
 
   it("keeps a capped notification's id as the feed runs on", () => {
