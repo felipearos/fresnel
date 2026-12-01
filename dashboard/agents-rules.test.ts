@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   RULES_PR_TTL_MS,
+  connectAgent,
   proposeSentinel,
   proposeVerifier,
   readSentinel,
@@ -109,6 +110,8 @@ interface RulesFake {
   /** Why the open-PR lookup fails; it answers when unset. */
   openFails?: string;
   prFails?: boolean;
+  /** The base branch has no verifier or sentinel block, nor either on the roster. */
+  unconnected?: boolean;
 }
 
 const BASE_SENTINEL = { reporter: { kind: "sentry", org: "o", project: "p" }, mode: "observe" };
@@ -122,8 +125,7 @@ function rulesDeps(fake: RulesFake = {}) {
     baseBranch: "main",
     loops: ["sent"],
     roster: [{ name: "sent", role: "sentinel" }],
-    sentinel: BASE_SENTINEL,
-    verifier: BASE_VERIFIER,
+    ...(fake.unconnected === true ? {} : { sentinel: BASE_SENTINEL, verifier: BASE_VERIFIER }),
     ...(fake.configChanges === undefined ? {} : { configChanges: fake.configChanges }),
   };
   const done = <T>(value: T) => Promise.resolve({ ok: true as const, value });
@@ -145,6 +147,10 @@ function rulesDeps(fake: RulesFake = {}) {
     verifierBranch: (stamp: string) => `ralph-roster/verifier-rules-${stamp}`,
     editSentinel: () => done("{}\n"),
     editVerifier: () => done("{}\n"),
+    connectAgent: (kind: string, _connection: unknown, loop: string) => {
+      calls.push(`connect ${kind} ${loop}`);
+      return done("{}\n");
+    },
     stage: () => ({ index: "/tmp/i", file: "/tmp/f", dispose: () => {} }),
     readTree: () => done(""),
     hashObject: () => done("b"),
@@ -342,5 +348,32 @@ describe("the rules-PR cache", () => {
     expect(await proposeSentinel(deps, FILE)).toEqual({ outcome: "refused", why: expect.stringContaining(OPEN.url) });
     // And the fresh read refreshed the cache.
     expect(await readSentinel(deps)).toMatchObject({ ok: true, value: { pending: OPEN } });
+  });
+});
+
+describe("connecting a new verifier or sentinel", () => {
+  const CONNECTION = { productionUrl: "https://p.example.com", deploy: { source: "github-deployments" }, sentry: { org: "o", project: "p" } };
+
+  it("always opens a PR, even on a committing project, naming the loop it adds", async () => {
+    const { deps, calls } = rulesDeps({ unconnected: true, configChanges: "commit" });
+    const result = await connectAgent(deps, "verifier", CONNECTION, "veri");
+    expect(result).toMatchObject({ outcome: "proposed", pr: { url: "https://github.com/o/r/pull/9" } });
+    expect(calls).toContain("connect verifier veri");
+    expect(calls.some((call) => call.startsWith("commit on origin/main: Ralph verifier: set up veri"))).toBe(true);
+    // Never pushed to main: only the rules branch, then the PR.
+    expect(calls.filter((call) => call.startsWith("push"))).toEqual(["push c0ffee1234567 rules-branch"]);
+  });
+
+  it("refuses a block that exists, and while a rules PR is open, before editing anything", async () => {
+    const connected = rulesDeps();
+    expect(await connectAgent(connected.deps, "sentinel", { reporter: {} }, "sent")).toEqual({
+      outcome: "refused",
+      why: "the sentinel is already set up on main; change where it looks by hand",
+    });
+    const open = { url: "https://github.com/o/r/pull/3", branch: "ralph-roster/verifier-rules-x", state: "open" as const };
+    const pending = rulesDeps({ unconnected: true, open });
+    const result = await connectAgent(pending.deps, "verifier", CONNECTION, "veri");
+    expect(result).toEqual({ outcome: "refused", why: expect.stringContaining(open.url) });
+    expect([...connected.calls, ...pending.calls].some((call) => call.startsWith("connect"))).toBe(false);
   });
 });

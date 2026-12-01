@@ -15,7 +15,7 @@ import {
   type VerifierRules,
   type VerifierRulesView,
 } from "../contracts";
-import { rulesSaveNotice, type SaveNotice } from "./rules-save-model";
+import { changedFields, count, rulesSaveNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
 
@@ -152,4 +152,92 @@ export function saveNotice(result: ProposeVerifierResult): SaveNotice {
  */
 export function switchRules(rules: VerifierRulesView | null, enabled: boolean): VerifierRules | null {
   return rulesFromForm({ ...formFromView(rules), enabled });
+}
+
+/** The inputs a problem can point at, so the sheet marks the field itself. */
+export type VerifierField = "windowHours" | "checkIns" | "rateFactor" | "minEvents" | "minUsers" | "follow" | "mode";
+
+/**
+ * Each field's first problem, in plain words, for the sheet to show under the
+ * field. `formProblems` stays the harness's own sentences (the parity test
+ * pins them); this is the same judgement said for a person filling the form,
+ * and `verifier-model.test.ts` holds the two to the same verdict.
+ */
+export function fieldProblems(form: VerifierForm): Partial<Record<VerifierField, string>> {
+  const out: Partial<Record<VerifierField, string>> = {};
+  const values = formValues(form);
+  const windowOk = isPositive(values.windowHours);
+  if (!windowOk) out.windowHours = "Enter a number of hours above 0.";
+  const checkIns = values.checkIns;
+  if (checkIns.length === 0) {
+    out.checkIns = "List at least one hour after the deploy, e.g. 1, 6, 24.";
+  } else {
+    for (const [index, hours] of checkIns.entries()) {
+      if (!isPositive(hours)) {
+        out.checkIns = `${JSON.stringify(hours)} isn't a number of hours above 0.`;
+        break;
+      }
+      const previous = checkIns[index - 1];
+      if (index > 0 && isPositive(previous) && hours <= previous) {
+        out.checkIns = `Each check-in must come after the one before: ${hours} h follows ${previous} h.`;
+        break;
+      }
+      if (windowOk && hours > (values.windowHours as number)) {
+        out.checkIns = `${hours} h is past the ${values.windowHours as number} h watch window.`;
+        break;
+      }
+    }
+  }
+  const { rateFactor } = values.revert;
+  if (!(isPositive(rateFactor) && rateFactor > 1)) out.rateFactor = "Enter a number above 1, e.g. 5 for five times the usual rate.";
+  for (const key of ["minEvents", "minUsers"] as const) {
+    const value = values.revert[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) out[key] = "Enter a whole number, 1 or more.";
+  }
+  if (!values.follow.loopPrs && !values.follow.humanPrs) out.follow = "Follow loop PRs, human PRs or both.";
+  if (!(VERIFIER_MODES as readonly string[]).includes(values.mode)) out.mode = "Pick a mode.";
+  return out;
+}
+
+/**
+ * The regression bar each sensitivity sets. Balanced is the harness's
+ * default; Strict calls a regression sooner, Relaxed later. The window and
+ * check-ins are when it looks, not how loud a regression must be, so a
+ * preset leaves them as they are.
+ */
+export const VERIFIER_PRESETS: Record<Sensitivity, VerifierForm["revert"]> = {
+  relaxed: { rateFactor: "10", minEvents: "25", minUsers: "5" },
+  balanced: {
+    rateFactor: String(VERIFIER_RULE_DEFAULTS.revert.rateFactor),
+    minEvents: String(VERIFIER_RULE_DEFAULTS.revert.minEvents),
+    minUsers: String(VERIFIER_RULE_DEFAULTS.revert.minUsers),
+  },
+  strict: { rateFactor: "3", minEvents: "5", minUsers: "1" },
+};
+
+/** Which preset the form's regression bar matches, by value ("5" and "5.0" are one), or "custom". */
+export function verifierPresetOf(form: VerifierForm): Sensitivity | "custom" {
+  const values = formValues(form).revert;
+  for (const [name, preset] of Object.entries(VERIFIER_PRESETS) as [Sensitivity, VerifierForm["revert"]][]) {
+    const wanted = formValues({ ...form, revert: preset }).revert;
+    if (JSON.stringify(values) === JSON.stringify(wanted)) return name;
+  }
+  return "custom";
+}
+
+export const applyVerifierPreset = (form: VerifierForm, preset: Sensitivity): VerifierForm => ({ ...form, revert: { ...VERIFIER_PRESETS[preset] } });
+
+/** One line per preset, the numbers it sets, so the choice is never a guess. */
+export function verifierPresetSummary(revert: VerifierForm["revert"]): string {
+  return `${revert.rateFactor}× the usual rate, and ${count(revert.minEvents, "event")} or ${count(revert.minUsers, "user")}`;
+}
+
+/** The rule fields that differ from `base`, `enabled` left out: the unsaved count the sheet shows. */
+export function verifierChangedCount(form: VerifierForm, base: VerifierForm): number {
+  const flat = (f: VerifierForm) => {
+    const v = formValues(f);
+    return { windowHours: v.windowHours, checkIns: v.checkIns, trafficFloor: v.trafficFloor, ...v.revert, ...v.follow, mode: v.mode };
+  };
+  const a = flat(form);
+  return changedFields(a, flat(base), Object.keys(a) as (keyof typeof a)[]).length;
 }

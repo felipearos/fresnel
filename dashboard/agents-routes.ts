@@ -30,7 +30,8 @@
  *     rules PR, if any (cached for a minute; `?pending=skip` skips the
  *     lookup and answers `pending: null`). Read-only.
  *   - `POST /api/agents/verifier` `{ rules }` — propose new verifier rules as
- *     a PR changing only the `verifier` block's rules.
+ *     a PR changing only the `verifier` block's rules; `{ connect, loop }`
+ *     sets up a missing block (and its roster entry), always as a PR.
  *   - `GET /api/agents/sentinel` — the sentinel's rules as the base branch's
  *     config spells them, whether a roster loop is a sentinel, and the open
  *     rules PR, if any (cached and skippable as for the verifier). Read-only.
@@ -92,6 +93,7 @@ import type {
   ProjectSettingsView,
   ProposeProjectResult,
   ProposeSentinelResult,
+  RulesSaveResult,
   ProposeVerifierResult,
   RemoveProjectResult,
   SentinelPanelView,
@@ -126,6 +128,7 @@ import {
   readVerifier,
   removeProject,
   sentinelPanel,
+  connectAgent,
   rerunWorktreeSetup,
   startAgent,
   type AgentsDeps,
@@ -455,16 +458,21 @@ export async function handleAgentRoute(
       const { body, name } = parseAgentName(raw);
       return json((await addAgent(deps, { name, role: requireRole(body) })) satisfies AddAgentResult);
     }
-    if (pathname === VERIFIER_PATH) {
+    if (pathname === VERIFIER_PATH || pathname === SENTINEL_PATH) {
+      const kind = pathname === VERIFIER_PATH ? "verifier" : "sentinel";
+      // `{ connect, loop }` sets up a block the base branch lacks, always as a PR;
+      // `{ rules }` saves the rules of one it has.
+      if (isObject(raw) && raw.connect !== undefined) {
+        if (!isObject(raw.connect)) throw invalid(`'connect' must be a JSON object: where the ${kind} looks`);
+        if (typeof raw.loop !== "string" || !LOOP_NAME_SHAPE.test(raw.loop.trim())) throw invalid(`'loop' is required: the ${kind} loop's name`);
+        return json((await connectAgent(deps, kind, raw.connect, raw.loop.trim())) satisfies RulesSaveResult);
+      }
       // Only the shape: which keys and values are rules is `project-config`'s
       // answer, returned as a refusal in its own words.
-      if (!isObject(raw) || !isObject(raw.rules)) throw invalid("'rules' is required: a JSON object of verifier rules");
-      return json((await proposeVerifier(deps, raw.rules)) satisfies ProposeVerifierResult);
-    }
-    if (pathname === SENTINEL_PATH) {
-      // As for the verifier: only the shape is judged here.
-      if (!isObject(raw) || !isObject(raw.rules)) throw invalid("'rules' is required: a JSON object of sentinel rules");
-      return json((await proposeSentinel(deps, raw.rules)) satisfies ProposeSentinelResult);
+      if (!isObject(raw) || !isObject(raw.rules)) throw invalid(`'rules' is required: a JSON object of ${kind} rules`);
+      const saved: ProposeVerifierResult | ProposeSentinelResult =
+        kind === "verifier" ? await proposeVerifier(deps, raw.rules) : await proposeSentinel(deps, raw.rules);
+      return json(saved);
     }
     if (pathname === SETTINGS_PROJECT_PATH) {
       const result = await proposeProject(deps, parseProjectEdit(raw));

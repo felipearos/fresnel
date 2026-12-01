@@ -314,7 +314,9 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
       reserved: [],
     };
     await drive("snapshot", { key: "jav", value: jav });
-    await page.getByRole("button", { name: "Routing" }).click();
+    // Routing sits behind the header's Agents menu, with the Verifier and Sentinel rows.
+    await page.getByRole("button", { name: /^Agents/ }).click();
+    await page.getByRole("menuitem", { name: /Difficulty routing/ }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByText("hard").first().waitFor();
     expect(await dialog.getByRole("button", { name: "Save routing" }).isDisabled()).toBe(true);

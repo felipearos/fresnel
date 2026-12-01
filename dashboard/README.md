@@ -813,6 +813,18 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   "proposed", pr, notCommitted? } | { outcome: "refused" | "pr-failed", why }`;
   a refusal quotes the config validation's own sentence. The verifier reads a
   committed change on its next poll. Not relayed by the remote dashboard.
+- `POST /api/agents/verifier` `{ connect, loop }` — set up a verifier the
+  base branch has no block for: `project-config --connect-verifier --loop
+  <loop> --at origin/<baseBranch>` (the connection — `productionUrl`,
+  `deploy`, `sentry` — as JSON on stdin) writes a new block of those keys
+  alone, every rule at its default (observe), plus `<loop>`'s roster entry
+  with the verifier role when the roster lacks it, since a first verifier is
+  refused without both. Always a PR on a `ralph-roster/verifier-rules-*`
+  branch, whatever `configChanges` says: it decides which production the
+  verifier reads, so a person reviews it. Refused over a block that exists
+  (repointing stays a hand edit) and while a rules PR is open. Answers as a
+  rules save; `POST /api/agents/sentinel` `{ connect, loop }` does the same
+  for a sentinel's `reporter`.
 - `GET /api/agents/sentinel` — `{ baseBranch, rostered, configured, rules,
   pending, configChanges }`: the sentinel's rules as `origin/<baseBranch>`'s
   `sentinel` block spells them, whether a roster loop has the sentinel role,
@@ -883,7 +895,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   under the project's key, leaving every other block as it was. A refused
   candidate gets a 400 `{ error: "JavInvalid", message, valid, problems }`
   with every problem, and the file is left untouched. The
-  overview's **Routing** button is the form over both.
+  overview's **Agents** menu opens the form over both (**Difficulty routing**),
+  whose empty state offers one-click easy/medium/hard labels that every coder
+  takes.
 - `GET /api/sleep`, `POST /api/sleep` — the project's sleep: one marker in
   the repo's git common directory that every loop of the project reads at its
   iteration boundary. Asleep, each loop finishes its current iteration, then
@@ -2092,22 +2106,40 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/sentinel.tsx`, `ui/sentinel-form-model.ts` — the Sentinel sheet's rules
   form, over `/api/agents/sentinel`, local only. Its checks are a copy of
   `project-config`'s `sentinelProblems`, held to it by
-  `sentinel-form-parity.test.ts`.
+  `sentinel-form-parity.test.ts`; `fieldProblems` says the same verdict per
+  field in plain words, which the sheet shows under the field. The incident
+  bar is a sensitivity preset (Balanced is the default), with the raw fields
+  under Advanced.
 - `ui/rules-save-model.ts` — what the Sentinel and Verifier sheets say about
   a save: the button and the note above it (Save rules, or Propose rules for a
   `configChanges: "pr"` project), and the notice after it ("Saved to main
   (abc1234). The sentinel picks it up on its next poll.", the PR link, or why
-  a direct commit became a PR). It also words the On/Off switch (#789) and the
-  card line `Off: disabled in config`.
-- `ui/agent-switch.tsx` — the On/Off switch at the top of the Sentinel and
-  Verifier sheets, and the `Off: disabled in config` line on a sentinel's or
-  verifier's card (local only; it reads `/api/agents/sentinel?pending=skip`
+  a direct commit became a PR). It also words the kill switch (#789), the
+  sensitivity presets' names, a Connect's answer, and the card line
+  `Off: disabled in config`.
+- `ui/agents-menu.tsx`, `ui/agents-menu-model.ts` — the header's **Agents**
+  button, in place of separate Verifier, Sentinel and Routing buttons. Its dot
+  is the worst state among the three; each row says its sheet's state before
+  it opens (`on · observe`, `off`, `not set up`, `1 problem`), or why there is
+  no sheet (`no loop`, `local only`). The verifier and sentinel rows read the
+  rules-only routes, mounted only for a rostered role on the local dashboard.
+- `ui/rules-ui.tsx` — what the three sheets share: the kill switch strip
+  (Running/Off, one Turn off/Turn on button, and where it lands — it saves at
+  once through the same POST as the rules, sending the base branch's rules
+  with only `enabled` changed, so its commit reads `ralph: sentinel rules —
+  enabled true → false`), the mode cards (every mode with what it does; the
+  one that acts on production in red), the Relaxed/Balanced/Strict control,
+  a number field with its unit, default and own problem, the result banner a
+  save leaves at the top of the sheet, and the sheet that asks "Discard n
+  unsaved changes?" before closing over edits.
+- `ui/connect-panel.tsx`, `ui/connect-model.ts` — the Connect form a Verifier
+  or Sentinel sheet shows while the base branch has no block for it: the
+  production URL, deploy source and Sentry slugs, sent as one setup PR.
+- `ui/agent-switch.tsx` — the `Off: disabled in config` line on a sentinel's
+  or verifier's card (local only; it reads `/api/agents/sentinel?pending=skip`
   or `/api/agents/verifier?pending=skip`, the base branch's rules the gate
-  re-reads, without the open-PR lookup (#65)). A switch
-  saves at once through the same POST as the rules, sending the base branch's
-  rules with only `enabled` changed, so its commit reads `ralph: sentinel
-  rules — enabled true → false`. Off, the gate keeps polling and does nothing
-  else until it is switched on again.
+  re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
+  does nothing else until it is switched on again.
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
   the project's Settings page (`/p/<project>/settings`), its own module so
   each Settings section is added here rather than in the app shell. It reads

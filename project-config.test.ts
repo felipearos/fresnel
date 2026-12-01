@@ -14,7 +14,7 @@ import { globToRegExp } from "./executor-guard/diff-guard";
 import { improverAutoMerge } from "./eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "./evals-suggest";
 import { APPS } from "./clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
 import { subprocessSuite } from "./test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -1015,6 +1015,57 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(JSON.parse(on).sentinel).not.toHaveProperty("enabled");
     expect(sentinelRules(parseProjectConfig(on))!.enabled).toBe(true);
     expect(() => editSentinel(sentriedText, { enabled: "no" })).toThrow("'sentinel.enabled' must be true or false; got \"no\"");
+  });
+
+  it("connects a rostered verifier with no block: writes the connection alone, rules left to their defaults", () => {
+    const { verifier: _v, ...unblocked } = WATCHED;
+    const connection = { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" } };
+    const connected = connectVerifier(`${JSON.stringify(unblocked, null, 2)}\n`, connection);
+    expect(JSON.parse(connected).verifier).toEqual(connection);
+    expect(verifierRules(parseProjectConfig(connected))!.mode).toBe("observe");
+  });
+
+  it("refuses to repoint a verifier that has a block, a rule key, a non-object, and a bad URL", () => {
+    const { verifier: _v, ...unblocked } = WATCHED;
+    const bare = JSON.stringify(unblocked);
+    const connection = { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" } };
+    expect(() => connectVerifier(watchedText, connection)).toThrow("'verifier' is already set up");
+    expect(() => connectVerifier(bare, { ...connection, mode: "act" })).toThrow("refused 'mode'");
+    expect(() => connectVerifier(bare, [])).toThrow("the verifier connection must be an object");
+    expect(() => connectVerifier(bare, { ...connection, productionUrl: "loggd.app" })).toThrow("'verifier.productionUrl' must be an absolute http(s) URL");
+  });
+
+  it("connects a rostered sentinel with no block, and refuses one that has a block", () => {
+    const { sentinel: _s, ...unblocked } = SENTRIED;
+    const reporter = { kind: "sentry", org: "loggd", project: "web" };
+    expect(JSON.parse(connectSentinel(JSON.stringify(unblocked), { reporter })).sentinel).toEqual({ reporter });
+    expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
+    expect(() => connectSentinel(JSON.stringify(unblocked), { reporter, maxPerDay: 2 })).toThrow("refused 'maxPerDay'");
+  });
+
+  it("adds a first verifier's roster entry in the same edit, which alone is refused without the block", () => {
+    const connection = { productionUrl: "https://loggd.app", deploy: { source: "github-deployments" }, sentry: { org: "loggd", project: "web" } };
+    const text = `${JSON.stringify(LOGGD, null, 2)}\n`;
+    const connected = JSON.parse(connectVerifier(text, connection, undefined, "veri"));
+    expect(connected.loops).toEqual([...LOGGD.loops, { name: "veri", role: "verifier" }]);
+    expect(connected.verifier).toEqual(connection);
+    // Without the loop, a block with no verifier on the roster is refused, as the read refuses it.
+    expect(() => connectVerifier(text, connection)).toThrow("'verifier' needs a roster entry with the verifier role");
+    // A name the roster holds under another role is not quietly re-roled.
+    expect(() => connectVerifier(text, connection, undefined, "rafa")).toThrow("'rafa' is on the roster without the verifier role");
+  });
+
+  it("--connect-verifier prints the ref's config with the stdin connection", () => {
+    const { verifier: _v, ...unblocked } = WATCHED;
+    const root = repoAt(unblocked);
+    const connection = { productionUrl: "https://loggd.app", deploy: { source: "vercel", project: "prj" }, sentry: { org: "loggd", project: "web" } };
+    const out = spawnSync(bun, [cli, "--connect-verifier", "--at", "base"], {
+      encoding: "utf8",
+      input: JSON.stringify(connection),
+      env: { ...process.env, RALPH_PROJECT: root },
+    });
+    expect(out.status).toBe(0);
+    expect(out.stdout).toBe(connectVerifier(`${JSON.stringify(unblocked, null, 2)}\n`, connection));
   });
 
   it("--set-sentinel prints the ref's config with the stdin rules, and refuses bad JSON or an invalid rule", () => {

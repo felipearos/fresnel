@@ -924,6 +924,11 @@ describe("the adapter's command surface is read-only", () => {
       setVerifier: "--set-verifier",
       setSentinel: "--set-sentinel",
       setProject: "--set-project",
+      // Sets up a missing verifier or sentinel block (and its roster entry):
+      // printed for a PR like every edit here, and refused over a block that exists.
+      connectVerifier: "--connect-verifier",
+      connectSentinel: "--connect-sentinel",
+      loop: "--loop",
     });
     // The sentinel's issue store, read for its panel: `--json` is the CLI's
     // only flag, and the store's writer (`withStore`) is no CLI at all.

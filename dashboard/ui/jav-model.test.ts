@@ -4,6 +4,7 @@ import type { JavConfigView } from "../contracts";
 import {
   addLabel,
   idleLoops,
+  javChangedCount,
   labelHint,
   needsTriager,
   removeLabel,
@@ -11,6 +12,7 @@ import {
   setEnabled,
   strandedLabels,
   SUGGESTED_LABELS,
+  starterConfig,
   toggleRoute,
 } from "./jav-model";
 
@@ -21,9 +23,31 @@ const routed: JavConfigView = {
   routes: { ralph: ["difficulty:hard"], remo: ["difficulty:easy"] },
 };
 
+describe("starterConfig", () => {
+  it("adds easy, medium and hard, every coder taking all three through the default route", () => {
+    const started = starterConfig(off);
+    expect(started).toEqual({
+      enabled: false,
+      labels: ["difficulty:easy", "difficulty:medium", "difficulty:hard"],
+      routes: { default: ["difficulty:easy", "difficulty:medium", "difficulty:hard"] },
+    });
+    expect(strandedLabels(started, ["coder-a", "coder-b"])).toEqual([]);
+    expect(idleLoops(started, ["coder-a", "coder-b"])).toEqual([]);
+  });
+
+  it("skips a label the loop already uses or the config already lists, and keeps routes a loop already has", () => {
+    const config: JavConfigView = { enabled: true, labels: ["difficulty:hard"], routes: { "coder-a": ["difficulty:hard"] } };
+    const started = starterConfig(config, ["difficulty:easy"]);
+    expect(started.labels).toEqual(["difficulty:hard", "difficulty:medium"]);
+    expect(started.routes).toEqual({ "coder-a": ["difficulty:hard"], default: ["difficulty:medium"] });
+  });
+});
+
 describe("jav edits", () => {
   it("offers the usual pair on a first switch-on, and keeps labels on switch-off", () => {
     expect(setEnabled(off, true).labels).toEqual(SUGGESTED_LABELS);
+    // Switched on from nothing, every label has a taker: the page opens saveable.
+    expect(strandedLabels(setEnabled(off, true), ["coder-a", "coder-b"])).toEqual([]);
     expect(setEnabled(routed, false)).toEqual({ ...routed, enabled: false });
   });
 
@@ -97,5 +121,15 @@ describe("warning that routing has no triager", () => {
     // Unknown is not evidence: warning on a failed frontier read would cry
     // wolf every time the tracker was slow.
     expect(needsTriager(routed, intake(null))).toBe(false);
+  });
+});
+
+describe("javChangedCount", () => {
+  it("counts the switch, each label and each differing tick, not a removed label's ticks twice", () => {
+    expect(javChangedCount(routed, routed)).toBe(0);
+    expect(javChangedCount(setEnabled(routed, false), routed)).toBe(1);
+    expect(javChangedCount(addLabel(routed, "difficulty:medium"), routed)).toBe(1);
+    expect(javChangedCount(removeLabel(routed, routed.labels[0]!), routed)).toBe(1);
+    expect(javChangedCount(toggleRoute(routed, "rafa", routed.labels[0]!), routed)).toBe(1);
   });
 });

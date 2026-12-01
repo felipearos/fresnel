@@ -9,7 +9,7 @@
  * over the same cases.
  */
 import { SENTINEL_MODES, SENTINEL_RULE_DEFAULTS, type ProposeSentinelResult, type SentinelRules, type SentinelRulesView } from "../contracts";
-import { rulesSaveNotice, type SaveNotice } from "./rules-save-model";
+import { changedFields, count, rulesSaveNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
 
@@ -107,4 +107,58 @@ export function saveNotice(result: ProposeSentinelResult): SaveNotice {
  */
 export function switchRules(rules: SentinelRulesView | null, enabled: boolean): SentinelRules | null {
   return rulesFromForm({ ...formFromView(rules), enabled });
+}
+
+/** The inputs a problem can point at, so the sheet marks the field itself. */
+export type SentinelField = "lookbackHours" | "minEvents" | "minUsers" | "maxPerDay" | "mode";
+
+/**
+ * Each field's problem in plain words, as `verifier-model.ts`'s
+ * `fieldProblems`: the same verdict as `formProblems`, said for a person.
+ */
+export function fieldProblems(form: SentinelForm): Partial<Record<SentinelField, string>> {
+  const out: Partial<Record<SentinelField, string>> = {};
+  const values = formValues(form);
+  if (!isPositive(values.lookbackHours)) out.lookbackHours = "Enter a number of hours above 0.";
+  for (const key of ["minEvents", "minUsers", "maxPerDay"] as const) {
+    const value = values[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) out[key] = "Enter a whole number, 1 or more.";
+  }
+  if (!(SENTINEL_MODES as readonly string[]).includes(values.mode)) out.mode = "Pick a mode.";
+  return out;
+}
+
+/**
+ * The incident bar each sensitivity sets: Balanced is the harness's default,
+ * Strict files sooner, Relaxed later. The lookback and the daily cap are how
+ * far it looks and how much it may file, not how loud an error must be, so a
+ * preset leaves them.
+ */
+export const SENTINEL_PRESETS: Record<Sensitivity, Pick<SentinelForm, "minEvents" | "minUsers">> = {
+  relaxed: { minEvents: "25", minUsers: "5" },
+  balanced: { minEvents: String(SENTINEL_RULE_DEFAULTS.minEvents), minUsers: String(SENTINEL_RULE_DEFAULTS.minUsers) },
+  strict: { minEvents: "5", minUsers: "1" },
+};
+
+export function sentinelPresetOf(form: SentinelForm): Sensitivity | "custom" {
+  const values = formValues(form);
+  for (const [name, preset] of Object.entries(SENTINEL_PRESETS) as [Sensitivity, Pick<SentinelForm, "minEvents" | "minUsers">][]) {
+    const wanted = formValues({ ...form, ...preset });
+    if (values.minEvents === wanted.minEvents && values.minUsers === wanted.minUsers) return name;
+  }
+  return "custom";
+}
+
+export const applySentinelPreset = (form: SentinelForm, preset: Sensitivity): SentinelForm => ({ ...form, ...SENTINEL_PRESETS[preset] });
+
+/** Either bar qualifies an issue, as `sentinel/gate.ts` reads them: events OR users. */
+export function sentinelPresetSummary(preset: Pick<SentinelForm, "minEvents" | "minUsers">): string {
+  return `${count(preset.minEvents, "event")} or ${count(preset.minUsers, "user")}`;
+}
+
+/** The rule fields that differ from `base`, `enabled` left out. */
+export function sentinelChangedCount(form: SentinelForm, base: SentinelForm): number {
+  const { enabled: _a, ...a } = formValues(form);
+  const { enabled: _b, ...b } = formValues(base);
+  return changedFields(a, b, Object.keys(a) as (keyof typeof a)[]).length;
 }

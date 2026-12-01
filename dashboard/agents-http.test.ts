@@ -1962,6 +1962,31 @@ describe("the sentinel", () => {
     });
   });
 
+  it("sets up a sentinel the base branch lacks as one PR with its block and roster entry, never a commit to main", async () => {
+    const m = machine();
+    const before = m.git(m.origin, "rev-parse", "refs/heads/main").trim();
+    const response = await post(m, "/api/p/proj/agents/sentinel", { connect: { reporter: REPORTER }, loop: "sent" });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as ProposeSentinelResult;
+    expect(result).toMatchObject({ outcome: "proposed", pr: { branch: expect.stringMatching(/^ralph-roster\/sentinel-rules-/) } });
+    // main is untouched: a setup is always reviewed.
+    expect(m.git(m.origin, "rev-parse", "refs/heads/main").trim()).toBe(before);
+    const branch = result.outcome === "proposed" ? result.pr.branch : "";
+    const config = configAt(m, `refs/heads/${branch}`) as { loops: unknown[]; sentinel: unknown };
+    expect(config.sentinel).toEqual({ reporter: REPORTER });
+    expect(config.loops).toContainEqual({ name: "sent", role: "sentinel" });
+
+    // Over a block that exists, a Connect is refused: it never repoints one.
+    const set = sentinelMachine();
+    const again = (await (await post(set, "/api/p/proj/agents/sentinel", { connect: { reporter: REPORTER }, loop: "sent" })).json()) as ProposeSentinelResult;
+    expect(again).toEqual({ outcome: "refused", why: "the sentinel is already set up on main; change where it looks by hand" });
+  });
+
+  it("answers 400 to a Connect without a loop name", async () => {
+    const response = await post(machine(), "/api/p/proj/agents/sentinel", { connect: { reporter: REPORTER } });
+    expect(response.status).toBe(400);
+  });
+
   it("names a single change in the commit subject, and refuses a save that changes nothing", async () => {
     const m = sentinelMachine();
     const full = { lookbackHours: 48, minEvents: 10, minUsers: 2, maxPerDay: 5, mode: "observe" };

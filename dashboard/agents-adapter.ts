@@ -86,6 +86,9 @@ export const AGENT_SURFACE = {
     setVerifier: "--set-verifier",
     setSentinel: "--set-sentinel",
     setProject: "--set-project",
+    connectVerifier: "--connect-verifier",
+    connectSentinel: "--connect-sentinel",
+    loop: "--loop",
   },
   git: {
     command: "git",
@@ -415,6 +418,13 @@ export interface AgentsAdapter {
   verifierPr(repo: string): Promise<Read<RosterPrView | null>>;
   /** The config file at `ref` with the `sentinel` block's rules replaced by `rules`, validated. */
   editSentinel(rules: SentinelRules, ref: string): Promise<Read<string>>;
+  /**
+   * The config file at `ref` with a NEW `kind` block made of `connection`,
+   * and `loop`'s roster entry with the role when the roster lacks it,
+   * validated. `project-config` refuses a block that exists: this sets up,
+   * it never repoints.
+   */
+  connectAgent(kind: "verifier" | "sentinel", connection: unknown, loop: string, ref: string): Promise<Read<string>>;
   /** A new sentinel rules PR's branch, unique per proposal, for the same reason as `verifierBranch`. */
   sentinelBranch(stamp: string): string;
   /** The open sentinel rules PR among the repository's open PRs, or null when there is none. */
@@ -1335,6 +1345,10 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     ...bun([surface.config.setSentinel, surface.config.at, ref]),
     input: JSON.stringify(rules),
   });
+  const connectInvocation = (kind: "verifier" | "sentinel", connection: unknown, loop: string, ref: string): Invocation => ({
+    ...bun([kind === "verifier" ? surface.config.connectVerifier : surface.config.connectSentinel, surface.config.loop, loop, surface.config.at, ref]),
+    input: JSON.stringify(connection),
+  });
   // Against the checkout holding the config, asked per call as `--json` is:
   // the CLI finds the store through that checkout's git common directory.
   const sentinelIssuesInvocation = (): Invocation => {
@@ -1452,6 +1466,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(verifierPrefix)) ?? null };
     },
     editSentinel: async (rules, ref) => parseRosterEdit(await run(sentinelEditInvocation(rules, ref))),
+    connectAgent: async (kind, connection, loop, ref) => parseRosterEdit(await run(connectInvocation(kind, connection, loop, ref))),
     sentinelBranch: (stamp) => `${sentinelPrefix}${stamp}`,
     sentinelPr: async (repo) => {
       const listed = parsePrs(await run(gh([...surface.gh.openPrList, "--repo", repo])));

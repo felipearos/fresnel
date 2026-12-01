@@ -8,7 +8,7 @@
  * it refuses.
  */
 import { useEffect, useState } from "react";
-import { CircleAlert, CircleCheck, Info, Plus, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, Info, Plus, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
 
 import type { JavConfigView, JavSaveResult, JavView } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,17 +20,21 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   DEFAULT_ROUTE,
+  SUGGESTED_LABELS,
   addLabel,
   idleLoops,
+  javChangedCount,
   labelHint,
   needsTriager,
   removeLabel,
   sameConfig,
   setEnabled,
+  starterConfig,
   strandedLabels,
   toggleRoute,
 } from "./jav-model";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
+import { DirtyNote, SaveBanner } from "./rules-ui";
 import type { CommandError } from "./command-model";
 import { useJav } from "./use-reads";
 
@@ -50,8 +54,10 @@ type SaveState =
  */
 export function JavSettings({
   intake = { untriaged: null, triagers: [] },
+  onDirtyChange,
 }: {
   intake?: { untriaged: number | null; triagers: readonly string[] };
+  onDirtyChange?: (dirty: number) => void;
 } = {}) {
   // The read goes through the store (#614); the save goes through the command module (#621).
   const jav = useJav();
@@ -71,6 +77,11 @@ export function JavSettings({
   useEffect(() => {
     if (read) setDraft(read.config);
   }, [read]);
+
+  // At least 1 whenever the configs differ at all (a reorder counts no label or tick), so the note never says "no unsaved" over an enabled Save.
+  const changes =
+    read && draft && read !== superseded && !sameConfig(draft, read.config) ? Math.max(1, javChangedCount(draft, read.config)) : 0;
+  useEffect(() => onDirtyChange?.(changes), [changes, onDirtyChange]);
 
   if (loadError) {
     return (
@@ -131,6 +142,9 @@ export function JavSettings({
 
   return (
     <div className="space-y-6">
+      {save.kind === "saved" && !dirty && (
+        <SaveBanner notice={{ tone: "good", text: `Saved at ${save.at.toLocaleTimeString()}. Loops use it from their next ticket.` }} />
+      )}
       {read.problems.length > 0 && !dirty && !pending && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
@@ -160,6 +174,25 @@ export function JavSettings({
           </span>
         </span>
       </label>
+
+      {draft.labels.length === 0 && (
+        <section className="space-y-2 border p-4">
+          <h3 className="text-sm font-medium">Start from easy, medium and hard</h3>
+          <p className="text-sm text-muted-foreground">
+            Adds {SUGGESTED_LABELS.map((label, index) => (
+              <span key={label}>
+                {index > 0 && (index === SUGGESTED_LABELS.length - 1 ? " and " : ", ")}
+                <span className="font-mono">{label}</span>
+              </span>
+            ))}{" "}
+            with every coder taking all three. Untick below to send a label to fewer loops.
+          </p>
+          <Button size="sm" onClick={() => edit(starterConfig(draft, read.reserved))}>
+            <Sparkles />
+            Use easy / medium / hard
+          </Button>
+        </section>
+      )}
 
       <section className="space-y-3">
         <h3 className="text-sm font-medium">Difficulty labels</h3>
@@ -334,18 +367,7 @@ export function JavSettings({
           <RotateCcw />
           Discard
         </Button>
-        <span className="ml-auto text-xs text-muted-foreground">
-          {dirty ? (
-            "Unsaved changes."
-          ) : save.kind === "saved" ? (
-            <span className="inline-flex items-center gap-1.5 text-status-good">
-              <CircleCheck className="size-3.5" />
-              Saved {save.at.toLocaleTimeString()}
-            </span>
-          ) : (
-            "No unsaved changes."
-          )}
-        </span>
+        <DirtyNote dirty={dirty ? changes : 0} />
       </div>
     </div>
   );

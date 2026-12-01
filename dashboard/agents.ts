@@ -1560,6 +1560,56 @@ export function proposeSentinel(deps: AgentsDeps, rules: unknown): Promise<Propo
   });
 }
 
+/* -------------------------------------------------- connect a new agent */
+
+/**
+ * Set up a verifier or sentinel the base branch has no block for: one PR
+ * that writes the block from `connection` (where it looks: production,
+ * deploy source, Sentry) with every rule at its default, and `loop`'s roster
+ * entry when the base roster lacks it, since a first verifier or sentinel is
+ * refused without both.
+ *
+ * Always a PR, never a direct commit, whatever `configChanges` says: this
+ * decides which production an agent reads and may act on, so a person
+ * reviews it, as they review every roster change. Refused over a block that
+ * exists (that is a hand edit, never repointed from a form), and while a
+ * rules PR is open (both would change the same block). Only the shape is
+ * judged here; the values are `project-config`'s to refuse, in its words.
+ */
+export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentinel", connection: unknown, loop: string): Promise<RulesSaveResult> {
+  const now = new Date();
+  const refused = (reason: string): RulesSaveResult => ({ outcome: "refused", why: reason });
+  const config = await readConfig(deps);
+  if (!config.ok) return refused(`cannot read the project config: ${config.why}`);
+  const base = await readBaseConfig(deps, config.value);
+  if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
+  if ((kind === "verifier" ? base.value.verifier : base.value.sentinel) !== null) {
+    return refused(`the ${kind} is already set up on ${base.value.baseBranch}; change where it looks by hand`);
+  }
+  const open = await (kind === "verifier" ? deps.agents.verifierPr(base.value.repo) : deps.agents.sentinelPr(base.value.repo));
+  if (!open.ok) return refused(`cannot tell whether a ${kind} rules PR is open: ${open.why}`);
+  rememberRulesPr(deps, kind, base.value.repo, open.value);
+  if (open.value !== null) return refused(`a ${kind} PR is already open: ${open.value.url}; merge or close it first`);
+  const edited = await deps.agents.connectAgent(kind, connection, loop, baseRef(base.value));
+  if (!edited.ok) return refused(edited.why);
+  const stamp = now.toISOString().replace(/[-:.]/g, "");
+  const rostered = (base.value.roster ?? []).some((entry) => entry.name === loop);
+  const pr: ConfigPr = {
+    // A rules branch, so the sheet's open-PR lookup finds it and holds the next save until it merges.
+    branch: kind === "verifier" ? deps.agents.verifierBranch(stamp) : deps.agents.sentinelBranch(stamp),
+    title: `Ralph ${kind}: set up ${loop}`,
+    body:
+      `Set up from the dashboard's ${kind === "verifier" ? "Verifier" : "Sentinel"} sheet. Adds the \`${kind}\` block to \`.ralph/config.json\`` +
+      (rostered ? "" : ` and \`${loop}\`'s roster entry with the ${kind} role`) +
+      ". Every rule is left at its default, so it starts in observe mode.\n\n" +
+      `The ${kind} reads it once this merges into \`${base.value.baseBranch}\`.`,
+  };
+  const opened = await openConfigPr(deps, base.value, pr, edited.value);
+  if (!opened.ok) return { outcome: "pr-failed", why: `the ${kind} setup PR was not opened: ${opened.why}` };
+  rememberRulesPr(deps, kind, base.value.repo, opened.value);
+  return { outcome: "proposed", pr: opened.value };
+}
+
 /** The keys a settings edit changes, in the order its PR names them. */
 const PROJECT_EDIT_ORDER = ["displayName", "baseBranch", "gates", "requiredChecks", "refuseFiles", "worktreeSetup"] as const;
 const PROJECT_EDIT_WORDS: Record<(typeof PROJECT_EDIT_ORDER)[number], string> = {

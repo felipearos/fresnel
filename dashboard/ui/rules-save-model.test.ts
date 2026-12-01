@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentSwitch, OFF_CARD, rulesSaveCopy, rulesSaveNotice, switchNotice } from "./rules-save-model";
+import { agentSwitch, connectNotice, killSwitchCopy, OFF_CARD, rulesSaveCopy, rulesSaveNotice, switchNotice } from "./rules-save-model";
 
 const PR = { url: "https://github.com/o/r/pull/9", branch: "ralph-roster/sentinel-rules-x", state: "open" as const };
 
@@ -101,5 +101,29 @@ describe("switchNotice (#789)", () => {
   it("speaks as a rules save for a PR or a refusal", () => {
     expect(switchNotice({ outcome: "proposed", pr: PR }, "sentinel", false)).toEqual(rulesSaveNotice({ outcome: "proposed", pr: PR }, "sentinel"));
     expect(switchNotice({ outcome: "refused", why: "nope" }, "verifier", true)).toEqual({ tone: "bad", text: "Not saved: nope" });
+  });
+});
+
+describe("killSwitchCopy", () => {
+  it("names the state and the one verb that changes it, and says the switch applies now", () => {
+    expect(killSwitchCopy(true, "commit", "main")).toEqual({ status: "Running", action: "Turn off", applies: "Applies now: commits to main" });
+    expect(killSwitchCopy(false, "commit", "main")).toMatchObject({ status: "Off", action: "Turn on" });
+  });
+
+  it("says a PR project's switch waits for its PR", () => {
+    expect(killSwitchCopy(true, "pr", "dev").applies).toBe("Applies once its PR into dev merges");
+  });
+});
+
+describe("connectNotice", () => {
+  it("links the setup PR and says the agent starts in observe once it merges", () => {
+    expect(connectNotice({ outcome: "proposed", pr: PR }, "verifier")).toEqual({
+      tone: "warn",
+      text: "Opened the verifier setup PR. It starts in observe mode once the PR is merged.",
+      url: PR.url,
+    });
+    expect(connectNotice({ outcome: "refused", why: "the sentinel is already set up on main" }, "sentinel").text).toBe(
+      "Not set up: the sentinel is already set up on main",
+    );
   });
 });

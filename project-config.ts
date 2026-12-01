@@ -42,8 +42,16 @@
  *                                               `refuseFiles` and/or
  *                                               `worktreeSetup` set from the
  *                                               JSON object on stdin
+ *   bun project-config.ts --connect-verifier [--loop <name>]
+ *                                               the config file with a new
+ *                                               `verifier` block made of the
+ *                                               connection on stdin, and
+ *                                               <name>'s roster entry when
+ *                                               missing (refused when a
+ *                                               block exists)
+ *   bun project-config.ts --connect-sentinel    the same for `sentinel`
  *
- * `--json`, `--add-loop`, `--remove-loop`, `--set-verifier`, `--set-sentinel` and `--set-project` take
+ * `--json`, `--add-loop`, `--remove-loop`, `--set-verifier`, `--set-sentinel`, `--connect-*` and `--set-project` take
  * `--at <ref>` to read the config committed at a git ref (`git show <ref>:.ralph/config.json`) instead
  * of the working tree's: the roster the base branch holds, which is what a
  * roster PR edits and what a new loop waits to appear in. A roster edit prints
@@ -3113,6 +3121,62 @@ export function editSentinel(text: string, rules: unknown, source = CONFIG_RELAT
   return next;
 }
 
+/** What the dashboard's Connect form may write into a new `verifier` block: where it looks, never its rules. */
+export const VERIFIER_CONNECT_KEYS: readonly string[] = ["productionUrl", "deploy", "sentry"];
+/** What the Connect form may write into a new `sentinel` block. */
+export const SENTINEL_CONNECT_KEYS: readonly string[] = ["reporter"];
+
+/**
+ * The config file with a NEW `kind` block made of `connection` alone, every
+ * rule left to its default (observe mode, so a fresh agent watches before it
+ * acts), and — when `loop` is given and the roster lacks it — that loop's
+ * roster entry with the role, in the same edit: a project's first verifier
+ * or sentinel needs both at once, since each is refused without the other.
+ *
+ * Only a missing block: a block that exists is refused, so this edit can
+ * point a verifier or sentinel at a production for the first time but never
+ * repoint one — that stays a hand edit, as `editVerifier` keeps it. A key
+ * outside the connection is refused rather than written, and the whole file
+ * is validated, so a bad URL or slug throws with the read's message.
+ */
+function connectBlock(text: string, kind: "verifier" | "sentinel", connection: unknown, source: string, loop?: string): string {
+  // Not validated first: a rostered verifier or sentinel with no block is
+  // exactly the invalid file this edit exists to fix. The result is judged
+  // whole below, so nothing invalid is ever printed.
+  if (!isObject(connection)) throw new ProjectConfigError(`the ${kind} connection must be an object; got ${JSON.stringify(connection)}`);
+  const allowed = kind === "verifier" ? VERIFIER_CONNECT_KEYS : SENTINEL_CONNECT_KEYS;
+  const refused = Object.keys(connection).filter((key) => !allowed.includes(key));
+  if (refused.length > 0) {
+    throw new ProjectConfigError(`the ${kind} connection may only set ${allowed.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`);
+  }
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(text) as Record<string, unknown>;
+  } catch (error) {
+    throw new ProjectConfigError(`${source} is not JSON: ${(error as Error).message}`);
+  }
+  if (!isObject(raw)) throw new ProjectConfigError(`${source} must hold a JSON object`);
+  if (raw[kind] !== undefined) {
+    throw new ProjectConfigError(`'${kind}' is already set up; change where it looks by editing ${CONFIG_RELATIVE_PATH} by hand`);
+  }
+  let loops = raw.loops;
+  if (loop !== undefined && Array.isArray(loops)) {
+    const entry = loops.find((item) => loopEntryName(item as LoopEntry) === loop);
+    if (entry === undefined) loops = [...loops, { name: loop, role: kind }];
+    else if (!(isObject(entry) && entry.role === kind)) {
+      throw new ProjectConfigError(`'${loop}' is on the roster without the ${kind} role; give it the role by hand`);
+    }
+  }
+  const next = `${JSON.stringify({ ...raw, loops, [kind]: connection }, null, 2)}\n`;
+  parseProjectConfig(next, source);
+  return next;
+}
+
+export const connectVerifier = (text: string, connection: unknown, source = CONFIG_RELATIVE_PATH, loop?: string): string =>
+  connectBlock(text, "verifier", connection, source, loop);
+export const connectSentinel = (text: string, connection: unknown, source = CONFIG_RELATIVE_PATH, loop?: string): string =>
+  connectBlock(text, "sentinel", connection, source, loop);
+
 /**
  * The keys that decide what a hand-off must pass (#692): the local gate
  * commands, the CI checks required green, and the files whose presence
@@ -3180,6 +3244,8 @@ function main(argv: string[]): number {
   // The rules come on stdin as JSON: the dashboard's form sends a whole object.
   const setVerifier = mode === "--set-verifier";
   const setSentinel = mode === "--set-sentinel";
+  const connectV = mode === "--connect-verifier";
+  const connectS = mode === "--connect-sentinel";
   // Likewise the Settings form's project values and gates.
   const setProject = mode === "--set-project";
   // Three questions about one loop, answered from the same roster lookup: which
@@ -3198,20 +3264,27 @@ function main(argv: string[]): number {
         "--intake-gate-of <loop> | --poll-seconds-of [loop] | " +
         `--add-loop <name> [--role <${ROLES.join("|")}>] [--at <ref>] | --remove-loop <name> [--at <ref>] | ` +
         "--set-verifier [--at <ref>] (rules JSON on stdin) | --set-sentinel [--at <ref>] (rules JSON on stdin) | " +
+        "--connect-verifier [--loop <name>] [--at <ref>] (connection JSON on stdin) | --connect-sentinel [--loop <name>] [--at <ref>] (connection JSON on stdin) | " +
         "--set-project [--at <ref>] (values JSON on stdin)",
     );
     return 2;
   };
-  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject) return usage();
+  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject && !connectV && !connectS) return usage();
   if (ref === undefined || (ref !== null && (mode === "--export" || roleOf !== undefined))) return usage();
   if ((edit !== undefined && edit.startsWith("--")) || (roleOf !== undefined && roleOf.startsWith("--"))) return usage();
   if (role === undefined || (role !== null && (mode !== "--add-loop" || role.startsWith("--")))) return usage();
   const root = projectRoot();
   try {
-    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject) {
+    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject || connectV || connectS) {
       const source = ref === null ? join(root, CONFIG_RELATIVE_PATH) : `${ref}:${CONFIG_RELATIVE_PATH}`;
       const text = ref === null ? readFileSync(source, "utf8") : readProjectConfigAt(root, ref);
-      if (setVerifier) {
+      if (connectV || connectS) {
+        const loopIndex = argv.indexOf("--loop");
+        const loop = loopIndex === -1 ? undefined : argv[loopIndex + 1];
+        if (loopIndex !== -1 && (loop === undefined || loop.startsWith("--"))) return usage();
+        const connect = connectV ? connectVerifier : connectSentinel;
+        process.stdout.write(connect(text, JSON.parse(readFileSync(0, "utf8")), source, loop));
+      } else if (setVerifier) {
         process.stdout.write(editVerifier(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setSentinel) {
         process.stdout.write(editSentinel(text, JSON.parse(readFileSync(0, "utf8")), source));

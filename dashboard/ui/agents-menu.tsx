@@ -1,0 +1,160 @@
+/**
+ * The header's Agents menu: one button whose dot is the worst state among
+ * the Verifier, Sentinel and Difficulty routing sheets, and whose rows say
+ * each one's state before it is opened. Each row opens its sheet, which asks
+ * before closing over unsaved edits. The words are `agents-menu-model.ts`'s.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Bot, ChevronDown } from "lucide-react";
+
+import type { DashboardOverview } from "../contracts";
+import { triagers } from "../contracts";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+import { agentEntry, routingEntry, worstTone, type MenuEntry, type MenuSheet, type MenuTone } from "./agents-menu-model";
+import { isRemote } from "./api";
+import { JavSettings } from "./jav";
+import { GuardedSheet } from "./rules-ui";
+import { SentinelSettings } from "./sentinel";
+import { useJav, useSentinelRules, useVerifierRules } from "./use-reads";
+import { VerifierSettings } from "./verifier";
+
+const DOT: Record<MenuTone, string> = {
+  good: "bg-status-good",
+  warn: "bg-status-warn",
+  bad: "bg-status-bad",
+  idle: "bg-muted-foreground/40",
+};
+
+/*
+ * One hook apiece, mounted only where its route exists (a rostered role, on
+ * the local dashboard), so the menu never reads a route it would 404 on.
+ * Each reports its view up; the rules-only read skips the open-PR lookup,
+ * as the agent cards' Off line does (#65).
+ */
+function VerifierProbe({ onView }: { onView: (entry: MenuEntry) => void }) {
+  const read = useVerifierRules().read;
+  const view = read.state === "loading" ? null : read.data;
+  useEffect(() => onView(agentEntry("verifier", { rostered: true, remote: false, view })), [view, onView]);
+  return null;
+}
+
+function SentinelProbe({ onView }: { onView: (entry: MenuEntry) => void }) {
+  const read = useSentinelRules().read;
+  const view = read.state === "loading" ? null : read.data;
+  useEffect(() => onView(agentEntry("sentinel", { rostered: true, remote: false, view })), [view, onView]);
+  return null;
+}
+
+const SHEET_COPY: Record<MenuSheet, { title: string; description: string }> = {
+  verifier: { title: "Verifier", description: "How the verifier judges a merge in production, and what it may do about one." },
+  sentinel: { title: "Sentinel", description: "Which production errors the sentinel turns into tickets, and how many a day." },
+  routing: {
+    title: "Difficulty routing",
+    description: "Send each difficulty label to the loops that should take it, e.g. hard tickets to the loops on a frontier model.",
+  },
+};
+
+export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
+  const loops = data?.loops ?? [];
+  const remote = isRemote();
+  const verifierLoop = loops.find((entry) => entry.role === "verifier")?.loop ?? null;
+  const sentinelLoop = loops.find((entry) => entry.role === "sentinel")?.loop ?? null;
+  const javRead = useJav();
+  const jav = javRead.read;
+  const javView = jav.state === "loading" ? null : jav.data;
+  // A one-shot read, made when the header first draws: re-read it whenever the
+  // menu or the routing sheet opens, so neither shows a routing (or a failed
+  // read) older than the moment someone looked.
+  const reloadJav = javRead.reload;
+
+  const [probed, setProbed] = useState<Partial<Record<"verifier" | "sentinel", MenuEntry>>>({});
+  const onVerifier = useCallback((entry: MenuEntry) => setProbed((now) => ({ ...now, verifier: entry })), []);
+  const onSentinel = useCallback((entry: MenuEntry) => setProbed((now) => ({ ...now, sentinel: entry })), []);
+  const [open, setOpen] = useState<MenuSheet | null>(null);
+  const [dirty, setDirty] = useState(0);
+  // A sheet opened anew starts clean; its form reports its own count once it mounts.
+  const openSheet = (sheet: MenuSheet | null) => {
+    setDirty(0);
+    if (sheet === "routing") reloadJav();
+    setOpen(sheet);
+  };
+
+  const probeVerifier = verifierLoop !== null && !remote;
+  const probeSentinel = sentinelLoop !== null && !remote;
+  const entries: MenuEntry[] = [
+    probeVerifier && probed.verifier ? probed.verifier : agentEntry("verifier", { rostered: verifierLoop !== null, remote, view: null }),
+    probeSentinel && probed.sentinel ? probed.sentinel : agentEntry("sentinel", { rostered: sentinelLoop !== null, remote, view: null }),
+    routingEntry(javView),
+  ];
+  const tone = worstTone(entries);
+
+  return (
+    <>
+      {probeVerifier && <VerifierProbe onView={onVerifier} />}
+      {probeSentinel && <SentinelProbe onView={onSentinel} />}
+      <DropdownMenu onOpenChange={(next) => next && reloadJav()}>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm" variant="outline" aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}>
+            <span className={cn("size-1.5 rounded-full", DOT[tone])} aria-hidden />
+            <Bot className="size-3.5" />
+            Agents
+            <ChevronDown className="size-3" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-64">
+          <DropdownMenuLabel className="text-xs text-muted-foreground">Project agents</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {entries.map((entry) => (
+            <DropdownMenuItem
+              key={entry.sheet}
+              disabled={!entry.available}
+              onSelect={() => entry.available && openSheet(entry.sheet)}
+              className="flex items-center gap-2"
+            >
+              <span className={cn("size-1.5 shrink-0 rounded-full", DOT[entry.tone])} aria-hidden />
+              <span className="truncate">{entry.label}</span>
+              <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">{entry.state}</span>
+            </DropdownMenuItem>
+          ))}
+          {(verifierLoop === null || sentinelLoop === null) && (
+            <>
+              <DropdownMenuSeparator />
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                Add a loop with the verifier or sentinel role on the Agents page to set it up here.
+              </p>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {open !== null && (
+        <GuardedSheet open onOpenChange={(next) => !next && openSheet(null)} dirty={dirty}>
+          <SheetHeader className="border-b pr-12">
+            <SheetTitle>{SHEET_COPY[open].title}</SheetTitle>
+            <SheetDescription>{SHEET_COPY[open].description}</SheetDescription>
+          </SheetHeader>
+          <div className="p-4">
+            {open === "verifier" && <VerifierSettings loop={verifierLoop} onDirtyChange={setDirty} />}
+            {open === "sentinel" && <SentinelSettings loop={sentinelLoop} onDirtyChange={setDirty} />}
+            {open === "routing" && (
+              <JavSettings
+                intake={{ untriaged: data?.frontier?.view?.untriaged.length ?? null, triagers: triagers(loops).map((entry) => entry.loop) }}
+                onDirtyChange={setDirty}
+              />
+            )}
+          </div>
+        </GuardedSheet>
+      )}
+    </>
+  );
+}
