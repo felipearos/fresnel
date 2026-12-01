@@ -4427,6 +4427,8 @@ export interface GateRunStepView {
   gate: string;
   command: string;
   state: GateRunStepState;
+  /** ISO time this gate started; null until it does. A row's timer counts from it, not from the run's start. */
+  startedAt: string | null;
   /** Null until the gate has ended. */
   durationMs: number | null;
   exitCode: number | null;

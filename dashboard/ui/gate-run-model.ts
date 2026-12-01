@@ -142,6 +142,14 @@ export function formatGateElapsed(startedAt: string, now: number): string {
 }
 
 /**
+ * When `gate`'s own run began: in a Run all, the step's start, so a row's
+ * timer does not count the gates before it; else the run's.
+ */
+export function gateRunningSince(run: GateRunView, gate: string): string {
+  return run.sequence?.find((step) => step.gate === gate)?.startedAt ?? run.startedAt;
+}
+
+/**
  * What a gate's row says while another gate runs: the server takes one run
  * per project at a time. A gate a Run all will reach reads its own step
  * (queued) instead.

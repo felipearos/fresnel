@@ -57,7 +57,7 @@ function deps(answers: Answers): AgentsDeps {
     readLoopName: (path: string) => answers.names[path] ?? null,
     settingsPrs: async () => {
       if (answers.prReads) answers.prReads.count += 1;
-      return parseSettingsPrs(answers.prs ?? ok("[]"), SETTINGS_PREFIX);
+      return parseSettingsPrs(answers.prs ?? ok("[]"), SETTINGS_PREFIX, "main");
     },
   } as unknown as AgentsDeps["agents"];
   return { agents };
@@ -256,6 +256,7 @@ describe("the settings PR strip", () => {
     url: `https://github.com/o/r/pull/${number}`,
     state,
     headRefName: head,
+    baseRefName: "main",
     mergedAt: mergedAt ?? "0001-01-01T00:00:00Z",
   });
   const PRS = ok(
@@ -273,7 +274,7 @@ describe("the settings PR strip", () => {
   };
 
   it("reads only settings branches, with their number, title and merge time", () => {
-    const read = parseSettingsPrs(PRS, SETTINGS_PREFIX);
+    const read = parseSettingsPrs(PRS, SETTINGS_PREFIX, "main");
     expect(read.ok && read.value.map((entry) => [entry.number, entry.state, entry.mergedAt])).toEqual([
       [9, "open", null],
       [8, "merged", "2026-11-20T10:00:00Z"],
@@ -282,13 +283,26 @@ describe("the settings PR strip", () => {
     ]);
   });
 
+  it("keeps only the PRs against this project's base: another project on the repository proposes against its own", () => {
+    const other = ok(
+      JSON.stringify([
+        { ...pr(11, "OPEN", `${SETTINGS_PREFIX}gates-20261120T110000Z`), baseRefName: "develop" },
+        pr(10, "OPEN", `${SETTINGS_PREFIX}gates-20261120T100000Z`),
+      ]),
+    );
+    const mine = parseSettingsPrs(other, SETTINGS_PREFIX, "main");
+    expect(mine.ok && mine.value.map((entry) => entry.number)).toEqual([10]);
+    const theirs = parseSettingsPrs(other, SETTINGS_PREFIX, "develop");
+    expect(theirs.ok && theirs.value.map((entry) => entry.number)).toEqual([11]);
+  });
+
   it("fails the read on a PR it cannot read rather than answering part of the list", () => {
-    expect(parseSettingsPrs(ok(JSON.stringify([{ url: "u" }])), SETTINGS_PREFIX).ok).toBe(false);
-    expect(parseSettingsPrs(bad("gh: not logged in"), SETTINGS_PREFIX).ok).toBe(false);
+    expect(parseSettingsPrs(ok(JSON.stringify([{ url: "u" }])), SETTINGS_PREFIX, "main").ok).toBe(false);
+    expect(parseSettingsPrs(bad("gh: not logged in"), SETTINGS_PREFIX, "main").ok).toBe(false);
   });
 
   it("keeps every open PR and those merged within the last day", () => {
-    const read = parseSettingsPrs(PRS, SETTINGS_PREFIX);
+    const read = parseSettingsPrs(PRS, SETTINGS_PREFIX, "main");
     if (!read.ok) throw new Error(read.why);
     expect(recentSettingsPrs(read.value, NOW).map((entry) => entry.number)).toEqual([9, 8]);
   });

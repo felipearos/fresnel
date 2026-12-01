@@ -325,13 +325,13 @@ describe("the Prompts section's reads", () => {
 describe("settingsPrs", () => {
   it("asks for the settings PRs by their head, in any state, and keeps only that prefix", async () => {
     const prs = [
-      { number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "OPEN", headRefName: "ralph-roster/project-settings-ab12-20261120T110000Z", mergedAt: "" },
+      { number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "OPEN", headRefName: "ralph-roster/project-settings-ab12-20261120T110000Z", baseRefName: "main", mergedAt: "" },
       // Search is GitHub's and only a prefix match; the prefix is ours, so a near miss is dropped.
-      { number: 2, title: "Other", url: "https://github.com/o/r/pull/2", state: "MERGED", headRefName: "ralph-roster/project-settingsx", mergedAt: "2026-11-20T10:00:00Z" },
+      { number: 2, title: "Other", url: "https://github.com/o/r/pull/2", state: "MERGED", headRefName: "ralph-roster/project-settingsx", baseRefName: "main", mergedAt: "2026-11-20T10:00:00Z" },
     ];
     const recorder = createRecordingExecutor().on(({ command, args }) => command === "gh" && args[0] === "pr", ok(JSON.stringify(prs)));
     const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
-    expect(await agents.settingsPrs("o/r")).toEqual({
+    expect(await agents.settingsPrs("o/r", "main")).toEqual({
       ok: true,
       value: [{ number: 3, title: "Settings: gates", url: "https://github.com/o/r/pull/3", state: "open", mergedAt: null }],
     });
@@ -343,7 +343,7 @@ describe("settingsPrs", () => {
       "--limit",
       "20",
       "--json",
-      "number,title,url,state,headRefName,mergedAt",
+      "number,title,url,state,headRefName,baseRefName,mergedAt",
       "--search",
       "head:ralph-roster/project-settings-",
       "--repo",
@@ -380,5 +380,17 @@ describe("worktreesInFolder", () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("untrackedEnvFiles", () => {
+  it("lists the top-level untracked env files git reports, and only names a step may copy", async () => {
+    const listed = [".env", ".env.local", ".envrc", ".env.local.bak", "sub/.env", ".env;rm"].join("\0") + "\0";
+    const recorder = createRecordingExecutor().on({ command: "git", args: ["ls-files"] }, ok(listed));
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    expect(await agents.untrackedEnvFiles("/srv/checkout")).toEqual({ ok: true, value: [".env", ".env.local", ".env.local.bak"] });
+    const [call] = recorder.calls.map((entry) => entry.invocation);
+    expect(call?.args).toEqual(["ls-files", "--others", "-z", "--", ":(glob).env*"]);
+    expect(call?.cwd).toBe("/srv/checkout");
   });
 });

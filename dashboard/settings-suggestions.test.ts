@@ -3,7 +3,7 @@
  * The Settings suggestions: a scratch checkout's lockfile, `package.json` and
  * env files on disk, and the repository's check names over a fake adapter.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -28,9 +28,19 @@ const CONFIG: ExecResult = {
   stderr: "",
 };
 
-function deps(options: { config?: ExecResult; checks?: { ok: true; value: string[] } | { ok: false; why: string }; reads?: { count: number } } = {}): AgentsDeps {
+function deps(
+  options: {
+    config?: ExecResult;
+    checks?: { ok: true; value: string[] } | { ok: false; why: string };
+    reads?: { count: number };
+    untracked?: { ok: true; value: string[] } | { ok: false; why: string };
+  } = {},
+): AgentsDeps {
   return {
     agents: {
+      // As git would answer: by default every top-level .env* file in the checkout is untracked.
+      untrackedEnvFiles: async (at: string) =>
+        options.untracked ?? { ok: true, value: readdirSync(at).filter((name) => name.startsWith(".env")) },
       readConfig: async () => parseAgentConfig(options.config ?? CONFIG),
       reportedChecks: async () => {
         if (options.reads) options.reads.count += 1;
@@ -121,6 +131,15 @@ describe("projectSuggestions", () => {
       checks: ["ci / lint", "ci / test"],
       checksProblem: null,
     });
+  });
+
+  it("never offers to copy an env file git tracks, nor one git could not list", async () => {
+    const dir = checkout({ ".env": "COMMITTED=1\n", ".env.local": "SECRET=1\n" });
+    // git answers only the untracked one: the committed .env is the worktree's already.
+    const view = await projectSuggestions(deps({ untracked: { ok: true, value: [".env.local"] } }), dir, cache());
+    expect(view.envFiles).toEqual([".env.local"]);
+    const failed = await projectSuggestions(deps({ untracked: { ok: false, why: "not a git repository" } }), dir, cache());
+    expect(failed.envFiles).toEqual([]);
   });
 
   it("degrades each part on its own: no package.json, a broken one, checks gh cannot read", async () => {

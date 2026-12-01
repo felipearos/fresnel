@@ -186,7 +186,13 @@ describe("the suggestions and folder check reads", () => {
   it("answers the suggestions off the main checkout", async () => {
     const agents = () =>
       ({
-        agents: { root: ROOT, project: "proj", readConfig: async () => parseAgentConfig(CONFIG), reportedChecks: async () => ({ ok: true, value: ["ci"] }) },
+        agents: {
+          root: ROOT,
+          project: "proj",
+          readConfig: async () => parseAgentConfig(CONFIG),
+          reportedChecks: async () => ({ ok: true, value: ["ci"] }),
+          untrackedEnvFiles: async () => ({ ok: true, value: [] }),
+        },
       }) as unknown as AgentsDeps;
     const response = await handleAgentRoute(new Request(`http://127.0.0.1${SETTINGS_SUGGESTIONS_PATH}`), SETTINGS_SUGGESTIONS_PATH, { agents });
     expect(response?.status).toBe(200);

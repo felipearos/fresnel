@@ -269,7 +269,7 @@ export function createGateRunner(options: GateRunnerOptions = {}): GateRunner {
     const startedMs = now();
     const startedAt = new Date(startedMs).toISOString();
     const tail = new Tail(tailLines);
-    const steps: GateRunStepView[] = gates.map((gate) => ({ gate: gate.name, command: gate.command, state: "queued", durationMs: null, exitCode: null }));
+    const steps: GateRunStepView[] = gates.map((gate) => ({ gate: gate.name, command: gate.command, state: "queued", startedAt: null, durationMs: null, exitCode: null }));
     let at = 0;
     let current: GateProcess | null = null;
     let stopped = false;
@@ -315,6 +315,7 @@ export function createGateRunner(options: GateRunnerOptions = {}): GateRunner {
         if (all) tail.push("out", `--- ${gate.name}: ${gate.command}\n`);
         step.state = "running";
         const gateStartMs = now();
+        step.startedAt = new Date(gateStartMs).toISOString();
         current = runGate(cwd, gate, tail, { env, limitMs, killGraceMs });
         if (stopped) current.stop();
         last = await current.outcome;

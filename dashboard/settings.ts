@@ -20,7 +20,7 @@ export const SETTINGS_PR_RECENT_MS = 24 * 60 * 60 * 1000;
  */
 export const SETTINGS_PRS_TTL_MS = 60_000;
 
-/** The settings-PR lists already asked for, by repository, across requests (each request builds its own deps). */
+/** The settings-PR lists already asked for, by repository and base, across requests (each request builds its own deps). */
 export interface SettingsPrsCache {
   now(): number;
   readonly entries: Map<string, { value: SettingsPrView[]; at: number }>;
@@ -39,14 +39,16 @@ export function recentSettingsPrs(prs: readonly SettingsPrView[], nowMs: number)
 }
 
 /** The strip's PRs for `repo`, from the cache within its TTL; null when gh cannot list them. */
-async function settingsPrsOf(deps: AgentsDeps, repo: string, cache: SettingsPrsCache): Promise<SettingsPrView[] | null> {
-  const hit = cache.entries.get(repo);
+async function settingsPrsOf(deps: AgentsDeps, repo: string, baseBranch: string, cache: SettingsPrsCache): Promise<SettingsPrView[] | null> {
+  // A NUL cannot appear in a repo or branch name, so two keys never collide.
+  const key = `${repo}\u0000${baseBranch}`;
+  const hit = cache.entries.get(key);
   let prs = hit !== undefined && cache.now() - hit.at < SETTINGS_PRS_TTL_MS ? hit.value : null;
   if (prs === null) {
-    const listed = await deps.agents.settingsPrs(repo);
+    const listed = await deps.agents.settingsPrs(repo, baseBranch);
     if (!listed.ok) return null;
     prs = listed.value;
-    cache.entries.set(repo, { value: prs, at: cache.now() });
+    cache.entries.set(key, { value: prs, at: cache.now() });
   }
   return recentSettingsPrs(prs, cache.now());
 }
@@ -108,7 +110,7 @@ export async function projectSettings(
   const { agents } = deps;
   const [config, listed, checkouts] = await Promise.all([agents.readConfig(), agents.listWorktrees(), agents.checkouts()]);
   // After the config, whose repo it needs; a failed list is no strip, never an error.
-  const settingsPrs = config.ok ? await settingsPrsOf(deps, config.value.repo, prCache) : null;
+  const settingsPrs = config.ok ? await settingsPrsOf(deps, config.value.repo, config.value.baseBranch, prCache) : null;
 
   let worktrees: SettingsWorktreeView[] | null = null;
   let worktreesProblem: string | null = null;

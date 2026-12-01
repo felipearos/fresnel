@@ -869,6 +869,7 @@ describe("the adapter's command surface is read-only", () => {
       push: ["push", "--no-verify", "origin"],
       remoteBranch: ["ls-remote", "--exit-code", "--heads", "origin"],
       status: ["status", "--porcelain"],
+      untrackedEnv: ["ls-files", "--others", "-z", "--", ":(glob).env*"],
       isAncestor: ["merge-base", "--is-ancestor", "HEAD"],
       advance: ["checkout", "--detach", "--quiet"],
       // Two of these, HEAD and the base ref, are how a new agent's worktree
@@ -887,7 +888,7 @@ describe("the adapter's command surface is read-only", () => {
       // Cancelling a new agent closes the roster PR the dashboard opened.
       prClose: ["pr", "close", "--delete-branch"],
       openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
-      settingsPrList: ["pr", "list", "--state", "all", "--limit", "20", "--json", "number,title,url,state,headRefName,mergedAt", "--search"],
+      settingsPrList: ["pr", "list", "--state", "all", "--limit", "20", "--json", "number,title,url,state,headRefName,baseRefName,mergedAt", "--search"],
       // Add agent creates a new loop's labels; cancelling a new agent may
       // delete its own `<name>-*` ones, on request. There is still no
       // `label edit`: an existing label's colour or text is never changed.

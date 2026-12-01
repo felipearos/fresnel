@@ -90,6 +90,7 @@ import { FormSection } from "./form-section";
 import {
   formatGateElapsed,
   gateRunAllSummary,
+  gateRunningSince,
   GATE_RUN_POLL_MS,
   gateRunAvailability,
   gateRunFailed,
@@ -132,7 +133,8 @@ import { promptsModel, type PromptBody } from "./prompts-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import {
-  BLOCKING_FILE_OFFERS,
+  blockingFileOffers,
+  copyConflicts,
   gateOffers,
   listOffers,
   restartLine,
@@ -193,7 +195,9 @@ export function ProjectSettings({ project }: { project: string }) {
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
   const messages = editable ? settingsEditProblems(draft, view) : [];
-  const problems = editable ? fieldProblems(messages, draft) : [];
+  // A copy of a file that blocks startup is no server refusal, but it would stop every new loop: it blocks the proposal like one.
+  const conflicts = editable ? copyConflicts(draft) : [];
+  const problems = editable ? [...fieldProblems(messages, draft), ...conflicts] : [];
   const rows = view === null ? [] : settingsChangeRows(edit, view);
   const sections = settingsSectionChanges(rows);
   const model = view === null ? null : settingsModel(view);
@@ -205,7 +209,7 @@ export function ProjectSettings({ project }: { project: string }) {
   };
 
   const propose = async () => {
-    if (edit === null || messages.length > 0 || draft === null || view === null) return;
+    if (edit === null || messages.length > 0 || conflicts.length > 0 || draft === null || view === null) return;
     // What this request sends, kept to settle against: the operator may type on while it is in flight.
     const submitted = draft;
     const sentFrom = view;
@@ -1031,7 +1035,7 @@ function GatesBand({
           mono
           values={gatesFormList(draft.gates.refuseFiles)}
           saved={view.config?.refuseFiles ?? []}
-          offers={readOnly ? [] : listOffers(BLOCKING_FILE_OFFERS, gatesFormList(draft.gates.refuseFiles))}
+          offers={readOnly ? [] : blockingFileOffers(gatesFormList(draft.gates.refuseFiles), draft.setup.steps)}
           offersLabel="Common"
           readOnly={readOnly}
           problems={problemsFor(problems, (field) => field.kind === "refuseFiles")}
@@ -1063,7 +1067,7 @@ function GateRunLine({
     return (
       <p className={cn("inline-flex items-center gap-1.5 text-xs", TONE_TEXT.info)}>
         <Loader2 className="size-3.5 animate-spin" aria-hidden />
-        Running · {formatGateElapsed(run.startedAt, now)}
+        Running · {formatGateElapsed(gateRunningSince(run, gate), now)}
       </p>
     );
   }
@@ -1231,7 +1235,7 @@ function SetupSteps({
   suggestions: SettingsSuggestionsView | null;
 }) {
   const steps = draft.setup.steps;
-  const presets = readOnly ? [] : setupPresets(suggestions, steps);
+  const presets = readOnly ? [] : setupPresets(suggestions, steps, gatesFormList(draft.gates.refuseFiles));
   const seed = settingsDraftFromView(view).setup.steps;
   const setSteps = (next: SetupForm["steps"]) => change((current) => ({ ...current, setup: { steps: next } }));
   const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>

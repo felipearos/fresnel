@@ -433,8 +433,16 @@ export async function handleAgentRoute(
       const folder = new URL(request.url).searchParams.get("folder");
       if (folder === null || folder === "") throw invalid("'folder' is required: the folder to check");
       const id = options.registered?.id ?? options.project ?? deps.agents.project;
-      // Non-null: the path is only served when a registry was handed over.
-      const { problem, willCreate } = options.registry!.checkWorktrees(id, folder);
+      let verdict: { problem: string | null; willCreate: boolean };
+      try {
+        // Non-null: the path is only served when a registry was handed over.
+        verdict = options.registry!.checkWorktrees(id, folder);
+      } catch (error) {
+        // A check is advice while typing: an unreadable registry is its
+        // answer, not a 500, and the save meets the same registry and says so.
+        verdict = { problem: `the project registry could not be read: ${error instanceof Error ? error.message : String(error)}`, willCreate: false };
+      }
+      const { problem, willCreate } = verdict;
       const staying = await deps.agents.worktreesInFolder();
       return json({ folder, problem, willCreate, staying: staying.ok ? staying.value : null } satisfies WorktreesFolderCheck);
     }

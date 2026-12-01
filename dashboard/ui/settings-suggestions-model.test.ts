@@ -2,7 +2,18 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, RestartResult, SettingsPrView, SettingsSuggestionsView } from "../contracts";
-import { gateOffers, listOffers, restartLine, runningLoops, settingsPrStrip, setupPresets } from "./settings-suggestions-model";
+import type { SettingsDraft } from "./settings-form-model";
+import {
+  blockingFileOffers,
+  copiedFiles,
+  copyConflicts,
+  gateOffers,
+  listOffers,
+  restartLine,
+  runningLoops,
+  settingsPrStrip,
+  setupPresets,
+} from "./settings-suggestions-model";
 
 const SUGGESTIONS: SettingsSuggestionsView = {
   packageManager: "pnpm",
@@ -89,5 +100,40 @@ describe("restartLine", () => {
     expect(restartLine(result("started", "restarted"))).toEqual({ loop: "nova", tone: "good", text: "restarted" });
     expect(restartLine(result("halted", "the stop is still pending"))).toEqual({ loop: "nova", tone: "warn", text: "halted, nothing was started: the stop is still pending" });
     expect(restartLine(result("failed", "bun exited 1")).tone).toBe("bad");
+  });
+});
+
+describe("a copied env file against Files that block startup", () => {
+  const step = (name: string, command: string) => ({ name, command, timeoutSeconds: "", installsDependencies: false });
+
+  it("reads the file a copy from the main checkout lands at, however the copy is spelled", () => {
+    expect(copiedFiles('cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')).toEqual([".env.local"]);
+    expect(copiedFiles("cp -p ${RALPH_MAIN_CHECKOUT}/.env ./.env && cp $RALPH_MAIN_CHECKOUT/config/.env.local .")).toEqual([".env", ".env.local"]);
+    expect(copiedFiles("bun install --frozen-lockfile")).toEqual([]);
+  });
+
+  it("offers no copy preset for a file the list blocks", () => {
+    expect(setupPresets(SUGGESTIONS, [], [".env.local"]).map((preset) => preset.id)).toEqual(["copy-env", "install"]);
+    expect(setupPresets(SUGGESTIONS, [], ["./.env"]).map((preset) => preset.id)).toEqual(["copy-env-local", "install"]);
+  });
+
+  it("offers no blocking file a setup step copies in", () => {
+    expect(blockingFileOffers([], [step("copy-env-local", 'cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')])).toEqual([".env.development.local"]);
+    expect(blockingFileOffers([".env.development.local"], [])).toEqual([".env.local"]);
+  });
+
+  it("places a step that copies a blocked file as a problem on its command", () => {
+    const draft = {
+      gates: { gates: [], requiredChecks: "", refuseFiles: ".env.local" },
+      setup: { steps: [step("install", "bun install"), step("copy-env-local", 'cp "$RALPH_MAIN_CHECKOUT/.env.local" .env.local')] },
+    } as unknown as SettingsDraft;
+    expect(copyConflicts(draft)).toEqual([
+      {
+        field: { kind: "step", index: 1, part: "command" },
+        text: "Copies .env.local, which Files that block startup lists: every new loop would refuse to start",
+        message: "Copies .env.local, which Files that block startup lists: every new loop would refuse to start",
+      },
+    ]);
+    expect(copyConflicts({ ...draft, gates: { ...draft.gates, refuseFiles: "" } } as SettingsDraft)).toEqual([]);
   });
 });

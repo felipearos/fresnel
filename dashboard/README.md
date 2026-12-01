@@ -520,7 +520,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   not be read. `settingsPrs` is the Settings page's PR strip: the project's
   settings PRs (the 20 newest with a `ralph-roster/project-settings-*` head,
   asked for by head with `gh pr list --search head:<prefix>`, so loop PRs
-  never crowd one out; reused for a minute and forgotten after a proposal), every open one and those merged in the last day, as `{ number,
+  never crowd one out, and only those against this project's base branch:
+  the branch carries no project, so another project on the same repository
+  is told apart by its base; reused for a minute and forgotten after a
+  proposal), every open one and those merged in the last day, as `{ number,
   title, url, state, mergedAt }`; null when the config or gh could not be
   read. Relayed as the `settings` snapshot.
 - `GET /api/settings/prompts` — `{ fragments: [{ kind, path, text, missing,
@@ -553,8 +556,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   the config, in its order, as one run holding the project's slot, stopping
   at the first gate that does not pass (a loop does not hand work off past a
   red gate); the run's `sequence` lists each gate's state (`queued`,
-  `running`, `passed`, `failed`, `timeout`, `stopped`, `skipped`), duration
-  and exit code, and the tail marks where each gate's output starts. A config
+  `running`, `passed`, `failed`, `timeout`, `stopped`, `skipped`), its own
+  start, duration and exit code (a row's timer counts from the gate's start), and the tail marks where each gate's output starts. A config
   with no gates is 404. Both are local-only: the remote page lists the gates
   from the `settings` snapshot and offers no Run.
 - `POST /api/settings/gates/stop` — stop the project's run in flight: the
@@ -572,7 +575,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `build`, and names matching `^(lint|test|typecheck|type-check|check|e2e)(:[a-z0-9-]+)?$`
   (a `test:unit` script is the gate `test-unit`), matched by name only and
   run as `<pm> run <name>`,
-  the untracked `.env` files a new worktree would need copied, and the check
+  the untracked top-level `.env*` files a new worktree would need copied
+  (`git ls-files --others` in the main checkout, ignored ones included, names
+  matching `^\.env(\.[A-Za-z0-9_-]+)*$`: a file git tracks is never offered,
+  so a committed `.env` is never copied over), and the check
   names the repository reported (`reportedChecks`, reused for five minutes).
   Each part is empty on its own failure. Local-only, never collected.
 - `GET /api/settings/worktrees/check?folder=` — `{ folder, problem,
@@ -580,7 +586,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   save would give it, writing nothing, for the Settings page to show while the
   operator types, and how many agent worktrees sit in the current folder and
   stay there (paths compared resolved, so a symlink or trailing slash counts
-  right; null when git could not list them). Local-only.
+  right; null when git could not list them). A registry that cannot be read
+  is the answer's `problem`, never a 500. Local-only.
 - `POST /api/settings/worktrees` `{ folder: string | null }` — set the
   project's agent worktrees folder in the project registry, or clear it back
   to the default with `null`, from the Settings page's Agent worktrees form.
@@ -2090,7 +2097,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `package.json` defines, the check names recent PRs reported, the usual
   files that block startup, and Add step presets (copy each untracked env
   file from the main checkout, the lockfile's install as the dependency
-  install).
+  install). A file "Files that block startup" lists is never offered as a
+  copy, a file a setup step copies is never offered as blocking, and a step
+  that copies a listed file is a problem on its command that holds the
+  proposal: copied in, it would stop every new loop from starting.
 
   Run starts a saved gate (an edited or new row runs only once merged), and
   Run all every saved gate in order as one run; Stop ends either.

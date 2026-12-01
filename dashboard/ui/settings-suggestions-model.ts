@@ -7,7 +7,7 @@
  * would type, and the review before the PR shows it like any other edit.
  */
 import type { ProjectSettingsView, RestartResult, SettingsPrView, SettingsSuggestionsView } from "../contracts";
-import type { SetupForm } from "./settings-form-model";
+import { gatesFormList, type FieldProblem, type SettingsDraft, type SetupForm } from "./settings-form-model";
 
 type Step = SetupForm["steps"][number];
 
@@ -26,19 +26,62 @@ const COPY_SECONDS = "10";
 /** `copy-env` for `.env`, `copy-env-local` for `.env.local`: a kebab name the config takes. */
 const copyStepName = (file: string): string => `copy${file.replace(/\./g, "-").replace(/-{2,}/g, "-")}`;
 
+/** A project-relative path as the config and a copy step spell it: no leading `./`. */
+const relativeName = (path: string): string => path.replace(/^(\.\/)+/, "");
+
+// `cp [-flags] "$RALPH_MAIN_CHECKOUT/<from>" <to>`, quoted or not, braces or not.
+const COPY_FROM_MAIN = /(?:^|[;&|]\s*|\s)cp\s+(?:-\S+\s+)*["']?\$\{?RALPH_MAIN_CHECKOUT\}?\/([^"'\s;&|]+)["']?\s+["']?([^"'\s;&|]+)["']?/g;
+
+/**
+ * The files a setup step copies into a new worktree from the main checkout,
+ * as project-relative paths: what `cp "$RALPH_MAIN_CHECKOUT/<from>" <to>`
+ * lands at (`<to>`, or `<from>`'s name when `<to>` is the worktree itself).
+ * Read off the command's text, so a copy spelled another way is not seen;
+ * the presets are spelled this way.
+ */
+export function copiedFiles(command: string): string[] {
+  const files: string[] = [];
+  for (const match of command.matchAll(COPY_FROM_MAIN)) {
+    const from = relativeName(match[1] ?? "");
+    const to = relativeName(match[2] ?? "");
+    files.push(to === "" || to === "." ? (from.split("/").pop() ?? from) : to);
+  }
+  return files;
+}
+
+/**
+ * The setup steps that copy in a file "Files that block startup" lists: such
+ * a worktree refuses to start (`ralph.sh` exits on it), so every new loop
+ * would die. Placed on the step's command, in plain words.
+ */
+export function copyConflicts(draft: SettingsDraft): FieldProblem[] {
+  const blocking = new Set(gatesFormList(draft.gates.refuseFiles).map(relativeName));
+  return draft.setup.steps.flatMap((step, index) =>
+    copiedFiles(step.command)
+      .filter((file) => blocking.has(file))
+      .map((file) => {
+        const text = `Copies ${file}, which Files that block startup lists: every new loop would refuse to start`;
+        return { field: { kind: "step", index, part: "command" } as const, text, message: text };
+      }),
+  );
+}
+
 /**
  * The Add step menu's presets: a copy of each untracked env file the main
  * checkout holds, and the install its lockfile names, marked as the
  * dependency install. A preset whose step is already in the draft (by name,
- * or the install by flag) is left out, so the menu never offers a duplicate.
+ * or the install by flag) is left out, so the menu never offers a duplicate,
+ * and so is a copy of a file `refuseFiles` lists: copied in, it would stop
+ * every new loop from starting.
  */
-export function setupPresets(suggestions: SettingsSuggestionsView | null, steps: readonly Step[]): SetupPreset[] {
+export function setupPresets(suggestions: SettingsSuggestionsView | null, steps: readonly Step[], refuseFiles: readonly string[] = []): SetupPreset[] {
   if (suggestions === null) return [];
   const names = new Set(steps.map((step) => step.name));
+  const blocking = new Set(refuseFiles.map(relativeName));
   const presets: SetupPreset[] = [];
   for (const file of suggestions.envFiles) {
     const name = copyStepName(file);
-    if (names.has(name)) continue;
+    if (names.has(name) || blocking.has(file)) continue;
     presets.push({
       id: name,
       label: `Copy ${file} from the main checkout`,
@@ -71,6 +114,15 @@ export function listOffers(candidates: readonly string[], current: readonly stri
 
 /** Files that shadow the injected env in most projects: the usual entries of "Files that block startup". */
 export const BLOCKING_FILE_OFFERS = [".env.local", ".env.development.local"] as const;
+
+/**
+ * The blocking files to offer: the usual ones the list lacks, minus any a
+ * setup step copies in, which listed would stop every new loop from starting.
+ */
+export function blockingFileOffers(current: readonly string[], steps: readonly Step[]): string[] {
+  const copied = new Set(steps.flatMap((step) => copiedFiles(step.command)));
+  return listOffers(BLOCKING_FILE_OFFERS, current).filter((file) => !copied.has(file));
+}
 
 /** How a settings PR stands on the strip. */
 export type SettingsPrStage = "open" | "merged";

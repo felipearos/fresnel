@@ -8,6 +8,7 @@ import {
   gateRunAllSummary,
   gateRunAvailability,
   gateRunFailed,
+  gateRunningSince,
   gateRunResult,
   gateRunStatus,
   gateWaitingFor,
@@ -166,9 +167,9 @@ describe("Run all", () => {
       exitCode: null,
       output: "--- lint: bun run lint\nok\n--- test: bun run test\n",
       sequence: [
-        { gate: "lint", command: "bun run lint", state: "passed", durationMs: 2_000, exitCode: 0 },
-        { gate: "test", command: "bun run test", state: "running", durationMs: null, exitCode: null },
-        { gate: "build", command: "bun run build", state: "queued", durationMs: null, exitCode: null },
+        { gate: "lint", command: "bun run lint", state: "passed", startedAt: null, durationMs: 2_000, exitCode: 0 },
+        { gate: "test", command: "bun run test", state: "running", startedAt: null, durationMs: null, exitCode: null },
+        { gate: "build", command: "bun run build", state: "queued", startedAt: null, durationMs: null, exitCode: null },
       ],
       ...overrides,
     });
@@ -192,13 +193,29 @@ describe("Run all", () => {
       state: "failed",
       exitCode: 1,
       sequence: [
-        { gate: "lint", command: "bun run lint", state: "passed", durationMs: 2_000, exitCode: 0 },
-        { gate: "test", command: "bun run test", state: "failed", durationMs: 9_000, exitCode: 1 },
-        { gate: "build", command: "bun run build", state: "skipped", durationMs: null, exitCode: null },
+        { gate: "lint", command: "bun run lint", state: "passed", startedAt: null, durationMs: 2_000, exitCode: 0 },
+        { gate: "test", command: "bun run test", state: "failed", startedAt: null, durationMs: 9_000, exitCode: 1 },
+        { gate: "build", command: "bun run build", state: "skipped", startedAt: null, durationMs: null, exitCode: null },
       ],
     });
     expect(gateRunAllSummary(failed)).toBe("Run all: 1 of 3 passed, failed at test");
     expect(gateRunResult(failed, "build")).toMatchObject({ label: "Skipped", failed: false });
     expect(gateRunResult(failed, "test")).toMatchObject({ failed: true });
+  });
+});
+
+describe("gateRunningSince", () => {
+  it("times a Run all gate from its own start, and a single run from the run's", () => {
+    const all = run({
+      state: "running",
+      startedAt: "2026-11-04T15:00:00.000Z",
+      sequence: [
+        { gate: "lint", command: "x", state: "passed", startedAt: "2026-11-04T15:00:00.000Z", durationMs: 40_000, exitCode: 0 },
+        { gate: "test", command: "y", state: "running", startedAt: "2026-11-04T15:00:40.000Z", durationMs: null, exitCode: null },
+      ],
+    });
+    expect(gateRunningSince(all, "test")).toBe("2026-11-04T15:00:40.000Z");
+    expect(formatGateElapsed(gateRunningSince(all, "test"), Date.parse("2026-11-04T15:00:45.000Z"))).toBe("0:05");
+    expect(gateRunningSince(run({ state: "running" }), "test")).toBe("2026-11-04T15:00:00.000Z");
   });
 });

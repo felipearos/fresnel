@@ -247,6 +247,7 @@ describe("createGateRunner", () => {
       ]),
     );
     expect(run.view.sequence?.map((step) => step.state)).toEqual(["running", "queued"]);
+    expect(run.view.sequence?.map((step) => step.startedAt === null)).toEqual([false, true]);
     const view = await run.done;
     expect(view.state).toBe("passed");
     expect(view.gate).toBe("test");
@@ -255,6 +256,10 @@ describe("createGateRunner", () => {
       ["test", "passed", 0],
     ]);
     expect(view.sequence?.every((step) => step.durationMs !== null && step.durationMs >= 0)).toBe(true);
+    // Each gate keeps its own start, so a row's timer counts that gate alone.
+    const [first, second] = (view.sequence ?? []).map((step) => Date.parse(step.startedAt ?? ""));
+    expect(second).toBeGreaterThanOrEqual(first!);
+    expect(first).toBeGreaterThanOrEqual(Date.parse(view.startedAt));
     expect(view.output).toContain("--- lint: echo linted");
     expect(view.output).toContain("tested");
   });

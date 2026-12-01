@@ -71,9 +71,6 @@ const isCheckScript = (script: string): boolean => CHECK_SCRIPT.test(script) || 
 /** A script's gate name: kebab-case, so `test:unit` is the gate `test-unit`. */
 const gateNameOf = (script: string): string => script.replace(/:/g, "-");
 
-/** Env files a project keeps untracked in its main checkout, which a fresh worktree does not have. */
-const ENV_FILES = [".env", ".env.local"] as const;
-
 /** The package manager the first lockfile present names; null when there is none. */
 export function packageManagerOf(present: (file: string) => boolean): PackageManager | null {
   for (const [file, manager] of LOCKFILES) if (present(file)) return manager;
@@ -141,7 +138,10 @@ export async function projectSuggestions(deps: AgentsDeps, checkout: string, cac
   const pkg = packageJsonOf(checkout);
   const config = await deps.agents.readConfig({ at: checkout });
   const gates = gateSuggestions(pkg.scripts, packageManager, config.ok ? config.value.gates.map((gate) => gate.name) : []);
-  const envFiles = ENV_FILES.filter((file) => isFile(join(checkout, file)));
+  // Untracked only, as git lists them: a committed .env is the worktree's
+  // already, and a copy over it would throw away what the branch holds.
+  const untracked = await deps.agents.untrackedEnvFiles(checkout);
+  const envFiles = untracked.ok ? untracked.value.filter((file) => isFile(join(checkout, file))).sort() : [];
 
   let checks: string[] = [];
   let checksProblem: string | null = null;
@@ -170,7 +170,7 @@ export async function projectSuggestions(deps: AgentsDeps, checkout: string, cac
         ? null
         : installCommand(packageManager, { yarnrcYml: isFile(join(checkout, ".yarnrc.yml")), packageManagerField: pkg.packageManager }),
     gates,
-    envFiles: [...envFiles],
+    envFiles,
     checks,
     checksProblem,
   };
