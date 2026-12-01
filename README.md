@@ -7,6 +7,8 @@ it. You decide what is worth building; the factory does the rest.
 It has merged more than 1,250 tickets across three codebases since August 2026,
 this repository among them.
 
+![1,262 tickets merged by agents since 18 August 2026, by month](docs/images/numbers.png)
+
 The harness is called **Ralph**: the supervisor is [`ralph.sh`](ralph.sh), its
 settings are `RALPH_*`, and each project opts in with a committed `.ralph/`
 directory. The harness itself carries no project-specific knowledge.
@@ -29,6 +31,8 @@ behaviour is declared ([`roles.ts`](roles.ts)).
 Several coders can share one backlog. Each claims its ticket under a lease and
 a `<loop>-wip` label, so no two ever build the same ticket.
 
+![The crew: triager, coders, gates, Qodo review, merge, with a CI doctor, PR medic and sentinel alongside](docs/images/crew.png)
+
 ## How a ticket ships
 
 ```mermaid
@@ -49,6 +53,17 @@ flowchart LR
 
 A loop never waits forever on a missing signal: every gate degrades to the
 existing behaviour instead of a stuck loop ([house rule 1](AGENTS.md#house-rules)).
+
+On this repository, Qodo reviews every PR and the loop waits for a finished
+review of the exact head before it merges
+([A Qodo review as a merge condition](docs/operations.md#a-qodo-review-as-a-merge-condition)).
+
+<p>
+  <img src="docs/images/qodo.png" width="49%" alt="82% of Qodo's findings fixed: 168 of 205 across 50 PRs">
+  <img src="docs/images/hours.png" width="49%" alt="56% of tickets merged outside 09:00-19:00">
+</p>
+
+The cards are a snapshot taken on 1 December 2026.
 
 ## Not tied to one model or tool
 
