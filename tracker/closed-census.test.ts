@@ -9,11 +9,14 @@ import { CLOSED_ISSUE_CENSUS_LIMIT, createGithubTracker } from "./github";
 import type { TrackerClosedIssue } from "./types";
 
 const REPO = "acme/widgets";
-const T0 = Date.parse("2026-11-30T12:00:00.123Z");
+// An hour ago, on the real clock: the adapter tests run on it, and a cache
+// stamped in the future or six hours back is (by design) not used.
+const T0 = Math.floor((Date.now() - 60 * 60 * 1000) / 1000) * 1000 + 123;
+const since = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const FULL_ARGV = ["issue", "list", "--repo", REPO, "--state", "closed", "--limit", String(CLOSED_ISSUE_CENSUS_LIMIT), "--json", "number,title,body"];
 const deltaArgv = (since: string): string[] => [
-  "issue", "list", "--repo", REPO, "--state", "all", "--search", `updated:>=${since}`,
-  "--limit", String(CLOSED_ISSUE_CENSUS_LIMIT), "--json", "number,title,body,state",
+  "api", "--paginate", `repos/${REPO}/issues?state=all&since=${since}&per_page=100`,
+  "--jq", ".[] | select(.pull_request | not) | {number, title, body: (.body // \"\"), state}",
 ];
 
 function memoryStore(text: string | null = null): ClosedCensusStore & { text: string | null; saves: number } {
@@ -31,18 +34,17 @@ function memoryStore(text: string | null = null): ClosedCensusStore & { text: st
 
 const issue = (number: number, body = ""): TrackerClosedIssue => ({ number, title: `Issue ${number}`, body });
 const cacheText = (issues: TrackerClosedIssue[], over: Record<string, unknown> = {}): string =>
-  // `fullAt` is now by default: the adapter tests run on the real clock, and a
-  // cache whose last full read is a day old is refreshed in full by design.
-  JSON.stringify({ version: 1, scope: REPO, syncedAt: new Date(T0).toISOString(), fullAt: new Date().toISOString(), issues, ...over });
+  JSON.stringify({ version: 1, scope: REPO, syncedAt: new Date(T0).toISOString(), fullAt: new Date(T0).toISOString(), issues, ...over });
 
 /** An adapter over a scripted gh: the full read and the delta answer what the test says. */
 function adapter(store: ClosedCensusStore, answers: { full?: unknown[]; delta?: unknown[] | Error }) {
   const calls: string[][] = [];
   const read = async (args: string[]): Promise<string> => {
     calls.push(args);
-    if (args.includes("--search")) {
+    if (args[0] === "api") {
       if (answers.delta instanceof Error) throw answers.delta;
-      return JSON.stringify(answers.delta ?? []);
+      // `--paginate --jq` prints one compact object per line.
+      return (answers.delta ?? []).map((row) => JSON.stringify(row)).join("\n");
     }
     return JSON.stringify(answers.full ?? []);
   };
@@ -73,7 +75,7 @@ describe("the GitHub closed census through the cache", () => {
     const store = memoryStore(cacheText([issue(4)]));
     const { calls, tracker } = adapter(store, { delta: [] });
     expect(await tracker.closedIssues()).toEqual([issue(4)]);
-    expect(calls).toEqual([deltaArgv("2026-11-30T11:50:00Z")]);
+    expect(calls).toEqual([deltaArgv(since(T0 - 10 * 60 * 1000))]);
   });
 
   it("merges a new close, an edited body and a reopen into the cache", async () => {
@@ -180,6 +182,50 @@ describe("the GitHub closed census through the cache", () => {
     const { calls, tracker } = adapter(store, { full: [issue(5), issue(1)], delta: [issue(5)] });
     expect(await tracker.closedIssues()).toEqual([issue(5), issue(1)]);
     expect(calls.at(-1)).toEqual(FULL_ARGV);
+  });
+
+  it.each([
+    ["syncedAt", { syncedAt: new Date(T0 + 60 * 60 * 1000).toISOString() }],
+    ["fullAt", { fullAt: new Date(T0 + 60 * 60 * 1000).toISOString() }],
+  ])("reads in full when the cache's %s is in the future", async (_, over) => {
+    const store = memoryStore(cacheText([issue(1)], over));
+    const calls: string[] = [];
+    await syncClosedIssues({
+      store,
+      scope: REPO,
+      limit: 10,
+      now: () => T0,
+      full: async () => {
+        calls.push("full");
+        return [issue(1)];
+      },
+      delta: async () => {
+        calls.push("delta");
+        return [];
+      },
+    });
+    expect(calls).toEqual(["full"]);
+  });
+
+  it("reads in full when a reopen leaves a census at the bound one short", async () => {
+    const store = memoryStore(cacheText([issue(3), issue(2)]));
+    const calls: string[] = [];
+    const result = await syncClosedIssues({
+      store,
+      scope: REPO,
+      limit: 2,
+      now: () => T0,
+      full: async () => {
+        calls.push("full");
+        return [issue(2), issue(1)];
+      },
+      delta: async () => {
+        calls.push("delta");
+        return [{ ...issue(3), state: "open" }];
+      },
+    });
+    expect(calls).toEqual(["delta", "full"]);
+    expect(result).toEqual([issue(2), issue(1)]);
   });
 
   it("cuts a merged result to the limit, newest first", async () => {

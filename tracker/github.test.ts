@@ -98,6 +98,19 @@ function emulatedGh(seed: Seed) {
         },
       })}`;
     }
+    // The closed census's delta: the REST listing of issues updated since a
+    // time, PRs dropped by the jq, printed one object per line as
+    // `--paginate --jq` does.
+    const listing = group === "api" && verb === "--paginate" ? /^repos\/acme\/widgets\/issues\?state=all&since=(\S+Z)&per_page=100$/.exec(args[2] ?? "") : null;
+    if (group === "api" && verb === "--paginate") {
+      if (listing === null) return fail(`the emulated REST listing cannot read '${args[2]}'`);
+      const since = Date.parse(listing[1]!);
+      return [...issues.values()]
+        .filter((issue) => Date.parse(issue.updatedAt) >= since)
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        .map((issue) => JSON.stringify({ number: issue.number, title: issue.title, body: issue.body, state: issue.state.toLowerCase() }))
+        .join("\n");
+    }
     if (flag(args, "--repo") !== REPO) fail(`not pinned to ${REPO}: ${args.join(" ")}`);
     if (group === "label" && verb === "list") return JSON.stringify([...labels].map((name) => ({ name })));
     if (group === "label" && verb === "create") {
@@ -234,7 +247,17 @@ trackerContract("github (emulated gh, warm closed-census cache)", {
   raisesNotFound: true,
   make: (seed) => {
     const { gh } = emulatedGh(seed);
-    return createGithubTracker({ repo: REPO, owner: seed.self, gh, read: gh, closedCensus: memoryStore() });
+    // Only the first closed read may be the full one. The sync falls back to
+    // it on any delta failure, so without this a broken delta would still
+    // pass every case here on the full read's answer.
+    let fullReads = 0;
+    const read = async (args: string[]): Promise<string> => {
+      if (args[0] === "issue" && args[1] === "list" && args.at(-1) === "number,title,body" && !args.includes("--label") && !args.includes("--search") && ++fullReads > 1) {
+        throw new Error("a warm closed census fell back to the full read");
+      }
+      return gh(args);
+    };
+    return createGithubTracker({ repo: REPO, owner: seed.self, gh, read, closedCensus: memoryStore() });
   },
 });
 

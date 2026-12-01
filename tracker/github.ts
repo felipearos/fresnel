@@ -379,22 +379,24 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
         store,
         scope: pinned ? repo : "",
         full,
-        delta: (since) =>
-          readJson<ClosedCensusDeltaIssue[]>([
-            "issue",
-            "list",
-            ...repoFlag,
-            "--state",
-            "all",
-            "--search",
-            `updated:>=${since}`,
-            "--limit",
-            String(CLOSED_ISSUE_CENSUS_LIMIT),
-            "--json",
-            "number,title,body,state",
-          ]),
+        // The REST listing, not `--search`: search answers from an index that
+        // lags writes, so a child closed seconds ago could be missing and its
+        // spec staffed in the gap. The listing reads what the full read reads.
+        // It returns pull requests too, which the jq drops.
+        delta: async (since) =>
+          (
+            await read([
+              "api",
+              "--paginate",
+              `repos/${apiRepo}/issues?state=all&since=${since}&per_page=100`,
+              "--jq",
+              ".[] | select(.pull_request | not) | {number, title, body: (.body // \"\"), state}",
+            ])
+          )
+            .split("\n")
+            .filter((line) => line.trim() !== "")
+            .map((line) => JSON.parse(line) as ClosedCensusDeltaIssue),
         limit: CLOSED_ISSUE_CENSUS_LIMIT,
-        warn: (message) => console.error(message),
       });
     },
 

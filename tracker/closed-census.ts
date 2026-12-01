@@ -4,8 +4,9 @@
  * The full read (`gh issue list --state closed --limit 1000`) takes ~9 s on a
  * big repo and every frontier read makes it. The closed set changes slowly,
  * so a cache of the last full answer plus "what changed since" gives the same
- * list for one cheap search. Any doubt about the cache — missing, torn,
- * another repo's, a delta that may be truncated, a delta that failed — falls
+ * list for one cheap read. Any doubt about the cache — missing, torn,
+ * another repo's, a delta that may be truncated, a delta that failed, a timestamp from the
+ * future, a reopen that would leave a full census short — falls
  * back to the full read, which is exactly what ran before (house rule 1: the
  * cache can only make the read faster, never wrong or stuck).
  */
@@ -23,7 +24,7 @@ export interface ClosedCensusStore {
 
 /** One issue the delta read returns: any state, so a reopened one can leave the cache. */
 export interface ClosedCensusDeltaIssue extends TrackerClosedIssue {
-  /** gh reports "OPEN" or "CLOSED"; compared case-insensitively. */
+  /** "open" or "closed" from REST ("OPEN"/"CLOSED" from gh's own lists); compared case-insensitively. */
   state: string;
 }
 
@@ -37,14 +38,15 @@ interface CensusCache {
 }
 
 /**
- * Look back this far before the last sync. GitHub's search index lags writes,
+ * Look back this far before the last sync. GitHub stamps `updated_at` on its
+ * clock and the host stamps `syncedAt` on its own,
  * and the host clock and GitHub's disagree a little; re-reading a few minutes
  * twice costs nothing, missing a close would hide it until the next full read.
  */
 const DELTA_MARGIN_MS = 10 * 60 * 1000;
 
 /**
- * A full read at least this often. A delta can only add what search returns,
+ * A full read at least this often. A delta can only add what it returns,
  * so anything it cannot see (an issue transferred or deleted, a change the
  * index never surfaced) is bounded to a few hours rather than kept for ever.
  */
@@ -83,8 +85,8 @@ export function fileClosedCensusStore(path: string): ClosedCensusStore {
   };
 }
 
-/** `YYYY-MM-DDTHH:MM:SSZ`: GitHub's search qualifier does not take milliseconds. */
-function searchTime(ms: number): string {
+/** `YYYY-MM-DDTHH:MM:SSZ`, the form GitHub's `since` parameters document. */
+function sinceTime(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -155,14 +157,18 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
 
   const cache = readCache(store, scope);
   if (cache === null || startedAt - Date.parse(cache.fullAt) >= FULL_REFRESH_MS) return fullRead();
+  // A stamp from the future (the host clock was ahead, then corrected) would
+  // put the delta's window after changes it must see, and hold off the
+  // full-read ceiling by as much: no cache is better than that one.
+  if (Date.parse(cache.syncedAt) > startedAt || Date.parse(cache.fullAt) > startedAt) return fullRead();
 
   let changed: ClosedCensusDeltaIssue[];
   try {
-    changed = await options.delta(searchTime(Date.parse(cache.syncedAt) - DELTA_MARGIN_MS));
+    changed = await options.delta(sinceTime(Date.parse(cache.syncedAt) - DELTA_MARGIN_MS));
   } catch {
     return fullRead();
   }
-  // At the bound the search may have cut changes off; only a full read is sure.
+  // At the bound the delta is past what one cheap read is for; a full read is.
   // A reply that is not a list of issues with a state is no answer either.
   if (!Array.isArray(changed) || changed.length >= limit) return fullRead();
   if (!changed.every((issue) => isIssue(issue) && typeof issue.state === "string")) return fullRead();
@@ -175,6 +181,10 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
       merged.delete(issue.number);
     }
   }
+  // A census at the bound that a reopen shrank is missing the next-oldest
+  // closed issue, which only the full read knows; without it an old child
+  // falls out early and its spec could look childless.
+  if (cache.issues.length >= limit && merged.size < limit) return fullRead();
   // Newest first and cut to the bound, so the oldest fall out as they do in the full read.
   const issues = [...merged.values()].sort((a, b) => b.number - a.number).slice(0, limit);
   save(issues, cache.fullAt);
