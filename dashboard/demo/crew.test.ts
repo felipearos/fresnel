@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
+import { ACME_SHOP, book, crewFacts, type Busy, type CrewSpec } from "./crew";
 import { DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
@@ -15,7 +16,7 @@ const HOUR = 60 * MINUTE;
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
 
 function crewAt(world: DemoWorld): DemoProjectFacts {
-  const facts = factsOf(world, NOW).find((entry) => entry.project.id === "acme-shop");
+  const facts = factsOf(world, NOW, "acme-shop")[0];
   expect(facts).toBeDefined();
   return facts!;
 }
@@ -37,9 +38,9 @@ function* minutes(count: number) {
 }
 
 describe("the demo's crew project", () => {
-  it("lists tiny-cli first, then acme-shop with the whole crew running", () => {
+  it("lists tiny-cli first, then acme-shop with the whole crew running, then the fleet", () => {
     const projects = factsOf(advance(createWorld(DEMO_SEED), 5 * MINUTE), NOW);
-    expect(projects.map((entry) => entry.project.id)).toEqual(["tiny-cli", "acme-shop"]);
+    expect(projects.map((entry) => entry.project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api"]);
     const { dashboard, facts } = shown(advance(createWorld(DEMO_SEED), 5 * MINUTE));
     expect(dashboard.loops.map(({ loop, role }) => [loop, role])).toEqual([
       ["ralph", "coder"],
@@ -252,5 +253,187 @@ describe("the demo's crew project", () => {
     const ids = (text: string) => new Set(text.split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { id: string }).id));
     const lateIds = ids(late.notifications.ralph!);
     for (const id of ids(early.notifications.ralph!)) expect(lateIds.has(id), id).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ engine */
+
+/** A test-only busy project (#102): four coders on one backlog, no medic and no sentinel, on a Linear-style tracker. */
+const MULTI: CrewSpec = {
+  ...ACME_SHOP,
+  id: "acme-multi",
+  path: "/home/demo/acme-multi",
+  repoUrl: "https://github.com/example-org/acme-multi",
+  tracker: { kind: "linear", prefix: "POC-", link: "https://linear.app/example-org/issue/POC-{n}" },
+  coders: ["ana", "bo", "cy", "dee"],
+  medic: null,
+  sentinel: null,
+  initialReady: 36,
+  initialUntriaged: 4,
+  openBacklogCap: 40,
+};
+const LONG = 240 * HOUR;
+
+/** The open backlog at a look: what is ready plus what still waits on triage. */
+const openOf = (facts: DemoProjectFacts): number => {
+  const view = facts.snapshot.frontier!.view!;
+  return view.ready.reduce((sum, group) => sum + group.tickets.length, 0) + view.untriaged.length;
+};
+
+describe("the crew engine", () => {
+  it("never lets two coders hold one issue, and keeps several busy at once", () => {
+    let mostBusy = 0;
+    for (let elapsed = 0; elapsed <= LONG; elapsed += 9 * HOUR + 7 * MINUTE) {
+      const { snapshot } = crewFacts(MULTI, DEMO_SEED, elapsed, NOW);
+      const leases = snapshot.claims!.leases!.map((lease) => lease.issue);
+      const inFlight = snapshot.frontier!.view!.inFlight.map((entry) => entry.number);
+      const held = snapshot.loops
+        .filter((loop) => MULTI.coders.includes(loop.identity ?? "") && loop.presence?.issue != null)
+        .map((loop) => loop.presence!.issue!);
+      for (const list of [leases, inFlight, held]) expect(new Set(list).size, `at ${elapsed}`).toBe(list.length);
+      expect([...inFlight].sort()).toEqual([...leases].sort());
+      expect([...held].sort()).toEqual([...leases].sort());
+      // A held issue is no longer open.
+      const ready = snapshot.frontier!.view!.ready.flatMap((group) => group.tickets.map((ticket) => ticket.number));
+      expect(leases.filter((issue) => ready.includes(issue))).toEqual([]);
+      mostBusy = Math.max(mostBusy, leases.length);
+    }
+    expect(mostBusy).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps the past as it was however the clock was stepped, naming the coder that merged", () => {
+    const merges = (elapsed: number) =>
+      new Map(
+        (crewFacts(MULTI, DEMO_SEED, elapsed, NOW).snapshot.loops[0]!.journal ?? [])
+          .filter((entry) => entry.outcome === "merged")
+          .map((entry) => [entry.issue, entry.loop]),
+      );
+    const big = merges(100 * HOUR);
+    expect(new Set(big.values()).size).toBeGreaterThanOrEqual(2);
+    for (const name of big.values()) expect(MULTI.coders).toContain(name);
+    // Many small looks on the way to the same moment each agree on what was merged, and by whom.
+    const earlier = merges(99 * HOUR);
+    for (const [issue, loop] of earlier) if (big.has(issue)) expect(big.get(issue), `${issue}`).toBe(loop);
+    const last = crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW).snapshot.frontier!.prs!;
+    // Stamps read against the clock, so compare simulated times.
+    const simAt = (stamp: string | null, at: number) => Date.parse(stamp!) - NOW + at;
+    for (let elapsed = 98 * HOUR; elapsed <= 100 * HOUR; elapsed += 17 * MINUTE) {
+      const step = crewFacts(MULTI, DEMO_SEED, elapsed, NOW).snapshot.frontier!.prs!.filter((entry) => entry.state === "merged");
+      // The frontier keeps only the newest merges, so compare the ones both looks still hold.
+      const kept = step.filter((pr) => last.some((entry) => entry.pr === pr.pr));
+      expect(kept.length).toBeGreaterThan(0);
+      for (const pr of kept) {
+        const later = last.find((entry) => entry.pr === pr.pr);
+        expect(later).toMatchObject({ issue: pr.issue, state: "merged" });
+        expect(simAt(later!.mergedAt, 100 * HOUR)).toBe(simAt(pr.mergedAt, elapsed));
+      }
+    }
+    expect(crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW)).toEqual(crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW));
+  });
+
+  it("books a serial loop's work into the first gap that fits, never moving what is booked", () => {
+    const busy: Busy = [];
+    expect(book(busy, 10, 5)).toBe(10);
+    expect(book(busy, 30, 5)).toBe(30);
+    // Overlapping the first span: waits for it to end.
+    expect(book(busy, 12, 5)).toBe(15);
+    // Fits the gap left between 20 and 30.
+    expect(book(busy, 20, 10)).toBe(20);
+    // No gap left before 35.
+    expect(book(busy, 11, 3)).toBe(35);
+    expect(busy).toEqual([
+      { startAt: 10, endAt: 15 },
+      { startAt: 15, endAt: 20 },
+      { startAt: 20, endAt: 30 },
+      { startAt: 30, endAt: 35 },
+      { startAt: 35, endAt: 38 },
+    ]);
+  });
+
+  it("has the one verifier finish one check-in at a time, however close the merges land", () => {
+    // Four coders merge close together; each verdict still waits for the verifier's minute on the one before.
+    const verified = (crewFacts(MULTI, DEMO_SEED, LONG, NOW).snapshot.loops[0]!.journal ?? [])
+      .flatMap((entry) => (entry.outcome === "verified" && entry.at !== null ? [Date.parse(entry.at)] : []));
+    expect(verified.length).toBeGreaterThan(1);
+    for (let index = 1; index < verified.length; index++) expect(verified[index]! - verified[index - 1]!).toBeGreaterThanOrEqual(MINUTE);
+  });
+
+  it("holds the open backlog near its cap over a whole long visit, the sentinel's filings included", () => {
+    for (const spec of [MULTI, ACME_SHOP]) {
+      for (let elapsed = 2 * HOUR; elapsed <= LONG; elapsed += 6 * HOUR + 11 * MINUTE) {
+        const open = openOf(crewFacts(spec, DEMO_SEED, elapsed, NOW));
+        expect(open, `${spec.id} at ${elapsed}`).toBeLessThanOrEqual(spec.openBacklogCap + 6);
+        expect(open, `${spec.id} at ${elapsed}`).toBeGreaterThanOrEqual(spec.openBacklogCap - spec.coders.length - 2);
+      }
+    }
+  });
+
+  it("drops each missing role's loop and every effect of it", () => {
+    const at = 14 * HOUR;
+    const roles = ["medic", "doctor", "triager", "sentinel", "verifier"] as const;
+    for (const role of roles) {
+      const spec: CrewSpec = { ...ACME_SHOP, [role]: null };
+      const facts = crewFacts(spec, DEMO_SEED, at, NOW);
+      const gone = ACME_SHOP[role]!;
+      expect(facts.snapshot.roster.map((loop) => loop.name), role).not.toContain(gone);
+      expect(facts.snapshot.loops.map((loop) => loop.identity), role).not.toContain(gone);
+      expect(Object.keys(facts.controls), role).not.toContain(gone);
+      expect(Object.keys(facts.notifications), role).not.toContain(gone);
+      const journal = facts.snapshot.loops[0]!.journal ?? [];
+      expect(journal.some((entry) => entry.loop === gone), role).toBe(false);
+      const view = facts.snapshot.frontier!.view!;
+      if (role === "medic") {
+        expect(facts.notifications.ralph).toContain('"kind":"gate-failure"');
+        expect(facts.notifications.ralph).not.toContain("pr-medic");
+        expect(facts.notifications.ralph).toContain("ralph fixes it");
+      }
+      if (role === "doctor") {
+        expect(facts.ciStore).toBeNull();
+        expect(facts.notifications.ralph).not.toContain('"kind":"shared-blocker"');
+      }
+      if (role === "triager") {
+        expect(view.untriaged).toEqual([]);
+        expect(view.human).toEqual([]);
+        expect(view.triage.intake).toBe(0);
+      }
+      if (role === "sentinel") {
+        expect(facts.sentinel).toBeNull();
+        expect(view.ready.flatMap((group) => group.tickets).some((ticket) => ticket.title.startsWith("Production error: "))).toBe(false);
+      }
+      if (role === "verifier") {
+        expect(facts.snapshot.following).toBeUndefined();
+        expect(journal.some((entry) => entry.outcome === "verified")).toBe(false);
+      }
+    }
+  });
+
+  it("names no medic in a red PR's coder detail when the project has none", () => {
+    let seen = false;
+    for (let elapsed = 0; elapsed <= 6 * HOUR && !seen; elapsed += MINUTE) {
+      const facts = crewFacts(MULTI, DEMO_SEED, elapsed, NOW);
+      for (const loop of facts.snapshot.loops) {
+        const detail = loop.presence?.issues.find((entry) => entry.state === "pr")?.detail ?? "";
+        if (!detail.startsWith("CI is red")) continue;
+        seen = true;
+        expect(detail).toContain(`${loop.identity} is fixing it`);
+        expect(detail).not.toContain("pr-medic");
+      }
+    }
+    expect(seen).toBe(true);
+  });
+
+  it("spells every ticket the way the project's tracker does", () => {
+    const linear: CrewSpec = { ...ACME_SHOP, tracker: MULTI.tracker };
+    const facts = crewFacts(linear, DEMO_SEED, 14 * HOUR, NOW);
+    expect(facts.snapshot.tracker).toEqual(MULTI.tracker);
+    const watches = facts.snapshot.following!.view!.watches;
+    expect(watches.length).toBeGreaterThan(0);
+    for (const watch of watches) expect(watch.ticketRef).toBe(`POC-${watch.ticket}`);
+    expect(watches.find((watch) => watch.verdict !== null)?.verdict?.reason.startsWith("POC-")).toBe(true);
+    const filed = facts.sentinel!.issues.issues.filter((row) => row.ticketNumber !== null);
+    expect(filed.length).toBeGreaterThan(0);
+    for (const row of filed) expect(row.ticket).toBe(`POC-${row.ticketNumber}`);
+    expect(facts.notifications.ralph).toMatch(/for POC-\d+/);
+    expect(facts.notifications.ralph).not.toMatch(/for #\d+/);
   });
 });

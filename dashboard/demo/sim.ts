@@ -218,16 +218,26 @@ export interface DemoAlert {
  * A loop's raw notification feed: one `raised` line per alert, oldest first,
  * each id `<run>:<occurrence>` so it is unique in the loop and never changes as
  * the world runs on (a later alert only ever appends).
+ *
+ * `keep` holds only the newest alerts (#102): a busy coder raises thousands
+ * over a long visit, and every poll would parse them all. The ids are counted
+ * over every alert before the cut, so a kept line's id never changes.
  */
-export function notificationText(run: string, alerts: readonly DemoAlert[], stamp: (simMs: number) => string): string {
-  return alerts
-    .slice()
-    .sort((left, right) => left.at - right.at)
+export function notificationText(
+  run: string,
+  alerts: readonly DemoAlert[],
+  stamp: (simMs: number) => string,
+  keep: number = Infinity,
+): string {
+  const sorted = alerts.slice().sort((left, right) => left.at - right.at);
+  const first = Math.max(0, sorted.length - keep);
+  return sorted
+    .slice(first)
     .map(
       (alert, index) =>
         `${JSON.stringify({
           event: "raised",
-          id: `${run}:${index + 1}`,
+          id: `${run}:${first + index + 1}`,
           at: stamp(alert.at),
           kind: alert.kind,
           subject: alert.subject,

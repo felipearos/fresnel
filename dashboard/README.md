@@ -1977,12 +1977,20 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for two projects — `tiny-cli`
-  with one coder, and `acme-shop` (`crew.ts`, #101) worked by the whole crew
-  (coder, pr-medic, ci-doctor, triager, sentinel, verifier), with its raw
-  ci-doctor store, notification feeds, sentinel store and verifier watches.
-  `sim.ts` holds what the two share (seeded streams, jitter, the loop and
-  control builders). `router.ts` answers the shell's `/api` reads from it, every view
+  into raw facts in the live CLIs' shapes, for five projects — `tiny-cli`
+  with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
+  each (one or more coders sharing one open backlog, and whichever of
+  pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
+  their raw ci-doctor stores, notification feeds, sentinel stores and
+  verifier watches: `acme-shop` (#101) with one coder and the whole crew,
+  and the fleet at scale in `fleet.ts` (#102) — `storefront` (GitHub, five
+  coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira). The
+  engine caps the lists a long visit would grow (finished watches, sentinel
+  rows, a CI case's evidence, each loop's notifications, the frontier's
+  merged PRs), so a poll of the busy project stays small, and a read
+  scoped to one project replays only that project. `sim.ts` holds
+  what the simulations share (seeded streams, jitter, the loop and control
+  builders). `router.ts` answers the shell's `/api` reads from it, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
   `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the
