@@ -264,8 +264,9 @@ const readBaseConfig = async (deps: AgentsDeps, config: AgentProjectConfig, cwd?
 const ownRosterPr = (pr: RosterPrView, config: AgentProjectConfig): boolean =>
   pr.fromFork !== true && (pr.base === undefined || pr.base === config.baseBranch);
 
-const findPr = async (deps: AgentsDeps, repo: string, edit: RosterEdit, name: string): Promise<RosterPrView | null> => {
-  const found = await deps.agents.findPr(repo, deps.agents.branchFor(edit, name));
+/** The roster PR from this repository into the base branch, for `edit` of `name`; null when there is none or it cannot be read. */
+const findPr = async (deps: AgentsDeps, config: AgentProjectConfig, edit: RosterEdit, name: string): Promise<RosterPrView | null> => {
+  const found = await deps.agents.findPr(config.repo, deps.agents.branchFor(edit, name), config.baseBranch);
   return found.ok ? found.value : null;
 };
 
@@ -805,7 +806,7 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
   // trusted: one GitHub calls merged means that ref is behind, so fetch it.
   const waiting = new Map<string, RosterPrView | null>();
   for (const { name } of candidates) {
-    if (!onBase(name)) waiting.set(name, await findPr(deps, config.value.repo, "add", name));
+    if (!onBase(name)) waiting.set(name, await findPr(deps, config.value, "add", name));
   }
   const merged = [...waiting.values()].flatMap((pr) => (pr?.state === "merged" ? [`${baseRef(config.value)} ${pr.url}`] : []));
   const fetches = deps.mergedFetches ?? moduleMergedFetches;
@@ -832,7 +833,7 @@ export async function listPendingAgents(deps: AgentsDeps): Promise<AgentsView> {
     const agent = {
       ...candidate,
       status: onBase(candidate.name) ? ("ready" as const) : ("pending-merge" as const),
-      pr: waiting.has(candidate.name) ? waiting.get(candidate.name)! : await findPr(deps, config.value.repo, "add", candidate.name),
+      pr: waiting.has(candidate.name) ? waiting.get(candidate.name)! : await findPr(deps, config.value, "add", candidate.name),
     };
     // Readiness is a fold over reads that each degrade on their own, so one
     // agent whose every command fails still leaves the other cards complete.
@@ -1202,7 +1203,7 @@ async function pendingAgent(
   if (!location.ok) return location;
   const config = await readConfig(deps);
   if (!config.ok) return { ok: false, why: `cannot read the project config: ${config.why}` };
-  const pr = await findPr(deps, config.value.repo, "add", name);
+  const pr = await findPr(deps, config.value, "add", name);
   const base = await readConfig(deps, { ref: baseRef(config.value) });
   const { role } = await roleOf(deps, config.value, { name, status: location.value.status, pr }, base);
   return { ok: true, value: { config: config.value, location: location.value, pr, role } };
@@ -2013,7 +2014,9 @@ export async function deleteAgent(deps: AgentsDeps, request: { name: string; del
     // fatal: the worktree, the part that mattered, is already gone.
     // Read directly, not through `findPr`: a lookup that failed is not "no PR",
     // and the labels below must not go while one may still be open.
-    const found = await agents.findPr(config.value.repo, agents.branchFor("add", name));
+    // The PR into the base branch: a newer one from the same branch into
+    // another base must not hide it and leave it mergeable.
+    const found = await agents.findPr(config.value.repo, agents.branchFor("add", name), config.value.baseBranch);
     const open = found.ok ? found.value : null;
     const notes: string[] = [`removed ${target.path}`];
     let closedPr: DeleteAgentResult["closedPr"] = "none";

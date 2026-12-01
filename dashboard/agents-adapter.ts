@@ -476,7 +476,8 @@ export interface AgentsAdapter {
    */
   reportedChecks(repo: string, ref: string): Promise<Read<string[]>>;
   /** The newest PR, in any state, from `branch`. */
-  findPr(repo: string, branch: string): Promise<Read<RosterPrView | null>>;
+  /** With `base`, only a PR into that branch: a newer PR from the same branch into another base never hides it. */
+  findPr(repo: string, branch: string, base?: string): Promise<Read<RosterPrView | null>>;
   /** The worktree's own checkout: its trimmed porcelain status, "" when clean. */
   status(worktree: string): Promise<Read<string>>;
   /** Whether the worktree's HEAD is behind or at `ref`; anything but a clean yes is false. */
@@ -912,10 +913,15 @@ export function rollUpChecks(rollup: unknown): PrChecksState {
 
 const PR_STATES: Record<string, RosterPrState> = { OPEN: "open", MERGED: "merged", CLOSED: "closed" };
 
-/** Narrow `gh pr list --json url,state,headRefName` to its first PR whose head is this repository's. */
-export function parsePrList(result: ExecResult): Read<RosterPrView | null> {
+/**
+ * Narrow `gh pr list --json url,state,headRefName` to its first PR whose head
+ * is this repository's and, given `base`, that merges into `base` (a PR whose
+ * base was not read is taken).
+ */
+export function parsePrList(result: ExecResult, base?: string): Read<RosterPrView | null> {
   const listed = parsePrs(result);
-  return listed.ok ? { ok: true, value: listed.value.find((pr) => pr.fromFork !== true) ?? null } : listed;
+  const ours = (pr: RosterPrView): boolean => pr.fromFork !== true && (base === undefined || pr.base === undefined || pr.base === base);
+  return listed.ok ? { ok: true, value: listed.value.find(ours) ?? null } : listed;
 }
 
 /** Every PR `gh pr list --json url,state,headRefName` printed; one it cannot read fails the read. */
@@ -1457,7 +1463,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       }
       return { ok: true, value: [...names].sort() };
     },
-    findPr: async (repo, branch) => parsePrList(await run(gh([...surface.gh.prList, "--repo", repo, "--head", branch]))),
+    findPr: async (repo, branch, base) => parsePrList(await run(gh([...surface.gh.prList, "--repo", repo, "--head", branch])), base),
     labels: async (name, role) => parseLabels(await run(labelsInvocation(name, role))),
     listLabels: async (repo) => parseLabelDetails(await run(gh([...surface.gh.labelList, "--repo", repo]))),
     createLabel: (repo, label) => step(gh([...surface.gh.labelCreate, label, "--repo", repo]), "gh label create"),

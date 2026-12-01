@@ -1100,6 +1100,19 @@ describe("Delete agent worktree", () => {
     expect(added.outcome).toBe("added");
   });
 
+  it("closes the PR into the base branch when a newer one from the same branch targets another", async () => {
+    const m = machine();
+    const added = (await (await post(m, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
+    m.prs([
+      { url: "https://github.com/your-org/proj/pull/99", state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: false, baseRefName: "release" },
+      { url: added.pr!.url, state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: false, baseRefName: "main" },
+    ]);
+    const result = (await (await post(m, "/api/p/proj/agents/delete", { name: "nova", confirm: true })).json()) as DeleteAgentResult;
+    expect(result).toMatchObject({ outcome: "deleted", closedPr: "closed" });
+    const closed = m.ghCalls().filter((call) => call[1] === "close").map((call) => call[3]);
+    expect(closed).toEqual([added.pr!.url]);
+  });
+
   it("finds this repository's roster PR behind same-named fork PRs", async () => {
     const m = machine();
     const added = (await (await post(m, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
@@ -1166,7 +1179,8 @@ describe("a new agent's card actions", () => {
     expect(merged).toMatchObject({ outcome: "refused", why: expect.stringContaining("no roster PR") });
     m.prs([{ url: "https://github.com/your-org/proj/pull/9", state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: false, baseRefName: "release" }]);
     const elsewhere = (await (await post(m, "/api/p/proj/agents/merge", { name: "nova", confirm: true })).json()) as MergeRosterPrResult;
-    expect(elsewhere).toMatchObject({ outcome: "refused", why: expect.stringContaining("does not target main") });
+    // A PR into another base is not the roster's: the lookup does not offer it.
+    expect(elsewhere).toMatchObject({ outcome: "refused", why: expect.stringContaining("no roster PR") });
     expect(m.ghCalls().some((call) => call[1] === "merge")).toBe(false);
   });
 
