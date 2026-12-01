@@ -91,7 +91,10 @@ import {
   type FrontierTreeNode,
   type FrontierView,
   type PullState,
+  OPEN_PULLS_LIMIT,
+  type PullRowView,
   type PullStatusView,
+  type ReviewDecision,
   TRIAGE_BUCKETS,
   TRIAGE_MAX_WRITES_DEFAULT,
   triagers,
@@ -139,6 +142,7 @@ export const COMMAND_SURFACE = {
   trackerIssues: { contract: "tracker", script: "tracker.ts", args: ["list", "--json", "--limit", "1000"] },
   // Where each ticket's PR stands, for the backlog's PR chips: the open PRs
   // with their checks, and the recently merged ones. Both read-only lists.
+  // The open list also carries what the side panel's PR rows draw.
   pullsOpen: {
     contract: "gh-pulls",
     command: "gh",
@@ -148,9 +152,9 @@ export const COMMAND_SURFACE = {
       "--state",
       "open",
       "--limit",
-      "200",
+      String(OPEN_PULLS_LIMIT),
       "--json",
-      "number,isDraft,closingIssuesReferences,statusCheckRollup",
+      "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup",
     ],
   },
   pullsMerged: {
@@ -715,6 +719,58 @@ export function narrowPullStatuses(open: unknown, merged: unknown): PullStatusVi
     mergedAt: typeof pr.mergedAt === "string" ? pr.mergedAt : null,
   }));
   return [...statuses.values()].sort((a, b) => a.issue - b.issue);
+}
+
+const REVIEW_OF: Record<string, ReviewDecision> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "changes-requested",
+  REVIEW_REQUIRED: "review-required",
+};
+
+/**
+ * Narrow the open `gh pr list` to the side panel's rows, in `gh`'s order
+ * (newest first). Every field the read asks for must have its type, or the
+ * list fails as drift rather than drawing a guess; the two `gh` legitimately
+ * leaves empty read as none: `author` is null for a deleted account, and
+ * `reviewDecision` is "" on a repository that requires no review. A review
+ * decision this does not know is drift too: read as none, a PR that still
+ * needs review would be drawn as ready to merge.
+ */
+export function narrowPullRows(open: unknown): PullRowView[] {
+  const contract = "gh-pulls";
+  if (!Array.isArray(open)) fail(contract, "$open", `expected an array, got ${describe(open)}`);
+  return open.map((entry, index) => {
+    const path = `$open[${index}]`;
+    const pr = asRecord(contract, path, entry);
+    const count = (field: string): number => {
+      const value = pr[field];
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0) fail(contract, `${path}.${field}`, `expected a count, got ${describe(value)}`);
+      return value;
+    };
+    const list = (field: string): unknown[] => {
+      const value = pr[field];
+      if (!Array.isArray(value)) fail(contract, `${path}.${field}`, `expected an array, got ${describe(value)}`);
+      return value;
+    };
+    if (typeof pr.isDraft !== "boolean") fail(contract, `${path}.isDraft`, `expected a boolean, got ${describe(pr.isDraft)}`);
+    const author = pr.author === null ? null : string(contract, `${path}.author.login`, asRecord(contract, `${path}.author`, pr.author).login);
+    const review = string(contract, `${path}.reviewDecision`, pr.reviewDecision);
+    return {
+      number: integer(contract, `${path}.number`, pr.number),
+      title: string(contract, `${path}.title`, pr.title),
+      state: pullState(list("statusCheckRollup")),
+      draft: pr.isDraft,
+      head: string(contract, `${path}.headRefName`, pr.headRefName),
+      author,
+      review: review === "" ? null : (REVIEW_OF[review] ?? fail(contract, `${path}.reviewDecision`, `expected a known review decision, got ${describe(review)}`)),
+      additions: count("additions"),
+      deletions: count("deletions"),
+      closes: list("closingIssuesReferences").map((reference, at) =>
+        integer(contract, `${path}.closingIssuesReferences[${at}].number`, asRecord(contract, `${path}.closingIssuesReferences[${at}]`, reference).number),
+      ),
+      updatedAt: string(contract, `${path}.updatedAt`, pr.updatedAt),
+    };
+  });
 }
 
 /**
@@ -1848,15 +1904,25 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const pullsMergedSurface: CliSurface<unknown> = { ...COMMAND_SURFACE.pullsMerged, narrow: (value) => value, degrade: "any" };
 
   /** The PR-status chips beside the backlog; any failure costs only the chips. */
-  const pullsFor = async (root: string): Promise<PullStatusView[] | null> => {
+  const pullsFor = async (
+    root: string,
+  ): Promise<{ prs: PullStatusView[] | null; pulls: PullRowView[] | null; pullsProblem: string | null }> => {
     const call = { cwd: root, env: baseEnv };
     const [open, merged] = await Promise.all([reader.read(pullsOpenSurface, call), reader.read(pullsMergedSurface, call)]);
-    if (open === null || merged === null) return null;
-    try {
-      return narrowPullStatuses(open, merged);
-    } catch {
-      return null;
-    }
+    const settle = <T>(narrow: () => T): { value: T | null; problem: string | null } => {
+      try {
+        return { value: narrow(), problem: null };
+      } catch (error) {
+        // Drift costs this list, not the frontier; its reason travels with the read.
+        return { value: null, problem: error instanceof Error ? error.message : String(error) };
+      }
+    };
+    const rows = open === null ? { value: null, problem: "gh pr list could not be read" } : settle(() => narrowPullRows(open));
+    return {
+      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged)).value,
+      pulls: rows.value,
+      pullsProblem: rows.problem,
+    };
   };
 
   /**
@@ -1880,7 +1946,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     frontierCache.get(root, async () => {
       // Read beside the census, not after it, and never able to fail it: a
       // PR read that errors costs the chips, not the backlog.
-      const [read, prs] = await Promise.all([
+      const [read, { prs, pulls, pullsProblem }] = await Promise.all([
         // From the main checkout, so gh resolves the repo and no loop's
         // identity is picked up; the config from wherever one is. No
         // rate-limit patience: the script would sleep out a throttle past
@@ -1893,14 +1959,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         pullsFor(root),
       ]);
       if (read.view !== null) {
-        const fresh: FrontierRead = { ...read, prs, failedAt: null };
+        const fresh: FrontierRead = { ...read, prs, pulls, pullsProblem, failedAt: null };
         lastGoodFrontier.set(root, fresh);
         return fresh;
       }
       const last = lastGoodFrontier.get(root);
-      if (last === undefined) return { ...read, prs, failedAt: null };
+      if (last === undefined) return { ...read, prs, pulls, pullsProblem, failedAt: null };
       // The PR chips are separate reads: keep this refresh's when they read.
-      return { ...last, prs: prs ?? last.prs ?? null, problem: read.problem, failedAt: read.readAt };
+      return { ...last, prs: prs ?? last.prs ?? null, pulls: pulls ?? last.pulls ?? null, pullsProblem, problem: read.problem, failedAt: read.readAt };
     });
 
   /**

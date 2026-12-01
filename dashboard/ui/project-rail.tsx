@@ -33,6 +33,7 @@ import { pagePath, type HealthTone } from "./project-model";
 import type { RailTile, RailView } from "./project-rail-model";
 import { ProjectSleepDialog, ProjectSleepMenuItems, useProjectSleeps, wakeProject } from "./project-sleep";
 import { usePreloadHref } from "./in-app-link";
+import { typingOrBusy } from "./key-guard";
 
 /** A page of a project, as the sidebar lists it: what a tile's menu offers. */
 export interface RailPage {
@@ -43,14 +44,6 @@ export interface RailPage {
 
 /** The key that opens Add project from anywhere on the page, shown in the tile's hover text. */
 export const ADD_PROJECT_KEY = "a";
-
-/** Whether a key press belongs to something being typed into, or to a dialog or menu already open. */
-function typingOrBusy(event: KeyboardEvent): boolean {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) return true;
-  const target = event.target;
-  if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return true;
-  return document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"], [role="listbox"]') !== null;
-}
 
 /**
  * The floor's labelled way in to Add project, beside the rail's tile. It

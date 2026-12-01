@@ -1335,6 +1335,23 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   the wake condition a loop parked the ticket on, its `summary`, `budgetUntil`
   and whether it has `expired` or been escalated, or `null` when no park names
   the ticket (a frontier older than #776 sends no field, which reads as `null`).
+  Beside the census the same read carries `prs`, one PR standing per ticket
+  for the backlog's chips, and `pulls`: every open PR, newest first, with its
+  `title`, check `state`, `draft`, `head` branch, `author`, `review` decision,
+  `additions`/`deletions`, the tickets it `closes` and `updatedAt`, from the
+  same open `gh pr list` read. Either is null when that read failed. The
+  project page's **side panel** (`ui/side-panel.tsx`, toggled from the header
+  or with `]`; `/` searches the list shown, Escape goes back from a ticket or
+  PR to its list) lists the tracker's open tickets and these PRs, each opening
+  as its own tab; it sits in a shadcn `Resizable` split that opens at 480px,
+  keeps between 360px and 70% of the width, and leaves the page at least 420px.
+  The panel and its toggle appear only where the page and the panel both fit
+  at their minimums beside the sidebar. The page still scrolls the window; the
+  panel sticks under the header. The PR list is capped at `gh`'s
+  `OPEN_PULLS_LIMIT` (200), and says so when it is full. A PR
+  is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
+  Linear or Jira project the panel shows the two lists without linking them.
+  A PR's diff is not read yet: the PR tab links out to GitHub's Files view.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, in four groups:

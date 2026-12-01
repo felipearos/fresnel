@@ -992,6 +992,39 @@ export interface FrontierRead {
    * Absent or null is unknown, and the backlog then draws no PR state at all.
    */
   prs?: PullStatusView[] | null;
+  /**
+   * The open pull requests, newest first, for the side panel's PR list: the
+   * same `gh pr list` read as `prs`, kept whole instead of folded per ticket,
+   * so capped at that read's `--limit` (`OPEN_PULLS_LIMIT`). Absent or null is
+   * unknown.
+   */
+  pulls?: PullRowView[] | null;
+  /** Why `pulls` is null: `gh` could not be read, or its answer drifted from the shape the rows need. */
+  pullsProblem?: string | null;
+}
+
+/** How many open PRs the `gh pr list` read asks for; a list this long may be cut short. */
+export const OPEN_PULLS_LIMIT = 200;
+
+/** How GitHub's review decision reads on a PR row; null when none is required or given. */
+export const REVIEW_DECISIONS = ["approved", "changes-requested", "review-required"] as const;
+export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
+
+/** One open pull request, as the side panel lists it. */
+export interface PullRowView {
+  number: number;
+  title: string;
+  state: PullState;
+  draft: boolean;
+  /** The head branch: a loop's `ralph/<n>-…` or an operator's own. */
+  head: string;
+  author: string | null;
+  review: ReviewDecision | null;
+  additions: number;
+  deletions: number;
+  /** The tickets it closes, from `closingIssuesReferences`. */
+  closes: number[];
+  updatedAt: string | null;
 }
 
 /**
@@ -1171,10 +1204,11 @@ export interface OverviewLoop extends Omit<DashboardLoop, "presence"> {
 export type FrontierOverviewView = Omit<FrontierView, "tree">;
 
 /**
- * The frontier read without the PR states, which only the Backlog view draws
- * (`GET /api/frontier` carries them), and with the tree-less view.
+ * The frontier read without the PR states and rows, which only the Backlog view
+ * and the side panel draw (`GET /api/frontier` carries them), and with the
+ * tree-less view.
  */
-export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "view"> {
+export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls" | "pullsProblem" | "view"> {
   view: FrontierOverviewView | null;
 }
 

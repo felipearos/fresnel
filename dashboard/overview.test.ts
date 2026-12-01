@@ -138,6 +138,7 @@ describe("overviewOf", () => {
     expect("learnings" in overview).toBe(false);
     expect("ciHealth" in overview).toBe(false);
     expect("prs" in overview.frontier!).toBe(false);
+    expect("pulls" in overview.frontier!).toBe(false);
     expect("tree" in overview.frontier!.view!).toBe(false);
     const { tree: _tree, ...buckets } = full.frontier!.view!;
     expect(overview.frontier!.view).toEqual(buckets);

@@ -1,0 +1,228 @@
+/**
+ * The project side panel's model: which tabs are open, and the ticket and PR
+ * lists it draws, grouped the way an operator scans them. Pure: the component
+ * (`side-panel.tsx`) reads the frontier and hands it here.
+ *
+ * The tickets come from the frontier census, so they are the project's own
+ * tracker's (GitHub, Linear or Jira) without the panel asking which; the PRs
+ * from the same open `gh pr list` read that colours the backlog's chips.
+ */
+import type { FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
+
+/* ------------------------------------------------------------------ sizing */
+
+/**
+ * The split between the page and the panel, in pixels (react-resizable-panels
+ * reads a number as pixels). The panel opens at a width that fits a two-line
+ * row with its meta, never narrows below one that still shows a title, and
+ * may take up to 70% of the width while the page keeps enough to stay usable.
+ */
+export const PANEL_SIZE = { default: 480, min: 360, max: "70%" } as const;
+export const PAGE_MIN_SIZE = 420;
+
+/* -------------------------------------------------------------------- tabs */
+
+export type PanelTab =
+  | { kind: "tickets" }
+  | { kind: "pulls" }
+  | { kind: "ticket"; number: number }
+  | { kind: "pull"; number: number };
+
+export interface PanelState {
+  open: boolean;
+  tabs: PanelTab[];
+  /** The index of the shown tab; null when every tab is closed. */
+  active: number | null;
+}
+
+export const INITIAL_PANEL: PanelState = { open: false, tabs: [{ kind: "tickets" }, { kind: "pulls" }], active: 0 };
+
+const sameTab = (a: PanelTab, b: PanelTab): boolean =>
+  a.kind === b.kind && ("number" in a ? a.number : null) === ("number" in b ? b.number : null);
+
+/** Show `tab`: focus it when it is already open, otherwise add it after the last tab. Opens the panel. */
+export function openTab(state: PanelState, tab: PanelTab): PanelState {
+  const at = state.tabs.findIndex((open) => sameTab(open, tab));
+  if (at >= 0) return { ...state, open: true, active: at };
+  return { open: true, tabs: [...state.tabs, tab], active: state.tabs.length };
+}
+
+/** Close the tab at `index`; the one to its right (else its left) takes focus if it was shown. */
+export function closeTab(state: PanelState, index: number): PanelState {
+  if (index < 0 || index >= state.tabs.length) return state;
+  const tabs = state.tabs.filter((_, at) => at !== index);
+  if (tabs.length === 0) return { ...state, tabs, active: null };
+  const active = state.active === null ? null : state.active > index ? state.active - 1 : state.active === index ? Math.min(index, tabs.length - 1) : state.active;
+  return { ...state, tabs, active };
+}
+
+/** Parse what `localStorage` kept, falling back to the initial state on anything unexpected. */
+export function restorePanel(saved: string | null): PanelState {
+  if (saved === null) return INITIAL_PANEL;
+  try {
+    const value = JSON.parse(saved) as Partial<PanelState>;
+    const tabs = Array.isArray(value.tabs) ? value.tabs.filter(isTab) : [];
+    const active = typeof value.active === "number" && value.active >= 0 && value.active < tabs.length ? value.active : tabs.length > 0 ? 0 : null;
+    return { open: value.open === true, tabs, active };
+  } catch {
+    return INITIAL_PANEL;
+  }
+}
+
+function isTab(value: unknown): value is PanelTab {
+  if (value === null || typeof value !== "object") return false;
+  const tab = value as Record<string, unknown>;
+  if (tab.kind === "tickets" || tab.kind === "pulls") return true;
+  return (tab.kind === "ticket" || tab.kind === "pull") && Number.isInteger(tab.number);
+}
+
+/* ----------------------------------------------------------------- tickets */
+
+/** Where a ticket stands, in the order the panel groups them: what needs the operator first. */
+export const TICKET_GROUPS = ["needs-you", "blocked", "in-flight", "ready", "waiting"] as const;
+export type TicketGroup = (typeof TICKET_GROUPS)[number];
+
+export const TICKET_GROUP_WORD: Record<TicketGroup, string> = {
+  "needs-you": "Needs you",
+  blocked: "Blocked",
+  "in-flight": "In flight",
+  ready: "Ready",
+  waiting: "Waiting",
+};
+
+export interface TicketRow {
+  number: number;
+  title: string;
+  group: TicketGroup;
+  state: TreeState;
+  /** The loop working it, for a ticket in flight. */
+  loop: string | null;
+  /** Who or what holds it, as the frontier says it. */
+  detail: string | null;
+  human: HumanReason | null;
+  /** The `<loop>-blocked` label it carries. */
+  stuck: string | null;
+  blockers: number[];
+  /** Its parent spec, when it has one. */
+  spec: { number: number; title: string | null } | null;
+  pull: PullStatusView | null;
+}
+
+function groupOf(state: TreeState, human: HumanReason | null, stuck: string | null): TicketGroup {
+  if (human !== null) return "needs-you";
+  if (state === "blocked" || stuck !== null) return "blocked";
+  if (state === "in-flight") return "in-flight";
+  if (state === "ready" || state === "occupied") return "ready";
+  return "waiting";
+}
+
+/** Every open ticket the frontier's tree holds, once each, grouped and in tree order. Closed ones are left out. */
+export function ticketRows(view: FrontierView, pulls: readonly PullStatusView[] | null | undefined): TicketRow[] {
+  const loops = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
+  const blockers = new Map(view.blocked.map((ticket) => [ticket.number, ticket.blockers]));
+  const pullOf = new Map((pulls ?? []).map((pull) => [pull.issue, pull]));
+  const seen = new Set<number>();
+  const rows: TicketRow[] = [];
+  for (const group of view.tree) {
+    const spec = group.spec === null ? null : { number: group.spec.number, title: group.spec.title };
+    // A spec is the group's header, not one of its roots, but an open spec is a ticket too.
+    if (group.spec !== null && group.spec.state !== null && group.spec.state !== "done" && !seen.has(group.spec.number)) {
+      seen.add(group.spec.number);
+      rows.push({
+        number: group.spec.number,
+        title: group.spec.title ?? "",
+        group: groupOf(group.spec.state, null, group.spec.stuck),
+        state: group.spec.state,
+        loop: loops.get(group.spec.number) ?? null,
+        detail: group.spec.detail,
+        human: null,
+        stuck: group.spec.stuck,
+        blockers: blockers.get(group.spec.number) ?? group.spec.blockers,
+        spec: null,
+        pull: pullOf.get(group.spec.number) ?? null,
+      });
+    }
+    const walk = (node: FrontierView["tree"][number]["roots"][number]): void => {
+      if (node.state !== "done" && !seen.has(node.number)) {
+        seen.add(node.number);
+        rows.push({
+          number: node.number,
+          title: node.title,
+          group: groupOf(node.state, node.human, node.stuck),
+          state: node.state,
+          loop: loops.get(node.number) ?? null,
+          detail: node.detail,
+          human: node.human,
+          stuck: node.stuck,
+          blockers: blockers.get(node.number) ?? node.otherBlockers,
+          spec: spec !== null && spec.number !== node.number ? spec : null,
+          pull: pullOf.get(node.number) ?? null,
+        });
+      }
+      node.children.forEach(walk);
+    };
+    group.roots.forEach(walk);
+  }
+  return TICKET_GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
+}
+
+/* --------------------------------------------------------------------- PRs */
+
+export const PULL_GROUPS = ["failing", "review", "ready", "testing", "unchecked", "drafts"] as const;
+export type PullGroup = (typeof PULL_GROUPS)[number];
+
+export const PULL_GROUP_WORD: Record<PullGroup, string> = {
+  failing: "Failing",
+  review: "Needs review",
+  ready: "Ready to merge",
+  testing: "Testing",
+  unchecked: "No checks",
+  drafts: "Drafts",
+};
+
+/**
+ * What a PR waits on. Green checks make it ready only once its review allows
+ * it: a PR with changes requested, or a required review not yet given, needs
+ * review instead. A PR with no checks reported is not testing.
+ */
+export function pullGroupOf(pull: Pick<PullRowView, "state" | "draft" | "review">): PullGroup {
+  if (pull.draft) return "drafts";
+  const by: Record<PullState, PullGroup> = {
+    failing: "failing",
+    green: "ready",
+    queued: "ready",
+    merged: "ready",
+    testing: "testing",
+    open: "unchecked",
+  };
+  const group = by[pull.state];
+  if (group === "ready" && pull.state !== "queued" && (pull.review === "changes-requested" || pull.review === "review-required")) return "review";
+  return group;
+}
+
+/** The open PRs grouped by what they need, each group in `gh`'s order (newest first). */
+export function pullGroups(pulls: readonly PullRowView[]): { group: PullGroup; rows: PullRowView[] }[] {
+  return PULL_GROUPS.map((group) => ({ group, rows: pulls.filter((pull) => pullGroupOf(pull) === group) })).filter(
+    (entry) => entry.rows.length > 0,
+  );
+}
+
+/** Whether any of a row's fields contains `query` (case-insensitive); an empty query matches every row. */
+export function matches(query: string, ...fields: (string | number | null)[]): boolean {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return true;
+  return fields.some((field) => field !== null && String(field).toLowerCase().includes(needle));
+}
+
+/** A row's age: `4m`, `3h`, `2d`; null when unknown. Coarse on purpose: one unit fits a row. */
+export function shortAge(iso: string | null, nowMs: number): string | null {
+  if (iso === null) return null;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return null;
+  const minutes = Math.max(0, Math.floor((nowMs - at) / 60_000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
