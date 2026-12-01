@@ -2208,7 +2208,8 @@ export function LoopPage(): React.ReactNode {
 /** `/p/$project/settings` */
 export function SettingsPage(): React.ReactNode {
   const { project } = useProjectPage();
-  return <ProjectSettings project={project} />;
+  // Keyed by project: a draft typed on one project must never carry over to another's.
+  return <ProjectSettings key={project} project={project} />;
 }
 
 /** `/p/$project/states` */
