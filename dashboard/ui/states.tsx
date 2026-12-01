@@ -336,15 +336,15 @@ const GROUPS: Group[] = [
         entry: { stage: "paused", phase: "finish" },
         note: "Held before finish: stage and alert both name the phase",
       },
-      { name: "alive · stop armed at next phase", initial: { armed: true, scope: "phase" }, note: "Confirm stop at next phase" },
-      { name: "alive · approval gate (named)", status: gated, entry: { stage: "gate" }, note: "Stop + Approve/Deny" },
+      { name: "alive · stop after this phase, confirming", initial: { confirm: { kind: "stop", scope: "phase" }, checkout: clean }, note: "The Stop dialog (drawn in place here)" },
+      { name: "alive · approval gate (named)", status: gated, entry: { stage: "gate" }, note: "Stop loop + Continue" },
       { name: "alive · approval gate (unnamed)", status: gatedNoName, entry: { stage: "gate" } },
-      { name: "alive · gates armed", status: gatesArmed, note: "Asks before review and finish; each chip disarms" },
+      { name: "alive · gates armed", status: gatesArmed, note: "Ask me before: review and finish pressed; a click toggles" },
       {
         name: "alive · held at an armed gate",
         status: heldAtGate,
         entry: { stage: "paused", phase: "finish" },
-        note: "Approve/Deny, held before finish, the gate still armed",
+        note: "Continue ▾ (stop asking before finish), Stop loop; the gate still armed",
       },
       { name: "alive · control status still loading", status: null, note: "status = null → treated as no hold" },
       { name: "dead · no hold", entry: { supervisor: "dead", loopStatus: "stale" }, note: "Start" },
@@ -373,23 +373,23 @@ const GROUPS: Group[] = [
             { issue: 944, title: "Parallel executors", loop: "ralph", status: "expired", claimedAt: ago(7200), expiresAt: ago(3600), run: "run-ralph-00", labeled: true, leased: true },
           ],
         },
-        note: "Start, Retry + Claims: Abandon… #944, Release… #961",
+        note: "Failed panel: Retry & start + Tickets stuck: Give back… #944, #961",
       },
       {
         name: "alive · expired claim",
         entry: {
           claims: [{ issue: 944, title: "Parallel executors", loop: "ralph", status: "expired", claimedAt: ago(7200), expiresAt: ago(3600), run: "run-ralph-00", labeled: true, leased: true }],
         },
-        note: "Abandon only; a live run's own claim is not offered for release",
+        note: "Give back #944 only; a live run's own claim is not offered",
       },
       {
-        name: "abandon armed",
+        name: "give back (abandon), confirming",
         entry: {
           supervisor: "dead",
           loopStatus: "stale",
           claims: [{ issue: 944, title: "Parallel executors", loop: "ralph", status: "expired", claimedAt: ago(7200), expiresAt: ago(3600), run: "run-ralph-00", labeled: true, leased: true }],
         },
-        initial: { claimArmed: { action: "abandon", issue: 944 } },
+        initial: { confirm: { kind: "claim", action: "abandon", issue: 944 }, checkout: clean },
       },
       {
         name: "retry applied · recorded",
@@ -411,9 +411,9 @@ const GROUPS: Group[] = [
   {
     id: "stop-now",
     title: "Stop now, and the way back",
-    about: "The emergency stop: armed, in flight, each answer; then the interrupted loop's recovery panel and Resume work's answers.",
+    about: "The emergency stop: armed, in flight, each answer; then the interrupted loop's recovery panel and Pick up's answers.",
     states: [
-      { name: "alive · Stop now armed", initial: { nowArmed: true }, note: "Reason field, Confirm stop now" },
+      { name: "alive · Stop now, confirming", initial: { confirm: { kind: "stop-now" }, checkout: midTicket }, note: "Reason field, technical details folded" },
       { name: "pending: stop now", initial: { pending: { action: "stop-now", body: {} } } },
       { name: "stopped now · recorded", initial: { last: stoppedNow({}) } },
       {
@@ -474,7 +474,7 @@ const GROUPS: Group[] = [
         entry: interruptedEntry,
         status: interruptedStatus,
         initial: { recovery: leftBehind },
-        note: "Resume work, Release #961…; no Start",
+        note: "Pick up where it left off, Give #961 back…; no Start",
       },
       { name: "interrupted · reading the worktree", entry: interruptedEntry, status: interruptedStatus, initial: { recovery: null } },
       {
@@ -490,10 +490,10 @@ const GROUPS: Group[] = [
         initial: { recovery: { failed: "HTTP 500: git status exited 128" } },
       },
       {
-        name: "interrupted · release armed",
+        name: "interrupted · give back (release), confirming",
         entry: interruptedEntry,
         status: interruptedStatus,
-        initial: { recovery: leftBehind, claimArmed: { action: "release", issue: 961 } },
+        initial: { recovery: leftBehind, confirm: { kind: "claim", action: "release", issue: 961 }, checkout: leftBehind },
       },
       {
         name: "resume work: started",
@@ -515,9 +515,9 @@ const GROUPS: Group[] = [
   {
     id: "transient",
     title: "Transient button states",
-    about: "Stop armed, and each action while its request is in flight.",
+    about: "Stop confirming, and each action while its request is in flight.",
     states: [
-      { name: "stop armed", initial: { armed: true } },
+      { name: "stop, confirming", initial: { confirm: { kind: "stop", scope: "iteration" }, checkout: clean } },
       { name: "pending: pause", initial: { pending: { action: "pause", body: {} } } },
       { name: "pending: stop", initial: { pending: { action: "stop", body: {} } } },
       { name: "pending: resume", status: paused, entry: { stage: "paused" }, initial: { pending: { action: "resume", body: {} } } },
@@ -566,11 +566,11 @@ const GROUPS: Group[] = [
   {
     id: "restart",
     title: "Restart to apply",
-    about: "The armed confirmation with its checkout report, and every restart answer.",
+    about: "The confirmation with its checkout report, and every restart answer.",
     states: [
-      { name: "armed · reading checkout", initial: { restartArmed: true } },
-      { name: "armed · clean checkout", initial: { restartArmed: true, checkout: clean } },
-      { name: "armed · dirty, mid-ticket", initial: { restartArmed: true, checkout: midTicket } },
+      { name: "confirming · reading checkout", initial: { confirm: { kind: "restart" }, checkout: null } },
+      { name: "confirming · clean checkout", initial: { confirm: { kind: "restart" }, checkout: clean } },
+      { name: "confirming · dirty, mid-ticket", initial: { confirm: { kind: "restart" }, checkout: midTicket } },
       { name: "pending: restart", initial: { pending: { action: "restart", body: {} } } },
       { name: "restarted", initial: { last: restarted({}) } },
       {
@@ -671,7 +671,7 @@ const GROUPS: Group[] = [
         entry: { stage: "gate" },
         initial: { last: result("approve", "applied", false, "approve applied (preview: nothing was sent)") },
       },
-      { name: "stage gate · no hold", entry: { stage: "gate" }, note: "Gate badge, but Pause/Stop instead of Approve/Deny" },
+      { name: "stage gate · no hold", entry: { stage: "gate" }, note: "Gate badge, but Pause/Stop instead of Continue/Stop loop" },
       { name: "stage paused · no hold", entry: { stage: "paused" }, note: "Paused badge next to a Pause button" },
       { name: "approval hold · stage iteration", status: gated, note: "Awaiting a decision while the stage says iterating" },
       { name: "pause hold · status running", status: paused, note: "Badge reads Paused; the stage still says Iteration" },
@@ -685,7 +685,7 @@ const GROUPS: Group[] = [
         name: "approval hold · supervisor dead",
         status: gated,
         entry: { supervisor: "dead", loopStatus: "blocked", stage: "gate" },
-        note: "Awaiting a decision, but no Approve/Deny can show",
+        note: "Awaiting a decision, but no Continue/Stop loop can show",
       },
       { name: "stage stopped · supervisor alive", entry: { stage: "stopped" }, note: "Stopped badge with Pause/Stop" },
       { name: "status completed · supervisor alive", entry: { loopStatus: "completed" } },

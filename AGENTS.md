@@ -89,8 +89,8 @@ and `docs/operations.md` the operations manual (5000 lines). Also
 `dashboard/README.md`, `lineup/README.md`, `adding-an-agent.md`,
 `journal/README.md`, `learnings/README.md`, `incidents/`. A change that adds,
 renames or removes a file, a role, a command, a config field or a `RALPH_*`
-setting updates the doc that describes it in the same PR; the Stop hook in
-`.claude/hooks/docs-sync.ts` reminds an interactive session that has not.
+setting updates the doc that describes it in the same PR; the Stop hook
+(`docs-sync.ts`, wired in `.claude/settings.json`) reminds an interactive session that has not.
 
 ## House rules
 

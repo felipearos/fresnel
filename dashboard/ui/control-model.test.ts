@@ -12,15 +12,19 @@ import {
 } from "../contracts";
 import {
   type Action,
+  type Confirm,
   type ControlsEvent,
   type ControlsState,
   INITIAL_CONTROLS,
+  chainContinues,
   controlsFor,
   controlsReducer,
+  headlineOf,
   initialControls,
   reissueOf,
   requestFor,
   scoped,
+  settledBy,
 } from "./control-model";
 
 /** Only the fields the controls read; the rest of a loop does not reach them. */
@@ -56,14 +60,14 @@ const interruptedStop = (issue: number | null): ControlView["stop"] =>
 
 describe("controlsFor", () => {
   it("offers a live, unheld loop pause, stop and restart, and nothing else", () => {
-    const c = controlsFor(loop(), view(), "iteration");
+    const c = controlsFor(loop(), view());
     expect(c).toMatchObject({
       live: true,
       gone: false,
       hold: null,
       stopped: null,
       phases: true,
-      scope: "iteration",
+      stopAsking: null,
       interrupted: false,
       ticket: null,
       canStart: false,
@@ -82,56 +86,63 @@ describe("controlsFor", () => {
     });
   });
 
-  it("keeps the chosen scope for a role with phases", () => {
-    expect(controlsFor(loop(), view(), "phase").scope).toBe("phase");
-  });
-
   it("is unavailable, with no pause, while a live loop's control view is unread", () => {
-    const c = controlsFor(loop(), null, "iteration");
+    const c = controlsFor(loop(), null);
     expect(c.unavailable).toBe(true);
     expect(c.canPause).toBe(false);
     expect(c.canStop).toBe(true);
-    expect(controlsFor(loop({ supervisor: "dead" }), null, "iteration").unavailable).toBe(false);
+    expect(controlsFor(loop({ supervisor: "dead" }), null).unavailable).toBe(false);
   });
 
   it("offers resume on a pause hold and a decision on an approval hold", () => {
-    const paused = controlsFor(loop(), view({ hold: hold() }), "iteration");
+    const paused = controlsFor(loop(), view({ hold: hold() }));
     expect([paused.canResume, paused.canDecide, paused.canPause]).toEqual([true, false, false]);
-    const gated = controlsFor(loop(), view({ hold: hold({ kind: "approval", gate: "merge" }) }), "iteration");
+    const gated = controlsFor(loop(), view({ hold: hold({ kind: "approval", gate: "merge" }) }));
     expect([gated.canResume, gated.canDecide, gated.canPause]).toEqual([false, true, false]);
   });
 
   it("retries the phase just finished when held at a phase boundary", () => {
     const held = view({ hold: hold({ phase: "review", after: "implement" }) });
-    expect(controlsFor(loop(), held, "iteration").retryable).toBe("implement");
+    expect(controlsFor(loop(), held).retryable).toBe("implement");
     // Not held at a phase boundary: nothing to retry.
-    expect(controlsFor(loop(), view({ hold: hold() }), "iteration").retryable).toBeNull();
-    expect(controlsFor(loop({ supervisor: "dead" }), held, "iteration").retryable).toBeNull();
+    expect(controlsFor(loop(), view({ hold: hold() })).retryable).toBeNull();
+    expect(controlsFor(loop({ supervisor: "dead" }), held).retryable).toBeNull();
   });
 
-  it("forces the iteration scope and offers no phase retry for a phase-less role", () => {
+  it("offers no phase retry for a phase-less role", () => {
     const held = view({ hold: hold({ phase: "review", after: "implement" }) });
-    const c = controlsFor(loop({ role: "triager" }), held, "phase");
+    const c = controlsFor(loop({ role: "triager" }), held);
     expect(c.phases).toBe(false);
-    expect(c.scope).toBe("iteration");
     expect(c.retryable).toBeNull();
   });
 
+  it("offers to stop asking only at a decision held before a phase whose gate is still armed", () => {
+    const gate = { phase: "review" as const, since: "2026-11-03T00:00:00Z", why: null };
+    const atGate = hold({ kind: "approval", gate: "review", phase: "review", after: "implement" });
+    expect(controlsFor(loop(), view({ hold: atGate, gates: [gate] })).stopAsking).toBe("review");
+    // Disarmed since: nothing to stop.
+    expect(controlsFor(loop(), view({ hold: atGate, gates: [] })).stopAsking).toBeNull();
+    // A pause is not a decision.
+    expect(controlsFor(loop(), view({ hold: hold({ phase: "review" }), gates: [gate] })).stopAsking).toBeNull();
+    // A decision not at a phase boundary.
+    expect(controlsFor(loop(), view({ hold: hold({ kind: "approval", gate: "merge" }), gates: [gate] })).stopAsking).toBeNull();
+  });
+
   it("starts a present loop with no live supervisor", () => {
-    expect(controlsFor(loop({ supervisor: "dead" }), view(), "iteration").canStart).toBe(true);
-    expect(controlsFor(loop({ supervisor: "unknown" }), null, "iteration").canStart).toBe(true);
+    expect(controlsFor(loop({ supervisor: "dead" }), view()).canStart).toBe(true);
+    expect(controlsFor(loop({ supervisor: "unknown" }), null).canStart).toBe(true);
   });
 
   it("retries only a failed stop of a gone supervisor", () => {
     const failed = { kind: "failed", why: "boom" } as DashboardLoop["stopReason"];
-    expect(controlsFor(loop({ supervisor: "dead", stopReason: failed }), view(), "iteration").canRetry).toBe(true);
-    expect(controlsFor(loop({ supervisor: "unknown", stopReason: failed }), view(), "iteration").canRetry).toBe(false);
+    expect(controlsFor(loop({ supervisor: "dead", stopReason: failed }), view()).canRetry).toBe(true);
+    expect(controlsFor(loop({ supervisor: "unknown", stopReason: failed }), view()).canRetry).toBe(false);
     const completed = { kind: "completed", why: "done" } as DashboardLoop["stopReason"];
-    expect(controlsFor(loop({ supervisor: "dead", stopReason: completed }), view(), "iteration").canRetry).toBe(false);
+    expect(controlsFor(loop({ supervisor: "dead", stopReason: completed }), view()).canRetry).toBe(false);
   });
 
   it("reads an interruption from the control view's stop, with its ticket", () => {
-    const c = controlsFor(loop({ supervisor: "dead" }), view({ stop: interruptedStop(42) }), "iteration");
+    const c = controlsFor(loop({ supervisor: "dead" }), view({ stop: interruptedStop(42) }));
     expect(c.interrupted).toBe(true);
     expect(c.ticket).toBe(42);
     expect(c.stopped).toMatchObject({ kind: "interrupted", issue: 42 });
@@ -142,21 +153,21 @@ describe("controlsFor", () => {
 
   it("reads an interruption from the loop's stop reason, with no ticket", () => {
     const stopReason = { kind: "interrupted", why: "stopped now" } as DashboardLoop["stopReason"];
-    const c = controlsFor(loop({ supervisor: "dead", stopReason }), view(), "iteration");
+    const c = controlsFor(loop({ supervisor: "dead", stopReason }), view());
     expect(c.interrupted).toBe(true);
     expect(c.ticket).toBeNull();
     expect(c.stopped).toBeNull();
   });
 
   it("is not interrupted while the supervisor is live", () => {
-    expect(controlsFor(loop(), view({ stop: interruptedStop(42) }), "iteration").interrupted).toBe(false);
+    expect(controlsFor(loop(), view({ stop: interruptedStop(42) })).interrupted).toBe(false);
   });
 
   it("releases the run's own claims, live or lapsed, but not the interrupted ticket from recoverable", () => {
     const own = claim({ issue: 42, status: "active" });
     const lapsed = claim({ issue: 43, status: "expired" });
     const other = claim({ issue: 44, status: "active", run: "run-0" });
-    const c = controlsFor(loop({ supervisor: "dead", claims: [own, lapsed, other] }), view({ stop: interruptedStop(42) }), "iteration");
+    const c = controlsFor(loop({ supervisor: "dead", claims: [own, lapsed, other] }), view({ stop: interruptedStop(42) }));
     expect(c.releasable).toEqual([own, lapsed]);
     // The run's own expired claim is released, never abandoned.
     expect(c.abandonable).toEqual([]);
@@ -166,28 +177,28 @@ describe("controlsFor", () => {
 
   it("releases nothing while the supervisor is not known to be gone, or the run is unknown", () => {
     const claims = [claim()];
-    expect(controlsFor(loop({ claims }), view(), "iteration").releasable).toEqual([]);
-    expect(controlsFor(loop({ supervisor: "dead", run: null, claims }), view(), "iteration").releasable).toEqual([]);
+    expect(controlsFor(loop({ claims }), view()).releasable).toEqual([]);
+    expect(controlsFor(loop({ supervisor: "dead", run: null, claims }), view()).releasable).toEqual([]);
   });
 
   it("abandons another run's expired claim, but not a live one", () => {
     const expired = claim({ issue: 50, status: "expired", run: "run-0" });
     const active = claim({ issue: 51, status: "active", run: "run-0" });
-    const c = controlsFor(loop({ claims: [expired, active] }), view(), "iteration");
+    const c = controlsFor(loop({ claims: [expired, active] }), view());
     expect(c.abandonable).toEqual([expired]);
     expect(c.recoverable).toEqual([{ claim: expired, action: "abandon" }]);
   });
 
   it("abandons nothing while the supervisor is unknown", () => {
     const expired = claim({ issue: 50, status: "expired", run: "run-0" });
-    const c = controlsFor(loop({ supervisor: "unknown", claims: [expired] }), null, "iteration");
+    const c = controlsFor(loop({ supervisor: "unknown", claims: [expired] }), null);
     expect(c.abandonable).toEqual([]);
     expect(c.recoverable).toEqual([]);
   });
 
   it("offers a loop with no checkout no start and nothing to release or abandon", () => {
     const claims = [claim({ status: "expired" }), claim({ issue: 8, status: "expired", run: "run-0" })];
-    const c = controlsFor(loop({ present: false, supervisor: "dead", claims }), null, "iteration");
+    const c = controlsFor(loop({ present: false, supervisor: "dead", claims }), null);
     expect(c.canStart).toBe(false);
     expect(c.releasable).toEqual([]);
     expect(c.abandonable).toEqual([]);
@@ -197,34 +208,34 @@ describe("controlsFor", () => {
 
   it("says nothing applies only when no control and no recovery is offered", () => {
     // An unknown supervisor with no checkout: no start, no recovery, no live control.
-    expect(controlsFor(loop({ present: false, supervisor: "unknown" }), null, "iteration").nothingApplies).toBe(true);
+    expect(controlsFor(loop({ present: false, supervisor: "unknown" }), null).nothingApplies).toBe(true);
     // A live loop can always be stopped.
-    expect(controlsFor(loop(), null, "iteration").nothingApplies).toBe(false);
+    expect(controlsFor(loop(), null).nothingApplies).toBe(false);
     // A present loop with no supervisor can be started.
-    expect(controlsFor(loop({ supervisor: "dead" }), view(), "iteration").nothingApplies).toBe(false);
+    expect(controlsFor(loop({ supervisor: "dead" }), view()).nothingApplies).toBe(false);
   });
 
   it("offers stop and restart together, and only on a live loop", () => {
     for (const supervisor of ["alive", "dead", "unknown"] as const) {
-      const c = controlsFor(loop({ supervisor }), view(), "iteration");
+      const c = controlsFor(loop({ supervisor }), view());
       expect(c.canStop).toBe(supervisor === "alive");
       expect(c.canRestart).toBe(c.canStop);
     }
   });
 
   it("offers the gates only with the view read, a checkout and phases", () => {
-    expect(controlsFor(loop(), view(), "iteration").canGate).toBe(true);
-    expect(controlsFor(loop({ supervisor: "dead" }), view(), "iteration").canGate).toBe(true);
-    expect(controlsFor(loop(), null, "iteration").canGate).toBe(false);
-    expect(controlsFor(loop({ present: false }), view(), "iteration").canGate).toBe(false);
-    expect(controlsFor(loop({ role: "triager" }), view(), "iteration").canGate).toBe(false);
+    expect(controlsFor(loop(), view()).canGate).toBe(true);
+    expect(controlsFor(loop({ supervisor: "dead" }), view()).canGate).toBe(true);
+    expect(controlsFor(loop(), null).canGate).toBe(false);
+    expect(controlsFor(loop({ present: false }), view()).canGate).toBe(false);
+    expect(controlsFor(loop({ role: "triager" }), view()).canGate).toBe(false);
   });
 
   it("sends a loop with no checkout to create one, and re-issues only with a checkout", () => {
-    const missing = controlsFor(loop({ present: false }), view(), "iteration");
+    const missing = controlsFor(loop({ present: false }), view());
     expect(missing.canCreateCheckout).toBe(true);
     expect(missing.canReissue).toBe(false);
-    const present = controlsFor(loop(), view(), "iteration");
+    const present = controlsFor(loop(), view());
     expect(present.canCreateCheckout).toBe(false);
     expect(present.canReissue).toBe(true);
   });
@@ -286,59 +297,36 @@ const report = { dirty: false } as unknown as CheckoutReport;
 const run = (state: ControlsState, ...events: ControlsEvent[]) => events.reduce(controlsReducer, state);
 
 describe("controlsReducer", () => {
-  const arms: [string, ControlsEvent, Partial<ControlsState>][] = [
-    ["stop", { type: "arm-stop", scope: "phase" }, { armed: true }],
-    ["restart", { type: "arm-restart" }, { restartArmed: true }],
-    ["stop now", { type: "arm-now" }, { nowArmed: true }],
-    ["a claim", { type: "arm-claim", claim: { action: "release", issue: 7 } }, { claimArmed: { action: "release", issue: 7 } }],
-  ];
-  const everythingArmed = initialControls({ armed: true, restartArmed: true, nowArmed: true, claimArmed: { action: "abandon", issue: 3 } });
+  const stop: Confirm = { kind: "stop", scope: "phase" };
 
-  it.each(arms)("arming %s disarms every other confirmation", (_name, event, expected) => {
-    const next = controlsReducer(everythingArmed, event);
-    expect({ armed: next.armed, restartArmed: next.restartArmed, nowArmed: next.nowArmed, claimArmed: next.claimArmed }).toEqual({
-      armed: false,
-      restartArmed: false,
-      nowArmed: false,
-      claimArmed: null,
-      ...expected,
-    });
+  it("opens a confirmation with no reason and the worktree to be read again", () => {
+    const next = run(initialControls({ why: "old", checkout: report }), { type: "open-confirm", confirm: stop });
+    expect(next).toMatchObject({ confirm: stop, why: "", checkout: null });
   });
 
-  it("arms stop at the scope it was armed at", () => {
-    expect(run(INITIAL_CONTROLS, { type: "arm-stop", scope: "phase" }).scope).toBe("phase");
-    expect(run(initialControls({ scope: "phase" }), { type: "arm-stop", scope: "iteration" }).scope).toBe("iteration");
+  it("opening another confirmation replaces the first", () => {
+    const next = run(INITIAL_CONTROLS, { type: "open-confirm", confirm: stop }, { type: "open-confirm", confirm: { kind: "stop-now" } });
+    expect(next.confirm).toEqual({ kind: "stop-now" });
   });
 
-  it("starts the worktree read over when restart is armed", () => {
-    expect(run(initialControls({ checkout: report }), { type: "arm-restart" }).checkout).toBeNull();
+  it("closes the confirmation", () => {
+    expect(run(initialControls({ confirm: stop }), { type: "close-confirm" }).confirm).toBeNull();
   });
 
-  it("cancels each confirmation alone", () => {
-    expect(run(everythingArmed, { type: "cancel-stop" })).toMatchObject({ armed: false, restartArmed: true, nowArmed: true });
-    expect(run(everythingArmed, { type: "cancel-restart" })).toMatchObject({ armed: true, restartArmed: false, nowArmed: true });
-    expect(run(everythingArmed, { type: "cancel-now" })).toMatchObject({ armed: true, restartArmed: true, nowArmed: false });
-    expect(run(everythingArmed, { type: "cancel-claim" })).toMatchObject({ armed: true, claimArmed: null });
+  it("keeps the reason as typed", () => {
+    expect(run(INITIAL_CONTROLS, { type: "edit-why", text: "runaway" }).why).toBe("runaway");
   });
 
-  it("keeps the Stop now reason as typed", () => {
-    expect(run(INITIAL_CONTROLS, { type: "edit-why", text: "runaway" }).nowWhy).toBe("runaway");
+  it("closes the confirmation and clears the reason when a command is sent", () => {
+    const next = run(initialControls({ confirm: stop, why: "runaway" }), { type: "send", action: "stop", body: { scope: "phase" } });
+    expect(next).toMatchObject({ pending: { action: "stop", body: { scope: "phase" } }, confirm: null, why: "" });
   });
 
-  it("sets the scope chosen", () => {
-    expect(run(INITIAL_CONTROLS, { type: "choose-scope", scope: "phase" }).scope).toBe("phase");
-  });
-
-  it("clears every armed confirmation when a command is sent", () => {
-    const next = run(everythingArmed, { type: "send", action: "stop", body: { scope: "phase" } });
-    expect(next).toMatchObject({ pending: { action: "stop", body: { scope: "phase" } }, armed: false, restartArmed: false, nowArmed: false, claimArmed: null });
-  });
-
-  it("ends a send on its answer, a failure, and marks it queued in between", () => {
-    const sending = run(INITIAL_CONTROLS, { type: "send", action: "pause", body: {} }, { type: "queued" });
+  it("ends a send on its answer, a failure, and marks it queued in between, keeping the body it was sent with", () => {
+    const sending = run(INITIAL_CONTROLS, { type: "send", action: "pause", body: { scope: "phase" } }, { type: "queued" });
     expect(sending).toMatchObject({ pending: { action: "pause" }, queued: true });
     const answer = result("pause");
-    expect(run(sending, { type: "answer", answer })).toMatchObject({ last: answer, pending: null, queued: false });
+    expect(run(sending, { type: "answer", answer })).toMatchObject({ last: answer, lastBody: { scope: "phase" }, pending: null, queued: false });
     const error = { kind: "Failed", message: "HTTP 500", status: 500 } as const;
     expect(run(sending, { type: "failed", error })).toMatchObject({ last: { failed: error }, pending: null, queued: false });
   });
@@ -347,7 +335,7 @@ describe("controlsReducer", () => {
     expect(run(initialControls({ last: result("pause") }), { type: "dismiss" }).last).toBeNull();
   });
 
-  it("reads the restart checkout and the recovery report", () => {
+  it("reads the confirmation's checkout and the recovery report", () => {
     expect(run(INITIAL_CONTROLS, { type: "checkout-read", report }).checkout).toBe(report);
     expect(run(INITIAL_CONTROLS, { type: "checkout-failed", message: "gone" }).checkout).toEqual({ failed: "gone" });
     expect(run(INITIAL_CONTROLS, { type: "recovery-read", report }).recovery).toBe(report);
@@ -355,22 +343,23 @@ describe("controlsReducer", () => {
     expect(run(initialControls({ recovery: report }), { type: "recovery-reading" }).recovery).toBeNull();
   });
 
-  it("re-arms a re-issued stop at the scope already chosen, without sending", () => {
-    const next = run(initialControls({ last: result("stop"), scope: "phase" }), { type: "reissue" });
-    expect(next).toMatchObject({ last: null, armed: true, scope: "phase", pending: null });
-    expect(reissueOf(result("stop"))).toEqual({ kind: "arm-stop" });
+  it("reopens a re-issued stop's confirmation at the scope it was sent with, without sending", () => {
+    const next = run(initialControls({ last: result("stop"), lastBody: { scope: "phase", confirm: true } }), { type: "reissue" });
+    expect(next).toMatchObject({ last: null, confirm: { kind: "stop", scope: "phase" }, pending: null });
+    expect(reissueOf(result("stop"), null)).toEqual({ kind: "confirm", confirm: { kind: "stop", scope: "iteration" } });
   });
 
-  it("arms a re-issued abandon or release for its ticket", () => {
+  it("reopens a re-issued give-back for its ticket, as the action it was sent as", () => {
     for (const action of ["abandon", "release"] as const) {
       const next = run(initialControls({ last: result(action, 9) }), { type: "reissue" });
-      expect(next).toMatchObject({ last: null, claimArmed: { action, issue: 9 }, pending: null });
+      expect(next).toMatchObject({ last: null, confirm: { kind: "claim", action, issue: 9 }, pending: null });
     }
   });
 
-  it("leaves a plain command, or a claim with no ticket, for the renderer to send", () => {
-    expect(reissueOf(result("pause"))).toEqual({ kind: "send", action: "pause" });
-    expect(reissueOf(result("release", null))).toEqual({ kind: "send", action: "release" });
+  it("leaves a plain command, or a claim with no ticket, for the renderer to send again with its body", () => {
+    expect(reissueOf(result("pause"), { scope: "phase", run: "run-0", reconfirm: true })).toEqual({ kind: "send", action: "pause", body: { scope: "phase" } });
+    expect(reissueOf(result("arm-gate"), { phase: "review" })).toEqual({ kind: "send", action: "arm-gate", body: { phase: "review" } });
+    expect(reissueOf(result("release", null))).toEqual({ kind: "send", action: "release", body: {} });
     const next = run(initialControls({ last: result("pause") }), { type: "reissue" });
     expect(next).toEqual(INITIAL_CONTROLS);
   });
@@ -384,7 +373,101 @@ describe("controlsReducer", () => {
 
   it("seeds over the defaults", () => {
     expect(initialControls()).toEqual(INITIAL_CONTROLS);
-    expect(INITIAL_CONTROLS).toMatchObject({ scope: "iteration", nowWhy: "", pending: null, last: null, queued: false });
-    expect(initialControls({ nowArmed: true, scope: "phase" })).toEqual({ ...INITIAL_CONTROLS, nowArmed: true, scope: "phase" });
+    expect(INITIAL_CONTROLS).toMatchObject({ confirm: null, why: "", pending: null, last: null, lastBody: null, queued: false });
+    expect(initialControls({ confirm: stop })).toEqual({ ...INITIAL_CONTROLS, confirm: stop });
+  });
+});
+
+describe("chainContinues", () => {
+  it("goes on only after an applied or replayed command", () => {
+    expect(chainContinues(result("retry"))).toBe(true);
+    expect(chainContinues({ ...result("retry"), outcome: "replayed" })).toBe(true);
+    for (const outcome of ["deferred", "refused", "needs-reconfirmation", "not-for-this-loop"] as const) {
+      expect(chainContinues({ ...result("retry"), outcome }), outcome).toBe(false);
+    }
+  });
+
+  it("waits for the loop's own record when asked to", () => {
+    const queued = { ...result("retry"), recorded: false };
+    expect(chainContinues(queued)).toBe(true);
+    expect(chainContinues(queued, { recorded: true })).toBe(false);
+    expect(chainContinues(result("retry"), { recorded: true })).toBe(true);
+    expect(chainContinues({ ...queued, outcome: "replayed" }, { recorded: true })).toBe(true);
+    expect(headlineOf(queued, {}).hint).toBe("Start was not sent: start the loop once the retry is recorded.");
+  });
+
+  it("stops after a failure to send", () => {
+    expect(chainContinues({ failed: { kind: "Failed", message: "HTTP 500", status: 500 } })).toBe(false);
+  });
+});
+
+describe("headlineOf", () => {
+  it("says what is happening while the loop has not read it back, and what will happen once it has", () => {
+    const sent = { ...result("pause"), recorded: false };
+    expect(headlineOf(sent, { scope: "phase" })).toEqual({ title: "Pausing after this phase…", hint: "The loop picks it up at its next check." });
+    expect(headlineOf(result("pause"), {})).toEqual({ title: "Will pause after this iteration", hint: null });
+    expect(headlineOf(result("stop"), { scope: "phase" }).title).toBe("Will stop after this phase");
+  });
+
+  it("names the phase of a gate and the ticket given back", () => {
+    expect(headlineOf(result("arm-gate"), { phase: "review" }).title).toBe("Asks before review");
+    expect(headlineOf(result("disarm-gate"), { phase: "verify" }).title).toBe("No longer asks before verify");
+    expect(headlineOf(result("release", 12), { issue: 12 }).title).toBe("Gave #12 back");
+    expect(headlineOf(result("abandon", 13), null).title).toBe("Gave #13 back");
+  });
+
+  it("says a retry runs at the next start", () => {
+    expect(headlineOf(result("retry"), {}).hint).toBe("It runs the next time the loop starts.");
+  });
+
+  it("explains a command aimed at a replaced run without naming runs", () => {
+    const stale = { ...result("pause"), outcome: "needs-reconfirmation" as const };
+    expect(headlineOf(stale, {})).toEqual({
+      title: "The loop restarted since this page loaded",
+      hint: "Pause was not sent: a new run holds the loop now.",
+    });
+  });
+
+  it("calls a refused or misdirected command by its button's name", () => {
+    expect(headlineOf({ ...result("approve"), outcome: "refused" }, null).title).toBe("Continue refused");
+    expect(headlineOf({ ...result("deny"), outcome: "not-for-this-loop" }, null).title).toBe("Stop loop went to the wrong loop");
+    expect(headlineOf({ ...result("resume"), outcome: "deferred" }, null).title).toBe("Resume: waiting for the loop to accept it");
+    expect(headlineOf({ ...result("retry-phase"), outcome: "replayed" }, null).title).toBe("Redo: already done");
+  });
+});
+
+describe("settledBy", () => {
+  const gate = (phase: "review" | "verify") => ({ phase, since: "2026-11-03T00:00:00Z", why: null });
+  const gates = (status: ControlView) => ({ ...status, gates: status.gates ?? [] }) as ControlView;
+
+  it("settles a pause once the loop is paused, and a resume or decision once the hold is gone", () => {
+    expect(settledBy(result("pause"), {}, gates(view({ hold: hold() })))).toBe(true);
+    expect(settledBy(result("pause"), {}, gates(view()))).toBe(false);
+    for (const action of ["resume", "approve", "deny", "retry-phase"] as const) {
+      expect(settledBy(result(action), {}, gates(view())), action).toBe(true);
+      expect(settledBy(result(action), {}, gates(view({ hold: hold() }))), action).toBe(false);
+    }
+  });
+
+  it("settles a gate once its pill shows it", () => {
+    expect(settledBy(result("arm-gate"), { phase: "review" }, view({ gates: [gate("review")] }))).toBe(true);
+    expect(settledBy(result("arm-gate"), { phase: "review" }, view({ gates: [gate("verify")] }))).toBe(false);
+    expect(settledBy(result("disarm-gate"), { phase: "review" }, view({ gates: [gate("verify")] }))).toBe(true);
+  });
+
+  it("never settles an answer from a run the control view no longer shows", () => {
+    const replaced = (over: Partial<ControlView>) => ({ ...gates(view(over)), run: "run-2" }) as ControlView;
+    expect(settledBy(result("pause"), {}, replaced({ hold: hold() }))).toBe(false);
+    expect(settledBy(result("pause"), {}, { ...gates(view({ hold: hold() })), run: "run-1" } as ControlView)).toBe(true);
+  });
+
+  it("never settles anything but an applied channel command", () => {
+    expect(settledBy({ ...result("pause"), outcome: "refused" }, {}, gates(view({ hold: hold() })))).toBe(false);
+    expect(settledBy(result("stop"), {}, gates(view()))).toBe(false);
+    // A stop gives way to the control view's own pending-stop notice.
+    expect(settledBy(result("stop"), {}, gates(view({ stop: interruptedStop(null) })))).toBe(true);
+    expect(settledBy(result("pause"), {}, null)).toBe(false);
+    expect(settledBy(null, null, gates(view()))).toBe(false);
+    expect(settledBy({ action: "start", outcome: "started" } as never, null, gates(view()))).toBe(false);
   });
 });

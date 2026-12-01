@@ -2403,6 +2403,7 @@ each one in:
 bun ~/ralph/claude-account.ts add --name personal --dir ~/.claude
 bun ~/ralph/claude-account.ts add --name work     --dir ~/.claude-work
 CLAUDE_CONFIG_DIR=~/.claude-work claude          # then /login, once per account
+bun ~/ralph/claude-account.ts login --account work  # or: open that in a new terminal window
 bun ~/ralph/claude-account.ts list               # logged in? at its limit until when?
 ```
 
@@ -2492,7 +2493,7 @@ lease is released. A read that fails or says anything but `closed` changes
 nothing. No other role is probed: the pr-medic's phase number is a pull request's,
 and a ci-doctor case has its own store to settle.
 
-A pause or stop sent with `"scope": "phase"` (the dashboard's "At next phase")
+A pause or stop sent with `"scope": "phase"` (the dashboard's "After this phase" under Pause's and Stop's chevrons)
 takes effect at the next phase boundary rather than the next iteration, which
 stays the default. A pause holds the loop there with the session intact —
 no model runs and no tokens are spent while held, and the claim lease keeps
@@ -2519,7 +2520,7 @@ shepherd a queued PR from a checkout still on a different one.
 it, or whenever the check cannot judge (gh down), the wait starts as asked.
 
 A gate before a named phase (`{"command": "arm-gate", "phase": "finish"}`, or
-the dashboard's "Arm a gate before…") holds the loop for approval every time an
+a pill in the dashboard's "Ask me before" row) holds the loop for approval every time an
 iteration reaches that phase; a gate before `select` asks at the top of each
 iteration. It stays armed across iterations and supervisor restarts, in
 `.ralph/logs/controls.json`, until `disarm-gate` names the same phase. The hold

@@ -198,12 +198,12 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await drive("bridge", { controls: "disabled" });
     const page = await openPage("/p/preview/loops/rafa");
     await banner(page).getByText(`Controls off: ${KILL_SWITCH}`).waitFor();
-    for (const name of ["Pause", "Restart", "Stop", "Stop now"]) {
+    // Restart and Stop now sit behind Stop's chevron, which is off too.
+    for (const name of ["Pause", "More pause options", "Stop…", "More stop options"]) {
       const button = page.getByRole("button", { name, exact: true });
       await expect.poll(() => button.isDisabled(), { message: name }).toBe(true);
       expect(await button.getAttribute("title"), name).toBe(KILL_SWITCH);
     }
-    expect(await page.getByLabel("Where Pause and Stop apply").isDisabled()).toBe(true);
 
     await page.goto(`${origin}/p/preview/notifications`);
     const markRead = page.getByRole("button", { name: "Mark read" }).first();
@@ -222,8 +222,15 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await pause.click();
     await page.getByText("Sent to the machine, waiting for it to apply…").waitFor();
     await shot(page, "remote-relay-queued.png");
-    await page.getByText("pause applied (preview: nothing was sent)").waitFor({ timeout: 15_000 });
-    expect(await page.getByText("Sent to the machine, waiting for it to apply…").count()).toBe(0);
+    // The machine answers once the bridge lets go: the relayed notice clears.
+    // The answer may already have given way to the Paused panel the next
+    // snapshot brings, so either is the machine's answer on screen.
+    const relayed = page.getByText("Sent to the machine, waiting for it to apply…");
+    await expect.poll(() => relayed.count(), { timeout: 15_000 }).toBe(0);
+    await page
+      .getByText(/^(pause applied \(preview: nothing was sent\)|paused from the dashboard)$/)
+      .first()
+      .waitFor({ timeout: 15_000 });
     await page.context().close();
   });
 

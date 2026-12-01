@@ -34,15 +34,18 @@ import { guarded, type ExecResult, type Executor } from "./executor";
 export const CLAUDE_ACCOUNTS_SCRIPT = "claude-account.ts";
 
 /**
- * Every verb the page runs, one script: the view it reads, and the five
- * writes, each of which edits only the host's account registry, an account's
- * limit mark or the project's override. The read-only suite pins this list.
+ * Every verb the page runs, one script: the view it reads, the five writes,
+ * each of which edits only the host's account registry, an account's limit
+ * mark or the project's override, and `login`, which writes nothing and opens
+ * a terminal on this host for the operator to log an account in. The
+ * read-only suite pins this list.
  */
 export const CLAUDE_ACCOUNTS_SURFACE = {
   view: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["view", "--json"] },
   add: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["add"] },
   remove: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["remove"] },
   clear: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["clear"] },
+  login: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["login"] },
   assign: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["assign"] },
   unassign: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["unassign"] },
 } as const;
@@ -57,6 +60,8 @@ export function claudeAccountsArgs(request: ClaudeAccountsRequest): string[] {
       return [...S.remove.args, "--name", request.name];
     case "clear-limit":
       return [...S.clear.args, "--account", request.name];
+    case "login":
+      return [...S.login.args, "--account", request.name];
     case "assign":
       return [...S.assign.args, "--target", request.target, "--use", request.use.join(","), "--on-limit", request.onLimit];
     case "assign-env":
