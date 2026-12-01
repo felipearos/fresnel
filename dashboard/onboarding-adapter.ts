@@ -32,7 +32,7 @@
 import { join, resolve } from "node:path";
 
 import { defaultBunPath, isRecord } from "./adapter";
-import { GITHUB_REPO, type Env, type GithubRepoView, type SetupRecap } from "./contracts";
+import { GITHUB_REPO, type Env, type GithubRepoView, type SetupPrChecks, type SetupRecap } from "./contracts";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 
 /** The branch a setup PR is opened from. Not a loop's `<loop>/<n>-…` shape. */
@@ -158,10 +158,6 @@ export const ONBOARDING_SURFACE = {
     },
   },
   /**
-   * The Tracker connector's two harness calls (#338). The request, token
-   * included, goes on stdin; argv carries no secret.
-   */
-  /**
    * The Secrets connector's reads of the host's Doppler CLI, which signs in
    * with `doppler login`: who it is signed in as, the projects it can see,
    * and one project's configs.
@@ -172,6 +168,10 @@ export const ONBOARDING_SURFACE = {
     projects: ["projects", "--json"],
     configs: (project: string): string[] => ["configs", "--project", project, "--json"],
   },
+  /**
+   * The Tracker connector's two harness calls (#338). The request, token
+   * included, goes on stdin; argv carries no secret.
+   */
   tracker: {
     script: "tracker.ts",
     connectTest: ["connect-test"],
@@ -204,7 +204,10 @@ export interface OnboardingAdapter {
    * request carries the token, so argv never does.
    */
   tracker(args: readonly string[], input: string): Promise<ExecResult>;
-  /** `doppler <args>`, run from the host's home; a CLI that is not installed answers a null status. */
+  /**
+   * `doppler <args>`, run from the host's home. A null status is a CLI that
+   * could not be run or did not answer in time (the executor's timeout).
+   */
   doppler(args: readonly string[]): Promise<ExecResult>;
   /** The host's folder dialog opened at `home`, and what the operator did with it. */
   pickFolder(): Promise<FolderPick>;
@@ -530,7 +533,7 @@ export function envFilesIn(names: readonly string[]): string[] {
  * (or as pending while it has none), a commit status by its state. Null when
  * the answer does not read.
  */
-export function parsePrChecks(stdout: string): { total: number; passed: number; failed: number; pending: number } | null {
+export function parsePrChecks(stdout: string): SetupPrChecks | null {
   let value: unknown;
   try {
     value = JSON.parse(stdout);
@@ -538,7 +541,7 @@ export function parsePrChecks(stdout: string): { total: number; passed: number; 
     return null;
   }
   if (!isRecord(value) || !Array.isArray(value.statusCheckRollup)) return null;
-  const counts = { total: 0, passed: 0, failed: 0, pending: 0 };
+  const counts: SetupPrChecks = { total: 0, passed: 0, failed: 0, pending: 0 };
   for (const entry of value.statusCheckRollup) {
     if (!isRecord(entry)) continue;
     const outcome = String(entry.conclusion ?? entry.state ?? "").toUpperCase();
@@ -591,15 +594,19 @@ export function parseDopplerMe(stdout: string): string | null {
   }
 }
 
-/** The names `doppler projects --json` (`slug`) or `doppler configs --json` (`name`) list. */
+/**
+ * The names `doppler projects --json` or `doppler configs --json` list, as
+ * `doppler run -p … -c …` takes them: a project's `slug` (its `id` is the
+ * same string; its `name` is a display name and is not), a config's `name`.
+ */
 export function parseDopplerNames(stdout: string, key: "slug" | "name"): string[] | null {
   try {
     const value: unknown = JSON.parse(stdout);
     if (!Array.isArray(value)) return null;
     return value.flatMap((entry) => {
       if (!isRecord(entry)) return [];
-      const name = typeof entry[key] === "string" ? entry[key] : typeof entry.name === "string" ? entry.name : null;
-      return name === null || name === "" ? [] : [name as string];
+      const name = [entry[key], key === "slug" ? entry.id : undefined].find((field) => typeof field === "string" && field !== "");
+      return name === undefined ? [] : [name as string];
     });
   } catch {
     return null;

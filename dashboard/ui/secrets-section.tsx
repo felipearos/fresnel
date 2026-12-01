@@ -6,7 +6,7 @@
  * config picked from what that sign-in sees.
  */
 import { CheckCircle2, KeyRound, Loader2, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -120,6 +120,10 @@ function DopplerConnector({ form, edit }: { form: SetupForm; edit: (patch: Parti
   const [report, setReport] = useState<SecretsConnectReport | null>(null);
   const [busy, setBusy] = useState<"connect" | "configs" | null>(null);
   const [failure, setFailure] = useState<CommandError | null>(null);
+  // Why the picked project's configs could not be read; the sign-in itself stands.
+  const [configsFailure, setConfigsFailure] = useState<string | null>(null);
+  // Each project pick's turn: an answer for an earlier pick is dropped once a later one was made.
+  const picks = useRef(0);
 
   const ask = async (project?: string): Promise<SecretsConnectReport | null> => {
     setFailure(null);
@@ -137,13 +141,22 @@ function DopplerConnector({ form, edit }: { form: SetupForm; edit: (patch: Parti
 
   /** A project's configs, the only one picked for the operator. */
   const pickProject = async (project: string) => {
+    const turn = ++picks.current;
     edit({ secretsProject: project, secretsConfig: "" });
+    setConfigsFailure(null);
+    // The previous project's configs are never offered under this one.
+    setReport((previous) => (previous !== null && previous.ok ? { ...previous, configs: undefined } : previous));
     setBusy("configs");
     const listed = await ask(project);
+    if (turn !== picks.current) return;
     setBusy(null);
     if (listed === null) return;
+    if (!listed.ok) {
+      setConfigsFailure(listed.message);
+      return;
+    }
     setReport(listed);
-    if (listed.ok && listed.configs?.length === 1) edit({ secretsProject: project, secretsConfig: listed.configs[0]! });
+    if (listed.configs?.length === 1) edit({ secretsProject: project, secretsConfig: listed.configs[0]! });
   };
 
   const connect = async () => {
@@ -229,6 +242,7 @@ function DopplerConnector({ form, edit }: { form: SetupForm; edit: (patch: Parti
         </div>
       </div>
 
+      {configsFailure !== null && <p className="text-xs text-destructive">Couldn't read this project's configs: {configsFailure}</p>}
       {failure !== null && (
         <Alert variant="destructive">
           <AlertTitle>The connector could not finish</AlertTitle>

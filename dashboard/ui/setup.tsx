@@ -275,9 +275,15 @@ function RepositorySection({
   problems: readonly string[] | null;
 }) {
   const [editing, setEditing] = useState(false);
-  const asked = repoFieldsToAsk(form, detected, editing);
+  // The fields asked for are settled when the form opens (and again on Done),
+  // not on each keystroke: a blank field typed into must not unmount under the cursor.
+  const [initial] = useState(form);
+  const [askedOutside, setAskedOutside] = useState(() => repoFieldsToAsk(form, detected, false));
+  const asked = editing ? repoFieldsToAsk(form, detected, true) : askedOutside;
   const field = (key: RepoField) => REPO_FIELDS.find((entry) => entry.key === key)!;
-  const missing = (key: RepoField): boolean => form[key].trim() === "" || (key !== "displayName" && !detected[key]);
+  // The fix is shown while the value is still what git and gh left: blank, or the guess untouched.
+  const missing = (key: RepoField): boolean =>
+    form[key].trim() === "" || (key !== "displayName" && !detected[key] && form[key] === initial[key]);
   return (
     <FormSection id={sectionAnchor("repository")} title="Repository" blurb="Where the config lands and who tickets are assigned to." icon={FolderGit2}>
       <div className="grid content-start gap-3">
@@ -314,7 +320,15 @@ function RepositorySection({
         )}
         {editing && (
           <div>
-            <Button type="button" variant="outline" size="sm" onClick={() => setEditing(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAskedOutside((previous) => [...new Set([...previous, ...repoFieldsToAsk(form, detected, false)])]);
+                setEditing(false);
+              }}
+            >
               Done
             </Button>
           </div>
@@ -542,7 +556,9 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
 
   const statuses =
     form === null ? null : sectionStatuses({ form, detected, tracker, trackerSaved, problems });
-  const left = statuses?.find((row) => !row.done);
+  const left = (statuses ?? []).filter((row) => !row.done);
+  // The branch the PR targets as the form now names it: a guessed one may have been corrected.
+  const base = form?.baseBranch.trim() || baseBranch;
   const general = (problems ?? []).filter((problem) => problemSection(problem) === null);
 
   return (
@@ -551,7 +567,7 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
         <CardTitle>Set up {project}</CardTitle>
         <CardDescription className="grid gap-3">
           <p className="text-foreground/85">
-            One PR into <code className="font-mono">{baseBranch}</code>. Agents start working the backlog once it merges.
+            One PR into <code className="font-mono">{base}</code>. Agents start working the backlog once it merges.
           </p>
           {statuses !== null && !setup.disabled && <Checklist statuses={statuses} />}
           <Collapsible>
@@ -571,7 +587,7 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
                 <GitBranch aria-hidden className="size-3 text-muted-foreground" />
                 ralph-setup
               </span>
-              <span className="px-1">→ PR into {baseBranch}</span>
+              <span className="px-1">→ PR into {base}</span>
             </CollapsibleContent>
           </Collapsible>
         </CardDescription>
@@ -603,7 +619,7 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
             }}
           >
             <RepositorySection form={form} detected={detected} edit={edit} problems={problems} />
-            <LoopsSection form={form} view={view} baseBranch={baseBranch} edit={edit} problems={problems} />
+            <LoopsSection form={form} view={view} baseBranch={base} edit={edit} problems={problems} />
             <TrackerSection draft={tracker} onDraft={setTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
               <SectionProblems problems={problems} id="tracker" />
             </TrackerSection>
@@ -643,10 +659,16 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
 
             <div className="flex flex-wrap items-center gap-3 border-t pt-5">
               <div className="flex min-w-0 flex-1 basis-60 items-center gap-2 text-xs text-muted-foreground">
-                {left !== undefined ? (
-                  <button type="button" className="text-left text-status-warn hover:underline" onClick={() => scrollToSection(left.id)}>
-                    Left: {left.label} — {left.detail}.
-                  </button>
+                {left.length > 0 ? (
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-status-warn">
+                    <span>Left:</span>
+                    {left.map((row, index) => (
+                      <button key={row.id} type="button" className="text-left underline-offset-2 hover:underline" onClick={() => scrollToSection(row.id)}>
+                        {row.label} — {row.detail}
+                        {index < left.length - 1 ? ";" : "."}
+                      </button>
+                    ))}
+                  </span>
                 ) : general.length > 0 ? (
                   <span className="text-destructive">Fix the problems above, then check again.</span>
                 ) : validating || problems === null ? (
@@ -663,7 +685,8 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
                   </span>
                 )}
               </div>
-              <Button type="submit" disabled={submitting || left !== undefined || (problems ?? []).length > 0}>
+              {/* Held until the first check answers, unless checking failed: opening the PR checks again anyway. */}
+              <Button type="submit" disabled={submitting || left.length > 0 || (problems === null ? !validateFailed : problems.length > 0)}>
                 {submitting && <Loader2 className="animate-spin" />}
                 Open setup PR
                 {!submitting && <GitPullRequest aria-hidden />}

@@ -259,9 +259,10 @@ describe("the setup form's extra reads", () => {
     expect(parseDopplerMe(JSON.stringify({ workplace: { name: "Acme" } }))).toBe("Acme");
     expect(parseDopplerMe(JSON.stringify({ name: "token" }))).toBe("");
     expect(parseDopplerMe("Doppler Error")).toBeNull();
-    expect(parseDopplerNames(JSON.stringify([{ slug: "widget", name: "Widget" }, { name: "only-name" }, {}]), "slug")).toEqual([
+    // A project's display name is never taken for the slug `doppler run -p` wants.
+    expect(parseDopplerNames(JSON.stringify([{ slug: "widget", name: "Widget" }, { id: "gadget", name: "Gadget" }, { name: "Only a name" }]), "slug")).toEqual([
       "widget",
-      "only-name",
+      "gadget",
     ]);
     expect(parseDopplerNames(JSON.stringify([{ name: "dev" }, { name: "prd" }]), "name")).toEqual(["dev", "prd"]);
     expect(parseDopplerNames("{}", "name")).toBeNull();

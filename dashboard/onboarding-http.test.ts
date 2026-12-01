@@ -558,6 +558,10 @@ describe("setting a project up", () => {
     expect(listed.body).toEqual({ ok: true, runner: "doppler", workplace: "Acme", projects: ["widget", "gadget"] });
     const configs = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler", project: "widget" });
     expect(configs.body).toMatchObject({ ok: true, configs: ["dev", "prd"] });
+    // A project whose configs cannot be read is said so, not shown as one with none.
+    const unknown = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler", project: "nope" });
+    expect(unknown.body).toMatchObject({ ok: false, reason: "unreachable" });
+    expect(unknown.body.message).toContain("Could not find requested project");
     m.dopplerSignedIn(false);
     const out = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "doppler" });
     expect(out.body).toMatchObject({ ok: false, reason: "signed-out" });

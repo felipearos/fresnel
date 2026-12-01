@@ -724,11 +724,20 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     const wanted = typeof request.project === "string" && request.project.trim() !== "" ? request.project.trim() : null;
     const me = await adapter.doppler(SURFACE.doppler.me);
     if (me.status === null) {
-      return { ok: false, reason: "missing", message: "The doppler CLI is not installed on this host. Install it, run doppler login, then connect again." };
+      return {
+        ok: false,
+        reason: "missing",
+        message: `doppler could not be run on this host (not installed, or it did not answer): ${failureOf(me, "doppler me")}. Install it and run doppler login, then connect again.`,
+      };
     }
     const workplace = succeeded(me) ? parseDopplerMe(me.stdout) : null;
     if (workplace === null) {
-      return { ok: false, reason: "signed-out", message: `Doppler is not signed in on this host: run doppler login, then connect again. (${failureOf(me, "doppler me")})` };
+      // Doppler says "you must provide a token" when nobody ran `doppler login`;
+      // anything else (a network error, say) is not fixed by signing in.
+      const why = failureOf(me, "doppler me");
+      return /token|login|unauthori[sz]ed|authenticat/i.test(why)
+        ? { ok: false, reason: "signed-out", message: `Doppler is not signed in on this host: run doppler login, then connect again. (${why})` }
+        : { ok: false, reason: "unreachable", message: `doppler me: ${why}` };
     }
     const [projects, configs] = await Promise.all([
       adapter.doppler(SURFACE.doppler.projects),
@@ -738,7 +747,10 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     if (projectNames === null) {
       return { ok: false, reason: "unreachable", message: `doppler projects: ${failureOf(projects, "doppler projects")}` };
     }
-    const configNames = configs === null ? undefined : succeeded(configs) ? (parseDopplerNames(configs.stdout, "name") ?? []) : [];
+    const configNames = configs === null ? undefined : succeeded(configs) ? parseDopplerNames(configs.stdout, "name") : null;
+    if (configNames === null) {
+      return { ok: false, reason: "unreachable", message: `doppler configs --project ${wanted}: ${failureOf(configs!, "doppler configs")}` };
+    }
     return { ok: true, runner: "doppler", workplace, projects: projectNames, ...(configNames === undefined ? {} : { configs: configNames }) };
   };
 

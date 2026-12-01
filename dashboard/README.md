@@ -353,8 +353,9 @@ moment after each edit by running `project-config --json` against it in a
 scratch root, and each problem shows under its section in plain words; one
 button opens the PR. While the PR is open the card follows it: opened, CI (its
 checks counted from `gh pr view`), the merge, the loops starting, and a recap
-of the config read from the local `ralph-setup` branch. Submitting refuses a dirty main checkout, and a `ralph-setup`
-branch on origin that the dashboard did not push; one it did push (an attempt
+of the config read from the local `ralph-setup` branch.
+
+Submitting refuses a dirty main checkout, and a `ralph-setup` branch on origin that the dashboard did not push; one it did push (an attempt
 whose `gh pr create` failed) is resumed by opening its PR. Otherwise it switches the main checkout to
 `ralph-setup` from `origin/<baseBranch>`, writes the config and the prompt,
 coder and plan templates from `examples/`, commits (without hooks: a fresh
@@ -482,11 +483,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   the project registered but its setup state could not be read.
 - `GET /api/github/repos` — `{ repos: [{ nameWithOwner, description, isPrivate }] }`.
 - `GET /api/setup` — `{ project, status, baseBranch, pr }`, or 503
-  `ProjectStatusUnknown` while `gh` cannot list the setup PR.
-- `GET /api/setup` while pending: `pr` also carries `checks` (`{ total,
-  passed, failed, pending }`, null when `gh pr view` fails) and `recap` (the
-  setup branch's loops, required checks, tracker and secrets; null when the
-  local branch cannot be read).
+  `ProjectStatusUnknown` while `gh` cannot list the setup PR. While pending,
+  `pr` also carries `checks` (`{ total, passed, failed, pending }`, null when
+  `gh pr view` fails) and `recap` (the setup branch's loops, required checks,
+  tracker and secrets; null when the local branch cannot be read).
 - `GET /api/setup/defaults` — `{ project, config, detected, checksSeen,
   gatesFrom, envFiles }`: the pre-filled candidate; which of repo, owner and
   base branch git and gh supplied; the checks the base branch reported; where

@@ -11,7 +11,7 @@
  * logic is in `onboarding-model.ts`.
  */
 import { CheckCircle2, ChevronRight, Loader2, Ticket } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,8 @@ export function TrackerSection({
   children,
 }: {
   draft: TrackerDraft;
-  onDraft: (draft: TrackerDraft) => void;
+  /** Takes an update too, so an answer that lands later merges into the draft as it is then. */
+  onDraft: React.Dispatch<React.SetStateAction<TrackerDraft>>;
   saved: boolean;
   onSaved: (saved: boolean) => void;
   /** The repository whose issues GitHub mode reads, as the form holds it. */
@@ -48,6 +49,10 @@ export function TrackerSection({
   const [report, setReport] = useState<TrackerConnectReport | null>(null);
   const [busy, setBusy] = useState<"connect" | "states" | null>(null);
   const [failure, setFailure] = useState<CommandError | null>(null);
+  // Why the picked team's or project's states could not be read; the connection itself stands.
+  const [pickFailure, setPickFailure] = useState<string | null>(null);
+  // Each pick's turn: an answer for an earlier pick is dropped once a later one was made.
+  const picks = useRef(0);
 
   // A new tracker or token invalidates what was connected; a pick from the
   // connected lists (team, states, scope) is config, not credential, and keeps it.
@@ -77,16 +82,28 @@ export function TrackerSection({
     return answer.value;
   };
 
-  /** Load a picked team's or project's states and labels, preselecting the usual two. */
+  /**
+   * Load a picked team's or project's states and labels, preselecting the
+   * usual two. A failed read keeps the connection and says why under the pick.
+   */
   const pick = async (next: TrackerDraft) => {
+    const turn = ++picks.current;
     onDraft(next);
+    setPickFailure(null);
     if (next.key === "") return;
     setBusy("states");
     const tested = await test(next);
+    if (turn !== picks.current) return;
     setBusy(null);
     if (tested === null) return;
+    if (!tested.ok) {
+      setPickFailure(tested.message);
+      return;
+    }
     setReport(tested);
-    if (tested.ok) onDraft({ ...next, ...(tested.states === undefined ? {} : defaultStates(tested.states)) });
+    const states = tested.states === undefined ? {} : defaultStates(tested.states);
+    // Merged into the draft as it is now, so a scope label typed meanwhile stays.
+    onDraft((current) => (current.key === next.key ? { ...current, ...states } : current));
   };
 
   // Connect is test and save in one: the server tests the token again before
@@ -117,6 +134,8 @@ export function TrackerSection({
   };
 
   const disconnect = () => {
+    picks.current += 1;
+    setPickFailure(null);
     setReport(null);
     setFailure(null);
     onSaved(false);
@@ -192,6 +211,7 @@ export function TrackerSection({
               {ok.options.length === 1 && draft.key === ok.options[0]!.key && (
                 <p className="text-xs text-muted-foreground">The only {noun} this key can see, so it was picked for you.</p>
               )}
+              {pickFailure !== null && <p className="text-xs text-destructive">Couldn't read this {noun}'s states: {pickFailure}</p>}
             </div>
 
             {busy === "states" ? (
