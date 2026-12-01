@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
-import { ACME_SHOP, crewFacts, type CrewSpec } from "./crew";
+import { ACME_SHOP, book, crewFacts, type Busy, type CrewSpec } from "./crew";
 import { DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
@@ -329,6 +329,33 @@ describe("the crew engine", () => {
       }
     }
     expect(crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW)).toEqual(crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW));
+  });
+
+  it("books a serial loop's work into the first gap that fits, never moving what is booked", () => {
+    const busy: Busy = [];
+    expect(book(busy, 10, 5)).toBe(10);
+    expect(book(busy, 30, 5)).toBe(30);
+    // Overlapping the first span: waits for it to end.
+    expect(book(busy, 12, 5)).toBe(15);
+    // Fits the gap left between 20 and 30.
+    expect(book(busy, 20, 10)).toBe(20);
+    // No gap left before 35.
+    expect(book(busy, 11, 3)).toBe(35);
+    expect(busy).toEqual([
+      { startAt: 10, endAt: 15 },
+      { startAt: 15, endAt: 20 },
+      { startAt: 20, endAt: 30 },
+      { startAt: 30, endAt: 35 },
+      { startAt: 35, endAt: 38 },
+    ]);
+  });
+
+  it("has the one verifier finish one check-in at a time, however close the merges land", () => {
+    // Four coders merge close together; each verdict still waits for the verifier's minute on the one before.
+    const verified = (crewFacts(MULTI, DEMO_SEED, LONG, NOW).snapshot.loops[0]!.journal ?? [])
+      .flatMap((entry) => (entry.outcome === "verified" && entry.at !== null ? [Date.parse(entry.at)] : []));
+    expect(verified.length).toBeGreaterThan(1);
+    for (let index = 1; index < verified.length; index++) expect(verified[index]! - verified[index - 1]!).toBeGreaterThanOrEqual(MINUTE);
   });
 
   it("holds the open backlog near its cap over a whole long visit, the sentinel's filings included", () => {

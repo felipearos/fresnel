@@ -310,6 +310,35 @@ const readyBefore = (left: Issue, right: Issue): boolean =>
   left.readyAt! < right.readyAt! || (left.readyAt === right.readyAt && left.number < right.number);
 
 /** Replays the project from t=0 to `elapsed`: every event whose time has come, in time order. */
+/** One serial loop's busy spans, in time order and never overlapping. */
+export type Busy = { startAt: number; endAt: number }[];
+
+/**
+ * Books `length` ms of a serial loop's time at the earliest start at or after
+ * `at` that fits between the spans already booked, and returns that start.
+ * A span once booked never moves, so a later booking (a PR that went red after
+ * claims made later) can fill a gap but never rewrites what already happened.
+ */
+export function book(busy: Busy, at: number, length: number): number {
+  // The spans' ends rise with their starts: find the first that ends after `at`.
+  let low = 0;
+  let high = busy.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (busy[middle]!.endAt <= at) low = middle + 1;
+    else high = middle;
+  }
+  let start = at;
+  let index = low;
+  for (; index < busy.length; index++) {
+    const span = busy[index]!;
+    if (span.startAt >= start + length) break;
+    start = Math.max(start, span.endAt);
+  }
+  busy.splice(index, 0, { startAt: start, endAt: start + length });
+  return start;
+}
+
 function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
   // The open issues live in sets of their own, so a claim never scans every
   // issue ever filed: over 240 simulated hours several coders file thousands.
@@ -362,6 +391,8 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
   const units: TriageUnit[] = [];
   const tickets: Ticket[] = [];
   let triageFreeAt = 0;
+  // The one medic fixes one red PR at a time; a coder without one fixes its own, which is serial already.
+  const medicBusy: Busy = [];
   const coders = spec.coders.map((name, position) => ({ name, position, freeAt: 0, taken: 0, draws: ticketDraws(spec, seed, position, 0) }));
   let nextSighting = 0;
 
@@ -418,7 +449,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
       });
       const prOpenAt = phaseAt.finish;
       const failAt = prOpenAt + draws.redTesting;
-      const mediStartAt = failAt + draws.mediDelay;
+      const mediStartAt = draws.red && spec.medic !== null ? book(medicBusy, failAt + draws.mediDelay, draws.mediWork) : failAt + draws.mediDelay;
       const mediEndAt = mediStartAt + draws.mediWork;
       const greenAt = draws.red ? mediEndAt + draws.retest : prOpenAt + draws.greenTesting;
       const mergeAt = greenAt + draws.green;
@@ -481,7 +512,16 @@ function pullStateAt(ticket: Ticket, at: number): PullState | null {
 
 const utcDay = (iso: string): string => iso.slice(0, 10);
 /** When the verifier finishes a merge's check-in at `hours` after its deploy: the minute of work the loop shows, then its result. */
-const checkInEnd = (ticket: Ticket, hours: number): number => ticket.mergeAt + DEPLOY_MS + hours * HOUR + CHECK_IN_MS;
+
+/**
+ * When the one verifier starts each merge's check-ins: each is due `hours`
+ * after the deploy, and waits while the verifier is still on another. Booked
+ * in merge order, so a merge's check-ins never move as later merges land.
+ */
+function checkInStarts(merged: readonly Ticket[]): Map<Ticket, number[]> {
+  const busy: Busy = [];
+  return new Map(merged.map((ticket) => [ticket, CHECK_INS.map((hours) => book(busy, ticket.mergeAt + DEPLOY_MS + hours * HOUR, CHECK_IN_MS))]));
+}
 const branchOf = (ticket: Ticket): string => `${ticket.coder}/${ticket.issue.number}-${slugOf(ticket.issue.title)}`;
 
 /** The live Following view's order (`verifier/following.ts`): in progress first, soonest check-in on top; then finished, newest first. */
@@ -670,6 +710,10 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
 
   // In merge order: with several coders, claim order is not merge order.
   const merged = tickets.filter((ticket) => ticket.mergeAt <= elapsed).sort((left, right) => left.mergeAt - right.mergeAt || left.seq - right.seq);
+  const checkIns = checkInStarts(merged);
+  /** When the verifier finishes a merge's check-in number `index`: the minute of work its loop shows, then the result. */
+  const checkInEnd = (ticket: Ticket, index: number): number => checkIns.get(ticket)![index]! + CHECK_IN_MS;
+  const lastCheckIn = CHECK_INS.length - 1;
   const byCoder = new Map<string, Ticket[]>(spec.coders.map((name) => [name, []]));
   for (const ticket of tickets) byCoder.get(ticket.coder)!.push(ticket);
 
@@ -689,8 +733,8 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     ...(spec.verifier === null
       ? []
       : merged
-          .filter((ticket) => checkInEnd(ticket, CHECK_INS.at(-1)!) <= elapsed)
-          .map((ticket) => ({ at: checkInEnd(ticket, CHECK_INS.at(-1)!), issue: ticket.issue.number, loop: spec.verifier!, title: ticket.issue.title, outcome: "verified" }))),
+          .filter((ticket) => checkInEnd(ticket, lastCheckIn) <= elapsed)
+          .map((ticket) => ({ at: checkInEnd(ticket, lastCheckIn), issue: ticket.issue.number, loop: spec.verifier!, title: ticket.issue.title, outcome: "verified" }))),
   ];
   const journal: JournalEntryView[] = entries
     .sort((left, right) => left.at - right.at || (left.loop < right.loop ? -1 : left.loop > right.loop ? 1 : 0))
@@ -871,16 +915,16 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     loops.push(crewLoop(spec.sentinel, work, null));
   }
   if (spec.verifier !== null) {
-    const checkIns = merged
+    const work = merged
       .flatMap((ticket) =>
-        CHECK_INS.map((hours) => {
-          const at = ticket.mergeAt + DEPLOY_MS + hours * HOUR;
+        CHECK_INS.map((hours, index) => {
+          const at = checkIns.get(ticket)![index]!;
           return { startAt: at, endAt: at + CHECK_IN_MS, issue: ticket.issue.number, lastAction: `${hours}h check-in on PR #${ticket.pr}` };
         }),
       )
       .filter((checkIn) => checkIn.startAt <= elapsed)
       .sort((left, right) => left.startAt - right.startAt);
-    loops.push(crewLoop(spec.verifier, workOf(checkIns, elapsed), null));
+    loops.push(crewLoop(spec.verifier, workOf(work, elapsed), null));
   }
 
   /* ------------------------------------------------------------ verifier */
@@ -891,7 +935,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     .map((ticket): FollowingWatchView => {
       const deployAt = ticket.mergeAt + DEPLOY_MS;
       // A check-in counts once its minute of work ends, as the verifier loop above shows it running until then.
-      const done = CHECK_INS.filter((hours) => checkInEnd(ticket, hours) <= elapsed).length;
+      const done = CHECK_INS.filter((_, index) => checkInEnd(ticket, index) <= elapsed).length;
       const finished = done === CHECK_INS.length;
       const next = finished ? null : CHECK_INS[done]!;
       return {
