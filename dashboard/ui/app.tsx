@@ -1978,7 +1978,9 @@ function ProjectApp({
   const roster = feed.state === "loading" ? null : feed.data;
   const liveStatus = useLiveStream(project, roster === null ? [] : roster.loops.map((loop) => loop.loop));
   // Every view below names tickets the way this project's tracker does.
-  if (feed.state === "ready") setTrackerLinks(feed.data.tracker);
+  // A failed poll keeps its last answer, which still names this project's tracker.
+  const trackerKnown = feed.state !== "loading" && feed.data != null;
+  if (trackerKnown) setTrackerLinks(feed.data?.tracker);
   const { read: setup, refresh: refreshSetup } = useProjectSetup(project);
   const stamp = setupStamp(setup.state === "loading" ? null : setup.data);
   // Every other project, read locally for the switcher. The server reads each
@@ -2144,7 +2146,7 @@ function ProjectApp({
                     className="sticky top-12 h-[calc(100svh-3rem)] min-w-0"
                     style={{ maxHeight: "calc(100svh - 3rem)" }}
                   >
-                    <ProjectSidePanel project={project} trackerKnown={feed.state !== "loading"} repoUrl={repoUrl} state={panel} setState={setPanel} />
+                    <ProjectSidePanel project={project} trackerKnown={trackerKnown} repoUrl={repoUrl} state={panel} setState={setPanel} />
                   </ResizablePanel>
                 </>
               )}
