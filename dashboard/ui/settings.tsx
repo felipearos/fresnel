@@ -1,31 +1,50 @@
 /**
  * The project's settings page, opened from the sidebar's foot (#689).
  *
- * It opens with a read-only overview over `GET /api/settings` — the project's
- * config, where its checkout and worktrees live, and how each worktree is
- * used — drawn from `settings-model.ts`. Under it, when the config reads, an
- * Edit form proposes a new display name or base branch through
- * `POST /api/settings/project` (#691): a save opens a PR, so nothing changes
- * until it merges. Below that, Agent worktrees sets the folder new agent
- * worktrees are created in through `POST /api/settings/worktrees` (#693); it
- * needs only the settings to read, not the config. Removing the project sits
- * below it in every state, so a project whose config or checkout cannot be
- * read can still be removed.
+ * It reads as bands, in the order an operator sets a project up: Project,
+ * Gates, Worktrees, Claude accounts, Prompts, then the Danger zone, with a
+ * section nav that stays in view and flags a band with unsent changes or a
+ * failed gate run.
  *
- * Gates (#690) lists the config's gate commands, required CI checks and
- * refused files; Run starts one saved gate in the main checkout over
- * `POST /api/settings/gates/run` and the page polls `GET` for its outcome, on
- * the local page only. Under the list, a form proposes new gates, required
- * checks and refused files as one config PR over `POST /api/settings/project`
- * (#692), as Edit does. Worktree setup (#694) lists the steps a new agent
- * worktree runs after `git worktree add`, and proposes new ones the same way.
+ * The config's fields are edited in place: there is no read-only copy beside
+ * a form. Project (display name, base branch), Gates (gate commands, required
+ * CI checks, files that block startup) and the Worktree setup steps share one
+ * draft, and a bar at the foot of the page proposes all of it as one config
+ * PR over `POST /api/settings/project` (#691, #692, #694), after a review of
+ * what changes. Nothing changes until that PR merges. A problem is shown on
+ * the field it is about, in plain words; `settings-form-model.ts` keeps the
+ * server's words, which the parity test pins.
  *
- * Prompts (#695) shows what an agent of this project reads, over the relayed
- * `GET /api/settings/prompts`: each fragment the config names, as source, and
- * one role's rendered prompt, chosen among the roster's roles.
+ * Run (#690) starts one saved gate in the main checkout over
+ * `POST /api/settings/gates/run` and the page polls `GET` for its outcome.
+ * The Agent worktrees folder (#693) is the registry's, not the config's, so it
+ * saves on its own. Clean up worktrees (#696) appears beside the worktree
+ * list only when a registration points at a folder that is gone. Prompts
+ * (#695) is read only.
+ *
+ * On the remote page every one of those writes is local-only: the page says
+ * so once, at the top, and shows the values as text rather than as a wall of
+ * disabled inputs.
  */
-import { useCallback, useEffect, useState } from "react";
-import { CircleAlert, ExternalLink, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CircleAlert,
+  ExternalLink,
+  FileText,
+  FolderGit2,
+  GitPullRequest,
+  Loader2,
+  Monitor,
+  Play,
+  Plus,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 
 import type {
   CleanUpWorktreesResult,
@@ -34,408 +53,455 @@ import type {
   ProjectSettingsView,
   ProposeProjectResult,
   SetWorktreesResult,
-  WorktreeSetupStepConfig,
 } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { Answer, Confirming, RemoveProject, shown, type Said } from "./agents";
+import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
-import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
+import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
-import { GATE_RUN_POLL_MS, gateRunAvailability, gateRunResult, keepPolling, type GateRunResult } from "./gate-run-model";
+import { FormSection } from "./form-section";
+import {
+  formatGateElapsed,
+  GATE_RUN_POLL_MS,
+  gateRunAvailability,
+  gateRunFailed,
+  gateRunResult,
+  gateWaitingFor,
+  keepPolling,
+  type GateRunResult,
+} from "./gate-run-model";
+import { HelpTip } from "./help-tip";
 import { gateRunUrl } from "./reads";
 import {
-  gatesEditFromForm,
-  gatesEditProblems,
-  gatesFormFromView,
-  projectEditFromForm,
-  projectEditProblems,
-  projectFormFromView,
+  fieldProblems,
+  gateEnvVar,
+  gateRowState,
+  gatesFormList,
+  kebabName,
   projectSaveNotice,
-  SETUP_MAX_SECONDS,
-  setupEditFromForm,
-  setupEditProblems,
-  setupFormFromView,
-  setupTotalSeconds,
+  SETUP_DEFAULT_SECONDS,
+  settingsChangeRows,
+  settingsDraftFromView,
+  settingsEditFromDraft,
+  settingsEditProblems,
+  settingsSectionChanges,
+  setupBudget,
+  stepRowState,
   worktreesEditFromForm,
   worktreesFolderProblems,
   worktreesFormFromView,
   worktreesSaveNotice,
-  type GatesForm,
-  type ProjectForm,
+  type FieldProblem,
+  type ProblemField,
   type ProjectSaveNotice,
+  type RowState,
+  type SettingsDraft,
   type SetupForm,
 } from "./settings-form-model";
 import { promptsModel, type PromptBody } from "./prompts-model";
-import { settingsModel, type SettingsField, type SettingsGate, type SettingsModel } from "./settings-model";
+import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings } from "./use-reads";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 
+const SECTIONS = {
+  project: "settings-project",
+  gates: "settings-gates",
+  worktrees: "settings-worktrees",
+  accounts: "settings-accounts",
+  prompts: "settings-prompts",
+  danger: "settings-danger",
+} as const;
+
+// Clears the shell's sticky header (3rem) and, below xl, the section strip under it.
+const ANCHOR = "scroll-mt-28 xl:scroll-mt-20";
+
+/** A proposal's answer, kept until the operator dismisses it rather than cleared by the next keystroke. */
+type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
+
 export function ProjectSettings({ project }: { project: string }) {
-  return (
-    <section className="space-y-6" aria-label="Project settings">
-      <Overview project={project} />
-      <Edit project={project} />
-      <ClaudeAccounts project={project} />
-      <Gates project={project} />
-      <Prompts project={project} />
-      <WorktreeSetup project={project} />
-      <Worktrees project={project} />
-      <div className="space-y-4">
-        <h2 className="text-sm font-semibold">Danger zone</h2>
-        <div className="space-y-2">
-          <h3 className="text-sm font-medium">Clean up worktrees</h3>
-          <CleanUpWorktrees project={project} />
-        </div>
-        <div className="space-y-2">
-          <h3 className="text-sm font-medium">Remove project</h3>
-          <RemoveProject project={project} />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/**
- * Prunes git's registration of worktrees whose directory is gone (#696): a
- * stale registration makes `git worktree add` refuse that path. The server
- * re-checks each path and skips an orphaned (locked) worktree or one a loop
- * runs in, so the outcome lists what it skipped and why.
- */
-function CleanUpWorktrees({ project }: { project: string }) {
-  const settings = useProjectSettings(project);
-  const view = settings.read.state === "loading" ? null : settings.read.data;
-  const candidates = cleanUpCandidates(view);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Said | null>(null);
-  const [outcome, setOutcome] = useState<CleanUpOutcome | null>(null);
-  const command = useCommand("/api/settings/worktrees/cleanup");
-  const why = cleanUpWhy(command.why, candidates.length);
-  return (
-    <section className="space-y-2" aria-label="Clean up worktrees">
-      <p className="text-sm text-muted-foreground">
-        Remove git's registration of worktrees whose directory is gone: they block <span className="font-mono">git worktree add</span> at that path. An
-        orphaned (locked) worktree and a worktree a loop runs in are never touched. A checkout on a volume that is not
-        mounted reads as gone too: lock it (<span className="font-mono">git worktree lock</span>) to keep it.
-      </p>
-      <Confirming
-        label="Clean up worktrees…"
-        confirm={cleanUpConfirmLabel(candidates.length)}
-        busy={busy}
-        unavailable={command.disabled || candidates.length === 0}
-        why={why}
-        armedDetails={<WorktreeList title="These registrations will be pruned:" entries={candidates} />}
-        onConfirm={async () => {
-          setBusy(true);
-          setFailure(null);
-          setOutcome(null);
-          const paths = candidates.map((candidate) => candidate.path);
-          const result = await command.send<CleanUpWorktreesResult>({ paths, confirm: true });
-          setBusy(false);
-          if (!result.ok) {
-            setFailure(shown(result.error));
-            return;
-          }
-          if (result.value !== null) setOutcome(cleanUpOutcome(result.value, paths));
-          settings.reload();
-        }}
-      />
-      <LocalOnlyNote route="/api/settings/worktrees/cleanup" />
-      {failure && <Answer notice={failure} />}
-      {outcome && (
-        <div className="space-y-2">
-          <Answer notice={outcome.notice} />
-          {outcome.pruned.length > 0 && <WorktreeList title="Pruned:" entries={outcome.pruned} />}
-          {outcome.skipped.length > 0 && <WorktreeList title="Skipped:" entries={outcome.skipped} />}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function WorktreeList({ title, entries }: { title: string; entries: { path: string; branch: string | null; reason?: string }[] }) {
-  return (
-    <div className="space-y-1 text-xs">
-      <p className="text-muted-foreground">{title}</p>
-      <ul className="list-disc space-y-0.5 pl-4">
-        {entries.map((entry) => (
-          <li key={entry.path}>
-            <span className="font-mono">{entry.path}</span>
-            {entry.branch !== null && <span className="text-muted-foreground"> ({entry.branch})</span>}
-            {entry.reason !== undefined && <span className="text-muted-foreground">: {entry.reason}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Overview({ project }: { project: string }) {
   const settings = useProjectSettings(project);
   const read = settings.read;
-  return (
-    <div className="space-y-4">
-      <h2 className="text-sm font-semibold">Overview</h2>
-      {read.state === "loading" ? (
-        <div className="space-y-3">
-          <Skeleton className="h-24" />
-          <Skeleton className="h-40" />
-        </div>
-      ) : read.state === "error" && read.data === null ? (
-        <Alert variant="destructive" className="bg-transparent">
-          <CircleAlert />
-          <AlertTitle>The settings could not be read</AlertTitle>
-          <AlertDescription>
-            <p className="whitespace-pre-wrap">{read.message}</p>
-          </AlertDescription>
-        </Alert>
-      ) : read.data === null ? null : (
-        <OverviewBody model={settingsModel(read.data)} />
-      )}
-    </div>
-  );
-}
-
-/** Read-only: a fragment changes by a PR to the project, not from here. */
-function Prompts({ project }: { project: string }) {
-  const prompts = useProjectPrompts(project);
-  const read = prompts.read;
-  const [role, setRole] = useState<string | null>(null);
-  const model = read.state === "loading" || read.data === null ? null : promptsModel(read.data, role);
-  return (
-    <div className="space-y-4">
-      <h2 className="text-sm font-semibold">Prompts</h2>
-      {read.state === "loading" ? (
-        <div className="space-y-3">
-          <Skeleton className="h-16" />
-          <Skeleton className="h-40" />
-        </div>
-      ) : read.state === "error" && read.data === null ? (
-        <Alert variant="destructive" className="bg-transparent">
-          <CircleAlert />
-          <AlertTitle>The prompts could not be read</AlertTitle>
-          <AlertDescription>
-            <p className="whitespace-pre-wrap">{read.message}</p>
-          </AlertDescription>
-        </Alert>
-      ) : model === null ? null : (
-        <>
-          {model.problems.length > 0 && (
-            <Alert className="bg-transparent">
-              <TriangleAlert className={TONE_TEXT.warn} />
-              <AlertTitle>The prompts have problems</AlertTitle>
-              <AlertDescription>
-                <ul className="list-disc space-y-0.5 pl-4">
-                  {model.problems.map((problem, at) => (
-                    <li key={`${at}:${problem}`} className="whitespace-pre-wrap">
-                      {problem}
-                    </li>
-                  ))}
-                </ul>
-              </AlertDescription>
-            </Alert>
-          )}
-          <div className="space-y-2">
-            <h3 className="text-xs font-medium text-muted-foreground">Fragments</h3>
-            {model.fragments.length === 0 ? (
-              <p className="text-xs text-muted-foreground">The config names no prompt fragments.</p>
-            ) : (
-              model.fragments.map((fragment) => (
-                <PromptSource key={`${fragment.label}:${fragment.path}`} title={fragment.label} path={fragment.path} body={fragment.body} />
-              ))
-            )}
-          </div>
-          <div className="space-y-2">
-            <h3 className="text-xs font-medium text-muted-foreground">Rendered prompt</h3>
-            {model.chosen === null ? (
-              <p className="text-xs text-muted-foreground">No role to render: the roster names no loops.</p>
-            ) : (
-              <>
-                <Tabs value={model.chosen.id} onValueChange={setRole}>
-                  <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Render the prompt of">
-                    {model.options.map((option) => (
-                      <TabsTrigger key={option.id} value={option.id} className="h-7 flex-none px-2.5">
-                        {option.label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-                <PromptSource title={model.chosen.label} path={null} body={model.chosen.body} />
-              </>
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** A fragment or render as Markdown source: there is no renderer here, and the source is what the agent reads. */
-function PromptSource({ title, path, body }: { title: string; path: string | null; body: PromptBody }) {
-  const heading = (
-    <span className="flex flex-wrap items-baseline gap-x-2">
-      <span className="font-medium">{title}</span>
-      {path !== null && <span className="font-mono text-muted-foreground">{path}</span>}
-    </span>
-  );
-  if (body.kind !== "text") {
-    return (
-      <div className="rounded-md border px-3 py-2 text-xs">
-        {heading}
-        {body.kind === "missing" ? (
-          <p className={cn("mt-1 font-medium", TONE_TEXT.bad)}>missing: the config names this file, but it does not exist</p>
-        ) : (
-          <p className={cn("mt-1 whitespace-pre-wrap", TONE_TEXT.bad)}>{body.text}</p>
-        )}
-      </div>
-    );
-  }
-  return (
-    <details className="rounded-md border text-xs">
-      <summary className="cursor-pointer px-3 py-2">{heading}</summary>
-      <pre className="max-h-96 overflow-auto whitespace-pre-wrap border-t px-3 py-2 font-mono">{body.text}</pre>
-    </details>
-  );
-}
-
-/** Only a config that reads can be edited: an invalid one is fixed on the base branch, not here. */
-function Edit({ project }: { project: string }) {
-  const settings = useProjectSettings(project);
-  const view = settings.read.state === "loading" ? null : settings.read.data;
-  if (view === null || view.config === null) return null;
-  return <EditProject view={view} reload={settings.reload} />;
-}
-
-type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
-
-function EditProject({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
-  const [draft, setDraft] = useState<ProjectForm>(() => projectFormFromView(view));
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const view = read.state === "loading" ? null : read.data;
+  const remote = isRemote();
   const proposing = useCommand("/api/settings/project");
+  // Every config edit is one route, so its lock is the whole draft's.
+  const readOnly = proposing.disabled;
+  const gateRun = useGateRun(project);
 
-  // Seeded per snapshot, not per render, so edits survive until a new read lands.
+  // Seeded per snapshot: a new read replaces a draft only while it holds no
+  // edit, so a poll landing mid-edit never wipes what was typed.
+  const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  const seededFrom = useRef<ProjectSettingsView | null>(null);
   useEffect(() => {
-    setDraft(projectFormFromView(view));
+    if (view === null) return;
+    setDraft((previous) =>
+      previous === null || seededFrom.current === null || settingsEditFromDraft(previous, seededFrom.current) === null
+        ? settingsDraftFromView(view)
+        : previous,
+    );
+    seededFrom.current = view;
   }, [view]);
 
-  const edit = projectEditFromForm(draft, view);
-  const problems = projectEditProblems(draft, view);
-  const change = (next: ProjectForm) => {
-    setDraft(next);
-    if (save.kind !== "saving") setSave({ kind: "idle" });
+  const [sent, setSent] = useState<Sent | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+
+  const editable = view !== null && view.config !== null && draft !== null;
+  const edit = editable ? settingsEditFromDraft(draft, view) : null;
+  const messages = editable ? settingsEditProblems(draft, view) : [];
+  const problems = editable ? fieldProblems(messages, draft) : [];
+  const sections = settingsSectionChanges(edit);
+  const model = view === null ? null : settingsModel(view);
+  const prunable = cleanUpCandidates(view).length;
+
+  const discard = () => {
+    if (view !== null) setDraft(settingsDraftFromView(view));
   };
 
-  const commit = async () => {
-    if (edit === null || problems.length > 0) return;
-    setSave({ kind: "saving" });
+  const propose = async () => {
+    if (edit === null || messages.length > 0) return;
     const result = await proposing.send<Partial<ProposeProjectResult>>(edit);
+    setReviewing(false);
     // A refusal sets no new snapshot, so the draft stays as typed.
     if (!result.ok) {
-      setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "refused", error: result.error });
+      if (result.error.kind !== "Aborted") setSent({ kind: "refused", error: result.error });
       return;
     }
     const body = result.value;
     if (body === null || body.outcome === undefined) {
-      setSave({ kind: "done", notice: { tone: "bad", text: "Not proposed: the proposal answered nothing" } });
+      setSent({ kind: "done", notice: { tone: "bad", text: "Not proposed: the proposal answered nothing" } });
       return;
     }
-    setSave({ kind: "done", notice: projectSaveNotice(body as ProposeProjectResult) });
-    // The overview still shows the base branch's config until the PR merges;
-    // re-reading keeps the page on what a loop reads now.
-    if (body.outcome !== "refused") reload();
+    setSent({ kind: "done", notice: projectSaveNotice(body as ProposeProjectResult) });
+    // Proposed: the PR holds the change now, so the page goes back to what a
+    // loop reads (the base branch's config) rather than keeping a draft that
+    // would offer the same PR again.
+    if (body.outcome === "proposed" || body.outcome === "reused") {
+      if (view !== null) setDraft(settingsDraftFromView(view));
+      settings.reload();
+    }
   };
 
+  const nav: NavItem[] = [
+    { id: SECTIONS.project, label: "Project", changes: sections.project },
+    { id: SECTIONS.gates, label: "Gates", changes: sections.gates, alert: gateRunFailed(gateRun.run) ? "bad" : null },
+    { id: SECTIONS.worktrees, label: "Worktrees", changes: sections.worktrees, alert: prunable > 0 ? "warn" : null },
+    { id: SECTIONS.accounts, label: "Claude accounts", changes: 0 },
+    { id: SECTIONS.prompts, label: "Prompts", changes: 0 },
+    ...(remote ? [] : [{ id: SECTIONS.danger, label: "Danger zone", changes: 0, danger: true }]),
+  ];
+
+  return (
+    <section className="space-y-6" aria-label="Project settings">
+      {remote && (
+        <Alert className="bg-transparent">
+          <Monitor className={TONE_TEXT.info} />
+          <AlertTitle>Read only here</AlertTitle>
+          <AlertDescription>Settings are changed from the dashboard on this project's machine. This page shows what the loops read.</AlertDescription>
+        </Alert>
+      )}
+      <div className="xl:grid xl:grid-cols-[9.5rem_1fr] xl:gap-8">
+        <SectionNav items={nav} />
+        <div className="min-w-0 space-y-8 pb-4">
+          {read.state === "loading" ? (
+            <div className="space-y-3">
+              <Skeleton className="h-24" />
+              <Skeleton className="h-40" />
+            </div>
+          ) : read.state === "error" && read.data === null ? (
+            <Alert variant="destructive" className="bg-transparent">
+              <CircleAlert />
+              <AlertTitle>The settings could not be read</AlertTitle>
+              <AlertDescription>
+                <p className="whitespace-pre-wrap">{read.message}</p>
+              </AlertDescription>
+            </Alert>
+          ) : view !== null && model !== null ? (
+            <>
+              <FormSection id={SECTIONS.project} className={ANCHOR} title="Project" blurb="Its name, repository and base branch." icon={SlidersHorizontal}>
+                <ProjectBand view={view} model={model} draft={draft} setDraft={setDraft} problems={problems} readOnly={readOnly} />
+              </FormSection>
+              <FormSection
+                id={SECTIONS.gates}
+                className={ANCHOR}
+                title="Gates"
+                blurb="Commands a loop runs to check its own work."
+                icon={ShieldCheck}
+                help={
+                  <>
+                    Each gate is a one-line command the harness exports as <span className="font-mono">$RALPH_GATE_&lt;NAME&gt;</span> and a loop runs
+                    before it hands work off. Run tries a saved gate in the main checkout.
+                  </>
+                }
+              >
+                {view.config === null || draft === null ? (
+                  <p className="text-sm text-muted-foreground">The config has problems (see Project), so there are no gates to show. Fix it on the base branch.</p>
+                ) : (
+                  <GatesBand
+                    view={view}
+                    draft={draft}
+                    setDraft={setDraft}
+                    problems={problems}
+                    readOnly={readOnly}
+                    gateRun={gateRun}
+                  />
+                )}
+              </FormSection>
+              <FormSection
+                id={SECTIONS.worktrees}
+                className={ANCHOR}
+                title="Worktrees"
+                blurb="Where agents work, and how a new worktree is set up."
+                icon={FolderGit2}
+              >
+                <WorktreesBand
+                  view={view}
+                  model={model}
+                  draft={draft}
+                  setDraft={setDraft}
+                  problems={problems}
+                  readOnly={readOnly}
+                  reload={settings.reload}
+                />
+              </FormSection>
+            </>
+          ) : null}
+          <section id={SECTIONS.accounts} className={cn(ANCHOR, "border-t pt-5")}>
+            <ClaudeAccounts project={project} />
+          </section>
+          <FormSection
+            id={SECTIONS.prompts}
+            title="Prompts"
+            blurb="What an agent of this project reads."
+            icon={FileText}
+            className={cn(ANCHOR, "border-t pt-5")}
+            help="Read only: a fragment changes by a PR to the project's .ralph folder, not from here."
+          >
+            <Prompts project={project} />
+          </FormSection>
+          {!remote && (
+            <section id={SECTIONS.danger} aria-label="Danger zone" className={cn(ANCHOR, "space-y-3 rounded-md border border-destructive/60 p-4")}>
+              <h3 className={cn("flex items-center gap-2 text-sm font-semibold tracking-wide uppercase", TONE_TEXT.bad)}>
+                <TriangleAlert aria-hidden className="size-3.5" />
+                Danger zone
+              </h3>
+              <RemoveProject project={project} />
+            </section>
+          )}
+          {!readOnly && (
+            <PendingBar
+              edit={edit !== null}
+              count={edit === null ? 0 : Object.keys(edit).length}
+              labels={view === null ? [] : settingsChangeRows(edit, view).map((row) => row.label)}
+              problems={problems.length}
+              loose={problems.filter((problem) => problem.field.kind === "other")}
+              sent={sent}
+              onDismiss={() => setSent(null)}
+              onDiscard={discard}
+              onReview={() => setReviewing(true)}
+            />
+          )}
+        </div>
+      </div>
+      {view !== null && (
+        <ReviewDialog
+          open={reviewing}
+          onOpenChange={setReviewing}
+          view={view}
+          rows={settingsChangeRows(edit, view)}
+          pending={proposing.pending}
+          onConfirm={() => void propose()}
+        />
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------- the nav */
+
+interface NavItem {
+  id: string;
+  label: string;
+  changes: number;
+  alert?: "bad" | "warn" | null;
+  danger?: boolean;
+}
+
+/**
+ * Stays in view: a column beside the bands on a wide screen, a strip above
+ * them on a narrow one. A link scrolls its band into view rather than setting
+ * the URL's hash, which the router owns.
+ */
+function SectionNav({ items }: { items: NavItem[] }) {
+  return (
+    <nav
+      aria-label="Settings sections"
+      className="sticky top-12 z-10 -mx-1 mb-6 flex gap-1 overflow-x-auto border-b bg-background px-1 py-2 xl:top-16 xl:mx-0 xl:mb-0 xl:flex-col xl:self-start xl:overflow-visible xl:border-b-0 xl:p-0"
+    >
+      {items.map((item) => (
+        <a
+          key={item.id}
+          href={`#${item.id}`}
+          className={cn(
+            "flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground",
+            item.danger && "text-status-bad hover:text-status-bad",
+          )}
+          onClick={(event) => {
+            event.preventDefault();
+            document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        >
+          <span className="flex-1">{item.label}</span>
+          {item.changes > 0 && (
+            <span className="rounded-sm border border-status-warn/50 px-1 text-[10px] text-status-warn tabular-nums" title={`${item.changes} unsent`}>
+              {item.changes}
+            </span>
+          )}
+          {item.alert && <Dot tone={item.alert} />}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+/* ------------------------------------------------------- shared pieces */
+
+const at = (problems: FieldProblem[], match: (field: ProblemField) => boolean): string[] =>
+  problems.filter((problem) => match(problem.field)).map((problem) => problem.text);
+
+function FieldError({ problems }: { problems: string[] }) {
+  if (problems.length === 0) return null;
+  return (
+    <ul className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT.bad)}>
+      {[...new Set(problems)].map((problem) => (
+        <li key={problem}>{problem}</li>
+      ))}
+    </ul>
+  );
+}
+
+const ROW_TINT: Record<RowState, string> = {
+  same: "",
+  changed: "border-status-warn/50 bg-status-warn/[0.04]",
+  new: "border-status-info/50 bg-status-info/[0.04]",
+};
+
+function RowBadge({ state }: { state: RowState }) {
+  if (state === "same") return null;
+  return (
+    <span className={cn("text-[10px] font-semibold tracking-wider uppercase", state === "new" ? TONE_TEXT.info : TONE_TEXT.warn)}>
+      {state === "new" ? "New" : "Edited"}
+    </span>
+  );
+}
+
+function Fields({ fields }: { fields: SettingsField[] }) {
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
+      {fields.map((field) => (
+        <div key={field.label} className="contents">
+          <dt className="text-muted-foreground">{field.label}</dt>
+          <dd className={cn("min-w-0 break-all", field.mono && "font-mono text-xs leading-5")}>{field.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+type SetDraft = (update: (draft: SettingsDraft) => SettingsDraft) => void;
+
+/* ------------------------------------------------------------ Project */
+
+function ProjectBand({
+  view,
+  model,
+  draft,
+  setDraft,
+  problems,
+  readOnly,
+}: {
+  view: ProjectSettingsView;
+  model: SettingsModel;
+  draft: SettingsDraft | null;
+  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  problems: FieldProblem[];
+  readOnly: boolean;
+}) {
+  const set: SetDraft = (update) => setDraft((current) => (current === null ? current : update(current)));
+  // Repository and owner come from the config but are not edited here; the
+  // checkout's own facts are the registry's, shown whatever the config's state.
+  const facts = [...(model.fields ?? []).filter((field) => field.label === "Repository" || field.label === "Owner"), ...model.location.slice(0, 2)];
   return (
     <div className="space-y-4">
-      <h2 className="text-sm font-semibold">Edit</h2>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-display-name">Display name</Label>
-          <Input
-            id="settings-display-name"
-            value={draft.displayName}
-            // Disabled with Save on the remote page, so the whole form reads as unavailable there.
-            disabled={proposing.disabled}
-            placeholder={view.project}
-            onChange={(event) => change({ ...draft, displayName: event.target.value })}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-base-branch">Base branch</Label>
-          <Input
-            id="settings-base-branch"
-            className="font-mono"
-            value={draft.baseBranch}
-            disabled={proposing.disabled}
-            onChange={(event) => change({ ...draft, baseBranch: event.target.value })}
-          />
-        </div>
-      </div>
-      {problems.length > 0 && (
-        <ul className={cn("list-disc space-y-0.5 pl-4 text-xs", TONE_TEXT.bad)}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
+      {model.fields === null && (
+        <Alert className="bg-transparent">
+          <TriangleAlert className={TONE_TEXT.warn} />
+          <AlertTitle>The project config has problems</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc space-y-0.5 pl-4">
+              {model.problems.map((problem, index) => (
+                <li key={`${index}:${problem}`} className="whitespace-pre-wrap">
+                  {problem}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
       )}
-      <p className="text-xs text-muted-foreground">
-        Save opens a PR against <span className="font-mono">{view.config?.baseBranch}</span>. The change applies once the PR is merged and the loops are restarted.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={edit === null || problems.length > 0 || save.kind === "saving" || proposing.disabled}
-          title={proposing.why ?? undefined}
-          onClick={commit}
-        >
-          {save.kind === "saving" ? "Proposing…" : "Save"}
-        </Button>
-        <LocalOnlyNote route="/api/settings/project" />
-        {save.kind === "done" && (
-          <span className={cn("text-xs", TONE_TEXT[save.notice.tone])}>
-            {save.notice.text}{" "}
-            {save.notice.url && (
-              <a className="inline-flex items-center gap-1 underline" href={save.notice.url} target="_blank" rel="noreferrer">
-                Open the PR
-                <ExternalLink className="size-3" />
-              </a>
+      {view.config !== null && draft !== null && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-display-name">Display name</Label>
+            {readOnly ? (
+              <p className="text-sm">{view.config.displayName ?? view.project}</p>
+            ) : (
+              <Input
+                id="settings-display-name"
+                value={draft.project.displayName}
+                placeholder={view.project}
+                aria-invalid={at(problems, (field) => field.kind === "displayName").length > 0}
+                onChange={(event) => set((current) => ({ ...current, project: { ...current.project, displayName: event.target.value } }))}
+              />
             )}
-          </span>
-        )}
-        {save.kind === "refused" && (
-          // A div, not a span: the refusal's problems are a list.
-          <div className={cn("text-xs", TONE_TEXT.bad)}>
-            Not proposed: <CommandNotice error={save.error} />
+            <FieldError problems={at(problems, (field) => field.kind === "displayName")} />
           </div>
-        )}
-      </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-base-branch" className="flex items-center gap-1.5">
+              Base branch
+              <HelpTip label="About the base branch">Loops branch from it and open their PRs against it. A new one must already exist on origin.</HelpTip>
+            </Label>
+            {readOnly ? (
+              <p className="font-mono text-sm">{view.config.baseBranch}</p>
+            ) : (
+              <Input
+                id="settings-base-branch"
+                className="font-mono"
+                value={draft.project.baseBranch}
+                aria-invalid={at(problems, (field) => field.kind === "baseBranch").length > 0}
+                onChange={(event) => set((current) => ({ ...current, project: { ...current.project, baseBranch: event.target.value } }))}
+              />
+            )}
+            <FieldError problems={at(problems, (field) => field.kind === "baseBranch")} />
+          </div>
+        </div>
+      )}
+      <Fields fields={facts} />
     </div>
   );
 }
 
-/** Shown with the config: the gates are the config's, so an invalid one has none to list. */
-function Gates({ project }: { project: string }) {
-  const settings = useProjectSettings(project);
-  const view = settings.read.state === "loading" ? null : settings.read.data;
-  if (view === null || view.config === null) return null;
-  const model = settingsModel(view);
-  return (
-    <div className="space-y-4">
-      <GatesBody project={project} gates={model.gates ?? []} requiredChecks={model.requiredChecks ?? []} refuseFiles={model.refuseFiles ?? []} />
-      <EditGates view={view} reload={settings.reload} />
-    </div>
-  );
-}
+/* -------------------------------------------------------------- Gates */
 
 /**
  * The project's latest run, read once on open (a run started earlier or from
@@ -495,21 +561,44 @@ function useGateRun(project: string) {
   return { run, setRun, problem, refresh };
 }
 
-function GatesBody({
-  project,
-  gates,
-  requiredChecks,
-  refuseFiles,
+type GateRun = ReturnType<typeof useGateRun>;
+
+/** The wall clock, ticking once a second while `on`: a running gate's timer. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [on]);
+  return now;
+}
+
+function GatesBand({
+  view,
+  draft,
+  setDraft,
+  problems,
+  readOnly,
+  gateRun,
 }: {
-  project: string;
-  gates: SettingsGate[];
-  requiredChecks: string[];
-  refuseFiles: string[];
+  view: ProjectSettingsView;
+  draft: SettingsDraft;
+  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  problems: FieldProblem[];
+  readOnly: boolean;
+  gateRun: GateRun;
 }) {
-  const { run, setRun, problem, refresh } = useGateRun(project);
+  const set: SetDraft = (update) => setDraft((current) => (current === null ? current : update(current)));
+  const seed = settingsDraftFromView(view).gates.gates;
+  const gates = draft.gates.gates;
+  const { run, setRun, problem, refresh } = gateRun;
   const running = useCommand("/api/settings/gates/run");
   const [refusal, setRefusal] = useState<CommandError | null>(null);
   const offered = gateRunAvailability(run, running);
+  const now = useNow(keepPolling(run));
+  const canRun = !running.disabled;
 
   const start = async (gate: string) => {
     setRefusal(null);
@@ -523,490 +612,178 @@ function GatesBody({
     if (result.value?.run) setRun(result.value.run);
   };
 
-  return (
-    <div className="space-y-4">
-      <h2 className="text-sm font-semibold">Gates</h2>
-      {gates.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No gates in the config.</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Gate</TableHead>
-              <TableHead>Command</TableHead>
-              <TableHead>Last run</TableHead>
-              <TableHead className="w-0" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {gates.map((gate) => {
-              const result = gateRunResult(run, gate.name);
-              return (
-                <TableRow key={gate.name} className="align-top">
-                  <TableCell>{gate.name}</TableCell>
-                  <TableCell className="font-mono text-xs whitespace-pre-wrap break-all">{gate.command}</TableCell>
-                  <TableCell className="min-w-0 max-w-xl whitespace-normal">
-                    {result === null ? <Absent /> : <GateResult result={result} />}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Run ${gate.name}`}
-                      disabled={offered.disabled}
-                      title={offered.why ?? undefined}
-                      onClick={() => void start(gate.name)}
-                    >
-                      Run
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
-      <LocalOnlyNote route="/api/settings/gates/run" />
-      {refusal !== null && (
-        // A div, not a span: the refusal's problems are a list.
-        <div className={cn("text-xs", TONE_TEXT.bad)}>
-          Not started: <CommandNotice error={refusal} />
-        </div>
-      )}
-      {problem !== null && <p className="text-xs text-muted-foreground">{problem}</p>}
-      <div className="space-y-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Required checks</h3>
-        {requiredChecks.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No required checks.</p>
-        ) : (
-          <ul className="list-disc space-y-0.5 pl-4 text-sm">
-            {requiredChecks.map((check) => (
-              <li key={check} className="font-mono text-xs leading-5">
-                {check}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <div className="space-y-1.5">
-        <h3 className="text-xs font-medium text-muted-foreground">Refused files</h3>
-        {refuseFiles.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No refused files.</p>
-        ) : (
-          <ul className="list-disc space-y-0.5 pl-4 text-sm">
-            {refuseFiles.map((path, index) => (
-              // By position: the schema does not forbid a repeated path.
-              <li key={`${index}:${path}`} className="font-mono text-xs leading-5">
-                {path}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * The Gates section's edit form (#692): every change in it goes out as one
- * config PR, so the gates, required checks and refused files a loop reads
- * change together when it merges. Run above keeps running the saved gates,
- * not this draft.
- */
-function EditGates({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
-  const [draft, setDraft] = useState<GatesForm>(() => gatesFormFromView(view));
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  const proposing = useCommand("/api/settings/project");
-
-  // Seeded per snapshot, not per render, so edits survive until a new read lands.
-  useEffect(() => {
-    setDraft(gatesFormFromView(view));
-  }, [view]);
-
-  const edit = gatesEditFromForm(draft, view);
-  const problems = gatesEditProblems(draft, view);
-  const change = (next: GatesForm) => {
-    setDraft(next);
-    if (save.kind !== "saving") setSave({ kind: "idle" });
-  };
-  const changeGate = (index: number, next: Partial<GatesForm["gates"][number]>) =>
-    change({ ...draft, gates: draft.gates.map((gate, at) => (at === index ? { ...gate, ...next } : gate)) });
-
-  const commit = async () => {
-    if (edit === null || problems.length > 0) return;
-    setSave({ kind: "saving" });
-    const result = await proposing.send<Partial<ProposeProjectResult>>(edit);
-    // A refusal sets no new snapshot, so the draft stays as typed.
-    if (!result.ok) {
-      setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "refused", error: result.error });
-      return;
-    }
-    const body = result.value;
-    if (body === null || body.outcome === undefined) {
-      setSave({ kind: "done", notice: { tone: "bad", text: "Not proposed: the proposal answered nothing" } });
-      return;
-    }
-    setSave({ kind: "done", notice: projectSaveNotice(body as ProposeProjectResult) });
-    // The list above still shows the base branch's config until the PR merges;
-    // re-reading keeps the page on what a loop reads now.
-    if (body.outcome !== "refused") reload();
-  };
+  const setGates = (next: SettingsDraft["gates"]["gates"]) => set((current) => ({ ...current, gates: { ...current.gates, gates: next } }));
+  const setList = (key: "requiredChecks" | "refuseFiles", values: string[]) =>
+    set((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
 
   return (
-    <div className="space-y-4">
-      <h3 className="text-xs font-medium text-muted-foreground">Propose a change</h3>
+    <div className="space-y-5">
       <div className="space-y-2">
-        {draft.gates.map((gate, index) => (
-          // By position: a row has no identity of its own while its name is being typed.
-          <div key={index} className="grid gap-2 sm:grid-cols-[12rem_1fr_auto] sm:items-end">
-            <Input
-              aria-label={`Gate ${index + 1} name`}
-              value={gate.name}
-              // Disabled with Save on the remote page, so the whole form reads as unavailable there.
-              disabled={proposing.disabled}
-              placeholder="name"
-              onChange={(event) => changeGate(index, { name: event.target.value })}
-            />
-            <Input
-              aria-label={`Gate ${index + 1} command`}
-              className="font-mono"
-              value={gate.command}
-              disabled={proposing.disabled}
-              placeholder="command"
-              onChange={(event) => changeGate(index, { command: event.target.value })}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={`Remove gate ${gate.name.trim() === "" ? index + 1 : gate.name}`}
-              disabled={proposing.disabled}
-              title={proposing.why ?? undefined}
-              onClick={() => change({ ...draft, gates: draft.gates.filter((_, at) => at !== index) })}
-            >
-              Remove
-            </Button>
+        {gates.length === 0 ? (
+          <div className="rounded-md border border-dashed px-3 py-3 text-sm text-muted-foreground">
+            No gates yet. A loop with no gates hands work off without checking anything locally.
           </div>
-        ))}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={proposing.disabled}
-          title={proposing.why ?? undefined}
-          onClick={() => change({ ...draft, gates: [...draft.gates, { name: "", command: "" }] })}
-        >
-          Add gate
-        </Button>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-required-checks">Required checks</Label>
-          <Textarea
-            id="settings-required-checks"
-            className="font-mono"
-            rows={3}
-            value={draft.requiredChecks}
-            disabled={proposing.disabled}
-            placeholder="One check name per line"
-            onChange={(event) => change({ ...draft, requiredChecks: event.target.value })}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-refuse-files">Refused files</Label>
-          <Textarea
-            id="settings-refuse-files"
-            className="font-mono"
-            rows={3}
-            value={draft.refuseFiles}
-            disabled={proposing.disabled}
-            placeholder="One path per line"
-            onChange={(event) => change({ ...draft, refuseFiles: event.target.value })}
-          />
-        </div>
-      </div>
-      {problems.length > 0 && (
-        <ul className={cn("list-disc space-y-0.5 pl-4 text-xs", TONE_TEXT.bad)}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">
-        Save opens one PR against <span className="font-mono">{view.config?.baseBranch}</span> with every change above. It applies once the PR is merged and the loops are restarted.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          aria-label="Save gates"
-          disabled={edit === null || problems.length > 0 || save.kind === "saving" || proposing.disabled}
-          title={proposing.why ?? undefined}
-          onClick={commit}
-        >
-          {save.kind === "saving" ? "Proposing…" : "Save"}
-        </Button>
-        <LocalOnlyNote route="/api/settings/project" />
-        {save.kind === "done" && (
-          // pre-line: a refusal lists every problem on its own line, and they must read as a list.
-          <span className={cn("whitespace-pre-line text-xs", TONE_TEXT[save.notice.tone])}>
-            {save.notice.text}{" "}
-            {save.notice.url && (
-              <a className="inline-flex items-center gap-1 underline" href={save.notice.url} target="_blank" rel="noreferrer">
-                Open the PR
-                <ExternalLink className="size-3" />
-              </a>
-            )}
-          </span>
+        ) : (
+          gates.map((gate, index) => {
+            const state = gateRowState(gate, seed);
+            // A run is of the saved command: a row that is new or edited has none to show yet.
+            const result = state === "new" ? null : gateRunResult(run, gate.name);
+            const waiting = gateWaitingFor(run, gate.name);
+            const nameProblems = at(problems, (field) => field.kind === "gate" && field.index === index && field.part === "name");
+            const commandProblems = at(problems, (field) => field.kind === "gate" && field.index === index && field.part === "command");
+            return (
+              // By position: a row has no identity of its own while its name is being typed.
+              <div key={index} className={cn("space-y-2 rounded-md border p-2.5", ROW_TINT[state])}>
+                <div className="grid gap-2 sm:grid-cols-[11rem_1fr_auto] sm:items-start">
+                  <div className="min-w-0">
+                    {readOnly ? (
+                      <p className="text-sm">{gate.name}</p>
+                    ) : (
+                      <Input
+                        aria-label={`Gate ${index + 1} name`}
+                        className="font-mono"
+                        value={gate.name}
+                        placeholder="name"
+                        aria-invalid={nameProblems.length > 0}
+                        onChange={(event) => setGates(gates.map((row, at) => (at === index ? { ...row, name: kebabName(event.target.value) } : row)))}
+                      />
+                    )}
+                    {gate.name !== "" && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">${gateEnvVar(gate.name)}</p>}
+                    <FieldError problems={nameProblems} />
+                  </div>
+                  <div className="min-w-0">
+                    {readOnly ? (
+                      <p className="font-mono text-xs leading-6 break-all whitespace-pre-wrap">{gate.command}</p>
+                    ) : (
+                      <Input
+                        aria-label={`Gate ${index + 1} command`}
+                        className="font-mono"
+                        value={gate.command}
+                        placeholder="command"
+                        aria-invalid={commandProblems.length > 0}
+                        onChange={(event) => setGates(gates.map((row, at) => (at === index ? { ...row, command: event.target.value } : row)))}
+                      />
+                    )}
+                    <FieldError problems={commandProblems} />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <RowBadge state={state} />
+                    {canRun && state === "same" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Run ${gate.name}`}
+                        disabled={offered.disabled}
+                        onClick={() => void start(gate.name)}
+                      >
+                        {run?.state === "running" && run.gate === gate.name ? <Loader2 className="animate-spin" /> : <Play />}
+                        Run
+                      </Button>
+                    )}
+                    {!readOnly && (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Remove gate ${gate.name.trim() === "" ? index + 1 : gate.name}`}
+                        onClick={() => setGates(gates.filter((_, at) => at !== index))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {canRun && (
+                  <GateRunLine
+                    state={state}
+                    run={run}
+                    gate={gate.name}
+                    result={result}
+                    waiting={waiting}
+                    now={now}
+                  />
+                )}
+              </div>
+            );
+          })
         )}
-        {save.kind === "refused" && (
+        {!readOnly && (
+          <Button size="sm" variant="outline" onClick={() => setGates([...gates, { name: "", command: "" }])}>
+            <Plus />
+            Add gate
+          </Button>
+        )}
+        {refusal !== null && (
           // A div, not a span: the refusal's problems are a list.
           <div className={cn("text-xs", TONE_TEXT.bad)}>
-            Not proposed: <CommandNotice error={save.error} />
+            Not started: <CommandNotice error={refusal} />
           </div>
         )}
+        {problem !== null && <p className="text-xs text-muted-foreground">{problem}</p>}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ListField
+          id="settings-required-checks"
+          label="Required CI checks"
+          help="Check names (as GitHub shows them on a PR) that must be green before a loop's PR merges. A name nothing reports holds every hand-off."
+          blurb="Must be green before a loop's PR merges."
+          placeholder="e.g. ci / test"
+          values={gatesFormList(draft.gates.requiredChecks)}
+          saved={view.config?.requiredChecks ?? []}
+          readOnly={readOnly}
+          problems={at(problems, (field) => field.kind === "requiredChecks")}
+          onChange={(values) => setList("requiredChecks", values)}
+        />
+        <ListField
+          id="settings-refuse-files"
+          label="Files that block startup"
+          help="Paths relative to the project root. If one exists, the loops refuse to start: such a file (an .env.local, say) would shadow the environment the harness injects."
+          blurb="If one exists, loops refuse to start."
+          placeholder="e.g. .env.local"
+          mono
+          values={gatesFormList(draft.gates.refuseFiles)}
+          saved={view.config?.refuseFiles ?? []}
+          readOnly={readOnly}
+          problems={at(problems, (field) => field.kind === "refuseFiles")}
+          onChange={(values) => setList("refuseFiles", values)}
+        />
       </div>
     </div>
   );
 }
 
-/** Shown with the config, as Gates is: the steps are the config's, so an invalid one has none to list. */
-function WorktreeSetup({ project }: { project: string }) {
-  const settings = useProjectSettings(project);
-  const view = settings.read.state === "loading" ? null : settings.read.data;
-  if (view === null || view.config === null) return null;
-  const model = settingsModel(view);
-  return (
-    <div className="space-y-4">
-      <WorktreeSetupBody steps={model.worktreeSetup ?? []} />
-      <EditWorktreeSetup view={view} reload={settings.reload} />
-    </div>
-  );
-}
-
-function WorktreeSetupBody({ steps }: { steps: WorktreeSetupStepConfig[] }) {
-  return (
-    <div className="space-y-4">
-      <h2 className="text-sm font-semibold">Worktree setup</h2>
-      <p className="text-xs text-muted-foreground">
-        The steps run in order in a new agent worktree, right after <span className="font-mono">git worktree add</span>. A failing step stops the
-        rest and keeps the worktree. <span className="font-mono">$RALPH_MAIN_CHECKOUT</span> names the main checkout, e.g. to copy an env file
-        from it. Saving opens a config PR.
+/** What a gate's row says under it: its run in flight, why it waits, its last result, or why it has none. */
+function GateRunLine({
+  state,
+  run,
+  gate,
+  result,
+  waiting,
+  now,
+}: {
+  state: RowState;
+  run: GateRunView | null;
+  gate: string;
+  result: GateRunResult | null;
+  waiting: string | null;
+  now: number;
+}) {
+  if (state !== "same") return <p className="text-xs text-muted-foreground">Runs once the change is proposed and merged.</p>;
+  if (run !== null && run.state === "running" && run.gate === gate) {
+    return (
+      <p className={cn("inline-flex items-center gap-1.5 text-xs", TONE_TEXT.info)}>
+        <Loader2 className="size-3.5 animate-spin" aria-hidden />
+        Running · {formatGateElapsed(run.startedAt, now)}
       </p>
-      {steps.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No setup steps: a new worktree is used as <span className="font-mono">git worktree add</span> leaves it.
-        </p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-0">#</TableHead>
-              <TableHead>Step</TableHead>
-              <TableHead>Command</TableHead>
-              <TableHead>Limit</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {steps.map((step, index) => (
-              <TableRow key={step.name} className="align-top">
-                <TableCell className="text-muted-foreground">{index + 1}</TableCell>
-                <TableCell className="font-mono text-xs">{step.name}</TableCell>
-                <TableCell className="font-mono text-xs whitespace-pre-wrap break-all">{step.command}</TableCell>
-                <TableCell className="text-xs">{step.timeoutSeconds} s</TableCell>
-                <TableCell className="text-xs text-muted-foreground">{step.installsDependencies ? "installs dependencies" : ""}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-    </div>
-  );
-}
-
-/**
- * The Worktree setup section's edit form (#694): the whole list goes out as
- * one config PR, as the Gates form's edits do, and the steps run in the order
- * the rows stand in.
- */
-function EditWorktreeSetup({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
-  const [draft, setDraft] = useState<SetupForm>(() => setupFormFromView(view));
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  const proposing = useCommand("/api/settings/project");
-
-  // Seeded per snapshot, not per render, so edits survive until a new read lands.
-  useEffect(() => {
-    setDraft(setupFormFromView(view));
-  }, [view]);
-
-  const edit = setupEditFromForm(draft, view);
-  const problems = setupEditProblems(draft, view);
-  const total = setupTotalSeconds(draft);
-  const change = (steps: SetupForm["steps"]) => {
-    setDraft({ steps });
-    if (save.kind !== "saving") setSave({ kind: "idle" });
-  };
-  const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>
-    change(draft.steps.map((step, at) => (at === index ? { ...step, ...next } : step)));
-  const move = (index: number, by: -1 | 1) => {
-    const steps = [...draft.steps];
-    const [step] = steps.splice(index, 1);
-    if (step === undefined) return;
-    steps.splice(index + by, 0, step);
-    change(steps);
-  };
-  const label = (step: SetupForm["steps"][number], index: number) => (step.name.trim() === "" ? String(index + 1) : step.name);
-
-  const commit = async () => {
-    if (edit === null || problems.length > 0) return;
-    setSave({ kind: "saving" });
-    const result = await proposing.send<Partial<ProposeProjectResult>>(edit);
-    // A refusal sets no new snapshot, so the draft stays as typed.
-    if (!result.ok) {
-      setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "refused", error: result.error });
-      return;
-    }
-    const body = result.value;
-    if (body === null || body.outcome === undefined) {
-      setSave({ kind: "done", notice: { tone: "bad", text: "Not proposed: the proposal answered nothing" } });
-      return;
-    }
-    setSave({ kind: "done", notice: projectSaveNotice(body as ProposeProjectResult) });
-    // The list above still shows the base branch's config until the PR merges.
-    if (body.outcome !== "refused") reload();
-  };
-
-  return (
-    <div className="space-y-4">
-      <h3 className="text-xs font-medium text-muted-foreground">Propose a change</h3>
-      <div className="space-y-2">
-        {draft.steps.map((step, index) => (
-          // By position: a row has no identity of its own while its name is being typed.
-          <div key={index} className="grid gap-2 sm:grid-cols-[10rem_1fr_6rem_auto_auto] sm:items-center">
-            <Input
-              aria-label={`Step ${index + 1} name`}
-              value={step.name}
-              // Disabled with Save on the remote page, so the whole form reads as unavailable there.
-              disabled={proposing.disabled}
-              placeholder="name"
-              onChange={(event) => changeStep(index, { name: event.target.value })}
-            />
-            <Input
-              aria-label={`Step ${index + 1} command`}
-              className="font-mono"
-              value={step.command}
-              disabled={proposing.disabled}
-              placeholder="command"
-              onChange={(event) => changeStep(index, { command: event.target.value })}
-            />
-            <Input
-              aria-label={`Step ${index + 1} timeout seconds`}
-              inputMode="numeric"
-              value={step.timeoutSeconds}
-              disabled={proposing.disabled}
-              placeholder="120"
-              onChange={(event) => changeStep(index, { timeoutSeconds: event.target.value })}
-            />
-            <label className="flex items-center gap-2 text-xs">
-              <Checkbox
-                aria-label={`Step ${index + 1} installs dependencies`}
-                checked={step.installsDependencies}
-                disabled={proposing.disabled}
-                onCheckedChange={(checked) => changeStep(index, { installsDependencies: checked === true })}
-              />
-              installs dependencies
-            </label>
-            <div className="flex gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Move step ${label(step, index)} up`}
-                disabled={proposing.disabled || index === 0}
-                title={proposing.why ?? undefined}
-                onClick={() => move(index, -1)}
-              >
-                Up
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Move step ${label(step, index)} down`}
-                disabled={proposing.disabled || index === draft.steps.length - 1}
-                title={proposing.why ?? undefined}
-                onClick={() => move(index, 1)}
-              >
-                Down
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Remove step ${label(step, index)}`}
-                disabled={proposing.disabled}
-                title={proposing.why ?? undefined}
-                onClick={() => change(draft.steps.filter((_, at) => at !== index))}
-              >
-                Remove
-              </Button>
-            </div>
-          </div>
-        ))}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={proposing.disabled}
-          title={proposing.why ?? undefined}
-          onClick={() => change([...draft.steps, { name: "", command: "", timeoutSeconds: "", installsDependencies: false }])}
-        >
-          Add step
-        </Button>
-      </div>
-      <p className={cn("text-xs", total > SETUP_MAX_SECONDS ? TONE_TEXT.bad : "text-muted-foreground")}>
-        {total} s of {SETUP_MAX_SECONDS} s
-      </p>
-      {problems.length > 0 && (
-        <ul className={cn("list-disc space-y-0.5 pl-4 text-xs", TONE_TEXT.bad)}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">
-        Save opens one PR against <span className="font-mono">{view.config?.baseBranch}</span> with the steps above. No loop reads them: the dashboard reads them from the project's main checkout, so they apply to worktrees made after the PR is merged and the main checkout has pulled it.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          aria-label="Save worktree setup"
-          disabled={edit === null || problems.length > 0 || save.kind === "saving" || proposing.disabled}
-          title={proposing.why ?? undefined}
-          onClick={commit}
-        >
-          {save.kind === "saving" ? "Proposing…" : "Save"}
-        </Button>
-        <LocalOnlyNote route="/api/settings/project" />
-        {save.kind === "done" && (
-          // pre-line: a refusal lists every problem on its own line, and they must read as a list.
-          <span className={cn("whitespace-pre-line text-xs", TONE_TEXT[save.notice.tone])}>
-            {save.notice.text}{" "}
-            {save.notice.url && (
-              <a className="inline-flex items-center gap-1 underline" href={save.notice.url} target="_blank" rel="noreferrer">
-                Open the PR
-                <ExternalLink className="size-3" />
-              </a>
-            )}
-          </span>
-        )}
-        {save.kind === "refused" && (
-          // A div, not a span: the refusal's problems are a list.
-          <div className={cn("text-xs", TONE_TEXT.bad)}>
-            Not proposed: <CommandNotice error={save.error} />
-          </div>
-        )}
-      </div>
-    </div>
-  );
+    );
+  }
+  if (waiting !== null) return <p className="text-xs text-muted-foreground">{waiting}</p>;
+  if (result === null) return null;
+  return <GateResult result={result} />;
 }
 
 function GateResult({ result }: { result: GateRunResult }) {
   const facts = [result.exit, result.duration, `started ${result.started}`].filter((fact): fact is string => fact !== null);
+  const failed = result.tone === "bad" || result.tone === "warn";
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
@@ -1018,25 +795,435 @@ function GateResult({ result }: { result: GateRunResult }) {
       </div>
       {result.error !== null && <p className={cn("text-xs whitespace-pre-wrap", TONE_TEXT.bad)}>{result.error}</p>}
       {result.output !== "" && (
-        <>
-          {result.truncated && <p className="text-xs text-muted-foreground">(earlier lines cut)</p>}
-          <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs leading-4 whitespace-pre">
-            {result.output}
-          </pre>
-        </>
+        // Open by itself only when the run failed: a passing gate's output is rarely read.
+        <details open={failed} className="text-xs">
+          <summary className="cursor-pointer text-muted-foreground">Output{result.truncated ? " (earlier lines cut)" : ""}</summary>
+          <pre className="mt-1 max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs leading-4 whitespace-pre">{result.output}</pre>
+        </details>
       )}
     </div>
   );
 }
 
-/** Shown whenever the settings read: the folder lives in the registry, not in the config. */
-function Worktrees({ project }: { project: string }) {
-  const settings = useProjectSettings(project);
-  const view = settings.read.state === "loading" ? null : settings.read.data;
-  if (view === null) return null;
-  return <WorktreesFolder view={view} reload={settings.reload} />;
+function ListField({
+  id,
+  label,
+  help,
+  blurb,
+  placeholder,
+  mono = false,
+  values,
+  saved,
+  readOnly,
+  problems,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  help: ReactNode;
+  blurb: string;
+  placeholder: string;
+  mono?: boolean;
+  values: string[];
+  saved: string[];
+  readOnly: boolean;
+  problems: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const changed = values.length !== saved.length || values.some((value, index) => value !== saved[index]);
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id} className="flex items-center gap-1.5">
+        {label}
+        <HelpTip label={`About ${label}`}>{help}</HelpTip>
+        {changed && !readOnly && <RowBadge state="changed" />}
+      </Label>
+      {readOnly ? (
+        values.length === 0 ? (
+          <p className="text-sm text-muted-foreground">None.</p>
+        ) : (
+          <ul className={cn("list-disc space-y-0.5 pl-4 text-sm", mono && "font-mono text-xs leading-5")}>
+            {values.map((value, index) => (
+              <li key={`${index}:${value}`}>{value}</li>
+            ))}
+          </ul>
+        )
+      ) : (
+        <ChipInput id={id} values={values} onChange={onChange} placeholder={placeholder} mono={mono} invalid={problems.length > 0} />
+      )}
+      <p className="text-xs text-muted-foreground">{blurb}</p>
+      <FieldError problems={problems} />
+    </div>
+  );
 }
 
+/* ---------------------------------------------------------- Worktrees */
+
+function WorktreesBand({
+  view,
+  model,
+  draft,
+  setDraft,
+  problems,
+  readOnly,
+  reload,
+}: {
+  view: ProjectSettingsView;
+  model: SettingsModel;
+  draft: SettingsDraft | null;
+  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  problems: FieldProblem[];
+  readOnly: boolean;
+  reload: () => void;
+}) {
+  return (
+    <div className="space-y-6">
+      <WorktreesFolder view={view} reload={reload} />
+      {view.config !== null && draft !== null && (
+        <SetupSteps view={view} draft={draft} setDraft={setDraft} problems={problems} readOnly={readOnly} />
+      )}
+      <div className="space-y-2">
+        <h4 className="text-xs font-medium text-muted-foreground">Worktrees on this machine</h4>
+        <CleanUpWorktrees view={view} reload={reload} />
+        <WorktreeTable model={model} />
+      </div>
+    </div>
+  );
+}
+
+function SetupSteps({
+  view,
+  draft,
+  setDraft,
+  problems,
+  readOnly,
+}: {
+  view: ProjectSettingsView;
+  draft: SettingsDraft;
+  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  problems: FieldProblem[];
+  readOnly: boolean;
+}) {
+  const steps = draft.setup.steps;
+  const seed = settingsDraftFromView(view).setup.steps;
+  const setSteps = (next: SetupForm["steps"]) => setDraft((current) => (current === null ? current : { ...current, setup: { steps: next } }));
+  const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>
+    setSteps(steps.map((step, at) => (at === index ? { ...step, ...next } : step)));
+  const move = (index: number, by: -1 | 1) => {
+    const next = [...steps];
+    const [step] = next.splice(index, 1);
+    if (step === undefined) return;
+    next.splice(index + by, 0, step);
+    setSteps(next);
+  };
+  const label = (step: SetupForm["steps"][number], index: number) => (step.name.trim() === "" ? String(index + 1) : step.name);
+  const field = (index: number, part: "name" | "command" | "timeoutSeconds") =>
+    at(problems, (problem) => problem.kind === "step" && problem.index === index && problem.part === part);
+
+  return (
+    <div className="space-y-2">
+      <h4 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        Setup steps
+        <HelpTip label="About setup steps">
+          Run in order in a new agent worktree, right after git worktree add. A failing step stops the rest and keeps the worktree.
+          $RALPH_MAIN_CHECKOUT names the main checkout, to copy an env file from it, say. A change applies to worktrees made after its PR is
+          merged and the main checkout has pulled it.
+        </HelpTip>
+      </h4>
+      {steps.length === 0 ? (
+        <div className="rounded-md border border-dashed px-3 py-3 text-sm text-muted-foreground">
+          No setup steps: a new worktree is used as git worktree add leaves it.
+        </div>
+      ) : (
+        steps.map((step, index) => {
+          const state = stepRowState(step, seed);
+          return (
+            // By position: a row has no identity of its own while its name is being typed.
+            <div key={index} className={cn("space-y-2 rounded-md border p-2.5", ROW_TINT[state])}>
+              <div className="grid gap-2 sm:grid-cols-[1.25rem_10rem_1fr] sm:items-start">
+                <span className="pt-2 text-xs text-muted-foreground tabular-nums">{index + 1}</span>
+                <div className="min-w-0">
+                  {readOnly ? (
+                    <p className="font-mono text-xs leading-6">{step.name}</p>
+                  ) : (
+                    <Input
+                      aria-label={`Step ${index + 1} name`}
+                      className="font-mono"
+                      value={step.name}
+                      placeholder="name"
+                      aria-invalid={field(index, "name").length > 0}
+                      onChange={(event) => changeStep(index, { name: kebabName(event.target.value) })}
+                    />
+                  )}
+                  <FieldError problems={field(index, "name")} />
+                </div>
+                <div className="min-w-0">
+                  {readOnly ? (
+                    <p className="font-mono text-xs leading-6 break-all whitespace-pre-wrap">{step.command}</p>
+                  ) : (
+                    <Input
+                      aria-label={`Step ${index + 1} command`}
+                      className="font-mono"
+                      value={step.command}
+                      placeholder="command"
+                      aria-invalid={field(index, "command").length > 0}
+                      onChange={(event) => changeStep(index, { command: event.target.value })}
+                    />
+                  )}
+                  <FieldError problems={field(index, "command")} />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:pl-[1.75rem]">
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  Time limit
+                  {readOnly ? (
+                    <span className="text-foreground">{step.timeoutSeconds === "" ? SETUP_DEFAULT_SECONDS : step.timeoutSeconds} s</span>
+                  ) : (
+                    <span className="flex items-center gap-1">
+                      <Input
+                        aria-label={`Step ${index + 1} time limit in seconds`}
+                        inputMode="numeric"
+                        className="h-7 w-16 text-right"
+                        value={step.timeoutSeconds}
+                        placeholder={String(SETUP_DEFAULT_SECONDS)}
+                        aria-invalid={field(index, "timeoutSeconds").length > 0}
+                        onChange={(event) => changeStep(index, { timeoutSeconds: event.target.value })}
+                      />
+                      s
+                    </span>
+                  )}
+                </label>
+                <span className="flex items-center gap-1.5 text-xs">
+                  <label className="flex items-center gap-1.5">
+                    <Checkbox
+                      aria-label={`Step ${index + 1} is the dependency install`}
+                      checked={step.installsDependencies}
+                      disabled={readOnly}
+                      onCheckedChange={(checked) => changeStep(index, { installsDependencies: checked === true })}
+                    />
+                    Dependency install
+                  </label>
+                  <HelpTip label="About dependency install">
+                    The agent's readiness check counts this step's last run as proof the worktree's dependencies are installed, instead of looking
+                    for a node_modules folder.
+                  </HelpTip>
+                </span>
+                <span className="ml-auto flex items-center gap-1">
+                  <RowBadge state={state} />
+                  {!readOnly && (
+                    <>
+                      <Button size="icon-sm" variant="ghost" aria-label={`Move step ${label(step, index)} up`} disabled={index === 0} onClick={() => move(index, -1)}>
+                        <ArrowUp />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Move step ${label(step, index)} down`}
+                        disabled={index === steps.length - 1}
+                        onClick={() => move(index, 1)}
+                      >
+                        <ArrowDown />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Remove step ${label(step, index)}`}
+                        onClick={() => setSteps(steps.filter((_, at) => at !== index))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="sm:pl-[1.75rem]">
+                <FieldError problems={field(index, "timeoutSeconds")} />
+              </div>
+            </div>
+          );
+        })
+      )}
+      {!readOnly && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setSteps([...steps, { name: "", command: "", timeoutSeconds: "", installsDependencies: false }])}
+        >
+          <Plus />
+          Add step
+        </Button>
+      )}
+      {steps.length > 0 && <SetupBudget form={draft.setup} problems={at(problems, (problem) => problem.kind === "setupTotal")} />}
+    </div>
+  );
+}
+
+/** Each step's share of the time the whole setup may take, as one stacked bar. */
+function SetupBudget({ form, problems }: { form: SetupForm; problems: string[] }) {
+  const budget = setupBudget(form);
+  // Over the cap the bar is scaled to the total, so every step still shows its share.
+  const scale = Math.max(budget.total, budget.max);
+  return (
+    <div className="space-y-1">
+      <div className="flex h-2 gap-px overflow-hidden rounded-full bg-muted" aria-hidden>
+        {budget.segments.map((segment, index) => (
+          <div
+            key={index}
+            className={cn(budget.over ? "bg-status-bad" : index % 2 === 0 ? "bg-status-info" : "bg-status-info/55")}
+            style={{ width: `${(segment.seconds / scale) * 100}%` }}
+            title={`${segment.name || `step ${index + 1}`}: ${segment.seconds} s`}
+          />
+        ))}
+      </div>
+      <p className={cn("text-xs", budget.over ? TONE_TEXT.bad : "text-muted-foreground")}>
+        {budget.segments.map((segment, index) => `${segment.name || `step ${index + 1}`} ${segment.seconds} s`).join(" · ")}
+        {" · "}
+        {budget.over ? `${budget.total - budget.max} s over the ${budget.max} s limit` : `${budget.max - budget.total} s left of ${budget.max} s`}
+      </p>
+      {problems.length > 0 && !budget.over && <FieldError problems={problems} />}
+    </div>
+  );
+}
+
+function WorktreeTable({ model }: { model: SettingsModel }) {
+  if (model.rows === null) {
+    return (
+      <Alert className="bg-transparent">
+        <TriangleAlert className={TONE_TEXT.warn} />
+        <AlertTitle>The worktrees could not be listed</AlertTitle>
+        <AlertDescription>
+          <p className="whitespace-pre-wrap">{model.worktreesProblem}</p>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Worktree</TableHead>
+          <TableHead>Branch</TableHead>
+          <TableHead>Loop</TableHead>
+          <TableHead>Use</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {model.rows.length === 0 ? (
+          <TableRow>
+            <TableCell colSpan={4} className="text-muted-foreground">
+              No worktrees.
+            </TableCell>
+          </TableRow>
+        ) : (
+          model.rows.map((row) => (
+            <TableRow key={row.path}>
+              <TableCell className="min-w-48 font-mono text-xs break-all whitespace-normal">{row.path}</TableCell>
+              <TableCell className={cn("font-mono text-xs", row.branch === "detached" && "text-muted-foreground")}>{row.branch}</TableCell>
+              <TableCell>{row.loop ?? <Absent />}</TableCell>
+              <TableCell>
+                <span className="inline-flex items-center gap-1.5">
+                  <Dot tone={row.tone} />
+                  <span className={TONE_TEXT[row.tone]}>{row.use}</span>
+                </span>
+                {row.detail !== null && <div className="text-xs text-muted-foreground">{row.detail}</div>}
+              </TableCell>
+            </TableRow>
+          ))
+        )}
+      </TableBody>
+    </Table>
+  );
+}
+
+/**
+ * Prunes git's registration of worktrees whose directory is gone (#696): a
+ * stale registration makes `git worktree add` refuse that path. Shown beside
+ * the list, and only when there is one to prune (or an answer to show). The
+ * server re-checks each path and skips an orphaned (locked) worktree or one a
+ * loop runs in, so the outcome lists what it skipped and why.
+ */
+function CleanUpWorktrees({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
+  const candidates = cleanUpCandidates(view);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<Said | null>(null);
+  const [outcome, setOutcome] = useState<CleanUpOutcome | null>(null);
+  const command = useCommand("/api/settings/worktrees/cleanup");
+  const why = cleanUpWhy(command.why, candidates.length);
+  if (candidates.length === 0 && failure === null && outcome === null) return null;
+  const count = candidates.length;
+  return (
+    <section className="space-y-2" aria-label="Clean up worktrees">
+      {count > 0 && (
+        <Alert className="border-status-warn/40 bg-status-warn/[0.04]">
+          <TriangleAlert className={TONE_TEXT.warn} />
+          <AlertTitle className="flex items-center gap-1.5">
+            {count === 1 ? "1 registration points at a folder that is gone" : `${count} registrations point at folders that are gone`}
+            <HelpTip label="About cleaning up worktrees">
+              A stale registration makes git worktree add refuse that path. Clean up removes only git's registration; an orphaned (locked)
+              worktree and one a loop runs in are never touched. A checkout on a volume that is not mounted reads as gone too: lock it with git
+              worktree lock to keep it.
+            </HelpTip>
+          </AlertTitle>
+          <AlertDescription className="space-y-2">
+            <WorktreeList entries={candidates} />
+            {!command.disabled && (
+              <Confirming
+                label="Clean up…"
+                confirm={cleanUpConfirmLabel(count)}
+                busy={busy}
+                unavailable={count === 0}
+                why={why}
+                onConfirm={async () => {
+                  setBusy(true);
+                  setFailure(null);
+                  setOutcome(null);
+                  const paths = candidates.map((candidate) => candidate.path);
+                  const result = await command.send<CleanUpWorktreesResult>({ paths, confirm: true });
+                  setBusy(false);
+                  if (!result.ok) {
+                    setFailure(shown(result.error));
+                    return;
+                  }
+                  if (result.value !== null) setOutcome(cleanUpOutcome(result.value, paths));
+                  reload();
+                }}
+              />
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {failure && <Answer notice={failure} />}
+      {outcome && (
+        <div className="space-y-2">
+          <Answer notice={outcome.notice} />
+          {outcome.pruned.length > 0 && <WorktreeList title="Pruned:" entries={outcome.pruned} />}
+          {outcome.skipped.length > 0 && <WorktreeList title="Skipped:" entries={outcome.skipped} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorktreeList({ title, entries }: { title?: string; entries: { path: string; branch: string | null; reason?: string }[] }) {
+  return (
+    <div className="space-y-1 text-xs">
+      {title !== undefined && <p className="text-muted-foreground">{title}</p>}
+      <ul className="list-disc space-y-0.5 pl-4">
+        {entries.map((entry) => (
+          <li key={entry.path}>
+            <span className="font-mono">{entry.path}</span>
+            {entry.branch !== null && <span className="text-muted-foreground"> ({entry.branch})</span>}
+            {entry.reason !== undefined && <span className="text-muted-foreground">: {entry.reason}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
+
+/** The folder lives in the registry, not in the config, so it saves on its own rather than through the config PR. */
 function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
   const [draft, setDraft] = useState<string>(() => worktreesFormFromView(view));
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
@@ -1073,146 +1260,304 @@ function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: 
   };
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-sm font-semibold">Agent worktrees</h2>
-      <div className="space-y-1.5">
-        <Label htmlFor="settings-worktrees-folder">Folder</Label>
-        <Input
-          id="settings-worktrees-folder"
-          className="font-mono"
-          value={draft}
-          // Disabled with Save on the remote page, so the whole form reads as unavailable there.
-          disabled={setting.disabled}
-          placeholder={view.defaultWorktreesDir}
-          onChange={(event) => change(event.target.value)}
-        />
-      </div>
-      {problems.length > 0 && (
-        <ul className={cn("list-disc space-y-0.5 pl-4 text-xs", TONE_TEXT.bad)}>
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">
-        New agent worktrees are created here as <span className="font-mono">{"<agent>-loop"}</span>. Existing worktrees stay where they are; changing the
-        folder only affects worktrees created after the change.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={edit === null || problems.length > 0 || save.kind === "saving" || setting.disabled}
-          title={setting.why ?? undefined}
-          onClick={() => {
-            if (edit !== null && problems.length === 0) void commit(edit);
-          }}
-        >
-          {save.kind === "saving" ? "Saving…" : "Save"}
-        </Button>
-        {!view.worktreesDefault && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={save.kind === "saving" || setting.disabled}
-            title={setting.why ?? undefined}
-            onClick={() => void commit({ folder: null })}
-          >
-            Use default
-          </Button>
-        )}
-        <LocalOnlyNote route="/api/settings/worktrees" />
-        {save.kind === "done" && <span className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</span>}
-        {save.kind === "refused" && (
-          // A div, not a span: the refusal's problems are a list.
-          <div className={cn("text-xs", TONE_TEXT.bad)}>
-            Not saved: <CommandNotice error={save.error} />
+    <div className="space-y-1.5">
+      <Label htmlFor="settings-worktrees-folder" className="flex items-center gap-1.5">
+        Agent worktrees folder
+        <HelpTip label="About the agent worktrees folder">
+          New agent worktrees are created here as &lt;agent&gt;-loop. Existing worktrees stay where they are; a change only affects worktrees
+          created after it. It is this machine's setting, saved at once, not a config PR.
+        </HelpTip>
+      </Label>
+      {setting.disabled ? (
+        <p className="font-mono text-xs leading-6">
+          {view.worktreesDir}
+          {view.worktreesDefault && <span className="font-sans text-muted-foreground"> (default)</span>}
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id="settings-worktrees-folder"
+              className="min-w-64 flex-1 font-mono"
+              value={draft}
+              placeholder={view.defaultWorktreesDir}
+              aria-invalid={problems.length > 0}
+              onChange={(event) => change(event.target.value)}
+            />
+            <Button
+              size="sm"
+              disabled={edit === null || problems.length > 0 || save.kind === "saving"}
+              onClick={() => {
+                if (edit !== null && problems.length === 0) void commit(edit);
+              }}
+            >
+              {save.kind === "saving" ? "Saving…" : "Save"}
+            </Button>
+            {!view.worktreesDefault && (
+              <Button size="sm" variant="outline" disabled={save.kind === "saving"} onClick={() => void commit({ folder: null })}>
+                Use default
+              </Button>
+            )}
           </div>
-        )}
-      </div>
+          <FieldError problems={problems} />
+          {save.kind === "done" && <p className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</p>}
+          {save.kind === "refused" && (
+            // A div, not a p: the refusal's problems are a list.
+            <div className={cn("text-xs", TONE_TEXT.bad)}>
+              Not saved: <CommandNotice error={save.error} />
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
-function Fields({ fields }: { fields: SettingsField[] }) {
-  return (
-    <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
-      {fields.map((field) => (
-        <div key={field.label} className="contents">
-          <dt className="text-muted-foreground">{field.label}</dt>
-          <dd className={cn("min-w-0 break-all", field.mono && "font-mono text-xs leading-5")}>{field.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+/* ------------------------------------------------------------ Prompts */
 
-function OverviewBody({ model }: { model: SettingsModel }) {
+/** Read-only: a fragment changes by a PR to the project, not from here. */
+function Prompts({ project }: { project: string }) {
+  const prompts = useProjectPrompts(project);
+  const read = prompts.read;
+  const [role, setRole] = useState<string | null>(null);
+  const model = read.state === "loading" || read.data === null ? null : promptsModel(read.data, role);
   return (
     <div className="space-y-4">
-      {model.fields === null ? (
-        <Alert className="bg-transparent">
-          <TriangleAlert className={TONE_TEXT.warn} />
-          <AlertTitle>The project config has problems</AlertTitle>
+      {read.state === "loading" ? (
+        <div className="space-y-3">
+          <Skeleton className="h-16" />
+          <Skeleton className="h-40" />
+        </div>
+      ) : read.state === "error" && read.data === null ? (
+        <Alert variant="destructive" className="bg-transparent">
+          <CircleAlert />
+          <AlertTitle>The prompts could not be read</AlertTitle>
           <AlertDescription>
-            <ul className="list-disc space-y-0.5 pl-4">
-              {model.problems.map((problem, at) => (
-                <li key={`${at}:${problem}`} className="whitespace-pre-wrap">
-                  {problem}
-                </li>
-              ))}
-            </ul>
+            <p className="whitespace-pre-wrap">{read.message}</p>
           </AlertDescription>
         </Alert>
-      ) : (
-        <Fields fields={model.fields} />
-      )}
-      <Fields fields={model.location} />
-      {model.rows === null ? (
-        <Alert className="bg-transparent">
-          <TriangleAlert className={TONE_TEXT.warn} />
-          <AlertTitle>The worktrees could not be listed</AlertTitle>
-          <AlertDescription>
-            <p className="whitespace-pre-wrap">{model.worktreesProblem}</p>
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Worktree</TableHead>
-              <TableHead>Branch</TableHead>
-              <TableHead>Loop</TableHead>
-              <TableHead>Use</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {model.rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground">
-                  No worktrees.
-                </TableCell>
-              </TableRow>
+      ) : model === null ? null : (
+        <>
+          {model.problems.length > 0 && (
+            <Alert className="bg-transparent">
+              <TriangleAlert className={TONE_TEXT.warn} />
+              <AlertTitle>The prompts have problems</AlertTitle>
+              <AlertDescription>
+                <ul className="list-disc space-y-0.5 pl-4">
+                  {model.problems.map((problem, index) => (
+                    <li key={`${index}:${problem}`} className="whitespace-pre-wrap">
+                      {problem}
+                    </li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
+          <div className="space-y-2">
+            <h4 className="text-xs font-medium text-muted-foreground">Fragments</h4>
+            {model.fragments.length === 0 ? (
+              <p className="text-xs text-muted-foreground">The config names no prompt fragments.</p>
             ) : (
-              model.rows.map((row) => (
-                <TableRow key={row.path}>
-                  <TableCell className="font-mono text-xs">{row.path}</TableCell>
-                  <TableCell className={cn("font-mono text-xs", row.branch === "detached" && "text-muted-foreground")}>
-                    {row.branch}
-                  </TableCell>
-                  <TableCell>{row.loop ?? <Absent />}</TableCell>
-                  <TableCell>
-                    <span className="inline-flex items-center gap-1.5">
-                      <Dot tone={row.tone} />
-                      <span className={TONE_TEXT[row.tone]}>{row.use}</span>
-                    </span>
-                    {row.detail !== null && <div className="text-xs text-muted-foreground">{row.detail}</div>}
-                  </TableCell>
-                </TableRow>
+              model.fragments.map((fragment) => (
+                <PromptSource key={`${fragment.label}:${fragment.path}`} title={fragment.label} path={fragment.path} body={fragment.body} />
               ))
             )}
-          </TableBody>
-        </Table>
+          </div>
+          <div className="space-y-2">
+            <h4 className="text-xs font-medium text-muted-foreground">Rendered prompt</h4>
+            {model.chosen === null ? (
+              <p className="text-xs text-muted-foreground">No role to render: the roster names no loops.</p>
+            ) : (
+              <>
+                <Tabs value={model.chosen.id} onValueChange={setRole}>
+                  <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Render the prompt of">
+                    {model.options.map((option) => (
+                      <TabsTrigger key={option.id} value={option.id} className="h-7 flex-none px-2.5">
+                        {option.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+                <PromptSource title={model.chosen.label} path={null} body={model.chosen.body} />
+              </>
+            )}
+          </div>
+        </>
       )}
     </div>
+  );
+}
+
+/** A fragment or render as Markdown source: there is no renderer here, and the source is what the agent reads. */
+function PromptSource({ title, path, body }: { title: string; path: string | null; body: PromptBody }) {
+  const heading = (
+    <span className="flex flex-wrap items-baseline gap-x-2">
+      <span className="font-medium">{title}</span>
+      {path !== null && <span className="font-mono text-muted-foreground">{path}</span>}
+    </span>
+  );
+  if (body.kind !== "text") {
+    return (
+      <div className="rounded-md border px-3 py-2 text-xs">
+        {heading}
+        {body.kind === "missing" ? (
+          <p className={cn("mt-1 font-medium", TONE_TEXT.bad)}>missing: the config names this file, but it does not exist</p>
+        ) : (
+          <p className={cn("mt-1 whitespace-pre-wrap", TONE_TEXT.bad)}>{body.text}</p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <details className="rounded-md border text-xs">
+      <summary className="cursor-pointer px-3 py-2">{heading}</summary>
+      <pre className="max-h-96 overflow-auto border-t px-3 py-2 font-mono whitespace-pre-wrap">{body.text}</pre>
+    </details>
+  );
+}
+
+/* ------------------------------------------------- the pending changes */
+
+/**
+ * The foot of the page while the draft holds changes: how many, a way to
+ * throw them away, and the review that sends them as one PR. After a send it
+ * keeps the answer (the PR link, or why not) until it is dismissed.
+ */
+function PendingBar({
+  edit,
+  count,
+  labels,
+  problems,
+  loose,
+  sent,
+  onDismiss,
+  onDiscard,
+  onReview,
+}: {
+  edit: boolean;
+  count: number;
+  labels: string[];
+  problems: number;
+  loose: FieldProblem[];
+  sent: Sent | null;
+  onDismiss: () => void;
+  onDiscard: () => void;
+  onReview: () => void;
+}) {
+  if (!edit && sent === null) return null;
+  return (
+    <div className="sticky bottom-4 z-10 space-y-2">
+      {sent !== null && (
+        <div
+          role="status"
+          className={cn(
+            "flex items-start gap-2 rounded-md border bg-popover px-3 py-2 text-xs shadow-md",
+            sent.kind === "refused" || sent.notice.tone === "bad" ? "border-status-bad/50" : sent.notice.tone === "warn" ? "border-status-warn/50" : "border-status-good/50",
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            {sent.kind === "refused" ? (
+              <div className={TONE_TEXT.bad}>
+                Not proposed: <CommandNotice error={sent.error} />
+              </div>
+            ) : (
+              <span className={cn("whitespace-pre-line", TONE_TEXT[sent.notice.tone])}>
+                {sent.notice.text}{" "}
+                {sent.notice.url && (
+                  <a className="inline-flex items-center gap-1 underline" href={sent.notice.url} target="_blank" rel="noreferrer">
+                    Open the PR
+                    <ExternalLink className="size-3" />
+                  </a>
+                )}
+              </span>
+            )}
+          </div>
+          <Button size="icon-xs" variant="ghost" aria-label="Dismiss" onClick={onDismiss}>
+            <X />
+          </Button>
+        </div>
+      )}
+      {edit && (
+        <div className="rounded-md border bg-popover px-3 py-2 shadow-md">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+            <span className="rounded-sm border border-status-warn/50 px-1.5 py-0.5 font-medium text-status-warn">
+              {count === 1 ? "1 change" : `${count} changes`}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{labels.join(" · ")}</span>
+            {problems > 0 && <span className={TONE_TEXT.bad}>{problems === 1 ? "Fix 1 problem first" : `Fix ${problems} problems first`}</span>}
+            <Button size="sm" variant="ghost" onClick={onDiscard}>
+              Discard
+            </Button>
+            <Button size="sm" disabled={problems > 0} onClick={onReview}>
+              <GitPullRequest />
+              Review and open PR
+            </Button>
+          </div>
+          {loose.length > 0 && <FieldError problems={loose.map((problem) => problem.text)} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReviewDialog({
+  open,
+  onOpenChange,
+  view,
+  rows,
+  pending,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  view: ProjectSettingsView;
+  rows: ReturnType<typeof settingsChangeRows>;
+  pending: boolean;
+  onConfirm: () => void;
+}) {
+  const base = view.config?.baseBranch ?? "the base branch";
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-4 sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Open one config PR</DialogTitle>
+          <DialogDescription>
+            Against <span className="font-mono">{base}</span>. It applies once the PR is merged and the loops are restarted.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="max-h-[50vh] space-y-3 overflow-auto">
+          {rows.map((row) => (
+            <div key={row.key} className="space-y-1">
+              <p className="text-sm font-medium">{row.label}</p>
+              {row.reordered ? (
+                <p className="text-xs text-muted-foreground">Same entries, new order.</p>
+              ) : (
+                <ul className="space-y-0.5 font-mono text-xs">
+                  {row.removed.map((line) => (
+                    <li key={`-${line}`} className={cn("break-all", TONE_TEXT.bad)}>
+                      - {line}
+                    </li>
+                  ))}
+                  {row.added.map((line) => (
+                    <li key={`+${line}`} className={cn("break-all", TONE_TEXT.good)}>
+                      + {line}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button disabled={pending || rows.length === 0} onClick={onConfirm}>
+            <GitPullRequest />
+            {pending ? "Opening…" : `Open PR against ${base}`}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
