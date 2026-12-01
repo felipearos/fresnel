@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { COMMAND_SURFACE, RalphContractError, narrowPullStatuses, pullState } from "./adapter";
+import { COMMAND_SURFACE, RalphContractError, narrowPullRows, narrowPullStatuses, pullState } from "./adapter";
 
 const run = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion });
 const commit = (context: string, state: string) => ({ context, state });
@@ -67,5 +67,52 @@ describe("narrowing gh pr list to one status per ticket", () => {
       expect(surface.args.slice(0, 2)).toEqual(["pr", "list"]);
       for (const verb of ["merge", "edit", "close", "ready", "comment", "review"]) expect(surface.args).not.toContain(verb);
     }
+  });
+});
+
+describe("narrowing the open gh pr list to the side panel's rows", () => {
+  it("keeps every open PR in gh's order, with its standing, review and size", () => {
+    const open = [
+      {
+        number: 812,
+        title: "Retry the poster fetch",
+        isDraft: false,
+        headRefName: "ralph/142-poster-retry",
+        author: { login: "rafa-bot" },
+        reviewDecision: "CHANGES_REQUESTED",
+        additions: 84,
+        deletions: 12,
+        updatedAt: "2026-12-01T19:00:00Z",
+        closingIssuesReferences: [{ number: 142 }],
+        statusCheckRollup: [run("typecheck", "COMPLETED", "FAILURE")],
+      },
+      { number: 801, isDraft: true, closingIssuesReferences: [], statusCheckRollup: [] },
+    ];
+    expect(narrowPullRows(open)).toEqual([
+      {
+        number: 812,
+        title: "Retry the poster fetch",
+        state: "failing",
+        draft: false,
+        head: "ralph/142-poster-retry",
+        author: "rafa-bot",
+        review: "changes-requested",
+        additions: 84,
+        deletions: 12,
+        closes: [142],
+        updatedAt: "2026-12-01T19:00:00Z",
+      },
+      { number: 801, title: "", state: "open", draft: true, head: "", author: null, review: null, additions: 0, deletions: 0, closes: [], updatedAt: null },
+    ]);
+  });
+
+  it("reads an empty or unknown review decision as none", () => {
+    expect(narrowPullRows([{ number: 1, reviewDecision: "" }])[0]?.review).toBeNull();
+    expect(narrowPullRows([{ number: 1, reviewDecision: "SOMETHING_NEW" }])[0]?.review).toBeNull();
+  });
+
+  it("throws on a drifted shape rather than drawing a guess", () => {
+    expect(() => narrowPullRows({})).toThrow(RalphContractError);
+    expect(() => narrowPullRows([{ number: "x" }])).toThrow(RalphContractError);
   });
 });

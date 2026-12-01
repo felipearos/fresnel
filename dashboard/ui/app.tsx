@@ -22,6 +22,7 @@ import {
   FlaskConical,
   Lightbulb,
   ListTodo,
+  PanelRight,
   RotateCcw,
   Tag,
   TriangleAlert,
@@ -143,6 +144,10 @@ import { SetupPanel } from "./setup";
 import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
+import { useDefaultLayout } from "react-resizable-panels";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { isTyping, ProjectSidePanel, usePanelState } from "./side-panel";
+import { PAGE_MIN_SIZE, PANEL_SIZE } from "./side-panel-model";
 import {
   type Tone,
   toneOf,
@@ -1989,6 +1994,20 @@ function ProjectApp({
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
+  // The side panel: per-project tabs, and the split's width remembered across visits.
+  const [panel, setPanel] = usePanelState(project);
+  const panelOpen = panel.open && screen.page !== "factory";
+  const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
+  const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "]" && !event.metaKey && !event.ctrlKey && !event.altKey && !isTyping(event.target)) {
+        setPanel((current) => ({ ...current, open: !current.open }));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setPanel]);
 
   return (
     <ProjectSleepsContext.Provider value={sleeps}>
@@ -2014,7 +2033,7 @@ function ProjectApp({
             go={go}
             onSent={refresh}
           />
-          <SidebarInset>
+          <SidebarInset className="h-svh overflow-hidden">
             <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
               {screen.page !== "factory" && (
@@ -2040,6 +2059,17 @@ function ProjectApp({
                   <ProjectSleepToggle project={project} />
                   {/* Verifier, Sentinel and Difficulty routing, each with its state, behind one button. */}
                   <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={cn("size-8", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
+                    aria-label="Toggle side panel"
+                    aria-pressed={panelOpen}
+                    title="Tickets and pull requests  ]"
+                    onClick={() => setPanel((current) => ({ ...current, open: !current.open }))}
+                  >
+                    <PanelRight className="size-4" />
+                  </Button>
                 </div>
               )}
             </header>
@@ -2052,6 +2082,13 @@ function ProjectApp({
                 snapshotAt={feed.state === "ready" ? (feed.snapshotAt ?? null) : null}
               />
             )}
+            <ResizablePanelGroup
+              orientation="horizontal"
+              className="min-h-0 flex-1"
+              defaultLayout={split.defaultLayout}
+              onLayoutChanged={split.onLayoutChanged}
+            >
+              <ResizablePanel id="page" minSize={PAGE_MIN_SIZE} className="flex min-w-0 flex-col overflow-y-auto">
             <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
               {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
               <ProjectPageContext.Provider value={page}>
@@ -2063,6 +2100,23 @@ function ProjectApp({
                 its next iteration boundary; the outcome shown is what the loop recorded.
               </footer>
             </div>
+              </ResizablePanel>
+              {panelOpen && (
+                <>
+                  <ResizableHandle />
+                  <ResizablePanel
+                    id="side"
+                    defaultSize={PANEL_SIZE.default}
+                    minSize={PANEL_SIZE.min}
+                    maxSize={PANEL_SIZE.max}
+                    groupResizeBehavior="preserve-pixel-size"
+                    className="min-w-0"
+                  >
+                    <ProjectSidePanel project={project} repoUrl={repoUrl} state={panel} setState={setPanel} />
+                  </ResizablePanel>
+                </>
+              )}
+            </ResizablePanelGroup>
           </SidebarInset>
         </SidebarProvider>
       </BridgeContext.Provider>

@@ -29,3 +29,8 @@ export function issueHref(repoUrl: string | null | undefined, issue: number): st
 export function issueRef(issue: number): string {
   return `${current?.prefix ?? "#"}${issue}`;
 }
+
+/** Which tracker the page's tickets live in; GitHub until a snapshot says otherwise. */
+export function trackerKind(): TrackerLinkView["kind"] {
+  return current?.kind ?? "github";
+}

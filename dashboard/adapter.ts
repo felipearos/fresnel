@@ -91,7 +91,9 @@ import {
   type FrontierTreeNode,
   type FrontierView,
   type PullState,
+  type PullRowView,
   type PullStatusView,
+  type ReviewDecision,
   TRIAGE_BUCKETS,
   TRIAGE_MAX_WRITES_DEFAULT,
   triagers,
@@ -139,6 +141,7 @@ export const COMMAND_SURFACE = {
   trackerIssues: { contract: "tracker", script: "tracker.ts", args: ["list", "--json", "--limit", "1000"] },
   // Where each ticket's PR stands, for the backlog's PR chips: the open PRs
   // with their checks, and the recently merged ones. Both read-only lists.
+  // The open list also carries what the side panel's PR rows draw.
   pullsOpen: {
     contract: "gh-pulls",
     command: "gh",
@@ -150,7 +153,7 @@ export const COMMAND_SURFACE = {
       "--limit",
       "200",
       "--json",
-      "number,isDraft,closingIssuesReferences,statusCheckRollup",
+      "number,title,isDraft,headRefName,author,reviewDecision,additions,deletions,updatedAt,closingIssuesReferences,statusCheckRollup",
     ],
   },
   pullsMerged: {
@@ -715,6 +718,45 @@ export function narrowPullStatuses(open: unknown, merged: unknown): PullStatusVi
     mergedAt: typeof pr.mergedAt === "string" ? pr.mergedAt : null,
   }));
   return [...statuses.values()].sort((a, b) => a.issue - b.issue);
+}
+
+const REVIEW_OF: Record<string, ReviewDecision> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "changes-requested",
+  REVIEW_REQUIRED: "review-required",
+};
+
+/**
+ * Narrow the open `gh pr list` to the side panel's rows, in `gh`'s order
+ * (newest first). Only `number` is required: a field `gh` leaves out reads as
+ * empty rather than failing the list, since the rows are a convenience.
+ */
+export function narrowPullRows(open: unknown): PullRowView[] {
+  const contract = "gh-pulls";
+  if (!Array.isArray(open)) fail(contract, "$open", `expected an array, got ${describe(open)}`);
+  return open.map((entry, index) => {
+    const path = `$open[${index}]`;
+    const pr = asRecord(contract, path, entry);
+    const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+    const author = pr.author !== null && typeof pr.author === "object" ? (pr.author as Record<string, unknown>).login : null;
+    const closes = Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [];
+    return {
+      number: integer(contract, `${path}.number`, pr.number),
+      title: typeof pr.title === "string" ? pr.title : "",
+      state: pullState(Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []),
+      draft: pr.isDraft === true,
+      head: typeof pr.headRefName === "string" ? pr.headRefName : "",
+      author: typeof author === "string" ? author : null,
+      review: typeof pr.reviewDecision === "string" ? (REVIEW_OF[pr.reviewDecision] ?? null) : null,
+      additions: count(pr.additions),
+      deletions: count(pr.deletions),
+      closes: closes.flatMap((reference): number[] => {
+        const issue = reference !== null && typeof reference === "object" ? (reference as Record<string, unknown>).number : null;
+        return typeof issue === "number" && Number.isInteger(issue) ? [issue] : [];
+      }),
+      updatedAt: typeof pr.updatedAt === "string" ? pr.updatedAt : null,
+    };
+  });
 }
 
 /**
@@ -1848,15 +1890,20 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const pullsMergedSurface: CliSurface<unknown> = { ...COMMAND_SURFACE.pullsMerged, narrow: (value) => value, degrade: "any" };
 
   /** The PR-status chips beside the backlog; any failure costs only the chips. */
-  const pullsFor = async (root: string): Promise<PullStatusView[] | null> => {
+  const pullsFor = async (root: string): Promise<{ prs: PullStatusView[] | null; pulls: PullRowView[] | null }> => {
     const call = { cwd: root, env: baseEnv };
     const [open, merged] = await Promise.all([reader.read(pullsOpenSurface, call), reader.read(pullsMergedSurface, call)]);
-    if (open === null || merged === null) return null;
-    try {
-      return narrowPullStatuses(open, merged);
-    } catch {
-      return null;
-    }
+    const settle = <T>(narrow: () => T): T | null => {
+      try {
+        return narrow();
+      } catch {
+        return null;
+      }
+    };
+    return {
+      prs: open === null || merged === null ? null : settle(() => narrowPullStatuses(open, merged)),
+      pulls: open === null ? null : settle(() => narrowPullRows(open)),
+    };
   };
 
   /**
@@ -1880,7 +1927,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     frontierCache.get(root, async () => {
       // Read beside the census, not after it, and never able to fail it: a
       // PR read that errors costs the chips, not the backlog.
-      const [read, prs] = await Promise.all([
+      const [read, { prs, pulls }] = await Promise.all([
         // From the main checkout, so gh resolves the repo and no loop's
         // identity is picked up; the config from wherever one is. No
         // rate-limit patience: the script would sleep out a throttle past
@@ -1893,14 +1940,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         pullsFor(root),
       ]);
       if (read.view !== null) {
-        const fresh: FrontierRead = { ...read, prs, failedAt: null };
+        const fresh: FrontierRead = { ...read, prs, pulls, failedAt: null };
         lastGoodFrontier.set(root, fresh);
         return fresh;
       }
       const last = lastGoodFrontier.get(root);
-      if (last === undefined) return { ...read, prs, failedAt: null };
+      if (last === undefined) return { ...read, prs, pulls, failedAt: null };
       // The PR chips are separate reads: keep this refresh's when they read.
-      return { ...last, prs: prs ?? last.prs ?? null, problem: read.problem, failedAt: read.readAt };
+      return { ...last, prs: prs ?? last.prs ?? null, pulls: pulls ?? last.pulls ?? null, problem: read.problem, failedAt: read.readAt };
     });
 
   /**

@@ -992,6 +992,33 @@ export interface FrontierRead {
    * Absent or null is unknown, and the backlog then draws no PR state at all.
    */
   prs?: PullStatusView[] | null;
+  /**
+   * Every open pull request, newest first, for the side panel's PR list: the
+   * same `gh pr list` read as `prs`, kept whole instead of folded per ticket.
+   * Absent or null is unknown.
+   */
+  pulls?: PullRowView[] | null;
+}
+
+/** How GitHub's review decision reads on a PR row; null when none is required or given. */
+export const REVIEW_DECISIONS = ["approved", "changes-requested", "review-required"] as const;
+export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
+
+/** One open pull request, as the side panel lists it. */
+export interface PullRowView {
+  number: number;
+  title: string;
+  state: PullState;
+  draft: boolean;
+  /** The head branch: a loop's `ralph/<n>-…` or an operator's own. */
+  head: string;
+  author: string | null;
+  review: ReviewDecision | null;
+  additions: number;
+  deletions: number;
+  /** The tickets it closes, from `closingIssuesReferences`. */
+  closes: number[];
+  updatedAt: string | null;
 }
 
 /**
