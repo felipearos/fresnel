@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import {
   LOCK_WAIT_MS,
   journalCachePath,
   readJournalCache,
+  removeLockIf,
   withJournalCache,
   writeJournalCache,
   type CacheIo,
@@ -102,5 +103,30 @@ describe("journal cache", () => {
     expect(sleeps()).toBe(0);
     expect(readJournalCache(path, COMMIT)).toEqual(ENTRIES);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  it("never deletes a fresh lock that replaced the stale one two readers saw", () => {
+    const path = cachePath(); const lock = holdLock(path);
+    const old = (Date.now() - 2 * LOCK_STALE_MS) / 1000; utimesSync(lock, old, old);
+    const stale = (_body: string, mtimeMs: number) => Date.now() - mtimeMs > LOCK_STALE_MS;
+    // Reader A removes the stale lock and takes its own; reader B, which
+    // judged the same old lock stale, then tries to remove "it".
+    expect(removeLockIf(lock, stale)).toBe("removed");
+    writeFileSync(lock, "reader-a");
+    expect(removeLockIf(lock, stale)).toBe("kept");
+    expect(readFileSync(lock, "utf8")).toBe("reader-a");
+    expect(readdirSync(join(lock, "..")).filter((name) => name.endsWith(".aside"))).toEqual([]);
+  });
+
+  it("leaves another reader's lock in place when its own was taken over", () => {
+    const path = cachePath(); const lock = path.replace(/\.json$/, ".lock");
+    const read = vi.fn(() => { writeFileSync(lock, "another-reader"); return { entries: ENTRIES, complete: true }; });
+    expect(withJournalCache(path, COMMIT, read)).toEqual(ENTRIES);
+    expect(readFileSync(lock, "utf8")).toBe("another-reader");
+  });
+
+  it("reports a missing lock as gone", () => {
+    const path = cachePath();
+    expect(removeLockIf(path.replace(/\.json$/, ".lock"), () => true)).toBe("gone");
   });
 });

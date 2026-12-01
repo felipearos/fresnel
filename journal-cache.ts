@@ -12,7 +12,7 @@
  * mid-read waits a bounded ~3 s, then reads git itself (house rule 1).
  */
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** One cached journal entry; the shape of `observe.ts`'s `JournalEntry`. */
@@ -96,15 +96,45 @@ export function writeJournalCache(path: string, commit: string, entries: readonl
 
 type Lock = "taken" | "held" | "unavailable";
 
-const takeLock = (lock: string): Lock => {
+/** A token unique to one acquisition, written into the lock it took. */
+const lockToken = (): string => `${process.pid}.${Math.random().toString(36).slice(2)}`;
+
+const takeLock = (lock: string, token: string): Lock => {
   try {
     mkdirSync(dirname(lock), { recursive: true });
-    closeSync(openSync(lock, "wx"));
+    const fd = openSync(lock, "wx");
+    try { writeSync(fd, token); } finally { closeSync(fd); }
     return "taken";
   } catch (error) {
     return (error as { code?: unknown }).code === "EEXIST" ? "held" : "unavailable";
   }
 };
+
+/**
+ * Remove `lock` only if `owned` says the file found there is the one to
+ * remove. Checking a path and then unlinking it is a race: between the two,
+ * another reader may have replaced the lock with its own, and the unlink
+ * would delete that one. So the file is first renamed aside (atomic: we now
+ * hold exactly one inode), judged there, and linked back when it is not ours
+ * to remove (link never clobbers a lock taken meanwhile). "gone" means no
+ * lock was there; "kept" means one was, and it was put back.
+ */
+export function removeLockIf(lock: string, owned: (body: string, mtimeMs: number) => boolean): "removed" | "kept" | "gone" {
+  const aside = `${lock}.${lockToken()}.aside`;
+  try {
+    renameSync(lock, aside);
+  } catch (error) {
+    return (error as { code?: unknown }).code === "ENOENT" ? "gone" : "kept";
+  }
+  let remove = false;
+  try { remove = owned(readFileSync(aside, "utf8"), statSync(aside).mtimeMs); } catch { /* unreadable: put it back */ }
+  if (!remove) {
+    // EEXIST: a reader took the lock while ours was aside; both read git once.
+    try { linkSync(aside, lock); } catch { /* bounded: a duplicate read */ }
+  }
+  try { unlinkSync(aside); } catch { /* already gone */ }
+  return remove ? "removed" : "kept";
+}
 
 /**
  * The journal at `commit`: from the cache when a reader already wrote it,
@@ -123,19 +153,18 @@ export function withJournalCache(
   const hit = readJournalCache(path, commit);
   if (hit) return hit;
   const lock = path.replace(/\.json$/, ".lock");
-  let state = takeLock(lock);
+  const token = lockToken();
+  let state = takeLock(lock, token);
   if (state === "held") {
-    try {
-      if (io.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-        unlinkSync(lock);
-        state = takeLock(lock);
-      }
-    } catch {
-      // The holder finished between our open and stat: its file may be there.
+    // Judge staleness on the file we moved aside, never on the path: two
+    // readers that both saw one stale lock must not delete each other's.
+    const stale = removeLockIf(lock, (_body, mtimeMs) => io.now() - mtimeMs > LOCK_STALE_MS);
+    if (stale === "gone") {
+      // The holder finished between our open and the check: its file may be there.
       const done = readJournalCache(path, commit);
       if (done) return done;
-      state = takeLock(lock);
     }
+    if (stale !== "kept") state = takeLock(lock, token);
   }
   const holdAndRead = (): CachedJournalEntry[] => {
     try {
@@ -146,7 +175,8 @@ export function withJournalCache(
       if (result.complete) writeJournalCache(path, commit, result.entries);
       return result.entries;
     } finally {
-      try { unlinkSync(lock); } catch { /* already gone */ }
+      // Release only our own lock: a reader that took ours over as stale owns the path now.
+      removeLockIf(lock, (body) => body === token);
     }
   };
   if (state === "taken") return holdAndRead();
@@ -158,7 +188,7 @@ export function withJournalCache(
       if (waited) return waited;
       // The holder let go without writing (its read was incomplete or
       // failed): read now rather than sit out the rest of the wait.
-      const next = takeLock(lock);
+      const next = takeLock(lock, token);
       if (next === "taken") return holdAndRead();
       if (next === "unavailable") break;
     }
