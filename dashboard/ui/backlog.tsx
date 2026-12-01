@@ -8,7 +8,7 @@
  * this panel claims, and a stale or unreadable read says so rather than
  * showing an empty backlog.
  */
-import { createContext, useContext, useEffect, useId, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState, type MouseEvent } from "react";
 import { CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, UserRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { IssueLink, PullLink } from "./label";
+import { issueHref } from "./issue-link";
 import { Tip } from "./tip";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
@@ -754,6 +755,48 @@ function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held
 }
 
 /**
+ * A blocker named on a row, which jumps to that blocker's own row in the tree
+ * and flashes it, so a reader can follow a chain without leaving the page.
+ * A blocker the tree does not draw (closed, in another repo, or under a
+ * folded section) has no row to land on; then it opens the issue instead,
+ * as every other ticket number on the page does.
+ */
+function BlockerLink({ issue, repoUrl }: { issue: number; repoUrl: string | null }) {
+  const href = issueHref(repoUrl, issue);
+  const jump = (event: MouseEvent<HTMLAnchorElement>) => {
+    const tree = event.currentTarget.closest("[data-backlog-tree]");
+    const row = tree?.querySelector<HTMLElement>(`[data-issue="${issue}"]`);
+    // A modified click keeps the browser's own meaning: open the issue.
+    if (!row) {
+      if (href === null) event.preventDefault();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.animate(
+      [
+        { backgroundColor: "color-mix(in oklch, var(--status-info) 28%, transparent)" },
+        { backgroundColor: "transparent" },
+      ],
+      { duration: 1800, easing: "ease-out", delay: 250 },
+    );
+  };
+  return (
+    <a
+      href={href ?? undefined}
+      target={href ? "_blank" : undefined}
+      rel="noreferrer"
+      onClick={jump}
+      title={`Show #${issue} in the backlog`}
+      className="underline decoration-dotted underline-offset-4 hover:decoration-solid"
+    >
+      #{issue}
+    </a>
+  );
+}
+
+/**
  * Hang each occupied ticket under the ticket holding its staffing group,
  * when that holder is a root of the same spec. The script nests by
  * dependency only; on a page, "behind #1095" reads better as a subtree than
@@ -819,14 +862,15 @@ function TreeRow({
   // Under its holder, the position already says what the note would; and a
   // "PR #n" holder is what the PR chip already says, in colour.
   if (node.detail && !node.held && !(pull && node.detail === `PR #${pull.pr}`)) notes.push(node.detail);
-  const blockedBy = node.otherBlockers.length > 0 ? `← ${issues(node.otherBlockers)}` : null;
+  const blockedBy = node.otherBlockers.length > 0 ? node.otherBlockers : null;
   if (node.frees > 0) notes.push(`frees ${node.frees}`);
 
   return (
     <>
       <li
+        data-issue={node.number}
         className={cn(
-          "flex items-stretch gap-1.5 px-3 text-[13px] leading-6 hover:bg-muted/40",
+          "flex scroll-mt-4 items-stretch gap-1.5 px-3 text-[13px] leading-6 hover:bg-muted/40",
           node.state === "done" && "text-muted-foreground",
           node.state === "blocked" && "bg-status-bad/[0.06]",
         )}
@@ -887,7 +931,17 @@ function TreeRow({
           {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
           {(blockedBy !== null || notes.length > 0) && (
             <span className="ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground">
-              {blockedBy !== null && <span className="font-medium text-status-bad">blocked {blockedBy}</span>}
+              {blockedBy !== null && (
+                <span className="font-medium text-status-bad">
+                  blocked ←
+                  {blockedBy.map((blocker) => (
+                    <span key={blocker}>
+                      {" "}
+                      <BlockerLink issue={blocker} repoUrl={repoUrl} />
+                    </span>
+                  ))}
+                </span>
+              )}
               {blockedBy !== null && notes.length > 0 && " · "}
               {notes.join(" · ")}
             </span>
@@ -1016,7 +1070,7 @@ function Tree({ view, repoUrl }: { view: FrontierView; repoUrl: string | null })
           </span>
         ))}
       </p>
-      <div className="rounded-xl border">
+      <div className="rounded-xl border" data-backlog-tree>
         <ul className="divide-y">
           {live.map((group) => (
             <TreeGroupView key={group.spec!.number} group={group} repoUrl={repoUrl} reasons={reasons} dropped={dropped} />
