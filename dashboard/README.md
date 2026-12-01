@@ -1986,9 +1986,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   and the fleet at scale in `fleet.ts` (#102) — `storefront` (GitHub, five
   coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira). The
   engine caps the lists a long visit would grow (finished watches, sentinel
-  rows, a CI case's evidence), so a poll of the busy project stays small.
-  `sim.ts` holds what the simulations share (seeded streams, jitter, the loop and
-  control builders). `router.ts` answers the shell's `/api` reads from it, every view
+  rows, a CI case's evidence, each loop's notifications, the frontier's
+  merged PRs), so a poll of the busy project stays small, and a read
+  scoped to one project replays only that project. `sim.ts` holds
+  what the simulations share (seeded streams, jitter, the loop and control
+  builders). `router.ts` answers the shell's `/api` reads from it, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
   `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the

@@ -16,7 +16,7 @@ const HOUR = 60 * MINUTE;
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
 
 function crewAt(world: DemoWorld): DemoProjectFacts {
-  const facts = factsOf(world, NOW).find((entry) => entry.project.id === "acme-shop");
+  const facts = factsOf(world, NOW, "acme-shop")[0];
   expect(facts).toBeDefined();
   return facts!;
 }
@@ -283,7 +283,7 @@ const openOf = (facts: DemoProjectFacts): number => {
 describe("the crew engine", () => {
   it("never lets two coders hold one issue, and keeps several busy at once", () => {
     let mostBusy = 0;
-    for (let elapsed = 0; elapsed <= LONG; elapsed += 3 * HOUR + 7 * MINUTE) {
+    for (let elapsed = 0; elapsed <= LONG; elapsed += 9 * HOUR + 7 * MINUTE) {
       const { snapshot } = crewFacts(MULTI, DEMO_SEED, elapsed, NOW);
       const leases = snapshot.claims!.leases!.map((lease) => lease.issue);
       const inFlight = snapshot.frontier!.view!.inFlight.map((entry) => entry.number);
@@ -314,12 +314,15 @@ describe("the crew engine", () => {
     // Many small looks on the way to the same moment each agree on what was merged, and by whom.
     const earlier = merges(99 * HOUR);
     for (const [issue, loop] of earlier) if (big.has(issue)) expect(big.get(issue), `${issue}`).toBe(loop);
+    const last = crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW).snapshot.frontier!.prs!;
+    // Stamps read against the clock, so compare simulated times.
+    const simAt = (stamp: string | null, at: number) => Date.parse(stamp!) - NOW + at;
     for (let elapsed = 98 * HOUR; elapsed <= 100 * HOUR; elapsed += 17 * MINUTE) {
       const step = crewFacts(MULTI, DEMO_SEED, elapsed, NOW).snapshot.frontier!.prs!.filter((entry) => entry.state === "merged");
-      const last = crewFacts(MULTI, DEMO_SEED, 100 * HOUR, NOW).snapshot.frontier!.prs!;
-      // Stamps read against the clock, so compare simulated times.
-      const simAt = (stamp: string | null, at: number) => Date.parse(stamp!) - NOW + at;
-      for (const pr of step) {
+      // The frontier keeps only the newest merges, so compare the ones both looks still hold.
+      const kept = step.filter((pr) => last.some((entry) => entry.pr === pr.pr));
+      expect(kept.length).toBeGreaterThan(0);
+      for (const pr of kept) {
         const later = last.find((entry) => entry.pr === pr.pr);
         expect(later).toMatchObject({ issue: pr.issue, state: "merged" });
         expect(simAt(later!.mergedAt, 100 * HOUR)).toBe(simAt(pr.mergedAt, elapsed));

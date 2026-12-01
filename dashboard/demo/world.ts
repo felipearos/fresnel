@@ -204,12 +204,29 @@ export function elapsedOf(world: DemoWorld): number {
   return world.elapsedMs;
 }
 
+/** The crew engine's projects, in rail order after `tiny-cli`. */
+const CREW_SPECS = [ACME_SHOP, STOREFRONT, POCKET, LEDGER_API] as const;
+
+/** Every demo project's id, in rail order, without replaying any of them. */
+export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id)];
+
 /**
- * The project as the dashboard's adapter would read it at real time `nowMs`.
- * Every timestamp is stamped `nowMs - (elapsed - eventSimMs)`, so an event's
- * age reads in simulated time while the clock stays the caller's.
+ * The projects as the dashboard's adapter would read them at real time
+ * `nowMs`. Every timestamp is stamped `nowMs - (elapsed - eventSimMs)`, so an
+ * event's age reads in simulated time while the clock stays the caller's.
+ *
+ * `only` replays just the project with that id (none for an unknown id): a
+ * read scoped to one project must not pay for replaying the busy
+ * `storefront`, which at the age cap costs more than all the others together.
  */
-export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
+export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoProjectFacts[] {
+  const crew = CREW_SPECS.filter((spec) => only === undefined || spec.id === only).map((spec) => crewFacts(spec, world.seed, world.elapsedMs, nowMs));
+  if (only !== undefined && only !== PROJECT_ID) return crew;
+  return [tinyFacts(world, nowMs), ...crew];
+}
+
+/** `tiny-cli`'s facts: one coder, replayed from its schedule. */
+function tinyFacts(world: DemoWorld, nowMs: number): DemoProjectFacts {
   const elapsed = world.elapsedMs;
   const stamp = stamperOf(elapsed, nowMs);
   const now = stamp(elapsed);
@@ -353,10 +370,7 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   const project: ProjectView = { id: PROJECT_ID, path: "/home/demo/tiny-cli", addedAt: stamp(0), source: "local" };
   const setup: ProjectSetupView = { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
-  return [
-    { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null },
-    ...[ACME_SHOP, STOREFRONT, POCKET, LEDGER_API].map((spec) => crewFacts(spec, world.seed, elapsed, nowMs)),
-  ];
+  return { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null };
 }
 
 /**

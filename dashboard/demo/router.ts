@@ -36,7 +36,7 @@ import { readProjectHealth } from "../health";
 import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
-import { advance, createWorld, DEMO_SEED, DEMO_SPEED, factsOf, type DemoProjectFacts } from "./world";
+import { advance, createWorld, DEMO_PROJECT_IDS, DEMO_SEED, DEMO_SPEED, factsOf, type DemoProjectFacts } from "./world";
 
 /** Where the visitor's world is kept between visits; every call may throw (a full or blocked storage). */
 export interface DemoStore {
@@ -224,9 +224,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   let start: Origin = loaded ?? fresh();
   if (loaded === null) saveOrigin(store, start);
 
-  /** The world's facts at real time `nowMs`: replayed from the origin, never run backwards. */
-  const factsAt = (nowMs: number): DemoProjectFacts[] =>
-    factsOf(advance(createWorld(start.seed), Math.max(0, nowMs - start.origin) * speed), nowMs);
+  /** The world's facts at real time `nowMs`: replayed from the origin, never run backwards; `only` replays one project. */
+  const factsAt = (nowMs: number, only?: string): DemoProjectFacts[] =>
+    factsOf(advance(createWorld(start.seed), Math.max(0, nowMs - start.origin) * speed), nowMs, only).map((facts) => withCiHealth(facts, nowMs));
 
   /** One project-scoped row, answered from that project's facts. */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, search: URLSearchParams, nowMs: number): Promise<Response> => {
@@ -317,7 +317,6 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       start = fresh();
       saveOrigin(store, start);
     }
-    const all = factsAt(nowMs).map((facts) => withCiHealth(facts, nowMs));
     const scoped = SCOPED_API_PATH.exec(pathname);
     if (scoped !== null) {
       let id: string;
@@ -326,7 +325,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       } catch {
         return notFound();
       }
-      const facts = all.find((entry) => entry.project.id === id);
+      // Only the project asked for is replayed: a poll of one project never pays for the busy one.
+      const facts = factsAt(nowMs, id)[0];
       if (facts === undefined) return json({ error: "UnknownProject", message: `no project '${id}' in the demo` }, 404);
       const match = routeOf(`/api${scoped[2] ?? ""}`, "project");
       if (match === null) return notFound();
@@ -337,12 +337,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     const global = routeOf(pathname, "global");
     if (global !== null) {
       const row = pick(request, global);
-      return row instanceof Response ? row : globalRow(all, row, search, nowMs);
+      return row instanceof Response ? row : globalRow(factsAt(nowMs), row, search, nowMs);
     }
     // An unscoped project path means the first project, as the preview reads it.
     const match = routeOf(pathname, "project");
     if (match === null) return notFound();
     const row = pick(request, match);
-    return row instanceof Response ? row : projectRow(all[0]!, row, match, search, nowMs);
+    return row instanceof Response ? row : projectRow(factsAt(nowMs, DEMO_PROJECT_IDS[0])[0]!, row, match, search, nowMs);
   };
 }

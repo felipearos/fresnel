@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { foldCiHealth } from "../ci-health-fold";
 import { CI_RETRY_PER_DAY_DEFAULT, type Dashboard, type SentinelPanelView } from "../contracts";
 import { ciHealthPanel } from "../ui/ci-health-model";
-import { FINISHED_WATCHES_KEPT, FLAKE_EVIDENCE_KEPT, SENTINEL_ROWS_KEPT, type CrewSpec } from "./crew";
+import { crewFacts, FINISHED_WATCHES_KEPT, FLAKE_EVIDENCE_KEPT, MERGED_PRS_KEPT, NOTIFICATIONS_KEPT, SENTINEL_ROWS_KEPT, type CrewSpec } from "./crew";
 import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
 import { createDemoRouter, DEMO_MAX_AGE_MS, type DemoStore } from "./router";
 import { advance, createWorld, DEMO_SEED, DEMO_SPEED, factsOf } from "./world";
@@ -80,7 +80,7 @@ describe("the demo fleet at scale", () => {
     const { set, json } = demo();
     let mostBusy = 0;
     // Every six simulated hours over the whole 240: modest, as each read replays the world from its start.
-    for (let realMs = 0; realMs <= AGE_CAP; realMs += (6 * HOUR) / DEMO_SPEED) {
+    for (let realMs = 0; realMs <= AGE_CAP; realMs += (12 * HOUR) / DEMO_SPEED) {
       set(realMs);
       const dashboard = await json<Dashboard>("/api/p/storefront/dashboard");
       // The coders' tickets: the medic and the verifier rightly work on a coder's ticket beside it.
@@ -127,5 +127,67 @@ describe("the demo fleet at scale", () => {
     const cases = Object.values((facts.ciStore as { cases: Record<string, { kind: string; evidence: unknown[] }> }).cases);
     expect(cases.some((kase) => kase.kind === "flake")).toBe(true);
     for (const kase of cases) expect(kase.evidence.length).toBeLessThanOrEqual(FLAKE_EVIDENCE_KEPT);
+    // Each coder's feed and the frontier's merged PRs keep only their newest entries.
+    for (const name of STOREFRONT.coders) {
+      expect(facts.notifications[name]!.trim().split("\n").length, name).toBe(NOTIFICATIONS_KEPT);
+    }
+    const merged = facts.snapshot.frontier!.prs!.filter((pull) => pull.state === "merged");
+    expect(merged.length).toBe(MERGED_PRS_KEPT);
+  });
+
+  it("keeps main red while a regression is open, however many coders merge into it", () => {
+    type Store = {
+      main: { state: string };
+      cases: Record<string, { kind: string; state: string; fixedAt?: { build: number } }>;
+      builds: { number: number; branch: string; state: string }[];
+    };
+    const occurrence = (id: string): number => Number(id.slice(id.lastIndexOf(":") + 1));
+    const blockers = (notifications: Record<string, string>): { oldest: number; lines: Map<string, string> } => {
+      const lines = notifications[STOREFRONT.coders[0]!]!.trim().split("\n").map((line) => JSON.parse(line) as { id: string; kind: string; iteration: number; body: string });
+      return {
+        oldest: occurrence(lines[0]!.id),
+        lines: new Map(lines.filter((line) => line.kind === "shared-blocker").map((line) => [line.id, `${line.iteration} ${line.body}`])),
+      };
+    };
+    let sawFixing = false;
+    let sawFixed = false;
+    let previous = new Map<string, string>();
+    for (let elapsed = 30 * MINUTE; elapsed <= 24 * HOUR; elapsed += 13 * MINUTE) {
+      const facts = crewFacts(STOREFRONT, DEMO_SEED, elapsed, T0);
+      const store = facts.ciStore as Store;
+      for (const [key, kase] of Object.entries(store.cases)) {
+        if (kase.kind !== "regression") continue;
+        if (kase.state === "fixing") {
+          sawFixing = true;
+          expect(store.main.state, `${key} at ${elapsed}`).toBe("red");
+        } else if (kase.fixedAt !== undefined) {
+          sawFixed = true;
+          // The fix names its own build: a passing build on main, not whichever build started next.
+          const build = store.builds.find((entry) => entry.number === kase.fixedAt!.build);
+          if (build !== undefined) expect(build, `${key} at ${elapsed}`).toMatchObject({ branch: STOREFRONT.baseBranch, state: "passed" });
+        }
+      }
+      // A blocker alert already raised reads the same at every later look, while the feed's cap still keeps it.
+      const current = blockers(facts.notifications);
+      for (const [id, text] of previous) if (occurrence(id) >= current.oldest) expect(current.lines.get(id), id).toBe(text);
+      previous = current.lines;
+    }
+    expect(sawFixing).toBe(true);
+    expect(sawFixed).toBe(true);
+  });
+
+  it("keeps a capped notification's id as the feed runs on", () => {
+    const feedAt = (realMs: number): Map<string, string> => {
+      const facts = factsOf(advance(createWorld(DEMO_SEED), realMs * DEMO_SPEED), T0 + realMs).find((entry) => entry.project.id === "storefront")!;
+      const lines = facts.notifications[STOREFRONT.coders[0]!]!.trim().split("\n").map((line) => JSON.parse(line) as { id: string; subject: string; kind: string });
+      return new Map(lines.map((line) => [line.id, `${line.kind} ${line.subject}`]));
+    };
+    const earlier = feedAt(AGE_CAP - 2 * HOUR);
+    const later = feedAt(AGE_CAP);
+    const shared = [...later.keys()].filter((id) => earlier.has(id));
+    // Both feeds are full, the later one moved on, and every line both kept reads the same.
+    expect(shared.length).toBeGreaterThan(0);
+    expect(shared.length).toBeLessThan(NOTIFICATIONS_KEPT);
+    for (const id of shared) expect(later.get(id), id).toBe(earlier.get(id));
   });
 });

@@ -170,6 +170,8 @@ const TRIAGE_MAX_WRITES = 20;
 /** The verifier's check-ins, in hours after the deploy; the last one judges. */
 const CHECK_INS = [1, 4, 12] as const;
 const DEPLOY_MS = 4 * MINUTE;
+/** How long a push build on the base branch runs. */
+const MAIN_BUILD_MS = 2 * MINUTE;
 /** How long the verifier's presence reads busy at a check-in. */
 const CHECK_IN_MS = 1 * MINUTE;
 /** How long the sentinel takes from seeing an error to drafting, and to filing, the ticket. */
@@ -187,6 +189,9 @@ export const FINISHED_WATCHES_KEPT = 100;
 export const SENTINEL_ROWS_KEPT = 60;
 /** A case's evidence: a flake's red PR runs, a regression's main reds. */
 export const FLAKE_EVIDENCE_KEPT = 20;
+/** Each loop's newest notifications, and the frontier's newest merged PRs. */
+export const NOTIFICATIONS_KEPT = 200;
+export const MERGED_PRS_KEPT = 200;
 
 /** The separate random streams, one per entity kind; each entity draws from its own index. */
 const STREAM = { coder: 1, triage: 2, sentinel: 3, ci: 4, titles: 5 } as const;
@@ -291,8 +296,10 @@ interface Simulation {
   tickets: Ticket[];
   sightings: Sighting[];
   incidents: Incident[];
-  /** Each ticket's main red, by its `seq`. */
+  /** Each ticket's main red, by its `seq`: the one it caused. */
   incidentOf: Map<number, Incident>;
+  /** A merge that landed while another's regression was still open, by its `seq`: its main build fails on that one. */
+  heldBy: Map<number, Incident>;
   /** The open issues at `elapsed`: claimable (ready, maybe only once triage ends) and untriaged. */
   ready: Issue[];
   untriaged: Issue[];
@@ -428,17 +435,30 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
   }
 
   // After a merge main goes red now and then: the third merge always, so it shows early. Only a ci-doctor's project watches main.
+  // Walked in MERGE order, not claim order: with several coders the two
+  // differ, and a merge only ever lands after every earlier one, so an
+  // incident's index and whether a merge is held never change as time runs on.
   const incidents: Incident[] = [];
   const incidentOf = new Map<number, Incident>();
+  const heldBy = new Map<number, Incident>();
   if (spec.doctor !== null) {
-    tickets.forEach((ticket, index) => {
-      if (ticket.mergeAt > elapsed) return;
-      const random = streamOf(seed, STREAM.ci, index);
+    const merges = tickets.filter((ticket) => ticket.mergeAt <= elapsed).sort((left, right) => left.mergeAt - right.mergeAt || left.seq - right.seq);
+    merges.forEach((ticket, position) => {
+      const open = incidents.at(-1);
+      // While main is red, a merge cannot break it again: its main build
+      // fails on the open regression if it finishes before the fix, and
+      // passes after it. Only once the fix is in may a merge start a new
+      // incident, so two never overlap, nor overwrite one case's state.
+      if (open !== undefined && ticket.mergeAt < open.fixAt) {
+        if (ticket.mergeAt + MAIN_BUILD_MS < open.fixAt) heldBy.set(ticket.seq, open);
+        return;
+      }
+      const random = streamOf(seed, STREAM.ci, ticket.seq);
       const redDraw = random();
-      const redAt = ticket.mergeAt + jitter(2 * MINUTE, random);
+      const redAt = ticket.mergeAt + jitter(MAIN_BUILD_MS, random);
       const fixAt = redAt + jitter(10 * MINUTE, random);
       const test = spec.tests[Math.floor(random() * spec.tests.length)]!;
-      if (index === 2 || redDraw < 1 / 4) {
+      if (position === 2 || redDraw < 1 / 4) {
         const incident = { index: incidents.length, ticket, redAt, fixAt, test };
         incidents.push(incident);
         incidentOf.set(ticket.seq, incident);
@@ -446,7 +466,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
     });
   }
 
-  return { units, tickets, sightings, incidents, incidentOf, ready, untriaged };
+  return { units, tickets, sightings, incidents, incidentOf, heldBy, ready, untriaged };
 }
 
 /** The PR's CI state at `at`, or null before it opens. */
@@ -462,6 +482,7 @@ const utcDay = (iso: string): string => iso.slice(0, 10);
 /** When the verifier finishes a merge's check-in at `hours` after its deploy: the minute of work the loop shows, then its result. */
 const checkInEnd = (ticket: Ticket, hours: number): number => ticket.mergeAt + DEPLOY_MS + hours * HOUR + CHECK_IN_MS;
 const branchOf = (ticket: Ticket): string => `${ticket.coder}/${ticket.issue.number}-${slugOf(ticket.issue.title)}`;
+
 /** The live Following view's order (`verifier/following.ts`): in progress first, soonest check-in on top; then finished, newest first. */
 function compareWatches(a: FollowingWatchView, b: FollowingWatchView): number {
   if (a.state !== b.state) return a.state === "in-progress" ? -1 : 1;
@@ -487,35 +508,39 @@ interface BuildSpec {
   /** The red PR run's flake test, or the main red's regression test. */
   test: string | null;
   incident: Incident | null;
+  /** The incident this main build fixes, so the case can name its build. */
+  fixes: Incident | null;
 }
 
 /** The raw ci-health store (version 1) the project's ci-doctor keeps, as `foldCiHealth` reads it. */
 function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: number, stamp: (simMs: number) => string, nowMs: number): unknown {
   const base = project.baseBranch;
   const specs: BuildSpec[] = [
-    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null },
+    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null, fixes: null },
   ];
   for (const ticket of sim.tickets) {
     const branch = branchOf(ticket);
     if (ticket.red) {
-      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null });
-      specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null });
+      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null, fixes: null });
+      specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
     } else {
-      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null });
+      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
     }
   }
   for (const ticket of sim.tickets) {
     if (ticket.mergeAt > elapsed) continue;
-    const incident = sim.incidentOf.get(ticket.seq) ?? null;
-    const finishedAt = incident?.redAt ?? ticket.mergeAt + 2 * MINUTE;
-    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident });
-    if (incident !== null) {
-      specs.push({ startedAt: incident.fixAt - 2 * MINUTE, finishedAt: incident.fixAt, passed: true, branch: base, pr: null, test: null, incident: null });
+    const caused = sim.incidentOf.get(ticket.seq) ?? null;
+    const incident = caused ?? sim.heldBy.get(ticket.seq) ?? null;
+    const finishedAt = caused?.redAt ?? ticket.mergeAt + MAIN_BUILD_MS;
+    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident, fixes: null });
+    if (caused !== null) {
+      specs.push({ startedAt: caused.fixAt - MAIN_BUILD_MS, finishedAt: caused.fixAt, passed: true, branch: base, pr: null, test: null, incident: null, fixes: caused });
     }
   }
   // Numbered in start order among the builds started so far: a later build only ever starts later, so a number never moves.
   const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt);
   const numbered = started.map((spec, position) => ({ ...spec, number: project.firstBuild + position }));
+  const fixBuild = new Map<Incident, number>(numbered.filter((spec) => spec.fixes !== null).map((spec) => [spec.fixes!, spec.number]));
   const finished = numbered.filter((spec) => spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
 
   const builds = finished
@@ -564,7 +589,8 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
       main = main.state === "green" ? { ...main, build: spec.number } : { state: "green", since: stamp(spec.finishedAt), build: spec.number };
       continue;
     }
-    main = { state: "red", since: stamp(spec.finishedAt), build: spec.number };
+    // A merge held on the open regression fails again: main stays red since the first red, on the newest build.
+    main = main.state === "red" ? { ...main, build: spec.number } : { state: "red", since: stamp(spec.finishedAt), build: spec.number };
     const incident = spec.incident!;
     const key = `regression:${incident.test}`;
     const fixed = incident.fixAt <= elapsed;
@@ -580,7 +606,8 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
       pr: null,
       fixAttempts: 1,
       unparks: {},
-      ...(fixed ? { fixedAt: { build: spec.number + 1, at: stamp(incident.fixAt) } } : {}),
+      // The fix's own build: with several coders PR builds start in between, so it is not simply the next number.
+      ...(fixed ? { fixedAt: { build: fixBuild.get(incident)!, at: stamp(incident.fixAt) } } : {}),
     };
     // The doctor holds the case under a lease while main is red; the lease goes with the fix.
     if (!fixed) leases[key] = { run: runOf(doctor), loop: doctor, pid: 4242, host: HOST, expiresAt: stamp(elapsed + LEASE_MS) };
@@ -611,7 +638,6 @@ interface Work {
   /** When the last finished unit ended, if any did. */
   lastEndAt: number | null;
 }
-
 
 /** The project's facts at real time `nowMs`, `elapsed` simulated ms into a world of `seed`. */
 export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: number): DemoProjectFacts {
@@ -954,7 +980,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
           : []),
       ];
     });
-    notifications[name] = notificationText(runOf(name), [...alerts, ...blockerAlerts], stamp);
+    notifications[name] = notificationText(runOf(name), [...alerts, ...blockerAlerts], stamp, NOTIFICATIONS_KEPT);
   }
 
   /* ------------------------------------------------------------ snapshot */
@@ -962,7 +988,8 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     ...actives
       .filter((state) => state.activeState !== null)
       .map((state) => ({ issue: state.active!.issue.number, pr: state.active!.pr, state: state.activeState!, draft: false, mergedAt: null })),
-    ...merged.map((ticket) => ({ issue: ticket.issue.number, pr: ticket.pr, state: "merged" as const, draft: false, mergedAt: stamp(ticket.mergeAt) })),
+    // The newest merges only: the backlog marks a shipped ticket merged from them, and it draws no more than the last few done.
+    ...merged.slice(-MERGED_PRS_KEPT).map((ticket) => ({ issue: ticket.issue.number, pr: ticket.pr, state: "merged" as const, draft: false, mergedAt: stamp(ticket.mergeAt) })),
   ];
   const snapshot: RuntimeSnapshot = {
     roster,

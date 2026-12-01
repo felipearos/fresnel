@@ -9,8 +9,10 @@
  * - `ledger-api`: a backend on Jira, three coders, a sentinel and a verifier;
  *   with no triager every issue is filed ready.
  *
- * Fictional by house rule 5: no real repo, person or company. Number bases
- * stay clear of `tiny-cli` (101/201) and `acme-shop` (1001/2001/5001).
+ * Fictional by house rule 5: no real repo, person or company. Each project
+ * numbers from bases of its own; over a long visit the ranges may run into
+ * another project's, which is harmless since every project has its own
+ * tracker and repository.
  *
  * Browser-safe: it imports only `./crew`.
  */
