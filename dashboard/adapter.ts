@@ -1898,6 +1898,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     narrow: narrowFollowing,
     degrade: "any",
     ttlMs: frontierTtl,
+    staleWhileRevalidate: true,
   };
   // Narrowed together by `narrowPullStatuses`, so each list passes through as is.
   const pullsOpenSurface: CliSurface<unknown> = { ...COMMAND_SURFACE.pullsOpen, narrow: (value) => value, degrade: "any" };
@@ -1930,11 +1931,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * the same repository, so any root's answer is the project's — and kept for
    * `frontierTtl` so the shell's polling never queues a census behind another.
    * A read in progress is shared by every caller that arrives before it
-   * settles; a failed read is reported as unknown, with its reason, and is
-   * retried on the next call after the TTL like any other. Drift rejects and
-   * is not kept.
+   * settles. Past the TTL the last census is served at once and one
+   * background census refreshes it — the census takes ~11 s and the page
+   * must not stall on it each minute; only a root with nothing cached waits.
+   * A failed read is reported as unknown (or as the last good census, stale,
+   * below), with its reason, and is retried on the next read past the TTL.
+   * Drift rejects and is not kept: a rejected background refresh drops the
+   * cached census, so the next read loads in the foreground and throws.
    */
-  const frontierCache = createTtlCache<FrontierRead>({ ttlMs: frontierTtl, now });
+  const frontierCache = createTtlCache<FrontierRead>({ ttlMs: frontierTtl, now, staleWhileRevalidate: true });
   /**
    * The last census that read, per root. A refresh that fails — most often a
    * GitHub rate limit that lifts on its own — serves it again, marked stale
@@ -1971,9 +1976,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
 
   /**
    * The verifier's Following view, on the frontier's TTL and with the same
-   * in-flight sharing: the shell polls every few seconds and the store only
-   * moves at check-ins hours apart. Unlike the frontier, EVERY failure
-   * degrades, drift included — the panel is one corner of the project page,
+   * in-flight sharing and stale-while-revalidate: the shell polls every few
+   * seconds and the store only moves at check-ins hours apart, so past the
+   * TTL the last view is served while one background read refreshes it.
+   * Unlike the frontier, EVERY failure degrades, drift included — the panel is one corner of the project page,
    * and a CLI that fails or prints a shape this dashboard does not know must
    * cost that panel, with its reason, never the whole snapshot.
    */

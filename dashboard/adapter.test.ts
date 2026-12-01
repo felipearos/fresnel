@@ -14,7 +14,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
   ADAPTER_ENV,
@@ -354,10 +354,10 @@ describe("the frontier read", () => {
     // Only the adapter's own claim read ran again.
     expect(world.callsTo("frontier")).toHaveLength(1);
     expect(world.callsTo("github")).toHaveLength(2);
-    // Past the TTL, the next snapshot asks for the backlog again.
+    // Past the TTL, the next snapshot asks for the backlog again, in the background.
     world.clock.t += FRONTIER_TTL_MS + 1;
     await adapter.read();
-    expect(world.callsTo("frontier")).toHaveLength(2);
+    await vi.waitFor(() => expect(world.callsTo("frontier")).toHaveLength(2));
   });
 
   it("reports an unreadable frontier as unknown with its reason, never as empty", async () => {

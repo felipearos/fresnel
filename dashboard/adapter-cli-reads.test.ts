@@ -10,7 +10,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { ADAPTER_ENV, FRONTIER_RETRY_BUDGET_ENV, RalphContractError, configCheckout, createRalphAdapter } from "./adapter";
 import type { ExecResult, Executor, Invocation } from "./control-adapter";
@@ -103,6 +103,32 @@ const scripted = (
     createProcessExecutor(),
   );
 
+/**
+ * Holds the frontier's answer until the test releases it: the call is
+ * recorded when it arrives, its result handed back only once `release()`
+ * runs. Lets a test watch a census in flight without a sleep.
+ */
+const holdFrontier = (rec: RecordingExecutor): { exec: Executor; hold: () => () => void } => {
+  let gate: Promise<void> | null = null;
+  return {
+    exec: async (invocation) => {
+      const result = await rec.exec(invocation);
+      if (isFrontier(invocation) && gate !== null) await gate;
+      return result;
+    },
+    hold: () => {
+      let release = (): void => undefined;
+      gate = new Promise<void>((resolve) => {
+        release = () => {
+          gate = null;
+          resolve();
+        };
+      });
+      return release;
+    },
+  };
+};
+
 const count = (rec: RecordingExecutor, match: (i: Invocation) => boolean): number =>
   rec.calls.filter((call) => match(call.invocation)).length;
 
@@ -156,9 +182,18 @@ describe("the frontier read through the CLI reader", () => {
     expect(second.frontier).toEqual(first.frontier);
     expect(second.following).toEqual(first.following);
     clock.t += 2;
+    // Past the TTL the last read is served at once, and one refresh of each starts.
     const third = await adapter.read();
+    expect(third.frontier?.readAt).toBe(first.frontier?.readAt);
+    expect(third.following?.readAt).toBe(first.following?.readAt);
+    const refreshedAt = new Date(clock.t).toISOString();
+    await vi.waitFor(async () => {
+      expect(scriptedCalls()).toEqual([2, 2, 2, 2]);
+      const settled = await adapter.read();
+      expect(settled.frontier?.readAt).toBe(refreshedAt);
+      expect(settled.following?.readAt).toBe(refreshedAt);
+    });
     expect(scriptedCalls()).toEqual([2, 2, 2, 2]);
-    expect(third.frontier?.readAt).toBe(new Date(clock.t).toISOString());
   });
 
   it("reports an unavailable frontier as unknown with its reason, and the snapshot resolves", async () => {
@@ -186,19 +221,82 @@ describe("the frontier read through the CLI reader", () => {
     expect(good.frontier).toMatchObject({ readAt: goodAt, problem: null, failedAt: null });
 
     clock.t += TTL + 1;
+    // Past the TTL the good census is served while the refresh runs.
+    const serving = await adapter.read();
+    expect(serving.frontier).toMatchObject({ readAt: goodAt, problem: null, failedAt: null });
+    const failedAt = new Date(clock.t).toISOString();
+    await vi.waitFor(async () => {
+      expect((await adapter.read()).frontier?.failedAt).toBe(failedAt);
+    });
     const stale = await adapter.read();
     expect(stale.frontier?.view).toEqual(good.frontier?.view);
     expect(stale.frontier?.readAt).toBe(goodAt);
-    expect(stale.frontier?.failedAt).toBe(new Date(clock.t).toISOString());
+    expect(stale.frontier?.failedAt).toBe(failedAt);
     expect(stale.frontier?.problem).toMatch(/^GitHub rate limit/);
     // The PR reads succeeded on this refresh, so its newer chips are served.
     expect(good.frontier?.prs?.map((pr) => pr.pr)).toEqual([12]);
     expect(stale.frontier?.prs?.map((pr) => pr.pr)).toEqual([13]);
 
+    // The failed refresh is kept for the TTL like any read, then retried.
     clock.t += TTL + 1;
-    const recovered = await adapter.read();
-    expect(recovered.frontier).toMatchObject({ readAt: new Date(clock.t).toISOString(), problem: null, failedAt: null });
+    await adapter.read();
+    await vi.waitFor(async () => {
+      expect(count(rec, isFrontier)).toBe(3);
+      expect((await adapter.read()).frontier).toMatchObject({ problem: null, failedAt: null });
+    });
     expect(count(rec, isFrontier)).toBe(3);
+  });
+
+  it("with a frontier cached, a read past the TTL does not await the census", async () => {
+    const f = setup("cli-frontier-swr");
+    const answers: ExecResult[] = [ok(emptyFrontier), ok({ ...emptyFrontier, untriaged: [] })];
+    const rec = scripted({ frontier: () => answers.shift() ?? ok(emptyFrontier) });
+    const held = holdFrontier(rec);
+    const clock = { t: 1_700_000_000_000 };
+    const adapter = adapterFor(f, held.exec, clock);
+    const first = await adapter.read();
+    const firstAt = first.frontier?.readAt;
+
+    clock.t += TTL + 1;
+    const release = held.hold();
+    // Resolves while the census is still held: the old frontier, at once.
+    const served = await adapter.read();
+    expect(served.frontier?.readAt).toBe(firstAt);
+    await vi.waitFor(() => expect(count(rec, isFrontier)).toBe(2));
+    // Overlapping reads during the census share it and start no other.
+    const overlapping = await Promise.all([adapter.read(), adapter.read(), adapter.read()]);
+    expect(overlapping.map((snapshot) => snapshot.frontier?.readAt)).toEqual([firstAt, firstAt, firstAt]);
+    expect(count(rec, isFrontier)).toBe(2);
+
+    release();
+    const refreshedAt = new Date(clock.t).toISOString();
+    await vi.waitFor(async () => {
+      expect((await adapter.read()).frontier?.readAt).toBe(refreshedAt);
+    });
+    expect(count(rec, isFrontier)).toBe(2);
+  });
+
+  it("the first read with nothing cached waits for the census", async () => {
+    const f = setup("cli-frontier-cold");
+    const rec = scripted();
+    const held = holdFrontier(rec);
+    const clock = { t: 1_700_000_000_000 };
+    const adapter = adapterFor(f, held.exec, clock);
+    const release = held.hold();
+    let settled = false;
+    const reading = adapter.read().then((snapshot) => {
+      settled = true;
+      return snapshot;
+    });
+    // The census has started and is held; the read must still be waiting on it.
+    await vi.waitFor(() => expect(count(rec, isFrontier)).toBe(1));
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(settled).toBe(false);
+
+    release();
+    const snapshot = await reading;
+    expect(snapshot.frontier).toMatchObject({ view: { ready: [], tree: [] }, problem: null, failedAt: null });
+    expect(snapshot.frontier?.readAt).toBe(new Date(clock.t).toISOString());
   });
 
   it("throws on frontier drift, and does not keep it", async () => {
