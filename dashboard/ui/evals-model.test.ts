@@ -924,15 +924,20 @@ describe("estimateChips", () => {
 
 describe("runProgress", () => {
   const running = (over: Partial<EvalRunView>): EvalRunView => ({ running: true, cases: [], ...over }) as unknown as EvalRunView;
+  const pr: EvalRunView["source"] = { kind: "pr", repo: "acme/app", prs: [1], ticket: null };
 
-  it("counts the cases done against the plan when the source fixes the count", () => {
-    expect(runProgress(running({ source: { kind: "pr", repo: "acme/app", prs: [1], ticket: null } }))).toEqual({ done: 0, total: 1, label: "0 of 1 case done" });
-    expect(runProgress(running({ cases: [entry()], source: { kind: "set", version: null, tags: [], cases: ["x", "y", "z"], unrunnable: [{ id: "z", reason: "gone" }] } }))).toEqual({ done: 1, total: 2, label: "1 of 2 cases done" });
+  it("names the cases planned while the report is not written, never a count of zero done", () => {
+    expect(runProgress(running({ source: pr }))).toEqual({ done: 0, total: 1, label: "1 case planned · results show once the run's report is written" });
+    expect(runProgress(running({ source: { kind: "clerk", clerk: "c" } }))).toEqual({ done: 0, total: null, label: "results show once the run's report is written" });
   });
 
-  it("only counts when the total is not known up front, and is null once the run ends", () => {
-    expect(runProgress(running({ source: { kind: "clerk", clerk: "c" } }))).toEqual({ done: 0, total: null, label: "0 cases done" });
-    expect(runProgress({ ...running({ source: { kind: "clerk", clerk: "c" } }), running: false })).toBeNull();
+  it("counts reported cases against the plan when a report already holds some", () => {
+    expect(runProgress(running({ cases: [entry()], source: { kind: "set", version: null, tags: [], cases: ["x", "y", "z"], unrunnable: [{ id: "z", reason: "gone" }] } }))).toEqual({ done: 1, total: 2, label: "1 of 2 cases reported" });
+    expect(runProgress(running({ cases: [entry()], source: { kind: "clerk", clerk: "c" } }))?.label).toBe("1 case reported");
+  });
+
+  it("is null once the run ends", () => {
+    expect(runProgress({ ...running({ source: pr }), running: false })).toBeNull();
   });
 });
 
@@ -980,6 +985,17 @@ describe("runHeadline", () => {
     expect(runHeadline(run(3.4, 3.9, { totals: [total("live", 40), { ...total("short", 32.8), costPartial: true }] }))?.text).toBe("short beats live on quality (3.9 vs 3.4) at 18% lower cost (partial).");
   });
 
+  it("compares only the guardrails' pair, and is null when either lacks a score", () => {
+    const three = { ...run(3.4, 3.9), arms: [{ name: "live", lineup: "live", overlay: null }, { name: "short", lineup: "live", overlay: "/o" }, { name: "x", lineup: "live", overlay: null }] };
+    const guardrails = { baseline: "live", proposal: "x", goals: [{ goal: "quality", pass: true, conditions: [] }] };
+    expect(runHeadline({ ...three, guardrails } as unknown as EvalRunView)).toBeNull();
+  });
+
+  it("says tokens, not cost, when the plot fell back to tokens", () => {
+    const tokens = (arm: string, n: number): EvalArmTotalView => ({ ...total(arm, null), tokens: n });
+    expect(runHeadline(run(3.4, 3.9, { totals: [tokens("live", 1000), tokens("short", 800)] }))?.text).toBe("short beats live on quality (3.9 vs 3.4) with 20% fewer tokens (cost unknown).");
+  });
+
   it("is null while running, with fewer than two scored arms, or no panel score", () => {
     expect(runHeadline({ ...run(3, 4), running: true })).toBeNull();
     expect(runHeadline(run(3, 4, { totals: [total("live", 1)] }))).toBeNull();
@@ -1007,7 +1023,7 @@ describe("setupChecklist", () => {
     ({ version: "abc", details: false, cases, noiseFloor: { state, floor: null, drift: null, staleShare: 0.2 }, calibrationSuggestions: [], problem: null });
 
   it("walks a new set through cases, checks, the noise floor and a first run", () => {
-    expect(setupChecklist(set([row()]))).toEqual([
+    expect(setupChecklist(set([row()]), [])).toEqual([
       { key: "cases", label: "Add at least 5 cases", detail: "1 so far", state: "partial" },
       { key: "checks", label: "Grade each case by tests or a check", detail: "0 of 1", state: "todo" },
       { key: "noise", label: "Measure the noise floor", detail: null, state: "todo" },
@@ -1017,7 +1033,15 @@ describe("setupChecklist", () => {
 
   it("is null once every step is done, and leaves retired cases out", () => {
     const graded = Array.from({ length: 5 }, (_, i) => row({ id: `c${i}`, graders: ["check"], lastRun: { run: "r", startedAt: "t" } }));
-    expect(setupChecklist(set([...graded, row({ id: "old", status: "retired" })], "fresh"))).toBeNull();
+    const abRun = { source: { kind: "set" }, noiseFloor: null } as unknown as EvalRunView;
+    expect(setupChecklist(set([...graded, row({ id: "old", status: "retired" })], "fresh"), [abRun])).toBeNull();
+  });
+
+  it("never counts a noise-floor measurement, or runs not read yet, as the first A/B", () => {
+    const floorRun = { source: { kind: "set" }, noiseFloor: { measuredAt: "t", stored: true, spread: null } } as unknown as EvalRunView;
+    const graded = Array.from({ length: 5 }, (_, i) => row({ id: `c${i}`, graders: ["check"], lastRun: { run: "floor", startedAt: "t" } }));
+    expect(setupChecklist(set(graded, "fresh"), [floorRun])?.find((step) => step.key === "run")?.state).toBe("todo");
+    expect(setupChecklist(set(graded, "fresh"), null)?.find((step) => step.key === "run")?.state).toBe("todo");
   });
 });
 

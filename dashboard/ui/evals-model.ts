@@ -1038,9 +1038,12 @@ export function estimateChips(form: RunForm, history: EvalsView["history"] | nul
 }
 
 /**
- * How far a running run is: cases finished, against the plan's count when the
- * source fixes it (a PR run is one case; a hand-picked set run, its picks less
- * the unrunnable). A clerk or tag-filtered run only counts. Null once it ends.
+ * What a running run's card can honestly say about its progress. A run's
+ * cases come from its report, which is written as the run ends, so an empty
+ * list is no measure of trials done: it names the cases planned (a PR run is
+ * one case; a hand-picked set run, its picks less the unrunnable) and says
+ * when results appear. A report already holding cases (a resumed run) counts
+ * them against the plan. Null once the run ends.
  */
 export function runProgress(run: Pick<EvalRunView, "running" | "cases" | "source">): { done: number; total: number | null; label: string } | null {
   if (!run.running) return null;
@@ -1053,7 +1056,11 @@ export function runProgress(run: Pick<EvalRunView, "running" | "cases" | "source
     total = Math.max(done, source.cases.filter((id) => !unrunnable.has(id)).length);
   }
   const cases = (n: number) => `case${n === 1 ? "" : "s"}`;
-  return { done, total, label: total === null ? `${done} ${cases(done)} done` : `${done} of ${total} ${cases(total)} done` };
+  if (done === 0) {
+    const planned = total === null ? "" : `${total} ${cases(total)} planned · `;
+    return { done, total, label: `${planned}results show once the run's report is written` };
+  }
+  return { done, total, label: total === null ? `${done} ${cases(done)} reported` : `${done} of ${total} ${cases(total)} reported` };
 }
 
 /** An arm's mean panel score per axis over every case and judge; an axis nobody scored is left out. */
@@ -1085,9 +1092,10 @@ export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "war
   if (plot === null) return null;
   const point = (arm: string) => plot.points.find((entry) => entry.arm === arm && entry.quality !== null);
   const scored = plot.points.filter((entry) => entry.arm !== "a" && entry.quality !== null);
+  // With guardrails the pair is theirs alone: another pair beside their verdict would credit it to arms they never compared.
   let base = run.guardrails == null ? undefined : point(run.guardrails.baseline);
   let challenger = run.guardrails == null ? undefined : point(run.guardrails.proposal);
-  if (base === undefined || challenger === undefined) {
+  if (run.guardrails == null) {
     base = scored.find((entry) => entry.arm === run.arms[0]?.name) ?? scored[0];
     challenger = scored.filter((entry) => entry.arm !== base?.arm).sort((x, y) => (y.quality ?? 0) - (x.quality ?? 0))[0];
   }
@@ -1105,11 +1113,17 @@ export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "war
   const loserAxes = axisMeans(run, loser.arm);
   const trails = EVAL_AXES.filter((axis) => winnerAxes[axis] !== undefined && loserAxes[axis] !== undefined && loserAxes[axis]! - winnerAxes[axis]! >= HEADLINE_TIE);
   const mixed = trails.length === 0 ? "" : `, though it trails on ${trails.map((axis) => EVAL_AXIS_LABELS[axis]).join(", ")}`;
+  // The plot falls back to tokens when a dollar figure is missing; tokens across differently priced
+  // models are no cost, so that case says tokens and leaves the dollar cost unknown.
   let cost = " (cost unknown)";
   if (winner.cost !== null && loser.cost !== null && loser.cost > 0) {
     const change = Math.round(((winner.cost - loser.cost) / loser.cost) * 100);
-    const partial = winner.costPartial || loser.costPartial ? " (partial)" : "";
-    cost = change === 0 ? ` at the same cost${partial}` : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${partial}`;
+    if (plot.unit === "tokens") {
+      cost = change === 0 ? " with the same tokens (cost unknown)" : ` with ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens (cost unknown)`;
+    } else {
+      const partial = winner.costPartial || loser.costPartial ? " (partial)" : "";
+      cost = change === 0 ? ` at the same cost${partial}` : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${partial}`;
+    }
   }
   return {
     text: `${winner.arm} beats ${loser.arm} on quality (${q(winner)} vs ${q(loser)}${noise})${cost}${mixed}.${guard}`,
@@ -1136,17 +1150,19 @@ export const SETUP_MIN_CASES = 5;
 /**
  * The order a new test set is made useful in: enough
  * cases, each graded objectively (held-out tests or a check, not gates
- * alone), a fresh noise floor, and a first set run. Null once every step is
+ * alone), a fresh noise floor, and a first A/B set run. Null once every step is
  * done, so an established set shows no checklist.
  */
-export function setupChecklist(view: EvalSetView): SetupStep[] | null {
+export function setupChecklist(view: EvalSetView, runs: readonly Pick<EvalRunView, "source" | "noiseFloor">[] | null): SetupStep[] | null {
   const active = view.cases.filter((entry) => entry.status !== "retired");
   const graded = active.filter((entry) => entry.graders.some((grader) => grader === "check" || grader === "held-out tests")).length;
   const steps: SetupStep[] = [
     { key: "cases", label: `Add at least ${SETUP_MIN_CASES} cases`, detail: active.length >= SETUP_MIN_CASES ? `${active.length}` : `${active.length} so far`, state: active.length >= SETUP_MIN_CASES ? "done" : active.length > 0 ? "partial" : "todo" },
     { key: "checks", label: "Grade each case by tests or a check", detail: `${graded} of ${active.length}`, state: active.length > 0 && graded === active.length ? "done" : graded > 0 ? "partial" : "todo" },
     { key: "noise", label: "Measure the noise floor", detail: view.noiseFloor?.state === "stale" ? "stale" : null, state: view.noiseFloor?.state === "fresh" ? "done" : "todo" },
-    { key: "run", label: "Run a first A/B over the set", detail: null, state: active.some((entry) => entry.lastRun !== null) ? "done" : "todo" },
+    // A noise-floor measurement is a set run too (identical arms) and sets a case's lastRun, so the
+    // first A/B is read off the runs: a set run that is not a floor measurement. Unread runs: not done yet.
+    { key: "run", label: "Run a first A/B over the set", detail: null, state: (runs ?? []).some((run) => run.source.kind === "set" && run.noiseFloor == null) ? "done" : "todo" },
   ];
   return steps.every((step) => step.state === "done") ? null : steps;
 }

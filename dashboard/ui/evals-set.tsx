@@ -630,13 +630,15 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   const [ready, setReady] = useState(() => loadReady(project));
   const hideChecklist = (): void => { saveReady(project); setReady(true); };
   const loaded = read.state === "loading" ? null : read.data;
+  // The runs tell a first A/B from a noise-floor measurement; null until they are read.
+  const runs = evalsRead.state === "loading" ? null : evalsRead.data?.runs ?? null;
   // A set that reaches ready is remembered, so the checklist stays gone (see SetupChecklist).
   useEffect(() => {
-    if (!ready && loaded != null && loaded.problem === null && setupChecklist(loaded) === null) {
+    if (!ready && loaded != null && loaded.problem === null && setupChecklist(loaded, runs) === null) {
       saveReady(project);
       setReady(true);
     }
-  }, [ready, loaded, project]);
+  }, [ready, loaded, runs, project]);
   if (read.state === "loading") return <Skeleton className="h-64" />;
   const view = read.data;
   // The arm count and panel come from the evals view; before it is in, the card opens on 3 and the default panel.
@@ -644,7 +646,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   const proposals = proposalsRead.state === "loading" ? [] : proposalsRead.data?.proposals ?? [];
   const saturatedCount = (view?.cases ?? []).filter((row) => saturationNote(row) !== null).length;
   const attention = attentionCount(view, proposals);
-  const steps = ready || view === null || view.problem !== null ? null : setupChecklist(view);
+  const steps = ready || view === null || view.problem !== null ? null : setupChecklist(view, runs);
   const noiseState = view?.noiseFloor?.state ?? "missing";
   return (
     <div className="space-y-4">

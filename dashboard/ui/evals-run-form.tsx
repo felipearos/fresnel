@@ -208,9 +208,11 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
   const armIssues = armProblems(form.arms);
   const judgeIssues = judgeProblems(form.judges);
   const fieldProblem = hasFieldProblems(armIssues) || hasFieldProblems(judgeIssues);
-  // Judging opens by itself when a judge field is the reason Start is off.
+  // Judging opens by itself when a judge field is the reason Start is off, and stays open once it
+  // has: deriving it per render would fold it shut (and drop the focused input) on the keystroke that fixes the field.
   const [judgingOpen, setJudgingOpen] = useState(false);
-  const judgingShown = judgingOpen || hasFieldProblems(judgeIssues);
+  const judgeProblem = hasFieldProblems(judgeIssues);
+  useEffect(() => { if (judgeProblem) setJudgingOpen(true); }, [judgeProblem]);
   const setArm = (index: number, patch: Partial<RunForm["arms"][number]>) => set({ arms: form.arms.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)) });
   const setJudge = (index: number, patch: Partial<RunForm["judges"][number]>) => set({ judges: form.judges.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)) });
   // Why Start is off, said before anyone clicks: a field's own problem is beside it, the rest here.
@@ -382,7 +384,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
           </Button>
         </div>
 
-        <Collapsible open={judgingShown} onOpenChange={setJudgingOpen}>
+        <Collapsible open={judgingOpen || judgeProblem} onOpenChange={setJudgingOpen}>
           <CollapsibleTrigger className="group flex items-center gap-1.5 text-xs">
             <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
             <span className="font-medium uppercase tracking-wide text-muted-foreground">Judging &amp; limits</span>

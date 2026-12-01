@@ -106,6 +106,8 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
   const [form, setForm] = useState<CalibrationForm | null>(null);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<React.ReactNode>(null);
+  // Held here, above the branches: the set refresh that holds the new case swaps the add form out for I disagree.
+  const [added, setAdded] = useState<string | null>(null);
   if (caseId === undefined) {
     return <Button size="sm" variant="outline" disabled>Test set not read</Button>;
   }
@@ -120,6 +122,7 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
           <AddCaseCard
             view={null}
             onChanged={onSetChanged}
+            onAdded={(id) => setAdded(`Added as case ${id}. I disagree records verdicts on it now.`)}
             initial={{ repo: entry.repo, prs: entry.prs.join(", ") }}
             title="Add this case to the test set"
             done="Added. Its I disagree records verdicts once the set refreshes."
@@ -143,7 +146,8 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
   if (form === null) {
     return (
       <div className="space-y-1">
-        <Button size="sm" variant="outline" onClick={() => { setNotice(null); setForm(calibrationDefaults(entry)); }}>I disagree</Button>
+        {added !== null && <p className="text-xs text-status-good">{added}</p>}
+        <Button size="sm" variant="outline" onClick={() => { setNotice(null); setAdded(null); setForm(calibrationDefaults(entry)); }}>I disagree</Button>
         {notice !== null && <div className="text-xs">{notice}</div>}
       </div>
     );
@@ -342,7 +346,8 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
     const result = await stop.send<EvalStopResult>({ run: run.dir });
     onChanged();
     if (!result.ok) setNotice(<CommandNotice error={result.error} />);
-    else if (result.value !== null && !result.value.stopped) setNotice(<span>{result.value.why ?? "Not stopped."}</span>);
+    else if (result.value === null) setNotice(<span>Sent. The run stops once the machine takes it.</span>);
+    else if (!result.value.stopped) setNotice(<span>{result.value.why ?? "Not stopped."}</span>);
     else setNotice(<span>Stopped. Starting the same plan again resumes it.</span>);
   };
   return (
@@ -364,8 +369,8 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
           </div>
           {progress !== null && (
             <div className="space-y-1 pt-1">
-              {progress.total !== null && <Progress value={progress.total === 0 ? 0 : (progress.done / progress.total) * 100} className="h-1" aria-label="Cases done" />}
-              <p className="text-xs text-muted-foreground tabular-nums">{progress.label}{progress.done === 0 ? " · trials may wait for the host lease and a Claude window" : ""}</p>
+              {progress.total !== null && progress.done > 0 && <Progress value={progress.total === 0 ? 0 : (progress.done / progress.total) * 100} className="h-1" aria-label="Cases reported" />}
+              <p className="text-xs text-muted-foreground tabular-nums">{progress.label}{progress.done === 0 ? ". Trials may wait for the host lease and a Claude window." : ""}</p>
             </div>
           )}
           {headline !== null && <p className={cn("mt-1 rounded-md border px-3 py-2 text-sm", HEADLINE_TONE[headline.tone])}>{headline.text}</p>}
