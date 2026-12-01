@@ -44,6 +44,7 @@ import type {
   LoopRole,
   ProjectEdit,
   RosterLoop,
+  PrChecksState,
   RosterPrState,
   RosterPrView,
   SentinelIssueRow,
@@ -118,7 +119,20 @@ export const AGENT_SURFACE = {
   gh: {
     command: "gh",
     prCreate: ["pr", "create"],
-    prList: ["pr", "list", "--state", "all", "--limit", "1", "--json", "url,state,headRefName"],
+    // A roster PR's checks and mergeability ride the same call, so the Merge
+    // button on a new agent's card costs the page's poll no extra request.
+    // Many, not one, and the head's repository with them: a fork can open a PR
+    // from a branch of the same name, and only this repository's is the roster's.
+    // `gh pr list --head` takes no owner, so forks are filtered after the read;
+    // a hundred same-named fork PRs would have to crowd it out.
+    prList: ["pr", "list", "--state", "all", "--limit", "100", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
+    // Merging a new agent's roster PR from its card: squash, as every roster
+    // PR is merged, and never `--admin`, so branch protection still decides.
+    prMerge: ["pr", "merge", "--squash"],
+    // Cancelling a new agent closes its roster PR and deletes the branch the
+    // dashboard pushed for it, so adding the same name again is not refused
+    // over a branch origin already has.
+    prClose: ["pr", "close", "--delete-branch"],
     // Every verifier rules PR has a branch of its own, so the open one is
     // found by its head's prefix among the open PRs, not by one exact name.
     openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
@@ -127,6 +141,9 @@ export const AGENT_SURFACE = {
     // Colour and description are for the Labels page; Add agent reads names.
     labelList: ["label", "list", "--limit", String(LABEL_LIST_LIMIT), "--json", "name,color,description"],
     labelCreate: ["label", "create"],
+    // Cancelling a new agent may delete its own `<name>-*` labels, on request
+    // and never another loop's: the caller filters to the agent's prefix.
+    labelDelete: ["label", "delete", "--yes"],
     // The check names a repo has reported, for Settings to offer when the
     // operator edits `requiredChecks`: a name nothing reports would block
     // every hand-off. The base branch alone misses PR-only checks, so the
@@ -413,6 +430,11 @@ export interface AgentsAdapter {
   /** The project's existing labels, with each one's colour and description. */
   listLabels(repo: string): Promise<Read<RepoLabel[]>>;
   createLabel(repo: string, label: string): Promise<Step>;
+  deleteLabel(repo: string, label: string): Promise<Step>;
+  /** Squash-merge the PR at `url`; GitHub's own rules (checks, reviews) decide whether it goes. */
+  mergePr(url: string): Promise<Step>;
+  /** Close the PR at `url` unmerged and delete its head branch. */
+  closePr(url: string): Promise<Step>;
   /** The liveness of every worktree's supervisor, as `loop-state` reads it for the project. */
   supervisors(): Promise<Read<{ worktree: string; liveness: Liveness }[]>>;
   /**
@@ -454,7 +476,8 @@ export interface AgentsAdapter {
    */
   reportedChecks(repo: string, ref: string): Promise<Read<string[]>>;
   /** The newest PR, in any state, from `branch`. */
-  findPr(repo: string, branch: string): Promise<Read<RosterPrView | null>>;
+  /** With `base`, only a PR into that branch: a newer PR from the same branch into another base never hides it. */
+  findPr(repo: string, branch: string, base?: string): Promise<Read<RosterPrView | null>>;
   /** The worktree's own checkout: its trimmed porcelain status, "" when clean. */
   status(worktree: string): Promise<Read<string>>;
   /** Whether the worktree's HEAD is behind or at `ref`; anything but a clean yes is false. */
@@ -860,12 +883,45 @@ export function parseWorktreeList(result: ExecResult): Read<WorktreeEntry[]> {
   return { ok: true, value: entries };
 }
 
+const FAILED_CONCLUSIONS = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
+
+/**
+ * `statusCheckRollup` as one word. A check run carries `status` and, once
+ * done, `conclusion`; a commit status carries `state`. Any failure wins over
+ * anything still running, which wins over success: a red check is the
+ * answer whatever else is pending. A rollup that is not a list reads `none`.
+ */
+export function rollUpChecks(rollup: unknown): PrChecksState {
+  if (!Array.isArray(rollup) || rollup.length === 0) return "none";
+  let pending = false;
+  for (const entry of rollup as unknown[]) {
+    if (!isRecord(entry)) continue;
+    const { status, conclusion, state } = entry;
+    if (typeof state === "string") {
+      if (state === "FAILURE" || state === "ERROR") return "failing";
+      if (state !== "SUCCESS") pending = true;
+      continue;
+    }
+    if (status !== "COMPLETED") {
+      pending = true;
+      continue;
+    }
+    if (typeof conclusion === "string" && FAILED_CONCLUSIONS.has(conclusion)) return "failing";
+  }
+  return pending ? "pending" : "passing";
+}
+
 const PR_STATES: Record<string, RosterPrState> = { OPEN: "open", MERGED: "merged", CLOSED: "closed" };
 
-/** Narrow `gh pr list --json url,state,headRefName` to its first PR. */
-export function parsePrList(result: ExecResult): Read<RosterPrView | null> {
+/**
+ * Narrow `gh pr list --json url,state,headRefName` to its first PR whose head
+ * is this repository's and, given `base`, that merges into `base` (a PR whose
+ * base was not read is taken).
+ */
+export function parsePrList(result: ExecResult, base?: string): Read<RosterPrView | null> {
   const listed = parsePrs(result);
-  return listed.ok ? { ok: true, value: listed.value[0] ?? null } : listed;
+  const ours = (pr: RosterPrView): boolean => pr.fromFork !== true && (base === undefined || pr.base === undefined || pr.base === base);
+  return listed.ok ? { ok: true, value: listed.value.find(ours) ?? null } : listed;
 }
 
 /** Every PR `gh pr list --json url,state,headRefName` printed; one it cannot read fails the read. */
@@ -885,7 +941,13 @@ function parsePrs(result: ExecResult): Read<RosterPrView[]> {
     }
     const state = typeof entry.state === "string" ? PR_STATES[entry.state] : undefined;
     if (state === undefined) return { ok: false, why: `gh pr list returned an unknown state '${String(entry.state)}'` };
-    prs.push({ url: entry.url, branch: entry.headRefName, state });
+    const pr: RosterPrView = { url: entry.url, branch: entry.headRefName, state };
+    // Only a read that asked for them carries these; the rules-PR lists do not.
+    if ("statusCheckRollup" in entry) pr.checks = rollUpChecks(entry.statusCheckRollup);
+    if ("mergeable" in entry) pr.mergeable = entry.mergeable === "MERGEABLE" ? true : entry.mergeable === "CONFLICTING" ? false : null;
+    if (typeof entry.isCrossRepository === "boolean") pr.fromFork = entry.isCrossRepository;
+    if (typeof entry.baseRefName === "string") pr.base = entry.baseRefName;
+    prs.push(pr);
   }
   return { ok: true, value: prs };
 }
@@ -1401,10 +1463,13 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       }
       return { ok: true, value: [...names].sort() };
     },
-    findPr: async (repo, branch) => parsePrList(await run(gh([...surface.gh.prList, "--repo", repo, "--head", branch]))),
+    findPr: async (repo, branch, base) => parsePrList(await run(gh([...surface.gh.prList, "--repo", repo, "--head", branch])), base),
     labels: async (name, role) => parseLabels(await run(labelsInvocation(name, role))),
     listLabels: async (repo) => parseLabelDetails(await run(gh([...surface.gh.labelList, "--repo", repo]))),
     createLabel: (repo, label) => step(gh([...surface.gh.labelCreate, label, "--repo", repo]), "gh label create"),
+    deleteLabel: (repo, label) => step(gh([...surface.gh.labelDelete, label, "--repo", repo]), "gh label delete"),
+    mergePr: (url) => step(gh([...surface.gh.prMerge, url]), "gh pr merge"),
+    closePr: (url) => step(gh([...surface.gh.prClose, url]), "gh pr close"),
     status: (worktree) => output(git(surface.git.status, { cwd: worktree }), "git status"),
     isAncestor: async (worktree, ref) => (await run(git([...surface.git.isAncestor, ref], { cwd: worktree }))).status === 0,
     advance: (worktree, ref) => step(git([...surface.git.advance, ref], { cwd: worktree }), "git checkout"),

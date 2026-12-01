@@ -865,13 +865,20 @@ describe("the adapter's command surface is read-only", () => {
     expect(AGENT_SURFACE.gh).toEqual({
       command: "gh",
       prCreate: ["pr", "create"],
-      prList: ["pr", "list", "--state", "all", "--limit", "1", "--json", "url,state,headRefName"],
+      // A hundred, with the head's repository: a fork's same-named branch is never the roster's.
+      prList: ["pr", "list", "--state", "all", "--limit", "100", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
+      // A new agent's card merges its roster PR: squash, never `--admin`, so
+      // branch protection and the required checks still decide.
+      prMerge: ["pr", "merge", "--squash"],
+      // Cancelling a new agent closes the roster PR the dashboard opened.
+      prClose: ["pr", "close", "--delete-branch"],
       openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
-      // Add agent creates a new loop's labels. `label create` adds one label
-      // and cannot edit or delete an existing one, which is why the list has
-      // no `label edit` or `label delete` beside it.
+      // Add agent creates a new loop's labels; cancelling a new agent may
+      // delete its own `<name>-*` ones, on request. There is still no
+      // `label edit`: an existing label's colour or text is never changed.
       labelList: ["label", "list", "--limit", "200", "--json", "name,color,description"],
       labelCreate: ["label", "create"],
+      labelDelete: ["label", "delete", "--yes"],
       // Settings lists the check names a repo reported. `gh api` is pinned to
       // the bare verb: no `--method` or `-f`, so it only ever GETs.
       recentPrHeads: ["pr", "list", "--state", "all", "--limit", "5", "--json", "headRefOid"],
@@ -934,7 +941,12 @@ describe("the adapter's command surface is read-only", () => {
       "worktreeSetupRecord",
       "configPath",
     ].sort());
-    const text = source("agents-adapter.ts");
+    // `gh label delete` is the one delete it may name: a new agent's own
+    // labels, on request (`labelDelete` above), spelled exactly once. Any
+    // other — a branch, a ref, `push --delete` — is still refused by the scan.
+    const allowed = 'labelDelete: ["label", "delete", "--yes"]';
+    expect(source("agents-adapter.ts").split(allowed)).toHaveLength(2);
+    const text = source("agents-adapter.ts").replace(allowed, "");
     for (const literal of ['"--force"', '"-f"', '"reset"', '"clean"', '"stash"', '"-D"', '"delete"']) {
       expect(text).not.toContain(literal);
     }

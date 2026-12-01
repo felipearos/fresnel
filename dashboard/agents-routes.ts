@@ -8,9 +8,18 @@
  *     for its examples, which the Add-agent panel renders. Read-only.
  *   - `GET /api/agents/preflight?name=<name>` — one pending agent's preflight
  *     verdict, as a readiness item. Read-only, and off the agents poll.
+ *   - `GET /api/agents/progress?name=<name>` — the latest Add agent run for
+ *     that name, step by step, polled by the dialog while the `POST` runs.
  *   - `POST /api/agents` `{ name }` — Add agent.
- *   - `POST /api/agents/delete` `{ name, confirm: true }` — Delete agent
- *     worktree. The confirmation is the server's to enforce, as for restart.
+ *   - `POST /api/agents/merge` `{ name, confirm: true }` — squash-merge a new
+ *     agent's open roster PR. GitHub's rules decide whether it goes.
+ *   - `POST /api/agents/labels` `{ name }` — create a new agent's missing
+ *     labels again.
+ *   - `POST /api/agents/roster-pr` `{ name, role }` — open a new agent's
+ *     roster PR again, after Add agent could not.
+ *   - `POST /api/agents/delete` `{ name, confirm: true, deleteLabels? }` —
+ *     Delete agent worktree; for a new agent, also close its roster PR and,
+ *     with `deleteLabels`, delete its own labels. The confirmation is the server's to enforce, as for restart.
  *   - `POST /api/agents/checkout` `{ name }` — Create checkout: the worktree
  *     for a loop the base branch's roster already lists. No confirmation: it
  *     creates, and removes nothing.
@@ -58,6 +67,10 @@
 import { LOOP_ROLES } from "./contracts";
 import type {
   AddAgentResult,
+  AddProgressView,
+  MergeRosterPrResult,
+  RetryLabelsResult,
+  RetryRosterPrResult,
   AgentPreflightView,
   AgentsView,
   CleanUpWorktreesResult,
@@ -85,12 +98,16 @@ import type {
 import { ControlRouteError, LOOP_NAME_SHAPE, invalid, json, optionalText, parseAgentName, readBody } from "./command-requests";
 import {
   addAgent,
+  addProgress,
   agentGuide,
   agentPreflight,
   createCheckout,
   deleteAgent,
   listPendingAgents,
   locatePendingAgent,
+  mergeRosterPr,
+  retryAgentLabels,
+  retryRosterPr,
   listProjectLabels,
   proposeProject,
   proposeSentinel,
@@ -121,6 +138,14 @@ export const AGENTS_GUIDE_PATH = "/api/agents/guide";
  */
 export const AGENT_PREFLIGHT_PATH = "/api/agents/preflight";
 export const DELETE_AGENT_PATH = "/api/agents/delete";
+/** Add agent's progress while it runs; off the agents poll, read only while a `POST /api/agents` is out. */
+export const AGENT_PROGRESS_PATH = "/api/agents/progress";
+/** Squash-merge a new agent's roster PR from its card. */
+export const MERGE_ROSTER_PR_PATH = "/api/agents/merge";
+/** Create a new agent's missing labels again. */
+export const RETRY_LABELS_PATH = "/api/agents/labels";
+/** Open a new agent's roster PR again. */
+export const RETRY_ROSTER_PR_PATH = "/api/agents/roster-pr";
 export const CREATE_CHECKOUT_PATH = "/api/agents/checkout";
 /** Re-run the project's `worktreeSetup` steps in a loop's existing worktree (#694). */
 export const RERUN_SETUP_PATH = "/api/agents/setup";
@@ -199,7 +224,7 @@ export interface AgentRouteOptions {
 }
 
 /** The agent routes that only read, and so answer GET and nothing else. */
-const READ_ONLY: readonly string[] = [AGENTS_GUIDE_PATH, AGENT_PREFLIGHT_PATH, LABELS_PATH, SETTINGS_PATH, SETTINGS_PROMPTS_PATH, SENTINEL_PANEL_PATH];
+const READ_ONLY: readonly string[] = [AGENTS_GUIDE_PATH, AGENT_PREFLIGHT_PATH, AGENT_PROGRESS_PATH, LABELS_PATH, SETTINGS_PATH, SETTINGS_PROMPTS_PATH, SENTINEL_PANEL_PATH];
 
 /** `?pending=skip` skips the rules-PR lookup; any other value, or none, reads it. */
 const rulesReadOptions = (request: Request): RulesReadOptions =>
@@ -304,6 +329,14 @@ const requireCleanupPaths = (raw: Record<string, unknown>): string[] => {
   return paths as string[];
 };
 
+/** The `?name=` of a read about one agent, in the shape a loop name takes. */
+const nameParam = (request: Request): string => {
+  const name = new URL(request.url).searchParams.get("name");
+  if (name === null || name === "") throw invalid("'name' is required: name the agent");
+  if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+  return name;
+};
+
 const confirmed = (body: Record<string, unknown>, what: string): void => {
   if (body.confirm !== true) throw new ControlRouteError(400, "ConfirmationRequired", `${what}: send it with "confirm": true`);
 };
@@ -323,8 +356,12 @@ export async function handleAgentRoute(
     AGENTS_PATH,
     AGENTS_GUIDE_PATH,
     AGENT_PREFLIGHT_PATH,
+    AGENT_PROGRESS_PATH,
     LABELS_PATH,
     DELETE_AGENT_PATH,
+    MERGE_ROSTER_PR_PATH,
+    RETRY_LABELS_PATH,
+    RETRY_ROSTER_PR_PATH,
     CREATE_CHECKOUT_PATH,
     RERUN_SETUP_PATH,
     VERIFIER_PATH,
@@ -389,14 +426,16 @@ export async function handleAgentRoute(
       // The agent must be one this project has a pending card for: preflight
       // runs in its worktree, and the worktree is the route's to find, never
       // the request's to name.
-      const name = new URL(request.url).searchParams.get("name");
-      if (name === null || name === "") throw invalid("'name' is required: name the agent");
-      if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+      const name = nameParam(request);
       const agent = await locatePendingAgent(deps, name);
       if (!agent.ok) {
         throw new ControlRouteError(404, "UnknownAgent", `${agent.why}; a roster loop's preflight runs from its own page`);
       }
       return json((await agentPreflight(deps, agent.value)) satisfies AgentPreflightView);
+    }
+    if (pathname === AGENT_PROGRESS_PATH) {
+      const name = nameParam(request);
+      return json({ progress: addProgress(deps, name) } satisfies { progress: AddProgressView | null });
     }
     if (pathname === LABELS_PATH) return json((await listProjectLabels(deps)) satisfies LabelsView);
     if (pathname === VERIFIER_PATH && request.method === "GET") {
@@ -473,7 +512,22 @@ export async function handleAgentRoute(
     if (pathname === DELETE_AGENT_PATH) {
       const { body, name } = parseAgentName(raw);
       confirmed(body, "deleting an agent's worktree removes its checkout and opens a PR taking it out of the roster");
-      return json((await deleteAgent(deps, { name })) satisfies DeleteAgentResult);
+      if ("deleteLabels" in body && typeof body.deleteLabels !== "boolean") throw invalid("'deleteLabels' must be true or false");
+      return json((await deleteAgent(deps, { name, deleteLabels: body.deleteLabels === true })) satisfies DeleteAgentResult);
+    }
+    if (pathname === MERGE_ROSTER_PR_PATH) {
+      const { body, name } = parseAgentName(raw);
+      confirmed(body, "merging a roster PR changes the base branch");
+      return json((await mergeRosterPr(deps, { name })) satisfies MergeRosterPrResult);
+    }
+    if (pathname === RETRY_LABELS_PATH) {
+      const { name } = parseAgentName(raw);
+      return json((await retryAgentLabels(deps, { name })) satisfies RetryLabelsResult);
+    }
+    if (pathname === RETRY_ROSTER_PR_PATH) {
+      const { body, name } = parseAgentName(raw);
+      if (optionalText(body, "role") === null) throw invalid("'role' is required: the role the roster PR adds it as");
+      return json((await retryRosterPr(deps, { name, role: requireRole(body) })) satisfies RetryRosterPrResult);
     }
     const { name } = parseAgentName(raw);
     const lifecycle = options.lifecycle!;

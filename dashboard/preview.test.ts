@@ -87,6 +87,7 @@ const NOT_PREVIEWED: Record<string, string> = {
   "/api/agents": "the agent roster is the real server's; the preview has no Add agent flow",
   "/api/agents/guide": "part of the Add agent flow, local server only",
   "/api/agents/preflight": "part of the Add agent flow, local server only",
+  "/api/agents/progress": "part of the Add agent flow, local server only",
   "/api/agents/verifier": "the verifier role's config is read from a real checkout",
   "/api/jav": "the jav editor reads a real project's config",
   "/api/claude-accounts": "the host's Claude accounts are read off the real machine",
