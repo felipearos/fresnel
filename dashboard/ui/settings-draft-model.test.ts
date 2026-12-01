@@ -4,8 +4,13 @@ import { describe, expect, it } from "vitest";
 import type { ProjectSettingsView } from "../contracts";
 import {
   fieldProblems,
-  gateEnvVar,
   gateRowState,
+  gatesFormProblems,
+  gateVar,
+  projectFormProblems,
+  rebaseSettingsDraft,
+  settingsChangeTotal,
+  setupFormProblems,
   kebabName,
   settingsChangeRows,
   settingsDraftFromView,
@@ -62,7 +67,7 @@ describe("kebabName", () => {
   });
 
   it("names the env var a gate exports", () => {
-    expect(gateEnvVar("unit-tests")).toBe("RALPH_GATE_UNIT_TESTS");
+    expect(gateVar("unit-tests")).toBe("RALPH_GATE_UNIT_TESTS");
   });
 });
 
@@ -108,9 +113,9 @@ describe("settingsChangeRows", () => {
       d.setup.steps = [];
     });
     expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
-      { key: "displayName", label: "Display name", removed: ["Acme"], added: ["Acme web"], reordered: false },
-      { key: "requiredChecks", label: "Required CI checks", removed: [], added: ["ci / lint"], reordered: false },
-      { key: "worktreeSetup", label: "Worktree setup", removed: ["install: bun install (120 s, dependency install)"], added: [], reordered: false },
+      { key: "displayName", label: "Display name", removed: ["Acme"], added: ["Acme web"], reordered: false, count: 1 },
+      { key: "requiredChecks", label: "Required CI checks", removed: [], added: ["ci / lint"], reordered: false, count: 1 },
+      { key: "worktreeSetup", label: "Worktree setup", removed: ["install: bun install (120 s, dependency install)"], added: [], reordered: false, count: 1 },
     ]);
   });
 
@@ -118,7 +123,7 @@ describe("settingsChangeRows", () => {
     const base = view({ gates: [{ name: "a", command: "x" }, { name: "b", command: "y" }] });
     const draft = edited(base, (d) => d.gates.gates.reverse());
     expect(settingsChangeRows(settingsEditFromDraft(draft, base), base)).toEqual([
-      { key: "gates", label: "Gates", removed: [], added: [], reordered: true },
+      { key: "gates", label: "Gates", removed: [], added: [], reordered: true, count: 1 },
     ]);
   });
 
@@ -127,10 +132,75 @@ describe("settingsChangeRows", () => {
   });
 });
 
-describe("settingsSectionChanges", () => {
-  it("counts the changed keys per band", () => {
-    expect(settingsSectionChanges({ displayName: "x", baseBranch: "y", refuseFiles: [], worktreeSetup: [] })).toEqual({ project: 2, gates: 1, worktrees: 1 });
-    expect(settingsSectionChanges(null)).toEqual({ project: 0, gates: 0, worktrees: 0 });
+describe("change counts", () => {
+  it("counts each gate or step added, removed or edited, and each list entry, not each key", () => {
+    const base = view({
+      gates: [
+        { name: "lint", command: "bun run lint" },
+        { name: "test", command: "bun run test" },
+      ],
+      requiredChecks: ["ci / test"],
+    });
+    const draft = edited(base, (d) => {
+      d.project.displayName = "Acme web";
+      // lint edited, test removed, e2e and docs added: four gate changes.
+      d.gates.gates = [
+        { name: "lint", command: "oxlint" },
+        { name: "e2e", command: "bun run e2e" },
+        { name: "docs", command: "bun run docs" },
+      ];
+      d.gates.requiredChecks = "ci / lint\nci / e2e";
+      d.setup.steps[0]!.timeoutSeconds = "60";
+    });
+    const rows = settingsChangeRows(settingsEditFromDraft(draft, base), base);
+    expect(rows.map((row) => [row.key, row.count])).toEqual([
+      ["displayName", 1],
+      ["gates", 4],
+      ["requiredChecks", 3],
+      ["worktreeSetup", 1],
+    ]);
+    expect(settingsChangeTotal(rows)).toBe(9);
+    expect(settingsSectionChanges(rows)).toEqual({ project: 1, gates: 7, worktrees: 1 });
+    expect(settingsSectionChanges([])).toEqual({ project: 0, gates: 0, worktrees: 0 });
+  });
+
+  it("keeps a repeated line as often as it is repeated", () => {
+    const base = view({ refuseFiles: [".env", ".env"] });
+    const draft = edited(base, (d) => {
+      d.gates.refuseFiles = ".env";
+    });
+    const [row] = settingsChangeRows(settingsEditFromDraft(draft, base), base);
+    expect(row).toMatchObject({ key: "refuseFiles", removed: [".env"], added: [], reordered: false, count: 1 });
+  });
+});
+
+describe("rebaseSettingsDraft", () => {
+  it("lets an untouched key follow the new snapshot and keeps an edited one", () => {
+    const before = view();
+    const after = view({ baseBranch: "develop", gates: [{ name: "lint", command: "oxlint" }] });
+    const draft = edited(before, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const rebased = rebaseSettingsDraft(draft, before, after);
+    expect(rebased.project).toEqual({ displayName: "Acme web", baseBranch: "develop" });
+    expect(rebased.gates.gates).toEqual([{ name: "lint", command: "oxlint" }]);
+    // The edit now carries only the display name, not the old base branch back.
+    expect(settingsEditFromDraft(rebased, after)).toEqual({ displayName: "Acme web" });
+  });
+
+  it("keeps an edited key even when the snapshot changed it too", () => {
+    const before = view();
+    const after = view({ baseBranch: "develop" });
+    const draft = edited(before, (d) => {
+      d.project.baseBranch = "release";
+    });
+    expect(rebaseSettingsDraft(draft, before, after).project.baseBranch).toBe("release");
+  });
+
+  it("is the new snapshot's draft when nothing was edited", () => {
+    const before = view();
+    const after = view({ requiredChecks: ["ci / lint"], worktreeSetup: [] });
+    expect(rebaseSettingsDraft(settingsDraftFromView(before), before, after)).toEqual(settingsDraftFromView(after));
   });
 });
 
@@ -206,7 +276,7 @@ describe("fieldProblems", () => {
       [{ kind: "gate", index: 4, part: "name" }, "Reserved: the harness sets $RALPH_GATE_ENV itself"],
       [{ kind: "gate", index: 0, part: "command" }, "Enter a one-line command"],
       [{ kind: "requiredChecks" }, "Check names only"],
-      [{ kind: "refuseFiles", index: 0 }, ".env.local must be relative to the project root"],
+      [{ kind: "refuseFiles", index: 0 }, ".env.local: use a path inside the project, without a leading /"],
       [{ kind: "step", index: 0, part: "name" }, "Name this step"],
       [{ kind: "step", index: 1, part: "command" }, "Enter a one-line command"],
       [{ kind: "step", index: 0, part: "timeoutSeconds" }, "1 to 150 seconds"],
@@ -227,5 +297,49 @@ describe("fieldProblems", () => {
     expect(
       fieldProblems(["gate name 'Lint' must be lowercase kebab-case", "'worktreeSetup[0].name' must be lowercase kebab-case; got \"Install\""], named).map((p) => p.text),
     ).toEqual(["Use lowercase letters, digits and dashes, starting with a letter", "Use lowercase letters, digits and dashes, starting with a letter"]);
+  });
+});
+
+/**
+ * Every message shape the parity test holds to the server's words, produced
+ * by the model's own checks: each must land on a field, so a reworded check
+ * breaks here rather than quietly falling to a line on no field.
+ */
+describe("fieldProblems places every parity-pinned message shape", () => {
+  const base = view();
+  const draft = edited(base, (d) => {
+    d.project = { displayName: " ", baseBranch: "a b" };
+    d.gates.gates = [
+      { name: "", command: "x" },
+      { name: "dup", command: "a" },
+      { name: "dup", command: "b" },
+      { name: "Bad", command: "c" },
+      { name: "env", command: "d" },
+      { name: "lint", command: "" },
+    ];
+    d.gates.refuseFiles = "/abs\n../out\na b";
+    d.setup.steps = [
+      { name: "", command: "x", timeoutSeconds: "", installsDependencies: false },
+      { name: "a", command: "", timeoutSeconds: "0", installsDependencies: false },
+      { name: "a", command: "y", timeoutSeconds: "150", installsDependencies: false },
+    ];
+  });
+  const messages = [
+    ...projectFormProblems(draft.project),
+    ...gatesFormProblems(draft.gates),
+    // Only a hand-built list can hold it, so the form never produces it; the server's words, as the parity test pins them.
+    "'requiredChecks' must be an array of check names",
+    ...setupFormProblems(draft.setup),
+  ];
+
+  it("covers each kind of field", () => {
+    const kinds = new Set(fieldProblems(messages, draft).map((problem) => problem.field.kind));
+    expect([...kinds].sort()).toEqual(["baseBranch", "displayName", "gate", "refuseFiles", "requiredChecks", "setupTotal", "step"]);
+  });
+
+  it.each(messages)("%s", (message) => {
+    const placed = fieldProblems([message], draft);
+    expect(placed.length).toBeGreaterThan(0);
+    for (const problem of placed) expect(problem.field.kind, message).not.toBe("other");
   });
 });

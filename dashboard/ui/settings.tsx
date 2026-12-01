@@ -85,7 +85,7 @@ import { HelpTip } from "./help-tip";
 import { gateRunUrl } from "./reads";
 import {
   fieldProblems,
-  gateEnvVar,
+  gateVar,
   gateRowState,
   gatesFormList,
   kebabName,
@@ -95,7 +95,9 @@ import {
   settingsDraftFromView,
   settingsEditFromDraft,
   settingsEditProblems,
+  settingsChangeTotal,
   settingsSectionChanges,
+  rebaseSettingsDraft,
   setupBudget,
   stepRowState,
   worktreesEditFromForm,
@@ -148,13 +150,12 @@ export function ProjectSettings({ project }: { project: string }) {
   const seededFrom = useRef<ProjectSettingsView | null>(null);
   useEffect(() => {
     if (view === null) return;
-    setDraft((previous) =>
-      previous === null || seededFrom.current === null || settingsEditFromDraft(previous, seededFrom.current) === null
-        ? settingsDraftFromView(view)
-        : previous,
-    );
+    // Captured now: the updater may run after the ref below moves on.
+    const from = seededFrom.current;
+    setDraft((previous) => (previous === null || from === null ? settingsDraftFromView(view) : rebaseSettingsDraft(previous, from, view)));
     seededFrom.current = view;
   }, [view]);
+  const change: ChangeDraft = useCallback((update) => setDraft((current) => (current === null ? current : update(current))), []);
 
   const [sent, setSent] = useState<Sent | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -163,7 +164,8 @@ export function ProjectSettings({ project }: { project: string }) {
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
   const messages = editable ? settingsEditProblems(draft, view) : [];
   const problems = editable ? fieldProblems(messages, draft) : [];
-  const sections = settingsSectionChanges(edit);
+  const rows = view === null ? [] : settingsChangeRows(edit, view);
+  const sections = settingsSectionChanges(rows);
   const model = view === null ? null : settingsModel(view);
   const prunable = cleanUpCandidates(view).length;
 
@@ -232,7 +234,7 @@ export function ProjectSettings({ project }: { project: string }) {
           ) : view !== null && model !== null ? (
             <>
               <FormSection id={SECTIONS.project} className={ANCHOR} title="Project" blurb="Its name, repository and base branch." icon={SlidersHorizontal}>
-                <ProjectBand view={view} model={model} draft={draft} setDraft={setDraft} problems={problems} readOnly={readOnly} />
+                <ProjectBand view={view} model={model} draft={draft} change={change} problems={problems} readOnly={readOnly} />
               </FormSection>
               <FormSection
                 id={SECTIONS.gates}
@@ -253,7 +255,7 @@ export function ProjectSettings({ project }: { project: string }) {
                   <GatesBand
                     view={view}
                     draft={draft}
-                    setDraft={setDraft}
+                    change={change}
                     problems={problems}
                     readOnly={readOnly}
                     gateRun={gateRun}
@@ -271,7 +273,7 @@ export function ProjectSettings({ project }: { project: string }) {
                   view={view}
                   model={model}
                   draft={draft}
-                  setDraft={setDraft}
+                  change={change}
                   problems={problems}
                   readOnly={readOnly}
                   reload={settings.reload}
@@ -304,8 +306,8 @@ export function ProjectSettings({ project }: { project: string }) {
           {!readOnly && (
             <PendingBar
               edit={edit !== null}
-              count={edit === null ? 0 : Object.keys(edit).length}
-              labels={view === null ? [] : settingsChangeRows(edit, view).map((row) => row.label)}
+              count={settingsChangeTotal(rows)}
+              labels={rows.map((row) => row.label)}
               problems={problems.length}
               loose={problems.filter((problem) => problem.field.kind === "other")}
               sent={sent}
@@ -321,7 +323,7 @@ export function ProjectSettings({ project }: { project: string }) {
           open={reviewing}
           onOpenChange={setReviewing}
           view={view}
-          rows={settingsChangeRows(edit, view)}
+          rows={rows}
           pending={proposing.pending}
           onConfirm={() => void propose()}
         />
@@ -379,8 +381,23 @@ function SectionNav({ items }: { items: NavItem[] }) {
 
 /* ------------------------------------------------------- shared pieces */
 
-const at = (problems: FieldProblem[], match: (field: ProblemField) => boolean): string[] =>
+/** The plain words of the problems on the fields `match` picks. */
+const problemsFor = (problems: FieldProblem[], match: (field: ProblemField) => boolean): string[] =>
   problems.filter((problem) => match(problem.field)).map((problem) => problem.text);
+
+/**
+ * A field's name, with its help and badges beside the label rather than in
+ * it, so the input's accessible name is the name alone. Without a field to
+ * name (`htmlFor` null: the value shows as text) it is no label at all.
+ */
+function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      {htmlFor === null ? <span className="text-xs font-semibold tracking-wide uppercase">{children}</span> : <Label htmlFor={htmlFor}>{children}</Label>}
+      {aside}
+    </div>
+  );
+}
 
 function FieldError({ problems }: { problems: string[] }) {
   if (problems.length === 0) return null;
@@ -421,7 +438,8 @@ function Fields({ fields }: { fields: SettingsField[] }) {
   );
 }
 
-type SetDraft = (update: (draft: SettingsDraft) => SettingsDraft) => void;
+/** Applies an edit to the shared draft, once there is one to edit. */
+type ChangeDraft = (update: (draft: SettingsDraft) => SettingsDraft) => void;
 
 /* ------------------------------------------------------------ Project */
 
@@ -429,18 +447,17 @@ function ProjectBand({
   view,
   model,
   draft,
-  setDraft,
+  change,
   problems,
   readOnly,
 }: {
   view: ProjectSettingsView;
   model: SettingsModel;
   draft: SettingsDraft | null;
-  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  change: ChangeDraft;
   problems: FieldProblem[];
   readOnly: boolean;
 }) {
-  const set: SetDraft = (update) => setDraft((current) => (current === null ? current : update(current)));
   // Repository and owner come from the config but are not edited here; the
   // checkout's own facts are the registry's, shown whatever the config's state.
   const facts = [...(model.fields ?? []).filter((field) => field.label === "Repository" || field.label === "Owner"), ...model.location.slice(0, 2)];
@@ -464,7 +481,7 @@ function ProjectBand({
       {view.config !== null && draft !== null && (
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="settings-display-name">Display name</Label>
+            <FieldLabel htmlFor={readOnly ? null : "settings-display-name"}>Display name</FieldLabel>
             {readOnly ? (
               <p className="text-sm">{view.config.displayName ?? view.project}</p>
             ) : (
@@ -472,17 +489,19 @@ function ProjectBand({
                 id="settings-display-name"
                 value={draft.project.displayName}
                 placeholder={view.project}
-                aria-invalid={at(problems, (field) => field.kind === "displayName").length > 0}
-                onChange={(event) => set((current) => ({ ...current, project: { ...current.project, displayName: event.target.value } }))}
+                aria-invalid={problemsFor(problems, (field) => field.kind === "displayName").length > 0}
+                onChange={(event) => change((current) => ({ ...current, project: { ...current.project, displayName: event.target.value } }))}
               />
             )}
-            <FieldError problems={at(problems, (field) => field.kind === "displayName")} />
+            <FieldError problems={problemsFor(problems, (field) => field.kind === "displayName")} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="settings-base-branch" className="flex items-center gap-1.5">
+            <FieldLabel
+              htmlFor={readOnly ? null : "settings-base-branch"}
+              aside={<HelpTip label="About the base branch">Loops branch from it and open their PRs against it. A new one must already exist on origin.</HelpTip>}
+            >
               Base branch
-              <HelpTip label="About the base branch">Loops branch from it and open their PRs against it. A new one must already exist on origin.</HelpTip>
-            </Label>
+            </FieldLabel>
             {readOnly ? (
               <p className="font-mono text-sm">{view.config.baseBranch}</p>
             ) : (
@@ -490,11 +509,11 @@ function ProjectBand({
                 id="settings-base-branch"
                 className="font-mono"
                 value={draft.project.baseBranch}
-                aria-invalid={at(problems, (field) => field.kind === "baseBranch").length > 0}
-                onChange={(event) => set((current) => ({ ...current, project: { ...current.project, baseBranch: event.target.value } }))}
+                aria-invalid={problemsFor(problems, (field) => field.kind === "baseBranch").length > 0}
+                onChange={(event) => change((current) => ({ ...current, project: { ...current.project, baseBranch: event.target.value } }))}
               />
             )}
-            <FieldError problems={at(problems, (field) => field.kind === "baseBranch")} />
+            <FieldError problems={problemsFor(problems, (field) => field.kind === "baseBranch")} />
           </div>
         </div>
       )}
@@ -580,19 +599,18 @@ function useNow(on: boolean): number {
 function GatesBand({
   view,
   draft,
-  setDraft,
+  change,
   problems,
   readOnly,
   gateRun,
 }: {
   view: ProjectSettingsView;
   draft: SettingsDraft;
-  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  change: ChangeDraft;
   problems: FieldProblem[];
   readOnly: boolean;
   gateRun: GateRun;
 }) {
-  const set: SetDraft = (update) => setDraft((current) => (current === null ? current : update(current)));
   const seed = settingsDraftFromView(view).gates.gates;
   const gates = draft.gates.gates;
   const { run, setRun, problem, refresh } = gateRun;
@@ -614,9 +632,9 @@ function GatesBand({
     if (result.value?.run) setRun(result.value.run);
   };
 
-  const setGates = (next: SettingsDraft["gates"]["gates"]) => set((current) => ({ ...current, gates: { ...current.gates, gates: next } }));
+  const setGates = (next: SettingsDraft["gates"]["gates"]) => change((current) => ({ ...current, gates: { ...current.gates, gates: next } }));
   const setList = (key: "requiredChecks" | "refuseFiles", values: string[]) =>
-    set((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
+    change((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
 
   return (
     <div className="space-y-5">
@@ -631,8 +649,8 @@ function GatesBand({
             // A run is of the saved command: a row that is new or edited has none to show yet.
             const result = state === "new" ? null : gateRunResult(run, gate.name);
             const waiting = gateWaitingFor(run, gate.name);
-            const nameProblems = at(problems, (field) => field.kind === "gate" && field.index === index && field.part === "name");
-            const commandProblems = at(problems, (field) => field.kind === "gate" && field.index === index && field.part === "command");
+            const nameProblems = problemsFor(problems, (field) => field.kind === "gate" && field.index === index && field.part === "name");
+            const commandProblems = problemsFor(problems, (field) => field.kind === "gate" && field.index === index && field.part === "command");
             return (
               // By position: a row has no identity of its own while its name is being typed.
               <div key={index} className={cn("space-y-2 rounded-md border p-2.5", ROW_TINT[state])}>
@@ -650,7 +668,7 @@ function GatesBand({
                         onChange={(event) => setGates(gates.map((row, at) => (at === index ? { ...row, name: kebabName(event.target.value) } : row)))}
                       />
                     )}
-                    {gate.name !== "" && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">${gateEnvVar(gate.name)}</p>}
+                    {gate.name !== "" && <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">${gateVar(gate.name)}</p>}
                     <FieldError problems={nameProblems} />
                   </div>
                   <div className="min-w-0">
@@ -732,7 +750,7 @@ function GatesBand({
           values={gatesFormList(draft.gates.requiredChecks)}
           saved={view.config?.requiredChecks ?? []}
           readOnly={readOnly}
-          problems={at(problems, (field) => field.kind === "requiredChecks")}
+          problems={problemsFor(problems, (field) => field.kind === "requiredChecks")}
           onChange={(values) => setList("requiredChecks", values)}
         />
         <ListField
@@ -745,7 +763,7 @@ function GatesBand({
           values={gatesFormList(draft.gates.refuseFiles)}
           saved={view.config?.refuseFiles ?? []}
           readOnly={readOnly}
-          problems={at(problems, (field) => field.kind === "refuseFiles")}
+          problems={problemsFor(problems, (field) => field.kind === "refuseFiles")}
           onChange={(values) => setList("refuseFiles", values)}
         />
       </div>
@@ -832,14 +850,21 @@ function ListField({
   problems: string[];
   onChange: (values: string[]) => void;
 }) {
-  const changed = values.length !== saved.length || values.some((value, index) => value !== saved[index]);
+  const changed = !readOnly && (values.length !== saved.length || values.some((value, index) => value !== saved[index]));
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id} className="flex items-center gap-1.5">
+    // Bordered like a gate or step row, so an edited list is tinted the same way.
+    <div className={cn("space-y-1.5 rounded-md border p-2.5", ROW_TINT[changed ? "changed" : "same"])}>
+      <FieldLabel
+        htmlFor={readOnly ? null : id}
+        aside={
+          <>
+            <HelpTip label={`About ${label}`}>{help}</HelpTip>
+            {changed && <RowBadge state="changed" />}
+          </>
+        }
+      >
         {label}
-        <HelpTip label={`About ${label}`}>{help}</HelpTip>
-        {changed && !readOnly && <RowBadge state="changed" />}
-      </Label>
+      </FieldLabel>
       {readOnly ? (
         values.length === 0 ? (
           <p className="text-sm text-muted-foreground">None.</p>
@@ -865,7 +890,7 @@ function WorktreesBand({
   view,
   model,
   draft,
-  setDraft,
+  change,
   problems,
   readOnly,
   reload,
@@ -873,7 +898,7 @@ function WorktreesBand({
   view: ProjectSettingsView;
   model: SettingsModel;
   draft: SettingsDraft | null;
-  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  change: ChangeDraft;
   problems: FieldProblem[];
   readOnly: boolean;
   reload: () => void;
@@ -882,7 +907,7 @@ function WorktreesBand({
     <div className="space-y-6">
       <WorktreesFolder view={view} reload={reload} />
       {view.config !== null && draft !== null && (
-        <SetupSteps view={view} draft={draft} setDraft={setDraft} problems={problems} readOnly={readOnly} />
+        <SetupSteps view={view} draft={draft} change={change} problems={problems} readOnly={readOnly} />
       )}
       <div className="space-y-2">
         <h4 className="text-xs font-medium text-muted-foreground">Worktrees on this machine</h4>
@@ -896,19 +921,19 @@ function WorktreesBand({
 function SetupSteps({
   view,
   draft,
-  setDraft,
+  change,
   problems,
   readOnly,
 }: {
   view: ProjectSettingsView;
   draft: SettingsDraft;
-  setDraft: (update: (draft: SettingsDraft | null) => SettingsDraft | null) => void;
+  change: ChangeDraft;
   problems: FieldProblem[];
   readOnly: boolean;
 }) {
   const steps = draft.setup.steps;
   const seed = settingsDraftFromView(view).setup.steps;
-  const setSteps = (next: SetupForm["steps"]) => setDraft((current) => (current === null ? current : { ...current, setup: { steps: next } }));
+  const setSteps = (next: SetupForm["steps"]) => change((current) => ({ ...current, setup: { steps: next } }));
   const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>
     setSteps(steps.map((step, at) => (at === index ? { ...step, ...next } : step)));
   const move = (index: number, by: -1 | 1) => {
@@ -919,8 +944,8 @@ function SetupSteps({
     setSteps(next);
   };
   const label = (step: SetupForm["steps"][number], index: number) => (step.name.trim() === "" ? String(index + 1) : step.name);
-  const field = (index: number, part: "name" | "command" | "timeoutSeconds") =>
-    at(problems, (problem) => problem.kind === "step" && problem.index === index && problem.part === part);
+  const stepProblems = (index: number, part: "name" | "command" | "timeoutSeconds") =>
+    problemsFor(problems, (field) => field.kind === "step" && field.index === index && field.part === part);
 
   return (
     <div className="space-y-2">
@@ -953,11 +978,11 @@ function SetupSteps({
                       className="font-mono"
                       value={step.name}
                       placeholder="name"
-                      aria-invalid={field(index, "name").length > 0}
+                      aria-invalid={stepProblems(index, "name").length > 0}
                       onChange={(event) => changeStep(index, { name: kebabName(event.target.value) })}
                     />
                   )}
-                  <FieldError problems={field(index, "name")} />
+                  <FieldError problems={stepProblems(index, "name")} />
                 </div>
                 <div className="min-w-0">
                   {readOnly ? (
@@ -968,11 +993,11 @@ function SetupSteps({
                       className="font-mono"
                       value={step.command}
                       placeholder="command"
-                      aria-invalid={field(index, "command").length > 0}
+                      aria-invalid={stepProblems(index, "command").length > 0}
                       onChange={(event) => changeStep(index, { command: event.target.value })}
                     />
                   )}
-                  <FieldError problems={field(index, "command")} />
+                  <FieldError problems={stepProblems(index, "command")} />
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:pl-[1.75rem]">
@@ -988,7 +1013,7 @@ function SetupSteps({
                         className="h-7 w-16 text-right"
                         value={step.timeoutSeconds}
                         placeholder={String(SETUP_DEFAULT_SECONDS)}
-                        aria-invalid={field(index, "timeoutSeconds").length > 0}
+                        aria-invalid={stepProblems(index, "timeoutSeconds").length > 0}
                         onChange={(event) => changeStep(index, { timeoutSeconds: event.target.value })}
                       />
                       s
@@ -996,15 +1021,21 @@ function SetupSteps({
                   )}
                 </label>
                 <span className="flex items-center gap-1.5 text-xs">
-                  <label className="flex items-center gap-1.5">
-                    <Checkbox
-                      aria-label={`Step ${index + 1} is the dependency install`}
-                      checked={step.installsDependencies}
-                      disabled={readOnly}
-                      onCheckedChange={(checked) => changeStep(index, { installsDependencies: checked === true })}
-                    />
-                    Dependency install
-                  </label>
+                  {readOnly ? (
+                    // As text: a disabled checkbox on a page nobody can edit reads as a control that is broken.
+                    <span className={step.installsDependencies ? undefined : "text-muted-foreground"}>
+                      {step.installsDependencies ? "Dependency install" : "Not the dependency install"}
+                    </span>
+                  ) : (
+                    <label className="flex items-center gap-1.5">
+                      <Checkbox
+                        aria-label={`Step ${index + 1} is the dependency install`}
+                        checked={step.installsDependencies}
+                        onCheckedChange={(checked) => changeStep(index, { installsDependencies: checked === true })}
+                      />
+                      Dependency install
+                    </label>
+                  )}
                   <HelpTip label="About dependency install">
                     The agent's readiness check counts this step's last run as proof the worktree's dependencies are installed, instead of looking
                     for a node_modules folder.
@@ -1039,7 +1070,7 @@ function SetupSteps({
                 </span>
               </div>
               <div className="sm:pl-[1.75rem]">
-                <FieldError problems={field(index, "timeoutSeconds")} />
+                <FieldError problems={stepProblems(index, "timeoutSeconds")} />
               </div>
             </div>
           );
@@ -1055,7 +1086,7 @@ function SetupSteps({
           Add step
         </Button>
       )}
-      {steps.length > 0 && <SetupBudget form={draft.setup} problems={at(problems, (problem) => problem.kind === "setupTotal")} />}
+      {steps.length > 0 && <SetupBudget form={draft.setup} problems={problemsFor(problems, (field) => field.kind === "setupTotal")} />}
     </div>
   );
 }
@@ -1263,13 +1294,17 @@ function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: 
 
   return (
     <div className="space-y-1.5">
-      <Label htmlFor="settings-worktrees-folder" className="flex items-center gap-1.5">
+      <FieldLabel
+        htmlFor={setting.disabled ? null : "settings-worktrees-folder"}
+        aside={
+          <HelpTip label="About the agent worktrees folder">
+            New agent worktrees are created here as &lt;agent&gt;-loop. Existing worktrees stay where they are; a change only affects worktrees
+            created after it. It is this machine's setting, saved at once, not a config PR.
+          </HelpTip>
+        }
+      >
         Agent worktrees folder
-        <HelpTip label="About the agent worktrees folder">
-          New agent worktrees are created here as &lt;agent&gt;-loop. Existing worktrees stay where they are; a change only affects worktrees
-          created after it. It is this machine's setting, saved at once, not a config PR.
-        </HelpTip>
-      </Label>
+      </FieldLabel>
       {setting.disabled ? (
         <p className="font-mono text-xs leading-6">
           {view.worktreesDir}
@@ -1535,13 +1570,13 @@ function ReviewDialog({
                 <p className="text-xs text-muted-foreground">Same entries, new order.</p>
               ) : (
                 <ul className="space-y-0.5 font-mono text-xs">
-                  {row.removed.map((line) => (
-                    <li key={`-${line}`} className={cn("break-all", TONE_TEXT.bad)}>
+                  {row.removed.map((line, index) => (
+                    <li key={`-${index}`} className={cn("break-all", TONE_TEXT.bad)}>
                       - {line}
                     </li>
                   ))}
-                  {row.added.map((line) => (
-                    <li key={`+${line}`} className={cn("break-all", TONE_TEXT.good)}>
+                  {row.added.map((line, index) => (
+                    <li key={`+${index}`} className={cn("break-all", TONE_TEXT.good)}>
                       + {line}
                     </li>
                   ))}

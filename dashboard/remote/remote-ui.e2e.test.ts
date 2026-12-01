@@ -281,8 +281,14 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     for (const name of ["Remove project…", "Clean up…", "Run test", "Run lint", "Add gate", "Remove gate test", "Review and open PR"]) {
       expect(await page.getByRole("button", { name, exact: true }).count(), name).toBe(0);
     }
-    expect(await page.getByLabel("Gate 1 command", { exact: true }).count()).toBe(0);
-    expect(await page.getByLabel("Required CI checks", { exact: true }).count()).toBe(0);
+    // The config's bands hold no field at all, not one drawn disabled.
+    for (const band of ["#settings-project", "#settings-gates", "#settings-worktrees"]) {
+      const section = page.locator(band);
+      await section.waitFor();
+      for (const role of ["textbox", "checkbox", "spinbutton"] as const) {
+        expect(await section.getByRole(role).count(), `${band} ${role}`).toBe(0);
+      }
+    }
     await page.getByRole("heading", { name: "Prompts" }).waitFor();
     await page.getByText(".ralph/preview-prompt.md").waitFor();
     await page.getByRole("tab", { name: "coder (as rafa)" }).waitFor();

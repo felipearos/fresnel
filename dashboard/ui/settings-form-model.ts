@@ -91,7 +91,8 @@ export interface GatesForm {
 // project-config.ts's GATE_NAME and RESERVED_GATE_NAMES (the parity test pins the list).
 const GATE_NAME = /^[a-z][a-z0-9-]*$/;
 export const RESERVED_GATE_NAMES: readonly string[] = ["env", "names", "rate-limit-max-seconds", "retry-max", "retry-max-seconds", "retry-seconds"];
-const gateVar = (name: string): string => `RALPH_GATE_${name.toUpperCase().replace(/-/g, "_")}`;
+/** The variable the harness exports a gate's command under. */
+export const gateVar = (name: string): string => `RALPH_GATE_${name.toUpperCase().replace(/-/g, "_")}`;
 
 export function gatesFormFromView(view: ProjectSettingsView): GatesForm {
   const config = view.config;
@@ -455,35 +456,73 @@ export const SETTINGS_KEY_LABELS: Record<EditKey, string> = {
   worktreeSetup: "Worktree setup",
 };
 
-/** One changed key as the review dialog lists it: the lines it drops and adds, or that only its order moved. */
+/**
+ * One changed key as the review dialog lists it: the lines it drops and adds,
+ * or that only its order moved, and how many changes it makes (`count`): a
+ * scalar is one, a gate or step added, removed or edited is one each, and so
+ * is a list entry added or removed; a list only reordered is one.
+ */
 export interface ChangeRow {
   key: EditKey;
   label: string;
   removed: string[];
   added: string[];
   reordered: boolean;
+  count: number;
 }
 
 const stepLine = (step: { name: string; command: string; timeoutSeconds: number; installsDependencies: boolean }): string =>
   `${step.name}: ${step.command} (${step.timeoutSeconds} s${step.installsDependencies ? ", dependency install" : ""})`;
 
-function linesOf(key: EditKey, source: ProjectEdit | NonNullable<ProjectSettingsView["config"]>): string[] {
+/** A gate or step as `[name, line]`, so a count can match entries by name and still tell an edit by its line. */
+function entriesOf(key: EditKey, source: ProjectEdit | NonNullable<ProjectSettingsView["config"]>): [string, string][] {
   switch (key) {
     case "displayName":
     case "baseBranch": {
       const value = source[key];
-      return value === undefined || value === null ? [] : [value];
+      return value === undefined || value === null ? [] : [[value, value]];
     }
     case "gates":
-      return (source.gates ?? []).map((gate) => `${gate.name}: ${gate.command}`);
+      return (source.gates ?? []).map((gate) => [gate.name, `${gate.name}: ${gate.command}`]);
     case "requiredChecks":
     case "refuseFiles":
-      return [...(source[key] ?? [])];
+      return (source[key] ?? []).map((entry) => [entry, entry]);
     case "worktreeSetup":
-      return (source.worktreeSetup ?? []).map((step) =>
+      return (source.worktreeSetup ?? []).map((step) => [
+        step.name,
         stepLine({ ...step, timeoutSeconds: step.timeoutSeconds ?? SETUP_DEFAULT_SECONDS, installsDependencies: step.installsDependencies ?? false }),
-      );
+      ]);
   }
+}
+
+/** `from` less `less`, as multisets: a line listed twice and dropped once is dropped once. */
+function multisetMinus(from: readonly string[], less: readonly string[]): string[] {
+  const left = new Map<string, number>();
+  for (const line of less) left.set(line, (left.get(line) ?? 0) + 1);
+  return from.filter((line) => {
+    const count = left.get(line) ?? 0;
+    if (count === 0) return true;
+    left.set(line, count - 1);
+    return false;
+  });
+}
+
+/** How many changes one key's edit makes; see `ChangeRow.count`. */
+function changeCount(key: EditKey, before: [string, string][], after: [string, string][], removed: string[], added: string[]): number {
+  if (key === "displayName" || key === "baseBranch") return 1;
+  let count: number;
+  if (key === "gates" || key === "worktreeSetup") {
+    // By name: a gate whose command changed is one edit, not a removal and an addition.
+    const nameOf = (line: string, side: [string, string][]): string => side.find(([, entry]) => entry === line)?.[0] ?? line;
+    const removedNames = removed.map((line) => nameOf(line, before));
+    const addedNames = added.map((line) => nameOf(line, after));
+    const edited = multisetMinus(addedNames, multisetMinus(addedNames, removedNames)).length;
+    count = removedNames.length + addedNames.length - edited;
+  } else {
+    count = removed.length + added.length;
+  }
+  // A list the edit only reordered still changes the order its entries run in.
+  return Math.max(count, 1);
 }
 
 /** The edit as review rows, old against new, in the order the server's PR names the keys. */
@@ -491,21 +530,69 @@ export function settingsChangeRows(edit: ProjectEdit | null, view: ProjectSettin
   if (edit === null || view.config === null) return [];
   const config = view.config;
   return CHANGE_ORDER.filter((key) => edit[key] !== undefined).map((key) => {
-    const before = linesOf(key, config);
-    const after = linesOf(key, edit);
-    const removed = before.filter((line) => !after.includes(line));
-    const added = after.filter((line) => !before.includes(line));
-    return { key, label: SETTINGS_KEY_LABELS[key], removed, added, reordered: removed.length === 0 && added.length === 0 };
+    const before = entriesOf(key, config);
+    const after = entriesOf(key, edit);
+    const removed = multisetMinus(
+      before.map(([, line]) => line),
+      after.map(([, line]) => line),
+    );
+    const added = multisetMinus(
+      after.map(([, line]) => line),
+      before.map(([, line]) => line),
+    );
+    return {
+      key,
+      label: SETTINGS_KEY_LABELS[key],
+      removed,
+      added,
+      reordered: removed.length === 0 && added.length === 0,
+      count: changeCount(key, before, after, removed, added),
+    };
   });
 }
 
-/** How many changed keys fall in each band, for the section nav's badges. */
-export function settingsSectionChanges(edit: ProjectEdit | null): { project: number; gates: number; worktrees: number } {
-  const has = (key: EditKey): number => (edit !== null && edit[key] !== undefined ? 1 : 0);
+/** Every change the rows make, for the foot bar's "N changes". */
+export const settingsChangeTotal = (rows: readonly ChangeRow[]): number => rows.reduce((total, row) => total + row.count, 0);
+
+/** The same count per band, for the section nav's badges. */
+export function settingsSectionChanges(rows: readonly ChangeRow[]): { project: number; gates: number; worktrees: number } {
+  const sum = (keys: readonly EditKey[]): number => settingsChangeTotal(rows.filter((row) => keys.includes(row.key)));
+  return { project: sum(["displayName", "baseBranch"]), gates: sum(["gates", "requiredChecks", "refuseFiles"]), worktrees: sum(["worktreeSetup"]) };
+}
+
+/**
+ * The draft carried onto a new snapshot, three ways per key with the snapshot
+ * it was seeded from as the base: a key the operator left as it was follows
+ * the new snapshot (a base branch changed elsewhere, a gate merged since);
+ * a key they edited keeps their edit. Without this, an edit of one key would
+ * send every other key's old value back and silently revert it.
+ */
+export function rebaseSettingsDraft(draft: SettingsDraft, from: ProjectSettingsView, to: ProjectSettingsView): SettingsDraft {
+  const base = settingsDraftFromView(from);
+  const next = settingsDraftFromView(to);
+  const pick = <T>(mine: T, theirs: T, original: T, same: (a: T, b: T) => boolean): T => (same(mine, original) ? theirs : mine);
+  const sameText = (a: string, b: string): boolean => a === b;
+  const sameLines = (a: string, b: string): boolean => sameList(gatesFormList(a), gatesFormList(b), sameText);
+  const sameGates = (a: GatesForm["gates"], b: GatesForm["gates"]): boolean =>
+    sameList(a, b, (x, y) => x.name === y.name && x.command === y.command);
+  const limit = (text: string): number | string => setupTimeoutValue(text) ?? SETUP_DEFAULT_SECONDS;
+  const sameSteps = (a: SetupForm["steps"], b: SetupForm["steps"]): boolean =>
+    sameList(
+      a,
+      b,
+      (x, y) => x.name === y.name && x.command === y.command && limit(x.timeoutSeconds) === limit(y.timeoutSeconds) && x.installsDependencies === y.installsDependencies,
+    );
   return {
-    project: has("displayName") + has("baseBranch"),
-    gates: has("gates") + has("requiredChecks") + has("refuseFiles"),
-    worktrees: has("worktreeSetup"),
+    project: {
+      displayName: pick(draft.project.displayName, next.project.displayName, base.project.displayName, sameText),
+      baseBranch: pick(draft.project.baseBranch, next.project.baseBranch, base.project.baseBranch, sameText),
+    },
+    gates: {
+      gates: pick(draft.gates.gates, next.gates.gates, base.gates.gates, sameGates),
+      requiredChecks: pick(draft.gates.requiredChecks, next.gates.requiredChecks, base.gates.requiredChecks, sameLines),
+      refuseFiles: pick(draft.gates.refuseFiles, next.gates.refuseFiles, base.gates.refuseFiles, sameLines),
+    },
+    setup: { steps: pick(draft.setup.steps, next.setup.steps, base.setup.steps, sameSteps) },
   };
 }
 
@@ -522,9 +609,6 @@ export function kebabName(text: string): string {
     .replace(/-{2,}/g, "-")
     .replace(/^-+/, "");
 }
-
-/** The variable the harness exports a gate's command under. */
-export const gateEnvVar = (name: string): string => gateVar(name);
 
 export type RowState = "same" | "changed" | "new";
 
@@ -574,6 +658,19 @@ export interface FieldProblem {
   message: string;
 }
 
+// relativePathProblem's four answers, as an operator reads them.
+const REFUSE_PATH_WORDS: Record<string, string> = {
+  "must be a non-empty string": "An empty path",
+  "must not contain whitespace": "no spaces in a path",
+  "must be relative to the project root": "use a path inside the project, without a leading /",
+  "must stay inside the project": "the path climbs out of the project",
+};
+
+function refusePathWords(path: string, problem: string): string {
+  const words = REFUSE_PATH_WORDS[problem] ?? problem;
+  return path === "" ? words : `${path}: ${words}`;
+}
+
 const NAME_RULE = "Use lowercase letters, digits and dashes, starting with a letter";
 
 /**
@@ -606,7 +703,7 @@ export function fieldProblems(messages: readonly string[], draft: SettingsDraft)
     else if ((match = message.match(/^'refuseFiles\[(\d+)\]' (.*)$/))) {
       const index = Number(match[1]);
       const path = gatesFormList(draft.gates.refuseFiles)[index] ?? "";
-      out.push({ field: { kind: "refuseFiles", index }, text: `${path} ${match[2]}`, message });
+      out.push({ field: { kind: "refuseFiles", index }, text: refusePathWords(path, match[2]!), message });
     } else if ((match = message.match(/^'worktreeSetup\[(\d+)\]\.(name|command|timeoutSeconds)' (.*)$/))) {
       const index = Number(match[1]);
       const part = match[2] as "name" | "command" | "timeoutSeconds";

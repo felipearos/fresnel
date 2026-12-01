@@ -16,7 +16,6 @@ export function ChipInput({
   placeholder,
   mono = false,
   invalid = false,
-  ariaLabel,
 }: {
   id?: string;
   values: string[];
@@ -25,7 +24,6 @@ export function ChipInput({
   mono?: boolean;
   /** Draws the field's border in the error tone, as an invalid Input does. */
   invalid?: boolean;
-  ariaLabel?: string;
 }) {
   const [typed, setTyped] = useState("");
   const add = (text: string) => {
@@ -60,7 +58,6 @@ export function ChipInput({
       ))}
       <input
         id={id}
-        aria-label={ariaLabel}
         className={cn("min-w-32 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground", mono && "font-mono text-xs")}
         value={typed}
         placeholder={values.length === 0 ? placeholder : "Add…"}

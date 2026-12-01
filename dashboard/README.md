@@ -1972,7 +1972,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   checks and files that block startup, the two lists as chips,
   `ui/chip-input.tsx`) and Worktree setup (one two-line card per step: name,
   command, time limit, the dependency-install flag, reorder and remove) share
-  one draft. A bar at the foot of the page counts the changed keys, discards
+  one draft. A new snapshot carries the draft over key by key: a key left as
+  it was follows the new snapshot, an edited one keeps the edit
+  (`rebaseSettingsDraft`), so editing one key never sends another's old
+  value back. A bar at the foot of the page counts the changes (each scalar,
+  each gate or step added, removed or edited, each list entry), discards
   them, or opens a review of every key's old and new lines and sends them
   all as one config PR through `POST /api/settings/project` (#691, #692,
   #694); the answer (the PR link, a refusal) stays until dismissed. Changed
