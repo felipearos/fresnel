@@ -1975,10 +1975,14 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   state, the stale snapshot stamp, the control lock, a relayed command's
   queued answer, and the local-only affordances.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
-  simulated factory (one project, `tiny-cli`, with one coder) that runs
-  entirely in the browser, with no server. `world.ts` is the simulation: its
-  seed and elapsed simulated time, replayed into raw facts in the live CLIs'
-  shapes. `router.ts` answers the shell's `/api` reads from it, every view
+  simulated factory that runs entirely in the browser, with no server.
+  `world.ts` is the simulation: its seed and elapsed simulated time, replayed
+  into raw facts in the live CLIs' shapes, for two projects — `tiny-cli`
+  with one coder, and `acme-shop` (`crew.ts`, #101) worked by the whole crew
+  (coder, pr-medic, ci-doctor, triager, sentinel, verifier), with its raw
+  ci-doctor store, notification feeds, sentinel store and verifier watches.
+  `sim.ts` holds what the two share (seeded streams, jitter, the loop and
+  control builders). `router.ts` answers the shell's `/api` reads from it, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
   `readProjectHealth`, `mergeFeeds`, `historyView`), and refuses every other

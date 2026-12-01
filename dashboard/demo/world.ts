@@ -1,6 +1,7 @@
 /**
  * The demo world (#99): one fictional project, `tiny-cli`, worked by one coder
- * loop, `ralph`, simulated from a seed.
+ * loop, `ralph`, simulated from a seed — and beside it `acme-shop`, worked by
+ * the whole crew (`crew.ts`, #101).
  *
  * It answers with RAW FACTS in the shapes the live dashboard's CLIs produce —
  * a `RuntimeSnapshot` and each loop's control read — and never with views: the
@@ -25,8 +26,31 @@ import {
   type PullStatusView,
   type RuntimeLoop,
   type RuntimeSnapshot,
+  type SentinelIssuesView,
+  type SentinelRules,
 } from "../contracts";
 import type { ControlStatusRead } from "../control-adapter";
+import { crewFacts } from "./crew";
+import {
+  HISTORY_LIMIT,
+  HOST,
+  IDLE_MS,
+  JOURNAL_WINDOW,
+  LEASE_MS,
+  MINUTE,
+  NAME_EPOCH_MS,
+  PHASE_LABELS,
+  PHASE_MS,
+  idleControls,
+  jitter,
+  journalName,
+  mulberry32,
+  notificationText,
+  orchestratorActor,
+  runningLoop,
+  slugOf,
+  stamperOf,
+} from "./sim";
 
 /** The seed the demo starts from when nobody picks one. */
 export const DEMO_SEED = 1;
@@ -48,6 +72,12 @@ export interface DemoProjectFacts {
   setup: ProjectSetupView;
   /** The project's sleep as the sleep CLI reports it: the demo never sleeps. */
   sleep: ProjectSleepView;
+  /** The ci-doctor's raw ci-health store, as `foldCiHealth` reads it; null where no doctor runs. */
+  ciStore: unknown | null;
+  /** Each roster loop's raw `.ralph/logs/notifications.jsonl` text, "" for a loop that raised nothing. */
+  notifications: Record<string, string>;
+  /** The sentinel's rules and issue store as its CLI prints them; null where no sentinel runs. */
+  sentinel: { rules: SentinelRules; issues: SentinelIssuesView } | null;
 }
 
 const PROJECT_ID = "tiny-cli";
@@ -56,8 +86,6 @@ const REPO_URL = "https://github.com/example-org/tiny-cli";
 const LOOP = "ralph";
 const RUN = `run-${LOOP}-01`;
 const WORKTREE = "/home/demo/worktrees/ralph-loop";
-const HOST = "demo-host";
-const MINUTE = 60_000;
 
 /** Issue numbers start here; PR numbers from `FIRST_PR`, so the two never collide in the demo. */
 const FIRST_ISSUE = 101;
@@ -66,34 +94,6 @@ const FIRST_PR = 201;
 const INITIAL_BACKLOG = 5;
 /** A new issue arrives each time a claim would leave fewer than this many ready. */
 const READY_FLOOR = 4;
-/** How long a lease reads as held past now: well beyond one phase. */
-const LEASE_MS = 25 * MINUTE;
-/** How many journal entries the facts carry: the live adapter's window (`JOURNAL_WINDOW` in adapter.ts). */
-const JOURNAL_WINDOW = 100;
-/** Where journal file names count simulated time from, so a merged ticket's file name never changes. */
-const NAME_EPOCH_MS = Date.UTC(2026, 0, 1);
-/** How many past outcomes the presence keeps, like observe's own short history. */
-const HISTORY_LIMIT = 8;
-
-/** Nominal simulated durations; each is jittered ±20% per ticket. */
-const IDLE_MS = 1 * MINUTE;
-const PHASE_MS: Record<Phase, number> = {
-  select: 2 * MINUTE,
-  implement: 8 * MINUTE,
-  verify: 4 * MINUTE,
-  review: 3 * MINUTE,
-  // The finish phase is the PR's CI wait; the merge ends it.
-  finish: 5 * MINUTE,
-};
-
-const PHASE_LABELS: Record<Phase, string> = {
-  select: "Select",
-  implement: "Implement",
-  verify: "Verify",
-  review: "Review",
-  finish: "Finish",
-};
-
 /** Made-up work on a small CLI. Fictional by house rule 5: no real repo, person or company. */
 const TITLES: readonly string[] = [
   "Add a --json flag to `tiny list`",
@@ -113,21 +113,6 @@ const TITLES: readonly string[] = [
   "Warn when the config file has an unknown key",
   "Trim trailing whitespace in `tiny fmt`",
 ];
-
-/** mulberry32: a tiny seeded PRNG, so the same seed always tells the same story. */
-function mulberry32(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
-
-/** ±20% around `nominal`, whole ms so sums stay exact. */
-const jitter = (nominal: number, random: () => number): number => Math.round(nominal * (0.8 + 0.4 * random()));
 
 /**
  * Issue `index`'s title. Titles come in shuffled cycles of the pool, each cycle
@@ -216,22 +201,6 @@ export function elapsedOf(world: DemoWorld): number {
   return world.elapsedMs;
 }
 
-const slugOf = (title: string): string =>
-  title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-
-const pad = (value: number): string => String(value).padStart(2, "0");
-
-/** A journal file name the way loops write them: dated, then the issue, so names sort newest last. */
-function journalName(atMs: number, issue: number): string {
-  const date = new Date(atMs);
-  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}-${issue}.md`;
-}
-
 /**
  * The project as the dashboard's adapter would read it at real time `nowMs`.
  * Every timestamp is stamped `nowMs - (elapsed - eventSimMs)`, so an event's
@@ -239,7 +208,7 @@ function journalName(atMs: number, issue: number): string {
  */
 export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   const elapsed = world.elapsedMs;
-  const stamp = (simMs: number): string => new Date(nowMs - (elapsed - simMs)).toISOString();
+  const stamp = stamperOf(elapsed, nowMs);
   const now = stamp(elapsed);
   const runs = schedule(world.seed, elapsed);
   const last = runs.at(-1);
@@ -300,70 +269,40 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   const branch = active === null ? null : `${LOOP}/${active.issue}-${slugOf(active.title)}`;
   const iteration = { index: runs.length === 0 ? 1 : active === null ? runs.length + 1 : runs.length, max: null };
 
-  const loop: RuntimeLoop = {
+  const loop: RuntimeLoop = runningLoop({
+    name: LOOP,
+    run: RUN,
     worktree: WORKTREE,
-    identity: LOOP,
-    loopStatus: "running",
-    worktreeStatus: "live",
-    branch,
-    state: {
-      version: 1,
-      run: RUN,
-      owner: { loop: LOOP, pid: 4242, host: HOST },
-      worktree: WORKTREE,
-      branch,
-      // Between tickets the supervisor sits at its gate, choosing the next one.
-      stage: active === null ? "gate" : "iteration",
-      iteration,
-      // Now, so the aggregate's liveness reads the supervisor as alive.
-      heartbeat: now,
-      lastEvent,
-      stopReason: null,
-      ...(phase === null ? {} : { phase }),
-      ...(merged.length === 0 ? {} : { lastIterationEndAt: stamp(merged.at(-1)!.mergeAt) }),
-    },
-    stateProblem: null,
-    supervisor: "alive",
-    presence: {
-      loop: LOOP,
-      run: RUN,
-      status: "running",
-      supervisor: "alive",
-      issue: active?.issue ?? null,
-      branch,
-      iteration,
-      observedAt: now,
-      issues: history,
-      actors:
-        active === null
-          ? []
-          : [
-              {
-                stage: "orchestrator",
-                state: "running",
-                invocation: `inv-${active.issue}`,
-                runner: "claude",
-                model: "claude-opus-5-5",
-                startedAt: stamp(active.claimAt),
-                endedAt: null,
-                lastAction: phase === "finish" ? "waiting on CI" : `${PHASE_LABELS[phase!].toLowerCase()} #${active.issue}`,
-                activityAt: now,
-              },
-            ],
-      recent: [{ stage: "orchestrator", label: lastEvent.name, at: lastEvent.at, iteration: iteration.index, run: RUN }],
-      failureReason: null,
-      step: active === null ? null : { stage: "orchestrator", action: PHASE_LABELS[phase!] },
-      phase:
-        phase === null
-          ? { index: 0, total: PHASES.length, label: "Waiting" }
-          : { index: PHASES.indexOf(phase) + 1, total: PHASES.length, label: PHASE_LABELS[phase] },
-      warning: null,
-    },
     repoUrl: REPO_URL,
+    now,
+    branch,
+    // Between tickets the supervisor sits at its gate, choosing the next one.
+    stage: active === null ? "gate" : "iteration",
+    iteration,
+    lastEvent,
+    phase,
+    lastIterationEndAt: merged.length === 0 ? null : stamp(merged.at(-1)!.mergeAt),
+    issue: active?.issue ?? null,
+    history,
+    actors:
+      active === null
+        ? []
+        : [
+            orchestratorActor({
+              invocation: `inv-${active.issue}`,
+              startedAt: stamp(active.claimAt),
+              lastAction: phase === "finish" ? "waiting on CI" : `${PHASE_LABELS[phase!].toLowerCase()} #${active.issue}`,
+              now,
+            }),
+          ],
+    step: active === null ? null : { stage: "orchestrator", action: PHASE_LABELS[phase!] },
+    phaseView:
+      phase === null
+        ? { index: 0, total: PHASES.length, label: "Waiting" }
+        : { index: PHASES.indexOf(phase) + 1, total: PHASES.length, label: PHASE_LABELS[phase] },
     journal,
     triage: null,
-    runnerFailures: { settled: [] },
-  };
+  });
 
   const snapshot: RuntimeSnapshot = {
     roster: [{ name: LOOP, role: "coder" }],
@@ -395,28 +334,26 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
     plugins: [],
   };
 
-  const controls: Record<string, ControlStatusRead> = {
-    [LOOP]: {
-      kind: "record",
-      record: {
-        ralphRun: RUN,
-        loop: LOOP,
-        hold: null,
-        gates: [],
-        stop: null,
-        applied: [],
-        deferrals: [],
-        degraded: null,
-        gateQuestion: null,
-        givenUp: [],
-      },
-    },
-  };
+  const controls: Record<string, ControlStatusRead> = { [LOOP]: idleControls(LOOP, RUN) };
+
+  // The PR opens as the finish phase starts and lands at the merge, each an alert on the coder.
+  const alerts = runs.flatMap((run) => [
+    ...(run.phaseAt.finish <= elapsed
+      ? [{ at: run.phaseAt.finish, kind: "pr-opened", subject: `PR #${run.pr} opened`, body: `PR #${run.pr} for #${run.issue}: ${run.title}`, priority: "normal" as const, ticket: run.issue, iteration: run.index + 1 }]
+      : []),
+    ...(run.mergeAt <= elapsed
+      ? [{ at: run.mergeAt, kind: "pr-merged", subject: `PR #${run.pr} merged`, body: `PR #${run.pr} for #${run.issue} landed on ${BASE_BRANCH}.`, priority: "normal" as const, ticket: run.issue, iteration: run.index + 1 }]
+      : []),
+  ]);
+  const notifications = { [LOOP]: notificationText(RUN, alerts, stamp) };
 
   const project: ProjectView = { id: PROJECT_ID, path: "/home/demo/tiny-cli", addedAt: stamp(0), source: "local" };
   const setup: ProjectSetupView = { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
-  return [{ project, snapshot, controls, setup, sleep }];
+  return [
+    { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null },
+    crewFacts(world.seed, elapsed, nowMs),
+  ];
 }
 
 /**
