@@ -996,6 +996,11 @@ describe("runHeadline", () => {
     expect(runHeadline(run(3.4, 3.9, { totals: [tokens("live", 1000), tokens("short", 800)] }))?.text).toBe("short beats live on quality (3.9 vs 3.4) with 20% fewer tokens (cost unknown).");
   });
 
+  it("keeps the pair's dollar cost when a third arm has none and the plot fell back to tokens", () => {
+    const three = run(3.4, 3.9, { totals: [total("live", 40), total("short", 32.8), { ...total("x", null), tokens: 5 }] });
+    expect(runHeadline(three)?.text).toBe("short beats live on quality (3.9 vs 3.4) at 18% lower cost.");
+  });
+
   it("is null while running, with fewer than two scored arms, or no panel score", () => {
     expect(runHeadline({ ...run(3, 4), running: true })).toBeNull();
     expect(runHeadline(run(3, 4, { totals: [total("live", 1)] }))).toBeNull();

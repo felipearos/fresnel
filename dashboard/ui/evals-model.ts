@@ -1113,17 +1113,21 @@ export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "war
   const loserAxes = axisMeans(run, loser.arm);
   const trails = EVAL_AXES.filter((axis) => winnerAxes[axis] !== undefined && loserAxes[axis] !== undefined && loserAxes[axis]! - winnerAxes[axis]! >= HEADLINE_TIE);
   const mixed = trails.length === 0 ? "" : `, though it trails on ${trails.map((axis) => EVAL_AXIS_LABELS[axis]).join(", ")}`;
-  // The plot falls back to tokens when a dollar figure is missing; tokens across differently priced
-  // models are no cost, so that case says tokens and leaves the dollar cost unknown.
+  // The pair's own totals decide the cost clause, not the plot's run-wide unit: dollars when both
+  // arms have them; else tokens, which across differently priced models are no cost, so that case
+  // says tokens and leaves the dollar cost unknown; else unknown.
+  const totalOf = (arm: string) => run.totals.find((entry) => entry.arm === arm);
+  const winnerTotal = totalOf(winner.arm);
+  const loserTotal = totalOf(loser.arm);
+  const pct = (mine: number, theirs: number) => Math.round(((mine - theirs) / theirs) * 100);
   let cost = " (cost unknown)";
-  if (winner.cost !== null && loser.cost !== null && loser.cost > 0) {
-    const change = Math.round(((winner.cost - loser.cost) / loser.cost) * 100);
-    if (plot.unit === "tokens") {
-      cost = change === 0 ? " with the same tokens (cost unknown)" : ` with ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens (cost unknown)`;
-    } else {
-      const partial = winner.costPartial || loser.costPartial ? " (partial)" : "";
-      cost = change === 0 ? ` at the same cost${partial}` : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${partial}`;
-    }
+  if (winnerTotal?.costUsd != null && loserTotal?.costUsd != null && loserTotal.costUsd > 0) {
+    const change = pct(winnerTotal.costUsd, loserTotal.costUsd);
+    const partial = winnerTotal.costPartial || loserTotal.costPartial ? " (partial)" : "";
+    cost = change === 0 ? ` at the same cost${partial}` : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${partial}`;
+  } else if (winnerTotal?.tokens != null && loserTotal?.tokens != null && loserTotal.tokens > 0) {
+    const change = pct(winnerTotal.tokens, loserTotal.tokens);
+    cost = change === 0 ? " with the same tokens (cost unknown)" : ` with ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens (cost unknown)`;
   }
   return {
     text: `${winner.arm} beats ${loser.arm} on quality (${q(winner)} vs ${q(loser)}${noise})${cost}${mixed}.${guard}`,
