@@ -18,6 +18,8 @@ import {
   ticketNumbers,
   ticketsOf,
   valuableRate,
+  loginProblem,
+  waitLabel,
 } from "./intake-model";
 
 const ticket = (key: string, over: Partial<IntakeTicketView> = {}): IntakeTicketView => ({
@@ -177,5 +179,21 @@ describe("the metrics", () => {
     expect(modeNotice("shadow")).toContain("modo shadow");
     expect(modeNotice("live")).toBe("");
     expect(modeNotice(null)).toBe("");
+  });
+});
+
+describe("what a failed login says", () => {
+  it("says it in Spanish, without the machine kind in front", () => {
+    expect(loginProblem({ kind: "WrongPassword", message: "contraseña incorrecta", status: 401 })).toBe("Contraseña incorrecta. Inténtalo de nuevo.");
+    expect(loginProblem({ kind: "RateLimited", message: "demasiados intentos; espera unos minutos", status: 429, retryAfterSeconds: 60 })).toBe(
+      "Demasiados intentos. Espera antes de volver a intentarlo.",
+    );
+    expect(loginProblem({ kind: "Network", message: "Failed to fetch", status: null })).toBe("No hubo conexión con el servidor. Inténtalo de nuevo.");
+    expect(loginProblem({ kind: "MetricsLocked", message: "sin contraseña configurada", status: 403 })).toBe("Sin contraseña configurada");
+  });
+
+  it("counts a rate limit down in minutes and seconds", () => {
+    expect(waitLabel(47)).toBe("Espera 0:47");
+    expect(waitLabel(125)).toBe("Espera 2:05");
   });
 });

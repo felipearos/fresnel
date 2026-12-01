@@ -1423,6 +1423,12 @@ export function trackerKindOf(config: unknown): "github" | "linear" | "jira" | "
   return kind === "linear" || kind === "jira" || kind === "local" ? kind : "github";
 }
 
+/** The plugins a `project-config --json` answer enables; none when it names none or is unreadable. */
+export function pluginsOf(config: unknown): string[] {
+  const plugins = isRecord(config) && Array.isArray(config.plugins) ? config.plugins : [];
+  return plugins.filter((name): name is string => typeof name === "string" && name !== "");
+}
+
 /**
  * Where a project's ticket numbers link and how they are spelt, from its
  * config's `tracker` block (#339). GitHub's issues link under the repo's web
@@ -2277,8 +2283,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     // `journalHome`, not per worktree. A failure reads as "not supplied".
     const learnings = roots.length > 0 ? await learningsFor(roots[0]!) : null;
     // Read off the config the roster already came from, so it costs nothing.
-    const tracker =
-      roots.length > 0 ? trackerLinkFor(await projectConfigFor(roots[0]!).catch(() => null), readRepoUrl(roots[0]!)) : null;
+    const config = roots.length > 0 ? await projectConfigFor(roots[0]!).catch(() => null) : null;
+    const tracker = roots.length > 0 ? trackerLinkFor(config, readRepoUrl(roots[0]!)) : null;
+    // Off the same config: the remote page shows the plugin doctor only for a project that has one.
+    const plugins = roots.length > 0 ? pluginsOf(config) : null;
     return {
       roster,
       loops,
@@ -2289,6 +2297,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       ...(ciHealth === null ? {} : { ciHealth }),
       ...(learnings === null ? {} : { learnings }),
       ...(tracker === null ? {} : { tracker }),
+      ...(plugins === null ? {} : { plugins }),
     };
   };
 

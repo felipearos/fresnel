@@ -3,6 +3,7 @@
  * tickets each tab holds, what the filters offer and keep, and how numbers
  * read. Spanish throughout: the page is the team's, as the canvas is.
  */
+import { plainNotice, type CommandError } from "./command-model";
 import { workflowState } from "./intake-signal-model";
 import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeTicketView, IntakeView } from "../contracts";
 
@@ -206,4 +207,28 @@ export function testReports(view: Pick<IntakeMetricsView, "modes">): string | nu
   if (shadow + quiet === 0) return null;
   const parts = [...(quiet > 0 ? [`${quiet} en modo quiet`] : []), ...(shadow > 0 ? [`${shadow} en modo shadow`] : [])];
   return `Incluye reportes de prueba: ${parts.join(" y ")}, de ${live + shadow + quiet} en total. Solo los del equipo: bun clerk-metrics.ts --mode live.`;
+}
+
+/**
+ * What a failed metrics login says, in the page's Spanish: never the
+ * server's machine kind (`WrongPassword:`) in front. The rate limit's wait is
+ * the button's countdown, so its sentence only says why.
+ */
+export function loginProblem(error: CommandError): string {
+  switch (error.kind) {
+    case "WrongPassword":
+      return "Contraseña incorrecta. Inténtalo de nuevo.";
+    case "RateLimited":
+      return "Demasiados intentos. Espera antes de volver a intentarlo.";
+    case "Network":
+      return "No hubo conexión con el servidor. Inténtalo de nuevo.";
+    default:
+      return plainNotice(error);
+  }
+}
+
+/** The login button while a rate limit holds: `Espera 0:47`. */
+export function waitLabel(seconds: number): string {
+  const whole = Math.max(0, Math.ceil(seconds));
+  return `Espera ${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }

@@ -1015,6 +1015,8 @@ function snapshot(world: PreviewWorld): RuntimeSnapshot {
     frontier: world.frontier(now),
     ciHealth: world.ciHealth(now),
     learnings: world.learnings(),
+    // The preview's loops show the plugin doctor, so the project enables one.
+    plugins: ["board"],
   };
 }
 

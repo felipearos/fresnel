@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BridgeStatusView, RelayedCommandView } from "../contracts";
-import { availability, COMMAND_ROUTES, commandUrl, decodeAnswer, noticeText, sendCommand, type SendDeps } from "./command-model";
+import { availability, COMMAND_ROUTES, commandUrl, decodeAnswer, noticeText, plainNotice, sendCommand, type SendDeps } from "./command-model";
 
 const START = Date.parse("2026-11-03T10:00:00.000Z");
 
@@ -299,5 +299,25 @@ describe("notice text", () => {
   it("names the kind, and the message when there is one", () => {
     expect(noticeText({ kind: "Halted", message: "stopping", status: 409 })).toBe("Halted: stopping");
     expect(noticeText({ kind: "Malformed", message: "", status: 500 })).toBe("Malformed");
+  });
+});
+
+describe("plain notice text", () => {
+  it("says the message alone, sentence-cased, and the kind only when there is no message", () => {
+    expect(plainNotice({ kind: "Conflict", message: "entry already has a ticket", status: 409 })).toBe("Entry already has a ticket");
+    expect(plainNotice({ kind: "Malformed", message: "", status: 500 })).toBe("Malformed");
+  });
+});
+
+describe("a refusal's retry-after", () => {
+  it("is read off the header in seconds, and absent when the header is missing or not a number", async () => {
+    const refusal = (headers: Record<string, string>) =>
+      new Response(JSON.stringify({ error: "RateLimited", message: "slow down" }), { status: 429, headers });
+    const timed = await decodeAnswer(refusal({ "retry-after": "47" }));
+    expect(timed.ok ? null : timed.error.retryAfterSeconds).toBe(47);
+    const bare = await decodeAnswer(refusal({}));
+    expect(bare.ok ? null : bare.error).toEqual({ kind: "RateLimited", message: "slow down", status: 429 });
+    const odd = await decodeAnswer(refusal({ "retry-after": "soon" }));
+    expect(odd.ok ? null : odd.error.retryAfterSeconds).toBeUndefined();
   });
 });

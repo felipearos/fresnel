@@ -328,11 +328,11 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
 
     // The lineup Save and the Fix panel, on a loop page.
     await page.goto(`${origin}/p/preview/loops/rafa`);
+    // The doctor cannot be asked from here: one line says where it runs, for a project that enables a plugin.
     const fix = page.locator("[data-remote-fix]");
     await fix.waitFor();
-    expect(await fix.getByRole("button", { name: "Re-check" }).isDisabled()).toBe(true);
-    expect(await fix.getByRole("button", { name: "Fix all" }).isDisabled()).toBe(true);
-    await fix.getByText(LOCAL_ONLY).waitFor();
+    expect(await fix.textContent()).toContain("board");
+    expect(await fix.getByRole("button").count()).toBe(0);
     await page.getByRole("button", { name: "Models" }).click();
     const lineupSheet = page.getByRole("dialog");
     // The stage table renders once the lineup read lands, so the editor is on screen and not still loading.
