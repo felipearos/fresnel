@@ -285,6 +285,15 @@ describe("the journal through the adapter", () => {
     expect(snapshot.loops[0]?.journal).toEqual([]);
   });
 
+  it("reads an outcome whose bold closes after the label", () => {
+    const outcome = (body: string) => narrowJournalEntry("20261201T120000Z-12-a.md", body).outcome;
+    expect(outcome("# #12 x\n\n**Outcome:** merged — PR #40 (2026-12-01T12:00:00Z)\n")).toBe("merged");
+    expect(outcome("# #12 x\n\n**Outcome:** handed off. PR #40 waits on review.\n")).toBe("handed off");
+    expect(outcome("# #12 x\n\n**Outcome:** rejected (not a flake)\n")).toBe("rejected (not a flake)");
+    expect(outcome("# #12 x\n\n**Outcome: merged.** PR #40.\n")).toBe("merged");
+    expect(outcome("# #12 x\n\n**Outcome:**\n")).toBeNull();
+  });
+
   it("narrows an entry without inventing what it does not say", () => {
     expect(narrowJournalEntry("notes.md", "free text\n")).toEqual({
       name: "notes.md",

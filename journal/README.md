@@ -54,8 +54,9 @@ draft in place.
 
 The publisher signs each entry `Loop: **<loop>**` under its heading, unless
 the agent already did: the observer's issue history and the dashboard's
-journal panel count only the entries a loop signed. Entries published unsigned
-(2026-09 to 2026-12) are attributed by their `chore(<loop>): journal` commit.
+journal panel tell whose entry it is by that line. For entries published
+unsigned (2026-09 to 2026-12) the observer falls back to their
+`chore(<loop>): journal` commit; the dashboard panel shows them without a loop.
 
 ```markdown
 # 2026-08-19 — #582 Journal: one file per iteration

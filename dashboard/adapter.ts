@@ -1228,7 +1228,16 @@ const ENTRY_PATH = /\/\d{8}T\d{6}Z-[^/]*\.md$/;
 const ENTRY_NAME = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-(\d+|none)-/;
 const ENTRY_LOOP = /\bLoop:\s*\*\*([^*\s]+)\*\*/i;
 const ENTRY_TITLE = /^#\s+(.+?)\s*$/m;
-const ENTRY_OUTCOME = /^\*\*Outcome:\s*(.+?)\.?\*\*/m;
+const ENTRY_OUTCOME = /^\*\*Outcome:\s*([^*\n]+?)\.?\*\*/m;
+// `**Outcome:** merged — PR #4072 …`: the bold closes after the label, as about
+// half the entries since 2026-11 write it. Same reading as `observe.ts`.
+const ENTRY_OUTCOME_OPEN = /^\*\*Outcome:\*\*[ \t]*([^\n]*)$/m;
+const entryOutcome = (body: string): string | null => {
+  const closed = ENTRY_OUTCOME.exec(body)?.[1];
+  if (closed !== undefined) return closed.trim();
+  const open = ENTRY_OUTCOME_OPEN.exec(body)?.[1]?.replace(/\s[—–-]\s.*$/, "").replace(/\.(?:\s.*)?$/, "").trim();
+  return open || null;
+};
 
 /**
  * One journal entry, from its file name and body.
@@ -1247,7 +1256,7 @@ export function narrowJournalEntry(name: string, body: string): JournalEntryView
     issue: stamp && stamp[7] !== "none" ? Number(stamp[7]) : null,
     loop: ENTRY_LOOP.exec(body)?.[1]?.toLowerCase() ?? null,
     title: ENTRY_TITLE.exec(body)?.[1] ?? null,
-    outcome: ENTRY_OUTCOME.exec(body)?.[1]?.trim() ?? null,
+    outcome: entryOutcome(body),
   };
 }
 

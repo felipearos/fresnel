@@ -457,29 +457,36 @@ describe("the roster, as the observer reads it", () => {
     const journal = () => [
       // Signed by the publisher, outcome bold closed after the label, list-form PR.
       {
-        name: "20261201T120810Z-3484-419035b7-e2a.md",
-        body: "# rulo — #3484 book app-link carve-outs\n\nLoop: **rulo**\n\n**Outcome:** merged\n\n- **PR:** #4090 (merged)\n",
+        name: "20261201T120000Z-301-aaaaaaaa-aaa.md",
+        body: "# rulo — #301 widget carve-outs\n\nLoop: **rulo**\n\n**Outcome:** merged — PR #401 (2026-12-01T11:59:00Z)\n\n- **PR:** #401 (merged)\n",
       },
       // Unsigned, attributed by the commit that published it.
       {
-        name: "20261201T113223Z-3197-3170e4d7-23c.md",
-        body: "# 2026-12-01 — #3197 Mobile Book screen Details block\n\n**Outcome: merged.** PR #4089 merged via the queue.\n",
+        name: "20261201T110000Z-302-bbbbbbbb-bbb.md",
+        body: "# 2026-12-01 — #302 Gadget details block\n\n**Outcome: merged.** PR #402 merged via the queue.\n",
         loop: "rulo",
       },
       {
-        name: "20261201T100000Z-3100-aaaaaaaa-aaa.md",
-        body: "# #3100 A handed-off ticket\n\n**Outcome:** handed off. PR #4000 waits on review.\n",
+        name: "20261201T100000Z-303-cccccccc-ccc.md",
+        body: "# #303 A handed-off ticket\n\n**Outcome:** handed off. PR #403 waits on review.\n",
+        loop: "rulo",
+      },
+      // A verdict on a ticket: the PR it mentions is not its own.
+      {
+        name: "20261201T090000Z-304-dddddddd-ddd.md",
+        body: "# rulo — #304 widget triage\n\n**Outcome:** triaged (ready)\n\nPR #404 already covers half.\n",
         loop: "rulo",
       },
       // Another loop's entry stays another loop's.
-      { name: "20261201T130000Z-3500-bbbbbbbb-bbb.md", body: "# #3500 other\n\n**Outcome:** merged\n", loop: "remo" },
+      { name: "20261201T130000Z-305-eeeeeeee-eee.md", body: "# #305 other\n\n**Outcome:** merged\n", loop: "remo" },
       // A signature in the body beats the publisher.
-      { name: "20261201T140000Z-3600-cccccccc-ccc.md", body: "# #3600 signed\n\nLoop: **remo**\n\n**Outcome:** merged\n", loop: "rulo" },
+      { name: "20261201T140000Z-306-ffffffff-fff.md", body: "# #306 signed\n\nLoop: **remo**\n\n**Outcome:** merged\n", loop: "rulo" },
     ];
     expect(readIssueHistory(root, "rulo", null, 5, journal)).toEqual([
-      expect.objectContaining({ issue: 3484, state: "merged", pr: 4090, title: "book app-link carve-outs" }),
-      expect.objectContaining({ issue: 3197, state: "merged", pr: 4089, title: "Mobile Book screen Details block" }),
-      expect.objectContaining({ issue: 3100, state: "pr", pr: 4000, title: "A handed-off ticket" }),
+      expect.objectContaining({ issue: 301, state: "merged", pr: 401, title: "widget carve-outs", detail: null }),
+      expect.objectContaining({ issue: 302, state: "merged", pr: 402, title: "Gadget details block" }),
+      expect.objectContaining({ issue: 303, state: "pr", pr: 403, title: "A handed-off ticket" }),
+      expect.objectContaining({ issue: 304, state: "handoff", pr: null, detail: "ready" }),
     ]);
   });
 

@@ -66,6 +66,7 @@ import { redact } from "./runner-failure";
 import { addEntry, closeEntry, findEntry, HARNESS_FILE, reviseEntry, SLUG, seenAgain, slugOf } from "./learnings";
 import { projectFile } from "./learnings-read";
 import { harnessLocation, journalLocation } from "./journal-home";
+import { commitSubject, JOURNAL_SIGNATURE } from "./journal-entry";
 import { LOGS_RELATIVE_DIR, projectRoot } from "./paths";
 import { loadProjectConfig } from "./project-config";
 
@@ -353,12 +354,7 @@ const safeLoop = (loop: string): string => {
   return loop;
 };
 
-export function commitSubject(loop: string, displayName: string, issue: string): string {
-  return `chore(${loop}): journal ${displayName.toLowerCase()} #${issue}`;
-}
-
-// The signature `observe.ts` and the dashboard read to tell whose entry it is.
-const SIGNED = /\bLoop:\s*\*\*[^*\s]+\*\*/i;
+export { commitSubject } from "./journal-entry";
 
 /**
  * The entry as published: signed `Loop: **<loop>**` under its first heading.
@@ -370,7 +366,7 @@ const SIGNED = /\bLoop:\s*\*\*[^*\s]+\*\*/i;
  * entry the agent already signed is left exactly as written.
  */
 export function signEntry(content: string, loop: string): string {
-  if (SIGNED.test(content)) return content;
+  if (JOURNAL_SIGNATURE.test(content)) return content;
   const signature = `Loop: **${loop}**`;
   const heading = /^#\s[^\n]*\n?/m.exec(content);
   if (!heading) return `${signature}\n\n${content}`;

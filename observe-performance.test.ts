@@ -38,6 +38,7 @@ describe("bounded observer reads", () => {
     vi.mocked(execFileSync).mockClear();
     expect(harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal/" })()).toEqual(entries.slice(-200));
     // Every entry is signed, so no third process looks up who published it.
+    // (Unsigned entries pay that lookup once per process: see the next test.)
     expect(execFileSync).toHaveBeenCalledTimes(2);
     expect(vi.mocked(execFileSync).mock.calls[1]?.[1]).toEqual(["-C", root, "cat-file", "--batch"]);
   });
@@ -61,6 +62,10 @@ describe("bounded observer reads", () => {
     ]);
     expect(execFileSync).toHaveBeenCalledTimes(3);
     expect(vi.mocked(execFileSync).mock.calls[2]?.[1]).toEqual(expect.arrayContaining(["log", "-n6", "--diff-filter=A"]));
+    // A redraw remembers who published each entry, the unattributable one too.
+    vi.mocked(execFileSync).mockClear();
+    expect(harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal" })().map((entry) => entry.loop)).toEqual(["rulo", "remo", undefined]);
+    expect(execFileSync).toHaveBeenCalledTimes(2);
   });
 
   it("still returns unsigned entries when the publisher lookup fails", () => {
