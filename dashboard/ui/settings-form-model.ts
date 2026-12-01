@@ -377,15 +377,6 @@ export function projectSaveNotice(result: ProposeProjectResult): ProjectSaveNoti
 }
 
 /**
- * The Agent worktrees form (#693): one input holding the project's own folder.
- * The default folder is the placeholder, not the value, so an empty input
- * reads as "no folder of its own".
- */
-export function worktreesFormFromView(view: ProjectSettingsView): string {
-  return view.worktreesDefault ? "" : view.worktreesDir;
-}
-
-/**
  * The shape checks only, in `checkWorktreesFolder`'s words where it has them:
  * whether the folder is writable or inside another project's checkout only
  * the server can tell. The text is checked as sent, untrimmed, so the page
@@ -396,11 +387,6 @@ export function worktreesFolderProblems(text: string): string[] {
   if (text.trim() === "") return ["enter a folder, or use the default"];
   if (!text.startsWith("/")) return [`must be an absolute path; got '${text}'`];
   return [];
-}
-
-/** The body Save sends, or null when the input still holds the folder in effect. */
-export function worktreesEditFromForm(text: string, view: ProjectSettingsView): { folder: string } | null {
-  return text === worktreesFormFromView(view) ? null : { folder: text };
 }
 
 export function worktreesSaveNotice(result: SetWorktreesResult): ProjectSaveNotice {

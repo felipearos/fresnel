@@ -119,6 +119,7 @@ describe("seeding and overriding", () => {
     expect(() => registry.add({ path: join(parent, "x") })).toThrow(ProjectRegistryError);
     expect(() => registry.remove("loggd")).toThrow(ProjectRegistryError);
     expect(() => registry.setWorktrees("loggd", join(parent, "agents"))).toThrow(/read-only/);
+    expect(registry.checkWorktrees("loggd", join(parent, "agents")).problem).toMatch(/read-only/);
   });
 
   it("refuses a registry that is not a list of projects, loudly", () => {
@@ -238,6 +239,19 @@ describe("a project's worktrees folder", () => {
   it("refuses a relative path", () => {
     const { registry } = registryWith();
     expect(() => registry.setWorktrees("loggd", "agents")).toThrow(/absolute path; got 'agents'/);
+  });
+
+  it("checks a folder the way the save will, writing nothing", () => {
+    const { parent, file, widgets, registry } = registryWith();
+    const before = readFileSync(file, "utf8");
+    const existing = join(parent, "agents");
+    mkdirSync(existing);
+    expect(registry.checkWorktrees("loggd", existing)).toEqual({ problem: null, willCreate: false });
+    expect(registry.checkWorktrees("loggd", join(parent, "later"))).toEqual({ problem: null, willCreate: true });
+    expect(registry.checkWorktrees("loggd", "agents").problem).toMatch(/absolute path; got 'agents'/);
+    expect(registry.checkWorktrees("loggd", join(widgets, "agents")).problem).toMatch(/project 'widgets'/);
+    expect(registry.checkWorktrees("nobody", existing).problem).toBe("no project 'nobody' is registered");
+    expect(readFileSync(file, "utf8")).toBe(before);
   });
 
   it.skipIf(process.getuid?.() === 0)("refuses a folder it cannot create or write", () => {

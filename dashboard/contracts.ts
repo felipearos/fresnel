@@ -4268,6 +4268,21 @@ export interface SetWorktreesResult {
   defaultWorktreesDir: string;
 }
 
+/**
+ * One project settings PR (the `project-settings-<key>-<stamp>` branches
+ * `POST /api/settings/project` pushes), as the Settings page's PR strip shows
+ * it: an open one still waits for its merge, a merged one for the loops to be
+ * restarted onto the config it changed.
+ */
+export interface SettingsPrView {
+  number: number;
+  title: string;
+  url: string;
+  state: RosterPrState;
+  /** ISO time it merged; null unless merged. */
+  mergedAt: string | null;
+}
+
 /** The Settings page's read-only overview of one project (#689). */
 export interface ProjectSettingsView {
   project: string;
@@ -4299,6 +4314,54 @@ export interface ProjectSettingsView {
   /** Null when the worktrees could not be listed; `worktreesProblem` says why. */
   worktrees: SettingsWorktreeView[] | null;
   worktreesProblem: string | null;
+  /**
+   * The project's settings PRs still worth an operator's look: every open one,
+   * and those merged in the last day (their change applies only once the
+   * loops restart). Newest first. Null when they could not be listed (the
+   * config is unreadable, or gh failed): no strip rather than a wrong one.
+   * Absent from a snapshot an older bridge pushed.
+   */
+  settingsPrs?: SettingsPrView[] | null;
+}
+
+/**
+ * `GET /api/settings/suggestions`: what the Settings page offers to add, read
+ * off the main checkout and the repository on this host (local-only). Every
+ * part degrades to empty on its own: a suggestion is a convenience, never a
+ * reason the page cannot draw.
+ */
+export interface SettingsSuggestionsView {
+  /** The package manager the main checkout's lockfile names; null when none is found. */
+  packageManager: "bun" | "pnpm" | "yarn" | "npm" | null;
+  /** The frozen install command for that package manager; null with no package manager. */
+  install: string | null;
+  /** Gates from the main checkout's `package.json` scripts that look like checks, as `<pm> run <script>`. */
+  gates: { name: string; command: string }[];
+  /** Untracked env files the main checkout holds that a new worktree would lack (`.env`, `.env.local`). */
+  envFiles: string[];
+  /** Check names the repository reported on its base branch and newest PRs, sorted. */
+  checks: string[];
+  /** Why `checks` could not be read; null when it was. */
+  checksProblem: string | null;
+}
+
+/**
+ * `GET /api/settings/worktrees/check?folder=`: whether a folder may hold the
+ * project's agent worktrees, judged as the save will judge it, before the
+ * operator saves. Local-only: the path is this host's.
+ */
+export interface WorktreesFolderCheck {
+  folder: string;
+  /** Null when the folder will do; else the registry's reason, in its words. */
+  problem: string | null;
+  /** True when the folder does not exist yet (Add agent creates it); false when it exists, or is refused. */
+  willCreate: boolean;
+  /**
+   * How many of the project's agent worktrees sit in the folder in effect now
+   * and stay there after the change, paths compared resolved; null when the
+   * worktrees could not be listed.
+   */
+  staying: number | null;
 }
 
 /**
@@ -4350,8 +4413,26 @@ export interface ProjectPromptsView {
   problems: string[];
 }
 
-/** A Settings gate run's state (#690): `timeout` is its own outcome, never a pass or a fail. */
-export type GateRunState = "running" | "passed" | "failed" | "timeout";
+/**
+ * A Settings gate run's state (#690): `timeout` is its own outcome, never a
+ * pass or a fail, and so is `stopped`, a run the operator stopped.
+ */
+export type GateRunState = "running" | "passed" | "failed" | "timeout" | "stopped";
+
+/** Where one gate of a Run all stands: `queued` until reached, `skipped` when the run ended first. */
+export type GateRunStepState = GateRunState | "queued" | "skipped";
+
+/** One gate of a Run all, in the config's order. */
+export interface GateRunStepView {
+  gate: string;
+  command: string;
+  state: GateRunStepState;
+  /** ISO time this gate started; null until it does. A row's timer counts from it, not from the run's start. */
+  startedAt: string | null;
+  /** Null until the gate has ended. */
+  durationMs: number | null;
+  exitCode: number | null;
+}
 
 /** One gate run from the Settings page, as `dashboard/gate-run.ts` keeps it. */
 export interface GateRunView {
@@ -4371,10 +4452,22 @@ export interface GateRunView {
   limitMs: number;
   /** The spawn failure (e.g. a missing cwd), else null. */
   error: string | null;
+  /**
+   * A Run all's gates, in order, each with where it stands; absent on a
+   * single gate's run. `gate` and `command` above are then the gate running
+   * now, or the one the run ended on.
+   */
+  sequence?: GateRunStepView[];
 }
 
 /** `GET` and `POST /api/settings/gates/run`: the project's latest run, or null when none has run. */
 export interface GateRunAnswer {
+  run: GateRunView | null;
+}
+
+/** `POST /api/settings/gates/stop`: whether a run was in flight to stop, and the run as it stands. */
+export interface GateRunStopAnswer {
+  stopped: boolean;
   run: GateRunView | null;
 }
 

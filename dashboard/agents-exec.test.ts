@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { addAgent } from "./agents";
-import { createAgentsAdapter, narrowSentinelRules } from "./agents-adapter";
+import { createAgentsAdapter, insideFolder, narrowSentinelRules } from "./agents-adapter";
 import { SENTINEL_RULE_DEFAULTS, type SentinelIssueRow } from "./contracts";
 import type { ExecResult, Invocation } from "./control-adapter";
 import { createRecordingExecutor, type Answer } from "./recording-executor";
@@ -319,5 +319,99 @@ describe("the Prompts section's reads", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("settingsPrs", () => {
+  const FIELDS = "number,title,url,state,headRefName,baseRefName,mergedAt";
+  const pr = (number: number, state: string, head: string, base = "main") => ({
+    number,
+    title: `PR ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state,
+    headRefName: head,
+    baseRefName: base,
+    mergedAt: state === "MERGED" ? "2026-11-20T10:00:00Z" : "",
+  });
+  const HEAD = "ralph-roster/project-settings-ab12-20261120T110000Z";
+
+  it("asks for open PRs on their own and the newest in any state, by head and base, as one search argument each", async () => {
+    const recorder = createRecordingExecutor()
+      .on(({ args }) => args[0] === "pr" && args.includes("open"), ok(JSON.stringify([pr(9, "OPEN", HEAD)])))
+      .on(({ args }) => args[0] === "pr", ok(JSON.stringify([pr(9, "OPEN", HEAD), pr(8, "MERGED", HEAD)])));
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    const read = await agents.settingsPrs("o/r", "release/2026 q4");
+    // The base rides inside one argv element: no shell splits it.
+    const calls = recorder.calls.map((call) => call.invocation.args);
+    expect(calls).toContainEqual(["pr", "list", "--state", "open", "--limit", "50", "--json", FIELDS, "--search", "head:ralph-roster/project-settings- base:release/2026 q4", "--repo", "o/r"]);
+    expect(calls).toContainEqual(["pr", "list", "--state", "all", "--limit", "20", "--json", FIELDS, "--search", "head:ralph-roster/project-settings- base:release/2026 q4", "--repo", "o/r"]);
+    // Every PR above is against main, not the asked base: the guard drops them all.
+    expect(read).toEqual({ ok: true, value: [] });
+  });
+
+  it("lists the open ones first, once each, and keeps only this prefix and base", async () => {
+    const recorder = createRecordingExecutor()
+      .on(({ args }) => args[0] === "pr" && args.includes("open"), ok(JSON.stringify([pr(9, "OPEN", HEAD), pr(4, "OPEN", HEAD, "develop")])))
+      .on(
+        ({ args }) => args[0] === "pr",
+        ok(JSON.stringify([pr(8, "MERGED", HEAD), pr(9, "OPEN", HEAD), pr(2, "MERGED", "ralph-roster/project-settingsx")])),
+      );
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    const read = await agents.settingsPrs("o/r", "main");
+    expect(read.ok && read.value.map((entry) => [entry.number, entry.state])).toEqual([
+      [9, "open"],
+      [8, "merged"],
+    ]);
+  });
+
+  it("fails the read when either list fails, rather than answering half of it", async () => {
+    const recorder = createRecordingExecutor()
+      .on(({ args }) => args[0] === "pr" && args.includes("open"), { status: 1, stdout: "", stderr: "gh: rate limited" })
+      .on(({ args }) => args[0] === "pr", ok("[]"));
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    expect((await agents.settingsPrs("o/r", "main")).ok).toBe(false);
+  });
+});
+
+describe("worktreesInFolder", () => {
+  it("counts the agent worktrees below the folder in effect, resolved, never the main checkout", async () => {
+    const base = mkdtempSync(join(tmpdir(), "worktrees-in-folder-"));
+    try {
+      const real = join(base, "real");
+      mkdirSync(join(real, "nova-loop"), { recursive: true });
+      symlinkSync(real, join(base, "link"));
+      const porcelain = [ROOT, join(base, "link", "nova-loop"), join(real, "gone-loop"), join(base, "elsewhere", "kai-loop")]
+        .map((path) => `worktree ${path}\nHEAD ${"a".repeat(40)}\ndetached\n`)
+        .join("\n");
+      const recorder = createRecordingExecutor().on({ command: "git", args: ["worktree", "list"] }, ok(porcelain));
+      // The folder is spelled with a trailing slash and one worktree is listed through a symlink: a raw prefix match would miss it.
+      const agents = createAgentsAdapter({
+        cliDir: "/nonexistent/cli",
+        root: ROOT,
+        project: "proj",
+        workspaces: "/nonexistent/ws",
+        worktreesDir: `${real}/`,
+        bunPath: "bun",
+        env: {},
+        exec: recorder.exec,
+      });
+      expect(await agents.worktreesInFolder()).toEqual({ ok: true, value: 2 });
+      expect(insideFolder(real, real)).toBe(false);
+      expect(insideFolder(real, join(base, "realer", "x"))).toBe(false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("untrackedEnvFiles", () => {
+  it("lists the top-level untracked env files git reports, and only names a step may copy", async () => {
+    const listed = [".env", ".env.local", ".envrc", ".env.local.bak", "sub/.env", ".env;rm"].join("\0") + "\0";
+    const recorder = createRecordingExecutor().on({ command: "git", args: ["ls-files"] }, ok(listed));
+    const agents = createAgentsAdapter({ cliDir: "/nonexistent/cli", root: ROOT, project: "proj", workspaces: "/nonexistent/ws", bunPath: "bun", env: {}, exec: recorder.exec });
+    expect(await agents.untrackedEnvFiles("/srv/checkout")).toEqual({ ok: true, value: [".env", ".env.local", ".env.local.bak"] });
+    const [call] = recorder.calls.map((entry) => entry.invocation);
+    expect(call?.args).toEqual(["ls-files", "--others", "-z", "--", ":(glob).env*"]);
+    expect(call?.cwd).toBe("/srv/checkout");
   });
 });

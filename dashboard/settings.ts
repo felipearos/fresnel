@@ -8,7 +8,59 @@
  */
 import type { AgentsDeps } from "./agents";
 import { samePath, type CheckoutsSnapshot, type WorktreeEntry } from "./agents-adapter";
-import type { ProjectSettingsView, SettingsWorktreeView } from "./contracts";
+import type { ProjectSettingsView, SettingsPrView, SettingsWorktreeView } from "./contracts";
+
+/** How long a merged settings PR stays on the strip: its change waits for the loops to restart, which is rarely days. */
+export const SETTINGS_PR_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long one repository's settings-PR list is reused. The overview is read
+ * on open, after every proposal and at the bridge's config cadence; a minute
+ * keeps that to one `gh pr list` while a PR opened elsewhere still shows soon.
+ */
+export const SETTINGS_PRS_TTL_MS = 60_000;
+
+/** The settings-PR lists already asked for, by repository and base, across requests (each request builds its own deps). */
+export interface SettingsPrsCache {
+  now(): number;
+  readonly entries: Map<string, { value: SettingsPrView[]; at: number }>;
+}
+
+const moduleSettingsPrs: SettingsPrsCache = { now: () => Date.now(), entries: new Map() };
+
+/** The PRs the strip shows: every open one, and those merged within `SETTINGS_PR_RECENT_MS` of `nowMs`. A closed one is gone. */
+export function recentSettingsPrs(prs: readonly SettingsPrView[], nowMs: number): SettingsPrView[] {
+  return prs.filter((pr) => {
+    if (pr.state === "open") return true;
+    if (pr.state !== "merged" || pr.mergedAt === null) return false;
+    const merged = Date.parse(pr.mergedAt);
+    return Number.isFinite(merged) && nowMs - merged <= SETTINGS_PR_RECENT_MS;
+  });
+}
+
+/** The strip's PRs for `repo`, from the cache within its TTL; null when gh cannot list them. */
+async function settingsPrsOf(deps: AgentsDeps, repo: string, baseBranch: string, cache: SettingsPrsCache): Promise<SettingsPrView[] | null> {
+  // A NUL cannot appear in a repo or branch name, so two keys never collide.
+  const key = `${repo}\u0000${baseBranch}`;
+  const hit = cache.entries.get(key);
+  let prs = hit !== undefined && cache.now() - hit.at < SETTINGS_PRS_TTL_MS ? hit.value : null;
+  if (prs === null) {
+    const listed = await deps.agents.settingsPrs(repo, baseBranch);
+    if (!listed.ok) return null;
+    prs = listed.value;
+    cache.entries.set(key, { value: prs, at: cache.now() });
+  }
+  return recentSettingsPrs(prs, cache.now());
+}
+
+/**
+ * Forget the cached lists, so a proposal's own PR shows on the read that
+ * follows it rather than a minute later. Every repository's: the proposal
+ * route does not know which repository the config named.
+ */
+export function forgetSettingsPrs(cache: SettingsPrsCache = moduleSettingsPrs): void {
+  cache.entries.clear();
+}
 
 /**
  * Classify one worktree.
@@ -53,9 +105,12 @@ export function classifyWorktree(
 export async function projectSettings(
   deps: AgentsDeps,
   project: { id: string; path: string; addedAt: string | null },
+  prCache: SettingsPrsCache = moduleSettingsPrs,
 ): Promise<ProjectSettingsView> {
   const { agents } = deps;
   const [config, listed, checkouts] = await Promise.all([agents.readConfig(), agents.listWorktrees(), agents.checkouts()]);
+  // After the config, whose repo it needs; a failed list is no strip, never an error.
+  const settingsPrs = config.ok ? await settingsPrsOf(deps, config.value.repo, config.value.baseBranch, prCache) : null;
 
   let worktrees: SettingsWorktreeView[] | null = null;
   let worktreesProblem: string | null = null;
@@ -91,5 +146,6 @@ export async function projectSettings(
     problems: config.ok ? [] : (config.problems ?? [config.why]),
     worktrees,
     worktreesProblem,
+    settingsPrs,
   };
 }

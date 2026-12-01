@@ -479,7 +479,10 @@ describe("local-only routes", () => {
     // A gate run executes on the machine; only the gates list is relayed.
     ["GET", "/api/p/alpha/settings/gates/run"],
     ["POST", "/api/p/alpha/settings/gates/run"],
+    ["POST", "/api/p/alpha/settings/gates/stop"],
+    ["GET", "/api/p/alpha/settings/suggestions"],
     ["POST", "/api/p/alpha/settings/worktrees"],
+    ["GET", "/api/p/alpha/settings/worktrees/check"],
     ["POST", "/api/p/alpha/doctor"],
     ["GET", "/api/p/alpha/lineup/catalog"],
     ["POST", "/api/p/alpha/lineup/preview"],

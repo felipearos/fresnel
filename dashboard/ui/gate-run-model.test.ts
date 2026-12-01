@@ -2,7 +2,18 @@
 import { describe, expect, it } from "vitest";
 
 import type { GateRunView } from "../contracts";
-import { formatGateDuration, formatGateElapsed, gateRunAvailability, gateRunFailed, gateRunResult, gateRunStatus, gateWaitingFor, keepPolling } from "./gate-run-model";
+import {
+  formatGateDuration,
+  formatGateElapsed,
+  gateRunAllSummary,
+  gateRunAvailability,
+  gateRunFailed,
+  gateRunningSince,
+  gateRunResult,
+  gateRunStatus,
+  gateWaitingFor,
+  keepPolling,
+} from "./gate-run-model";
 
 function run(overrides: Partial<GateRunView> = {}): GateRunView {
   return {
@@ -28,6 +39,7 @@ describe("gateRunStatus", () => {
     expect(gateRunStatus("failed")).toEqual({ label: "Failed", tone: "bad" });
     expect(gateRunStatus("passed")).toEqual({ label: "Passed", tone: "good" });
     expect(gateRunStatus("running")).toEqual({ label: "Running", tone: "info" });
+    expect(gateRunStatus("stopped")).toEqual({ label: "Stopped", tone: "warn" });
   });
 });
 
@@ -54,6 +66,7 @@ describe("gateRunResult", () => {
       exit: "exit 0",
       duration: "12.3 s",
       started: "04-11-2026 12:00",
+      failed: false,
       error: null,
       output: "ok\n",
       truncated: false,
@@ -134,5 +147,75 @@ describe("gateRunFailed", () => {
     expect(gateRunFailed(run({ state: "passed" }))).toBe(false);
     expect(gateRunFailed(run({ state: "running" }))).toBe(false);
     expect(gateRunFailed(null)).toBe(false);
+  });
+});
+
+describe("a stopped run", () => {
+  it("says it was stopped from the page, and is no failure", () => {
+    const stopped = run({ state: "stopped", exitCode: null, durationMs: 4_000 });
+    expect(gateRunResult(stopped, "test")).toMatchObject({ label: "Stopped", exit: "stopped from the page", failed: false });
+    expect(gateRunFailed(stopped)).toBe(false);
+  });
+});
+
+describe("Run all", () => {
+  const all = (overrides: Partial<GateRunView> = {}): GateRunView =>
+    run({
+      gate: "test",
+      state: "running",
+      durationMs: null,
+      exitCode: null,
+      output: "--- lint: bun run lint\nok\n--- test: bun run test\n",
+      sequence: [
+        { gate: "lint", command: "bun run lint", state: "passed", startedAt: null, durationMs: 2_000, exitCode: 0 },
+        { gate: "test", command: "bun run test", state: "running", startedAt: null, durationMs: null, exitCode: null },
+        { gate: "build", command: "bun run build", state: "queued", startedAt: null, durationMs: null, exitCode: null },
+      ],
+      ...overrides,
+    });
+
+  it("gives every gate of the run its own step, and the output to the gate it is on", () => {
+    expect(gateRunResult(all(), "lint")).toMatchObject({ label: "Passed", exit: "exit 0", duration: "2.0 s", output: "" });
+    expect(gateRunResult(all(), "test")).toMatchObject({ label: "Running", exit: null, output: expect.stringContaining("--- test") });
+    expect(gateRunResult(all(), "build")).toMatchObject({ label: "Queued", exit: null, duration: null, started: null });
+    expect(gateRunResult(all(), "deploy")).toBeNull();
+  });
+
+  it("lets a gate the run will reach read its step rather than wait", () => {
+    expect(gateWaitingFor(all(), "build")).toBeNull();
+    expect(gateWaitingFor(all(), "deploy")).toBe("Waits for test");
+  });
+
+  it("sums the run up above the gates", () => {
+    expect(gateRunAllSummary(all())).toBe("Run all: 1 of 3 passed, running test");
+    expect(gateRunAllSummary(run())).toBeNull();
+    const failed = all({
+      state: "failed",
+      exitCode: 1,
+      sequence: [
+        { gate: "lint", command: "bun run lint", state: "passed", startedAt: null, durationMs: 2_000, exitCode: 0 },
+        { gate: "test", command: "bun run test", state: "failed", startedAt: null, durationMs: 9_000, exitCode: 1 },
+        { gate: "build", command: "bun run build", state: "skipped", startedAt: null, durationMs: null, exitCode: null },
+      ],
+    });
+    expect(gateRunAllSummary(failed)).toBe("Run all: 1 of 3 passed, failed at test");
+    expect(gateRunResult(failed, "build")).toMatchObject({ label: "Skipped", failed: false });
+    expect(gateRunResult(failed, "test")).toMatchObject({ failed: true });
+  });
+});
+
+describe("gateRunningSince", () => {
+  it("times a Run all gate from its own start, and a single run from the run's", () => {
+    const all = run({
+      state: "running",
+      startedAt: "2026-11-04T15:00:00.000Z",
+      sequence: [
+        { gate: "lint", command: "x", state: "passed", startedAt: "2026-11-04T15:00:00.000Z", durationMs: 40_000, exitCode: 0 },
+        { gate: "test", command: "y", state: "running", startedAt: "2026-11-04T15:00:40.000Z", durationMs: null, exitCode: null },
+      ],
+    });
+    expect(gateRunningSince(all, "test")).toBe("2026-11-04T15:00:40.000Z");
+    expect(formatGateElapsed(gateRunningSince(all, "test"), Date.parse("2026-11-04T15:00:45.000Z"))).toBe("0:05");
+    expect(gateRunningSince(run({ state: "running" }), "test")).toBe("2026-11-04T15:00:00.000Z");
   });
 });

@@ -47,6 +47,7 @@ import type {
   PrChecksState,
   RosterPrState,
   RosterPrView,
+  SettingsPrView,
   SentinelIssueRow,
   SentinelIssuesView,
   SentinelIssueState,
@@ -106,6 +107,9 @@ export const AGENT_SURFACE = {
     // tail-matches, so `dev` would also answer for `refs/heads/felipe/dev`.
     remoteBranch: ["ls-remote", "--exit-code", "--heads", "origin"],
     status: ["status", "--porcelain"],
+    // Untracked files only, ignored ones included, top level only (`:(glob)`
+    // keeps `*` from crossing a `/`): the env files a fresh worktree lacks.
+    untrackedEnv: ["ls-files", "--others", "-z", "--", ":(glob).env*"],
     isAncestor: ["merge-base", "--is-ancestor", "HEAD"],
     /**
      * The worktree readiness item compares HEAD and the base ref EXACTLY, with
@@ -136,6 +140,15 @@ export const AGENT_SURFACE = {
     // Every verifier rules PR has a branch of its own, so the open one is
     // found by its head's prefix among the open PRs, not by one exact name.
     openPrList: ["pr", "list", "--state", "open", "--limit", "100", "--json", "url,state,headRefName"],
+    // The Settings page's PR strip: the settings PRs themselves, asked for
+    // by head and base (`--search "head:<prefix> base:<base>"` is appended
+    // per call as one argument), so neither a busy repo's loop PRs nor
+    // another project's settings PRs push one off the list. The open ones
+    // are asked for on their own, so merged and closed ones never crowd
+    // them out. The answer is still filtered on head and base: search is
+    // GitHub's, the prefix and the base are ours.
+    settingsOpenPrList: ["pr", "list", "--state", "open", "--limit", "50", "--json", "number,title,url,state,headRefName,baseRefName,mergedAt", "--search"],
+    settingsPrList: ["pr", "list", "--state", "all", "--limit", "20", "--json", "number,title,url,state,headRefName,baseRefName,mergedAt", "--search"],
     // Below the real count, Add agent would read an existing label as
     // missing and report it as uncreatable (see `LABEL_LIST_LIMIT`).
     // Colour and description are for the Labels page; Add agent reads names.
@@ -422,9 +435,29 @@ export interface AgentsAdapter {
   projectBranch(key: string, stamp: string): string;
   /** The open project settings PR for the change `key` names, or null when there is none. */
   projectPr(repo: string, key: string): Promise<Read<RosterPrView | null>>;
+  /**
+   * `repo`'s 20 newest project settings PRs against `baseBranch`, any key,
+   * any state, found by their head. The branch carries no project, only a
+   * hash of the change and its base, so the base is what tells this
+   * project's PRs from another's on the same repository.
+   */
+  settingsPrs(repo: string, baseBranch: string): Promise<Read<SettingsPrView[]>>;
+  /**
+   * The untracked (ignored or not) top-level `.env*` files of the main
+   * checkout, as git lists them: what a new worktree lacks and a setup step
+   * might copy. A file git tracks is never one, so a committed `.env` is
+   * never offered to be overwritten.
+   */
+  untrackedEnvFiles(at?: string): Promise<Read<string[]>>;
   /** `git fetch` of the base branch; the bare reason on failure, for the caller to prefix. */
   fetch(baseBranch: string, cwd?: string): Promise<Step>;
   listWorktrees(): Promise<Read<WorktreeEntry[]>>;
+  /**
+   * How many of the project's worktrees, the main checkout aside, sit in the
+   * folder new agent worktrees now go in, paths compared resolved (symlinks,
+   * `..`, a trailing slash): they stay there when the folder changes.
+   */
+  worktreesInFolder(): Promise<Read<number>>;
   /** The labels a loop in `role` needs: its own triple, plus its role's vocabulary. */
   labels(name: string, role: LoopRole): Promise<Read<string[]>>;
   /** The project's existing labels, with each one's colour and description. */
@@ -754,7 +787,8 @@ const refusedSetup = (steps: readonly WorktreeSetupStepConfig[], why: string): W
 const setupStepFromRun = (run: GateRunView): WorktreeSetupStepView => ({
   name: run.gate,
   command: run.command,
-  state: run.state === "running" ? "failed" : run.state,
+  // A setup step is never stopped from the page; a run that somehow was reads as failed.
+  state: run.state === "running" || run.state === "stopped" ? "failed" : run.state,
   durationMs: run.durationMs,
   exitCode: run.exitCode,
   output: run.output,
@@ -950,6 +984,64 @@ function parsePrs(result: ExecResult): Read<RosterPrView[]> {
     prs.push(pr);
   }
   return { ok: true, value: prs };
+}
+
+/**
+ * The settings PRs out of `gh pr list --json number,title,url,state,headRefName,mergedAt`:
+ * those whose head starts with `prefix`. An entry it cannot read fails the
+ * read, as `parsePrs` does, so a half-read list never reads as the whole.
+ */
+export function parseSettingsPrs(result: ExecResult, prefix: string, baseBranch: string): Read<SettingsPrView[]> {
+  if (result.status !== 0) return { ok: false, why: failure(result, "gh pr list") };
+  let value: unknown;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    return { ok: false, why: "gh pr list did not return JSON" };
+  }
+  if (!Array.isArray(value)) return { ok: false, why: "gh pr list did not return a list" };
+  const prs: SettingsPrView[] = [];
+  for (const entry of value as unknown[]) {
+    if (!isRecord(entry) || typeof entry.url !== "string" || typeof entry.headRefName !== "string" || typeof entry.number !== "number") {
+      return { ok: false, why: "gh pr list returned a PR with no number, url or branch" };
+    }
+    const state = typeof entry.state === "string" ? PR_STATES[entry.state] : undefined;
+    if (state === undefined) return { ok: false, why: `gh pr list returned an unknown state '${String(entry.state)}'` };
+    if (!entry.headRefName.startsWith(prefix)) continue;
+    // Another project on this repository proposes against its own base.
+    if (entry.baseRefName !== baseBranch) continue;
+    prs.push({
+      number: entry.number,
+      title: typeof entry.title === "string" ? entry.title : "",
+      url: entry.url,
+      state,
+      // gh prints an empty or zero time for a PR that never merged.
+      mergedAt: typeof entry.mergedAt === "string" && entry.mergedAt !== "" && !entry.mergedAt.startsWith("0001-") ? entry.mergedAt : null,
+    });
+  }
+  return { ok: true, value: prs };
+}
+
+/**
+ * An env file name a setup step may copy: `.env`, or `.env` with dot-separated
+ * parts (`.env.local`, `.env.development.local`). Strict, because the name
+ * goes into a shell command; `.envrc` and anything with a `/` are not env files.
+ */
+export const ENV_FILE_NAME = /^\.env(\.[A-Za-z0-9_-]+)*$/;
+
+/** `path` resolved through its symlinks when it exists, else lexically: a gone worktree still has a place. */
+const canonical = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/** Whether `path` lies below `folder`, both resolved; the folder itself is not below it. */
+export function insideFolder(folder: string, path: string): boolean {
+  const below = relative(canonical(folder), canonical(path));
+  return below !== "" && below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below);
 }
 
 const known = <T extends string>(allowed: readonly T[], text: unknown): text is T =>
@@ -1375,8 +1467,33 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       const prefix = projectPrefix(key);
       return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(prefix)) ?? null };
     },
+    settingsPrs: async (repo, baseBranch) => {
+      const prefix = `${surface.branchPrefix}/project-settings-`;
+      // One argv element: no shell sees it, and a branch name holds no space.
+      const search = `head:${prefix} base:${baseBranch}`;
+      const [open, recent] = await Promise.all([
+        run(gh([...surface.gh.settingsOpenPrList, search, "--repo", repo])),
+        run(gh([...surface.gh.settingsPrList, search, "--repo", repo])),
+      ]);
+      const opened = parseSettingsPrs(open, prefix, baseBranch);
+      if (!opened.ok) return opened;
+      const listed = parseSettingsPrs(recent, prefix, baseBranch);
+      if (!listed.ok) return listed;
+      const seen = new Set(opened.value.map((pr) => pr.url));
+      return { ok: true, value: [...opened.value, ...listed.value.filter((pr) => !seen.has(pr.url))] };
+    },
+    untrackedEnvFiles: async (at = root) => {
+      const result = await run(git(surface.git.untrackedEnv, { cwd: at }));
+      if (result.status !== 0) return { ok: false, why: why(result, "git ls-files") };
+      return { ok: true, value: result.stdout.split("\0").filter((name) => ENV_FILE_NAME.test(name)) };
+    },
     fetch: (baseBranch, cwd = root) => step(git([...surface.git.fetch, baseBranch], { cwd }), "git fetch"),
     listWorktrees: async () => parseWorktreeList(await run(git(surface.git.worktreeList))),
+    worktreesInFolder: async () => {
+      const listed = parseWorktreeList(await run(git(surface.git.worktreeList)));
+      if (!listed.ok) return listed;
+      return { ok: true, value: listed.value.filter((entry) => !entry.main && insideFolder(worktreesDir, entry.path)).length };
+    },
     supervisors: async () => parseSupervisors(await run(supervisorsInvocation())),
     checkouts: async () => parseCheckouts(await run(supervisorsInvocation())),
     readLoopName: (worktree) => {

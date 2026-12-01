@@ -517,7 +517,15 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   roster loop owns it, `in-use` when its supervisor is alive or cannot be
   seen, `idle` when it is dead.
   `worktrees` is null, with `worktreesProblem`, when git or loop-state could
-  not be read. Relayed as the `settings` snapshot.
+  not be read. `settingsPrs` is the Settings page's PR strip: the project's
+  settings PRs (`gh pr list --search "head:ralph-roster/project-settings-
+  base:<baseBranch>"`: up to 50 open ones, asked for on their own so merged
+  ones never crowd them out, and the 20 newest in any state; the branch
+  carries no project, so another project on the same repository is told
+  apart by its base, which the answer is filtered on again; reused for a minute and forgotten after a
+  proposal), every open one and those merged in the last day, as `{ number,
+  title, url, state, mergedAt }`; null when the config or gh could not be
+  read. Relayed as the `settings` snapshot.
 - `GET /api/settings/prompts` — `{ fragments: [{ kind, path, text, missing,
   problem }], renders: [{ role, loop, prompt, error }], problems }`: the
   Settings page's read-only Prompts section (`settings-prompts.ts`). One
@@ -544,8 +552,42 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   when a process that left the group still holds its output open. `GET` on the same path answers `{ run }`: the
   run in flight, else the project's last one (kept in memory), else null,
   with state, exit code, duration and the last 40 lines of output, ANSI
-  stripped. Both are local-only: the remote page lists the gates from the
-  `settings` snapshot and shows Run disabled.
+  stripped. `{ all: true }` instead of `{ gate }` is Run all: every gate of
+  the config, in its order, as one run holding the project's slot, stopping
+  at the first gate that does not pass (a loop does not hand work off past a
+  red gate); the run's `sequence` lists each gate's state (`queued`,
+  `running`, `passed`, `failed`, `timeout`, `stopped`, `skipped`), its own
+  start, duration and exit code (a row's timer counts from the gate's start), and the tail marks where each gate's output starts. A config
+  with no gates is 404. Both are local-only: the remote page lists the gates
+  from the `settings` snapshot and offers no Run.
+- `POST /api/settings/gates/stop` — stop the project's run in flight: the
+  gate's whole process group gets SIGTERM, then SIGKILL past a grace, and
+  the run settles `stopped` (Run all skips the gates it had not reached).
+  It answers once the run has settled, `{ stopped, run }`: `stopped` is true
+  only when the stop is what ended the run, false when nothing was running
+  or the gate had already exited and passed. Local-only.
+- `GET /api/settings/suggestions` — `{ packageManager, install, gates,
+  envFiles, checks, checksProblem }`, what the Settings page offers to add
+  (`settings-suggestions.ts`): the package manager the main checkout's
+  lockfile names and its frozen install (`yarn install --immutable` for Yarn
+  2+, told by a `.yarnrc.yml` or a `packageManager` of `yarn@2` or later), the
+  check-like `package.json` scripts as gates the config lacks: `tsc`,
+  `build`, and names matching `^(lint|test|typecheck|type-check|check|e2e)(:[a-z0-9-]+)?$`
+  (a `test:unit` script is the gate `test-unit`), matched by name only and
+  run as `<pm> run <name>`,
+  the untracked top-level `.env*` files a new worktree would need copied
+  (`git ls-files --others` in the main checkout, ignored ones included, names
+  matching `^\.env(\.[A-Za-z0-9_-]+)*$`: a file git tracks is never offered,
+  so a committed `.env` is never copied over), and the check
+  names the repository reported (`reportedChecks`, reused for five minutes).
+  Each part is empty on its own failure. Local-only, never collected.
+- `GET /api/settings/worktrees/check?folder=` — `{ folder, problem,
+  willCreate, staying }`: the registry's verdict on a worktrees folder as the
+  save would give it, writing nothing, for the Settings page to show while the
+  operator types, and how many agent worktrees sit in the current folder and
+  stay there (paths compared resolved, so a symlink or trailing slash counts
+  right; null when git could not list them). A registry that cannot be read
+  is the answer's `problem`, never a 500. Local-only.
 - `POST /api/settings/worktrees` `{ folder: string | null }` — set the
   project's agent worktrees folder in the project registry, or clear it back
   to the default with `null`, from the Settings page's Agent worktrees form.
@@ -2043,13 +2085,41 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   still warns when the PR opens. Every change applies once the PR merges
   and the loops restart.
 
-  Run starts a saved gate (an edited or new row runs only once merged),
-  polling `GET /api/settings/gates/run` every 2 s while a run is in flight;
-  the running row shows a spinner and a timer, the others say which gate they
-  wait for, and a failed run's output opens by itself
+  A strip at the top follows each settings PR (`settingsPrs` on the
+  overview): an open one applies after its merge, a merged one waits for the
+  loops to restart. Restart sends the loop page's own `POST /api/restart` to
+  each loop whose worktree is in use, one at a time, after a confirm that
+  names them, and lists each answer (where that command is not offered, it is
+  a link, Restart from Agents); Done, remembered by the browser, takes the
+  PR off the strip (`ui/settings-suggestions-model.ts`); a merged one flags the
+  Project band. On the local page the suggestions read
+  (`GET /api/settings/suggestions`) offers, in a click, the gates
+  `package.json` defines, the check names recent PRs reported, the usual
+  files that block startup, and Add step presets (copy each untracked env
+  file from the main checkout, the lockfile's install as the dependency
+  install). A copy preset is offered while no draft step copies that file,
+  whatever the step is called, and a name it would share with a step or
+  another preset gets a suffix (`-2`). A file "Files that block startup"
+  lists is never offered as a
+  copy, a file a setup step copies is never offered as blocking, and a step
+  that copies a listed file gets a warning on its command (copied in, it
+  would stop every new loop from starting). The copy is read off the
+  command's words (quotes, an unquoted `#` comment, redirections and their
+  targets dropped, `./`, `$PWD/` and `${PWD}/` destinations), so the warning never holds the proposal: a copy
+  can always be spelled another way.
+
+  Run starts a saved gate (an edited or new row runs only once merged), and
+  Run all every saved gate in order as one run; Stop ends either.
+  The page polls `GET /api/settings/gates/run` every 2 s while a run is in
+  flight; the running row shows a spinner and a timer, a gate a Run all will
+  reach reads as queued, the others say which gate they wait for, and a
+  failed run's output opens by itself, a stopped one's does not
   (`ui/gate-run-model.ts` words its states). The Worktrees band also holds the
-  Agent worktrees folder, saved at once through `POST /api/settings/worktrees`
-  (the registry's, not the config's), a stacked bar of each setup step's share
+  Agent worktrees folder (the registry's, not the config's): the folder in
+  effect with a Default badge, Change to edit it, checked by the host as it
+  is typed (`GET /api/settings/worktrees/check`) and saved at once through
+  `POST /api/settings/worktrees`, saying how many worktrees stay in the old
+  one; Reset to default clears it. Then a stacked bar of each setup step's share
   of the 150 s budget, and the worktree list; when a registration points at a
   folder that is gone, a warning above the list offers Clean up (#696), which
   prunes through `POST /api/settings/worktrees/cleanup` after a confirm click

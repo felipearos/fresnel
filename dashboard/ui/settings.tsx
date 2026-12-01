@@ -16,7 +16,12 @@
  * server's words, which the parity test pins.
  *
  * Run (#690) starts one saved gate in the main checkout over
- * `POST /api/settings/gates/run` and the page polls `GET` for its outcome.
+ * `POST /api/settings/gates/run` and the page polls `GET` for its outcome;
+ * Run all runs every saved gate in order as one run, and Stop ends a run in
+ * flight. A strip at the top follows the project's settings PRs from open to
+ * merged, when the loops still need a restart. Suggestions read off the main
+ * checkout (`GET /api/settings/suggestions`) offer gates, check names and
+ * setup steps in a click.
  * The Agent worktrees folder (#693) is the registry's, not the config's, so it
  * saves on its own. Clean up worktrees (#696) appears beside the worktree
  * list only when a registration points at a folder that is gone. Prompts
@@ -30,6 +35,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   ArrowDown,
   ArrowUp,
+  Check,
+  ChevronDown,
   CircleAlert,
   ExternalLink,
   FileText,
@@ -39,8 +46,11 @@ import {
   Monitor,
   Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
+  Square,
   Trash2,
   TriangleAlert,
   X,
@@ -49,15 +59,21 @@ import {
 import type {
   CleanUpWorktreesResult,
   GateRunAnswer,
+  GateRunStopAnswer,
   GateRunView,
   ProjectSettingsView,
   ProposeProjectResult,
+  RestartResult,
+  SettingsSuggestionsView,
   SetWorktreesResult,
+  WorktreesFolderCheck,
 } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -73,6 +89,8 @@ import type { CommandError } from "./command-model";
 import { FormSection } from "./form-section";
 import {
   formatGateElapsed,
+  gateRunAllSummary,
+  gateRunningSince,
   GATE_RUN_POLL_MS,
   gateRunAvailability,
   gateRunFailed,
@@ -82,7 +100,8 @@ import {
   type GateRunResult,
 } from "./gate-run-model";
 import { HelpTip } from "./help-tip";
-import { gateRunUrl } from "./reads";
+import { InAppLink } from "./in-app-link";
+import { gateRunUrl, worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
   gateVar,
@@ -101,9 +120,7 @@ import {
   settledSettingsDraft,
   setupBudget,
   stepRowState,
-  worktreesEditFromForm,
   worktreesFolderProblems,
-  worktreesFormFromView,
   worktreesSaveNotice,
   type FieldProblem,
   type ProblemField,
@@ -115,8 +132,19 @@ import {
 import { promptsModel, type PromptBody } from "./prompts-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
+import {
+  blockingFileOffers,
+  copyConflicts,
+  gateOffers,
+  listOffers,
+  restartLine,
+  runningLoops,
+  settingsPrStrip,
+  setupPresets,
+  type SettingsPrItem,
+} from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
-import { useProjectPrompts, useProjectSettings } from "./use-reads";
+import { useProjectPrompts, useProjectSettings, useSettingsSuggestions } from "./use-reads";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 
 const SECTIONS = {
@@ -144,6 +172,9 @@ export function ProjectSettings({ project }: { project: string }) {
   const readOnly = proposing.disabled;
   const remote = proposing.why === LOCAL_ONLY;
   const gateRun = useGateRun(project);
+  const suggestionsRead = useSettingsSuggestions(project).read;
+  const suggestions = suggestionsRead.state === "loading" ? null : suggestionsRead.data;
+  const [dismissedPrs, dismissPr] = useDismissedPrs(project);
 
   // Seeded per snapshot: a new read replaces a draft only while it holds no
   // edit, so a poll landing mid-edit never wipes what was typed.
@@ -169,6 +200,7 @@ export function ProjectSettings({ project }: { project: string }) {
   const sections = settingsSectionChanges(rows);
   const model = view === null ? null : settingsModel(view);
   const prunable = cleanUpCandidates(view).length;
+  const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
 
   const discard = () => {
     if (view !== null) setDraft(settingsDraftFromView(view));
@@ -207,7 +239,8 @@ export function ProjectSettings({ project }: { project: string }) {
   };
 
   const nav: NavItem[] = [
-    { id: SECTIONS.project, label: "Project", changes: sections.project },
+    // A merged settings PR whose change waits for a restart is worth a look from anywhere on the page.
+    { id: SECTIONS.project, label: "Project", changes: sections.project, alert: strip.some((item) => item.stage === "merged") ? "warn" : null },
     { id: SECTIONS.gates, label: "Gates", changes: sections.gates, alert: gateRunFailed(gateRun.run) ? "bad" : null },
     { id: SECTIONS.worktrees, label: "Worktrees", changes: sections.worktrees, alert: prunable > 0 ? "warn" : null },
     { id: SECTIONS.accounts, label: "Claude accounts", changes: 0 },
@@ -224,6 +257,7 @@ export function ProjectSettings({ project }: { project: string }) {
           <AlertDescription>Settings are changed from the dashboard on this project's machine. This page shows what the loops read.</AlertDescription>
         </Alert>
       )}
+      <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />
       <div className="xl:grid xl:grid-cols-[9.5rem_1fr] xl:gap-8">
         <SectionNav items={nav} />
         <div className="min-w-0 space-y-8 pb-4">
@@ -268,6 +302,7 @@ export function ProjectSettings({ project }: { project: string }) {
                     problems={problems}
                     readOnly={readOnly}
                     gateRun={gateRun}
+                    suggestions={suggestions}
                   />
                 )}
               </FormSection>
@@ -279,6 +314,7 @@ export function ProjectSettings({ project }: { project: string }) {
                 icon={FolderGit2}
               >
                 <WorktreesBand
+                  project={project}
                   view={view}
                   model={model}
                   draft={draft}
@@ -286,6 +322,7 @@ export function ProjectSettings({ project }: { project: string }) {
                   problems={problems}
                   readOnly={readOnly}
                   reload={settings.reload}
+                  suggestions={suggestions}
                 />
               </FormSection>
             </>
@@ -338,6 +375,174 @@ export function ProjectSettings({ project }: { project: string }) {
         />
       )}
     </section>
+  );
+}
+
+/* ------------------------------------------------------- the PR strip */
+
+const dismissedKey = (project: string): string => `ralph.settings.dismissedPrs.${project}`;
+
+/**
+ * The merged settings PRs the operator said the loops were restarted for,
+ * kept in this browser only: a convenience, so a failed read is no dismissal
+ * rather than an error, and the strip shows the PR again.
+ */
+function useDismissedPrs(project: string): [string[], (url: string) => void] {
+  const [dismissed, setDismissed] = useState<string[]>(() => {
+    try {
+      const stored: unknown = JSON.parse(window.localStorage.getItem(dismissedKey(project)) ?? "[]");
+      return Array.isArray(stored) ? stored.filter((entry): entry is string => typeof entry === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const dismiss = useCallback(
+    (url: string) =>
+      setDismissed((current) => {
+        // The newest few are plenty: a merged PR leaves the strip after a day anyway.
+        const next = [url, ...current.filter((entry) => entry !== url)].slice(0, 50);
+        try {
+          window.localStorage.setItem(dismissedKey(project), JSON.stringify(next));
+        } catch {
+          // Private window or blocked storage: dismissed for this visit only.
+        }
+        return next;
+      }),
+    [project],
+  );
+  return [dismissed, dismiss];
+}
+
+/**
+ * The project's settings PRs, from proposed to applied: an open PR's change
+ * waits for its merge, and a merged one's for the loops to restart, which only
+ * the operator can say is done. Nothing when there is neither.
+ */
+function SettingsPrStrip({
+  project,
+  items,
+  loops,
+  onDismiss,
+}: {
+  project: string;
+  items: SettingsPrItem[];
+  loops: string[];
+  onDismiss: ((url: string) => void) | null;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="space-y-2" aria-label="Settings PRs">
+      {items.map((item) => (
+        <li
+          key={item.url}
+          className={cn(
+            "space-y-2 rounded-md border px-3 py-2 text-sm",
+            item.stage === "open" ? "border-status-info/40" : "border-status-warn/50 bg-status-warn/5",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <GitPullRequest className={cn("size-4 shrink-0", item.stage === "open" ? TONE_TEXT.info : TONE_TEXT.warn)} aria-hidden />
+            <span className="min-w-0 flex-1">
+              <a className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline" href={item.url} target="_blank" rel="noreferrer">
+                #{item.number} {item.title}
+                <ExternalLink className="size-3" aria-hidden />
+              </a>
+              <span className="block text-xs text-muted-foreground">
+                {item.stage === "open"
+                  ? "Open: the change applies once it is merged and the loops are restarted."
+                  : "Merged: the loops still run the config they started with until they are restarted."}
+              </span>
+            </span>
+            {item.stage === "merged" && onDismiss !== null && (
+              <Button size="sm" variant="ghost" onClick={() => onDismiss(item.url)}>
+                <Check />
+                Done
+              </Button>
+            )}
+          </div>
+          {item.stage === "merged" && <RestartLoops project={project} loops={loops} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Restart the project's running loops onto the merged config, through the
+ * loop page's own restart command (`POST /api/restart`), one loop at a time,
+ * after a confirm that names them. Where that command is not offered, the
+ * agents page, which restarts each loop, is a link away.
+ */
+function RestartLoops({ project, loops }: { project: string; loops: string[] }) {
+  const restart = useCommand("/api/restart");
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [lines, setLines] = useState<ReturnType<typeof restartLine>[]>([]);
+
+  if (restart.disabled) {
+    return (
+      <Button size="sm" variant="outline" asChild>
+        <InAppLink href={`/p/${encodeURIComponent(project)}/`}>
+          <RotateCcw />
+          Restart from Agents
+        </InAppLink>
+      </Button>
+    );
+  }
+  if (loops.length === 0 && lines.length === 0) {
+    return <p className="text-xs text-muted-foreground">No loop is running: each reads the new config when it next starts.</p>;
+  }
+
+  const run = async () => {
+    setArmed(false);
+    setLines([]);
+    // One at a time, in order: each restart reads its own loop's checkout, and a stack of them at once is load nobody asked for.
+    for (const loop of loops) {
+      setBusy(loop);
+      const result = await restart.send<RestartResult>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
+      const line: ReturnType<typeof restartLine> = result.ok
+        ? result.value === null
+          ? { loop, tone: "warn", text: "sent; no answer yet" }
+          : restartLine(result.value)
+        : { loop, tone: "bad", text: result.error.kind === "Aborted" ? "not sent" : "refused" };
+      setLines((current) => [...current, line]);
+    }
+    setBusy(null);
+  };
+
+  return (
+    <div className="space-y-1.5 sm:pl-7">
+      {!armed ? (
+        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setArmed(true)}>
+          {busy !== null ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+          {busy !== null ? `Restarting ${busy}…` : loops.length === 1 ? `Restart ${loops[0]}…` : `Restart ${loops.length} loops…`}
+        </Button>
+      ) : (
+        <div className="space-y-1.5 rounded-md border px-3 py-2">
+          <p className="text-xs">
+            Restart {loops.join(", ")}? Each stops at its next iteration boundary and starts again on the merged config.
+          </p>
+          <span className="flex flex-wrap gap-2">
+            <Button size="sm" variant="destructive" onClick={() => void run()}>
+              <RotateCcw />
+              Confirm restart
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setArmed(false)}>
+              Cancel
+            </Button>
+          </span>
+        </div>
+      )}
+      {lines.length > 0 && (
+        <ul className="space-y-0.5 text-xs" aria-label="Restart results">
+          {lines.map((line) => (
+            <li key={line.loop} className={TONE_TEXT[line.tone]}>
+              {line.loop}: {line.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -408,10 +613,10 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; asid
   );
 }
 
-function FieldError({ problems }: { problems: string[] }) {
+function FieldError({ problems, tone = "bad" }: { problems: string[]; tone?: "bad" | "warn" }) {
   if (problems.length === 0) return null;
   return (
-    <ul className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT.bad)}>
+    <ul className={cn("mt-1 space-y-0.5 text-xs", TONE_TEXT[tone])}>
       {[...new Set(problems)].map((problem) => (
         <li key={problem}>{problem}</li>
       ))}
@@ -612,6 +817,7 @@ function GatesBand({
   problems,
   readOnly,
   gateRun,
+  suggestions,
 }: {
   view: ProjectSettingsView;
   draft: SettingsDraft;
@@ -619,19 +825,24 @@ function GatesBand({
   problems: FieldProblem[];
   readOnly: boolean;
   gateRun: GateRun;
+  suggestions: SettingsSuggestionsView | null;
 }) {
   const seed = settingsDraftFromView(view).gates.gates;
   const gates = draft.gates.gates;
   const { run, setRun, problem, refresh } = gateRun;
   const running = useCommand("/api/settings/gates/run");
+  const stopping = useCommand("/api/settings/gates/stop");
   const [refusal, setRefusal] = useState<CommandError | null>(null);
   const offered = gateRunAvailability(run, running);
   const now = useNow(keepPolling(run));
   const canRun = !running.disabled;
+  const inFlight = run !== null && run.state === "running";
+  const summary = gateRunAllSummary(run);
+  const offers = readOnly ? [] : gateOffers(suggestions, gates);
 
-  const start = async (gate: string) => {
+  const start = async (body: { gate: string } | { all: true }) => {
     setRefusal(null);
-    const result = await running.send<Partial<GateRunAnswer>>({ gate });
+    const result = await running.send<Partial<GateRunAnswer>>(body);
     if (!result.ok) {
       if (result.error.kind !== "Aborted") setRefusal(result.error);
       refresh();
@@ -641,6 +852,18 @@ function GatesBand({
     if (result.value?.run) setRun(result.value.run);
   };
 
+  const stop = async () => {
+    setRefusal(null);
+    const result = await stopping.send<Partial<GateRunStopAnswer>>({});
+    if (!result.ok) {
+      if (result.error.kind !== "Aborted") setRefusal(result.error);
+      return;
+    }
+    // The run settles once its group is gone; the poll reads that.
+    if (result.value?.run) setRun(result.value.run);
+    refresh();
+  };
+
   const setGates = (next: SettingsDraft["gates"]["gates"]) => change((current) => ({ ...current, gates: { ...current.gates, gates: next } }));
   const setList = (key: "requiredChecks" | "refuseFiles", values: string[]) =>
     change((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
@@ -648,6 +871,21 @@ function GatesBand({
   return (
     <div className="space-y-5">
       <div className="space-y-2">
+        {canRun && seed.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={offered.disabled} onClick={() => void start({ all: true })}>
+              <Play />
+              Run all
+            </Button>
+            {inFlight && (
+              <Button size="sm" variant="outline" disabled={stopping.pending} onClick={() => void stop()}>
+                <Square />
+                Stop
+              </Button>
+            )}
+            {summary !== null && <span className="text-xs text-muted-foreground">{summary}</span>}
+          </div>
+        )}
         {gates.length === 0 ? (
           <div className="rounded-md border border-dashed px-3 py-3 text-sm text-muted-foreground">
             No gates yet. A loop with no gates hands work off without checking anything locally.
@@ -703,7 +941,7 @@ function GatesBand({
                         variant="outline"
                         aria-label={`Run ${gate.name}`}
                         disabled={offered.disabled}
-                        onClick={() => void start(gate.name)}
+                        onClick={() => void start({ gate: gate.name })}
                       >
                         {run?.state === "running" && run.gate === gate.name ? <Loader2 className="animate-spin" /> : <Play />}
                         Run
@@ -741,6 +979,28 @@ function GatesBand({
             Add gate
           </Button>
         )}
+        {offers.length > 0 && (
+          <div className="space-y-1.5 rounded-md border border-status-info/40 px-3 py-2">
+            <p className="flex items-center gap-1.5 text-xs font-medium">
+              <Sparkles className={cn("size-3.5", TONE_TEXT.info)} aria-hidden />
+              Found in package.json
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {offers.map((offer) => (
+                <Button key={offer.name} size="sm" variant="outline" aria-label={`Add gate ${offer.name}`} onClick={() => setGates([...gates, offer])}>
+                  <Plus />
+                  {offer.name}
+                  <span className="font-mono text-[11px] text-muted-foreground">{offer.command}</span>
+                </Button>
+              ))}
+              {offers.length > 1 && (
+                <Button size="sm" variant="ghost" onClick={() => setGates([...gates, ...offers])}>
+                  Add all
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         {refusal !== null && (
           // A div, not a span: the refusal's problems are a list.
           <div className={cn("text-xs", TONE_TEXT.bad)}>
@@ -758,6 +1018,8 @@ function GatesBand({
           placeholder="e.g. ci / test"
           values={gatesFormList(draft.gates.requiredChecks)}
           saved={view.config?.requiredChecks ?? []}
+          offers={readOnly ? [] : listOffers(suggestions?.checks ?? [], gatesFormList(draft.gates.requiredChecks))}
+          offersLabel="Seen on recent PRs"
           readOnly={readOnly}
           problems={problemsFor(problems, (field) => field.kind === "requiredChecks")}
           onChange={(values) => setList("requiredChecks", values)}
@@ -771,6 +1033,8 @@ function GatesBand({
           mono
           values={gatesFormList(draft.gates.refuseFiles)}
           saved={view.config?.refuseFiles ?? []}
+          offers={readOnly ? [] : blockingFileOffers(gatesFormList(draft.gates.refuseFiles), draft.setup.steps)}
+          offersLabel="Common"
           readOnly={readOnly}
           problems={problemsFor(problems, (field) => field.kind === "refuseFiles")}
           onChange={(values) => setList("refuseFiles", values)}
@@ -801,7 +1065,7 @@ function GateRunLine({
     return (
       <p className={cn("inline-flex items-center gap-1.5 text-xs", TONE_TEXT.info)}>
         <Loader2 className="size-3.5 animate-spin" aria-hidden />
-        Running · {formatGateElapsed(run.startedAt, now)}
+        Running · {formatGateElapsed(gateRunningSince(run, gate), now)}
       </p>
     );
   }
@@ -811,8 +1075,9 @@ function GateRunLine({
 }
 
 function GateResult({ result }: { result: GateRunResult }) {
-  const facts = [result.exit, result.duration, `started ${result.started}`].filter((fact): fact is string => fact !== null);
-  const failed = result.tone === "bad" || result.tone === "warn";
+  const facts = [result.exit, result.duration, result.started === null ? null : `started ${result.started}`].filter(
+    (fact): fact is string => fact !== null,
+  );
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
@@ -825,7 +1090,7 @@ function GateResult({ result }: { result: GateRunResult }) {
       {result.error !== null && <p className={cn("text-xs whitespace-pre-wrap", TONE_TEXT.bad)}>{result.error}</p>}
       {result.output !== "" && (
         // Open by itself only when the run failed: a passing gate's output is rarely read.
-        <details open={failed} className="text-xs">
+        <details open={result.failed} className="text-xs">
           <summary className="cursor-pointer text-muted-foreground">Output{result.truncated ? " (earlier lines cut)" : ""}</summary>
           <pre className="mt-1 max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs leading-4 whitespace-pre">{result.output}</pre>
         </details>
@@ -843,6 +1108,8 @@ function ListField({
   mono = false,
   values,
   saved,
+  offers = [],
+  offersLabel,
   readOnly,
   problems,
   onChange,
@@ -855,6 +1122,9 @@ function ListField({
   mono?: boolean;
   values: string[];
   saved: string[];
+  /** Entries to add in a click: what the repository reports, or the usual ones. */
+  offers?: string[];
+  offersLabel?: string;
   readOnly: boolean;
   problems: string[];
   onChange: (values: string[]) => void;
@@ -888,6 +1158,22 @@ function ListField({
         <ChipInput id={id} values={values} onChange={onChange} placeholder={placeholder} mono={mono} invalid={problems.length > 0} />
       )}
       <p className="text-xs text-muted-foreground">{blurb}</p>
+      {offers.length > 0 && (
+        <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          {offersLabel}:
+          {offers.map((offer) => (
+            <button
+              key={offer}
+              type="button"
+              aria-label={`Add ${offer} to ${label}`}
+              className={cn("rounded-sm px-1 underline underline-offset-2 hover:bg-muted hover:text-foreground", mono && "font-mono")}
+              onClick={() => onChange([...values, offer])}
+            >
+              {offer}
+            </button>
+          ))}
+        </p>
+      )}
       <FieldError problems={problems} />
     </div>
   );
@@ -896,6 +1182,7 @@ function ListField({
 /* ---------------------------------------------------------- Worktrees */
 
 function WorktreesBand({
+  project,
   view,
   model,
   draft,
@@ -903,7 +1190,9 @@ function WorktreesBand({
   problems,
   readOnly,
   reload,
+  suggestions,
 }: {
+  project: string;
   view: ProjectSettingsView;
   model: SettingsModel;
   draft: SettingsDraft | null;
@@ -911,12 +1200,13 @@ function WorktreesBand({
   problems: FieldProblem[];
   readOnly: boolean;
   reload: () => void;
+  suggestions: SettingsSuggestionsView | null;
 }) {
   return (
     <div className="space-y-6">
-      <WorktreesFolder view={view} reload={reload} />
+      <WorktreesFolder project={project} view={view} reload={reload} />
       {view.config !== null && draft !== null && (
-        <SetupSteps view={view} draft={draft} change={change} problems={problems} readOnly={readOnly} />
+        <SetupSteps view={view} draft={draft} change={change} problems={problems} readOnly={readOnly} suggestions={suggestions} />
       )}
       <div className="space-y-2">
         <h4 className="text-xs font-medium text-muted-foreground">Worktrees on this machine</h4>
@@ -933,14 +1223,18 @@ function SetupSteps({
   change,
   problems,
   readOnly,
+  suggestions,
 }: {
   view: ProjectSettingsView;
   draft: SettingsDraft;
   change: ChangeDraft;
   problems: FieldProblem[];
   readOnly: boolean;
+  suggestions: SettingsSuggestionsView | null;
 }) {
   const steps = draft.setup.steps;
+  const presets = readOnly ? [] : setupPresets(suggestions, steps, gatesFormList(draft.gates.refuseFiles));
+  const warnings = readOnly ? [] : copyConflicts(draft);
   const seed = settingsDraftFromView(view).setup.steps;
   const setSteps = (next: SetupForm["steps"]) => change((current) => ({ ...current, setup: { steps: next } }));
   const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>
@@ -1007,6 +1301,8 @@ function SetupSteps({
                     />
                   )}
                   <FieldError problems={stepProblems(index, "command")} />
+                  {/* A warning, never a refusal: read off the command's text, which can spell a copy many ways. */}
+                  <FieldError tone="warn" problems={problemsFor(warnings, (field) => field.kind === "step" && field.index === index)} />
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:pl-[1.75rem]">
@@ -1085,20 +1381,39 @@ function SetupSteps({
           );
         })
       )}
-      {!readOnly && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setSteps([...steps, { name: "", command: "", timeoutSeconds: "", installsDependencies: false }])}
-        >
-          <Plus />
-          Add step
-        </Button>
-      )}
+      {!readOnly &&
+        (presets.length === 0 ? (
+          <Button size="sm" variant="outline" onClick={() => setSteps([...steps, BLANK_STEP])}>
+            <Plus />
+            Add step
+          </Button>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline">
+                <Plus />
+                Add step
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+              {presets.map((preset) => (
+                <DropdownMenuItem key={preset.id} className="flex-col items-start gap-0.5" onSelect={() => setSteps([...steps, preset.step])}>
+                  <span>{preset.label}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{preset.step.command}</span>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setSteps([...steps, BLANK_STEP])}>Custom step</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
       {steps.length > 0 && <SetupBudget form={draft.setup} problems={problemsFor(problems, (field) => field.kind === "setupTotal")} />}
     </div>
   );
 }
+
+const BLANK_STEP: SetupForm["steps"][number] = { name: "", command: "", timeoutSeconds: "", installsDependencies: false };
 
 /** Each step's share of the time the whole setup may take, as one stacked bar. */
 function SetupBudget({ form, problems }: { form: SetupForm; problems: string[] }) {
@@ -1265,23 +1580,64 @@ function WorktreeList({ title, entries }: { title?: string; entries: { path: str
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
-/** The folder lives in the registry, not in the config, so it saves on its own rather than through the config PR. */
-function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: () => void }) {
-  const [draft, setDraft] = useState<string>(() => worktreesFormFromView(view));
+/** How long the folder check waits after the last keystroke before it asks the host. */
+const FOLDER_CHECK_DEBOUNCE_MS = 400;
+
+/**
+ * The registry's verdict on `folder`, asked once typing pauses: null while
+ * there is nothing to ask (the shape check already failed, or the field holds
+ * the folder in effect) or no answer yet. A failed read is no verdict: the
+ * save judges the folder again either way.
+ */
+function useFolderCheck(project: string, folder: string, ask: boolean): WorktreesFolderCheck | null {
+  const [check, setCheck] = useState<WorktreesFolderCheck | null>(null);
+  useEffect(() => {
+    setCheck(null);
+    if (!ask) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await fetch(worktreesCheckUrl(project, folder), { signal: controller.signal, cache: "no-store" });
+          if (!response.ok) return;
+          const body = (await response.json()) as Partial<WorktreesFolderCheck> | null;
+          if (body?.folder === folder) setCheck(body as WorktreesFolderCheck);
+        } catch {
+          // Aborted by the next keystroke, or the host is away: no verdict.
+        }
+      })();
+    }, FOLDER_CHECK_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [project, folder, ask]);
+  return check;
+}
+
+/**
+ * The folder lives in the registry, not in the config, so it saves on its own
+ * rather than through the config PR. It reads as the folder in effect, with a
+ * Default badge, until Change opens it for editing; while the operator types,
+ * the host says whether the save would take it.
+ */
+function WorktreesFolder({ project, view, reload }: { project: string; view: ProjectSettingsView; reload: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string>(view.worktreesDir);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const setting = useCommand("/api/settings/worktrees");
 
-  // Seeded per snapshot, not per render, so edits survive until a new read lands.
-  useEffect(() => {
-    setDraft(worktreesFormFromView(view));
-  }, [view]);
+  const typed = draft !== view.worktreesDir;
+  const shape = typed ? worktreesFolderProblems(draft) : [];
+  const check = useFolderCheck(project, draft, editing && typed && shape.length === 0);
+  const problems = shape.length > 0 ? shape : check?.problem != null ? [check.problem] : [];
+  // The host counts them with paths resolved, which a prefix match on the page cannot.
+  const staying = check?.staying ?? 0;
 
-  const edit = worktreesEditFromForm(draft, view);
-  // Nothing typed over the folder in effect is nothing to check.
-  const problems = edit === null ? [] : worktreesFolderProblems(draft);
-  const change = (next: string) => {
-    setDraft(next);
-    if (save.kind !== "saving") setSave({ kind: "idle" });
+  const open = () => {
+    setDraft(view.worktreesDir);
+    setSave({ kind: "idle" });
+    setEditing(true);
   };
 
   const commit = async (body: { folder: string | null }) => {
@@ -1298,13 +1654,14 @@ function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: 
       return;
     }
     setSave({ kind: "done", notice: worktreesSaveNotice(answer as SetWorktreesResult) });
+    setEditing(false);
     reload();
   };
 
   return (
     <div className="space-y-1.5">
       <FieldLabel
-        htmlFor={setting.disabled ? null : "settings-worktrees-folder"}
+        htmlFor={editing ? "settings-worktrees-folder" : null}
         aside={
           <HelpTip label="About the agent worktrees folder">
             New agent worktrees are created here as &lt;agent&gt;-loop. Existing worktrees stay where they are; a change only affects worktrees
@@ -1314,11 +1671,24 @@ function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: 
       >
         Agent worktrees folder
       </FieldLabel>
-      {setting.disabled ? (
-        <p className="font-mono text-xs leading-6">
-          {view.worktreesDir}
-          {view.worktreesDefault && <span className="font-sans text-muted-foreground"> (default)</span>}
-        </p>
+      {!editing ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 font-mono text-xs leading-6 break-all">{view.worktreesDir}</p>
+          {view.worktreesDefault && <Badge variant="outline">Default</Badge>}
+          {!setting.disabled && (
+            <span className="flex items-center gap-1.5">
+              <Button size="sm" variant="outline" onClick={open}>
+                Change
+              </Button>
+              {!view.worktreesDefault && (
+                <Button size="sm" variant="ghost" disabled={save.kind === "saving"} onClick={() => void commit({ folder: null })}>
+                  <RotateCcw />
+                  Reset to default
+                </Button>
+              )}
+            </span>
+          )}
+        </div>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -1328,32 +1698,46 @@ function WorktreesFolder({ view, reload }: { view: ProjectSettingsView; reload: 
               value={draft}
               placeholder={view.defaultWorktreesDir}
               aria-invalid={problems.length > 0}
-              onChange={(event) => change(event.target.value)}
+              autoFocus
+              onChange={(event) => {
+                setDraft(event.target.value);
+                if (save.kind !== "saving") setSave({ kind: "idle" });
+              }}
             />
             <Button
               size="sm"
-              disabled={edit === null || problems.length > 0 || save.kind === "saving"}
+              disabled={!typed || problems.length > 0 || save.kind === "saving"}
               onClick={() => {
-                if (edit !== null && problems.length === 0) void commit(edit);
+                if (typed && problems.length === 0) void commit({ folder: draft });
               }}
             >
               {save.kind === "saving" ? "Saving…" : "Save"}
             </Button>
-            {!view.worktreesDefault && (
-              <Button size="sm" variant="outline" disabled={save.kind === "saving"} onClick={() => void commit({ folder: null })}>
-                Use default
-              </Button>
-            )}
+            <Button size="sm" variant="ghost" disabled={save.kind === "saving"} onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
           </div>
           <FieldError problems={problems} />
-          {save.kind === "done" && <p className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</p>}
-          {save.kind === "refused" && (
-            // A div, not a p: the refusal's problems are a list.
-            <div className={cn("text-xs", TONE_TEXT.bad)}>
-              Not saved: <CommandNotice error={save.error} />
-            </div>
+          {typed && problems.length === 0 && check !== null && (
+            <p className={cn("inline-flex items-center gap-1 text-xs", TONE_TEXT.good)}>
+              <Check className="size-3.5" aria-hidden />
+              {check.willCreate ? "Writable; created on the next Add agent" : "Exists, writable"}
+            </p>
+          )}
+          {typed && staying > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {staying === 1 ? "1 existing worktree stays" : `${staying} existing worktrees stay`} in {view.worktreesDir}. New ones go in the new
+              folder as &lt;agent&gt;-loop.
+            </p>
           )}
         </>
+      )}
+      {save.kind === "done" && <p className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</p>}
+      {save.kind === "refused" && (
+        // A div, not a p: the refusal's problems are a list.
+        <div className={cn("text-xs", TONE_TEXT.bad)}>
+          Not saved: <CommandNotice error={save.error} />
+        </div>
       )}
     </div>
   );

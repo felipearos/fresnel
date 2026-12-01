@@ -81,6 +81,13 @@ export interface ProjectRegistry {
    * folder `checkWorktreesFolder` rejects.
    */
   setWorktrees(id: string, folder: string | null): ProjectEntry;
+  /**
+   * Why `setWorktrees(id, folder)` would refuse `folder` (null when it would
+   * take it), and whether a folder it takes does not exist yet: the same
+   * check against the entries as they stand now, writing nothing, so the
+   * Settings page can say so as the operator types.
+   */
+  checkWorktrees(id: string, folder: string): { problem: string | null; willCreate: boolean };
 }
 
 /** `$XDG_CONFIG_HOME/ralph/projects.json`, else `~/.config/ralph/projects.json`. */
@@ -325,6 +332,7 @@ export function createProjectRegistry({
       add: refuse,
       remove: refuse,
       setWorktrees: refuseFolder,
+      checkWorktrees: () => ({ problem: "RALPH_DASHBOARD_ROOTS overrides the project registry for this run; it is read-only", willCreate: false }),
     };
   }
 
@@ -383,5 +391,12 @@ export function createProjectRegistry({
         writeAtomically(file, serialize(projects));
         return { ...project, roots: [project.path] };
       }),
+    checkWorktrees: (id, folder) => {
+      // No lock: nothing is written, and the save checks again under it.
+      const projects = read();
+      if (!projects.some((entry) => entry.id === id)) return { problem: `no project '${id}' is registered`, willCreate: false };
+      const problem = checkWorktreesFolder(folder, projects, id);
+      return { problem, willCreate: problem === null && !existsSync(folder) };
+    },
   };
 }

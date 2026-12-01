@@ -49,9 +49,16 @@
  *     and its issue store, as `agents.ts` `sentinelPanel` reads them.
  *     Read-only.
  *   - `POST /api/settings/gates/run` `{ gate }` — run one of the config's
- *     gates, by name, in the project's main checkout. Answers at once with
- *     the run `running`; `GET` on the same path reads the run, for polling.
+ *     gates, by name, in the project's main checkout; `{ all: true }` runs
+ *     every gate in order as one run. Answers at once with the run
+ *     `running`; `GET` on the same path reads the run, for polling.
  *     Local-only: it executes on the host.
+ *   - `POST /api/settings/gates/stop` — stop the run in flight. Local-only.
+ *   - `GET /api/settings/suggestions` — what Settings offers to add: gates
+ *     from `package.json`, the install step its lockfile names, env files to
+ *     copy, the check names the repository reports. Local-only.
+ *   - `GET /api/settings/worktrees/check?folder=` — whether a worktrees
+ *     folder would be taken, before it is saved. Local-only.
  *   - `POST /api/settings/worktrees/cleanup` `{ paths, confirm: true }` —
  *     Clean up worktrees: remove git's registration of each listed stale
  *     worktree, one path at a time, as `worktree-cleanup.ts` judges them.
@@ -78,6 +85,7 @@ import type {
   CreateCheckoutResult,
   DeleteAgentResult,
   GateRunAnswer,
+  GateRunStopAnswer,
   LabelsView,
   LoopRole,
   ProjectEdit,
@@ -91,7 +99,9 @@ import type {
   SentinelView,
   RerunSetupResult,
   SetWorktreesResult,
+  SettingsSuggestionsView,
   VerifierView,
+  WorktreesFolderCheck,
   StartResult,
   WorktreeSetupStepConfig,
 } from "./contracts";
@@ -122,7 +132,8 @@ import {
   type RulesReadOptions,
   type ProjectRegistryWrite,
 } from "./agents";
-import { projectSettings } from "./settings";
+import { forgetSettingsPrs, projectSettings } from "./settings";
+import { projectSuggestions } from "./settings-suggestions";
 import { projectPrompts } from "./settings-prompts";
 import { cleanUpWorktrees } from "./worktree-cleanup";
 import type { GateRunner } from "./gate-run";
@@ -178,6 +189,16 @@ export const SETTINGS_PROJECT_PATH = "/api/settings/project";
  * the relayed `GET /api/settings` snapshot.
  */
 export const SETTINGS_GATE_RUN_PATH = "/api/settings/gates/run";
+/** Stops the project's gate run in flight. Local-only, and served with the run route. */
+export const SETTINGS_GATE_STOP_PATH = "/api/settings/gates/stop";
+/**
+ * What the Settings page offers to add, read off the main checkout and the
+ * repository. Local-only: only an operator who can edit has a use for it, and
+ * the check names cost a dozen gh calls the bridge has no reason to make.
+ */
+export const SETTINGS_SUGGESTIONS_PATH = "/api/settings/suggestions";
+/** Whether a worktrees folder would be taken, before the save. Local-only, served with the folder route. */
+export const SETTINGS_WORKTREES_CHECK_PATH = "/api/settings/worktrees/check";
 /**
  * Sets or clears the folder the project's new agent worktrees go in. It writes
  * this host's project registry, so it is local-only, and is served only when
@@ -219,12 +240,22 @@ export interface AgentRouteOptions {
    */
   gates?: GateRunner;
   /** The registry the worktrees folder is written to. Absent, `POST /api/settings/worktrees` is not served. */
-  registry?: Pick<ProjectRegistryWrite, "setWorktrees">;
+  registry?: Pick<ProjectRegistryWrite, "setWorktrees" | "checkWorktrees">;
   now?: () => Date;
 }
 
 /** The agent routes that only read, and so answer GET and nothing else. */
-const READ_ONLY: readonly string[] = [AGENTS_GUIDE_PATH, AGENT_PREFLIGHT_PATH, AGENT_PROGRESS_PATH, LABELS_PATH, SETTINGS_PATH, SETTINGS_PROMPTS_PATH, SENTINEL_PANEL_PATH];
+const READ_ONLY: readonly string[] = [
+  AGENTS_GUIDE_PATH,
+  AGENT_PREFLIGHT_PATH,
+  AGENT_PROGRESS_PATH,
+  LABELS_PATH,
+  SETTINGS_PATH,
+  SETTINGS_PROMPTS_PATH,
+  SENTINEL_PANEL_PATH,
+  SETTINGS_SUGGESTIONS_PATH,
+  SETTINGS_WORKTREES_CHECK_PATH,
+];
 
 /** `?pending=skip` skips the rules-PR lookup; any other value, or none, reads it. */
 const rulesReadOptions = (request: Request): RulesReadOptions =>
@@ -371,8 +402,9 @@ export async function handleAgentRoute(
     SENTINEL_PANEL_PATH,
     SETTINGS_PROJECT_PATH,
     SETTINGS_WORKTREES_CLEANUP_PATH,
-    ...(options.gates === undefined ? [] : [SETTINGS_GATE_RUN_PATH]),
-    ...(options.registry === undefined ? [] : [SETTINGS_WORKTREES_PATH]),
+    SETTINGS_SUGGESTIONS_PATH,
+    ...(options.gates === undefined ? [] : [SETTINGS_GATE_RUN_PATH, SETTINGS_GATE_STOP_PATH]),
+    ...(options.registry === undefined ? [] : [SETTINGS_WORKTREES_PATH, SETTINGS_WORKTREES_CHECK_PATH]),
     ...(options.lifecycle === undefined ? [] : [START_AGENT_PATH]),
   ];
   if (!paths.includes(pathname)) return null;
@@ -393,6 +425,33 @@ export async function handleAgentRoute(
       return json((await projectSettings(deps, registered)) satisfies ProjectSettingsView);
     }
     if (pathname === SETTINGS_PROMPTS_PATH) return json((await projectPrompts(deps)) satisfies ProjectPromptsView);
+    if (pathname === SETTINGS_SUGGESTIONS_PATH) {
+      const checkout = options.registered?.path ?? deps.agents.root;
+      return json((await projectSuggestions(deps, checkout)) satisfies SettingsSuggestionsView);
+    }
+    if (pathname === SETTINGS_WORKTREES_CHECK_PATH) {
+      const folder = new URL(request.url).searchParams.get("folder");
+      if (folder === null || folder === "") throw invalid("'folder' is required: the folder to check");
+      const id = options.registered?.id ?? options.project ?? deps.agents.project;
+      let verdict: { problem: string | null; willCreate: boolean };
+      try {
+        // Non-null: the path is only served when a registry was handed over.
+        verdict = options.registry!.checkWorktrees(id, folder);
+      } catch (error) {
+        // A check is advice while typing: an unreadable registry is its
+        // answer, not a 500, and the save meets the same registry and says so.
+        verdict = { problem: `the project registry could not be read: ${error instanceof Error ? error.message : String(error)}`, willCreate: false };
+      }
+      const { problem, willCreate } = verdict;
+      const staying = await deps.agents.worktreesInFolder();
+      return json({ folder, problem, willCreate, staying: staying.ok ? staying.value : null } satisfies WorktreesFolderCheck);
+    }
+    if (pathname === SETTINGS_GATE_STOP_PATH) {
+      const checkout = options.registered?.path ?? deps.agents.root;
+      const runner = options.gates!;
+      // Answered once the run has settled, so `stopped` says what ended it.
+      return json((await runner.stop(checkout)) satisfies GateRunStopAnswer);
+    }
     if (pathname === SETTINGS_GATE_RUN_PATH) {
       // The main checkout is both where the gate runs and the runner's key,
       // so projects sharing one runner never refuse each other.
@@ -400,9 +459,11 @@ export async function handleAgentRoute(
       const runner = options.gates!;
       if (request.method === "GET") return json({ run: runner.current(checkout) } satisfies GateRunAnswer);
       const raw = await readBody(request);
-      if (!isObject(raw)) throw invalid("the body must be a JSON object with 'gate'");
+      if (!isObject(raw)) throw invalid("the body must be a JSON object with 'gate', or with \"all\": true");
+      const all = raw.all === true;
       const name = optionalText(raw, "gate");
-      if (name === null) throw invalid("'gate' is required: name one of the project's gates");
+      if (all && name !== null) throw invalid("send 'gate' or \"all\": true, not both");
+      if (!all && name === null) throw invalid("'gate' is required: name one of the project's gates, or send \"all\": true");
       // The command comes from the config, read now, never from the request:
       // a page may only ask for a gate the project already declares. Read
       // from the checkout the gate runs in, so the command and the tree it
@@ -410,6 +471,14 @@ export async function handleAgentRoute(
       // against another branch's gate.
       const config = await deps.agents.readConfig({ at: checkout });
       if (!config.ok) throw new ControlRouteError(502, "ConfigUnreadable", config.why);
+      if (all) {
+        const every = runner.startAll(checkout, checkout, config.value.gates.map((gate) => ({ name: gate.name, command: gate.command })));
+        if (!every.started) {
+          if (every.running === null) throw new ControlRouteError(404, "UnknownGate", every.reason);
+          throw new ControlRouteError(409, "GateRunInFlight", every.reason);
+        }
+        return json({ run: every.view } satisfies GateRunAnswer);
+      }
       const gate = config.value.gates.find((candidate) => candidate.name === name);
       if (gate === undefined) {
         const names = config.value.gates.map((candidate) => `'${candidate.name}'`);
@@ -466,7 +535,11 @@ export async function handleAgentRoute(
       return json((await proposeSentinel(deps, raw.rules)) satisfies ProposeSentinelResult);
     }
     if (pathname === SETTINGS_PROJECT_PATH) {
-      return json((await proposeProject(deps, requireProjectEdit(raw))) satisfies ProposeProjectResult);
+      const result = await proposeProject(deps, requireProjectEdit(raw));
+      // The strip lists settings PRs from a minute-long cache; the PR this
+      // opened must show on the read that follows, not a minute later.
+      if (result.outcome === "proposed" || result.outcome === "reused") forgetSettingsPrs();
+      return json(result satisfies ProposeProjectResult);
     }
     if (pathname === SETTINGS_WORKTREES_PATH) {
       const folder = requireWorktreesFolder(raw);

@@ -7,9 +7,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentsDeps } from "./agents";
-import { parseAgentConfig, parseCheckouts, parseWorktreeList, type CheckoutsSnapshot } from "./agents-adapter";
+import { parseAgentConfig, parseCheckouts, parseSettingsPrs, parseWorktreeList, type CheckoutsSnapshot } from "./agents-adapter";
 import type { ExecResult } from "./control-adapter";
-import { classifyWorktree, projectSettings } from "./settings";
+import { classifyWorktree, forgetSettingsPrs, projectSettings, recentSettingsPrs, SETTINGS_PRS_TTL_MS, type SettingsPrsCache } from "./settings";
 
 const ROOT = "/root";
 const PROJECT = { id: "proj", path: ROOT, addedAt: "2026-11-01T00:00:00.000Z" };
@@ -38,6 +38,10 @@ interface Answers {
   names: Record<string, string>;
   /** The project's own worktrees folder, when its registry entry names one. */
   worktreesDir?: string;
+  /** What `gh pr list` printed for the settings-PR strip; none by default. */
+  prs?: ExecResult;
+  /** Counts the strip's gh reads. */
+  prReads?: { count: number };
 }
 
 function deps(answers: Answers): AgentsDeps {
@@ -51,9 +55,15 @@ function deps(answers: Answers): AgentsDeps {
     listWorktrees: async () => parseWorktreeList(answers.worktrees),
     checkouts: async () => parseCheckouts(answers.checkouts),
     readLoopName: (path: string) => answers.names[path] ?? null,
+    settingsPrs: async () => {
+      if (answers.prReads) answers.prReads.count += 1;
+      return parseSettingsPrs(answers.prs ?? ok("[]"), SETTINGS_PREFIX, "main");
+    },
   } as unknown as AgentsDeps["agents"];
   return { agents };
 }
+
+const SETTINGS_PREFIX = "ralph-roster/project-settings-";
 
 const CONFIG = ok(
   JSON.stringify({
@@ -235,5 +245,96 @@ describe("classifyWorktree", () => {
       prunable: [],
     });
     expect(view).toMatchObject({ use: "unowned", reconciliation: "orphaned" });
+  });
+});
+
+describe("the settings PR strip", () => {
+  const NOW = Date.parse("2026-11-20T12:00:00.000Z");
+  const pr = (number: number, state: string, head: string, mergedAt: string | null = null) => ({
+    number,
+    title: `PR ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state,
+    headRefName: head,
+    baseRefName: "main",
+    mergedAt: mergedAt ?? "0001-01-01T00:00:00Z",
+  });
+  const PRS = ok(
+    JSON.stringify([
+      pr(9, "OPEN", `${SETTINGS_PREFIX}display-name-20261120T110000Z`),
+      pr(8, "MERGED", `${SETTINGS_PREFIX}gates-20261120T090000Z`, "2026-11-20T10:00:00Z"),
+      pr(7, "MERGED", `${SETTINGS_PREFIX}gates-20261118T090000Z`, "2026-11-18T10:00:00Z"),
+      pr(6, "CLOSED", `${SETTINGS_PREFIX}base-branch-20261119T090000Z`),
+      pr(5, "OPEN", "ralph/42-fix-thing"),
+    ]),
+  );
+  const cache = (): SettingsPrsCache & { advance(ms: number): void } => {
+    let now = NOW;
+    return { now: () => now, entries: new Map(), advance: (ms) => (now += ms) };
+  };
+
+  it("reads only settings branches, with their number, title and merge time", () => {
+    const read = parseSettingsPrs(PRS, SETTINGS_PREFIX, "main");
+    expect(read.ok && read.value.map((entry) => [entry.number, entry.state, entry.mergedAt])).toEqual([
+      [9, "open", null],
+      [8, "merged", "2026-11-20T10:00:00Z"],
+      [7, "merged", "2026-11-18T10:00:00Z"],
+      [6, "closed", null],
+    ]);
+  });
+
+  it("keeps only the PRs against this project's base: another project on the repository proposes against its own", () => {
+    const other = ok(
+      JSON.stringify([
+        { ...pr(11, "OPEN", `${SETTINGS_PREFIX}gates-20261120T110000Z`), baseRefName: "develop" },
+        pr(10, "OPEN", `${SETTINGS_PREFIX}gates-20261120T100000Z`),
+      ]),
+    );
+    const mine = parseSettingsPrs(other, SETTINGS_PREFIX, "main");
+    expect(mine.ok && mine.value.map((entry) => entry.number)).toEqual([10]);
+    const theirs = parseSettingsPrs(other, SETTINGS_PREFIX, "develop");
+    expect(theirs.ok && theirs.value.map((entry) => entry.number)).toEqual([11]);
+  });
+
+  it("fails the read on a PR it cannot read rather than answering part of the list", () => {
+    expect(parseSettingsPrs(ok(JSON.stringify([{ url: "u" }])), SETTINGS_PREFIX, "main").ok).toBe(false);
+    expect(parseSettingsPrs(bad("gh: not logged in"), SETTINGS_PREFIX, "main").ok).toBe(false);
+  });
+
+  it("keeps every open PR and those merged within the last day", () => {
+    const read = parseSettingsPrs(PRS, SETTINGS_PREFIX, "main");
+    if (!read.ok) throw new Error(read.why);
+    expect(recentSettingsPrs(read.value, NOW).map((entry) => entry.number)).toEqual([9, 8]);
+  });
+
+  it("puts the strip on the overview, and reuses one list for a minute", async () => {
+    const reads = { count: 0 };
+    const own = cache();
+    const answers = { config: CONFIG, worktrees: WORKTREES, checkouts: CHECKOUTS, names: NAMES, prs: PRS, prReads: reads };
+    const view = await projectSettings(deps(answers), PROJECT, own);
+    expect(view.settingsPrs?.map((entry) => entry.number)).toEqual([9, 8]);
+    await projectSettings(deps(answers), PROJECT, own);
+    expect(reads.count).toBe(1);
+    own.advance(SETTINGS_PRS_TTL_MS);
+    await projectSettings(deps(answers), PROJECT, own);
+    expect(reads.count).toBe(2);
+    forgetSettingsPrs(own);
+    await projectSettings(deps(answers), PROJECT, own);
+    expect(reads.count).toBe(3);
+  });
+
+  it("draws no strip when gh cannot list the PRs or the config cannot be read", async () => {
+    const failed = await projectSettings(
+      deps({ config: CONFIG, worktrees: WORKTREES, checkouts: CHECKOUTS, names: NAMES, prs: bad("gh: offline") }),
+      PROJECT,
+      cache(),
+    );
+    expect(failed.settingsPrs).toBeNull();
+    const unread = await projectSettings(
+      deps({ config: bad("project-config: ENOENT"), worktrees: WORKTREES, checkouts: CHECKOUTS, names: NAMES, prs: PRS }),
+      PROJECT,
+      cache(),
+    );
+    expect(unread.settingsPrs).toBeNull();
   });
 });
