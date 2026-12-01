@@ -1371,12 +1371,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   you list under "park ran out", naming the condition that never held. A live
   park keeps a ticket out of both lists whatever its block reason says.
 - On a project whose roster names a verifier, the snapshot also carries
-  `following` — `{ readAt, view, problem }`, the verifier's watch store as
+  `following` — `{ readAt, view, problem, failedAt }`, the verifier's watch store as
   `verifier/following.ts --json` prints it (#569), on the frontier's TTL and,
   like it, served stale while one background read refreshes it past the TTL. A
   missing store is an empty `view.watches`; an unreadable store, a failed run
   or output this dashboard does not know is `view: null` with the reason in
-  `problem`, never an error for the snapshot. The project page draws it as the
+  `problem`, never an error for the snapshot. Once a view has read, a refresh
+  that fails keeps serving it with the reason in `problem` and `failedAt`
+  saying when, until a later read succeeds. The project page draws it as the
   **Following** panel: watches in progress with their next check-in, finished
   verdicts (with what the watch's mode did to them), what observe mode held
   back, and the criteria marked not verifiable live. Without a verifier the

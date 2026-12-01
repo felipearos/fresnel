@@ -1981,10 +1981,23 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * TTL the last view is served while one background read refreshes it.
    * Unlike the frontier, EVERY failure degrades, drift included — the panel
    * is one corner of the project page, and a CLI that fails or prints a shape this dashboard does not know must
-   * cost that panel, with its reason, never the whole snapshot.
+   * cost that panel, with its reason, never the whole snapshot. Like the
+   * frontier, a refresh that fails serves the last view that read, marked
+   * stale with the failure's reason, rather than blanking the panel.
    */
-  const followingFor = (root: string): Promise<FollowingRead> =>
-    reader.view(followingSurface, { cwd: root, env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root) } });
+  const lastGoodFollowing = new Map<string, FollowingRead>();
+  const followingFor = async (root: string): Promise<FollowingRead> => {
+    const read = await reader.view(followingSurface, {
+      cwd: root,
+      env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root) },
+    });
+    if (read.view !== null) {
+      lastGoodFollowing.set(root, read);
+      return read;
+    }
+    const last = lastGoodFollowing.get(root);
+    return last === undefined ? read : { ...last, problem: read.problem, failedAt: read.readAt };
+  };
 
   /** Across roots, one unreadable source makes that source unknown as a whole. */
   const mergeClaims = (all: RuntimeClaims[]): RuntimeClaims => {

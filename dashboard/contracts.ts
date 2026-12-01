@@ -1724,10 +1724,19 @@ export interface FollowingView {
  * followed"; `problem` then says why. A missing store is an empty `view`.
  */
 export interface FollowingRead {
+  /** When `view` was read: on a stale read, the last view that succeeded. */
   readAt: string;
   view: FollowingView | null;
-  /** Why `view` is null, when it is. Null whenever `view` is not. */
+  /**
+   * Why the latest read failed: with a null `view`, why there is nothing to
+   * show; with a view, why it is stale (see `failedAt`).
+   */
   problem: string | null;
+  /**
+   * When the latest refresh failed while `view` is the last good view kept
+   * from an earlier one. Absent or null: `view`, when present, is fresh.
+   */
+  failedAt?: string | null;
 }
 
 /* ---------------------------------------------------------------- usage */

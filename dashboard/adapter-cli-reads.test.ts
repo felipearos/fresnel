@@ -91,7 +91,7 @@ const scripted = (
     frontier?: ExecResult | (() => ExecResult);
     open?: ExecResult | (() => ExecResult);
     merged?: ExecResult;
-    following?: ExecResult;
+    following?: ExecResult | (() => ExecResult);
   } = {},
 ): RecordingExecutor =>
   fallThrough(
@@ -349,5 +349,37 @@ describe("the Following read through the CLI reader", () => {
     const snapshot = await adapterFor(f, rec.exec, { t: 1_700_000_000_000 }).read();
     expect(snapshot.following).toMatchObject({ view: null, problem: expect.stringMatching(/not JSON/) });
     expect(snapshot.frontier?.problem).toBeNull();
+  });
+
+  it("keeps serving the last good view, marked stale, while a refresh fails, and clears it on recovery", async () => {
+    const f = setup("cli-following-stale", { verifier: true });
+    const down: ExecResult = { status: 1, stdout: "", stderr: "the watch store is unreadable\n" };
+    const answers: ExecResult[] = [ok({ version: 1, watches: [followingWatch] }), down, ok({ version: 1, watches: [] })];
+    const rec = scripted({ following: () => answers.shift() ?? down });
+    const clock = { t: 1_700_000_000_000 };
+    const adapter = adapterFor(f, rec.exec, clock);
+    const good = await adapter.read();
+    const goodAt = new Date(clock.t).toISOString();
+    expect(good.following).toMatchObject({ readAt: goodAt, problem: null });
+
+    clock.t += TTL + 1;
+    const failedAt = new Date(clock.t).toISOString();
+    await adapter.read();
+    await vi.waitFor(async () => {
+      expect((await adapter.read()).following?.failedAt).toBe(failedAt);
+    });
+    const stale = await adapter.read();
+    expect(stale.following?.view).toEqual(good.following?.view);
+    expect(stale.following?.readAt).toBe(goodAt);
+    expect(stale.following?.problem).toBe("the watch store is unreadable");
+
+    // The failed refresh is retried past the next TTL, and a good read clears the flag.
+    clock.t += TTL + 1;
+    await adapter.read();
+    await vi.waitFor(async () => {
+      expect(count(rec, isFollowing)).toBe(3);
+      expect((await adapter.read()).following).toMatchObject({ view: { watches: [] }, problem: null });
+    });
+    expect((await adapter.read()).following?.failedAt ?? null).toBeNull();
   });
 });
