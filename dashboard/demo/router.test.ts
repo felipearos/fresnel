@@ -4,13 +4,19 @@
  * on) and an in-memory store standing in for the visitor's storage.
  */
 import { describe, expect, it } from "vitest";
+import { foldCiHealth } from "../ci-health-fold";
+import { CI_RETRY_PER_DAY_DEFAULT, type Dashboard, type FrontierRead, type NotificationsView, type SentinelPanelView } from "../contracts";
+import { ciHealthPanel } from "../ui/ci-health-model";
 import { createDemoRouter, DEMO_MAX_AGE_MS, DEMO_RESET_PATH, type DemoStore } from "./router";
-import { createWorld, DEMO_SEED, factsOf } from "./world";
+import { advance, createWorld, DEMO_SEED, DEMO_SPEED, factsOf } from "./world";
 
 const BASE = "http://demo.local";
 /** A fixed real instant the demo's clock starts from. */
 const T0 = Date.UTC(2027, 0, 15, 8, 0, 0);
 const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+/** How often a scan reads: every five real seconds, under a simulated minute at the default speed. */
+const STEP = 5 * SECOND;
 
 /** The visitor's storage, in memory. */
 function memoryStore(initial: string | null = null): DemoStore & { value: string | null } {
@@ -45,6 +51,37 @@ const panel = async (router: (request: Request) => Promise<Response>) =>
     presence: { issues: { issue: number; state: string; pr: number | null }[] } | null;
   };
 
+/** A path's JSON body. */
+const body = async <T>(router: (request: Request) => Promise<Response>, path: string): Promise<T> => JSON.parse((await read(router, path)).body) as T;
+
+/**
+ * Reads at every `step` (default `STEP`) of real time from T0 up to `untilMs` past it, the
+ * clock moved by hand, and hands each instant to `visit`; stops early once
+ * `visit` says it has seen enough. Bounded by `untilMs`, never by a wait.
+ */
+async function scan(
+  time: { set: (ms: number) => void },
+  untilMs: number,
+  visit: (ms: number) => Promise<boolean | void>,
+  step: number = STEP,
+): Promise<void> {
+  for (let ms = 0; ms <= untilMs; ms += step) {
+    time.set(T0 + ms);
+    if ((await visit(ms)) === true) return;
+  }
+}
+
+/** Every issue number the frontier read shows: ready, in flight, untriaged, or behind a PR. */
+const frontierNumbers = (frontier: FrontierRead): number[] => [
+  ...(frontier.view?.ready ?? []).flatMap((group) => group.tickets.map((ticket) => ticket.number)),
+  ...(frontier.view?.inFlight ?? []).map((ticket) => ticket.number),
+  ...(frontier.view?.untriaged ?? []).map((ticket) => ticket.number),
+  ...(frontier.prs ?? []).map((pull) => pull.issue),
+];
+
+type Frontier = FrontierRead & { prs: { issue: number; pr: number; state: string }[] };
+type LoopPanel = { issue: number | null; journal: { issue: number | null }[] };
+
 describe("the demo router", () => {
   it("lists the demo project", async () => {
     const time = clock();
@@ -52,7 +89,7 @@ describe("the demo router", () => {
     const answer = await read(router, "/api/projects");
     expect(answer.status).toBe(200);
     expect(answer.type).toContain("application/json");
-    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli"]);
+    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop"]);
   });
 
   it("answers the scoped and the unscoped project paths alike", async () => {
@@ -169,7 +206,15 @@ describe("the demo router", () => {
     const time = clock(T0 + 2 * 60 * SECOND);
     const one = createDemoRouter({ now: time.now, seed: 7, store: memoryStore(JSON.stringify({ seed: 7, origin: T0 })) });
     const two = createDemoRouter({ now: time.now, seed: 7, store: memoryStore(JSON.stringify({ seed: 7, origin: T0 })) });
-    for (const path of ["/api/p/tiny-cli/dashboard", "/api/p/tiny-cli/loops/ralph/control", "/api/projects/health?selected=tiny-cli"]) {
+    for (const path of [
+      "/api/p/tiny-cli/dashboard",
+      "/api/p/tiny-cli/loops/ralph/control",
+      "/api/projects/health?selected=tiny-cli",
+      "/api/p/acme-shop/dashboard",
+      "/api/p/acme-shop/notifications",
+      "/api/p/acme-shop/sentinel",
+      "/api/p/acme-shop/frontier",
+    ]) {
       expect((await read(one, path)).body, path).toBe((await read(two, path)).body);
     }
   });
@@ -200,9 +245,10 @@ describe("the demo router", () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const all = JSON.parse((await read(router, "/api/projects/health")).body);
-    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli"]);
+    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop"]);
     const selected = JSON.parse((await read(router, "/api/projects/health?selected=tiny-cli")).body);
-    expect(selected).toEqual({ selected: "tiny-cli", projects: [] });
+    expect(selected.selected).toBe("tiny-cli");
+    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop"]);
   });
 
   it("starts fresh over a stored world from the future or past the age cap", async () => {
@@ -229,5 +275,152 @@ describe("the demo router", () => {
     const router = createDemoRouter({ now: clock().now, store: memoryStore() });
     expect((await read(router, "/api/p/tiny-cli/loops/%E0%A4/control")).status).toBe(404);
     expect((await read(router, "/api/p/%E0%A4/loops")).status).toBe(404);
+  });
+
+  it("turns a red PR green after the pr-medic acts", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    let red: { issue: number; pr: number } | null = null;
+    let medicHeld = false;
+    let green = false;
+    // An hour of real time is ten simulated hours: far past the first ticket, which always goes red.
+    await scan(time, 60 * MINUTE, async () => {
+      const frontier = await body<Frontier>(router, "/api/p/acme-shop/frontier");
+      const medi = await body<LoopPanel>(router, "/api/p/acme-shop/loops/medi");
+      if (red === null) {
+        const failing = frontier.prs.find((pull) => pull.state === "failing");
+        if (failing !== undefined) red = { issue: failing.issue, pr: failing.pr };
+      }
+      if (red === null) return;
+      if (medi.issue === red.issue) medicHeld = true;
+      const now = frontier.prs.find((pull) => pull.pr === red!.pr);
+      if (medicHeld && now !== undefined && (now.state === "green" || now.state === "merged")) green = true;
+      return green;
+    });
+    expect(red, "a PR went red").not.toBeNull();
+    expect(medicHeld, "the pr-medic held the red PR's issue").toBe(true);
+    expect(green, "the red PR went green after the medic").toBe(true);
+  });
+
+  it("makes an untriaged issue ready after the triager acts", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    const first = await body<Frontier>(router, "/api/p/acme-shop/frontier");
+    const untriaged = (first.view?.untriaged ?? []).map((ticket) => ticket.number);
+    expect(untriaged.length, "the backlog starts with untriaged issues").toBeGreaterThan(0);
+    const target = untriaged[0]!;
+    let moved = false;
+    let journaled = false;
+    await scan(time, 30 * MINUTE, async () => {
+      const frontier = await body<Frontier>(router, "/api/p/acme-shop/frontier");
+      const ready = (frontier.view?.ready ?? []).some((group) => group.tickets.some((ticket) => ticket.number === target));
+      const inFlight = (frontier.view?.inFlight ?? []).some((ticket) => ticket.number === target);
+      const pulled = frontier.prs.some((pull) => pull.issue === target);
+      if (ready || inFlight || pulled) moved = true;
+      const tria = await body<LoopPanel>(router, "/api/p/acme-shop/loops/tria");
+      if (tria.journal.some((entry) => entry.issue === target)) journaled = true;
+      return moved && journaled;
+    });
+    expect(moved, `#${target} left the untriaged pile for ready, in flight or a PR`).toBe(true);
+    expect(journaled, `tria journaled a unit for #${target}`).toBe(true);
+  });
+
+  it("files new issues as simulated time passes", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    const initial = Math.max(...frontierNumbers(await body<Frontier>(router, "/api/p/acme-shop/frontier")));
+    let highest = initial;
+    await scan(time, 30 * MINUTE, async () => {
+      highest = Math.max(highest, ...frontierNumbers(await body<Frontier>(router, "/api/p/acme-shop/frontier")));
+      return highest > initial;
+    });
+    expect(highest).toBeGreaterThan(initial);
+  });
+
+  it("files a sentinel ticket for a production error, and only where a sentinel runs", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    let ticket: number | null = null;
+    let shown = false;
+    await scan(time, 30 * MINUTE, async () => {
+      const panel = await body<SentinelPanelView>(router, "/api/p/acme-shop/sentinel");
+      expect(panel).toMatchObject({ rostered: true, problem: null });
+      ticket ??= panel.issues?.issues.find((row) => row.state === "filed")?.ticketNumber ?? null;
+      if (ticket === null) return;
+      const frontier = await body<Frontier>(router, "/api/p/acme-shop/frontier");
+      const titled = [
+        ...(frontier.view?.ready ?? []).flatMap((group) => group.tickets),
+        ...(frontier.view?.inFlight ?? []),
+        ...(frontier.view?.untriaged ?? []),
+      ].find((entry) => entry.number === ticket);
+      shown = titled !== undefined && titled.title.startsWith("Production error: ");
+      return shown;
+    });
+    expect(ticket, "the sentinel filed a ticket").not.toBeNull();
+    expect(shown, `#${ticket} shows in the frontier as a production error`).toBe(true);
+    expect(await body<SentinelPanelView>(router, "/api/p/tiny-cli/sentinel")).toEqual({ rostered: false, rules: null, issues: null, problem: null });
+  });
+
+  it("has the verifier follow a merged PR to its last check-in", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    let watched: number | null = null;
+    let finished = false;
+    // The last check-in is twelve simulated hours after the deploy: 72 real minutes and change.
+    await scan(time, 90 * MINUTE, async () => {
+      const dashboard = await body<Dashboard>(router, "/api/p/acme-shop/dashboard");
+      const frontier = await body<Frontier>(router, "/api/p/acme-shop/frontier");
+      const watches = dashboard.following?.view?.watches ?? [];
+      if (watched === null) {
+        const merged = frontier.prs.find((pull) => pull.state === "merged");
+        if (merged === undefined) return;
+        expect(watches.some((watch) => watch.pr === merged.pr), `a watch for merged PR #${merged.pr}`).toBe(true);
+        watched = merged.pr;
+      }
+      finished = watches.find((watch) => watch.pr === watched)?.state === "finished";
+      return finished;
+      // Read every half real minute: a check-in is hours apart, and finer steps only cost a loaded host time.
+    }, 30 * SECOND);
+    expect(watched, "a PR merged").not.toBeNull();
+    expect(finished, `the watch on PR #${watched} finished`).toBe(true);
+  });
+
+  it("renders CI health from the raw store through the live fold", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    const mains: string[] = [];
+    let flaked = false;
+    await scan(time, 30 * MINUTE, async (ms) => {
+      const dashboard = await body<Dashboard>(router, "/api/p/acme-shop/dashboard");
+      const nowMs = T0 + ms;
+      const facts = factsOf(advance(createWorld(DEMO_SEED), ms * DEMO_SPEED), nowMs).find((entry) => entry.project.id === "acme-shop")!;
+      expect(dashboard.ciHealth?.view).toEqual(foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs));
+      expect(dashboard.ciHealth?.problem).toBeNull();
+      expect(ciHealthPanel(dashboard)).not.toBeNull();
+      if (dashboard.ciHealth?.view?.cases.some((kase) => kase.kind === "flake")) flaked = true;
+      const main = dashboard.ciHealth?.view?.main?.state;
+      if (main !== undefined && main !== mains.at(-1)) mains.push(main);
+    });
+    expect(flaked, "a flake case shows").toBe(true);
+    expect(mains.join(" "), "main went red, then green again").toMatch(/red green/);
+    const tiny = await body<Dashboard>(router, "/api/p/tiny-cli/dashboard");
+    expect(tiny.ciHealth ?? null).toBeNull();
+  });
+
+  it("raises notifications as events happen", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    const first = await body<NotificationsView>(router, "/api/p/acme-shop/notifications");
+    let grew = false;
+    const kinds = new Set<string>();
+    await scan(time, 30 * MINUTE, async () => {
+      const feed = await body<NotificationsView>(router, "/api/p/acme-shop/notifications");
+      if (feed.unread > first.unread && feed.recent.length > first.recent.length) grew = true;
+      for (const entry of feed.recent) kinds.add(entry.kind);
+      const ralph = await body<{ notifications: { loop: string }[] }>(router, "/api/p/acme-shop/loops/ralph/notifications");
+      expect(new Set(ralph.notifications.map((entry) => entry.loop))).toEqual(new Set(ralph.notifications.length === 0 ? [] : ["ralph"]));
+    });
+    expect(grew, "unread and recent grew").toBe(true);
+    expect([...kinds]).toEqual(expect.arrayContaining(["pr-opened", "gate-failure", "pr-merged", "sentinel-alert", "ci-incident"]));
   });
 });

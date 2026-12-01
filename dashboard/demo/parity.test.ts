@@ -34,6 +34,7 @@ const ANSWERED = [
   "GET /api/agents",
   "GET /api/projects",
   "GET /api/projects/health",
+  "GET /api/sentinel",
 ];
 
 const REFUSED = [
@@ -69,7 +70,6 @@ const REFUSED = [
   "GET /api/jav",
   "GET /api/settings",
   "GET /api/settings/prompts",
-  "GET /api/sentinel",
   "GET /api/evals",
   "GET /api/evals/patches",
   "GET /api/evals/patch",
