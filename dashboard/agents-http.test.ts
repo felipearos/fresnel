@@ -109,6 +109,8 @@ interface Machine {
   succeedPrCreate: () => void;
   /** Make the fake `gh pr close` fail. */
   failPrClose: () => void;
+  /** Make the fake `gh pr list` fail. */
+  failPrList: () => void;
   /** Kill every `git push` by signal, as the executor's timeout would. */
   killPush: () => void;
   /** Merge a pushed roster branch into `origin/main`, as GitHub's merge button would. */
@@ -158,6 +160,7 @@ function machine(
   const labelFails = join(dir, "gh-label-fails.txt");
   const prFails = join(dir, "gh-pr-create-fails");
   const closeFails = join(dir, "gh-pr-close-fails");
+  const listFails = join(dir, "gh-pr-list-fails");
   const pushDies = join(dir, "git-push-dies");
   const checkList = join(dir, "gh-api-checks.json");
   writeFileSync(prList, "[]");
@@ -178,6 +181,7 @@ function machine(
     '  echo "https://github.com/your-org/proj/pull/${#head}"',
     "  exit 0",
     "fi",
+    `if [ "$1 $2" = "pr list" ] && [ -f ${JSON.stringify(listFails)} ]; then echo "HTTP 502" >&2; exit 1; fi`,
     `if [ "$1 $2" = "pr list" ]; then cat ${JSON.stringify(prList)}; exit 0; fi`,
     `if [ "$1 $2" = "label list" ]; then cat ${JSON.stringify(labelList)}; exit 0; fi`,
     // One body answers both the check-runs and the status read: each takes only its own list.
@@ -290,6 +294,7 @@ function machine(
     failPrCreate: () => writeFileSync(prFails, ""),
     succeedPrCreate: () => rmSync(prFails, { force: true }),
     failPrClose: () => writeFileSync(closeFails, ""),
+    failPrList: () => writeFileSync(listFails, ""),
     killPush: () => writeFileSync(pushDies, ""),
     prs: (list) => writeFileSync(prList, JSON.stringify(list)),
     merge: (branch) => git(origin, "update-ref", "refs/heads/main", `refs/heads/${branch}`),
@@ -1071,6 +1076,43 @@ describe("Delete agent worktree", () => {
     expect(result.why).toContain("labels were kept");
     expect(result.why).toContain("origin still has ralph-roster/add-nova");
     expect(m.ghCalls().some((call) => call[0] === "label" && call[1] === "delete")).toBe(false);
+  });
+
+  it("keeps the labels when its roster PR cannot be looked up, or targets another base", async () => {
+    const m = machine();
+    const added = (await (await post(m, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
+    m.labels(["nova-wip", "nova-blocked", "nova-done"]);
+    m.failPrList();
+    const unread = (await (await post(m, "/api/p/proj/agents/delete", { name: "nova", confirm: true, deleteLabels: true })).json()) as DeleteAgentResult;
+    expect(unread).toMatchObject({ outcome: "deleted", deletedLabels: [] });
+    expect(unread.why).toContain("could not be looked up");
+
+    const other = machine();
+    const again = (await (await post(other, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
+    other.prs([{ url: again.pr!.url, state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: false, baseRefName: "release" }]);
+    other.labels(["nova-wip", "nova-blocked", "nova-done"]);
+    const elsewhere = (await (await post(other, "/api/p/proj/agents/delete", { name: "nova", confirm: true, deleteLabels: true })).json()) as DeleteAgentResult;
+    expect(elsewhere).toMatchObject({ outcome: "deleted", closedPr: "none", deletedLabels: [] });
+    for (const machineCalls of [m.ghCalls(), other.ghCalls()]) {
+      expect(machineCalls.some((call) => call[0] === "label" && call[1] === "delete")).toBe(false);
+      expect(machineCalls.some((call) => call[1] === "close")).toBe(false);
+    }
+    expect(added.outcome).toBe("added");
+  });
+
+  it("finds this repository's roster PR behind same-named fork PRs", async () => {
+    const m = machine();
+    const added = (await (await post(m, "/api/p/proj/agents", { name: "nova" })).json()) as AddAgentResult;
+    const forks = Array.from({ length: 6 }, (_, at) => ({
+      url: `https://github.com/fork${at}/proj/pull/${100 + at}`,
+      state: "OPEN",
+      headRefName: "ralph-roster/add-nova",
+      isCrossRepository: true,
+      baseRefName: "main",
+    }));
+    m.prs([...forks, { url: added.pr!.url, state: "OPEN", headRefName: "ralph-roster/add-nova", isCrossRepository: false, baseRefName: "main" }]);
+    const view = (await (await get(m, "/api/p/proj/agents")).json()) as AgentsView;
+    expect(view.pending[0]!.pr).toMatchObject({ url: added.pr!.url, fromFork: false });
   });
 
   it("deletes only the new agent's own labels, and only when asked", async () => {

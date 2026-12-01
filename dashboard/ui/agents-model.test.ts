@@ -263,6 +263,10 @@ describe("answers", () => {
     expect(deleteNotice(base)).toEqual({ tone: "good", title: "Retired rafa", detail: "gone" });
     expect(deleteNotice({ ...base, pr: null, closedPr: "closed" })).toMatchObject({ tone: "good", title: "Cancelled rafa" });
     expect(deleteNotice({ ...base, pr: null, closedPr: "failed" })).toMatchObject({ tone: "warn", title: "Cancelled rafa, but its roster PR is still open" });
+    // A failed close leaves the branch too; the open PR is the headline.
+    expect(deleteNotice({ ...base, pr: null, closedPr: "failed", branchLeft: true }).title).toBe("Cancelled rafa, but its roster PR is still open");
+    expect(deleteNotice({ ...base, pr: null, closedPr: "none", branchLeft: true }).title).toBe("Cancelled rafa, but its roster branch is still on origin");
+    expect(deleteNotice({ ...base, pr: null, closedPr: "none", branchLeft: null }).tone).toBe("warn");
     expect(deleteNotice({ ...base, outcome: "pr-failed" }).tone).toBe("warn");
     expect(deleteNotice({ ...base, outcome: "refused" })).toMatchObject({ tone: "bad", title: "Refused, nothing was removed" });
   });

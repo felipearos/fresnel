@@ -865,8 +865,8 @@ describe("the adapter's command surface is read-only", () => {
     expect(AGENT_SURFACE.gh).toEqual({
       command: "gh",
       prCreate: ["pr", "create"],
-      // Five, with the head's repository: a fork's same-named branch is never the roster's.
-      prList: ["pr", "list", "--state", "all", "--limit", "5", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
+      // A hundred, with the head's repository: a fork's same-named branch is never the roster's.
+      prList: ["pr", "list", "--state", "all", "--limit", "100", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
       // A new agent's card merges its roster PR: squash, never `--admin`, so
       // branch protection and the required checks still decide.
       prMerge: ["pr", "merge", "--squash"],

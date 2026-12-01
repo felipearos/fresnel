@@ -2011,30 +2011,41 @@ export async function deleteAgent(deps: AgentsDeps, request: { name: string; del
     // is closed (and its branch deleted, so the name can be added again), and
     // on request its own `<name>-*` labels go too. Each is reported, never
     // fatal: the worktree, the part that mattered, is already gone.
-    const open = await findPr(deps, config.value.repo, "add", name);
+    // Read directly, not through `findPr`: a lookup that failed is not "no PR",
+    // and the labels below must not go while one may still be open.
+    const found = await agents.findPr(config.value.repo, agents.branchFor("add", name));
+    const open = found.ok ? found.value : null;
     const notes: string[] = [`removed ${target.path}`];
     let closedPr: DeleteAgentResult["closedPr"] = "none";
+    // An open PR may remain: it could not be read, was left alone, or would not close.
+    let mayRemainOpen = !found.ok;
+    if (!found.ok) notes.push(`its roster PR could not be looked up (${found.why}); close it on GitHub if it is open`);
     if (open?.state === "open" && !ownRosterPr(open, config.value)) {
+      mayRemainOpen = true;
       notes.push(`${open.url} does not target ${config.value.baseBranch}, so it was left alone`);
     } else if (open?.state === "open") {
       const closed = await agents.closePr(open.url);
       closedPr = closed.ok ? "closed" : "failed";
+      if (!closed.ok) mayRemainOpen = true;
       notes.push(closed.ok ? `closed ${open.url}` : `${open.url} could not be closed (${closed.why}); close it rather than merge it`);
     }
     // A branch no closed PR took with it stays on origin, and Add agent
     // refuses the name while it is there: say so rather than claim it is free.
-    let branchLeft = false;
+    // Null when origin could not be asked: unknown is never reported as gone.
+    let branchLeft: boolean | null = false;
     if (closedPr !== "closed") {
       const branch = agents.branchFor("add", name);
       const left = await agents.remoteBranch(branch);
-      branchLeft = left.ok && left.value;
-      if (branchLeft) notes.push(`origin still has ${branch}; delete it before adding ${name} again`);
+      branchLeft = left.ok ? left.value : null;
+      if (branchLeft === true) notes.push(`origin still has ${branch}; delete it before adding ${name} again`);
+      if (!left.ok) notes.push(`whether origin still has ${branch} could not be told (${left.why}); Add agent refuses ${name} while it does`);
     }
     const deletedLabels: string[] = [];
-    // Not while its add PR may still be open: merged later, it would add an
-    // agent whose own labels are gone.
-    if (deleteLabels && closedPr === "failed") {
-      notes.push("its labels were kept, since its roster PR is still open");
+    // Not while an add PR may still be open, or could still be opened from a
+    // branch left on origin: merged later, it would add an agent whose own
+    // labels are gone.
+    if (deleteLabels && (mayRemainOpen || branchLeft !== false)) {
+      notes.push("its labels were kept, since its roster PR may still be open or opened again");
     } else if (deleteLabels) {
       const dropped = await deleteOwnLabels(deps, config.value, name);
       deletedLabels.push(...dropped.deleted);

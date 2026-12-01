@@ -217,11 +217,15 @@ export function addNotice(result: AddAgentResult): Notice {
 export function deleteNotice(result: DeleteAgentResult): Notice {
   switch (result.outcome) {
     case "deleted":
+      // An open PR first: it can still be merged, which outweighs a branch left behind.
+      if (result.closedPr === "failed") {
+        return { tone: "warn", title: `Cancelled ${result.name}, but its roster PR is still open`, detail: result.why };
+      }
       if (result.branchLeft === true) {
         return { tone: "warn", title: `Cancelled ${result.name}, but its roster branch is still on origin`, detail: result.why };
       }
-      if (result.closedPr === "failed") {
-        return { tone: "warn", title: `Cancelled ${result.name}, but its roster PR is still open`, detail: result.why };
+      if (result.branchLeft === null) {
+        return { tone: "warn", title: `Cancelled ${result.name}, but whether its roster branch is gone is unknown`, detail: result.why };
       }
       if (result.closedPr === "closed" || result.closedPr === "none") {
         return { tone: "good", title: `Cancelled ${result.name}`, detail: result.why };

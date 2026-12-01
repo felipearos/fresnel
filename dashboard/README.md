@@ -640,9 +640,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   went). A PR from a fork, or into another branch, is left alone. When no
   closed PR took the `ralph-roster/add-<name>` branch with it, `branchLeft`
   says it is still on origin, where Add agent refuses the name until it is
-  deleted. With `deleteLabels: true` its own `<name>-wip/-blocked/-done`
-  labels are deleted (`deletedLabels`), but not while its PR could not be
-  closed; a shared label is never touched.
+  deleted (null: origin could not be asked). With `deleteLabels: true` its own `<name>-wip/-blocked/-done`
+  labels are deleted (`deletedLabels`), but not while a roster PR may still be
+  open or opened again: its lookup failed, it was left alone or would not
+  close, or its branch is (or may be) still on origin (`branchLeft` true or
+  null). A shared label is never touched.
 - `GET /api/agents/progress?name=<name>` — Add agent's per-step record
   (`worktree`, `setup`, `labels`, `pr`, each `waiting | running | done |
   failed | skipped` with a one-line `detail`), kept in memory for the latest

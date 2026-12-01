@@ -121,9 +121,11 @@ export const AGENT_SURFACE = {
     prCreate: ["pr", "create"],
     // A roster PR's checks and mergeability ride the same call, so the Merge
     // button on a new agent's card costs the page's poll no extra request.
-    // Five, not one, and the head's repository with them: a fork can open a PR
+    // Many, not one, and the head's repository with them: a fork can open a PR
     // from a branch of the same name, and only this repository's is the roster's.
-    prList: ["pr", "list", "--state", "all", "--limit", "5", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
+    // `gh pr list --head` takes no owner, so forks are filtered after the read;
+    // a hundred same-named fork PRs would have to crowd it out.
+    prList: ["pr", "list", "--state", "all", "--limit", "100", "--json", "url,state,headRefName,mergeable,statusCheckRollup,isCrossRepository,baseRefName"],
     // Merging a new agent's roster PR from its card: squash, as every roster
     // PR is merged, and never `--admin`, so branch protection still decides.
     prMerge: ["pr", "merge", "--squash"],

@@ -3034,8 +3034,11 @@ export interface DeleteAgentResult {
    * none to close (`none`). Null for a roster loop, whose removal opens a PR.
    */
   closedPr?: "closed" | "failed" | "none" | null;
-  /** Its `ralph-roster/add-<name>` branch is still on origin, so Add agent refuses the name until it is deleted. */
-  branchLeft?: boolean;
+  /**
+   * Its `ralph-roster/add-<name>` branch is still on origin, so Add agent
+   * refuses the name until it is deleted; null when origin could not be asked.
+   */
+  branchLeft?: boolean | null;
   /**
    * The agent's own labels deleted on request, by name; empty when none were
    * asked for or deleted. Only a new agent's: a roster loop's labels stay, as
