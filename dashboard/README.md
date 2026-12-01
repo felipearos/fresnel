@@ -2070,13 +2070,29 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   still warns when the PR opens. Every change applies once the PR merges
   and the loops restart.
 
-  Run starts a saved gate (an edited or new row runs only once merged),
-  polling `GET /api/settings/gates/run` every 2 s while a run is in flight;
-  the running row shows a spinner and a timer, the others say which gate they
-  wait for, and a failed run's output opens by itself
+  A strip at the top follows each settings PR (`settingsPrs` on the
+  overview): an open one applies after its merge, a merged one waits for the
+  loops to restart, with a link to the agents page and a Done the browser
+  remembers (`ui/settings-suggestions-model.ts`); a merged one flags the
+  Project band. On the local page the suggestions read
+  (`GET /api/settings/suggestions`) offers, in a click, the gates
+  `package.json` defines, the check names recent PRs reported, the usual
+  files that block startup, and Add step presets (copy each untracked env
+  file from the main checkout, the lockfile's install as the dependency
+  install).
+
+  Run starts a saved gate (an edited or new row runs only once merged), and
+  Run all every saved gate in order as one run; Stop ends either.
+  The page polls `GET /api/settings/gates/run` every 2 s while a run is in
+  flight; the running row shows a spinner and a timer, a gate a Run all will
+  reach reads as queued, the others say which gate they wait for, and a
+  failed run's output opens by itself, a stopped one's does not
   (`ui/gate-run-model.ts` words its states). The Worktrees band also holds the
-  Agent worktrees folder, saved at once through `POST /api/settings/worktrees`
-  (the registry's, not the config's), a stacked bar of each setup step's share
+  Agent worktrees folder (the registry's, not the config's): the folder in
+  effect with a Default badge, Change to edit it, checked by the host as it
+  is typed (`GET /api/settings/worktrees/check`) and saved at once through
+  `POST /api/settings/worktrees`, saying how many worktrees stay in the old
+  one; Reset to default clears it. Then a stacked bar of each setup step's share
   of the 150 s budget, and the worktree list; when a registration points at a
   folder that is gone, a warning above the list offers Clean up (#696), which
   prunes through `POST /api/settings/worktrees/cleanup` after a confirm click
