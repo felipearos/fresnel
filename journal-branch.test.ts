@@ -272,7 +272,8 @@ describe("readers follow the branch", () => {
     });
     git(w.harness, "fetch", "--quiet", "origin");
 
-    expect(harnessJournalReader(w.project, w.harness, {})()).toEqual([{ name: "20261117T100001Z-12-sess1.md", body: "# twelve\n" }]);
+    // The publisher signs the entry with its loop.
+    expect(harnessJournalReader(w.project, w.harness, {})()).toEqual([{ name: "20261117T100001Z-12-sess1.md", body: "# twelve\n\nLoop: **remo**\n" }]);
     const sources = readLearnings(w.project, w.harness, { RALPH_LEARNINGS_FILE: "learnings/client.md" });
     expect(sources.map(({ scope, file, present, readable }) => ({ scope, file, present, readable }))).toEqual([
       { scope: "project", file: "learnings/client.md", present: true, readable: true },
@@ -295,7 +296,7 @@ describe("readers follow the branch", () => {
     } finally {
       spy.mockRestore();
     }
-    expect(out.join("")).toBe("\n=== 20261117T100002Z-13-sess2.md\n# thirteen\n");
+    expect(out.join("")).toBe("\n=== 20261117T100002Z-13-sess2.md\n# thirteen\n\nLoop: **remo**\n");
   });
 
   it("reads a branch nobody has published to yet as nothing learned, not unreadable", () => {

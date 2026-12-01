@@ -13,7 +13,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { findEntry, type LearningEntry } from "./learnings";
 import { harnessChangeRefusal } from "./findings";
-import { commitSubject, publishJournal, validateDraft, type PublishOptions } from "./publish-journal";
+import { commitSubject, publishJournal, signEntry, validateDraft, type PublishOptions } from "./publish-journal";
 import { fixtureGitEnv, stripGitLocationEnv } from "./test-git-env";
 import { cleanupFixtures, scratchProject } from "./dashboard/fixtures";
 import { subprocessSuite } from "./test-timeouts";
@@ -168,7 +168,8 @@ describe("publishing a journal entry into the harness repository", () => {
     expect(originLog(w)[0]).toBe("chore(remo): journal loggd #849");
     expect(w.originFiles()).toContain("journal/loggd/20260913T220001Z-849-b6542345-b66.md");
     const shown = execFileSync("git", ["--git-dir", w.origin, "show", `main:${result.path}`], { encoding: "utf8" });
-    expect(shown).toBe("# Remo #849\n\n**Outcome: merged.**\n");
+    // Signed with the loop under the heading: the observer counts only signed entries.
+    expect(shown).toBe("# Remo #849\n\nLoop: **remo**\n\n**Outcome: merged.**\n");
     expect(execFileSync("git", ["--git-dir", w.origin, "rev-parse", "main"], { encoding: "utf8" }).trim()).toBe(result.sha);
     const touched = execFileSync("git", ["--git-dir", w.origin, "show", "--name-only", "--format=", "main"], {
       encoding: "utf8",
@@ -236,12 +237,45 @@ describe("publishing a journal entry into the harness repository", () => {
     expect(existsSync(again)).toBe(true);
   });
 
+  it("treats the same draft published unsigned by an older publisher as published", () => {
+    const w = world();
+    const draft = w.draft("849", "# old\n", "sess-old");
+    const entry = `journal/loggd/${draft.split("/").pop()!.replace(/^journal-draft-/, "")}`;
+    // What a publisher from before signing pushed: the draft byte for byte.
+    git(w.home, "pull", "--quiet", "--rebase", "origin", "main");
+    mkdirSync(join(w.home, "journal", "loggd"), { recursive: true });
+    writeFileSync(join(w.home, entry), "# old\n");
+    git(w.home, "add", entry);
+    git(w.home, "commit", "--quiet", "-m", "chore(remo): journal loggd #849");
+    git(w.home, "push", "--quiet", "origin", "main");
+    const result = publishJournal(w.options(draft));
+    expect(result.alreadyPublished).toBe(true);
+    expect(existsSync(draft)).toBe(false);
+  });
+
   it("re-creates a publishing worktree whose directory vanished", () => {
     const w = world();
     publishJournal(w.options(w.draft("849", "# one\n", "sess-a")));
     rmSync(w.worktree, { recursive: true, force: true });
     const result = publishJournal(w.options(w.draft("849", "# two\n", "sess-b")));
     expect(w.originFiles()).toContain(result.path);
+  });
+});
+
+describe("signing an entry with its loop", () => {
+  it("adds the signature under the first heading", () => {
+    expect(signEntry("# #849 title\n\n**Outcome:** merged\n", "rulo")).toBe("# #849 title\n\nLoop: **rulo**\n\n**Outcome:** merged\n");
+    expect(signEntry("# #849 title\n**Outcome:** merged\n", "rulo")).toBe("# #849 title\n\nLoop: **rulo**\n\n**Outcome:** merged\n");
+    expect(signEntry("# #849 title", "rulo")).toBe("# #849 title\n\nLoop: **rulo**\n");
+  });
+
+  it("puts it first when the entry has no heading", () => {
+    expect(signEntry("**Outcome:** merged\n", "rulo")).toBe("Loop: **rulo**\n\n**Outcome:** merged\n");
+  });
+
+  it("leaves an entry the agent already signed exactly as written", () => {
+    const signed = "# #858 x\n\n**Outcome: merged.** Loop: **remo** (worktree `remo-loop`).\n";
+    expect(signEntry(signed, "rulo")).toBe(signed);
   });
 });
 

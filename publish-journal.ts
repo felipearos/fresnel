@@ -357,13 +357,37 @@ export function commitSubject(loop: string, displayName: string, issue: string):
   return `chore(${loop}): journal ${displayName.toLowerCase()} #${issue}`;
 }
 
+// The signature `observe.ts` and the dashboard read to tell whose entry it is.
+const SIGNED = /\bLoop:\s*\*\*[^*\s]+\*\*/i;
+
+/**
+ * The entry as published: signed `Loop: **<loop>**` under its first heading.
+ *
+ * The template never asked the agent to sign, so from 2026-09 on no entry did,
+ * and the observer — which keeps only the entries a loop signed — showed no
+ * journal history at all. The publisher knows the loop for certain (it names it
+ * in the commit subject), so it signs rather than trusting the model to. An
+ * entry the agent already signed is left exactly as written.
+ */
+export function signEntry(content: string, loop: string): string {
+  if (SIGNED.test(content)) return content;
+  const signature = `Loop: **${loop}**`;
+  const heading = /^#\s[^\n]*\n?/m.exec(content);
+  if (!heading) return `${signature}\n\n${content}`;
+  const end = heading.index + heading[0].length;
+  const head = heading[0].endsWith("\n") ? content.slice(0, end) : `${content.slice(0, end)}\n`;
+  const rest = content.slice(end);
+  return `${head}\n${signature}\n${rest === "" ? "" : rest.replace(/^(?!\n)/, "\n")}`;
+}
+
 export function publishJournal(options: PublishOptions): PublishResult {
   const git = options.git ?? defaultGit;
   const loop = safeLoop(options.loop);
   const draft = validateDraft(options);
   const journalDir = options.journalDir.replace(/\/+$/, "");
   const entry = `${journalDir}/${draft.name}`;
-  const content = readFileSync(draft.path, "utf8");
+  const written = readFileSync(draft.path, "utf8");
+  const content = signEntry(written, loop);
   const max = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const target = targetFor(options, git);
 
@@ -375,7 +399,9 @@ export function publishJournal(options: PublishOptions): PublishResult {
 
     const published = target.show(entry);
     if (published.status === 0) {
-      if (published.stdout !== content) {
+      // An earlier publisher, from before entries were signed, may have pushed
+      // this very draft unsigned; that is the same entry, not a different one.
+      if (published.stdout !== content && published.stdout !== written) {
         throw new Error(`${entry} is already published on ${target.label} with different content; the draft is kept`);
       }
       const sha = target.tip();

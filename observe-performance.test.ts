@@ -31,14 +31,45 @@ const writeState = (root: string, value: unknown = state(root)) => { mkdirSync(j
 describe("bounded observer reads", () => {
   it("reads the newest 200 published entries in order with two Git processes, preserving UTF-8 bodies", () => {
     const root = repo(); mkdirSync(join(root, "journal"));
-    const entries = Array.from({ length: 205 }, (_, index) => ({ name: `20260920T120000Z-${String(index).padStart(3, "0")}-entry.md`, body: `# café 日本語 ${index}\n\nbody\n` }));
+    const entries = Array.from({ length: 205 }, (_, index) => ({ name: `20260920T120000Z-${String(index).padStart(3, "0")}-entry.md`, body: `# café 日本語 ${index}\n\nLoop: **remo**\n` }));
     for (const entry of entries) writeFileSync(join(root, "journal", entry.name), entry.body);
     writeFileSync(join(root, "journal", "README.md"), "ignore");
     git(root, "add", "."); git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "journal"); git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
     vi.mocked(execFileSync).mockClear();
     expect(harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal/" })()).toEqual(entries.slice(-200));
+    // Every entry is signed, so no third process looks up who published it.
     expect(execFileSync).toHaveBeenCalledTimes(2);
     expect(vi.mocked(execFileSync).mock.calls[1]?.[1]).toEqual(["-C", root, "cat-file", "--batch"]);
+  });
+
+  it("attributes unsigned entries to the loop that published them, with one bounded log", () => {
+    const root = repo(); mkdirSync(join(root, "journal"));
+    const commit = (name: string, subject: string) => {
+      writeFileSync(join(root, "journal", name), `# #${name.split("-")[1]} title\n\n**Outcome:** merged\n`);
+      git(root, "add", "."); git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", subject);
+    };
+    commit("20261201T100000Z-11-a.md", "chore(rulo): journal acme #11");
+    commit("20261201T110000Z-12-b.md", "chore(remo): journal acme #12");
+    commit("20261201T120000Z-13-c.md", "a hand-written commit");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    vi.mocked(execFileSync).mockClear();
+    const entries = harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal" })();
+    expect(entries.map((entry) => [entry.name, entry.loop])).toEqual([
+      ["20261201T100000Z-11-a.md", "rulo"],
+      ["20261201T110000Z-12-b.md", "remo"],
+      ["20261201T120000Z-13-c.md", undefined],
+    ]);
+    expect(execFileSync).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(execFileSync).mock.calls[2]?.[1]).toEqual(expect.arrayContaining(["log", "-n6", "--diff-filter=A"]));
+  });
+
+  it("still returns unsigned entries when the publisher lookup fails", () => {
+    const root = scratch(); const names = ["journal/20260920T120000Z-1-a.md"];
+    vi.mocked(execFileSync)
+      .mockReturnValueOnce(names.join("\n"))
+      .mockReturnValueOnce("abc blob 3\none\n")
+      .mockImplementationOnce(() => { throw new Error("log unavailable"); });
+    expect(harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal" })()).toEqual([{ name: names[0]!.split("/").at(-1), body: "one" }]);
   });
 
   it("skips the batch for an empty journal and tolerates Git failure", () => {
@@ -68,7 +99,8 @@ describe("bounded observer reads", () => {
     expect(harnessJournalReader(root, root, { RALPH_JOURNAL_DIR: "journal" })()).toEqual([
       { name: "20260920T120000Z-1-a.md", body: "café" },
     ]);
-    expect(execFileSync).toHaveBeenCalledTimes(2);
+    // The list, the batch, and the publisher lookup for the unsigned entry.
+    expect(execFileSync).toHaveBeenCalledTimes(3);
     // Captured output on a different failure must not become journal evidence.
     vi.mocked(execFileSync).mockReturnValueOnce(names.join("\n")).mockImplementationOnce(() => {
       throw Object.assign(new Error("timeout"), { code: "ETIMEDOUT", stdout });

@@ -451,6 +451,38 @@ describe("the roster, as the observer reads it", () => {
     expect(issueFromBranch("nova/701-push-registration", ["nova"])).toBe(701);
   });
 
+  it("reads the entry shapes the agents actually write", () => {
+    const root = mkdtempSync(join(tmpdir(), "ralph-observer-shapes-"));
+    roots.push(root);
+    const journal = () => [
+      // Signed by the publisher, outcome bold closed after the label, list-form PR.
+      {
+        name: "20261201T120810Z-3484-419035b7-e2a.md",
+        body: "# rulo — #3484 book app-link carve-outs\n\nLoop: **rulo**\n\n**Outcome:** merged\n\n- **PR:** #4090 (merged)\n",
+      },
+      // Unsigned, attributed by the commit that published it.
+      {
+        name: "20261201T113223Z-3197-3170e4d7-23c.md",
+        body: "# 2026-12-01 — #3197 Mobile Book screen Details block\n\n**Outcome: merged.** PR #4089 merged via the queue.\n",
+        loop: "rulo",
+      },
+      {
+        name: "20261201T100000Z-3100-aaaaaaaa-aaa.md",
+        body: "# #3100 A handed-off ticket\n\n**Outcome:** handed off. PR #4000 waits on review.\n",
+        loop: "rulo",
+      },
+      // Another loop's entry stays another loop's.
+      { name: "20261201T130000Z-3500-bbbbbbbb-bbb.md", body: "# #3500 other\n\n**Outcome:** merged\n", loop: "remo" },
+      // A signature in the body beats the publisher.
+      { name: "20261201T140000Z-3600-cccccccc-ccc.md", body: "# #3600 signed\n\nLoop: **remo**\n\n**Outcome:** merged\n", loop: "rulo" },
+    ];
+    expect(readIssueHistory(root, "rulo", null, 5, journal)).toEqual([
+      expect.objectContaining({ issue: 3484, state: "merged", pr: 4090, title: "book app-link carve-outs" }),
+      expect.objectContaining({ issue: 3197, state: "merged", pr: 4089, title: "Mobile Book screen Details block" }),
+      expect.objectContaining({ issue: 3100, state: "pr", pr: 4000, title: "A handed-off ticket" }),
+    ]);
+  });
+
   it.each(LOGGD_LOOPS)("attributes a journal entry signed by '%s' to that loop and no other", (loop) => {
     const root = mkdtempSync(join(tmpdir(), "ralph-observer-roster-"));
     roots.push(root);
