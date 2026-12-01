@@ -34,8 +34,8 @@ function writeNotice(
   return <span className="text-status-good">{done(value)}</span>;
 }
 
-/** Start one entry: the only way anything in the inbox runs. */
-function StartAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void }) {
+/** Start one entry: the only way anything in the inbox runs. A started run is opened on the Runs screen. */
+function StartAction({ row, onChanged, onNotice, onOpenRun }: { row: EvalInboxRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void; onOpenRun: (id: string) => void }) {
   const start = useCommand("/api/evals/inbox/start");
 
   const submit = async (): Promise<void> => {
@@ -45,6 +45,7 @@ function StartAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; onCh
     // A queued remote start answers null: the run has no id until the machine takes it.
     onNotice(writeNotice(result, "Not started", (value) =>
       value?.ok && value.run !== undefined ? `Started ${value.run}. It shows in Runs as its trials run.` : "Started. It shows in Runs as its trials run."));
+    if (result.ok && result.value !== null && result.value.ok && result.value.run !== undefined) onOpenRun(result.value.run);
   };
 
   return (
@@ -54,24 +55,37 @@ function StartAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; onCh
   );
 }
 
+/** Dismiss on a second click, as Retire does: a dismissed plan cannot be fetched back from here. */
 function DismissAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void }) {
   const dismiss = useCommand("/api/evals/inbox/dismiss");
+  const [armed, setArmed] = useState(false);
 
   const submit = async (): Promise<void> => {
     onNotice(null);
     const result = await dismiss.send<EvalInboxWriteResult>({ entry: row.id });
+    setArmed(false);
     onChanged();
     onNotice(writeNotice(result, "Not dismissed", () => "Dismissed. It leaves the inbox."));
   };
 
+  if (!armed) {
+    return (
+      <Button size="sm" variant="ghost" disabled={dismiss.disabled} title={dismiss.why ?? undefined} onClick={() => setArmed(true)}>
+        Dismiss
+      </Button>
+    );
+  }
   return (
-    <Button size="sm" variant="ghost" disabled={dismiss.disabled || dismiss.pending} title={dismiss.why ?? undefined} onClick={() => void submit()}>
-      {dismiss.queued ? "Waiting for the machine…" : dismiss.pending ? "Dismissing…" : "Dismiss"}
-    </Button>
+    <span className="inline-flex items-center gap-1">
+      <Button size="sm" variant="destructive" disabled={dismiss.disabled || dismiss.pending} onClick={() => void submit()}>
+        {dismiss.queued ? "Waiting for the machine…" : dismiss.pending ? "Dismissing…" : "Confirm dismiss"}
+      </Button>
+      <Button size="sm" variant="ghost" disabled={dismiss.pending} onClick={() => setArmed(false)}>Cancel</Button>
+    </span>
   );
 }
 
-function InboxRow({ row, history, onChanged }: { row: EvalInboxRowView; history: EvalsView["history"] | null; onChanged: () => void }) {
+function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowView; history: EvalsView["history"] | null; onChanged: () => void; onOpenRun: (id: string) => void }) {
   const [notice, setNotice] = useState<React.ReactNode>(null);
   return (
     <TableRow>
@@ -92,7 +106,7 @@ function InboxRow({ row, history, onChanged }: { row: EvalInboxRowView; history:
       <TableCell className="max-w-64 align-top text-xs whitespace-normal text-muted-foreground">{inboxCost(row.trials, history)}</TableCell>
       <TableCell className="align-top">
         <div className="flex justify-end gap-1">
-          <StartAction row={row} onChanged={onChanged} onNotice={setNotice} />
+          <StartAction row={row} onChanged={onChanged} onNotice={setNotice} onOpenRun={onOpenRun} />
           <DismissAction row={row} onChanged={onChanged} onNotice={setNotice} />
         </div>
         {notice !== null && <div className="mt-1 text-right text-xs">{notice}</div>}
@@ -101,7 +115,7 @@ function InboxRow({ row, history, onChanged }: { row: EvalInboxRowView; history:
   );
 }
 
-export function EvalInboxScreen() {
+export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
   const { read, refresh } = useEvalInbox();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
   if (read.state === "loading") return <Skeleton className="h-64" />;
@@ -137,7 +151,7 @@ export function EvalInboxScreen() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {entries.map((row) => <InboxRow key={row.id} row={row} history={history} onChanged={changed} />)}
+            {entries.map((row) => <InboxRow key={row.id} row={row} history={history} onChanged={changed} onOpenRun={onOpenRun} />)}
           </TableBody>
         </Table>
       )}
