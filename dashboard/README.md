@@ -627,13 +627,33 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   is gone, while its supervisor is alive or cannot be seen, and while a setup
   already runs there (one setup per worktree at a time, across requests). `{ name, worktree, outcome: "passed"
   | "failed" | "refused", setup, why }`. Local-only, never relayed.
-- `POST /api/agents/delete` `{ name, confirm: true }` — Delete agent worktree.
+- `POST /api/agents/delete` `{ name, confirm: true, deleteLabels? }` — Retire
+  a roster loop (its page) or Cancel a new agent (its card).
   Refused while its supervisor is alive or cannot be seen (the `loop-state`
   read restart and Resume work use), while a worktree setup runs in it, and
   for the main checkout. Otherwise
   `git worktree remove <path>` — never `--force`, so git itself refuses a
   worktree with changes — and, when the base branch lists the name, a PR
-  removing it (`ralph-roster/remove-<name>`).
+  removing it (`ralph-roster/remove-<name>`). For a new agent the base branch
+  never listed, its open roster PR is closed instead (`gh pr close
+  --delete-branch`, so the name can be added again; `closedPr` says how that
+  went), and with `deleteLabels: true` its own `<name>-*` labels are deleted
+  (`deletedLabels`); a shared label is never touched.
+- `GET /api/agents/progress?name=<name>` — Add agent's per-step record
+  (`worktree`, `setup`, `labels`, `pr`, each `waiting | running | done |
+  failed | skipped` with a one-line `detail`), kept in memory for the latest
+  run of that name, so the dialog can show its steps while the `POST` runs.
+  `{ progress: null }` before any run. Local-only.
+- `POST /api/agents/merge` `{ name, confirm: true }` — squash-merge a new
+  agent's open roster PR (`gh pr merge --squash`, never `--admin`: required
+  checks and reviews still decide). `{ name, outcome: "merged" | "refused",
+  pr, why }`. The roster PR lookup on `GET /api/agents` carries the PR's
+  `checks` (`passing | pending | failing | none`) and `mergeable` from the
+  same `gh pr list` call, so the card offers Merge only when it can go.
+- `POST /api/agents/labels` `{ name }` — create a new agent's missing labels
+  again. `POST /api/agents/roster-pr` `{ name, role }` — open its roster PR
+  again: from the branch Add agent already pushed when only `gh pr create`
+  failed, else as Add agent would. Both local-only.
 - `POST /api/agents/start` `{ name }` — Start a pending agent. `POST
   /api/start` runs the same gate for a roster loop: a worktree whose own config
   names the loop starts as before; one that does not is refused (`outcome:

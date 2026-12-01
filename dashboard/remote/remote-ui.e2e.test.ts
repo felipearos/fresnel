@@ -342,11 +342,11 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await shot(page, "remote-lineup.png");
     await page.keyboard.press("Escape");
 
-    // Delete agent, on a stopped loop's page, where only the remote page holds it back.
+    // Retire, on a stopped loop's page, where only the remote page holds it back.
     await page.goto(`${origin}/p/preview/loops/remo`);
-    const deleteAgent = page.getByRole("button", { name: "Delete agent worktree…" });
-    await deleteAgent.waitFor();
-    expect(await deleteAgent.isDisabled()).toBe(true);
+    const retire = page.getByRole("button", { name: "Retire remo…" });
+    await retire.waitFor();
+    expect(await retire.isDisabled()).toBe(true);
 
     // The setup form's submit, on a project that is not set up yet.
     await drive("snapshot", { key: "setup", value: { project: "preview", status: "needs-setup", baseBranch: "main", pr: null } });
