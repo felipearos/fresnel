@@ -56,7 +56,7 @@ export const CONNECTORS_SURFACE = {
 export const CONNECTOR_STORE_PROJECT_FLAG = "--project";
 
 /**
- * The CLI runs `gh`, `doppler` and Slack's status hook together, each
+ * The CLI runs `gh`, `doppler`, `op` and Slack's status hook together, each
  * bounded at 10s by the CLI itself; this leaves room for them and bun's
  * start on a loaded host.
  */

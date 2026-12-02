@@ -61,14 +61,14 @@ describe("connectors.ts table", () => {
 
 describe("connectors.ts as a process", () => {
   /**
-   * Run the CLI with none of this run's RALPH_* settings, and `gh` and
-   * `doppler` shadowed by stubs that fail at once: each read fails fast and
+   * Run the CLI with none of this run's RALPH_* settings, and `gh`,
+   * `doppler` and `op` shadowed by stubs that fail at once: each read fails fast and
    * locally instead of reaching the network.
    */
   function run(args: string[], cwd: string, extra: Record<string, string>) {
     const stubs = join(cwd, "stub-bin");
     mkdirSync(stubs, { recursive: true });
-    for (const name of ["gh", "doppler"]) {
+    for (const name of ["gh", "doppler", "op"]) {
       writeFileSync(join(stubs, name), `#!/bin/sh\necho "${name}: stubbed out in this test" >&2\nexit 1\n`);
       chmodSync(join(stubs, name), 0o755);
     }

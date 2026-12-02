@@ -38,6 +38,7 @@ export type ConnectorCheck =
   | "slack-settings"
   | "dotenv-file"
   | "doppler-login"
+  | "op-signin"
   | "qodo-fragment";
 
 export const CONNECTORS = [
@@ -53,6 +54,7 @@ export const CONNECTORS = [
   { id: "slack", slot: "chat", name: "Slack", builtin: false, check: "slack-settings" },
   { id: "dotenv", slot: "secrets", name: "dotenv", builtin: true, check: "dotenv-file" },
   { id: "doppler", slot: "secrets", name: "Doppler", builtin: false, check: "doppler-login" },
+  { id: "1password", slot: "secrets", name: "1Password", builtin: false, check: "op-signin" },
   { id: "qodo", slot: "code-review", name: "Qodo", builtin: false, check: "qodo-fragment" },
 ] as const satisfies readonly { id: string; slot: SlotId; name: string; builtin: boolean; check: ConnectorCheck }[];
 

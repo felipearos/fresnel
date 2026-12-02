@@ -18,7 +18,7 @@ const CATALOG: readonly { slot: string; title: string; connectors: readonly [id:
   { slot: "deploys", title: "Deploys", connectors: [["github-deployments", "GitHub Deployments", true], ["vercel", "Vercel", false]] },
   { slot: "ci", title: "CI", connectors: [["buildkite", "Buildkite", false], ["github-actions", "GitHub Actions", false]] },
   { slot: "chat", title: "Chat and notifications", connectors: [["slack", "Slack", false]] },
-  { slot: "secrets", title: "Secrets", connectors: [["dotenv", "dotenv", true], ["doppler", "Doppler", false]] },
+  { slot: "secrets", title: "Secrets", connectors: [["dotenv", "dotenv", true], ["doppler", "Doppler", false], ["1password", "1Password", false]] },
   { slot: "code-review", title: "Code review", connectors: [["qodo", "Qodo", false]] },
 ];
 
