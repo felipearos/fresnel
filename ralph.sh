@@ -3499,7 +3499,7 @@ while [ "$i" -lt "$MAX" ]; do
   #
   # The pid is in these names for the reason it is in `RALPH_RUN_ID`: `ts` is
   # whole seconds, and two supervisors started in the same second in one
-  # worktree — which `ralph.test.ts` drives deliberately — would otherwise
+  # worktree — which `ralph-identity.test.ts` drives deliberately — would otherwise
   # share this file and truncate each other's.
   #
   # The pipeline itself is `orchestrator_turn`, above, so every session of the

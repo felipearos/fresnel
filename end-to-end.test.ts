@@ -1504,7 +1504,7 @@ describe("recovering a loop, end to end", () => {
     // the predecessor's evidence is copied, and the stop is dropped.
     // The event replayed below is the one `ralph.sh` actually emits, log path
     // and all. That the supervisor emits it is asserted where the supervisor
-    // is driven — `ralph.test.ts`, "separates a loop that broke from one that
+    // is driven — `ralph-identity.test.ts`, "separates a loop that broke from one that
     // ran out of work" — rather than by grepping its source here, which would
     // fail a reformatting and prove nothing about what it writes.
     const c = clone("retry");
