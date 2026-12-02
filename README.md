@@ -100,7 +100,7 @@ To check the harness itself:
 ```bash
 bun run typecheck
 bun run lint
-bun run test                   # ~200 test files, a few minutes
+bun run test                   # ~490 test files, about six minutes
 ```
 
 ## Run it on your project
@@ -113,12 +113,23 @@ repository, the Claude Code CLI (or Codex) signed in, and a project worktree.
    [`examples/plan.md`](examples/plan.md) as `.ralph/plan.md`, then edit
    `config.json` (repository, owner, test and typecheck commands, the `loops`
    roster). Commit it.
-2. From the project worktree, check what the loop needs and create its labels:
-   `RALPH_LOOP_NAME=ralph bun ~/ralph/preflight.ts --labels`, then
-   `bun ~/ralph/preflight.ts`.
+2. From the project worktree, create the log directory preflight requires and
+   the labels the loop needs (`preflight.ts --labels` only prints them), then
+   run preflight:
+
+   ```bash
+   mkdir -p .ralph/logs
+   gh label list --limit 200 --json name -q '.[].name' > /tmp/have
+   RALPH_LOOP_NAME=ralph bun ~/ralph/loop/preflight.ts --labels |
+     while read -r label; do grep -qix "$label" /tmp/have || gh label create "$label"; done
+   RALPH_LOOP_NAME=ralph bun ~/ralph/loop/preflight.ts
+   ```
+
+   Preflight checks that `claude` (or `codex`) is on your `PATH`, not that it
+   is signed in. Sign it in before step 5, or the loop's first iteration fails.
 3. File an issue with acceptance criteria and label it `ready-for-agent`.
 4. Ask whether a loop would take it:
-   `bun ~/ralph/frontier-gate.ts --once`.
+   `bun ~/ralph/frontier/frontier-gate.ts --once`.
 5. Start the loop: `~/ralph/start.sh`. Watch it with
    `bun ~/ralph/dashboard/server.ts` (http://127.0.0.1:8791).
 

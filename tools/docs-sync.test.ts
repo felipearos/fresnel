@@ -3,7 +3,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { brokenLinks, hook, reminders } from "./docs-sync";
+import { brokenLinks, hook, reminders, staleCommandPaths } from "./docs-sync";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -120,5 +120,22 @@ describe("brokenLinks", () => {
 
   it("finds none in this repository's docs", () => {
     expect(brokenLinks(dirname(import.meta.dirname))).toEqual([]);
+  });
+});
+
+describe("staleCommandPaths", () => {
+  it("finds a ~/ralph or $RALPH_HOME script that is not in the checkout, in code blocks too", () => {
+    const root = scratchDir("docs-sync-cmd-");
+    mkdirSync(join(root, "loop"));
+    writeFileSync(join(root, "loop", "preflight.ts"), "");
+    writeFileSync(
+      join(root, "a.md"),
+      "Run `bun ~/ralph/loop/preflight.ts`.\n```bash\nbun ~/ralph/preflight.ts\nbun \"$RALPH_HOME/gone.sh\"\nbun ${RALPH_HOME}/loop/preflight.ts\n```\nHost file: `~/ralph/jav.json`.\n",
+    );
+    expect(staleCommandPaths(root)).toEqual(["a.md → ~/ralph/preflight.ts", "a.md → $RALPH_HOME/gone.sh"]);
+  });
+
+  it("finds none in this repository's docs", () => {
+    expect(staleCommandPaths(dirname(import.meta.dirname))).toEqual([]);
   });
 });

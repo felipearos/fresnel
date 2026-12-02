@@ -146,7 +146,7 @@ none; unknown keys are refused:
   `screenshots.locale`, else `"en"`; `mergeCommand`, gh arguments with a
   `{pr}` in one of them, e.g. `["pr", "merge", "{pr}", "--squash"]` — without
   it act mode only proposes its reverts.
-- The dashboard's verifier form (or `bun ~/ralph/project-config.ts
+- The dashboard's verifier form (or `bun ~/ralph/loop/project-config.ts
   --set-verifier`, rules JSON on stdin) edits only `enabled`, `windowHours`,
   `checkIns`, `trafficFloor`, `revert`, `follow` and `mode`.
   `productionUrl`, `deploy`, `sentry`, `language` and `mergeCommand` are hand
@@ -160,7 +160,7 @@ none; unknown keys are refused:
 
 **The roster entry** (step 3): `{ "name": "veri", "role": "verifier" }`,
 written by hand in the same edit as the block, or by the dashboard Verifier
-sheet's Connect form, which opens both as one PR. `bun ~/ralph/project-config.ts
+sheet's Connect form, which opens both as one PR. `bun ~/ralph/loop/project-config.ts
 --add-loop veri --role verifier` cannot add a project's first verifier: the
 config is validated as a whole, a verifier with no block is refused, and so is
 a block with no verifier. It works for a second one.
@@ -235,7 +235,7 @@ none; unknown keys are refused, in the block and in `reporter`:
   and `minUsers` 2 (whole numbers, at least 1 — an issue qualifies at either);
   `maxPerDay` 5 (whole, at least 1); `mode` `"observe"` (then `"file"`);
   `language` `"en"` or `"es"`, default `screenshots.locale`, else `"en"`.
-- The dashboard's Sentinel sheet (or `bun ~/ralph/project-config.ts
+- The dashboard's Sentinel sheet (or `bun ~/ralph/loop/project-config.ts
   --set-sentinel`, rules JSON on stdin) edits only `enabled`,
   `lookbackHours`, `minEvents`, `minUsers`, `maxPerDay` and `mode`;
   `reporter` and `language` are hand edits, except the first time: the sheet's
@@ -245,7 +245,7 @@ none; unknown keys are refused, in the block and in `reporter`:
   (a sentinel on the roster requires the block).
 
 **The roster entry** (step 3): `{ "name": "senti", "role": "sentinel" }`,
-written by hand in the same edit as the block. `bun ~/ralph/project-config.ts
+written by hand in the same edit as the block. `bun ~/ralph/loop/project-config.ts
 --add-loop senti --role sentinel` cannot add a project's first sentinel: the
 config is validated as a whole, a sentinel with no block is refused, and so is
 a block with no sentinel.
@@ -415,7 +415,7 @@ a triager's verdict vocabulary, a ci-doctor's `ci-health` and
 probe, because these are what you create BEFORE a preflight can pass:
 
 ```bash
-RALPH_LOOP_NAME=testo bun ~/ralph/preflight.ts --labels
+RALPH_LOOP_NAME=testo bun ~/ralph/loop/preflight.ts --labels
 ```
 
 An agent whose roster PR has not merged yet is not on the roster, so
@@ -423,7 +423,7 @@ An agent whose roster PR has not merged yet is not on the roster, so
 the form Add agent itself uses:
 
 ```bash
-bun ~/ralph/preflight.ts --labels --loop testo --role triager
+bun ~/ralph/loop/preflight.ts --labels --loop testo --role triager
 ```
 
 The dashboard's **Add agent** creates them for you, from this same answer, so
@@ -449,7 +449,7 @@ repository is missing — and only those:
 
 ```bash
 gh label list -R felipearos/loggd --limit 200 --json name -q '.[].name' > /tmp/have
-RALPH_LOOP_NAME=testo bun ~/ralph/preflight.ts --labels |
+RALPH_LOOP_NAME=testo bun ~/ralph/loop/preflight.ts --labels |
   while read -r label; do
     grep -qix "$label" /tmp/have || gh label create "$label" -R felipearos/loggd
   done
@@ -510,7 +510,7 @@ is not a loop). Then check the resolution, naming the role the roster gives the
 loop:
 
 ```bash
-RALPH_LOOP_NAME=testo RALPH_PROJECT_ID=loggd bun ~/ralph/models.ts --json --role coder
+RALPH_LOOP_NAME=testo RALPH_PROJECT_ID=loggd bun ~/ralph/models/models.ts --json --role coder
 ```
 
 A change takes effect at the next `start.sh`, never mid-turn. If the runner is
@@ -595,12 +595,12 @@ bun install
 
 ```bash
 cd /home/faros/.local/share/ralph/workspaces/loggd/testo-loop
-RALPH_LOOP_NAME=testo bun ~/ralph/preflight.ts
-RALPH_LOOP_NAME=testo bun ~/ralph/frontier-gate.ts --once
+RALPH_LOOP_NAME=testo bun ~/ralph/loop/preflight.ts
+RALPH_LOOP_NAME=testo bun ~/ralph/frontier/frontier-gate.ts --once
 ```
 
 For a loop whose role is not `coder`, run the gate its role declares rather than
-this one — `bun ~/ralph/project-config.ts --intake-gate-of testo` prints which,
+this one — `bun ~/ralph/loop/project-config.ts --intake-gate-of testo` prints which,
 and the supervisor runs exactly that. A sentinel's `--once` is not a dry run:
 a work answer spends one of the issue's two session attempts (docs/operations.md, "The
 sentinel"), so run it at most once by hand.
@@ -624,7 +624,7 @@ tail -f .ralph/logs/loop.stdout
 300 s for a coder, a ci-doctor, a pr-medic, a clerk, a verifier or a sentinel, 600 s for a
 triager, whose bucket answers
 "what has nobody looked at" and cannot change as fast as a coder's frontier
-(`roles/roles.ts`'s `pollSeconds`; `bun ~/ralph/project-config.ts --poll-seconds-of
+(`roles/roles.ts`'s `pollSeconds`; `bun ~/ralph/loop/project-config.ts --poll-seconds-of
 testo` prints the one this worktree gets). `RALPH_WAIT_FOR_WORK=<seconds>` on
 the start line still wins.
 
@@ -641,7 +641,7 @@ If the prefix says another loop's name (`Ralph run …`), stop it at once
 (`pkill -f` the supervisor pid in `.ralph/logs/supervisor.pid`). Both loops are
 about to claim under one label. For Orca board mirroring, start from an Orca
 terminal in the worktree with `"plugins": ["orca"]` (or `RALPH_PLUGINS=orca`),
-then verify with `bun ~/ralph/plugins.ts status`.
+then verify with `bun ~/ralph/plugins/plugins.ts status`.
 
 The dashboard picks the new loop up from the git worktree registry; no
 dashboard config change is needed.
