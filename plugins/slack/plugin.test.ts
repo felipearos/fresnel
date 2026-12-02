@@ -226,6 +226,38 @@ describe("the Slack plugin", () => {
     expect(existsSync(`${old}.migrated`)).toBe(false);
   });
 
+  it("keeps a dashboard save that landed between the migration's store read and its write", async () => {
+    const { root, env } = setup({ token: "xoxb-old", channel: "C0OLD" });
+    const old = settingsPath("acme-pwa", env);
+    const { posts, fetcher } = slack();
+    const saveMidway: LoadDeps = {
+      ...LOAD_DEPS,
+      writeStored: (projectId, connector, record, writeEnv, options) => {
+        // The dashboard saves new settings after the migration found the store empty.
+        writeStored("acme-pwa", "slack", { token: "xoxb-new", channel: "C0NEW" }, env);
+        return writeStored(projectId, connector, record, writeEnv, options);
+      },
+    };
+    expect(await notify(root, ALERT, env, fetcher, saveMidway)).toEqual({ ok: true });
+    expect(posts.map((post) => [post.auth, post.body.channel])).toEqual([["Bearer xoxb-new", "C0NEW"]]);
+    expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "ok", record: { token: "xoxb-new", channel: "C0NEW" } });
+    expect(existsSync(`${old}.migrated`)).toBe(true);
+  });
+
+  it("asks the secrets manager nothing for a kind the settings do not post", async () => {
+    const { root, env } = setup(null, { token: "xoxb-stored", channel: "C0STORE" });
+    const asked: SecretsRunner[] = [];
+    const source = (runner: SecretsRunner) => {
+      asked.push(runner);
+      return { kind: "fake", read: async () => ({ kind: "value", value: "xoxb-manager" }) as SecretRead };
+    };
+    const { posts, fetcher } = slack();
+    const doppler = { ...env, RALPH_SECRETS_RUNNER: "doppler" };
+    expect(await notify(root, { ...ALERT, kind: "gate-failure" }, doppler, fetcher, LOAD_DEPS, source)).toEqual({ ok: true });
+    expect(asked).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
   it("takes the bot token from RALPH_SLACK_BOT_TOKEN over the stored one, and the rest from the settings", async () => {
     const { root, env } = setup(null, { token: "xoxb-stored", channel: "C0STORE" });
     const { posts, fetcher } = slack();

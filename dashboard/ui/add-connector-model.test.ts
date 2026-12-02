@@ -556,6 +556,14 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     });
   });
 
+  it("shows the store's refusal to remove Slack while the checkout still lists it as a bad notice", () => {
+    const message = "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again";
+    expect(slackDisconnectNotice(nothing, { ok: false, message })).toEqual({
+      tone: "bad",
+      text: `Slack is already off in the project config. The stored settings were not removed: ${message}`,
+    });
+  });
+
   it("says what became of Slack's settings once the base branch has it off", () => {
     expect(slackDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Slack is already off in the project config. Removed the stored settings." });
     expect(slackDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Slack is already off in the project config. No settings were stored on this host." });

@@ -6,7 +6,7 @@
  * printing it.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -75,6 +75,9 @@ const CONFIG = {
 
 const RETRY = "bkua_planted_retry_token_9876543210";
 
+/** The same project once its base branch has Slack off. */
+const SLACK_OFF = { ...CONFIG, plugins: [] } as ProjectConfig;
+
 /**
  * A fake vendor for Vercel, Buildkite and Slack: Buildkite's scopes per
  * bearer token, Slack's auth.test answer, Vercel's project read.
@@ -134,6 +137,22 @@ describe("connectors/store library", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
     expect(readStoredToken("acme-app", "sentry", env)).toEqual({ kind: "ok", token: TOKEN });
+  });
+
+  it("creates a record exclusively: EEXIST when one is there, which stays as it was, and no temporary file left", () => {
+    const env = scratchEnv();
+    const path = writeStored("acme-app", "slack", { token: "xoxb-first", channel: "C0FIRST00" }, env, { exclusive: true });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: "xoxb-first", channel: "C0FIRST00" } });
+    let thrown: unknown = null;
+    try {
+      writeStored("acme-app", "slack", { token: "xoxb-second", channel: "C0SECOND0" }, env, { exclusive: true });
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as NodeJS.ErrnoException | null)?.code).toBe("EEXIST");
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: "xoxb-first", channel: "C0FIRST00" } });
+    expect(readdirSync(dirname(path))).toEqual(["slack.json"]);
   });
 
   it("reports a missing file as not connected", () => {
@@ -332,8 +351,8 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
       return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
     };
     const revoked = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: echo }));
-    expect(revoked.code).toBe(1);
     expect(output(revoked)).not.toContain(RETRY);
+    writeStored("acme-app", "buildkite", { token: TOKEN, retryToken: RETRY }, env);
 
     // An unreadable store file carries nothing over: the read token alone is saved.
     chmodSync(storedTokenPath("acme-app", "buildkite", env), 0o644);
@@ -460,7 +479,7 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
   it("removes any storable connector", async () => {
     const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
     writeStored("acme-app", "slack", { token: TOKEN, channel: "C0ACME123" }, env);
-    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, "", { loadConfig: () => SLACK_OFF }));
     expect(JSON.parse(run.stdout)).toEqual({ removed: true });
     expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "not-connected" });
   });
@@ -472,12 +491,113 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     writeFileSync(legacy, JSON.stringify({ token: TOKEN, channel: "C0ACME123" }), { mode: 0o600 });
     writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: TOKEN, channel: "C0ACME123" }), { mode: 0o600 });
     // Only the old files, no store record: still something removed.
-    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, "", { loadConfig: () => SLACK_OFF }));
     expect(JSON.parse(run.stdout)).toEqual({ removed: true });
     expect(existsSync(legacy)).toBe(false);
     expect(existsSync(`${legacy}.migrated`)).toBe(false);
-    const again = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    const again = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, "", { loadConfig: () => SLACK_OFF }));
     expect(JSON.parse(again.stdout)).toEqual({ removed: false });
+  });
+
+  it("drops a carried-over retry token that no longer passes, saving the read token, and says so redacted", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+    const revokedRetry = async (_url: string, init: RequestInit): Promise<Response> => {
+      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+      if (bearer === RETRY) return Response.json({ message: `token ${RETRY} is revoked` }, { status: 401 });
+      return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+    };
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: revokedRetry }));
+    expect(run.code).toBe(0);
+    const saved = JSON.parse(run.stdout);
+    expect(saved).toMatchObject({ saved: true });
+    expect(saved.message).toContain("the stored retry token no longer passes (");
+    expect(saved.message).toContain("and was dropped; paste a new one to restore the CI doctor's retries");
+    expect(output(run)).not.toContain(RETRY);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+
+    // Thrown rather than answered (Buildkite unreachable for it): dropped the same way.
+    writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+    const unreachable = async (url: string, init: RequestInit): Promise<Response> => {
+      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+      if (bearer === RETRY) throw new Error(`connect ECONNREFUSED for ${RETRY}`);
+      return revokedRetry(url, init);
+    };
+    const thrown = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: unreachable }));
+    expect(thrown.code).toBe(0);
+    expect(JSON.parse(thrown.stdout).message).toContain("and was dropped");
+    expect(output(thrown)).not.toContain(RETRY);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+  });
+
+  it("still refuses a pasted retry token that does not pass, storing nothing", async () => {
+    const env = scratchEnv();
+    const { fetcher } = vendors({ scopes: { [RETRY]: ["write_builds", "write_pipelines"] } });
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: RETRY }, { fetcher }));
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).message).toContain("the retry token");
+    expect(output(run)).not.toContain(RETRY);
+    expect(existsSync(storedTokenPath("acme-app", "buildkite", env))).toBe(false);
+  });
+
+  it("refuses a Slack token whose scopes leave out chat:write, and accepts one with it or with no scope header", async () => {
+    const env = scratchEnv();
+    const withScopes = (scopes: string | null) => async (): Promise<Response> =>
+      Response.json({ ok: true, team: "Acme" }, scopes === null ? {} : { headers: { "x-oauth-scopes": scopes } });
+    const lacking = await runStore(
+      ["save", "slack", "--project", "acme-app"],
+      deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: withScopes("channels:read,users:read") }),
+    );
+    expect(lacking.code).toBe(1);
+    expect(JSON.parse(lacking.stdout).message).toBe("the token lacks the chat:write scope, so it cannot post");
+    expect(existsSync(storedTokenPath("acme-app", "slack", env))).toBe(false);
+
+    for (const scopes of ["channels:read, chat:write", null]) {
+      const run = await runStore(["test", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: withScopes(scopes) }));
+      expect(run.code).toBe(0);
+      expect(JSON.parse(run.stdout)).toMatchObject({ ok: true });
+    }
+  });
+
+  it("refuses to remove Slack while the checkout still lists it, or its config cannot be read, and keeps the settings", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    writeStored("acme-app", "slack", { token: TOKEN, channel: "C0ACME123" }, env);
+    const listed = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    expect(listed.code).toBe(1);
+    expect(JSON.parse(listed.stdout)).toEqual({
+      ok: false,
+      message: "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again",
+    });
+    expect(readStoredFile("acme-app", "slack", env).kind).toBe("ok");
+
+    const unreadable = await runStore(
+      ["remove", "slack", "--project", "acme-app"],
+      deps(env, "", {
+        loadConfig: () => {
+          throw new Error("/acme/.ralph/config.json: not valid JSON");
+        },
+      }),
+    );
+    expect(unreadable.code).toBe(1);
+    expect(JSON.parse(unreadable.stdout).message).toContain("could not be read");
+    expect(JSON.parse(unreadable.stdout).message).toContain("so the stored settings are kept");
+    expect(readStoredFile("acme-app", "slack", env).kind).toBe("ok");
+
+    // No config file at all: no loop reads the settings, so they go.
+    const missing = await runStore(
+      ["remove", "slack", "--project", "acme-app"],
+      deps(env, "", {
+        loadConfig: () => {
+          throw new Error("cannot read /acme/.ralph/config.json (ENOENT); a project opts in to the harness by committing .ralph/config.json");
+        },
+      }),
+    );
+    expect(JSON.parse(missing.stdout)).toEqual({ removed: true });
+
+    // Other connectors are removed whatever the checkout lists.
+    writeStored("acme-app", "vercel", { token: TOKEN }, env);
+    const vercel = await runStore(["remove", "vercel", "--project", "acme-app"], deps(env, ""));
+    expect(JSON.parse(vercel.stdout)).toEqual({ removed: true });
   });
 });
 

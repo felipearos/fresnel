@@ -2711,7 +2711,10 @@ for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
 `save` keeps it: Sentry with the sentinel's own check (refusing one that can
 write), Vercel against the verifier's Vercel project (refused when the
 verifier does not read Vercel), Buildkite with `bk-log.ts`'s read-only and
-retry-scope checks, Slack with `auth.test` and a channel id. It prints one
+retry-scope checks (a stored retry token a save carries over that no longer
+passes is dropped with a note, not a refusal; a pasted one is refused), Slack
+with `auth.test` (refused when its `x-oauth-scopes` header leaves out
+`chat:write`) and a channel id. It prints one
 JSON line and never prints a token. When a loop starts,
 `secrets/read.ts` hands the stored token over only when the secrets manager
 answers that it has no entry: a manager entry wins, and an unreadable manager
@@ -2762,7 +2765,10 @@ says the token comes from the secrets manager when none is stored. Slack
 stores its bot token and channel id and opens the PR adding `slack` to
 `plugins`; its Disconnect opens the PR taking it out and keeps the stored
 settings while the loops may still read them: a Disconnect once the base
-branch has Slack off removes them. Buildkite's Add waits for a required
+branch has Slack off removes them, and `connectors/store.ts remove slack`
+refuses while the project's checkout still lists `slack` in `plugins` (or
+its config cannot be read), saying to pull the base branch and restart the
+loops first. Buildkite's Add waits for a required
 `buildkite/<pipeline>` check, and a token stored but no longer read keeps
 its Disconnect. Qodo is a switch: Connect and Disconnect open
 the PR writing `"qodo": { "enabled": false }` or taking it out (an absent
@@ -4039,9 +4045,11 @@ channel), `channel` (the id), and optionally `kinds` and a `template` over
 modal writes it and opens the PR adding `slack` to `plugins` (#162). A
 project set up before that, with `~/.config/ralph/slack/<project id>.json`,
 keeps notifying: the loop's first notify copies that file into the store and
-renames it `.migrated` (a failed copy posts from the old file), while the
+renames it `.migrated` (a failed copy posts from the old file; the copy only
+creates the store record, so a dashboard save that landed meanwhile wins), while the
 `status` hook the dashboard runs reads it in place. A `RALPH_SLACK_BOT_TOKEN`
-from the secrets manager wins over the stored token.
+from the secrets manager wins over the stored token; an alert of a kind the
+settings do not post is dropped before the secrets manager is asked.
 
 ```bash
 bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines

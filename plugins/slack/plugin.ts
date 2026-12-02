@@ -198,8 +198,13 @@ function storedOrMigrated(projectId: string, env: Env, deps: LoadDeps): Settings
   if (spelt.template !== undefined) record.template = spelt.template;
   let written: string;
   try {
-    written = deps.writeStored(projectId, "slack", record, env);
-  } catch {
+    // Exclusive: a dashboard save that landed after the store read above
+    // must not be overwritten by the older settings being migrated.
+    written = deps.writeStored(projectId, "slack", record, env, { exclusive: true });
+  } catch (error) {
+    // Another writer won: its record is the settings now. The `.migrated`
+    // copy stays, as after any migration.
+    if ((error as NodeJS.ErrnoException | null)?.code === "EEXIST") return fromStore(projectId, env) ?? noSettings(projectId);
     // The copy still holds the settings: post from them, and migrate from it next time.
     return parsed.settings;
   }
@@ -315,6 +320,10 @@ export async function notify(
 ): Promise<Answer> {
   const loaded = loadSettings(currentProjectId(root, env), env, deps);
   if (typeof loaded === "string") return { ok: false, why: loaded };
+  // An alert this project does not post is settled before the secrets
+  // manager is asked: no read, and no wait on one, for a message never sent.
+  const kind = String(alert.kind ?? "");
+  if (!loaded.kinds.includes(kind)) return { ok: true };
   let settings = loaded;
   // Plugins do not run under `doppler run`: when the environment did not
   // hand the token in, ask the manager the loop reads its secrets from.
@@ -322,8 +331,6 @@ export async function notify(
     const token = await managedToken(env, source);
     if (token !== null) settings = { ...settings, token };
   }
-  const kind = String(alert.kind ?? "");
-  if (!settings.kinds.includes(kind)) return { ok: true };
   const url = String(alert.body ?? "").trim();
   const pr = prNumberOf(url) ?? "";
   const loop = env.RALPH_LOOP_NAME ?? "ralph";

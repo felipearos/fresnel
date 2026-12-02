@@ -23,7 +23,7 @@
  * user through `ps`. Every message is redacted of each of them, because a
  * vendor error may echo one back. Exit codes: 0 ok · 1 refused · 64 usage.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -157,8 +157,20 @@ export function readStoredSecret(projectId: string, name: string, env: Env = pro
  * temporary name with that mode, then renamed, so no reader ever sees it
  * looser or half-written. Secret fields are trimmed; an empty optional one
  * is left out, and an empty required one refused.
+ *
+ * `exclusive` creates the record only when there is none: the temporary file
+ * is hard-linked into place instead of renamed over it, and a record already
+ * there throws an error whose `code` is `EEXIST`. The Slack plugin's
+ * migration writes this way, so a dashboard save that landed after it read
+ * the store is never overwritten by the older settings it migrates.
  */
-export function writeStored(projectId: string, connector: StorableConnector, record: Record<string, unknown>, env: Env = process.env): string {
+export function writeStored(
+  projectId: string,
+  connector: StorableConnector,
+  record: Record<string, unknown>,
+  env: Env = process.env,
+  options: { exclusive?: boolean } = {},
+): string {
   const out: Record<string, unknown> = { ...record };
   for (const field of secretFields(connector)) {
     const value = out[field];
@@ -176,7 +188,20 @@ export function writeStored(projectId: string, connector: StorableConnector, rec
   const partial = `${path}.${process.pid}.tmp`;
   writeFileSync(partial, `${JSON.stringify(out, null, 2)}\n`, { mode: 0o600 });
   chmodSync(partial, 0o600);
-  renameSync(partial, path);
+  if (options.exclusive !== true) {
+    renameSync(partial, path);
+    return path;
+  }
+  try {
+    linkSync(partial, path);
+  } finally {
+    // Linked or not, the temporary name goes: on EEXIST the other writer's record stays as it is.
+    try {
+      unlinkSync(partial);
+    } catch {
+      // Already gone; nothing to tidy.
+    }
+  }
   return path;
 }
 
@@ -332,6 +357,10 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
   const id = connector as StorableConnector;
 
   if ((verb as Verb) === "remove") {
+    if (id === "slack") {
+      const held = slackStillListed(deps);
+      if (held !== null) return refused(held);
+    }
     try {
       return { code: 0, stdout: `${JSON.stringify({ removed: removeStoredToken(projectId, id, deps.env) })}\n`, stderr: "" };
     } catch (error) {
@@ -356,6 +385,34 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
   }
   const redact = (text: string) => secrets.reduce((out, secret) => out.split(secret).join("<redacted>"), text);
   return { code: run.code, stdout: redact(run.stdout), stderr: redact(run.stderr) };
+}
+
+/**
+ * Why Slack's stored settings must stay, or null when they may go. The
+ * dashboard removes them only once the base branch has Slack off, but it
+ * judges that from the PR it tried to open; the checkout the loops run is
+ * re-checked here, so a branch not yet pulled (or loops not yet restarted
+ * on it) never loses the settings they still post with. A checkout with no
+ * config at all runs no loop that could read them.
+ */
+function slackStillListed(deps: StoreDeps): string | null {
+  let plugins: readonly string[];
+  try {
+    plugins = deps.loadConfig().plugins ?? [];
+  } catch (error) {
+    if (configMissing(error)) return null;
+    return `the project's checkout config could not be read (${firstLine(error)}), so the stored settings are kept`;
+  }
+  if (plugins.includes("slack")) {
+    return "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again";
+  }
+  return null;
+}
+
+/** A config read that failed because there is no file: `loadProjectConfig` names the errno in its message. */
+function configMissing(error: unknown): boolean {
+  if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return true;
+  return error instanceof Error && /\(ENOENT\)/.test(error.message);
 }
 
 async function testOrSave(verb: "test" | "save", projectId: string, connector: StorableConnector, input: Input, deps: StoreDeps): Promise<StoreRun> {
@@ -442,7 +499,7 @@ async function checkBuildkite(projectId: string, input: Input, deps: StoreDeps):
   if (retryToken === "") {
     // The connect form leaves the retry token blank to keep it: a save of
     // the read token alone must not drop the CI doctor's retries. Carried
-    // over is still checked, so a revoked one is refused rather than kept.
+    // over is still checked, so a revoked one is dropped rather than kept.
     try {
       const existing = readStoredFile(projectId, "buildkite", deps.env);
       const stored = existing.kind === "ok" ? existing.record.retryToken : undefined;
@@ -456,22 +513,38 @@ async function checkBuildkite(projectId: string, input: Input, deps: StoreDeps):
   }
   // `runStore` redacts what stdin carried; a carried-over token is redacted here.
   const hideCarried = (text: string): string => (carried ? text.split(retryToken).join("<redacted>") : text);
-  let which = "read";
   const messages: string[] = [];
+  // A carried-over retry token that no longer passes is dropped, not a
+  // refusal: the operator came to save the read token, and a revoked retry
+  // token they never pasted must not block that. A pasted one is refused.
+  const dropCarried = (reason: string): void => {
+    messages.push(
+      `the stored retry token no longer passes (${hideCarried(reason)}) and was dropped; paste a new one to restore the CI doctor's retries`,
+    );
+    retryToken = "";
+  };
   try {
     const read = await checkBuildkiteToken(new Buildkite(input.token, fetcher));
     if (read.code !== 0) return refused(`the read token: ${read.message}`);
     messages.push(read.message);
-    if (retryToken !== "") {
-      which = "retry";
-      const retry = await checkRetryToken(new Buildkite(retryToken, fetcher));
-      if (retry.code !== 0) return refused(hideCarried(`the retry token: ${retry.message}`));
-      messages.push(hideCarried(retry.message));
-    }
   } catch (error) {
     // `HelperError`: Buildkite unreachable or refusing the token. Unproved is
     // refused here: unlike Sentry's, a Buildkite token's scopes are the check.
-    return refused(hideCarried(`the ${which} token could not be checked: ${firstLine(error)}`));
+    return refused(`the read token could not be checked: ${firstLine(error)}`);
+  }
+  if (retryToken !== "") {
+    try {
+      const retry = await checkRetryToken(new Buildkite(retryToken, fetcher));
+      if (retry.code !== 0) {
+        if (!carried) return refused(`the retry token: ${retry.message}`);
+        dropCarried(retry.message);
+      } else {
+        messages.push(hideCarried(retry.message));
+      }
+    } catch (error) {
+      if (!carried) return refused(`the retry token could not be checked: ${firstLine(error)}`);
+      dropCarried(firstLine(error));
+    }
   }
   let pipeline: string | null = null;
   try {
@@ -488,12 +561,14 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
   const channel = input.channel?.trim() ?? "";
   if (!SLACK_CHANNEL_ID.test(channel)) return refused("use the channel id (C…), not its name");
   let body: Record<string, unknown>;
+  let scopes: string | null;
   try {
     const response = await (deps.fetcher ?? fetch)(SLACK_AUTH_TEST_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${input.token}` },
       signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
     });
+    scopes = response.headers?.get("x-oauth-scopes") ?? null;
     const parsed: unknown = await response.json();
     body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
   } catch (error) {
@@ -501,6 +576,12 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
   }
   if (body.ok !== true) {
     return refused(`Slack refused the token: ${typeof body.error === "string" && body.error !== "" ? body.error : "no reason given"}`);
+  }
+  // `auth.test` names the token's scopes in this header. Without chat:write
+  // the plugin's every post fails, so the token is refused here, not at the
+  // first alert. No header (a proxy, an older API) proves nothing: accept.
+  if (scopes !== null && !scopes.split(",").map((scope) => scope.trim()).includes("chat:write")) {
+    return refused("the token lacks the chat:write scope, so it cannot post");
   }
   const team = typeof body.team === "string" && body.team.trim() !== "" ? body.team.trim() : null;
 

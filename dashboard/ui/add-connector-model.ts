@@ -519,7 +519,10 @@ export function tokenRemoveNotice(removal: ConnectorRemoveResult | null, failure
  * already has Slack off (the PR switching it off was refused as nothing to
  * change). While that PR is open, or merged but the loops not restarted, a
  * running loop still notifies through them, so an opened or reused PR keeps
- * them, the way `trackerCredentialFree` keeps a tracker's credential.
+ * them, the way `trackerCredentialFree` keeps a tracker's credential. This
+ * judges from the PR alone: the store's remove re-checks the project's
+ * checkout and refuses while it still lists slack in `plugins` (base branch
+ * not yet pulled there), which `slackDisconnectNotice` shows as a bad notice.
  */
 export const slackSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
 
