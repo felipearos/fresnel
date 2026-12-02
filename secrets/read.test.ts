@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { FIXTURE_VALUE, writeFakeDoppler } from "./doppler-fixture";
-import { main, type ReadDeps } from "./read";
+import { defaultReadDeps, main, type ReadDeps } from "./read";
 import type { StoredTokenReading } from "../connectors/store";
 import { SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 
@@ -86,8 +86,9 @@ describe("the host connector store fallback (#160)", () => {
     let stdout = "";
     let stderr = "";
     const deps: ReadDeps = {
-      projectId: () => "acme-app",
-      readStored: (projectId, connector) => {
+      connectorFor: defaultReadDeps.connectorFor,
+      projectId: async () => "acme-app",
+      readStored: async (projectId, connector) => {
         asked.push(`${projectId}/${connector}`);
         return stored;
       },
@@ -138,10 +139,24 @@ describe("the host connector store fallback (#160)", () => {
   it("reads a project id that cannot be found as absent, not a crash", async () => {
     let stdout = "";
     const code = await main([SENTRY_TOKEN_ENV], {}, { stdout: (text) => (stdout += text), stderr: () => {} }, {
-      projectId: () => {
+      connectorFor: defaultReadDeps.connectorFor,
+      projectId: async () => {
         throw new Error("RALPH_PROJECT_ID must be a project id");
       },
-      readStored: () => ({ kind: "ok", token: STORED_TOKEN }),
+      readStored: async () => ({ kind: "ok", token: STORED_TOKEN }),
+    });
+    expect(code).toBe(3);
+    expect(stdout).toBe("");
+  });
+
+  it("reads as absent when the store module cannot be loaded, as a harness copy without connectors/ does", async () => {
+    let stdout = "";
+    const code = await main([SENTRY_TOKEN_ENV], {}, { stdout: (text) => (stdout += text), stderr: () => {} }, {
+      connectorFor: async () => {
+        throw new Error("Cannot find module '../connectors/store'");
+      },
+      projectId: async () => "acme-app",
+      readStored: async () => ({ kind: "ok", token: STORED_TOKEN }),
     });
     expect(code).toBe(3);
     expect(stdout).toBe("");

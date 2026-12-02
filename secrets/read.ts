@@ -25,9 +25,7 @@
  *
  * The value goes to stdout and nowhere else: never into an error or a log.
  */
-import { connectorForSecret, readStoredToken, type StorableConnector, type StoredTokenReading } from "../connectors/store";
-import { projectRoot } from "../loop/paths";
-import { currentProjectId } from "../loop/project-id";
+import type { StorableConnector, StoredTokenReading } from "../connectors/store";
 import { secretSourceFor, type SecretsRunner } from "./source";
 
 export const EXIT_ABSENT = 3;
@@ -37,17 +35,25 @@ export const EXIT_USAGE = 2;
 type Env = Record<string, string | undefined>;
 
 export interface ReadDeps {
+  /** The connector whose stored token stands in for `name`, or null; may throw. */
+  connectorFor: (name: string) => Promise<StorableConnector | null>;
   /** The project the store is read for; may throw. */
-  projectId: (env: Env) => string;
-  readStored: (projectId: string, connector: StorableConnector) => StoredTokenReading;
+  projectId: (env: Env) => Promise<string>;
+  readStored: (projectId: string, connector: StorableConnector) => Promise<StoredTokenReading>;
 }
 
+// Loaded only once a read came back absent, and inside the fallback's
+// try: every secret read pays nothing for the store, and a harness copy
+// without `connectors/` (or one that fails to load it) reads as before #160.
 export const defaultReadDeps: ReadDeps = {
-  projectId: (env) => {
+  connectorFor: async (name) => (await import("../connectors/store")).connectorForSecret(name),
+  projectId: async (env) => {
     const named = env.RALPH_PROJECT_ID?.trim();
-    return named ? named : currentProjectId(projectRoot(process.cwd(), env), env);
+    if (named) return named;
+    const [{ currentProjectId }, { projectRoot }] = await Promise.all([import("../loop/project-id"), import("../loop/paths")]);
+    return currentProjectId(projectRoot(process.cwd(), env), env);
   },
-  readStored: (projectId, connector) => readStoredToken(projectId, connector),
+  readStored: async (projectId, connector) => (await import("../connectors/store")).readStoredToken(projectId, connector),
 };
 
 export async function main(
@@ -75,13 +81,15 @@ export async function main(
     out.stderr(`${read.why.replace(/\n/g, " ")}\n`);
     return EXIT_UNREAD;
   }
-  const connector = connectorForSecret(name);
-  if (connector === null) return EXIT_ABSENT;
+  let connector: StorableConnector | null;
   let stored: StoredTokenReading;
   try {
-    stored = deps.readStored(deps.projectId(env), connector);
+    connector = await deps.connectorFor(name);
+    if (connector === null) return EXIT_ABSENT;
+    stored = await deps.readStored(await deps.projectId(env), connector);
   } catch {
-    // No project id, or no store to read: the secret is absent, as before #160.
+    // No store module, no project id, or no store to read: the secret is
+    // absent, as before #160.
     return EXIT_ABSENT;
   }
   if (stored.kind === "ok") {
