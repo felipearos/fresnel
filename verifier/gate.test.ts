@@ -78,7 +78,7 @@ function watchedProject(config: Record<string, unknown> = watchedConfig()): stri
   return root;
 }
 
-// The host's own Vercel and Sentry tokens, if it has them, must not reach a test gate.
+// The host's own Vercel, Netlify and Sentry tokens, if it has them, must not reach a test gate.
 const gateEnv = (project: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
   RALPH_PROJECT: project,
@@ -86,6 +86,7 @@ const gateEnv = (project: string, extra: Record<string, string> = {}): NodeJS.Pr
   // The fixture's branch, whatever loop this suite runs under.
   RALPH_BASE_BRANCH: "main",
   RALPH_VERIFIER_VERCEL_TOKEN: "",
+  RALPH_VERIFIER_NETLIFY_TOKEN: "",
   RALPH_VERIFIER_SENTRY_TOKEN: "",
   ...extra,
 });
@@ -1080,6 +1081,17 @@ describe("the gate CLI", () => {
     expect(run.status).toBe(1);
     expect(run.stdout.trim()).toBe(
       "verifier-gate: nothing to do — no Vercel token — RALPH_VERIFIER_VERCEL_TOKEN is not set, so no deploy can be confirmed",
+    );
+  });
+
+  it("exits 1 on --once naming the missing Netlify token for a netlify deploy source", () => {
+    const config = watchedConfig();
+    const project = watchedProject({ ...config, verifier: { ...(config.verifier as Record<string, unknown>), deploy: { source: "netlify", site: "acme-web" } } });
+    const run = spawnSync(BUN, [GATE, "--once"], { cwd: project, encoding: "utf8", env: gateEnv(project) });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(1);
+    expect(run.stdout.trim()).toBe(
+      "verifier-gate: nothing to do — no Netlify token — RALPH_VERIFIER_NETLIFY_TOKEN is not set, so no deploy can be confirmed",
     );
   });
 

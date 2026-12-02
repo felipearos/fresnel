@@ -33,6 +33,7 @@ const VERCEL = {
   sentry: { org: "loggd", project: "web" },
 };
 const GITHUB = { ...VERCEL, deploy: { source: "github-deployments", environment: "production" } };
+const NETLIFY = { ...VERCEL, deploy: { source: "netlify", site: "acme-web" } };
 
 /** A fetcher answering `status` (or throwing when given an Error), recording each call. */
 function fake(answer: number | Error): { fetcher: Fetch; calls: { url: string; init: RequestInit }[] } {
@@ -47,6 +48,7 @@ function fake(answer: number | Error): { fetcher: Fetch; calls: { url: string; i
 
 const sentryEnv = { RALPH_VERIFIER_SENTRY_TOKEN: TOKEN };
 const vercelEnv = { RALPH_VERIFIER_VERCEL_TOKEN: TOKEN };
+const netlifyEnv = { RALPH_VERIFIER_NETLIFY_TOKEN: TOKEN };
 
 describe("verifier/credentials --check-token", () => {
   it("proves a Sentry token on the configured project, with the token as a bearer", async () => {
@@ -120,6 +122,55 @@ describe("verifier/credentials --check-token", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("proves a Netlify token on the configured site, with the token as a bearer", async () => {
+    const { fetcher, calls } = fake(200);
+    const result = await checkToken("netlify", netlifyEnv, project(NETLIFY), fetcher);
+    expect(result).toEqual({ code: 0, message: "verifier-credentials: Netlify token ok, reads acme-web" });
+    expect(calls[0]!.url).toBe("https://api.netlify.com/api/v1/sites/acme-web");
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("refuses a missing or blank Netlify token without calling anyone", async () => {
+    const { fetcher, calls } = fake(200);
+    expect(await checkToken("netlify", {}, project(NETLIFY), fetcher)).toEqual({
+      code: 1,
+      message: "verifier-credentials: no RALPH_VERIFIER_NETLIFY_TOKEN in the environment",
+    });
+    expect((await checkToken("netlify", { RALPH_VERIFIER_NETLIFY_TOKEN: "  " }, project(NETLIFY), fetcher)).code).toBe(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses a token Netlify rejects or cannot see the site with, naming why", async () => {
+    const unauthorized = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(401).fetcher);
+    expect(unauthorized).toEqual({
+      code: 1,
+      message: "verifier-credentials: Netlify refused RALPH_VERIFIER_NETLIFY_TOKEN (401): the token is invalid or revoked; store a fresh personal access token",
+    });
+    const forbidden = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(403).fetcher);
+    expect(forbidden.code).toBe(1);
+    expect(forbidden.message).toContain("(403): the token's account cannot see the site");
+    const missing = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(404).fetcher);
+    expect(missing.code).toBe(1);
+    expect(missing.message).toContain("Netlify has no site acme-web the token can see (404)");
+    expect(missing.message).toContain("verifier.deploy.site");
+  });
+
+  it("hands a Netlify token over unproved on a Netlify outage", async () => {
+    const outage = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(503).fetcher);
+    expect(outage.code).toBe(0);
+    expect(outage.message).toContain("api.netlify.com answered 503; handing the token over unproved");
+  });
+
+  it("refuses a Netlify check on a project that deploys elsewhere", async () => {
+    for (const config of [VERCEL, GITHUB]) {
+      const { fetcher, calls } = fake(200);
+      const result = await checkToken("netlify", netlifyEnv, project(config), fetcher);
+      expect(result.code).toBe(1);
+      expect(result.message).toContain(`deploy source is ${config.deploy.source}, not netlify, so it has no use for RALPH_VERIFIER_NETLIFY_TOKEN`);
+      expect(calls).toHaveLength(0);
+    }
+  });
+
   it("never prints the token, whatever the vendor answers", async () => {
     for (const answer of [200, 401, 403, 404, 500, new Error(`boom ${TOKEN}`)]) {
       for (const kind of ["sentry", "vercel"] as const) {
@@ -127,6 +178,13 @@ describe("verifier/credentials --check-token", () => {
         const { message } = await checkToken(kind, env, project(VERCEL), fake(answer).fetcher);
         expect(message).not.toContain(TOKEN);
       }
+    }
+  });
+
+  it("never prints a Netlify token, whatever Netlify answers", async () => {
+    for (const answer of [200, 401, 403, 404, 500, new Error(`boom ${TOKEN}`)]) {
+      const { message } = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(answer).fetcher);
+      expect(message).not.toContain(TOKEN);
     }
   });
 });

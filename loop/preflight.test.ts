@@ -1666,6 +1666,22 @@ describe("a verifier's preflight", () => {
     });
   });
 
+  it("asks a netlify source for the Netlify token, and a vercel source never does", () => {
+    const netlify = verifierConfig({ source: "netlify", site: "acme-web" });
+    const noNetlify = outcome(checkVerifierCredentials(netlify, "verifier", { RALPH_ROLE_SECRETS_AVAILABLE: "RALPH_VERIFIER_SENTRY_TOKEN" }));
+    expect(noNetlify).toEqual({
+      status: "denied",
+      why: "no RALPH_VERIFIER_NETLIFY_TOKEN, so the verifier's gate cannot see a Netlify deploy land",
+      remedy: "store a read-only Netlify token as RALPH_VERIFIER_NETLIFY_TOKEN in Doppler loggd-web/dev, and restart",
+    });
+    expect(
+      outcome(checkVerifierCredentials(netlify, "verifier", { RALPH_ROLE_SECRETS_AVAILABLE: "RALPH_VERIFIER_SENTRY_TOKEN RALPH_VERIFIER_NETLIFY_TOKEN" })),
+    ).toEqual({ status: "ok", detail: "RALPH_VERIFIER_SENTRY_TOKEN, RALPH_VERIFIER_NETLIFY_TOKEN" });
+    // The Vercel token is no use to a netlify source, and the Netlify one none to a vercel source.
+    expect(outcome(checkVerifierCredentials(netlify, "verifier", { RALPH_ROLE_SECRETS_AVAILABLE: BOTH })).why).toContain("RALPH_VERIFIER_NETLIFY_TOKEN");
+    expect(outcome(checkVerifierCredentials(verifierConfig(), "verifier", { RALPH_ROLE_SECRETS_AVAILABLE: BOTH })).status).toBe("ok");
+  });
+
   describe("probing that gh can read a github-deployments source", () => {
     const SENTRY = { RALPH_ROLE_SECRETS_AVAILABLE: "RALPH_VERIFIER_SENTRY_TOKEN" };
     const github = () => verifierConfig({ source: "github-deployments", environment: "production" });

@@ -62,8 +62,8 @@ import { roleDescriptor } from "../roles/roles";
 import { CommandError } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { credentialPath, parseEnvFile } from "../review/ui-shots";
-import { SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "./credentials";
-import { ghContains, githubLandedDeploy, vercelLandedDeploy, type DeploySourceReader, type Gh } from "./deploys";
+import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "./credentials";
+import { ghContains, githubLandedDeploy, netlifyLandedDeploy, vercelLandedDeploy, type DeploySourceReader, type Gh } from "./deploys";
 import { listMerged, qualify, type Qualified } from "./merged";
 import type { ActDeps } from "./act";
 import { chainFromBody, chainFromRevertComment, reportWatch } from "./report";
@@ -583,6 +583,9 @@ export function boundedGh(root: string, timeoutMs = 60_000): (args: string[]) =>
 /** Overridable so a spawned gate test can answer for Vercel locally. */
 export const VERCEL_API_ENV = "RALPH_VERIFIER_VERCEL_API";
 
+/** Overridable so a spawned gate test can answer for Netlify locally. */
+export const NETLIFY_API_ENV = "RALPH_VERIFIER_NETLIFY_API";
+
 /** Overridable so a spawned gate test can answer for Sentry locally. */
 export const SENTRY_API_ENV = "RALPH_VERIFIER_SENTRY_API";
 
@@ -606,7 +609,7 @@ function shotsEmail(root: string, env: NodeJS.ProcessEnv): string | null {
  * a verifier with no production URL or no deploy source, and a gate that
  * guessed either would verify the wrong product. A throw here is exit 2,
  * which the supervisor retries and then stops on with the reason logged. A
- * missing token is not a throw: it is the poll's reason, every poll, until
+ * missing Vercel or Netlify token is not a throw: it is the poll's reason, every poll, until
  * the token is stored. A missing Sentry token is not one either: every read
  * then answers unreachable, and the session records "inconclusive".
  *
@@ -625,8 +628,10 @@ function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: Projec
     // No token: the deployments are read through gh's own credential, bounded like every other gh read.
     landed = { read: githubLandedDeploy(rules.deploy, gh, ghContains(gh)) };
   } else if (rules.deploy.source === "netlify") {
-    // The reader exists (netlifyLandedDeploy); its token and wiring are the next slice of #164.
-    landed = { read: null, why: "the gate does not read Netlify deploys yet, so no deploy can be confirmed" };
+    const token = env[NETLIFY_TOKEN_ENV]?.trim() ?? "";
+    landed = token === ""
+      ? { read: null, why: `no Netlify token — ${NETLIFY_TOKEN_ENV} is not set, so no deploy can be confirmed` }
+      : { read: netlifyLandedDeploy(rules.deploy, token, fetch, ghContains(gh), env[NETLIFY_API_ENV]?.trim() || undefined) };
   } else {
     const token = env[VERCEL_TOKEN_ENV]?.trim() ?? "";
     landed = token === ""
