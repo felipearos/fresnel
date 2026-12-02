@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### A CI wait times out on a check that will never report (2026-12-02)
+<!-- learning: pr-wait-times-out-on-check-that-never-reports -->
+- **Seen:** PR #127, 2026-12-02. Seven 25-min `ci` waits timed out with the required check "pending". Waits 1–3 hit a CONFLICTING PR, for which GitHub runs no pull_request workflow. Waits 5–7 judged `test`, which no longer reports since main moved CI to Buildkite (#132): `buildkite/software-factory` was green, but the branch's `.ralph/config.json` still listed `test`.
+- **Workaround:** if a wait times out, check `gh pr view <pr> --json mergeable,statusCheckRollup` before waiting again. If the PR is DIRTY, rebase. If the pending check is absent from the rollup and from the base branch's `.ralph/config.json` `requiredChecks`, rebase onto the base so the worktree config matches, then hand off (leave the claim, DONE) so the next iteration exports the new checks.
+- **Fix:** https://github.com/felipearos/software-factory/issues/143
+- **Change:** have pr-wait.ts end a `ci` wait early when the PR is DIRTY, or when a required check has never appeared on the head after a few minutes while other checks have. It should report which case applies instead of timing out.
+- **Verify:** pr-wait.test.ts: a DIRTY PR, and a head whose rollup lacks the required check but has others, each end with a distinct outcome in under the timeout.
+
 ### A host lease times out while CI never drains the shared host (2026-12-01)
 <!-- learning: host-lease-drain-timeout-busy-ci -->
 - **Seen:** ralph #3863, 2026-12-01: AWAIT_HOST for a `taskset -c 0-3` mobile jest before/after measurement was refused on drain-timeout after 5400s; Buildkite kept starting jobs (build 5737 onward) the whole time.
