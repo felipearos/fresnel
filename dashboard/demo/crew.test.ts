@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
-import { ACME_SHOP, book, crewFacts, type Busy, type CrewSpec } from "./crew";
+import { ACME_SHOP, book, crewFacts, type Busy, type CrewSpec, type RosterChange } from "./crew";
 import { DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
@@ -435,5 +435,101 @@ describe("the crew engine", () => {
     for (const row of filed) expect(row.ticket).toBe(`POC-${row.ticketNumber}`);
     expect(facts.notifications.ralph).toMatch(/for POC-\d+/);
     expect(facts.notifications.ralph).not.toMatch(/for #\d+/);
+  });
+
+  it("takes a coder added mid-run onto the roster from its time on, leaving the past as it was", () => {
+    const joins = 10 * HOUR;
+    const changes: RosterChange[] = [{ at: joins, name: "eve", change: "add" }];
+    const names = (facts: DemoProjectFacts) => facts.snapshot.roster.map((loop) => loop.name);
+    expect(names(crewFacts(MULTI, DEMO_SEED, joins - MINUTE, NOW, changes))).not.toContain("eve");
+    const joined = crewFacts(MULTI, DEMO_SEED, joins, NOW, changes);
+    expect(names(joined).slice(0, 5)).toEqual([...MULTI.coders, "eve"]);
+    expect(joined.snapshot.loops.map((loop) => loop.identity)).toContain("eve");
+    expect(Object.keys(joined.controls)).toContain("eve");
+    // Up to the add, every claim and merge is the world's without it.
+    const plain = crewFacts(MULTI, DEMO_SEED, joins, NOW);
+    expect(joined.snapshot.frontier!.prs).toEqual(plain.snapshot.frontier!.prs);
+    expect(joined.snapshot.claims).toEqual(plain.snapshot.claims);
+
+    let claimed: number | null = null;
+    for (let elapsed = joins; elapsed <= joins + 6 * HOUR; elapsed += 7 * MINUTE) {
+      const { snapshot } = crewFacts(MULTI, DEMO_SEED, elapsed, NOW, changes);
+      const leases = snapshot.claims!.leases!;
+      // One issue, one holder, the new coder included.
+      expect(new Set(leases.map((lease) => lease.issue)).size, `at ${elapsed}`).toBe(leases.length);
+      claimed ??= leases.find((lease) => lease.loop === "eve")?.issue ?? null;
+    }
+    expect(claimed).not.toBeNull();
+
+    // The merges that landed before the add are the same, later looks included.
+    const later = joins + 4 * HOUR;
+    const simAt = (stamp: string | null) => Date.parse(stamp!) - NOW + later;
+    const before = (facts: DemoProjectFacts) =>
+      (facts.snapshot.frontier!.prs ?? []).filter((entry) => entry.state === "merged" && simAt(entry.mergedAt) < joins).map((entry) => [entry.pr, entry.issue]);
+    const withEve = before(crewFacts(MULTI, DEMO_SEED, later, NOW, changes));
+    expect(withEve.length).toBeGreaterThan(0);
+    expect(withEve).toEqual(before(crewFacts(MULTI, DEMO_SEED, later, NOW)));
+  });
+
+  it("ignores an add of a name already on the roster, and an edit whose time has not come", () => {
+    const at = 10 * HOUR;
+    const plain = crewFacts(MULTI, DEMO_SEED, at, NOW);
+    expect(crewFacts(MULTI, DEMO_SEED, at, NOW, [{ at: HOUR, name: "bo", change: "add" }, { at: HOUR, name: "tria", change: "add" }])).toEqual(plain);
+    expect(crewFacts(MULTI, DEMO_SEED, at, NOW, [{ at: at + 1, name: "bo", change: "remove" }, { at: at + 1, name: "eve", change: "add" }])).toEqual(plain);
+    expect(crewFacts(MULTI, DEMO_SEED, at, NOW, [{ at: HOUR, name: "nobody", change: "remove" }, { at: HOUR, name: "tria", change: "remove" }])).toEqual(plain);
+  });
+
+  it("drops a removed coder's ticket in flight back on the ready set, for another coder to take", () => {
+    // A moment when bo holds a ticket, in the world without the remove.
+    let leaves = 10 * HOUR;
+    const heldBy = (elapsed: number) => crewFacts(MULTI, DEMO_SEED, elapsed, NOW).snapshot.claims!.leases!.find((lease) => lease.loop === "bo");
+    while (heldBy(leaves) === undefined) leaves += 5 * MINUTE;
+    const issue = heldBy(leaves)!.issue;
+    const plain = crewFacts(MULTI, DEMO_SEED, leaves, NOW);
+    const droppedPr = (plain.snapshot.frontier!.prs ?? []).find((entry) => entry.issue === issue && entry.state !== "merged")?.pr ?? null;
+    const changes: RosterChange[] = [{ at: leaves, name: "bo", change: "remove" }];
+
+    const left = crewFacts(MULTI, DEMO_SEED, leaves, NOW, changes);
+    expect(left.snapshot.roster.map((loop) => loop.name)).not.toContain("bo");
+    expect(left.snapshot.loops.map((loop) => loop.identity)).not.toContain("bo");
+    expect(Object.keys(left.controls)).not.toContain("bo");
+    expect(left.snapshot.claims!.leases!.map((lease) => lease.issue)).not.toContain(issue);
+    const view = left.snapshot.frontier!.view!;
+    expect(view.ready.flatMap((group) => group.tickets.map((ticket) => ticket.number))).toContain(issue);
+    // Its merges before it left stay in the history.
+    const boMerged = (facts: DemoProjectFacts) =>
+      (facts.snapshot.loops[0]!.journal ?? []).filter((entry) => entry.loop === "bo" && entry.outcome === "merged").map((entry) => entry.issue);
+    expect(boMerged(left).length).toBeGreaterThan(0);
+    expect(boMerged(left)).toEqual(boMerged(plain));
+    // A remove of a name no longer on the roster changes nothing more.
+    expect(crewFacts(MULTI, DEMO_SEED, leaves, NOW, [...changes, { at: leaves + 1, name: "bo", change: "remove" }])).toEqual(left);
+
+    let retaken: string | null = null;
+    let elapsed = leaves;
+    for (; elapsed <= leaves + 12 * HOUR && retaken === null; elapsed += 5 * MINUTE) {
+      retaken = crewFacts(MULTI, DEMO_SEED, elapsed, NOW, changes).snapshot.claims!.leases!.find((lease) => lease.issue === issue)?.loop ?? null;
+    }
+    expect(retaken).not.toBeNull();
+    expect(retaken).not.toBe("bo");
+    // The PR numbers never repeat: the dropped claim's number is never handed out again.
+    const prs = crewFacts(MULTI, DEMO_SEED, elapsed + 6 * HOUR, NOW, changes).snapshot.frontier!.prs ?? [];
+    expect(new Set(prs.map((entry) => entry.pr)).size).toBe(prs.length);
+    if (droppedPr !== null) expect(prs.map((entry) => entry.pr)).not.toContain(droppedPr);
+    const merged = prs.find((entry) => entry.issue === issue && entry.state === "merged");
+    expect(merged).toBeDefined();
+  });
+
+  it("adds a removed name back as a new coder, and reads the same facts for the same edits", () => {
+    const changes: RosterChange[] = [
+      { at: 5 * HOUR, name: "cy", change: "remove" },
+      { at: 8 * HOUR, name: "cy", change: "add" },
+      { at: 9 * HOUR, name: "fay", change: "add" },
+    ];
+    const at = 20 * HOUR;
+    const facts = crewFacts(MULTI, DEMO_SEED, at, NOW, changes);
+    expect(facts.snapshot.roster.filter((loop) => loop.role === "coder").map((loop) => loop.name)).toEqual(["ana", "bo", "dee", "cy", "fay"]);
+    expect(facts).toEqual(crewFacts(MULTI, DEMO_SEED, at, NOW, changes));
+    const leases = facts.snapshot.claims!.leases!.map((lease) => lease.issue);
+    expect(new Set(leases).size).toBe(leases.length);
   });
 });
