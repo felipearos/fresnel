@@ -1936,9 +1936,10 @@ function AppSidebar({
     : {};
   const onFloor = screen.page === "factory";
   const selectedSleep = useProjectSleeps().of(project) ?? null;
+  const tf = useTimeFormat();
   // On the host's settings a tile opens that project's agents: `/settings`
   // there is the host's page, and the project's own settings are not its twin.
-  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep });
+  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep, formatInstant: tf.stamp });
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -2280,7 +2281,8 @@ function ProjectApp({
   // Every project's sleep for the rail's moon and the floor's cards: the
   // others' from the health read, this one's from the read its banner polls.
   const { read: ownSleepRead, refresh: refreshOwnSleep } = useProjectSleep(project);
-  const ownSleep = sleepState(ownSleepRead);
+  const tf = useTimeFormat();
+  const ownSleep = sleepState(ownSleepRead, tf.stamp);
   const sleeps = useMemo<ProjectSleeps>(
     () => ({
       of: (id) => {

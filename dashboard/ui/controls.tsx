@@ -723,6 +723,7 @@ export function Controls({
   children: React.ReactNode;
 }) {
   const [state, dispatch] = useReducer(controlsReducer, initial, initialControls);
+  const tf = useTimeFormat();
   const { pending, confirm, why, checkout, recovery, last, lastBody, queued } = state;
   // Every Controls route is a relayed one, so `/api/control`'s lock is theirs.
   const command = useCommand("/api/control");
@@ -1233,7 +1234,7 @@ export function Controls({
                   </span>
                   {claim.title && <span className="min-w-0 truncate">{claim.title}</span>}
                   <span className="text-xs text-muted-foreground">
-                    {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim)}
+                    {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim, tf)}
                   </span>
                 </span>
                 <Button

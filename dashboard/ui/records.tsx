@@ -23,7 +23,9 @@ import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
+import type { TimeFormat } from "./time-format";
 import { compactTokens } from "./usage";
+import { useTimeFormat } from "./use-reads";
 
 /* ------------------------------------------------------------- primitives */
 
@@ -51,14 +53,12 @@ function StatusChip({ status }: { status: string }) {
   );
 }
 
-const localTime = (iso: string): string => new Date(iso).toLocaleString();
-
 /* ----------------------------------------------------------------- claims */
 
 /** A claim's expiry means something only while it is active; the others say what they are. */
-export function expiry(claim: ClaimView): string {
-  if (claim.status === "active" && claim.expiresAt) return `expires ${new Date(claim.expiresAt).toLocaleTimeString()}`;
-  if (claim.status === "expired" && claim.expiresAt) return `expired ${new Date(claim.expiresAt).toLocaleTimeString()}`;
+export function expiry(claim: ClaimView, tf: TimeFormat): string {
+  if (claim.status === "active" && claim.expiresAt) return `expires ${tf.timeSeconds(claim.expiresAt)}`;
+  if (claim.status === "expired" && claim.expiresAt) return `expired ${tf.timeSeconds(claim.expiresAt)}`;
   return "expiry unknown";
 }
 
@@ -70,6 +70,7 @@ function evidence(claim: ClaimView): string {
 
 /** The tickets one loop claims. */
 export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: string | null }) {
+  const tf = useTimeFormat();
   if (claims.length === 0) return <Quiet>No claimed tickets.</Quiet>;
   return (
     <ul className="divide-y">
@@ -80,8 +81,8 @@ export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: 
               <IssueLink repoUrl={repoUrl} issue={claim.issue} />
             </span>
             <StatusChip status={claim.status} />
-            <span className="text-xs text-muted-foreground" title={claim.expiresAt ? localTime(claim.expiresAt) : undefined}>
-              {expiry(claim)}
+            <span className="text-xs text-muted-foreground" title={claim.expiresAt ? tf.stamp(claim.expiresAt) : undefined}>
+              {expiry(claim, tf)}
             </span>
             <span className="ml-auto text-xs text-muted-foreground">{evidence(claim)}</span>
           </div>
@@ -180,6 +181,7 @@ export function unattributedRows(unattributed: Dashboard["unattributed"]): { kin
 
 /** The loop's own recent journal entries, newest first. */
 export function JournalList({ journal, repoUrl }: { journal: JournalEntryView[] | null; repoUrl: string | null }) {
+  const tf = useTimeFormat();
   if (journal === null) return <Quiet>Unknown: the journal could not be read.</Quiet>;
   if (journal.length === 0) return <Quiet>No entries signed by this loop.</Quiet>;
   return (
@@ -192,8 +194,8 @@ export function JournalList({ journal, repoUrl }: { journal: JournalEntryView[] 
             </span>
             <span>{entry.outcome ?? "no outcome recorded"}</span>
             {entry.at && (
-              <span className="ml-auto tabular-nums" title={localTime(entry.at)}>
-                {new Date(entry.at).toLocaleDateString()}
+              <span className="ml-auto tabular-nums" title={tf.stamp(entry.at)}>
+                {tf.date(entry.at)}
               </span>
             )}
           </div>
@@ -279,6 +281,7 @@ export function RunnerFailure({
   repoUrl: string | null;
   compact?: boolean;
 }) {
+  const tf = useTimeFormat();
   if (failure.state !== "failed" || failure.reason === null) {
     if (compact) return null;
     return (
@@ -324,7 +327,7 @@ export function RunnerFailure({
                   <IssueLink repoUrl={repoUrl} issue={reason.issue} />
                 </span>
               )}
-              <span className="tabular-nums">{localTime(reason.at)}</span>
+              <span className="tabular-nums">{tf.stamp(reason.at)}</span>
             </p>
             {reason.note && <p className="text-xs text-muted-foreground">{reason.note}</p>}
           </>

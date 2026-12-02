@@ -39,6 +39,7 @@ import {
   type Group,
   type Step,
 } from "./activity-model";
+import { useTimeFormat } from "./use-reads";
 
 /** Groups shown before "Show all"; the newest few of them start expanded. */
 const VISIBLE_GROUPS = 8;
@@ -57,11 +58,6 @@ const FILTER_LABEL: Record<Filter, string> = {
   messages: "Messages",
   errors: "Errors",
 };
-
-const clock = (iso: string): string =>
-  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-
-const fullTime = (iso: string): string => new Date(iso).toLocaleString();
 
 function toolIcon(name: string): LucideIcon {
   const tool = name.toLowerCase();
@@ -192,12 +188,13 @@ function StepRow({
   open: boolean;
   onToggle: () => void;
 }) {
+  const tf = useTimeFormat();
   const look = stepLook(step);
   const Icon = look.icon;
   const expandable = detailOf(step).length > EXPANDABLE || detailOf(step).includes("\n");
   const gap = previousAt !== null && Date.parse(step.firstAt) - Date.parse(previousAt) >= GAP_MS;
   const title =
-    step.count > 1 ? `${step.count} times, ${fullTime(step.firstAt)} – ${fullTime(step.at)}` : fullTime(step.at);
+    step.count > 1 ? `${step.count} times, ${tf.stamp(step.firstAt)} – ${tf.stamp(step.at)}` : tf.stamp(step.at);
 
   return (
     <li
@@ -222,7 +219,7 @@ function StepRow({
           ×{step.count}
         </Badge>
       )}
-      {gap && <span className="mt-0.5 shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{clock(step.firstAt)}</span>}
+      {gap && <span className="mt-0.5 shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{tf.clock24(step.firstAt)}</span>}
       {expandable ? (
         <ChevronRight
           className={cn("mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
@@ -279,6 +276,7 @@ function GroupBlock({
   onToggleStep: (key: string) => void;
   showSteps: boolean;
 }) {
+  const tf = useTimeFormat();
   const [allSteps, setAllSteps] = useState(false);
   const hidden = allSteps ? 0 : Math.max(0, group.steps.length - VISIBLE_STEPS);
   const steps = group.steps.slice(hidden);
@@ -318,8 +316,8 @@ function GroupBlock({
           {group.degraded && group.state === "completed" && <span className="text-xs text-status-warn">after degrading</span>}
           {facts.length > 0 && <span className="text-xs text-muted-foreground">{facts.join(" · ")}</span>}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums" title={fullTime(group.startedAt)}>
-          {clock(group.startedAt)}
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums" title={tf.stamp(group.startedAt)}>
+          {tf.clock24(group.startedAt)}
         </span>
         {canOpen ? (
           <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />

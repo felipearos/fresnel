@@ -7,6 +7,8 @@
  * dashboard, whose page has no `ralph-remote` flag (`isRemote` in `api.ts`).
  */
 import type { BridgeStatusView, RelayAccepted, RelayedCommandView } from "../contracts";
+import { browserTimeZone } from "./host-settings-model";
+import { timeFormat } from "./time-format";
 
 /** What a local-only affordance says on the remote page. */
 export const LOCAL_ONLY = "Local dashboard only";
@@ -33,7 +35,9 @@ export interface BannerLine {
   text: string;
 }
 
-const clock = (at: Date): string => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// The fallback when the page passes no formatter: the browser's own zone,
+// through the one formatter (#135). The banner passes its global-zone `tf.time`.
+const clock = (at: Date): string => timeFormat(browserTimeZone()).time(at);
 
 /**
  * The banner's lines, most important first. Offline says everything: the rest
