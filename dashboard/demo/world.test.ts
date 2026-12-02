@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import type { Phase } from "../contracts";
-import { DEMO_SEED, advance, createWorld, elapsedOf, factsOf, type DemoWorld } from "./world";
+import { DEMO_PROJECT_IDS, DEMO_SEED, advance, createWorld, elapsedOf, factsOf, projectIdsOf, rosterEditable, type DemoEdit, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
@@ -116,5 +116,107 @@ describe("the demo world", () => {
     expect(world).toEqual(before);
     expect(next).not.toBe(world);
     expect(elapsedOf(next)).toBe(15 * MINUTE);
+  });
+});
+
+describe("the demo world's operator edits (#104)", () => {
+  /** One project's facts in the world, replayed alone. */
+  const one = (world: DemoWorld, id: string) => factsOf(world, NOW, id)[0]!;
+
+  it("seeds new-docs last, needing setup and running nothing", () => {
+    const world = advance(createWorld(DEMO_SEED), 30 * MINUTE);
+    expect(DEMO_PROJECT_IDS.at(-1)).toBe("new-docs");
+    expect(projectIdsOf(world)).toEqual(DEMO_PROJECT_IDS);
+    const facts = one(world, "new-docs");
+    expect(facts.setup).toEqual({ project: "new-docs", status: "needs-setup", baseBranch: "main", pr: null });
+    expect(facts.snapshot.roster).toEqual([]);
+    expect(facts.snapshot.loops).toEqual([]);
+    expect(facts.controls).toEqual({});
+    expect(facts.notifications).toEqual({});
+    expect(facts.ciStore).toBeNull();
+    expect(facts.sentinel).toBeNull();
+    expect(facts.project.addedAt).toBe(new Date(NOW - 30 * MINUTE).toISOString());
+    const dashboard = aggregateDashboard(facts.snapshot, { nowMs: NOW });
+    expect(dashboard.loops).toEqual([]);
+    expect(rosterEditable(world, "new-docs")).toBe(false);
+  });
+
+  it("runs new-docs from its setup: ready, and its coder claims a ticket", () => {
+    const edits: DemoEdit[] = [{ kind: "setup", at: 10 * MINUTE, project: "new-docs" }];
+    const before = advance(createWorld(DEMO_SEED, [], edits), 5 * MINUTE);
+    expect(one(before, "new-docs").setup.status).toBe("needs-setup");
+
+    let world = before;
+    let claimed: number | null = null;
+    for (let minute = 5; minute < 120 && claimed === null; minute++) {
+      world = advance(world, MINUTE);
+      const facts = one(world, "new-docs");
+      const ralph = aggregateDashboard(facts.snapshot, { nowMs: NOW }).loops.find((entry) => entry.loop === "ralph");
+      claimed = ralph?.issue ?? null;
+    }
+    const facts = one(world, "new-docs");
+    expect(facts.setup.status).toBe("ready");
+    expect(facts.snapshot.roster.map((loop) => loop.name)).toContain("ralph");
+    expect(claimed).not.toBeNull();
+    // Added at the world's start, not at its setup.
+    expect(facts.project.addedAt).toBe(new Date(NOW - elapsedOf(world)).toISOString());
+    expect(rosterEditable(world, "new-docs")).toBe(true);
+  });
+
+  it("adds a project that needs setup until its own setup edit starts it", () => {
+    const edits: DemoEdit[] = [
+      { kind: "add-project", at: 2 * MINUTE, project: "acme-blog", path: "/home/demo/acme-blog", repo: "example-org/acme-blog" },
+      { kind: "add-project", at: 3 * MINUTE, project: "tiny-cli", path: "/elsewhere", repo: null },
+      { kind: "setup", at: 4 * MINUTE, project: "acme-blog" },
+    ];
+    const early = advance(createWorld(DEMO_SEED, [], edits), 1 * MINUTE);
+    expect(projectIdsOf(early)).toEqual(DEMO_PROJECT_IDS);
+
+    const added = advance(createWorld(DEMO_SEED, [], edits), 3 * MINUTE);
+    expect(projectIdsOf(added)).toEqual([...DEMO_PROJECT_IDS, "acme-blog"]);
+    expect(factsOf(added, NOW).map((facts) => facts.project.id)).toEqual([...DEMO_PROJECT_IDS, "acme-blog"]);
+    const pending = one(added, "acme-blog");
+    expect(pending.setup.status).toBe("needs-setup");
+    expect(pending.snapshot.loops).toEqual([]);
+    expect(pending.project).toEqual({ id: "acme-blog", path: "/home/demo/acme-blog", addedAt: new Date(NOW - 1 * MINUTE).toISOString(), source: "github" });
+    expect(one(added, "tiny-cli").project.path).toBe("/home/demo/tiny-cli");
+
+    const running = advance(added, 60 * MINUTE);
+    const facts = one(running, "acme-blog");
+    expect(facts.setup.status).toBe("ready");
+    expect(facts.snapshot.roster.length).toBeGreaterThan(0);
+    expect(facts.project.addedAt).toBe(new Date(NOW - (elapsedOf(running) - 2 * MINUTE)).toISOString());
+    expect(facts.project.source).toBe("github");
+  });
+
+  it("changes a crew project's roster with add-agent and remove-agent edits", () => {
+    const edits: DemoEdit[] = [
+      { kind: "add-agent", at: 1 * MINUTE, project: "pocket", name: "cy" },
+      { kind: "remove-agent", at: 2 * MINUTE, project: "pocket", name: "bo" },
+    ];
+    const world = advance(createWorld(DEMO_SEED, [], edits), 10 * MINUTE);
+    const names = one(world, "pocket").snapshot.roster.map((loop) => loop.name);
+    expect(names).toContain("cy");
+    expect(names).not.toContain("bo");
+    expect(rosterEditable(world, "pocket")).toBe(true);
+  });
+
+  it("ignores roster edits on tiny-cli and legacy-portal", () => {
+    const edits: DemoEdit[] = [
+      { kind: "add-agent", at: 1 * MINUTE, project: "tiny-cli", name: "cy" },
+      { kind: "remove-agent", at: 1 * MINUTE, project: "legacy-portal", name: "rex" },
+      { kind: "setup", at: 1 * MINUTE, project: "nowhere" },
+    ];
+    const plain = advance(createWorld(DEMO_SEED), 10 * MINUTE);
+    const edited = advance(createWorld(DEMO_SEED, [], edits), 10 * MINUTE);
+    for (const id of ["tiny-cli", "legacy-portal"]) expect(one(edited, id)).toEqual(one(plain, id));
+    expect(rosterEditable(edited, "tiny-cli")).toBe(false);
+    expect(rosterEditable(edited, "legacy-portal")).toBe(false);
+  });
+
+  it("keeps the old callers: no edits unless given", () => {
+    expect(createWorld(DEMO_SEED).edits).toEqual([]);
+    expect(createWorld(DEMO_SEED, []).edits).toEqual([]);
+    expect(advance(createWorld(DEMO_SEED, [], [{ kind: "setup", at: 0, project: "new-docs" }]), MINUTE).edits).toHaveLength(1);
   });
 });

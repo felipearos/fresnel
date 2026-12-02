@@ -59,12 +59,12 @@ import {
 } from "../contracts";
 import type { ControlStatusRead, RecordedStop } from "../control-adapter";
 import { composeControlView, composeControlViews } from "../control-view";
-import { readProjectHealth } from "../health";
+import { readProjectHealth, unknownHealth } from "../health";
 import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
-import { advance, createWorld, DEMO_PROJECT_IDS, DEMO_SEED, DEMO_SPEED, factsOf, type DemoProjectFacts } from "./world";
+import { advance, createWorld, DEMO_PROJECT_IDS, DEMO_SEED, DEMO_SPEED, factsOf, type DemoEdit, type DemoProjectFacts } from "./world";
 
 /** Where the visitor's world is kept between visits; every call may throw (a full or blocked storage). */
 export interface DemoStore {
@@ -122,6 +122,8 @@ interface Origin {
   origin: number;
   /** Each stamped with the simulated ms it was issued at, oldest first. */
   commands: DemoCommand[];
+  /** The operator's roster and onboarding edits (#104), each stamped like a command, oldest first. */
+  edits: DemoEdit[];
 }
 
 /**
@@ -155,6 +157,35 @@ function commandsOf(value: unknown): DemoCommand[] {
   return value.flatMap((entry) => commandOf(entry) ?? []).slice(0, DEMO_MAX_COMMANDS);
 }
 
+/** The most edits a world takes, for the same reason as `DEMO_MAX_COMMANDS`: every read replays them. */
+export const DEMO_MAX_EDITS = 500;
+
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+/** The stored edit, or null when it is not one: as `commandOf`, a field of the wrong type never reaches the world. */
+function editOf(value: unknown): DemoEdit | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { kind, at, project, name, path, repo } = value as Record<string, unknown>;
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || !isText(project)) return null;
+  switch (kind) {
+    case "add-agent":
+    case "remove-agent":
+      return isText(name) ? { kind, at, project, name } : null;
+    case "add-project":
+      return isText(path) && (repo === null || isText(repo)) ? { kind, at, project, path, repo } : null;
+    case "setup":
+      return { kind, at, project };
+    default:
+      return null;
+  }
+}
+
+/** The well-formed edits of a stored log, at most the first `DEMO_MAX_EDITS`; a store from before edits reads as none. */
+function editsOf(value: unknown): DemoEdit[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => editOf(entry) ?? []).slice(0, DEMO_MAX_EDITS);
+}
+
 /**
  * How old a stored world may be before a visit starts afresh. Every read
  * replays the world from its origin, so an unbounded age is unbounded work
@@ -174,11 +205,11 @@ function loadOrigin(store: DemoStore | undefined, nowMs: number): Origin | null 
     if (raw === null) return null;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { seed, origin, commands } = parsed as Record<string, unknown>;
+    const { seed, origin, commands, edits } = parsed as Record<string, unknown>;
     if (typeof seed !== "number" || !Number.isFinite(seed)) return null;
     if (typeof origin !== "number" || !Number.isFinite(origin)) return null;
     if (origin > nowMs || nowMs - origin > DEMO_MAX_AGE_MS) return null;
-    return { seed, origin, commands: commandsOf(commands) };
+    return { seed, origin, commands: commandsOf(commands), edits: editsOf(edits) };
   } catch {
     return null;
   }
@@ -439,6 +470,17 @@ function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealth
 }
 
 /**
+ * A project not set up yet, as the live read answers a folder without
+ * `.ralph/config.json`: `loadProjectConfig`'s missing-file message, which
+ * `problemKindOf` reads as not set up, so the rail shows that badge.
+ */
+function notSetUpHealth(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealthView> {
+  const problem =
+    `cannot read ${facts.project.path}/.ralph/config.json (ENOENT); ` + "a project opts in to the harness by committing .ralph/config.json";
+  return Promise.resolve(unknownHealth(facts.project.id, new Date(nowMs).toISOString(), problem));
+}
+
+/**
  * The facts with the ci-doctor's raw store folded onto the snapshot, as
  * `adapter.ts` puts `readCiHealth`'s answer there: built once per request, so
  * the aggregate, the controls and the health all read the same fold. Folded
@@ -481,7 +523,7 @@ const NO_RECORDS: RawHistory = {
 export function createDemoRouter(options: DemoRouterOptions): (request: Request) => Promise<Response> {
   const { now, store } = options;
   const speed = options.speed ?? DEMO_SPEED;
-  const fresh = (): Origin => ({ seed: options.seed ?? DEMO_SEED, origin: now(), commands: [] });
+  const fresh = (): Origin => ({ seed: options.seed ?? DEMO_SEED, origin: now(), commands: [], edits: [] });
 
   const loaded = loadOrigin(store, now());
   let start: Origin = loaded ?? fresh();
@@ -492,17 +534,18 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   /** The world's facts at real time `nowMs`: replayed from the origin, never run backwards; `only` replays one project. */
   const factsAt = (nowMs: number, only?: string): DemoProjectFacts[] =>
-    factsOf(advance(createWorld(start.seed, start.commands), simAt(nowMs)), nowMs, only).map((facts) => withCiHealth(facts, nowMs));
+    factsOf(advance(createWorld(start.seed, start.commands, start.edits), simAt(nowMs)), nowMs, only).map((facts) => withCiHealth(facts, nowMs));
 
   /**
    * Another tab may have reset the world or sent a command since: the store
    * is the visitor's world, so read it again. A store that holds fewer
-   * commands than this tab is one that could not save them (full or
-   * blocked), and the commands in memory still stand.
+   * commands or edits than this tab is one that could not save them (full
+   * or blocked), and the log in memory still stands.
    */
   const reload = (nowMs: number): void => {
     const latest = loadOrigin(store, nowMs);
-    if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || latest.commands.length >= start.commands.length)) {
+    const behind = latest !== null && (latest.commands.length < start.commands.length || latest.edits.length < start.edits.length);
+    if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || !behind)) {
       start = latest;
     }
   };
@@ -562,7 +605,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     start = { ...start, commands: [...start.commands, command] };
     saveOrigin(store, start);
     const answer = answerOf(replayBadDay(start.seed, at, start.commands), key);
-    const after = withCiHealth(factsOf(advance(createWorld(start.seed, start.commands), at), nowMs, BAD_DAY_ID)[0]!, nowMs);
+    const after = withCiHealth(factsOf(advance(createWorld(start.seed, start.commands, start.edits), at), nowMs, BAD_DAY_ID)[0]!, nowMs);
     const settled: Settled =
       answer === null ? { key, outcome: "refused", why: "the demo could not apply the command", recorded: false } : { key, outcome: answer.outcome, why: answer.why, recorded: answer.recorded };
     return json(resultOf(kind, issued, settled, after, nowMs));
@@ -625,7 +668,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const globalRow = async (all: DemoProjectFacts[], row: RouteRow, search: URLSearchParams, nowMs: number): Promise<Response> => {
     if (row.path === "/api/projects") return json({ projects: all.map((facts) => facts.project) } satisfies ProjectsView);
     if (row.kind === "derived" && row.path === "/api/projects/health") {
-      const full: ProjectsHealthView = { selected: null, projects: await Promise.all(all.map((facts) => healthOf(facts, nowMs))) };
+      const full: ProjectsHealthView = {
+        selected: null,
+        projects: await Promise.all(all.map((facts) => (facts.setup.status === "ready" ? healthOf(facts, nowMs) : notSetUpHealth(facts, nowMs)))),
+      };
       const projected = PROJECTIONS[row.projection](full, { loop: "", search });
       return projected.found ? json(projected.body) : notFound();
     }
