@@ -1,5 +1,6 @@
 # Required check `buildkite/software-factory`. Runs on the `software-factory`
-# queue, served by the agent in ops/buildkite on the host of the live loops.
+# queue, served by the agent in ops/buildkite (a systemd user service) on the
+# host of the live loops.
 #
 # The commands mirror .github/workflows/ci.yml, which stays as a manual-only
 # fallback. Change one, change the other.
