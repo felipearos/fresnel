@@ -107,6 +107,20 @@ describe("createIssueListCache", () => {
     expect(degraded).toHaveBeenCalledTimes(1);
   });
 
+  it("never serves a value past maxStaleMs, even within a TTL of a degraded attempt", async () => {
+    const { clock, cache } = setup();
+    await cache.get("k", async () => ["good"]);
+    // An outage: the last degraded attempt lands just inside maxStaleMs.
+    clock.t += MAX_STALE - 10;
+    await expect(cache.get("k", async () => null)).resolves.toEqual(["good"]);
+    await settle();
+    // Within a TTL of that attempt, but past maxStaleMs of the last good list.
+    clock.t += 11;
+    const load = vi.fn(async () => null);
+    await expect(cache.get("k", load)).resolves.toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("a degraded foreground load returns the previous value while it is within maxStaleMs", async () => {
     const { clock, cache } = setup();
     await cache.get("k", async () => ["good"]);

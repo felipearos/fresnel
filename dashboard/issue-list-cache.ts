@@ -104,7 +104,9 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
       const at = options.now();
       const entry = entries.get(key);
       if (entry !== undefined && entry.generation === generation) {
-        if (at - entry.checkedAt < options.ttlMs) return Promise.resolve(entry.value);
+        // Capped by maxStaleMs too: a degraded attempt moves `checkedAt` but
+        // not `okAt`, and must not stretch an outage's list one TTL past it.
+        if (at - entry.checkedAt < options.ttlMs && withinMaxStale(entry, at)) return Promise.resolve(entry.value);
         if (withinMaxStale(entry, at)) {
           if (shared(key) === undefined) {
             // Nobody awaits a background load, so its rejection is handled

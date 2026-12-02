@@ -259,7 +259,8 @@ in-flight runtime snapshot, and each project's handler reuses its last
 successful snapshot for `RUNTIME_REUSE_MS` (4 s, below the page's 5 s poll) from
 when that read started, so `/api/controls` after `/api/loops` runs no second
 `loop-state status` (#66). A write (any non-GET) drops the kept snapshot, the
-change stream's recompute always reads fresh, and the preview turns reuse off
+change stream's recompute always reads fresh (bar the open-issue list's cache
+below), and the preview turns reuse off
 (`runtimeReuseMs: 0`). GitHub claim reads overlap local loop reads, and the frontier retains
 its separate 60-second cache; past it the last census is served at once while
 one background census refreshes it, so only a root with nothing cached waits
@@ -1815,9 +1816,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   cannot be read is a `roster` contract error, never a guessed roster.
   Per root it also reads the lease store through `claim-lease status --json`
   (with `RALPH_STATE_ROOT`) and claim labels through one `gh issue list` run in
-  the root checkout, resolving `<loop>-wip` to a loop name so nothing above it
-  knows the label convention. It spawns nothing itself: every command above is
-  a declared surface run through `cli-read.ts` over the injected executor.
+  the root checkout (`tracker.ts list` on a Linear or Jira project), resolving
+  `<loop>-wip` to a loop name so nothing above it knows the label convention.
+  That list is kept by `issue-list-cache.ts` (#117), so a warm read does not
+  run it. It spawns nothing itself: every command above is a declared surface
+  run through `cli-read.ts` over the injected executor.
+- `issue-list-cache.ts` — the open-issue list's cache: served for a TTL, then
+  stale while one background read refreshes it, the last good list kept
+  through an outage, and dropped by `invalidate()` on every operator write.
+  Pure: no process, no timer, an injected clock.
 - `control-adapter.ts` — the write-side sibling. It writes one command file,
   atomically, into the loop's `.ralph/control/inbox/` (the format is
   `../control-inbox.ts`'s; the directory ignores itself so it is never
