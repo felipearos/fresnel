@@ -43,6 +43,12 @@
  * `./lineup` (pinned to models.ts by `lineup.test.ts`). A saved view is one
  * more `DemoEdit`; the crew ignores it, and the catalogue stays refused.
  *
+ * The world's clock is the visitor's to run (#100): `DEMO_CLOCK_PATH` reads
+ * it, pauses and resumes it, and sets its speed from 1x to 60x. The clock is
+ * kept in the store beside the origin as an anchor (the real ms and the
+ * simulated ms of the last change, the speed, paused or not), so a reload
+ * continues exactly where the page was, and a paused world does not move.
+ *
  * Browser-safe on purpose: it imports no Node or Bun module, directly or
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
  * clock and the store are injected, so the same router runs under a test.
@@ -207,6 +213,13 @@ function connectorsOf(project: string): ConnectorsView {
 /** The demo's own route, outside the route table: no live surface has a world to reset. */
 export const DEMO_RESET_PATH = "/api/demo/reset";
 
+/** The demo's clock (#100): GET reads it, POST `{ speed?, paused? }` changes it. Outside the route table, as the reset. */
+export const DEMO_CLOCK_PATH = "/api/demo/clock";
+
+/** The slowest and fastest whole speeds the clock runs at, in simulated ms per real ms. */
+export const DEMO_MIN_SPEED = 1;
+export const DEMO_MAX_SPEED = 60;
+
 /**
  * The route-table rows the demo answers, as `"<METHOD> <path>"` in the table's
  * own spelling. Every other row is refused with `NotInDemo`.
@@ -273,6 +286,47 @@ interface Origin {
   commands: DemoCommand[];
   /** The operator's roster and onboarding edits (#104), each stamped like a command, oldest first. */
   edits: DemoEdit[];
+  clock: DemoClock;
+}
+
+/**
+ * The world's clock (#100) as an anchor: at real ms `anchorReal` the world
+ * stood at simulated ms `anchorSim`, and has run at `speed` since unless
+ * paused. Every change re-anchors at the instant it is made, so a new speed
+ * or a pause never moves the world already lived.
+ */
+interface DemoClock {
+  speed: number;
+  paused: boolean;
+  anchorReal: number;
+  anchorSim: number;
+}
+
+/** A world's first clock: running at `speed` from its origin, so it reads as the plain `(now - origin) * speed`. */
+const clockFrom = (origin: number, speed: number): DemoClock => ({ speed, paused: false, anchorReal: origin, anchorSim: 0 });
+
+/** Simulated ms at real ms `nowMs` on `clock`: frozen while paused, and never run backwards by a clock set back. */
+const simOn = (clock: DemoClock, nowMs: number): number =>
+  clock.paused ? clock.anchorSim : clock.anchorSim + Math.max(0, nowMs - clock.anchorReal) * clock.speed;
+
+const isSpeed = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= DEMO_MIN_SPEED && value <= DEMO_MAX_SPEED;
+
+/**
+ * The stored clock, or null when it is not one a world anchored at `origin`
+ * could hold at `nowMs`: the caller then runs the default clock, so a store
+ * from before the clock, or a hand-edited one, restores the world it holds.
+ * The router's own default speed passes even outside 1..60, since a router
+ * built with one stores it.
+ */
+function clockOf(value: unknown, origin: number, nowMs: number, defaultSpeed: number): DemoClock | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { speed, paused, anchorReal, anchorSim } = value as Record<string, unknown>;
+  if (!isSpeed(speed) && speed !== defaultSpeed) return null;
+  if (typeof paused !== "boolean") return null;
+  if (typeof anchorReal !== "number" || !Number.isFinite(anchorReal) || anchorReal < origin || anchorReal > nowMs) return null;
+  if (typeof anchorSim !== "number" || !Number.isFinite(anchorSim) || anchorSim < 0) return null;
+  return { speed: speed as number, paused, anchorReal, anchorSim };
 }
 
 /**
@@ -347,36 +401,58 @@ function editsOf(value: unknown): DemoEdit[] {
  * How old a stored world may be before a visit starts afresh. Every read
  * replays the world from its origin, so an unbounded age is unbounded work
  * per poll; a day of real time is ten simulated days at the default speed.
+ * A paused world still ages in real time, and a sped-up one is also bounded
+ * by `DEMO_MAX_SIM_MS`.
  */
 export const DEMO_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The stored origin, or null when it is missing, malformed, unreadable, in
- * the future (a clock since corrected would freeze the world) or older than
- * `DEMO_MAX_AGE_MS`: a fresh world is never an error.
+ * The most simulated time a world may have lived before a visit starts
+ * afresh (#100): the replay work the real-time cap was sized for. At 60x the
+ * real cap alone would allow six times that work.
  */
-function loadOrigin(store: DemoStore | undefined, nowMs: number): Origin | null {
+export const DEMO_MAX_SIM_MS = DEMO_MAX_AGE_MS * DEMO_SPEED;
+
+/**
+ * The stored origin, or null when it is missing, malformed, unreadable, in
+ * the future (a clock since corrected would freeze the world), older than
+ * `DEMO_MAX_AGE_MS` or past `DEMO_MAX_SIM_MS` of simulated time: a fresh
+ * world is never an error. A missing or malformed clock is the default one
+ * at `defaultSpeed`, anchored at the origin.
+ */
+function loadOrigin(store: DemoStore | undefined, nowMs: number, defaultSpeed: number): Origin | null {
   if (store === undefined) return null;
   try {
     const raw = store.load();
     if (raw === null) return null;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { seed, origin, commands, edits } = parsed as Record<string, unknown>;
+    const { seed, origin, commands, edits, clock } = parsed as Record<string, unknown>;
     if (typeof seed !== "number" || !Number.isFinite(seed)) return null;
     if (typeof origin !== "number" || !Number.isFinite(origin)) return null;
     if (origin > nowMs || nowMs - origin > DEMO_MAX_AGE_MS) return null;
-    return { seed, origin, commands: commandsOf(commands), edits: editsOf(edits) };
+    const restored = clockOf(clock, origin, nowMs, defaultSpeed) ?? clockFrom(origin, defaultSpeed);
+    if (simOn(restored, nowMs) > DEMO_MAX_SIM_MS) return null;
+    return { seed, origin, commands: commandsOf(commands), edits: editsOf(edits), clock: restored };
   } catch {
     return null;
   }
 }
 
-/** Best effort: a store that cannot write costs the visitor their world on reload, never the request. */
-function saveOrigin(store: DemoStore | undefined, origin: Origin): void {
+/**
+ * Best effort: a store that cannot write costs the visitor their world on
+ * reload, never the request. A clock never changed is left out, since a
+ * missing clock restores as that same default, and the stored world reads
+ * as it did before the clock (#100).
+ */
+function saveOrigin(store: DemoStore | undefined, origin: Origin, defaultSpeed: number): void {
   if (store === undefined) return;
+  const { clock, ...rest } = origin;
+  const fallback = clockFrom(origin.origin, defaultSpeed);
+  const isDefault =
+    clock.speed === fallback.speed && clock.paused === fallback.paused && clock.anchorReal === fallback.anchorReal && clock.anchorSim === fallback.anchorSim;
   try {
-    store.save(JSON.stringify(origin));
+    store.save(JSON.stringify(isDefault ? rest : origin));
   } catch {
     // Nothing to do: the world in memory still runs.
   }
@@ -1036,17 +1112,20 @@ function judgeLineup(file: JsonObject, project: string, loop: string, role: Loop
 export function createDemoRouter(options: DemoRouterOptions): (request: Request) => Promise<Response> {
   const { now, store } = options;
   const speed = options.speed ?? DEMO_SPEED;
-  const fresh = (): Origin => ({ seed: options.seed ?? DEMO_SEED, origin: now(), commands: [], edits: [] });
+  const fresh = (): Origin => {
+    const origin = now();
+    return { seed: options.seed ?? DEMO_SEED, origin, commands: [], edits: [], clock: clockFrom(origin, speed) };
+  };
 
   // In memory, never in the store: a chat ends with the page, as it ends with a live dashboard restart.
   const chat = createDemoChat();
 
-  const loaded = loadOrigin(store, now());
+  const loaded = loadOrigin(store, now(), speed);
   let start: Origin = loaded ?? fresh();
-  if (loaded === null) saveOrigin(store, start);
+  if (loaded === null) saveOrigin(store, start, speed);
 
-  /** Simulated ms at real time `nowMs`: never before the origin. */
-  const simAt = (nowMs: number): number => Math.max(0, nowMs - start.origin) * speed;
+  /** Simulated ms at real time `nowMs` on the world's clock: never before the origin, frozen while paused. */
+  const simAt = (nowMs: number): number => simOn(start.clock, nowMs);
 
   /** The world's facts at real time `nowMs`: replayed from the origin, never run backwards; `only` replays one project. */
   const factsAt = (nowMs: number, only?: string): DemoProjectFacts[] =>
@@ -1055,22 +1134,72 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   /**
    * Another tab may have reset the world or sent a command since: the store
    * is the visitor's world, so read it again. A store that holds fewer
-   * commands or edits than this tab is one that could not save them (full
-   * or blocked), and the log in memory still stands.
+   * commands or edits than this tab, or an older clock, is one that could not
+   * save them (full or blocked), and the world in memory still stands.
    */
   const reload = (nowMs: number): void => {
-    const latest = loadOrigin(store, nowMs);
+    const latest = loadOrigin(store, nowMs, speed);
     // Behind on one log and ahead on none: this tab's unsaved writes still stand.
     // Ahead on either, the store holds another tab's write, and it wins, so two
     // tabs never keep diverging copies (one behind on commands, the other on edits).
+    // The clock counts the same way (#100): a stored clock anchored before this
+    // tab's last change is one this tab could not save, so a pause in a tab
+    // whose storage reads but will not write is not undone by the next poll.
     const behind =
       latest !== null &&
-      (latest.commands.length < start.commands.length || latest.edits.length < start.edits.length) &&
+      (latest.commands.length < start.commands.length ||
+        latest.edits.length < start.edits.length ||
+        latest.clock.anchorReal < start.clock.anchorReal) &&
       latest.commands.length <= start.commands.length &&
       latest.edits.length <= start.edits.length;
     if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || !behind)) {
       start = latest;
     }
+  };
+
+  const clockView = (nowMs: number) => ({ speed: start.clock.speed, paused: start.clock.paused, elapsedMs: simAt(nowMs) });
+
+  /**
+   * The clock route (#100). A change re-anchors at this instant first, so the
+   * world already lived stays as it is and only what comes next runs at the
+   * new speed (or not at all, paused). A body that is not exactly a change
+   * is refused and the clock left alone.
+   */
+  const clockRoute = async (request: Request, nowMs: number): Promise<Response> => {
+    if (request.method === "GET") return json(clockView(nowMs));
+    if (request.method !== "POST") {
+      return new Response(JSON.stringify({ error: "MethodNotAllowed", message: `${request.method} is not allowed here` }), {
+        status: 405,
+        headers: { "content-type": "application/json; charset=utf-8", allow: "GET, POST" },
+      });
+    }
+    const refuse = (message: string): Response => json({ error: "InvalidClock", message }, 400);
+    let body: unknown;
+    try {
+      body = await readBody(request);
+    } catch (error) {
+      if (error instanceof ControlRouteError) return refuse(error.message);
+      throw error;
+    }
+    if (!isObject(body)) return refuse("the request body must be a JSON object");
+    const unknown = Object.keys(body).filter((key) => key !== "speed" && key !== "paused");
+    if (unknown.length > 0) return refuse(`unknown field '${unknown[0]}': send 'speed' and/or 'paused'`);
+    const { speed: nextSpeed, paused } = body as { speed?: unknown; paused?: unknown };
+    if (nextSpeed === undefined && paused === undefined) return refuse("send 'speed', 'paused', or both");
+    if (nextSpeed !== undefined && !isSpeed(nextSpeed)) return refuse(`'speed' must be a whole number from ${DEMO_MIN_SPEED} to ${DEMO_MAX_SPEED}`);
+    if (paused !== undefined && typeof paused !== "boolean") return refuse("'paused' must be true or false");
+    // Reading the body yielded, and another tab may have saved meanwhile: as
+    // commandRow, read the store again so this change lands on its world.
+    reload(nowMs);
+    const clock: DemoClock = {
+      speed: nextSpeed ?? start.clock.speed,
+      paused: paused ?? start.clock.paused,
+      anchorReal: nowMs,
+      anchorSim: simAt(nowMs),
+    };
+    start = { ...start, clock };
+    saveOrigin(store, start, speed);
+    return json(clockView(nowMs));
   };
 
   /** A key no stored command holds: `demo-<origin>-<n>`, n counting the log. */
@@ -1126,7 +1255,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     const { loop, action, issue, scope, phase, why, stopKind } = issued;
     const command: DemoCommand = { at, loop, action, key, issue, scope, phase, why, stopKind };
     start = { ...start, commands: [...start.commands, command] };
-    saveOrigin(store, start);
+    saveOrigin(store, start, speed);
     const answer = answerOf(replayBadDay(start.seed, at, start.commands), key);
     const after = withCiHealth(factsOf(advance(createWorld(start.seed, start.commands, start.edits), at), nowMs, BAD_DAY_ID)[0]!, nowMs);
     const settled: Settled =
@@ -1148,12 +1277,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   const appendEdit = (edit: DemoEdit): void => {
     start = { ...start, edits: [...start.edits, edit] };
-    saveOrigin(store, start);
+    saveOrigin(store, start, speed);
   };
 
   const replaceEdit = (index: number, edit: DemoEdit): void => {
     start = { ...start, edits: start.edits.map((entry, at) => (at === index ? edit : entry)) };
-    saveOrigin(store, start);
+    saveOrigin(store, start, speed);
   };
 
   /** The project's notification feeds at `nowMs`, each loop's read mark folded in. */
@@ -1734,15 +1863,18 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (pathname === DEMO_RESET_PATH && request.method === "POST") {
       clearStore(store);
       start = fresh();
-      saveOrigin(store, start);
+      saveOrigin(store, start, speed);
       return json({ ok: true });
     }
 
-    // A tab left open past the age cap (or a clock set back) starts afresh, as a visit would.
-    if (nowMs < start.origin || nowMs - start.origin > DEMO_MAX_AGE_MS) {
+    // A tab left open past the age cap (or a clock set back) starts afresh, as a
+    // visit would; so does one sped past the simulated cap.
+    if (nowMs < start.origin || nowMs - start.origin > DEMO_MAX_AGE_MS || simAt(nowMs) > DEMO_MAX_SIM_MS) {
       start = fresh();
-      saveOrigin(store, start);
+      saveOrigin(store, start, speed);
     }
+
+    if (pathname === DEMO_CLOCK_PATH) return clockRoute(request, nowMs);
     const scoped = SCOPED_API_PATH.exec(pathname);
     if (scoped !== null) {
       let id: string;

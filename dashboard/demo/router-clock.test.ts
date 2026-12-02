@@ -1,0 +1,279 @@
+/**
+ * The demo's clock (#100) driven as the browser drives it: paused, resumed
+ * and re-sped through `DEMO_CLOCK_PATH`, with the real clock injected and
+ * moved by hand (never slept on) and an in-memory store standing in for the
+ * visitor's storage.
+ */
+import { describe, expect, it } from "vitest";
+import { createDemoRouter, DEMO_CLOCK_PATH, DEMO_MAX_AGE_MS, DEMO_MAX_SIM_MS, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { DEMO_SPEED } from "./world";
+
+const BASE = "http://demo.local";
+/** A fixed real instant the demo's clock starts from. */
+const T0 = Date.UTC(2027, 0, 15, 8, 0, 0);
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+
+type Router = (request: Request) => Promise<Response>;
+interface ClockView {
+  speed: number;
+  paused: boolean;
+  elapsedMs: number;
+}
+
+/** The visitor's storage, in memory. */
+function memoryStore(initial: string | null = null): DemoStore & { value: string | null } {
+  const store = {
+    value: initial,
+    load: () => store.value,
+    save: (value: string) => {
+      store.value = value;
+    },
+    clear: () => {
+      store.value = null;
+    },
+  };
+  return store;
+}
+
+/** A clock the test moves. */
+function clock(start = T0): { now: () => number; set: (ms: number) => void } {
+  let at = start;
+  return { now: () => at, set: (ms) => (at = ms) };
+}
+
+const read = async (router: Router, path: string, init?: RequestInit) => {
+  const response = await router(new Request(`${BASE}${path}`, init));
+  return { status: response.status, allow: response.headers.get("allow"), body: await response.text() };
+};
+
+const getClock = async (router: Router): Promise<ClockView> => JSON.parse((await read(router, DEMO_CLOCK_PATH)).body) as ClockView;
+
+const setClock = (router: Router, body: unknown) => read(router, DEMO_CLOCK_PATH, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+
+const VIEWS = ["/api/p/tiny-cli/dashboard", "/api/p/tiny-cli/loops", "/api/p/legacy-portal/dashboard", "/api/projects/health", "/api/p/acme-shop/notifications"];
+
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * A view with every ISO stamp replaced by its age at `nowMs`. The demo stamps
+ * a simulated instant as `now - (elapsed - simMs)`, so a stamp moves with the
+ * real clock even while the world stands still; its age is what the page
+ * shows, and what a paused world must keep.
+ */
+function aged(value: unknown, nowMs: number): unknown {
+  if (typeof value === "string" && ISO.test(value)) return { ageMs: nowMs - Date.parse(value) };
+  if (Array.isArray(value)) return value.map((entry) => aged(entry, nowMs));
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, aged(entry, nowMs)]));
+  return value;
+}
+
+/** Every view as the page reads it at the clock's current instant, ages in place of stamps. */
+const world = async (router: Router, nowMs: number): Promise<unknown[]> => {
+  const views: unknown[] = [];
+  for (const path of VIEWS) views.push(aged(JSON.parse((await read(router, path)).body), nowMs));
+  return views;
+};
+
+describe("the demo clock", () => {
+  it("runs at the default speed from the world's start", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    expect(await getClock(router)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 0 });
+    time.set(T0 + 7 * MINUTE);
+    expect(await getClock(router)).toEqual({ speed: 10, paused: false, elapsedMs: 10 * 7 * MINUTE });
+  });
+
+  it("refuses any other method with a 405 naming GET and POST", async () => {
+    const router = createDemoRouter({ now: clock().now, store: memoryStore() });
+    const answer = await read(router, DEMO_CLOCK_PATH, { method: "DELETE" });
+    expect(answer.status).toBe(405);
+    expect(answer.allow).toBe("GET, POST");
+  });
+
+  it("re-speeds from the instant of the change, keeping the time already lived", async () => {
+    const time = clock();
+    const fast = createDemoRouter({ now: time.now, store: memoryStore() });
+    const slow = createDemoRouter({ now: time.now, store: memoryStore() });
+    time.set(T0 + 2 * MINUTE);
+    const changed = await setClock(fast, { speed: 60 });
+    expect(changed.status).toBe(200);
+    expect(JSON.parse(changed.body)).toEqual({ speed: 60, paused: false, elapsedMs: 10 * 2 * MINUTE });
+    expect((await setClock(slow, { speed: 1 })).status).toBe(200);
+
+    time.set(T0 + 5 * MINUTE);
+    expect(await getClock(fast)).toEqual({ speed: 60, paused: false, elapsedMs: 10 * 2 * MINUTE + 60 * 3 * MINUTE });
+    expect(await getClock(slow)).toEqual({ speed: 1, paused: false, elapsedMs: 10 * 2 * MINUTE + 3 * MINUTE });
+    expect((await read(fast, "/api/p/tiny-cli/dashboard")).body, "the 60x world is further along").not.toBe((await read(slow, "/api/p/tiny-cli/dashboard")).body);
+  });
+
+  it("refuses a body that is not exactly a change, and leaves the clock alone", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const router = createDemoRouter({ now: time.now, store });
+    time.set(T0 + MINUTE);
+    const before = await getClock(router);
+    const saved = store.value;
+    for (const bad of [{ speed: 0 }, { speed: 61 }, { speed: 2.5 }, { speed: "10" }, {}, { paused: "yes" }, { speed: 20, extra: 1 }, [], null, "not json", ""]) {
+      const answer = await setClock(router, bad);
+      expect(answer.status, JSON.stringify(bad)).toBe(400);
+      expect(JSON.parse(answer.body).error, JSON.stringify(bad)).toBe("InvalidClock");
+      expect(await getClock(router), JSON.stringify(bad)).toEqual(before);
+      expect(store.value, JSON.stringify(bad)).toBe(saved);
+    }
+  });
+
+  it("stops all change while paused, and resumes without a jump", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    time.set(T0 + 10 * MINUTE);
+    expect(JSON.parse((await setClock(router, { paused: true })).body)).toEqual({ speed: 10, paused: true, elapsedMs: 100 * MINUTE });
+    const frozen = await world(router, time.now());
+
+    // Half an hour of real time on: no stamp's age, phase, ticket or count has moved.
+    // (The bodies are not byte-identical: each stamp is written against the real clock.)
+    time.set(T0 + 40 * MINUTE);
+    expect(await getClock(router)).toEqual({ speed: 10, paused: true, elapsedMs: 100 * MINUTE });
+    expect(await world(router, time.now())).toEqual(frozen);
+
+    expect(JSON.parse((await setClock(router, { paused: false })).body)).toEqual({ speed: 10, paused: false, elapsedMs: 100 * MINUTE });
+    time.set(T0 + 41 * MINUTE);
+    expect(await getClock(router)).toEqual({ speed: 10, paused: false, elapsedMs: 110 * MINUTE });
+  });
+
+  it("restores the clock and the world it ran from the store", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const first = createDemoRouter({ now: time.now, store });
+    time.set(T0 + 3 * MINUTE);
+    await setClock(first, { speed: 45 });
+    time.set(T0 + 4 * MINUTE);
+    await setClock(first, { paused: true });
+
+    time.set(T0 + 9 * MINUTE);
+    const second = createDemoRouter({ now: time.now, store });
+    const expected = { speed: 45, paused: true, elapsedMs: 10 * 3 * MINUTE + 45 * MINUTE };
+    expect(await getClock(second)).toEqual(expected);
+    expect(await getClock(first)).toEqual(expected);
+    for (const path of VIEWS) expect((await read(second, path)).body, path).toBe((await read(first, path)).body);
+  });
+
+  it("restores a stored world from before the clock, or with a malformed one, on the default clock", async () => {
+    // The world as a router started at T0 shows it six minutes on, its clock never touched.
+    const time = clock();
+    const reference = createDemoRouter({ now: time.now, store: memoryStore() });
+    time.set(T0 + 6 * MINUTE);
+    const at = (router: Router) => read(router, "/api/p/tiny-cli/dashboard");
+    const plain = (await at(reference)).body;
+
+    // No clock at all (a store from before it), then clocks no world could hold.
+    const malformed = [
+      undefined,
+      null,
+      "fast",
+      { speed: 61, paused: false, anchorReal: T0, anchorSim: 0 },
+      { speed: 1.5, paused: false, anchorReal: T0, anchorSim: 0 },
+      { speed: 20, paused: "no", anchorReal: T0, anchorSim: 0 },
+      { speed: 20, paused: false, anchorReal: T0 - 1, anchorSim: 0 },
+      { speed: 20, paused: false, anchorReal: T0 + 60 * MINUTE, anchorSim: 0 },
+      { speed: 20, paused: false, anchorReal: T0, anchorSim: -1 },
+      { speed: 20, paused: false, anchorReal: T0, anchorSim: null },
+    ];
+    for (const stored of malformed) {
+      const store = memoryStore(JSON.stringify({ seed: 1, origin: T0, commands: [], edits: [], clock: stored }));
+      const router = createDemoRouter({ now: time.now, store });
+      expect(await getClock(router), JSON.stringify(stored)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 10 * 6 * MINUTE });
+      expect((await at(router)).body, JSON.stringify(stored)).toBe(plain);
+      expect(JSON.parse(store.value!).origin, "the stored world was kept").toBe(T0);
+    }
+  });
+
+  it("answers the clock routes over a throwing store, and the world still renders", async () => {
+    const time = clock();
+    const broken: DemoStore = {
+      load: () => {
+        throw new Error("storage blocked");
+      },
+      save: () => {
+        throw new Error("storage full");
+      },
+      clear: () => {
+        throw new Error("storage blocked");
+      },
+    };
+    const router = createDemoRouter({ now: time.now, store: broken });
+    time.set(T0 + MINUTE);
+    expect((await read(router, DEMO_CLOCK_PATH)).status).toBe(200);
+    const paused = await setClock(router, { speed: 30, paused: true });
+    expect(paused.status).toBe(200);
+    expect(JSON.parse(paused.body)).toEqual({ speed: 30, paused: true, elapsedMs: 10 * MINUTE });
+    expect((await read(router, "/api/p/tiny-cli/dashboard")).status).toBe(200);
+  });
+
+  it("keeps a pause the storage would not save: a full store reads but refuses writes", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const router = createDemoRouter({ now: time.now, store });
+    const saved = store.value;
+    store.save = () => {
+      throw new Error("storage full");
+    };
+    time.set(T0 + 2 * MINUTE);
+    expect(JSON.parse((await setClock(router, { paused: true })).body)).toEqual({ speed: 10, paused: true, elapsedMs: 20 * MINUTE });
+    expect(store.value, "nothing was written").toBe(saved);
+
+    // The next polls reload the older stored clock, and the pause still stands.
+    time.set(T0 + 7 * MINUTE);
+    await read(router, "/api/p/tiny-cli/dashboard");
+    expect(await getClock(router)).toEqual({ speed: 10, paused: true, elapsedMs: 20 * MINUTE });
+  });
+
+  it("lets another tab's later clock change win over this tab's", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const tabA = createDemoRouter({ now: time.now, store });
+    const tabB = createDemoRouter({ now: time.now, store });
+    time.set(T0 + MINUTE);
+    await setClock(tabA, { speed: 2 });
+    time.set(T0 + 2 * MINUTE);
+    await setClock(tabB, { paused: true });
+    time.set(T0 + 3 * MINUTE);
+    const expected = { speed: 2, paused: true, elapsedMs: 10 * MINUTE + 2 * MINUTE };
+    expect(await getClock(tabA)).toEqual(expected);
+    expect(await getClock(tabB)).toEqual(expected);
+  });
+
+  it("resets to the default clock, running", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const router = createDemoRouter({ now: time.now, store });
+    time.set(T0 + 2 * MINUTE);
+    await setClock(router, { speed: 60, paused: true });
+    time.set(T0 + 3 * MINUTE);
+    expect((await read(router, DEMO_RESET_PATH, { method: "POST" })).status).toBe(200);
+    expect(await getClock(router)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 0 });
+    time.set(T0 + 4 * MINUTE);
+    expect(await getClock(router)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 10 * MINUTE });
+    expect(JSON.parse(store.value!).clock, "the default clock is not stored").toBeUndefined();
+  });
+
+  it("starts afresh when a sped-up world passes the simulated cap", async () => {
+    expect(DEMO_MAX_SIM_MS).toBe(DEMO_MAX_AGE_MS * DEMO_SPEED);
+    const time = clock();
+    const store = memoryStore();
+    const router = createDemoRouter({ now: time.now, store });
+    await setClock(router, { speed: 60 });
+    // Inside the real cap, but past the simulated one at 60x.
+    const past = T0 + Math.ceil(DEMO_MAX_SIM_MS / 60) + SECOND;
+    expect(past - T0).toBeLessThan(DEMO_MAX_AGE_MS);
+
+    // A visit over the stored world starts afresh.
+    time.set(past);
+    const visitor = createDemoRouter({ now: time.now, store: memoryStore(store.value) });
+    expect(await getClock(visitor)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 0 });
+
+    // And so does the tab left open.
+    expect(await getClock(router)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 0 });
+    expect(JSON.parse(store.value!).origin).toBe(past);
+  });
+});
