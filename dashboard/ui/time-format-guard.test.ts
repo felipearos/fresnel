@@ -29,17 +29,28 @@ const ALLOWED = new Map<string, string>([
   ["host-settings-model.ts", "the Time zone setting's own validation and picker clock"],
 ]);
 
+// Whitespace and line breaks are allowed wherever JavaScript allows them, so
+// splitting a call over lines cannot slip past the guard.
 const FORBIDDEN = [
-  /\btoLocaleString\(/,
-  /\btoLocaleDateString\(/,
-  /\btoLocaleTimeString\(/,
-  /\bIntl\.DateTimeFormat\b/,
-  /\bnew\s+DateTimeFormat\b/,
+  /\btoLocaleString\s*\(/g,
+  /\btoLocaleDateString\s*\(/g,
+  /\btoLocaleTimeString\s*\(/g,
+  /\bIntl\s*\.\s*DateTimeFormat\b/g,
+  /\bnew\s+DateTimeFormat\b/g,
   // A hand-cut ISO stamp ("2026-11-04T15:00" → "2026-11-04 15:00") shows UTC
   // as if it were the reader's time, whatever the global zone says.
-  /\.replace\(\s*["'`]T["'`]\s*,\s*["'`] ["'`]\s*\)/,
-  /\.slice\(\s*0\s*,\s*16\s*\)/,
+  /\.\s*replace\s*\(\s*["'`]T["'`]\s*,\s*["'`] ["'`]\s*\)/g,
+  /\.\s*slice\s*\(\s*0\s*,\s*16\s*\)/g,
+  // An ISO stamp cut to its first ten characters shows the UTC date as the
+  // reader's date: past midnight UTC it reads as tomorrow in the Americas. A
+  // day key or a YYYY-MM-DD validation is fine and says so with UTC_DAY_OPT_OUT.
+  /\.\s*slice\s*\(\s*0\s*,\s*10\s*\)/g,
 ];
+
+// The marker comment a legitimate UTC day cut carries on its own line. Read
+// from the original line, since comments are stripped before matching.
+const UTC_DAY_OPT_OUT = "time-format: utc-day";
+const UTC_DAY_CUT = FORBIDDEN[FORBIDDEN.length - 1]!;
 
 // Files allowed to import the Chile clock, relative to dashboard/ui: the
 // intake page alone, whose reporters work on Chile's clock. Any other page
@@ -48,7 +59,7 @@ const FORBIDDEN = [
 const CHILE_CLOCK_USERS = new Set(["intake.tsx", "intake-model.ts", "intake-trail.ts"]);
 
 // An import, re-export or dynamic import whose path ends in chile-time.
-const CHILE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`][^"'`]*\bchile-time(?:\.tsx?)?["'`]/;
+const CHILE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`][^"'`]*\bchile-time(?:\.tsx?)?["'`]/g;
 
 /**
  * Blanks comments, keeping line numbers. Over-stripping (a `//` or `/*` inside
@@ -61,20 +72,33 @@ function stripComments(source: string): string {
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
-function offences(source: string): Array<{ line: number; text: string }> {
+type Hit = { line: number; text: string };
+
+/**
+ * The lines where a pattern's match starts, matched against the whole
+ * comment-stripped source so a call split over lines is still caught. One hit
+ * per line, however many matches start on it. `keep` filters a match by its
+ * line, for the opt-out marker.
+ */
+function hits(source: string, patterns: RegExp[], keep: (pattern: RegExp, original: string) => boolean = () => true): Hit[] {
   const original = source.split("\n");
-  return stripComments(source)
-    .split("\n")
-    .flatMap((line, index) =>
-      FORBIDDEN.some((pattern) => pattern.test(line)) ? [{ line: index + 1, text: original[index]!.trim() }] : [],
-    );
+  const stripped = stripComments(source);
+  const lines = new Set<number>();
+  for (const pattern of patterns) {
+    for (const match of stripped.matchAll(pattern)) {
+      const index = stripped.slice(0, match.index).split("\n").length - 1;
+      if (keep(pattern, original[index]!)) lines.add(index);
+    }
+  }
+  return [...lines].sort((a, b) => a - b).map((index) => ({ line: index + 1, text: original[index]!.trim() }));
 }
 
-function chileImports(source: string): Array<{ line: number; text: string }> {
-  const original = source.split("\n");
-  return stripComments(source)
-    .split("\n")
-    .flatMap((line, index) => (CHILE_IMPORT.test(line) ? [{ line: index + 1, text: original[index]!.trim() }] : []));
+function offences(source: string): Hit[] {
+  return hits(source, FORBIDDEN, (pattern, line) => pattern !== UTC_DAY_CUT || !line.includes(UTC_DAY_OPT_OUT));
+}
+
+function chileImports(source: string): Hit[] {
+  return hits(source, [CHILE_IMPORT]);
 }
 
 function sourceFiles(dir: string): string[] {
@@ -107,6 +131,25 @@ describe("time-format guard", () => {
     expect(offences('// at.slice(0, 16).replace("T", " ")')).toEqual([]);
   });
 
+  it("flags a call split over lines, on the line where it starts", () => {
+    expect(offences("const a = 1;\nconst s = d.toLocaleString\n();")).toEqual([
+      { line: 2, text: "const s = d.toLocaleString" },
+    ]);
+    expect(offences("const f = new Intl\n  .DateTimeFormat();")).toEqual([{ line: 1, text: "const f = new Intl" }]);
+    expect(offences("const s = at\n  .slice(0, 16);")).toEqual([{ line: 2, text: ".slice(0, 16);" }]);
+    expect(offences("/* d.toLocaleString\n() */\nconst x = 1;")).toEqual([]);
+    expect(offences("d.toLocaleString(); d.toLocaleDateString();")).toHaveLength(1);
+  });
+
+  it("flags the UTC day cut unless its line opts out", () => {
+    expect(offences("const day = at.slice(0, 10);")).toEqual([{ line: 1, text: "const day = at.slice(0, 10);" }]);
+    expect(offences("const day = at.slice( 0 ,10 );")).toHaveLength(1);
+    expect(offences("const day = at.slice(0, 10); // time-format: utc-day — the ledger's day key")).toEqual([]);
+    // The marker excuses only the day cut, not another offence on its line.
+    expect(offences("const s = d.toLocaleString(); // time-format: utc-day")).toHaveLength(1);
+    expect(offences("const sha = commit.slice(0, 7);")).toEqual([]);
+  });
+
   it("flags an import of the Chile clock in any form", () => {
     expect(chileImports('import { chileDateTime } from "./chile-time";')).toEqual([
       { line: 1, text: 'import { chileDateTime } from "./chile-time";' },
@@ -117,6 +160,7 @@ describe("time-format guard", () => {
     expect(chileImports('import "./chile-time";')).toHaveLength(1);
     expect(chileImports('import { timeFormat } from "./time-format";')).toEqual([]);
     expect(chileImports('// import { chileDate } from "./chile-time";')).toEqual([]);
+    expect(chileImports('const a = 1;\nimport { x }\n  from\n  "./chile-time";')).toEqual([{ line: 3, text: "from" }]);
   });
 
   it("finds the UI sources and every allowlisted file", () => {

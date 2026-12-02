@@ -8,9 +8,7 @@
  */
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
 import { EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
-import { browserTimeZone } from "./host-settings-model";
 import type { Read } from "./query-reads";
-import { timeFormat, type TimeFormat } from "./time-format";
 
 /** What the confirmation says before a sleep: the one thing an operator must know first. */
 export const SLEEP_EXPLANATION =
@@ -27,15 +25,8 @@ export type SleepState =
 /** How an instant reads in the banner; injected so a test does not depend on the host's locale. */
 export type FormatInstant = (iso: string) => string;
 
-// The fallback when no page formatter is passed: the browser's own zone,
-// through the one formatter (#135). The app always passes the page's
-// global-zone `tf.stamp`; this serves only a caller that does not. Built once,
-// on first use rather than at import, so importing never touches Intl.
-let cached: TimeFormat | null = null;
-const localTime: FormatInstant = (iso) => (cached ??= timeFormat(browserTimeZone())).stamp(iso);
-
 /** "Asleep since <time> — <why>", the why left out when none was given. */
-export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant = localTime): string {
+export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant): string {
   const since = view.since === null ? "" : ` since ${format(view.since)}`;
   return `Asleep${since}${view.why === null ? "" : ` — ${view.why}`}`;
 }
@@ -46,7 +37,7 @@ function stateOf(view: ProjectSleepView, format: FormatInstant): SleepState {
   return { kind: "asleep", since: view.since, why: view.why, by: view.by, line: asleepLine(view, format) };
 }
 
-export function sleepState(read: Read<ProjectSleepView>, format: FormatInstant = localTime): SleepState {
+export function sleepState(read: Read<ProjectSleepView>, format: FormatInstant): SleepState {
   if (read.state === "loading") return { kind: "hidden" };
   if (read.state === "ready") return stateOf(read.data, format);
   // A dashboard older than the route: nothing to offer, and nothing wrong to say.

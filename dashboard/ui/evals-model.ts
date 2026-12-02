@@ -235,7 +235,7 @@ export function buildPlan(form: RunForm, clerkRepos: readonly string[] = [], set
 function isDate(text: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const date = new Date(`${text}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text; // time-format: utc-day — validates a YYYY-MM-DD input, never shown
 }
 
 /** The arms, repeats, caps and judge panel every plan carries, whatever its source. */

@@ -163,7 +163,7 @@ export function railView({
   /** The selected project's own sleep, from the read its banner polls; health leaves that project out. */
   selectedSleep?: { since: string; why: string | null } | null;
   /** How the moon's "since" reads; injected so a test does not depend on the host's locale. */
-  formatInstant?: FormatInstant;
+  formatInstant: FormatInstant;
 }): RailView {
   const switcher = switcherView(projects, selected, rest, health);
   const marks = projectMarks(switcher.items.map((item) => item.id));
