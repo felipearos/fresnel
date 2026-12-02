@@ -743,6 +743,12 @@ it is.
      pushed on top. Step back as exit 4 says.
    - **merged** or **closed** — the operator has it. `case.ts drop <n>`,
      journal, `<ralph>DONE</ralph>`.
+   - **conflicting** — the PR conflicts with its base and no required check is
+     running. Do not rebase from here: leave the claim, journal it,
+     `<ralph>DONE</ralph>`; the next iteration takes it from §1.
+   - **missing-check** — a required check never reported while every check
+     that did has settled; the required list may be stale. Name the absent
+     check in the handoff note, leave the claim, journal, `<ralph>DONE</ralph>`.
    - **no-checks**, **timeout**, **unreadable**, **rounds-exhausted** — leave the
      claim, journal where it stands, `<ralph>DONE</ralph>`; the gate resumes the
      claim when CI has an answer. A head on which no required check ever

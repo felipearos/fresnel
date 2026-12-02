@@ -28,6 +28,23 @@
  * a concurrency group, the outcome is `queued`, naming the builds ahead of it,
  * rather than `timeout`. Anything the probe cannot answer leaves `timeout`.
  *
+ * Two CI waits end early, because nothing would change before the deadline;
+ * PR #127 waited out seven 25-minute waits on them:
+ *
+ *   conflicting    the PR conflicts with its base (`mergeStateStatus` DIRTY or
+ *                  `mergeable` CONFLICTING) for `--grace` polls with no required
+ *                  check running. GitHub Actions runs no pull_request workflow
+ *                  on a conflicting PR, so a required check stays absent until
+ *                  it is rebased.
+ *   missing-check  a required check is absent from the head for
+ *                  `--missing-polls` polls after every check that did report
+ *                  has settled: CI ran, but not under that name — usually a
+ *                  required list that went stale when the base branch renamed
+ *                  its checks.
+ *
+ * Both are judged only after the checks: a green or red head is still that.
+ * A conflict is judged before `no-checks`.
+ *
  * `--head <sha>` is the commit the session pushed. For a minute after a push
  * GitHub can still report the previous head, whose checks are green; a wait
  * that read those would hand the next session a false green. A head that
@@ -82,6 +99,8 @@ export type Outcome =
   | "closed"
   | "timeout"
   | "queued"
+  | "conflicting"
+  | "missing-check"
   | "unreadable";
 
 export type CheckState = "pass" | "fail" | "pending" | "skip";
@@ -106,6 +125,16 @@ export interface PrSnapshot {
    * counted, and the wait goes on to its deadline.
    */
   queueUnread?: string;
+  /** GitHub's `mergeStateStatus` (DIRTY, CLEAN, BLOCKED, UNKNOWN, …), null when unread. */
+  mergeStateStatus?: string | null;
+  /** GitHub's `mergeable` (MERGEABLE, CONFLICTING, UNKNOWN), null when unread. */
+  mergeable?: string | null;
+  /**
+   * Set when the read holds only the first page of the head's checks (the
+   * REST fallback, past 100 check runs or statuses). A check absent from it
+   * may still have reported, so a partial read never judges `missing-check`.
+   */
+  partial?: boolean;
 }
 
 export interface WaitResult {
@@ -127,6 +156,8 @@ export interface WaitResult {
 export const DEFAULT_CI_TIMEOUT_SECONDS = 1500;
 export const DEFAULT_QUEUE_TIMEOUT_SECONDS = 3600;
 export const DEFAULT_INTERVAL_SECONDS = 60;
+/** Five minutes at the default interval: long past the seconds CI takes to register its checks. */
+export const DEFAULT_MISSING_POLLS = 5;
 
 const FAILED_CONCLUSIONS = new Set([
   "FAILURE",
@@ -175,7 +206,10 @@ function labelNames(labels: readonly unknown[]): string[] | null {
   return names;
 }
 
-/** `gh pr view --json state,mergedAt,labels,headRefOid,statusCheckRollup`, or null. */
+/** A GraphQL enum value as read, or null for anything that is not a string. */
+const enumValue = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** `gh pr view --json state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus`, or null. */
 export function parseSnapshot(raw: string): PrSnapshot | null {
   let parsed: unknown;
   try {
@@ -184,7 +218,10 @@ export function parseSnapshot(raw: string): PrSnapshot | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { state, mergedAt, labels, headRefOid, statusCheckRollup } = parsed as Record<string, unknown>;
+  const { state, mergedAt, labels, headRefOid, statusCheckRollup, mergeable, mergeStateStatus } = parsed as Record<
+    string,
+    unknown
+  >;
   if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") return null;
   if (!Array.isArray(labels)) return null;
   const names = labelNames(labels);
@@ -200,7 +237,38 @@ export function parseSnapshot(raw: string): PrSnapshot | null {
     labels: names,
     head: text(headRefOid) ?? "",
     checks,
+    // Absent stays absent: a read that did not ask for them says nothing about a conflict.
+    ...(mergeable !== undefined ? { mergeable: enumValue(mergeable) } : {}),
+    ...(mergeStateStatus !== undefined ? { mergeStateStatus: enumValue(mergeStateStatus) } : {}),
   };
+}
+
+/**
+ * Whether GitHub reads the PR as conflicting with its base. UNKNOWN is never a
+ * conflict: GitHub computes mergeability lazily, and a fresh push reads UNKNOWN
+ * for a while.
+ */
+export function isConflicting(snapshot: Pick<PrSnapshot, "mergeStateStatus" | "mergeable">): boolean {
+  return snapshot.mergeStateStatus === "DIRTY" || snapshot.mergeable === "CONFLICTING";
+}
+
+/**
+ * The required checks absent from the head once CI has run without them, or
+ * null when that does not hold. Absent means no check of that name at all — a
+ * pending one is CI at work. "Run without them" means some check reported and
+ * every reported check has settled: a CI that is still working may create a
+ * required check late (a job that `needs:` another, a step a pipeline upload
+ * adds), and calling that stale would send a session to rewrite a correct
+ * list. A check that never settles (a merge queue's own) leaves it null, and
+ * the wait runs to its deadline as before. A required check that did report
+ * counts as one that ran, so one stale name beside a valid one is caught.
+ */
+export function absentRequired(checks: readonly Check[], required: readonly string[]): string[] | null {
+  if (required.length === 0 || checks.length === 0) return null;
+  if (checks.some((check) => check.state === "pending")) return null;
+  const names = new Set(checks.map((check) => check.name));
+  const absent = required.filter((name) => !names.has(name));
+  return absent.length > 0 ? absent : null;
 }
 
 /**
@@ -234,6 +302,8 @@ export interface Options {
   queueTimeoutSeconds: number;
   intervalSeconds: number;
   gracePolls: number;
+  /** CI polls a required check may stay absent while others report; DEFAULT_MISSING_POLLS when absent. */
+  missingPolls?: number;
   labels: Labels;
   /** How the PR merges; absent is Mergify, the behaviour from before `mergeMethod`. */
   method?: MergeMethod;
@@ -241,7 +311,7 @@ export interface Options {
 
 const USAGE =
   "usage: pr-wait.ts <pr> [--mode ci|merge] [--head sha] [--repo owner/name] [--required name]... " +
-  "[--ci-timeout s] [--queue-timeout s] [--interval s] [--grace polls] [--method mergify|github-queue|direct]";
+  "[--ci-timeout s] [--queue-timeout s] [--interval s] [--grace polls] [--missing-polls polls] [--method mergify|github-queue|direct]";
 
 const requiredFromEnv = (): string[] =>
   (process.env.RALPH_REQUIRED_CHECKS ?? "")
@@ -308,14 +378,16 @@ export function parseArgs(argv: string[]): Options | string {
       case "--ci-timeout":
       case "--queue-timeout":
       case "--interval":
-      case "--grace": {
+      case "--grace":
+      case "--missing-polls": {
         const parsed = number(arg, value);
         if (typeof parsed === "string") return parsed;
         take();
         if (arg === "--ci-timeout") options.ciTimeoutSeconds = parsed;
         else if (arg === "--queue-timeout") options.queueTimeoutSeconds = parsed;
         else if (arg === "--interval") options.intervalSeconds = parsed;
-        else options.gracePolls = parsed;
+        else if (arg === "--grace") options.gracePolls = parsed;
+        else options.missingPolls = parsed;
         break;
       }
       default:
@@ -419,7 +491,18 @@ export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: s
     });
     if (check !== null) checks.push(check);
   }
-  return { state, mergedAt, labels: names, head, checks };
+  // One page holds 100 check runs and 100 statuses; `total_count` says how
+  // many there are. A truncated page is kept for green/red, but cannot prove
+  // a required check absent.
+  const runsTotal = typeof runs.total_count === "number" ? runs.total_count : 0;
+  const statusTotal = typeof status.total_count === "number" ? status.total_count : 0;
+  const partial = runsTotal > runs.check_runs.length || statusTotal > status.statuses.length;
+  // REST spells mergeable_state lowercase, and mergeable as a boolean: false
+  // is a conflict, null is GitHub still computing it.
+  const mergeStateStatus = upper(pull.mergeable_state);
+  const mergeable =
+    pull.mergeable === false ? "CONFLICTING" : pull.mergeable === true ? "MERGEABLE" : "UNKNOWN";
+  return { state, mergedAt, labels: names, head, checks, mergeStateStatus, mergeable, ...(partial ? { partial } : {}) };
 }
 
 /** The same snapshot over REST, which has its own quota. */
@@ -490,7 +573,7 @@ export function readSnapshot(
 }
 
 function readPrSnapshot(pr: string, repo: string | null, gh: Gh): Read {
-  const args = ["pr", "view", pr, "--json", "state,mergedAt,labels,headRefOid,statusCheckRollup"];
+  const args = ["pr", "view", pr, "--json", "state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus"];
   if (repo !== null) args.push("--repo", repo);
   const got = call(gh, args);
   if (!got.ok) {
@@ -522,6 +605,9 @@ export async function wait(
   const queue: Progress = { polls: 0, sawQueued: false };
   let ciPolls = 0;
   let mismatchPolls = 0;
+  let conflictPolls = 0;
+  let missingPolls = 0;
+  const missingLimit = options.missingPolls ?? DEFAULT_MISSING_POLLS;
   let failures = 0;
   let last: PrSnapshot | null = null;
   const elapsed = (): number => Math.round((Date.now() - started) / 1000);
@@ -566,6 +652,8 @@ export async function wait(
 
       if (mode === "ci" && isQueued(snapshot, options.labels)) {
         mode = "merge";
+        conflictPolls = 0;
+        missingPolls = 0;
         deadline = Date.now() + options.queueTimeoutSeconds * 1000;
         console.error(`pr-wait: #${options.pr} entered the queue — waiting for the merge instead`);
       }
@@ -588,6 +676,8 @@ export async function wait(
         }
       } else if (options.head !== null && snapshot.head !== options.head) {
         mismatchPolls += 1;
+        conflictPolls = 0;
+        missingPolls = 0;
         console.error(`pr-wait: #${options.pr} head is ${snapshot.head.slice(0, 12)}, expected ${options.head.slice(0, 12)}`);
         if (mismatchPolls >= options.gracePolls) {
           return result(
@@ -608,7 +698,37 @@ export async function wait(
           const failed = checks.filter((check) => check.state === "fail").map((check) => check.name);
           return result("red", `failed: ${failed.join(", ")}`);
         }
+        // Still waiting: end early when nothing will change before the deadline.
+        // A conflict is judged before `no-checks`: with no required list, a
+        // conflicting PR that runs no workflow has no checks at all, and its
+        // answer is a rebase, not a pipeline to diagnose. Only while no judged
+        // check is really running: a CI that builds the branch whatever its
+        // merge state (Buildkite) gets to finish rather than be thrown away.
+        const running = checks.some(
+          (check) => check.state === "pending" && snapshot.checks.some((reported) => reported.name === check.name),
+        );
+        conflictPolls = isConflicting(snapshot) && !running ? conflictPolls + 1 : 0;
+        if (conflictPolls > 0 && conflictPolls >= options.gracePolls) {
+          return result(
+            "conflicting",
+            `the PR conflicts with its base (mergeStateStatus ${snapshot.mergeStateStatus ?? "unread"}, ` +
+              `mergeable ${snapshot.mergeable ?? "unread"}) and no required check is running: ` +
+              "rebase it onto the base",
+          );
+        }
         if (verdict === "no-checks") return result("no-checks", `no checks reported on the head after ${ciPolls} polls`);
+        // A partial read cannot prove a check absent; it neither judges nor counts.
+        const absent = snapshot.partial === true ? null : absentRequired(snapshot.checks, options.required);
+        missingPolls = absent === null ? 0 : missingPolls + 1;
+        if (absent !== null && missingPolls >= missingLimit) {
+          const reported = snapshot.checks.map((check) => check.name);
+          return result(
+            "missing-check",
+            `required check(s) ${absent.join(", ")} never reported on the head after ${missingPolls} polls, ` +
+              `while ${reported.join(", ")} did; the required list may be stale — compare it with the base ` +
+              "branch's .ralph/config.json requiredChecks",
+          );
+        }
       }
     }
 
