@@ -2608,6 +2608,9 @@ export interface ConnectorView {
    * Linear or Jira the config does not choose whose credential is stored on
    * this host all the same (a setup PR still open, or one taken back out):
    * it holds a switch to the other tracker and can still be disconnected.
+   * Vercel, Buildkite and Slack: this project's connector store holds its
+   * file (for Slack, the pre-store settings file counts too), read or not,
+   * so its Disconnect can still remove it.
    */
   stored?: boolean;
 }

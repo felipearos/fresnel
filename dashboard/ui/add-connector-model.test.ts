@@ -43,6 +43,8 @@ import {
   tokenProblems,
   tokenRemoveNotice,
   VERCEL_NOT_CHOSEN,
+  BUILDKITE_NOT_CHOSEN,
+  slackSettingsFree,
   vercelRequest,
   ALREADY_CONFIGURED,
   EMPTY_SENTRY,
@@ -425,22 +427,29 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
   const refused: ProposeProjectResult = { outcome: "refused", why: "a settings PR is already open" };
   const failed: ProposeProjectResult = { outcome: "pr-failed", why: "gh pr create failed" };
 
-  it("Vercel: Add with a verifier reading it, unavailable without one, Disconnect once connected", () => {
+  it("Vercel: Add with a verifier reading it, unavailable without one, Disconnect once connected or stored", () => {
     expect(card("vercel", { detail: "the verifier reads Vercel deploys but its token is missing" })).toMatchObject({ action: "add", disconnectable: false });
     expect(card("vercel", notChosen("the verifier does not read Vercel deploys"))).toMatchObject({ action: "unavailable", reason: VERCEL_NOT_CHOSEN, disconnectable: false });
     expect(card("vercel", { state: "connected", as: "acme-team" })).toMatchObject({ action: "added", disconnectable: true });
+    // A token stored but read by nothing can still be removed.
+    expect(card("vercel", { ...notChosen("the verifier does not read Vercel deploys"), stored: true })).toMatchObject({ action: "unavailable", disconnectable: true });
+    expect(card("vercel", { state: "unknown", detail: "the token was refused", stored: true })).toMatchObject({ action: "add", disconnectable: true });
   });
 
-  it("Buildkite: Add whatever the config says, Disconnect once connected", () => {
+  it("Buildkite: Add with a required check on a Buildkite pipeline, unavailable without one, Disconnect once connected or stored", () => {
     expect(card("buildkite", { detail: "the read token is missing" })).toMatchObject({ action: "add", disconnectable: false });
-    expect(card("buildkite", notChosen("no required check is a Buildkite pipeline"))).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("buildkite", notChosen("no required check is a Buildkite pipeline"))).toMatchObject({ action: "unavailable", reason: BUILDKITE_NOT_CHOSEN, disconnectable: false });
+    expect(BUILDKITE_NOT_CHOSEN).toBe("No required check runs on Buildkite: add the buildkite/<pipeline> check to the project's requiredChecks first");
     expect(card("buildkite", { state: "connected", as: "acme" })).toMatchObject({ action: "added", disconnectable: true });
+    expect(card("buildkite", { ...notChosen("no required check is a Buildkite pipeline"), stored: true })).toMatchObject({ action: "unavailable", disconnectable: true });
   });
 
-  it("Slack: Add until connected, Disconnect when connected or chosen", () => {
+  it("Slack: Add until connected, Disconnect when connected, chosen or stored", () => {
     expect(card("slack", notChosen("the project's config does not list slack under plugins"))).toMatchObject({ action: "add", disconnectable: false });
     expect(card("slack", { detail: "no Slack settings are stored on this host" })).toMatchObject({ action: "add", disconnectable: true });
     expect(card("slack", { state: "connected", as: "#ops" })).toMatchObject({ action: "added", disconnectable: true });
+    // Not chosen but stored: its {slack:false} is refused as nothing to change, so Disconnect removes the settings.
+    expect(card("slack", { ...notChosen("the project's config does not list slack under plugins"), stored: true })).toMatchObject({ action: "add", disconnectable: true });
   });
 
   it("GitHub Actions: unavailable with no workflow, a panel while gh is signed out, Disconnect once connected", () => {
@@ -459,6 +468,11 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
   });
 
   it("Qodo: unavailable without its prompt step, Add when switched off, Disconnect once connected", () => {
+    // A detail with both reasons (switched off and no prompt step) still holds Add: the prompt step comes first.
+    expect(card("qodo", notChosen(`the project's config turns Qodo's review wait off (qodo.enabled is false); the prompt fragment .ralph/prompt.md ${QODO_NO_STEP}`))).toMatchObject({
+      action: "unavailable",
+      reason: QODO_NEEDS_STEP,
+    });
     expect(card("qodo", notChosen(`the prompt fragment .ralph/prompt.md ${QODO_NO_STEP}`))).toMatchObject({ action: "unavailable", reason: QODO_NEEDS_STEP, disconnectable: false });
     expect(card("qodo", notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)"))).toMatchObject({ action: "add", disconnectable: false });
     expect(card("qodo", { state: "connected" })).toMatchObject({ action: "added", disconnectable: true });
@@ -516,7 +530,12 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(tokenRemoveNotice(null, "Network down").text).toContain("Network down");
   });
 
-  it("keeps Slack's settings when the PR switching it off did not settle", () => {
+  it("frees Slack's settings only when the base branch already has Slack off", () => {
+    expect(slackSettingsFree(nothing)).toBe(true);
+    for (const result of [proposed, reused, refused, failed, null]) expect(slackSettingsFree(result)).toBe(false);
+  });
+
+  it("keeps Slack's settings when the PR switching it off was not opened or refused", () => {
     expect(slackDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
     expect(slackDisconnectNotice(null, null).text).toContain("stored settings are kept");
     expect(slackDisconnectNotice(refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
@@ -524,18 +543,25 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(slackDisconnectNotice(failed, null)).toMatchObject({ tone: "warn", text: expect.stringContaining("stored settings are kept") });
   });
 
-  it("links Slack's PR and says what became of its settings once it settled", () => {
-    expect(slackDisconnectNotice(proposed, { removed: true })).toEqual({
+  it("keeps Slack's settings while the PR switching it off is open, linking it", () => {
+    expect(slackDisconnectNotice(proposed, null)).toEqual({
       tone: "warn",
-      text: "Opened the PR switching Slack off: the loops stop notifying once it merges and they restart. Removed the stored settings.",
+      text: "Opened the PR switching Slack off. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
       url: PR.url,
     });
-    expect(slackDisconnectNotice(reused, { removed: false })).toMatchObject({ tone: "warn", url: PR.url, text: expect.stringContaining("No settings were stored on this host.") });
-    expect(slackDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Slack is already off in the project config. Removed the stored settings." });
-    expect(slackDisconnectNotice(proposed, { ok: false, message: "store unreadable" })).toMatchObject({
-      tone: "bad",
+    expect(slackDisconnectNotice(reused, null)).toEqual({
+      tone: "warn",
+      text: "The PR switching Slack off is already open. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
       url: PR.url,
-      text: expect.stringContaining("The stored settings were not removed: store unreadable"),
+    });
+  });
+
+  it("says what became of Slack's settings once the base branch has it off", () => {
+    expect(slackDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Slack is already off in the project config. Removed the stored settings." });
+    expect(slackDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Slack is already off in the project config. No settings were stored on this host." });
+    expect(slackDisconnectNotice(nothing, { ok: false, message: "store unreadable" })).toEqual({
+      tone: "bad",
+      text: "Slack is already off in the project config. The stored settings were not removed: store unreadable",
     });
     expect(slackDisconnectNotice(nothing, null, "timed out")).toMatchObject({ tone: "bad", text: expect.stringContaining("timed out") });
   });

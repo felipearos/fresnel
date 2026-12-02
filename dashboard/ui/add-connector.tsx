@@ -15,8 +15,9 @@
  *
  * Vercel, Buildkite and Slack (#162) test and store their token like Sentry;
  * a Slack the config does not list under plugins then opens the PR listing
- * it, and its Disconnect opens the PR switching it off before the stored
- * settings go. GitHub Actions rides on this host's gh login and stores
+ * it, and its Disconnect opens the PR switching it off, keeping the stored
+ * settings while the loops may still read them; they are removed by a
+ * Disconnect once the base branch has Slack off. GitHub Actions rides on this host's gh login and stores
  * nothing; Qodo is a switch in the project config. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *
@@ -58,6 +59,7 @@ import {
   SLACK_OFF_BODY,
   SLACK_ON_BODY,
   slackDisconnectNotice,
+  slackSettingsFree,
   slackProblems,
   slackRequest,
   tokenProblems,
@@ -658,7 +660,7 @@ const CONFIRM: Record<string, string> = {
   doppler: "Open the PR taking Doppler out of the project config?",
   vercel: "Remove the stored Vercel token from this host?",
   buildkite: "Remove the stored Buildkite tokens from this host?",
-  slack: "Open the PR switching Slack off, then remove its stored settings?",
+  slack: "Open the PR switching Slack off? Its stored settings go once the base branch has it off.",
   "github-actions": GITHUB_ACTIONS_LOGOUT,
   qodo: "Open the PR turning Qodo's review wait off?",
 };
@@ -671,8 +673,9 @@ const CONFIRM: Record<string, string> = {
  * credential while it is open; only when the base branch already reads no
  * Linear or Jira tracker is the credential removed. Doppler and Qodo: the
  * PR alone, there is no token. Vercel and Buildkite: the stored token
- * removed. Slack: the PR switching it off and, only once that settled, the
- * stored settings removed. GitHub Actions: a notice, no request.
+ * removed. Slack: the PR switching it off, keeping the stored settings while
+ * it is open; only when the base branch already has Slack off are they
+ * removed. GitHub Actions: a notice, no request.
  */
 function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
@@ -708,7 +711,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   const slack = async () => {
     const out = await remove.send<ProposeProjectResult>(SLACK_OFF_BODY, {}, CONNECTOR_ROUTE);
     const result = out.ok ? out.value : null;
-    if (result === null || !configSettled(result)) {
+    if (!slackSettingsFree(result)) {
       onNotice(slackDisconnectNotice(result, null, out.ok ? null : noticeText(out.error)));
       return;
     }
