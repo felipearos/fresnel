@@ -1955,7 +1955,7 @@ done, then `report`, then `act`.
 `vercel` (`project` required, `team` optional), `github-deployments`
 (`environment`, default `production`) or `netlify` (`site` required: the site
 id or its `*.netlify.app` name; #164). A Netlify source reads the site's ready
-production deploys (`RALPH_VERIFIER_NETLIFY_TOKEN`), walking back at most five
+production deploys with the verifier's Netlify token, walking back at most five
 pages of 50 to the merge, since Netlify's list has no `since` filter; past that
 the read says it cannot tell rather than time check-ins from a later deploy. `checkIns` are hours after the deploy,
 strictly ascending, none past `windowHours`; a `windowHours` under 24 needs its
@@ -2717,7 +2717,7 @@ host instead of the secrets manager, in
 file is refused). Each stored field stands in for one role secret: Sentry's
 `token` for `RALPH_SENTINEL_SENTRY_TOKEN`, PostHog's for
 `RALPH_SENTINEL_POSTHOG_TOKEN` (#163), Vercel's for the verifier's
-Vercel token, Netlify's for `RALPH_VERIFIER_NETLIFY_TOKEN` (#164), Buildkite's `token` and `retryToken` for
+Vercel token, Netlify's for the verifier's Netlify token (#164), Buildkite's `token` and `retryToken` for
 `RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
 for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
 `save` keeps it: Sentry and PostHog with the sentinel's own check (refusing
