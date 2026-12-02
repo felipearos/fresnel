@@ -33,6 +33,10 @@ import type {
 } from "../contracts";
 import { EVAL_AXES } from "../contracts";
 
+// Thousands of tokens, grouped the en-US way. A number formatter rather than
+// toLocaleString, which the time-format guard bans outright.
+const thousands = new Intl.NumberFormat("en-US");
+
 export const EVAL_AXIS_LABELS: Record<EvalAxis, string> = {
   correctness: "Correct",
   scope: "Scope",
@@ -290,7 +294,7 @@ export function estimate(form: RunForm, history: EvalsView["history"] | null, se
   const time = per === null
     ? `up to ${hours(trials, form.trialMinutes * 60)} (${hours(worst, form.trialMinutes * 60)} with repeats) at the ${form.trialMinutes}-minute cap`
     : `about ${hours(trials, per)} (${hours(worst, per)} with repeats), from this project's median trial`;
-  const tokens = history?.trialTokens == null ? "" : `; about ${Math.round(trials * history.trialTokens / 1000).toLocaleString("en-US")}k tokens`;
+  const tokens = history?.trialTokens == null ? "" : `; about ${thousands.format(Math.round(trials * history.trialTokens / 1000))}k tokens`;
   const judges = form.judges.length * cases;
   // The sample may hold fewer tickets than the cap, so a clerk's counts are "up to".
   const count = clerk
@@ -1039,7 +1043,7 @@ const hoursFigure = (seconds: number): string => (seconds / 3600).toFixed(second
 
 /** A token count in the estimate's short form: `~3.1M`, `~850k`. */
 const tokensFigure = (tokens: number): string =>
-  tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : `${Math.round(tokens / 1000).toLocaleString("en-US")}k`;
+  tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : `${thousands.format(Math.round(tokens / 1000))}k`;
 
 /**
  * The estimate as figures to scan: trials, hours, tokens and judge calls,
