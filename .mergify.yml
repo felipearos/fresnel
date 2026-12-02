@@ -1,0 +1,22 @@
+# Merge queue: loops comment `@mergifyio queue` once CI and Qodo's gate pass
+# (.ralph/config.json `mergeMethod: mergify`). PRs that queue together are
+# tested once as a batch, then merged, instead of each re-running CI on main.
+# CI is fast (~6 min), so the batch waits only 30 s to fill.
+merge_queue:
+  max_parallel_checks: 1
+  queued_label: queued
+  dequeued_label: dequeued
+
+queue_rules:
+  - name: main
+    queue_conditions:
+      - base = main
+      - -draft
+      - -conflict
+      - check-success = buildkite/software-factory
+    merge_conditions:
+      - check-success = buildkite/software-factory
+    merge_method: squash
+    batch_size: 5
+    batch_max_wait_time: 30 s
+    checks_timeout: 30 min

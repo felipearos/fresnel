@@ -34,5 +34,6 @@ Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
   cannot register.
 - GitHub settings: **Build pull requests from third-party forked repositories
   is OFF.** The repository is public and jobs run with the operator's home.
-- Skip and cancel superseded builds on every branch but `main`: each merge
-  keeps its own result.
+- Skip and cancel superseded builds on every branch, `main` included: the
+  merge queue (`.mergify.yml`) already tested each batch, so `main` only
+  needs its newest commit checked.
