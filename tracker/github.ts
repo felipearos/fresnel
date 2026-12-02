@@ -19,6 +19,7 @@ import {
   type RateLimitSignal,
   type RetryBudget,
 } from "../frontier/github-rate-limit";
+import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
 import { CommandError, run } from "./command";
 import {
   TrackerIssueNotFoundError,
@@ -202,6 +203,11 @@ export interface GithubTrackerOptions {
   gh?: (args: string[]) => Promise<string>;
   /** Reads. Defaults to `gh` with the frontier's rate-limit retry and budget. */
   read?: (args: string[]) => Promise<string>;
+  /**
+   * Where `closedIssues` keeps its last answer, so a read only asks for what
+   * changed since (#115). Absent, every call is the full read, as before.
+   */
+  closedCensus?: ClosedCensusStore;
 }
 
 /** `gh` with the rate-limit retry every frontier read gets, sharing one budget per adapter. */
@@ -269,6 +275,43 @@ interface GhIssueView {
   /** `COMPLETED`, `NOT_PLANNED` or `DUPLICATE` once closed; null or empty while open. */
   stateReason?: string | null;
   comments: (IssueComment & { author?: { login: string } | null })[];
+}
+
+/** Rows per page of the REST listing the closed census's delta reads; GitHub's maximum. */
+const DELTA_PAGE_SIZE = 100;
+
+/**
+ * Issues of any state updated since `since`, from the REST listing, not
+ * `--search`: search answers from an index that lags writes, so a child
+ * closed seconds ago could be missing and its spec staffed in the gap. The
+ * listing reads what the full read reads. It returns pull requests too,
+ * which are dropped here.
+ *
+ * Paged by hand rather than with `--paginate`, which reads every page before
+ * anyone can count them: once the listing reaches the census bound the delta
+ * is no cheaper than the full read it falls back to, so it stops there and
+ * throws, and the caller reads in full (#115).
+ */
+async function readClosedCensusDelta(
+  read: (args: string[]) => Promise<string>,
+  apiRepo: string,
+  since: string,
+  limit: number,
+): Promise<ClosedCensusDeltaIssue[]> {
+  const rows: ClosedCensusDeltaIssue[] = [];
+  const pages = Math.ceil(limit / DELTA_PAGE_SIZE);
+  for (let page = 1; page <= pages; page++) {
+    const listing = JSON.parse(
+      await read(["api", `repos/${apiRepo}/issues?state=all&since=${since}&per_page=${DELTA_PAGE_SIZE}&page=${page}`]),
+    ) as unknown;
+    if (!Array.isArray(listing)) throw new Error("closed-census: the issue listing is not a list");
+    for (const row of listing as { number: number; title: string; body: string | null; state: string; pull_request?: unknown }[]) {
+      if (row.pull_request != null) continue;
+      rows.push({ number: row.number, title: row.title, body: row.body ?? "", state: row.state });
+    }
+    if (listing.length < DELTA_PAGE_SIZE) return rows;
+  }
+  throw new Error(`closed-census: ${limit} or more issues and pull requests changed since ${since}`);
 }
 
 export function createGithubTracker(options: GithubTrackerOptions): Tracker {
@@ -354,18 +397,32 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       }));
     },
 
-    closedIssues: () =>
-      readJson<TrackerClosedIssue[]>([
-        "issue",
-        "list",
-        ...repoFlag,
-        "--state",
-        "closed",
-        "--limit",
-        String(CLOSED_ISSUE_CENSUS_LIMIT),
-        "--json",
-        "number,title,body",
-      ]),
+    closedIssues: () => {
+      const full = (): Promise<TrackerClosedIssue[]> =>
+        readJson<TrackerClosedIssue[]>([
+          "issue",
+          "list",
+          ...repoFlag,
+          "--state",
+          "closed",
+          "--limit",
+          String(CLOSED_ISSUE_CENSUS_LIMIT),
+          "--json",
+          "number,title,body",
+        ]);
+      const store = options.closedCensus;
+      if (store === undefined) return full();
+      return syncClosedIssues({
+        store,
+        // Unpinned, gh picks the repository from GH_REPO before the checkout's
+        // remote, and the cache sits in the checkout: a run under another
+        // GH_REPO must not read this one's census as its own.
+        scope: pinned ? repo : (process.env.GH_REPO ?? ""),
+        full,
+        delta: (since) => readClosedCensusDelta(read, apiRepo, since, CLOSED_ISSUE_CENSUS_LIMIT),
+        limit: CLOSED_ISSUE_CENSUS_LIMIT,
+      });
+    },
 
     async issue(number): Promise<TrackerIssueDetail> {
       const view = await readJson<GhIssueView>(

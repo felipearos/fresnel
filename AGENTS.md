@@ -42,7 +42,9 @@ of the live loops, so it must also pass on a loaded machine.
 - `tracker/`, `tracker.ts` — the `Tracker` interface every issue read and write
   goes through (GitHub today; Linear and Jira per #330), its in-memory fake and
   shared contract suite, and the CLI bash and the prompts call instead of
-  `gh issue`. Linear/Jira credentials live on the host, never in `.ralph/`.
+  `gh issue`. `tracker/closed-census.ts` caches GitHub's closed-issue census
+  in git's common directory and refreshes it by delta (#115). Linear/Jira
+  credentials live on the host, never in `.ralph/`.
 - `reporter/` — the `Reporter` interface the sentinel (#678) reads error
   reporters through (Sentry today), shaped like `tracker/`: its in-memory fake,
   shared contract suite and the Sentry adapter, tested over an emulated API.
