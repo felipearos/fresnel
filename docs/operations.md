@@ -107,7 +107,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `worktreeSetup` | optional; the ordered steps a new agent worktree runs right after `git worktree add`, e.g. `[{ "name": "install", "command": "bun install --frozen-lockfile", "timeoutSeconds": 120, "installsDependencies": true }]`. `name` is kebab-case and unique, `command` one line; `timeoutSeconds` (1–150, default 120) and `installsDependencies` (default false) are optional. Every step's limit, defaults included, may sum to at most 150 s: the dashboard runs the steps inside the Add agent / Create checkout request, alongside its fetch, roster edit, push and PR, and its server times out an idle request at 255 s. Absent means `[]`, and a worktree is made exactly as before. Add agent and Create checkout run the steps in the new worktree, with the main checkout's path in their environment, so a step can copy an untracked env file from it (`dashboard/README.md` names the variable); the first step that fails or times out stops the rest and keeps the worktree, and the agent's page has Rerun setup. With an `installsDependencies` step, the readiness checklist's dependencies item reads that step's recorded result (`.ralph/logs/worktree-setup.json` in the worktree) instead of looking for `node_modules` (see `dashboard/README.md`) |
 
 Unknown keys are refused, not ignored. Check a config with
-`bun ~/ralph/project-config.ts --json`.
+`bun ~/ralph/loop/project-config.ts --json`.
 
 `displayName`, `baseBranch`, `gates`, `requiredChecks`, `refuseFiles` and
 `worktreeSetup` are the keys the dashboard's Settings page may change.
@@ -119,7 +119,7 @@ commit; the Settings page runs it to open a config pull request
 
 ```bash
 echo '{ "baseBranch": "dev" }' |
-  bun ~/ralph/project-config.ts --set-project --at origin/main
+  bun ~/ralph/loop/project-config.ts --set-project --at origin/main
 ```
 
 A loop reads the config once, at start: after the change merges, restart the
@@ -132,7 +132,7 @@ Fragments are split into sections with `<!-- ralph:section NAME -->` markers;
 the harness templates place each section with a `{{PROJECT_PROMPT_NAME}}` /
 `{{PROJECT_CODER_NAME}}` placeholder (text before the first marker fills
 `{{PROJECT_PROMPT}}`). A section the template does not place is refused rather
-than silently dropped. `bun ~/ralph/models.ts --render-prompt ~/ralph/prompt.md`
+than silently dropped. `bun ~/ralph/models/models.ts --render-prompt ~/ralph/prompt.md`
 prints the fully rendered prompt for the project you are standing in.
 
 One fragment carries every role's guidance, namespaced by a prefix the role
@@ -341,9 +341,9 @@ triager's `tria-wip` keeps coders off an issue and a coder's `-wip` keeps the
 triager off.
 
 ```bash
-bun ~/ralph/project-config.ts --json             # each loop's role, under `roster`
-bun ~/ralph/project-config.ts --role-of tria     # one loop's role
-bun ~/ralph/project-config.ts --add-loop tria --role triager
+bun ~/ralph/loop/project-config.ts --json             # each loop's role, under `roster`
+bun ~/ralph/loop/project-config.ts --role-of tria     # one loop's role
+bun ~/ralph/loop/project-config.ts --add-loop tria --role triager
 ```
 
 `--add-loop` without `--role` writes a bare string rather than an object, so a
@@ -386,7 +386,7 @@ unreadable one is an error rather than some other role's template quietly
 rendered in its place.
 
 ```bash
-bun ~/ralph/models.ts --render-prompt --role triager
+bun ~/ralph/models/models.ts --render-prompt --role triager
 ```
 
 ### Stages and the lineup
@@ -407,8 +407,8 @@ the per-role lists. Either form of the question answers with this loop's whole
 label set:
 
 ```bash
-RALPH_LOOP_NAME=tria bun ~/ralph/preflight.ts --labels
-bun ~/ralph/preflight.ts --labels --loop tria --role triager   # before it is rostered
+RALPH_LOOP_NAME=tria bun ~/ralph/loop/preflight.ts --labels
+bun ~/ralph/loop/preflight.ts --labels --loop tria --role triager   # before it is rostered
 ```
 
 ### The triager's guardrails
@@ -443,7 +443,7 @@ bun ~/ralph/preflight.ts --labels --loop tria --role triager   # before it is ro
   stricter, or says nothing about migrations, keeps today's behaviour: an
   unstated path is no path, and every migration is a person's.
 - **It applies exactly one difficulty label per ticket**, from the project's
-  Jav vocabulary (`bun ~/ralph/jav.ts --json`, never invented), saying why for
+  Jav vocabulary (`bun ~/ralph/models/jav.ts --json`, never invented), saying why for
   each; when unsure it routes hard, and it never removes a difficulty label it
   did not set. That one is its prompt's rule rather than the validator's, which
   fences the vocabulary and not the count.
@@ -1431,7 +1431,7 @@ none:
 }
 ```
 
-`bun ~/ralph/models.ts --list --role clerk` shows both; the supervisor log's
+`bun ~/ralph/models/models.ts --list --role clerk` shows both; the supervisor log's
 `models —` line names it, and each code-context iteration logs
 `iteration N is code context OAI-62 — prompts/clerk-code-context.md on <model>`.
 `RALPH_MODEL_CODE_CONTEXT`, `RALPH_RUNNER_CODE_CONTEXT` and
@@ -1495,7 +1495,7 @@ chain against fakes.
    a duplicate, rejected, or closed as Won't Do, Won't Fix, Duplicate, Cannot
    Reproduce or Descartado is **noise**. It only reads, so it runs in shadow
    too, and a Jira failure is a note in the supervisor log and a retry at the
-   next poll, never a stop. `bun ~/ralph/clerk-metrics.ts [--json] [--by
+   next poll, never a stop. `bun ~/ralph/clerk/clerk-metrics.ts [--json] [--by
    reporter|app|week] [--since YYYY-MM-DD]` summarises the ledger
    (`<git-common-dir>/ralph/clerk/<loop>.metrics.jsonl`). A live clerk also
    tells the reporter: a confirmed ticket closed as
@@ -1640,7 +1640,7 @@ person on the board is the review.
    a duplicate, rejected, or closed as Won't Do, Won't Fix, Duplicate, Cannot
    Reproduce or Descartado is **noise**. It only reads, so it runs in shadow
    too, and a Jira failure is a note in the supervisor log and a retry at the
-   next poll, never a stop. `bun ~/ralph/clerk-metrics.ts [--json] [--by
+   next poll, never a stop. `bun ~/ralph/clerk/clerk-metrics.ts [--json] [--by
    reporter|app|week] [--since YYYY-MM-DD]` summarises the ledger
    (`<git-common-dir>/ralph/clerk/<loop>.metrics.jsonl`). A live clerk also
    tells the reporter: a confirmed ticket closed as
@@ -1879,7 +1879,7 @@ project has set, not only `mode`:
 
 ```bash
 echo '{ "mode": "report", "checkIns": [1, 6, 24], "trafficFloor": true }' |
-  bun ~/ralph/project-config.ts --set-verifier --at origin/main
+  bun ~/ralph/loop/project-config.ts --set-verifier --at origin/main
 ```
 
 which prints the whole config, validated, ready to commit. No restart is
@@ -2029,7 +2029,7 @@ only `mode`:
 
 ```bash
 echo '{ "mode": "file", "minEvents": 10, "minUsers": 2, "maxPerDay": 5, "lookbackHours": 24 }' |
-  bun ~/ralph/project-config.ts --set-sentinel --at origin/main
+  bun ~/ralph/loop/project-config.ts --set-sentinel --at origin/main
 ```
 
 which prints the whole config, validated, ready to commit. The settings form
@@ -2287,7 +2287,7 @@ The record survives a supervisor restart, unlike `backoff.json`. To unstick a
 held loop by hand:
 
 ```bash
-cd <worktree> && bun ~/ralph/gate-verdict-store.ts clear   # also: read, describe
+cd <worktree> && bun ~/ralph/claims/gate-verdict-store.ts clear   # also: read, describe
 ```
 
 A coder or triager loop no longer stops with `gate-disagreement` after two empty
@@ -2368,13 +2368,13 @@ override in git's common directory (`ralph-usage-stop.json`), re-read at every
 checkpoint (`RALPH_USAGE_STOP_RECHECK_SECONDS`, 300, while parked):
 
 ```bash
-bun ~/ralph/usage-stop.ts show  --loop rafa                 # rule, source, reading, verdict
-bun ~/ralph/usage-stop.ts show  [--json]                    # every roster loop, each from its own worktree;
+bun ~/ralph/usage/usage-stop.ts show  --loop rafa                 # rule, source, reading, verdict
+bun ~/ralph/usage/usage-stop.ts show  [--json]                    # every roster loop, each from its own worktree;
                                                             # a worktree naming no roster loop is listed, not credited
-bun ~/ralph/usage-stop.ts set   --loop rafa --percent 90    # or --loop '*' for the project
-bun ~/ralph/usage-stop.ts set   --loop doc --off            # no stop, whatever the config says
-bun ~/ralph/usage-stop.ts clear --loop rafa                 # back to the committed config
-bun ~/ralph/usage-stop.ts waive --loop rafa                 # run past it until the window resets
+bun ~/ralph/usage/usage-stop.ts set   --loop rafa --percent 90    # or --loop '*' for the project
+bun ~/ralph/usage/usage-stop.ts set   --loop doc --off            # no stop, whatever the config says
+bun ~/ralph/usage/usage-stop.ts clear --loop rafa                 # back to the committed config
+bun ~/ralph/usage/usage-stop.ts waive --loop rafa                 # run past it until the window resets
 ```
 
 The override wins over the config, the loop's entry over the project's (`*`).
@@ -2400,11 +2400,11 @@ By hand, register them once, by a name of your choosing, in
 each one in:
 
 ```bash
-bun ~/ralph/claude-account.ts add --name personal --dir ~/.claude
-bun ~/ralph/claude-account.ts add --name work     --dir ~/.claude-work
+bun ~/ralph/runners/claude-account.ts add --name personal --dir ~/.claude
+bun ~/ralph/runners/claude-account.ts add --name work     --dir ~/.claude-work
 CLAUDE_CONFIG_DIR=~/.claude-work claude          # then /login, once per account
-bun ~/ralph/claude-account.ts login --account work  # or: open that in a new terminal window
-bun ~/ralph/claude-account.ts list               # logged in? at its limit until when?
+bun ~/ralph/runners/claude-account.ts login --account work  # or: open that in a new terminal window
+bun ~/ralph/runners/claude-account.ts list               # logged in? at its limit until when?
 ```
 
 A project then says which accounts its loops run on, and what a loop does
@@ -2461,7 +2461,7 @@ A loop held before its next turn looks at its control inbox every control-poll
 slice and hands an operator command back to the supervisor's checkpoint, so a
 Stop sent to a loop parked behind a sibling's lease is read within a slice
 rather than after the lease.
-`bun ~/ralph/host-lease.ts status` shows the holder and the queue.
+`bun ~/ralph/claims/host-lease.ts status` shows the holder and the queue.
 
 All loops share one GitHub account, so the frontier keeps its request count
 flat: open issues arrive with their blockers in one paged GraphQL query, and
@@ -2686,9 +2686,9 @@ best effort — if it fails, the loop starts on the lineup as configured and the
 log says why. Nothing here restarts a loop.
 
 ```bash
-bun ~/ralph/model-updates.ts --json --project loggd          # every block, its outdated stages and policy
-bun ~/ralph/model-updates.ts --answer skip --project loggd --block testo
-bun ~/ralph/model-updates.ts --answer pin --file-default     # the file's own default block
+bun ~/ralph/models/model-updates.ts --json --project loggd          # every block, its outdated stages and policy
+bun ~/ralph/models/model-updates.ts --answer skip --project loggd --block testo
+bun ~/ralph/models/model-updates.ts --answer pin --file-default     # the file's own default block
 ```
 
 ### Jav: difficulty routing
@@ -2751,7 +2751,7 @@ filtered like any other, because some loop takes it and the lane puts it first
 there — rescuing it everywhere would hand hard work to a small model on the
 strength of its urgency. Only a ticket no route could match is rescued. Loops read
 the file on every pick, so a change applies without a restart. A broken file is
-reported as the pick's `error`, never read as "off". `bun ~/ralph/jav.ts --json`
+reported as the pick's `error`, never read as "off". `bun ~/ralph/models/jav.ts --json`
 prints this project's block with its problems. `RALPH_JAV` points at a different file.
 Applying the labels is the **triager's** work, not Jav's: one of this same
 `labels` list per ticket, added through `triage/triage-apply.ts` like any other label
@@ -2811,7 +2811,7 @@ A triager never runs `gh issue edit`, `create` or `close`. It writes the
 decision to `.ralph/logs/triage-plan-<unit>.json` and hands it over:
 
 ```bash
-bun ~/ralph/triage-apply.ts --plan .ralph/logs/triage-plan-142.json [--dry-run] [--json]
+bun ~/ralph/triage/triage-apply.ts --plan .ralph/logs/triage-plan-142.json [--dry-run] [--json]
 ```
 
 The plan is JSON: `unit`, `loop`, `attempt`, `outcome`, an `ops` array, and an
@@ -2864,12 +2864,12 @@ A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed,
 ### Preflight and frontier
 
 ```bash
-bun ~/ralph/preflight.ts --json
-bun ~/ralph/frontier-gate.ts --once
+bun ~/ralph/loop/preflight.ts --json
+bun ~/ralph/frontier/frontier-gate.ts --once
 ```
 
 A hand-run preflight needs the identity exported, for example
-`RALPH_LOOP_NAME=rafa bun ~/ralph/preflight.ts`. The supervisor resolves it for
+`RALPH_LOOP_NAME=rafa bun ~/ralph/loop/preflight.ts`. The supervisor resolves it for
 you. Preflight validates the project config first, then distinguishes denied
 access (repair the reported prerequisite) from unavailable services (wait and
 recheck). Doppler is read the other way round from GitHub: a failed
@@ -2892,7 +2892,7 @@ asks again, its wait doubling from the preflight's interval up to ten
 minutes, or the poll interval if longer, and never stops the loop (#767). It
 also checks that the executor can run the tools briefs name (`bunx`, `npm`,
 `npx` beside `bun` and `node`). For a Codex executor it asks from inside the sandbox, through
-`bash ~/ralph/codex-executor.sh --probe-tools`. A `buildkite-logs` warning
+`bash ~/ralph/runners/codex-executor.sh --probe-tools`. A `buildkite-logs` warning
 means iterations cannot read CI logs (see "Buildkite logs"); warnings never
 stop a start — though a role may override one: it is a denial for the ci-doctor,
 whose whole iteration is reading those logs. An `actions-logs` warning is its
@@ -2956,7 +2956,7 @@ would otherwise refuse every loop's next start, so preflight creates it with
 `gh label create`, and denies it only if the token may not create labels (a
 network failure reads as unavailable). On Linear or Jira the tracker's
 `ensureLabels` creates the labels a loop needs.
-`bun ~/ralph/preflight.ts --labels` prints the whole set for this loop, one per
+`bun ~/ralph/loop/preflight.ts --labels` prints the whole set for this loop, one per
 line, which is what the Add-agent flow creates from
 (`docs/adding-an-agent.md` §6). The frontier is read-only; the iteration atomically claims work
 when it begins.
@@ -3022,14 +3022,14 @@ it a triager's form offers five stages, and `--validate` (which needs the loop's
 identity as well as the role, since it keys the role by `RALPH_PROJECT_ID` and
 `RALPH_LOOP_NAME`) then refuses the three-stage block the form helped write. A file from before
 project keys (loop blocks at the top level) is moved under `loggd` on its first
-read, values unchanged (`bun ~/ralph/models.ts --migrate` does it by hand);
+read, values unchanged (`bun ~/ralph/models/models.ts --migrate` does it by hand);
 after that a bare top-level loop block is refused. Inspect the resolved model
 and runner before starting rather than copying model IDs from an old run:
 
 ```bash
-bun ~/ralph/models.ts --list
-bun ~/ralph/models.ts mapper --runner
-bun ~/ralph/models.ts --list --role triager   # as a triager: its stages, its @triager block
+bun ~/ralph/models/models.ts --list
+bun ~/ralph/models/models.ts mapper --runner
+bun ~/ralph/models/models.ts --list --role triager   # as a triager: its stages, its @triager block
 ```
 
 Overrides are resolved by [`models/models.ts`](../models/models.ts). Change model and runner
@@ -3048,7 +3048,7 @@ export RALPH_RUNNER_REVIEW_STANDARDS=codex RALPH_MODEL_REVIEW_STANDARDS=gpt-5.6-
 export RALPH_RUNNER_REVIEW_SPEC=codex RALPH_MODEL_REVIEW_SPEC=gpt-5.6-terra
 export RALPH_RUNNER_REVIEW_CORRECTNESS=codex RALPH_MODEL_REVIEW_CORRECTNESS=gpt-5.6-terra
 export RALPH_MODEL_ORCHESTRATOR_EFFORT=high
-bun ~/ralph/models.ts --list
+bun ~/ralph/models/models.ts --list
 ~/ralph/start.sh
 ```
 
@@ -3107,10 +3107,10 @@ Three additive, machine-readable surfaces let a tool consume the lineup across
 a process boundary without importing `models/models.ts`:
 
 ```bash
-bun ~/ralph/models.ts --json [F]   # resolved lineup as JSON (F defaults to models.json)
-bun ~/ralph/models.ts --schema     # allowed runners and effort per stage, agent names, alias set, model-id rules
+bun ~/ralph/models/models.ts --json [F]   # resolved lineup as JSON (F defaults to models.json)
+bun ~/ralph/models/models.ts --schema     # allowed runners and effort per stage, agent names, alias set, model-id rules
                                    #   --role R reports R's stages, which is the set a new block must be complete over
-bun ~/ralph/models.ts --validate F # validate a candidate config; F is a path or '-' for stdin
+bun ~/ralph/models/models.ts --validate F # validate a candidate config; F is a path or '-' for stdin
 ```
 
 `--json` prints `{ "project": …, "loop": …, "role": …, "stages": { "<stage>": { model, runner, effort?, fallback?: string[], source } } }`
@@ -3196,10 +3196,10 @@ injected credentials. Permission files deny credential recovery tools.
 ### CI logs: one command, either provider
 
 ```bash
-bun ~/ralph/ci-log.ts --pr 12                        # the failing check's reader, picked for you
-bun ~/ralph/ci-log.ts --pr 12 --job test --grep 'FAIL'
-bun ~/ralph/ci-log.ts --pr 12 --rerun                # GitHub Actions only: re-run the failed jobs once
-bun ~/ralph/gh-actions-log.ts --check-token --repo <owner/name>
+bun ~/ralph/ci/ci-log.ts --pr 12                        # the failing check's reader, picked for you
+bun ~/ralph/ci/ci-log.ts --pr 12 --job test --grep 'FAIL'
+bun ~/ralph/ci/ci-log.ts --pr 12 --rerun                # GitHub Actions only: re-run the failed jobs once
+bun ~/ralph/ci/gh-actions-log.ts --check-token --repo <owner/name>
 ```
 
 `ci/ci-log.ts` is what the prompt names for a red check (#50). It hands its
@@ -3220,11 +3220,11 @@ A Buildkite check has no session re-run here; the prompt's retry stands.
 ### Buildkite logs
 
 ```bash
-bun ~/ralph/bk-log.ts --pr 1710                   # the build the PR's check links
-bun ~/ralph/bk-log.ts 2425 --full .ralph/logs     # a build number or URL; save full logs
-bun ~/ralph/bk-log.ts --branch mergify/merge-queue/<id>
-bun ~/ralph/bk-log.ts 3205 --job e2e --grep '^\[step-timing\]'  # any job's log, passing ones too
-cd ~/loggd && doppler run -- bun ~/ralph/bk-log.ts 2425   # by hand (injects RALPH_BUILDKITE_READ_TOKEN)
+bun ~/ralph/ci/bk-log.ts --pr 1710                   # the build the PR's check links
+bun ~/ralph/ci/bk-log.ts 2425 --full .ralph/logs     # a build number or URL; save full logs
+bun ~/ralph/ci/bk-log.ts --branch mergify/merge-queue/<id>
+bun ~/ralph/ci/bk-log.ts 3205 --job e2e --grep '^\[step-timing\]'  # any job's log, passing ones too
+cd ~/loggd && doppler run -- bun ~/ralph/ci/bk-log.ts 2425   # by hand (injects RALPH_BUILDKITE_READ_TOKEN)
 ```
 
 `ci/bk-log.ts` prints a bounded digest of each failed job: its name and step,
@@ -3409,14 +3409,14 @@ poll rather than skip the oldest; narrow it with `RALPH_ACTIONS_WORKFLOW`.
 ```bash
 ~/ralph/status.sh
 ~/ralph/status.sh -w
-bun ~/ralph/observe.ts --once
-bun ~/ralph/observe.ts --json
-bun ~/ralph/timeline.ts
-bun ~/ralph/timeline.ts --iteration 3
-bun ~/ralph/timeline.ts --json
-bun ~/ralph/runner-failure.ts status --json
-bun ~/ralph/loop-state.ts status
-bun ~/ralph/loop-state.ts unattended --json
+bun ~/ralph/loop/observe.ts --once
+bun ~/ralph/loop/observe.ts --json
+bun ~/ralph/loop/timeline.ts
+bun ~/ralph/loop/timeline.ts --iteration 3
+bun ~/ralph/loop/timeline.ts --json
+bun ~/ralph/runners/runner-failure.ts status --json
+bun ~/ralph/loop/loop-state.ts status
+bun ~/ralph/loop/loop-state.ts unattended --json
 ```
 
 `unattended` lists the loops that died rather than decided to stop — a
@@ -3437,9 +3437,9 @@ inspect another stage. Do not publish raw credential-bearing logs.
 ### Token reporting
 
 ```bash
-~/ralph/usage.py --step peek --no-record
-~/ralph/usage.py --step review --md
-~/ralph/usage.py --step review --json
+~/ralph/usage/usage.py --step peek --no-record
+~/ralph/usage/usage.py --step review --md
+~/ralph/usage/usage.py --step review --json
 ```
 
 `--no-record` inspects without advancing the baseline. The normal command records
@@ -3453,8 +3453,8 @@ or context limits from old transcripts.
 ### Loop speed
 
 ```bash
-bun ~/ralph/speed.ts report                       # per project and loop
-bun ~/ralph/speed.ts report --since 2026-10-01 --json
+bun ~/ralph/loop/speed.ts report                       # per project and loop
+bun ~/ralph/loop/speed.ts report --since 2026-10-01 --json
 ```
 
 Every coder loop appends to `<git-common-dir>/ralph/speed/<loop>.jsonl`: the
@@ -3473,9 +3473,9 @@ report the same claim-to-hand-off beside the human's open-to-merge.
 ### Delegated code generation
 
 ```bash
-~/ralph/delegate.sh <brief-file>
-~/ralph/delegate.sh --continue <brief-file>
-~/ralph/inspect.sh <stage> <brief-file>
+~/ralph/runners/delegate.sh <brief-file>
+~/ralph/runners/delegate.sh --continue <brief-file>
+~/ralph/loop/inspect.sh <stage> <brief-file>
 ```
 
 A successful executor exit does not prove its changes correct: review the diff
@@ -3612,7 +3612,7 @@ case is a red build and the backlog cannot see one. For the second,
 frontier's READY NOW picks (the default, and unchanged without the flag) and a
 triager the tickets difficulty routing strands; the ci-doctor takes nothing off
 the frontier and claims its issue by number instead, with
-`bun ~/ralph/claim-lease.ts claim <n> [--label <loop>-wip]` — the same claim
+`bun ~/ralph/claims/claim-lease.ts claim <n> [--label <loop>-wip]` — the same claim
 lock, the same `-wip` and the same lease, exiting 3 when the issue is already
 held. "Already held" includes by the claiming loop itself: the fence reads every
 roster claim label without excepting the caller's, so a loop resuming its own
@@ -3669,7 +3669,7 @@ for when it said — which is only when the message carries it, since
 `gh pr list` nor `gh issue list` can be asked for them.
 
 A role finally declares the five behaviours the supervisor used to hold for a
-coder alone (`roles/roles.ts`; `bun ~/ralph/role-behaviour.ts --json <role>` prints
+coder alone (`roles/roles.ts`; `bun ~/ralph/roles/role-behaviour.ts --json <role>` prints
 what a given role answers, and `--export <role>` the shell `ralph.sh` evals):
 
 - **Sigils**, and the recovery text that offers only those. A sigil outside the
@@ -3710,7 +3710,7 @@ a merged PR alone is not proof that cleanup completed.
 
 `main` merges only through a merge queue (Mergify, configured in the project's
 `.mergify.yml`). An iteration never runs `gh pr merge`: it comments
-`@mergifyio queue` on a green PR and then runs `bun ~/ralph/merge-wait.ts <pr>`,
+`@mergifyio queue` on a green PR and then runs `bun ~/ralph/ci/merge-wait.ts <pr>`,
 which polls the PR and exits 0 only on `MERGED`. Its other exits — dequeued,
 closed, timeout, unreadable — are findings to act on or hand off, never a
 merge. Being behind the base branch is no longer a reason to rebase; the queue
@@ -3723,7 +3723,7 @@ condition: its `.ralph/prompt.md` reviewer section (`CODEX`, spliced just
 before §5 step 6) tells the loop to run
 
 ```bash
-bun ~/ralph/qodo-review.ts <pr> [--wait <seconds>] [--json]
+bun ~/ralph/review/qodo-review.ts <pr> [--wait <seconds>] [--json]
 ```
 
 It reads Qodo's "Code Review by Qodo" summary comment and answers whether a
@@ -3749,8 +3749,8 @@ stop after two rounds) is in its `.ralph/prompt.md`.
 ### Controlling a loop
 
 ```bash
-bun ~/ralph/controls.ts status --json
-bun ~/ralph/controls.ts poll
+bun ~/ralph/loop/controls.ts status --json
+bun ~/ralph/loop/controls.ts poll
 ```
 
 A command reaches a loop one way: its **local inbox**, which needs nothing but
@@ -3782,9 +3782,9 @@ Repeated delivery must not repeat an already applied command.
 ### Putting a project to sleep
 
 ```bash
-bun ~/ralph/project-sleep.ts sleep --why "overnight: CI is being migrated"
-bun ~/ralph/project-sleep.ts status
-bun ~/ralph/project-sleep.ts wake
+bun ~/ralph/loop/project-sleep.ts sleep --why "overnight: CI is being migrated"
+bun ~/ralph/loop/project-sleep.ts status
+bun ~/ralph/loop/project-sleep.ts wake
 ```
 
 Run from any checkout of the project, these softly pause **every** loop of
@@ -3881,9 +3881,9 @@ the bot invited to the channel), `channel` (the id), and optionally `kinds`
 and a `template` over `{loop} {pr} {url} {title} {ticket}`.
 
 ```bash
-bun ~/ralph/plugins.ts status        # which plugins are on, their health and panel lines
-bun ~/ralph/plugin-doctor.ts         # diagnose each enabled plugin: its checks, and the repair for each failure
-bun ~/ralph/plugin-doctor.ts --plugin orca --fix-all
+bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines
+bun ~/ralph/plugins/plugin-doctor.ts         # diagnose each enabled plugin: its checks, and the repair for each failure
+bun ~/ralph/plugins/plugin-doctor.ts --plugin orca --fix-all
 ```
 
 A plugin may also answer `doctor`, outside the loop: `plugins/plugin-doctor.ts` runs it
@@ -4048,10 +4048,10 @@ gh label create rafa-blocked --color D93F0B
 gh label create rafa-done --color 0E8A16
 # A loop whose role is not `coder` needs more than the triple — its verdict
 # vocabulary, and the project's difficulty labels. Ask, do not remember:
-#   RALPH_LOOP_NAME=rafa bun ~/ralph/preflight.ts --labels
+#   RALPH_LOOP_NAME=rafa bun ~/ralph/loop/preflight.ts --labels
 bun install
-RALPH_LOOP_NAME=rafa bun ~/ralph/preflight.ts
-RALPH_LOOP_NAME=rafa bun ~/ralph/frontier-gate.ts --once
+RALPH_LOOP_NAME=rafa bun ~/ralph/loop/preflight.ts
+RALPH_LOOP_NAME=rafa bun ~/ralph/frontier/frontier-gate.ts --once
 ~/ralph/start.sh
 ```
 
@@ -4066,7 +4066,7 @@ uncommitted recovery work.
 If board visibility is wanted, enable the Orca plugin (`"plugins": ["orca"]`, or
 `RALPH_PLUGINS=orca` for one run) and start from an Orca terminal in this
 worktree; `ORCA_TERMINAL_HANDLE` identifies the pane. Verify
-`bun ~/ralph/plugins.ts status` after launch. Missing mirroring is not proof the
+`bun ~/ralph/plugins/plugins.ts status` after launch. Missing mirroring is not proof the
 loop never started.
 
 If `git fetch` refuses to update a checked-out local `main`, inspect the fetch
@@ -4105,8 +4105,8 @@ case-insensitive regex per line, in `~/.config/ralph/name-guard` (or the file
 `RALPH_NAME_GUARD` names).
 
 ```bash
-bun ~/ralph/name-guard.ts --install          # run inside each clone
-bun ~/ralph/name-guard.ts --scan origin/main # check existing commits by hand
+bun ~/ralph/tools/name-guard.ts --install          # run inside each clone
+bun ~/ralph/tools/name-guard.ts --scan origin/main # check existing commits by hand
 ```
 
 The guard fails closed: with the hook installed and no list, every push is

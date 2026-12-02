@@ -13,6 +13,11 @@
  * - `brokenLinks()` finds relative Markdown links that point at nothing;
  *   `tools/docs-sync.test.ts` runs it over the repository's docs, so a moved or
  *   renamed file fails CI instead of leaving a dead link.
+ * - `staleCommandPaths()` does the same for commands: a `~/ralph/<file>` or
+ *   `$RALPH_HOME/<file>` a doc tells you to run must exist. Commands live in
+ *   code spans and blocks that `brokenLinks()` skips, so moving the root's files
+ *   into folders (#121) left 110 of them pointing at nothing, the README's
+ *   setup steps among them.
  *
  * The hook is for interactive sessions. It stays silent in a loop
  * (`RALPH_LOOP_NAME` is set by `ralph.sh`) and in a session that runs with
@@ -104,6 +109,23 @@ export function brokenLinks(root: string): string[] {
     }
   }
   return broken;
+}
+
+/**
+ * Every harness script a doc names by its `~/ralph/` or `$RALPH_HOME/` path
+ * that is not in the checkout, as `doc → path`. Code blocks included: that is
+ * where commands are. Only scripts (`.ts`, `.sh`, `.py`), because the same
+ * prefix also names host files the checkout never holds (`~/ralph/jav.json`).
+ */
+export function staleCommandPaths(root: string): string[] {
+  const stale: string[] = [];
+  for (const file of markdownFiles(root)) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(/(?:~\/ralph|\$RALPH_HOME|\$\{RALPH_HOME\})\/([\w./-]+\.(?:ts|sh|py))\b/g)) {
+      if (!existsSync(join(root, match[1]!))) stale.push(`${relative(root, file)} → ${match[0]}`);
+    }
+  }
+  return stale;
 }
 
 function markdownFiles(root: string): string[] {
@@ -202,7 +224,7 @@ if (import.meta.main) {
     process.exit(0);
   }
   if (process.argv[2] === "links") {
-    const broken = brokenLinks(process.cwd());
+    const broken = [...brokenLinks(process.cwd()), ...staleCommandPaths(process.cwd())];
     for (const line of broken) console.log(line);
     process.exit(broken.length === 0 ? 0 : 1);
   }
