@@ -85,6 +85,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `requiredChecks`, `gates` | the project's merge checks and local gate commands |
 | `merge` | optional; `loop` (default) or `human`. With `human` the loop never merges: a green PR with no open thread is handed to a person (`tracker/tracker.ts handoff`: claim off, `ready-for-agent` off, `<loop>-done` on ticket and PR, the ticket moved to `tracker.states.review` when named), and the orchestrator is denied `gh pr merge`. A person takes `<loop>-done` off the PR to hand it back |
 | `mergeMethod` | optional; how a PR the loop merges lands (#51). `mergify`: the loop comments `@mergifyio queue` (`@mergifyio requeue` to re-queue) and the wait reads Mergify's `queued` label. `github-queue`: GitHub's native merge queue, entered with `gh pr merge <pr>` and read from the PR's `isInMergeQueue`. `direct`: no queue; the loop runs `gh pr merge <pr> --squash` once the required checks are green and the wait returns once it has merged. Absent: today's path, the enqueue and re-queue commands from the prompt fragment's `ENQUEUE`/`REQUEUE` sections and the wait on Mergify's label. A project that declares a method drops those two fragment sections, or the prompt carries the command twice. Exported as `RALPH_MERGE_METHOD` |
+| `hostLease` | optional; `{ "buildkite": { "org", "queues" } }`. The Buildkite organization and agent queue tags a host lease pauses while it drains and holds, so CI the loops did not start (a merge queue) cannot keep the host busy (#90; see the host lease under "Commands" below). Needs `RALPH_HOST_LEASE_BUILDKITE_TOKEN`; without the block or the token the lease drains on the checks |
 | `configChanges` | optional; `commit` (default) or `pr`. How the dashboard's Sentinel and Verifier sheets save a rules edit: `commit` pushes the validated config straight onto `baseBranch` as a fast-forward (and opens a config PR instead when that push is refused — a protected branch, a race, the network); `pr` always opens a config PR. Roster and Settings edits are PRs either way |
 | `relayEvalPatches` | optional; `false` (default) or `true`. Off: a trial's patch is read on the host only — the bridge pushes no patch and the remote Evals tab offers no Patch link. On: the bridge pushes the newest trials' patches (each cut at 256 KiB, 768 KiB in all; older trials beyond that open only locally) through the scrubber to the hosted store, and the remote page opens them. Turning it off withdraws them only when the bridge next reads the key (minutes while the bridge runs); it does not purge the store. The same flag decides whether the Test set's snapshot carries each case's curation `reason` and `notes` (#856); off, the remote Test set shows titles, tags and grader kinds only. For a project whose code may leave the host |
 | `evalSuggestionWeights` | optional; an object overriding the Evals Suggestions ranker's weights (#858): any of `blocked`, `parked`, `reverted`, `reviewRounds`, `doctor`, `slow`, `finishedByPerson`, plus the thresholds `reviewRoundsThreshold` (default 2 reviews) and `slowHours` (default 24), each a number >= 0. A key left out keeps the default; an unknown key is refused |
@@ -2505,6 +2506,32 @@ Stop sent to a loop parked behind a sibling's lease is read within a slice
 rather than after the lease.
 `bun ~/ralph/claims/host-lease.ts status` shows the holder and the queue.
 
+Holding the loops is not always enough to quiet the host. On 2026-12-01 a
+loggd lease drained for the full 5400 s because Mergify's merge queue kept
+batching PRs that were approved before the drain began, and every batch and
+every merge to the base started another ~45 min build (fresnel #90). Nothing a
+loop does starts those builds. A project whose CI runs on Buildkite agents on
+this host can therefore name them in `.ralph/config.json`:
+
+```json
+"hostLease": { "buildkite": { "org": "<buildkite-org>", "queues": ["<agent-queue>"] } }
+```
+
+With that and `RALPH_HOST_LEASE_BUILDKITE_TOKEN` in the secrets scope (see
+"The third token: the host lease's agent pause" below), a lease that starts
+draining pauses every connected agent tagged `queue=<one of queues>`
+(`claims/buildkite-fence.ts`). Its drain then waits for those agents to finish
+their running jobs, read twice in a row, instead of waiting for the checks:
+new builds queue up in Buildkite with their checks pending, and they run once
+the agents resume. `release`, a drain timeout or an error resumes only the
+agents this lease paused; an agent someone else had paused stays paused.
+Each pause carries a Buildkite-side timeout of the drain plus the grant plus
+an hour, so a supervisor that dies mid-lease cannot leave CI paused for longer
+than that. If the pause does not take on every agent (no agent on the queues,
+a refused token, Buildkite unreachable), the lease undoes it, logs why, and
+drains on the checks as before. Only the project's own queues are paused;
+other projects' agents on the same host keep running.
+
 All loops share one GitHub account, so the frontier keeps its request count
 flat: open issues arrive with their blockers in one paged GraphQL query, and
 the per-ticket reads that remain run `RALPH_FRONTIER_CONCURRENCY` (2) at a
@@ -3225,7 +3252,7 @@ project.
 | `PRODUCTION_MIGRATIONS_DATABASE_URL` | Production audit belongs to CI/operators |
 | `SUPABASE_SERVICE_ROLE_KEY` | No Auth/Storage admin bypass needed |
 | `SELF_HOSTED_RUNNER_GH_PAT` | GitHub uses the CLI's own credential store |
-| `BUILDKITE_AGENT_TOKEN`, `BUILDKITE_API_TOKEN`, `BUILDKITE_OPERATOR_TOKEN`, `RENOVATE_TOKEN` | Infrastructure administration is outside the loop's task; the operator token can retry, cancel and start builds. CI logs are read with a separate, dedicated `RALPH_BUILDKITE_READ_TOKEN`, and the ci-doctor and the pr-medic re-run failed jobs with a second, gate-only `RALPH_BUILDKITE_RETRY_TOKEN` (see "Buildkite logs") |
+| `BUILDKITE_AGENT_TOKEN`, `BUILDKITE_API_TOKEN`, `BUILDKITE_OPERATOR_TOKEN`, `RENOVATE_TOKEN` | Infrastructure administration is outside the loop's task; the operator token can retry, cancel and start builds. CI logs are read with a separate, dedicated `RALPH_BUILDKITE_READ_TOKEN`, and the ci-doctor and the pr-medic re-run failed jobs with a second, gate-only `RALPH_BUILDKITE_RETRY_TOKEN`; the host lease pauses the project's agents with a third, `RALPH_HOST_LEASE_BUILDKITE_TOKEN`, that only its supervisor process holds (see "Buildkite logs") |
 
 It is a deny list: new secrets otherwise pass through. Review it when adding
 secrets. The secrets CLI stays authenticated on the host, so a claude
@@ -3413,6 +3440,22 @@ Without the token — or with one the check refuses — the doctor runs on natur
 reruns alone, exactly as it did before the exception existed. The
 `buildkite-retry` preflight check says which of the three states a start is in
 (available / stored but withheld / absent) and never denies.
+
+#### The third token: the host lease's agent pause
+
+`RALPH_HOST_LEASE_BUILDKITE_TOKEN` carries **exactly `read_agents` and
+`write_agents`** (`claims/buildkite-fence.ts --check-token` refuses anything
+wider or narrower). Every role that may end `AWAIT_HOST` (coder, ci-doctor,
+pr-medic) declares it with `targets: ["host-lease"]`: `ralph.sh` exports it
+only into the subshells that run `claims/host-lease.ts acquire` and
+`release`, and strips it from every iteration and gate like the retry
+token. **No model turn is handed it**, since it can stop CI taking jobs. It
+does nothing unless the project also names `hostLease.buildkite` in its
+config. Without it, a lease drains on the checks as it did before #90.
+
+```bash
+doppler secrets set RALPH_HOST_LEASE_BUILDKITE_TOKEN -p loggd-web -c dev
+```
 
 What the gate may then do with it is capped by code, not by instruction
 (`ci-doctor/retry.ts`): at most **one retry per candidate per 72-hour window**

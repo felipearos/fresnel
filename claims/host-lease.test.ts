@@ -39,6 +39,7 @@ import {
   type Party,
   type Policy,
 } from './host-lease';
+import type { Fence, FenceHold } from './buildkite-fence';
 
 // `main` resolves the store by shelling out to `git rev-parse`, and the held
 // `turn-begin` below waits a real control-poll slice, so this file's runtime
@@ -238,6 +239,58 @@ describe('the supervisor\'s wait', () => {
     expect(result.outcome).toBe('drain-timeout');
     expect(readStore(path).holder).toBeNull();
     expect(readStore(path).tickets['1604']).toMatchObject({ grants: 0, asks: 1 });
+  });
+
+  describe('with a CI fence (#90)', () => {
+    // 2026-12-01, loggd #3863: the merge queue kept a required check pending
+    // for the whole 5400 s drain, from PRs approved before it began. The
+    // checks never go idle here; only the fence can drain the host.
+    const mergeQueue: CiRead[] = [{ busy: true, detail: 'pending: #4108 buildkite/acme, main buildkite/acme' }];
+    const fakeFence = (opts: { busyReads?: number; pause?: FenceHold | string } = {}) => {
+      let busyLeft = opts.busyReads ?? 2;
+      const calls: string[] = [];
+      const fence: Fence = {
+        pause: async (note, minutes) => { calls.push(`pause ${minutes}m ${note}`); return opts.pause ?? { agents: ['a1', 'a2'], paused: ['a1'] }; },
+        busy: async (agents) => { calls.push(`busy ${agents.join(',')}`); return busyLeft-- > 0 ? { busy: true, detail: 'acme-a1 running quality' } : { busy: false, detail: 'paused and idle' }; },
+        resume: async (agents) => { calls.push(`resume ${agents.join(',')}`); return []; },
+      };
+      return { fence, calls };
+    };
+
+    it('pauses the agents, drains on their running jobs rather than the pending checks, and grants', async () => {
+      const path = storePath();
+      const { fence, calls } = fakeFence();
+      const result = await acquire(request(), 1604, deps(path, { reads: mergeQueue, fence }));
+      expect(result.outcome).toBe('granted');
+      expect(calls[0]).toBe('pause 210m host lease: testo for #1604');
+      expect(calls.filter((c) => c.startsWith('busy'))).toHaveLength(4);
+      expect(calls).not.toContain('resume a1');
+      // `release`, in another process, reads which agents to resume from here.
+      expect(readStore(path).holder).toMatchObject({ state: 'granted', fence: { agents: ['a1', 'a2'], paused: ['a1'] } });
+    });
+
+    it('without the fence the same host times out, as it did on 2026-12-01', async () => {
+      const result = await acquire(request(), 1604, deps(storePath(), { reads: mergeQueue }));
+      expect(result.outcome).toBe('drain-timeout');
+    });
+
+    it('resumes only the agents it paused when the drain still times out', async () => {
+      const path = storePath();
+      const { fence, calls } = fakeFence({ busyReads: Number.POSITIVE_INFINITY });
+      const result = await acquire(request(), 1604, deps(path, { reads: mergeQueue, fence }));
+      expect(result.outcome).toBe('drain-timeout');
+      expect(calls.at(-1)).toBe('resume a1');
+      expect(readStore(path).holder).toBeNull();
+    });
+
+    it('falls back to reading the checks when the pause does not take', async () => {
+      const lines: string[] = [];
+      const { fence, calls } = fakeFence({ pause: 'Buildkite 401 on listing agents' });
+      const result = await acquire(request(), 1604, deps(storePath(), { fence, log: (line) => lines.push(line) }));
+      expect(result.outcome).toBe('granted');
+      expect(calls).toEqual(['pause 210m host lease: testo for #1604']);
+      expect(lines).toContain('could not pause the CI agents (Buildkite 401 on listing agents); draining on the checks instead');
+    });
   });
 
   it('refuses an invalid request without touching the store', async () => {

@@ -224,7 +224,7 @@ export const TRIAGE_LABELS = [
 ] as const;
 
 /** Which process a role's secret is exported to. */
-export type SecretTarget = "iteration" | "gate";
+export type SecretTarget = "iteration" | "gate" | "host-lease";
 
 export interface RoleSecret {
   /** The environment variable, which is also the name read from the secrets scope. */
@@ -244,10 +244,24 @@ export interface RoleSecret {
    * Where the value goes. `iteration` exports it to the model session;
    * `gate` exports it to the role's intake gate alone and strips it from the
    * iteration (`RALPH_ENV_FILTER`), so a credential the gate needs to act with
-   * never reaches a model turn. Both is both.
+   * never reaches a model turn. `host-lease` exports it to the supervisor's
+   * `claims/host-lease.ts acquire` and `release` alone, the same way (#90).
+   * Several is several.
    */
   targets: readonly SecretTarget[];
 }
+
+/**
+ * The token the host lease pauses the project's Buildkite agents with while it
+ * drains and holds (`claims/buildkite-fence.ts`, #90). Every role that may end
+ * `AWAIT_HOST` declares it. It can stop CI taking jobs, so no model turn is
+ * ever handed it, and its check accepts exactly read_agents + write_agents.
+ */
+export const HOST_LEASE_SECRET: RoleSecret = {
+  name: "RALPH_HOST_LEASE_BUILDKITE_TOKEN",
+  check: "claims/buildkite-fence.ts --check-token",
+  targets: ["host-lease"],
+};
 
 export interface RoleSecrets {
   /**
@@ -532,7 +546,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // the frontier, which asks GitHub and never Buildkite.
     secrets: {
       manager: true,
-      named: [{ name: "RALPH_BUILDKITE_READ_TOKEN", check: "ci/bk-log.ts --check-token", targets: ["iteration"] }],
+      named: [{ name: "RALPH_BUILDKITE_READ_TOKEN", check: "ci/bk-log.ts --check-token", targets: ["iteration"] }, HOST_LEASE_SECRET],
     },
     // The whole check list, as the role every one of them was written for: a
     // check added later applies to a coder without an edit here, and a coder's
@@ -649,6 +663,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
         // token whose scope list is EXACTLY `write_builds` — not a superset, so
         // the read token's own powers cannot arrive on it (#161).
         { name: "RALPH_BUILDKITE_RETRY_TOKEN", check: "ci/bk-log.ts --check-retry-token", targets: ["gate"] },
+        HOST_LEASE_SECRET,
       ],
     },
     // `frontier-prerequisites` drops out because this role takes no work off the
@@ -736,6 +751,7 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
         // so cannot LOWER that cap, but it cannot double it either: the
         // ceiling is the harness's `RETRY_CEILINGS`.
         { name: "RALPH_BUILDKITE_RETRY_TOKEN", check: "ci/bk-log.ts --check-retry-token", targets: ["gate"] },
+        HOST_LEASE_SECRET,
       ],
     },
     // `frontier-prerequisites` drops out because this role takes nothing off the

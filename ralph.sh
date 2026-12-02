@@ -1931,8 +1931,9 @@ await_host() {
     record --event host-lease-wait --stage iteration --iteration "$i" --max "$MAX" ${ITERATION_PHASE:+--phase "$ITERATION_PHASE"} \
       --detail "#${ticket}: waiting for a quiet host"
     waited_from=$SECONDS
-    bun "${RALPH_HOME}/claims/host-lease.ts" acquire --ticket "$ticket" ${claimed:+--claimed "$claimed"} \
-      --request .ralph/logs/host-lease-request.json > "$result" 2>> "$SUPERVISOR_LOG"
+    (export_host_lease_secrets
+      bun "${RALPH_HOME}/claims/host-lease.ts" acquire --ticket "$ticket" ${claimed:+--claimed "$claimed"} \
+        --request .ralph/logs/host-lease-request.json) > "$result" 2>> "$SUPERVISOR_LOG"
     ITERATION_WAITED=$((ITERATION_WAITED + SECONDS - waited_from))
     grep -q '"outcome"' "$result" 2>/dev/null ||
       printf '{"outcome":"unreadable","ticket":%s,"command":null,"expiresAt":null,"detail":"the wait produced no result"}\n' "$ticket" > "$result"
@@ -1950,7 +1951,7 @@ await_host() {
   host_errlog=".ralph/logs/iter-${host_ts}-$$-host${HOST_REQUESTS}.err"
   orchestrator_turn "$host_prompt" "$host_final" "$host_signals" "$host_errlog" \
     "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-  bun "${RALPH_HOME}/claims/host-lease.ts" release 2>> "$SUPERVISOR_LOG" || true
+  (export_host_lease_secrets; bun "${RALPH_HOME}/claims/host-lease.ts" release) 2>> "$SUPERVISOR_LOG" || true
   [ -s "$host_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} host-lease session stderr: ${host_errlog}"
   observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$host_errlog" --signals "$host_signals"
   final="$host_final"
@@ -2383,6 +2384,10 @@ role_invariant() {
 # A secret already set in the environment is taken as given (and still
 # checked); `<NAME>_SECRET` renames the entry read from the scope.
 RALPH_GATE_ENV=()
+# A `host-lease` secret goes the same way to `claims/host-lease.ts acquire` and
+# `release` alone (#90): the token that pauses the project's Buildkite agents
+# while a lease drains. It can stop CI taking jobs, so no model turn gets it.
+RALPH_HOST_LEASE_ENV=()
 # Which declared secrets resolved and passed their check, and which were in the
 # scope but withheld, by NAME. The preflight needs both and can read neither
 # any other way: a `gate` secret's value is unset below, from this shell too,
@@ -2421,6 +2426,7 @@ for role_secret in "$@"; do
   eval "secret_check=\"\${RALPH_ROLE_SECRET_CHECK_${role_secret}:-}\""
   case " ${RALPH_ROLE_SECRETS_GATE} " in *" ${role_secret} "*) secret_gate=1 ;; *) secret_gate=0 ;; esac
   case " ${RALPH_ROLE_SECRETS_ITERATION} " in *" ${role_secret} "*) secret_iteration=1 ;; *) secret_iteration=0 ;; esac
+  case " ${RALPH_ROLE_SECRETS_HOST_LEASE:-} " in *" ${role_secret} "*) secret_hostlease=1 ;; *) secret_hostlease=0 ;; esac
   secret_unread=""
   secret_refused=""
   if [ -z "$secret_value" ]; then
@@ -2494,6 +2500,7 @@ for role_secret in "$@"; do
       secret_targets=""
       [ "$secret_iteration" = 1 ] && secret_targets="the iteration"
       [ "$secret_gate" = 1 ] && secret_targets="${secret_targets:+${secret_targets} and }the intake gate"
+      [ "$secret_hostlease" = 1 ] && secret_targets="${secret_targets:+${secret_targets} and }the host lease"
       say "${LOOP_DISPLAY}: ${secret_said#*: } — ${role_secret} is available to ${secret_targets}."
     else
       say "${LOOP_DISPLAY}: warning — ${role_secret} withheld: ${secret_said#*: }"
@@ -2502,6 +2509,7 @@ for role_secret in "$@"; do
   # The gate's copy lives here and nowhere else, so nothing but the gate
   # invocation can pass it on.
   [ "$secret_ok" = 1 ] && [ "$secret_gate" = 1 ] && RALPH_GATE_ENV+=("${role_secret}=${secret_value}")
+  [ "$secret_ok" = 1 ] && [ "$secret_hostlease" = 1 ] && RALPH_HOST_LEASE_ENV+=("${role_secret}=${secret_value}")
   if [ "$secret_ok" = 1 ]; then
     RALPH_ROLE_SECRETS_AVAILABLE="${RALPH_ROLE_SECRETS_AVAILABLE:+${RALPH_ROLE_SECRETS_AVAILABLE} }${role_secret}"
   elif [ -n "$secret_value" ]; then
@@ -2538,7 +2546,7 @@ for role_secret in "$@"; do
       *) RALPH_ENV_FILTER=(env -u "$role_secret" "${RALPH_ENV_FILTER[@]:1}") ;;
     esac
   fi
-  unset secret_source secret_value secret_check secret_check_argv secret_said secret_ok secret_gate secret_iteration secret_targets secret_unread secret_status secret_from
+  unset secret_source secret_value secret_check secret_check_argv secret_said secret_ok secret_gate secret_iteration secret_hostlease secret_targets secret_unread secret_status secret_from
 done
 unset role_secret secret_rereading
 export RALPH_ROLE_SECRETS_AVAILABLE RALPH_ROLE_SECRETS_WITHHELD RALPH_ROLE_SECRETS_UNREAD
@@ -2580,6 +2588,9 @@ reread_role_secrets() { # <stage: gate|iteration> [force]
         case " ${RALPH_ROLE_SECRETS_GATE} " in
           *" ${reread_name} "*) reread_targets="${reread_targets:+${reread_targets} and }the intake gate" ;;
         esac
+        case " ${RALPH_ROLE_SECRETS_HOST_LEASE:-} " in
+          *" ${reread_name} "*) reread_targets="${reread_targets:+${reread_targets} and }the host lease" ;;
+        esac
         say "${LOOP_DISPLAY}: ${reread_name} read on retry — available to ${reread_targets}."
         record --event secret-reread --stage "$reread_stage" --detail "${reread_name} read on retry"
         ;;
@@ -2597,6 +2608,11 @@ reread_role_secrets() { # <stage: gate|iteration> [force]
 # the host.
 export_gate_secrets() {
   for gate_secret in ${RALPH_GATE_ENV[@]+"${RALPH_GATE_ENV[@]}"}; do export "$gate_secret"; done
+}
+# The host lease's `acquire` and `release`, and nothing else: the same rule,
+# for the agent-pause token (#90). Called inside the subshell that runs them.
+export_host_lease_secrets() {
+  for host_lease_secret in ${RALPH_HOST_LEASE_ENV[@]+"${RALPH_HOST_LEASE_ENV[@]}"}; do export "$host_lease_secret"; done
 }
 # The coder's gate is asked to claim the ticket it reports (`--claim`, #5), so
 # the session it spawns starts already holding it and no other loop can take it

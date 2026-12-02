@@ -69,6 +69,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
 import { parseCheck } from "../ci/pr-wait";
+import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
 export const HOST_LEASE_VERSION = 1 as const;
 
@@ -116,6 +117,12 @@ export interface Holder extends Waiter {
   since: string;
   drainDeadline: string;
   expiresAt: string | null;
+  /**
+   * The Buildkite agents this lease paused (`claims/buildkite-fence.ts`, #90),
+   * kept here because `release` runs in another process. Absent when the
+   * project has no fence or the pause did not take.
+   */
+  fence?: FenceHold;
 }
 
 export interface Turn {
@@ -559,6 +566,12 @@ export interface AcquireDeps {
   sleep: (ms: number) => Promise<void>;
   alive: (party: { pid: number; host: string }) => boolean;
   ci: () => CiRead;
+  /**
+   * The project's CI fence, when it has one (#90): the holder pauses these
+   * agents and drains on them instead of on the checks, since paused agents
+   * leave every queued check pending.
+   */
+  fence?: Fence;
   log: (line: string) => void;
 }
 
@@ -581,6 +594,15 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
   const queuedAt = deps.now();
   let drainingSince: number | null = null;
   let idleStreak = 0;
+  // The fence is tried once, when this run starts draining; null means it was
+  // not tried yet, false that it is absent or did not take.
+  let fenced: FenceHold | false | null = deps.fence ? null : false;
+  const unfence = async (): Promise<void> => {
+    if (!deps.fence || !fenced || fenced.paused.length === 0) return;
+    const problems = await deps.fence.resume(fenced.paused);
+    problems.forEach((line) => log(`could not resume: ${line} (its pause times out on its own)`));
+    if (problems.length === 0) log(`resumed ${fenced.paused.length} Buildkite agent(s)`);
+  };
   try {
     for (;;) {
       const now = deps.now();
@@ -600,8 +622,31 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         continue;
       }
       drainingSince ??= now;
+      if (fenced === null && deps.fence) {
+        const hold = await deps.fence.pause(
+          `host lease: ${party.loop} for #${request.ticket}`,
+          pauseMinutes(policy.drainSeconds, policy.grantSeconds),
+        );
+        if (typeof hold === "string") {
+          fenced = false;
+          log(`could not pause the CI agents (${hold}); draining on the checks instead`);
+        } else {
+          fenced = hold;
+          const kept = await withStore(path, (store) => {
+            if (store.holder?.run !== party.run) return false;
+            store.holder.fence = hold;
+            return true;
+          });
+          log(`paused ${hold.paused.length} Buildkite agent(s)${hold.agents.length > hold.paused.length ? ` (${hold.agents.length - hold.paused.length} already paused)` : ""}; draining on their running jobs`);
+          if (!kept) {
+            await unfence();
+            return result("refused", "the lease was cleared while it drained");
+          }
+        }
+      }
       if ((now - drainingSince) / 1000 >= policy.drainSeconds) {
         await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
+        await unfence();
         return result("drain-timeout", `the host did not go quiet within ${policy.drainSeconds}s; the other loops were released`);
       }
       if (view.others.length > 0) {
@@ -610,7 +655,7 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         await deps.sleep(policy.pollSeconds * 1000);
         continue;
       }
-      const ci = deps.ci();
+      const ci = deps.fence && fenced ? await deps.fence.busy(fenced.agents) : deps.ci();
       idleStreak = ci.busy ? 0 : idleStreak + 1;
       if (idleStreak < policy.idleReads) {
         log(`draining: ${ci.detail} (idle ${idleStreak}/${policy.idleReads})`);
@@ -618,12 +663,16 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         continue;
       }
       const holder = await withStore(path, (store) => grant(store, party.run, policy, deps.now()));
-      if (holder === null) return result("refused", "the lease was cleared while it drained");
+      if (holder === null) {
+        await unfence();
+        return result("refused", "the lease was cleared while it drained");
+      }
       log(`granted until ${holder.expiresAt}`);
       return result("granted", `other loops are held before their next turn and ${ci.detail}`, holder.expiresAt);
     }
   } catch (error) {
     try { await withStore(path, (store) => releaseRun(store, party.run, deps.now())); } catch {}
+    try { await unfence(); } catch {}
     return result("unreadable", error instanceof Error ? error.message : String(error));
   }
 }
@@ -661,6 +710,27 @@ const flag = (argv: string[], name: string): string | undefined => {
   const at = argv.indexOf(`--${name}`);
   return at >= 0 ? argv[at + 1] : undefined;
 };
+
+/**
+ * Resume the agents a released lease paused. Never fails `release`: an agent
+ * this cannot reach resumes when its pause times out, and without the token
+ * (a project that dropped the fence while a lease held) that is the only way.
+ */
+async function resumeFence(hold: FenceHold | undefined, env: NodeJS.ProcessEnv, log: (line: string) => void): Promise<void> {
+  if (!hold || hold.paused.length === 0) return;
+  const config = fenceConfigFrom(env);
+  if (!config) {
+    log(`left ${hold.paused.length} Buildkite agent(s) paused: no RALPH_HOST_LEASE_BUILDKITE_TOKEN to resume them; their pause times out on its own`);
+    return;
+  }
+  try {
+    const problems = await buildkiteFence(config).resume(hold.paused);
+    problems.forEach((line) => log(`could not resume: ${line} (its pause times out on its own)`));
+    if (problems.length === 0) log(`resumed ${hold.paused.length} Buildkite agent(s)`);
+  } catch (error) {
+    log(`could not resume the Buildkite agents: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
 
 const USAGE =
   "usage: host-lease.ts acquire --ticket N [--claimed N] [--request F] | prompt --result F | release | turn-begin | turn-end | status [--json]";
@@ -711,18 +781,24 @@ export async function main(argv: string[], env = process.env): Promise<number> {
     const repo = env.RALPH_PROJECT_REPO?.trim() ?? "";
     const base = env.RALPH_BASE_BRANCH?.trim() || "main";
     const required = requiredChecksFrom(env);
+    const fenceConfig = fenceConfigFrom(env);
     const result = await acquire(request, claimed, {
       path, party, policy, log,
       now: Date.now, sleep, alive: partyAlive,
       ci: () => (repo ? readCi(repo, base, required) : { busy: true, detail: "RALPH_PROJECT_REPO is not set" }),
+      ...(fenceConfig ? { fence: buildkiteFence(fenceConfig) } : {}),
     });
     console.log(JSON.stringify(result));
     return 0;
   }
 
   if (command === "release") {
-    const held = await withStore(path, (store) => releaseRun(store, party.run, Date.now()));
-    if (held) log(`released by ${party.loop}`);
+    const released = await withStore(path, (store) => {
+      const fence = store.holder?.run === party.run ? store.holder.fence : undefined;
+      return { held: releaseRun(store, party.run, Date.now()), fence };
+    });
+    if (released.held) log(`released by ${party.loop}`);
+    await resumeFence(released.fence, env, log);
     return 0;
   }
 
