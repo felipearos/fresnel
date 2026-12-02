@@ -61,7 +61,7 @@ import {
   hasPendingControl,
   isSafeCommandId,
 } from "./control-inbox";
-import { SLEEP_FILE_NAME } from "./project-sleep";
+import { parseSleep, SLEEP_FILE_NAME } from "./project-sleep";
 import { CONTROL_SURFACE, isSafeCommandId as dashboardSafe } from "../dashboard/control-adapter";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -1913,7 +1913,7 @@ describe("a project put to sleep", () => {
         : JSON.stringify({ version: 1, since: "2026-11-05T23:00:00.000Z", why: "bedtime", by: "dashboard", ...body }),
     );
   const noOrca = (f: Fixture): Record<string, string> => ({ RALPH_ORCA_CLI: join(f.root, "no-such-orca") });
-  const sleeping = { since: "2026-11-05T23:00:00.000Z", why: "bedtime", by: "dashboard" };
+  const sleeping = { since: "2026-11-05T23:00:00.000Z", why: "bedtime", by: "dashboard", until: null };
 
   it("turns only a continue into a hold, and only between iterations", () => {
     const go = verdictFor(state());
@@ -1965,7 +1965,27 @@ describe("a project put to sleep", () => {
     expect(f.run(["poll", "--supervised"], noOrca(f)).status).toBe(20);
   });
 
-  it("reads a marker nobody can parse as awake, never as a hold", () => {
+  it("wakes by itself once its wake time has passed, with nobody running anything", () => {
+    // The injected clock: the same marker holds before its wake time and lets go after.
+    const go = verdictFor(state());
+    const raw = JSON.stringify({ version: 1, ...sleeping, until: "2026-12-07T11:00:00.000Z" });
+    expect(sleepingVerdict(go, true, parseSleep(raw, new Date("2026-12-07T10:59:00Z")))).toMatchObject({
+      action: "hold",
+      detail: "sleep",
+    });
+    expect(sleepingVerdict(go, true, parseSleep(raw, new Date("2026-12-07T11:00:00Z")))).toBe(go);
+
+    const f = fixture("sleep-until");
+    asleep(f, { until: "2020-01-01T00:00:00.000Z" });
+    expect(f.run(["poll", "--supervised"], noOrca(f)).status).toBe(0);
+    asleep(f, { until: "2999-01-01T00:00:00.000Z" });
+    const held = f.run(["poll", "--supervised"], noOrca(f));
+    expect(held.status).toBe(10);
+    expect(verdict(held).slice(0, 2)).toEqual(["hold", "sleep"]);
+    expect(verdict(held)[2]).toContain(" — wakes 299");
+  });
+
+    it("reads a marker nobody can parse as awake, never as a hold", () => {
     const f = fixture("sleep-garbled");
     asleep(f, "{ half a marker");
     expect(f.run(["poll", "--supervised"], noOrca(f)).status).toBe(0);

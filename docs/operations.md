@@ -3841,6 +3841,26 @@ is a separate instruction: it outlives a wake, and a `resume` does not wake
 one loop of a sleeping project. A stop still ends a sleeping loop. A marker
 that cannot be parsed counts as awake.
 
+A sleep can end by itself:
+
+```bash
+bun ~/ralph/loop/project-sleep.ts sleep --until 2026-12-07T08:00-03:00
+bun ~/ralph/loop/project-sleep.ts sleep --until 2026-12-07T08:00
+bun ~/ralph/loop/project-sleep.ts sleep --for 4h        # or 90m, 2d
+```
+
+`--until` takes a time with an offset (or `Z`) as it is; a bare local time is
+read in the dashboard's global **Time zone** setting, or in the host's zone
+(`TZ`) when that is Automatic. `--for` counts from now. Either is stored in the
+marker as `until`, a UTC instant, and `status` (and the loop's pane) says
+`wakes 2026-12-07 08:00 -03`. Nothing has to run at that time: each loop reads
+the marker at its next poll after it, finds the sleep over and goes on, so the
+project wakes by itself. A wake time that is not in the future, both flags at
+once, or a value that does not parse exits 64 with nothing written. Changing a
+wake time is a wake and a new sleep: a second `sleep` leaves a standing one as
+it is. An `until` that cannot be read as a time counts as awake, like any other
+marker that cannot be parsed, never as a sleep with no end.
+
 ### Automations
 
 ```bash
