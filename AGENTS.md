@@ -92,10 +92,11 @@ folder by what it does; tests sit beside their sources.
   reporters through (Sentry today), shaped like `tracker/`: its in-memory fake,
   shared contract suite and the Sentry adapter, tested over an emulated API.
 - `secrets/` — the `SecretSource` interface every named-secret read goes
-  through (value, absent or unread; #759): the Doppler, dotenv-file (#49)
-  and environment sources, its in-memory fake and shared contract suite,
-  `read.ts`, the CLI `ralph.sh` calls, and `dotenv-run.sh`, the wrapper a
-  dotenv project's children run under.
+  through (value, absent or unread; #759): the Doppler, dotenv-file (#49),
+  1Password (`onepassword.ts`, #166) and environment sources, its in-memory
+  fake and shared contract suite, `read.ts`, the CLI `ralph.sh` calls, and
+  `dotenv-run.sh` / `onepassword-run.sh`, the wrappers a dotenv or 1Password
+  project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/` —
   each role's own gate, stores and rails.
 - `plugins/` — the plugin host and `plugin-doctor.ts`.

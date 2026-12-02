@@ -553,7 +553,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   dotenv files with whether git ignores each (names only).
 - `POST /api/setup/secrets/test` — `{ runner: "doppler", project? }` →
   `{ ok, workplace, projects, configs?, configsError? }` or `{ ok: false, reason, message }`:
-  what the host's `doppler` CLI is signed in to. Local only; no token crosses it.
+  what the host's `doppler` CLI is signed in to. `{ runner: "1password" }` →
+  `{ ok, account, vaults }`: who the host's `op` is signed in as and the vaults
+  it sees (`op whoami`, `op vault list`; never an item or a value, #166).
+  Local only; no token crosses it.
 - `POST /api/setup/validate` — `{ config }` → `{ valid, problems }`.
 - `POST /api/setup` — `{ config }` → `{ project, branch, files, pr: { url } }`;
   422 `InvalidConfig` with `problems`; 409 `NotNeedingSetup`, `CheckoutDirty`
@@ -612,7 +615,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   (≤ 4096 characters), else 400. A refused token or a CLI failure is a 200
   `{ ok: false, message }`; no response ever holds the token. Local only.
 - `POST /api/settings/connector` `{ tracker: <block> | null }` or
-  `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
+  `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "1password", vault, item } | { runner: "none" } }`
   or `{ slack: boolean }` or `{ qodo: boolean }`
   — `ProposeProjectResult` (#161, #162): propose the project's issue tracker
   (`null` is GitHub issues), secrets manager, Slack plugin (on adds `slack` to
@@ -629,12 +632,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   false when there was none. Takes no token. Local only, POST only.
 
   The Connectors page's Add connector modal connects and disconnects Linear,
-  Jira and Doppler through these two routes, drawing the same cards and forms
+  Jira, Doppler and 1Password through these two routes, drawing the same cards and forms
   as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
   credential on Connect, then open the setup PR writing the tracker block;
-  Doppler opens the PR writing the secrets runner. Disconnect opens the PR
+  Doppler and 1Password open the PR writing the secrets runner. Disconnect opens the PR
   taking the block out (`{ tracker: null, from: "linear" | "jira" }` or
-  `{ secrets: { runner: "none" }, from: "doppler" }`); `from` names the card
+  `{ secrets: { runner: "none" }, from: "doppler" | "1password" }`); `from` names the card
   clicked, so a stale card (the base branch moved Linear → Jira, or Doppler →
   dotenv, since the page loaded) is refused with "reload the Connectors page"
   rather than taking out the new one. For Linear and Jira an opened or

@@ -49,6 +49,7 @@ function chosenOf(context: DemoPageContext): { chosen: Chosen; problems: string[
         slack: connected("factory-bot", "High-priority alerts are posted to the channel the Slack plugin names."),
         doppler: connected("example-org / kitchen-sink / dev", "The loops' named secrets are read from this config."),
         dotenv: { state: "not-connected", as: null, detail: "No dotenv file is named: the secrets come from Doppler." },
+        "1password": { state: "not-connected", as: null, detail: "not chosen: the project's secrets runner is doppler" },
         qodo: connected("example-org", "Each PR's review findings are read before the coder hands it over."),
       },
       problems: ["The Vercel connector could not be read: the API answered 503 (Service Unavailable)."],

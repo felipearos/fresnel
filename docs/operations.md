@@ -78,7 +78,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `repo`, `owner` | GitHub repository and the login claims are assigned to |
 | `baseBranch` | every freshness check and base read is against `origin/<baseBranch>` |
 | `displayName` | used in journal commit subjects |
-| `secrets.runner` | `doppler` (explicit `project`/`config` scope), `dotenv` (a `file` on the host; see "Environment") or `none` |
+| `secrets.runner` | `doppler` (explicit `project`/`config` scope), `dotenv` (a `file` on the host; see "Environment"), `1password` (a `vault` and `item`; see "Environment") or `none` |
 | `secrets.withhold` | names stripped from every child after injection — a deny list |
 | `refuseFiles` | files whose presence refuses startup (they would shadow the env) |
 | `envCheck` | argv run inside the project, under the injected env, before every child; `[]` for none |
@@ -128,7 +128,7 @@ echo '{ "baseBranch": "dev" }' |
 reach. The Connectors page changes them through `--set-connector` instead
 (#161), which reads `{ "tracker": <block> | null }` and/or `{ "secrets": {
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
-`file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
+`file`, `1password` with its `vault` and `item`, or `none`) and keeps the existing `secrets.withhold` (an edit that
 sets `withhold` itself is refused); `null` removes
 the tracker block. It also takes `{ "slack": true | false }`, which adds or
 removes `"slack"` in `plugins`, and `{ "qodo": true | false }`, which removes
@@ -3330,6 +3330,35 @@ but the file stays readable by the loop's user, and `.ralph/config.json` names
 it: like Doppler's own fence, that is a tripwire, not a boundary. So do not
 put a name you would `withhold` in the file at all; `withhold` strips the
 environment, not the file. Keep the file outside the worktree.
+
+#### A 1Password item
+
+A project whose secrets live in 1Password names one item; each of its fields
+is one variable, the field's label the name:
+
+```json
+"secrets": { "runner": "1password", "vault": "acme-loops", "item": "acme-app", "withhold": ["ACME_ADMIN_TOKEN"] }
+```
+
+It reads through the host's own `op` sign-in (`op signin`, or the desktop
+app's CLI integration), the way Doppler uses `doppler login`: no token is
+ever configured, and the dashboard's 1Password card connects by asking `op
+whoami` and `op vault list`, then takes the vault picked and the item typed.
+`vault` and `item` are names (or ids) with no `/`, `?` or `#`, since they
+become `op://<vault>/<item>/<NAME>`. The preflight requires `op` on PATH, and
+`ralph.sh` exports `RALPH_SECRETS_VAULT` and `RALPH_SECRETS_ITEM`.
+
+Every child runs under `secrets/onepassword-run.sh <vault> <item> --`, which
+reads the item once (`bun secrets/onepassword.ts export`, i.e. `op item get
+--format json --reveal`), exports each field whose label is an environment
+variable name with the shell builtin and execs the command, as
+`dotenv-run.sh` does; `withhold` is stripped after it. A named secret a role
+reads (`secrets/read.ts`) is one `op read --no-newline
+op://<vault>/<item>/<NAME>`: a missing field is absent, while a missing item
+or vault and a signed-out or locked `op` are unread, so the supervisor waits
+and says why. Every failed probe of the item waits (with the usual stall
+alert), never stops the loop, at startup too: a desktop app still locked after
+a reboot holds the loop until someone unlocks it.
 
 Migration generation is allowed; SQL execution and migration application remain
 human-owned. The executor receives `env -i` plus its explicit allowlist and no

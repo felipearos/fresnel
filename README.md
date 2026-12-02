@@ -147,7 +147,7 @@ loop in any role.
 
 Optional services, each needing its own account: Buildkite or GitHub Actions
 (CI logs), Sentry (sentinel, verifier), Linear or Jira (tracker), Slack
-(clerk), Qodo (PR review as a merge condition), Doppler (secrets).
+(clerk), Qodo (PR review as a merge condition), Doppler or 1Password (secrets).
 
 ## Where human judgment stays
 
