@@ -3178,9 +3178,15 @@ function connectBlock(text: string, kind: "verifier" | "sentinel", connection: u
       throw new ProjectConfigError(`'${loop}' is on the roster without the ${kind} role; give it the role by hand`);
     }
   }
-  const block = switchedOff
-    ? { ...Object.fromEntries(Object.entries(current as Record<string, unknown>).filter(([key]) => !allowed.includes(key))), ...connection, enabled: true }
-    : connection;
+  // A connection key that is an object on both sides is merged, not
+  // replaced: the form sends `reporter: {kind, org, project}`, and dropping
+  // the old block's `reporter.environment` would leave a sentinel kept in
+  // `mode: "act"` filing tickets from every environment.
+  const previous = (current ?? {}) as Record<string, unknown>;
+  const merged = Object.fromEntries(
+    Object.entries(connection).map(([key, value]) => [key, isObject(value) && isObject(previous[key]) ? { ...previous[key], ...value } : value]),
+  );
+  const block = switchedOff ? { ...previous, ...merged, enabled: true } : connection;
   const next = `${JSON.stringify({ ...raw, loops, [kind]: block }, null, 2)}\n`;
   parseProjectConfig(next, source);
   return next;

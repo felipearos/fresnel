@@ -151,6 +151,15 @@ describe("connectors/store CLI core", () => {
     expect(JSON.parse(unreadable.stdout).message).toContain("broken config");
   });
 
+  it("refuses an org and project other than the ones the project's sentinel already reads", async () => {
+    const env = scratchEnv();
+    const other = await runStore(["save", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN, org: "acme-old", project: "api" }));
+    expect(other.code).toBe(1);
+    expect(JSON.parse(other.stdout).message).toContain("already reads acme/web");
+    expect(other.stdout).not.toContain(TOKEN);
+    expect(readStoredToken("acme-app", "sentry", env).kind).toBe("not-connected");
+  });
+
   it("refuses a write-capable token on test and save, and writes nothing", async () => {
     const env = scratchEnv();
     const fetcher = sentryEmulator(seedOf([], { scopes: ["project:read", "event:read", "project:write"] }));

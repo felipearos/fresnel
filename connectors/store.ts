@@ -188,7 +188,12 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
   const id = connector as StorableConnector;
 
   if ((verb as Verb) === "remove") {
-    return { code: 0, stdout: `${JSON.stringify({ removed: removeStoredToken(projectId, id, deps.env) })}\n`, stderr: "" };
+    try {
+      return { code: 0, stdout: `${JSON.stringify({ removed: removeStoredToken(projectId, id, deps.env) })}\n`, stderr: "" };
+    } catch (error) {
+      // A refusal the page can show, not an uncaught throw whose reason only stderr held.
+      return refused(`the stored token could not be removed: ${(error as Error).message.split("\n")[0]}`);
+    }
   }
 
   const input = parseInput(deps.stdin);
@@ -216,6 +221,12 @@ async function testOrSave(verb: "test" | "save", projectId: string, connector: S
   if (org !== undefined || project !== undefined) {
     if (org === undefined || project === undefined) return refused("name both 'org' and 'project', or neither");
     if (!SLUG.test(org) || !SLUG.test(project)) return refused("'org' and 'project' must be Sentry slugs (a-z, 0-9, _ and -)");
+    // A project that already reads Sentry is read where its config says: a
+    // token proved against another org/project would be stored, reported as
+    // set up, and then withheld by the loop's own check of the real one.
+    if (configuredFrom(own) && (own!.reporter.org !== org || own!.reporter.project !== project)) {
+      return refused(`the project's sentinel already reads ${own!.reporter.org}/${own!.reporter.project}; test the token against that, or change the config by hand`);
+    }
     rules = explicitRules(org, project);
   } else if (ownProblem !== null) {
     return refused(`${ownProblem}; name the Sentry 'org' and 'project' instead`);
@@ -237,7 +248,11 @@ async function testOrSave(verb: "test" | "save", projectId: string, connector: S
   if (verb === "test") return { code: 0, stdout: `${JSON.stringify({ ok: true, as, message })}\n`, stderr: "" };
 
   // An unproved check (Sentry unreachable) stores anyway, as the supervisor hands such a token over; the message says so.
-  writeStoredToken(projectId, connector, token, deps.env);
+  try {
+    writeStoredToken(projectId, connector, token, deps.env);
+  } catch (error) {
+    return refused(`the token could not be stored: ${(error as Error).message.split("\n")[0]}`);
+  }
   return { code: 0, stdout: `${JSON.stringify({ saved: true, as, configured: configuredFrom(own), message })}\n`, stderr: "" };
 }
 

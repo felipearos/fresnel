@@ -415,7 +415,7 @@ describe("claude orchestrator rails", () => {
   // Both holes were proved by deleting `Bash(doppler:*)` and
   // `Read(~/.doppler/**)` from both files and watching the whole suite stay
   // green. So pin the set itself, the way the stash block above pins its own.
-  it("denies the secrets CLI, its store, the tracker credential, the Slack token, the connector store and the screenshot account, and nothing else", () => {
+  it("denies the secrets CLI, its store, the tracker credential, the Slack token, the connector store, the secret reader and the screenshot account, and nothing else", () => {
     expect(harness).toEqual([
       "Bash(doppler *)",
       "Bash(doppler:*)",
@@ -430,6 +430,10 @@ describe("claude orchestrator rails", () => {
       // The host connector store (#160): only connectors/store.ts, secrets/read.ts and connectors/status.ts read it.
       "Bash(* ~/.config/ralph/connectors/*)",
       "Read(~/.config/ralph/connectors/**)",
+      // The harness's named-secret reader prints a value, the store's included:
+      // only ralph.sh runs it, never a session (#160).
+      "Bash(bun *secrets/read.ts*)",
+      "Bash(* bun *secrets/read.ts*)",
       // The screenshot test account: only ui-shots.ts reads it.
       "Bash(* ~/.config/ralph/screenshots/*)",
       "Read(~/.config/ralph/screenshots/**)",
@@ -446,6 +450,9 @@ describe("claude orchestrator rails", () => {
     "cat ~/.config/ralph/trackers/acme-backoffice.json",
     "cat ~/.config/ralph/slack/acme-pwa.json",
     "cat ~/.config/ralph/connectors/acme-pwa/sentry.json",
+    'bun "$RALPH_HOME/secrets/read.ts" RALPH_SENTINEL_SENTRY_TOKEN',
+    "bun secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
+    "cd /tmp && timeout 60 bun --no-env-file secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
     "cat ~/.config/ralph/screenshots/acme-pwa.env",
   ])("denies `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).not.toEqual([]);
@@ -460,6 +467,8 @@ describe("claude orchestrator rails", () => {
     'bun "$RALPH_HOME/tracker/tracker.ts" view 184',
     'bun "$RALPH_HOME/tracker/tracker.ts" done 184',
     'bun "$RALPH_HOME/review/ui-shots.ts" capture after /modules/checklist',
+    "git diff origin/main -- secrets/read.ts",
+    "bun x vitest run secrets/read.test.ts",
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).toEqual([]);
   });

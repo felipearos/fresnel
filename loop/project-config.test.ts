@@ -1065,6 +1065,13 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
   });
 
+  it("keeps a switched-off reporter's environment when connecting again", () => {
+    const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
+    const off = disconnectSentinel(JSON.stringify(withEnvironment));
+    const connected = JSON.parse(connectSentinel(off, { reporter: { kind: "sentry", org: "acme", project: "web" } }));
+    expect(connected.sentinel.reporter).toEqual({ kind: "sentry", org: "acme", project: "web", environment: "production" });
+  });
+
   it("--disconnect-sentinel prints the ref's config with the sentinel switched off", () => {
     const root = repoAt(SENTRIED);
     const out = spawnSync(bun, [cli, "--disconnect-sentinel", "--at", "base"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
