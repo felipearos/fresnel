@@ -669,7 +669,8 @@ them: an Automations tab grouped Active and Paused, a Runs tab with the last
 day's and week's successes and failures, and the dialog that creates or edits
 one, from scratch or a template. It opens on the project shown and the
 factory-wide automations; its filter widens it to every one. The demo answers
-the read with a fixed week of automations and refuses the writes.
+the read with a fixed fortnight of automations, a run in every status among
+them, and refuses the writes.
 
 ### Agents
 
@@ -2170,7 +2171,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for seven projects — `tiny-cli`
+  into raw facts in the live CLIs' shapes, for ten projects — `tiny-cli`
   with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
   each (one or more coders sharing one open backlog, and whichever of
   pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
@@ -2183,7 +2184,24 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
   engine, replaying the day with the operator's command log applied, and
   `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
-  History (from the replayed log) and its checkout. After it comes
+  History (from the replayed log) and its checkout. Then three laid out
+  beside the clock rather than simulated, each stamp the request's instant
+  less a fixed age: `kitchen-sink` (`demo/showcase.ts`), the gallery that
+  holds every state the page can draw — a loop of every role and in every
+  status (each phase, paused, held at a decision gate, failed with a runner
+  failure and a retry schedule, completed, interrupted, stale, orphaned,
+  unreadable, never started), every control record, a backlog with every
+  bucket, tree state, park condition and block kind, a PR in every state, a
+  CI store with every case kind and state, reverts and a 14-day trend, a
+  sentinel issue and a verifier watch in every state and mode, learnings, an
+  alert of every kind the harness pages delivered every way, a History from
+  every source and the dirty, unpushed and unreadable checkouts
+  (`showcase.test.ts` pins each against the contract's own lists, so a state
+  added to a list fails there until the showcase shows it) — and, in
+  `demo/quiet.ts`, `night-batch`, the crew engine's world frozen at the
+  moment its operator put it to sleep (loops parked and holding their
+  tickets, the rail's moon), and `status-page`, waiting on its setup PR with
+  checks still running. After them comes
   `new-docs` (#104, `demo/onboarding.ts`), a project not set up yet: it runs no
   loops and reads `needs-setup`, its health the live not-set-up answer,
   until its setup, and from then on the crew engine runs it from a small
@@ -2251,14 +2269,32 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   pins to the live ones over a corpus of configs. A valid save joins the edit
   log as the project's view (the newest per project is what it reads, and
   the crew ignores it); a refused one is the live `400 LineupInvalid` and
-  nothing is kept. The catalogue, the edit route and the model updates stay
+  nothing is kept. The catalogue and the edit route stay
   refused, so the editor takes typed model ids.
   Triage is not a write: live, the triage panel only reads and an untriaged
   issue is labelled on the tracker, so the demo has no route to answer; its
   triager turns untriaged issues into ready tickets by itself. The choice
   between a live triage write and dropping that story is the operator's, and
   #150 (ready for a person) holds it.
-  Every other route is refused with `501 NotInDemo`. `index.html` loads
+  The pages no simulation drives are
+  answered by `demo/pages.ts` from fixed facts beside the clock, built from
+  a `DemoPageContext` (`demo/page-context.ts`: the project's id, repository,
+  tracker and roster, and the request's instant): usage, the model updates
+  and Jav (`demo/models-pages.ts`); settings, the
+  prompts, suggestions, the latest gate run, the worktrees-folder check,
+  labels, the Add agent guide and progress, the verifier's and sentinel's
+  rules and the Claude accounts (`demo/settings-pages.ts`); every evals
+  screen, a relayed patch included (`demo/evals-pages.ts`); the intake board
+  at `/p/<project>/intake`, its metrics and a session that needs no login
+  (`demo/intake-pages.ts`). The Connectors page is laid out the same way
+  (`demo/connectors.ts`, from the project's tracker and roster). On each, `kitchen-sink` shows
+  every state and the other projects a smaller set that differs from one to
+  the next, an empty page among them. One POST that only reads is
+  answered as well: `POST /api/doctor` answers a
+  diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
+  elsewhere). The Automations page reads a fixed fortnight of automations
+  and runs in every status. Every write on those pages, and every other route,
+  is refused with `501 NotInDemo`. `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
@@ -2293,7 +2329,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   projects, `router-notifications.test.ts` marks alerts read and reads
   both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
   lineup, `parity.test.ts` decides every route-table row once (answered or
-  `NotInDemo`), so a new row fails until someone decides,
+  `NotInDemo`), so a new row fails until someone decides, each `*-pages.test.ts`
+  pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder

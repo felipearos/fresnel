@@ -19,12 +19,13 @@ type Fixture = Omit<AutomationView, "createdAt" | "updatedAt" | "nextRunAt" | "l
   nextInHours: number | null;
 };
 
-/** One past run: how long ago (hours) it ran, how it ended, and what it said. */
-type PastRun = [automationId: string, agoHours: number, status: AutomationRunView["status"], summary: string, kept?: boolean];
+/** One run: how long ago (hours) it was due, how it ended (or that it is still running), what it said, and who started it. */
+type PastRun = [automationId: string, agoHours: number, status: AutomationRunView["status"], summary: string, kept?: boolean, trigger?: AutomationRunView["trigger"]];
 
 export function demoAutomations(projectIds: readonly string[], nowMs: number): AutomationsView {
   const main = projectIds[0] ?? "tiny-cli";
   const second = projectIds[1] ?? main;
+  const third = projectIds[2] ?? second;
   const fixtures: Fixture[] = [
     {
       id: "weekday-start",
@@ -111,8 +112,88 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
       enabled: false,
       nextInHours: null,
     },
+    {
+      id: "flake-hunt",
+      name: "Nightly flake hunt",
+      project: third,
+      action: {
+        kind: "prompt",
+        prompt: "Run the end-to-end suite five times against main and list every test that passed and failed on the same commit. File nothing.",
+        runner: "codex",
+        base: "main",
+        keepWorkspace: false,
+      },
+      schedule: "30 2 * * *",
+      timezone: "UTC",
+      graceMinutes: 120,
+      precheck: { command: "test -f playwright.config.ts", timeoutSeconds: 10 },
+      enabled: true,
+      nextInHours: 23.4,
+    },
+    {
+      id: "deploy-pause",
+      name: "Pause two coders for the deploy window",
+      project: third,
+      action: { kind: "loop", op: "pause", loops: ["ada", "bo"] },
+      schedule: "0 13 * * 2",
+      timezone: TIMEZONE,
+      graceMinutes: 30,
+      precheck: null,
+      enabled: true,
+      nextInHours: 148,
+    },
+    {
+      id: "deploy-resume",
+      name: "Resume them after the deploy window",
+      project: third,
+      action: { kind: "loop", op: "resume", loops: ["ada", "bo"] },
+      schedule: "0 14 * * 2",
+      timezone: TIMEZONE,
+      graceMinutes: 30,
+      precheck: null,
+      enabled: true,
+      nextInHours: 149,
+    },
+    {
+      id: "monday-wake",
+      name: "Monday wake",
+      project: null,
+      action: { kind: "loop", op: "wake", loops: [] },
+      schedule: "0 7 * * 1",
+      timezone: TIMEZONE,
+      graceMinutes: 180,
+      precheck: null,
+      enabled: true,
+      nextInHours: 85,
+    },
+    {
+      // Added and never run: no last run, and a schedule in another timezone.
+      id: "release-notes",
+      name: "Draft the release notes",
+      project: second,
+      action: { kind: "prompt", prompt: "Draft release notes from the PRs merged since the last tag, grouped by area, in plain language.", runner: "claude", base: "release", keepWorkspace: true },
+      schedule: "0 16 * * 4",
+      timezone: "Europe/Madrid",
+      graceMinutes: 60,
+      precheck: null,
+      enabled: false,
+      nextInHours: null,
+    },
   ];
   const past: PastRun[] = [
+    // Still running: started by hand a few minutes ago, its worktree in use.
+    ["change-review", 0.1, "running", "Reviewing 6 merged pull requests", false, "manual"],
+    ["flake-hunt", 0.6, "running", "Run 3 of 5 against main"],
+    ["flake-hunt", 24.6, "done", "2 tests passed and failed on one commit: the 10 000-row import, the palette shortcut"],
+    ["flake-hunt", 48.6, "failed", "codex exited 1: the browsers were not installed in the workspace"],
+    ["flake-hunt", 72.6, "skipped", "Precheck exited 1: no playwright.config.ts on main"],
+    ["deploy-pause", 20, "done", "Paused 2 loops at their next boundary", false, "manual"],
+    ["deploy-pause", 188, "failed", "ada's control inbox could not be written: paused 1 of 2 loops"],
+    ["deploy-resume", 19, "done", "Resumed 2 loops"],
+    ["deploy-resume", 187, "done", "Resumed 1 loop; ada was not held"],
+    ["monday-wake", 83, "done", `Woke ${projectIds.length} projects`],
+    ["monday-wake", 251, "missed", "The host was off at 07:00 and the 3 h grace had passed"],
+    ["architecture-review", 2, "failed", "claude exited 1: the weekly usage limit is spent", true, "manual"],
     ["nightly-stop", 19.5, "done", "Asked 3 loops to stop at their next boundary"],
     ["change-review", 9, "done", "2 findings: a missing null check in the cart total, no test for the empty basket", false],
     ["weekday-start", 9.5, "done", "Started 3 loops"],
@@ -129,12 +210,13 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
   // Numbered oldest first, as the CLI numbers them, then listed newest first.
   const runs: AutomationRunView[] = [...past]
     .sort((a, b) => b[1] - a[1])
-    .map(([automationId, agoHours, status, summary, kept]) => {
+    .map(([automationId, agoHours, status, summary, kept, trigger]) => {
       const fixture = byId.get(automationId)!;
       const number = (counters.get(automationId) ?? 0) + 1;
       counters.set(automationId, number);
       const at = nowMs - agoHours * HOUR;
       const ran = status !== "missed" && status !== "skipped";
+      const running = status === "running";
       const prompt = fixture.action.kind === "prompt";
       const id = `${automationId}-${number}`;
       return {
@@ -142,11 +224,11 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
         automationId,
         automationName: fixture.name,
         number,
-        trigger: "schedule",
+        trigger: trigger ?? "schedule",
         status,
         scheduledFor: new Date(at).toISOString(),
         startedAt: status === "missed" ? null : new Date(at + 4_000).toISOString(),
-        endedAt: status === "missed" ? null : new Date(at + (ran && prompt ? 14 * 60_000 : 6_000)).toISOString(),
+        endedAt: status === "missed" || running ? null : new Date(at + (ran && prompt ? 14 * 60_000 : 6_000)).toISOString(),
         summary,
         workspaces:
           ran && prompt
@@ -154,7 +236,8 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
                 {
                   project: fixture.project ?? main,
                   path: `~/.local/share/ralph/automations/${fixture.project ?? main}/${id}`,
-                  removed: kept !== true,
+                  // A run still going is still in its workspace.
+                  removed: kept !== true && !running,
                 },
               ]
             : [],
