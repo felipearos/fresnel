@@ -48,7 +48,7 @@ export interface CommandAnswer {
   loop: string;
   action: DemoAction;
   at: number;
-  /** ControlOutcome for control commands; "started" | "already-running" | "refused" for start/resume-work/restart; "interrupted" | "refused" for stop-now. */
+  /** ControlOutcome for control commands; "started" | "already-running" | "refused" for start/resume-work, and "stop-pending" too for restart; "interrupted" | "refused" for stop-now. */
   outcome: string;
   why: string;
   /** True when the loop's record already holds the result. */
@@ -600,7 +600,9 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
         if (loop.hold?.kind !== "pause") return refused("the loop is not paused");
         loop.hold = null;
         note(loop, "resumed", now, "");
-        carryOn(loop, now, "remaining");
+        // A stopped loop keeps a pause on its record (landStop): resuming one
+        // only clears the hold, and the next start carries it on.
+        if (alive) carryOn(loop, now, "remaining");
         return { outcome: "applied", why: "resumed", recorded: true };
       }
       case "approve": {
@@ -687,7 +689,8 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
             landStop(loop, now);
             return { outcome: "started", why: "restarted with the current lineup", recorded: true };
           }
-          return { outcome: "started", why: "stops at the iteration boundary, then starts with the current lineup", recorded: false };
+          // Live restart reports stop-pending until the stop is confirmed; the start follows it.
+          return { outcome: "stop-pending", why: "stops at the iteration boundary, then starts with the current lineup", recorded: false };
         }
         if (loop.stop?.kind === "interrupted") {
           return refused(ticket === null ? "the loop was interrupted: use Resume work" : `the loop was interrupted holding #${ticket.issue}: use Resume work, or give #${ticket.issue} back`);
@@ -738,6 +741,8 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
       case "retry-phase": {
         const after = loop.hold?.after;
         if (after === undefined || ticket === null) return refused("nothing to retry: the loop is not held after a phase");
+        // A dead supervisor runs no phase: Redo would enter one nothing ever ends.
+        if (!alive) return refused("the loop is not running");
         loop.hold = null;
         ticket.durations[after] = draw(loop, PHASE_MS[after]);
         enter(loop, after, now);

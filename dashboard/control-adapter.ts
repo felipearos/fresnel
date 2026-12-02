@@ -34,7 +34,7 @@ import { PHASES, STOP_KINDS, type Env, type Phase, type StopKind } from "./contr
 import { guarded, type ExecResult, type Executor, type Invocation } from "./executor";
 
 // The dispatch vocabulary lives in the contracts-only parser leaf, `command-requests.ts`.
-export { DISPATCH_ACTIONS, SCOPED_ACTIONS, isSafeCommandId } from "./command-requests";
+export { DISPATCH_ACTIONS, GATE_ACTIONS, ISSUE_ACTIONS, SCOPED_ACTIONS, isSafeCommandId } from "./command-requests";
 export type { ControlScope, DispatchAction } from "./command-requests";
 // The executor port moved to its own leaf; re-exported so every importer of it here keeps working.
 export { createProcessExecutor, guarded } from "./executor";
@@ -43,11 +43,6 @@ export type { ExecResult, Executor, Invocation } from "./executor";
 const phaseOf = (value: unknown): Phase | null =>
   typeof value === "string" && (PHASES as readonly string[]).includes(value) ? (value as Phase) : null;
 
-/** The two actions that name a phase: which gate to arm or disarm. */
-export const GATE_ACTIONS: readonly DispatchAction[] = ["arm-gate", "disarm-gate"];
-
-/** The two actions that name a ticket: which claim to take back or give up. */
-export const ISSUE_ACTIONS: readonly DispatchAction[] = ["abandon", "release"];
 
 /** The recovery actions: the only ones the recovery poll below applies. */
 export const RECOVERY_ACTIONS = ["retry", "abandon", "release"] as const satisfies readonly DispatchAction[];

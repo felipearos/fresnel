@@ -46,6 +46,40 @@ export const CONTROL_SCOPES = ["iteration", "phase"] as const;
 export type ControlScope = (typeof CONTROL_SCOPES)[number];
 export const SCOPED_ACTIONS: readonly DispatchAction[] = ["pause", "stop"];
 
+/** The two actions that name a phase: which gate to arm or disarm. */
+export const GATE_ACTIONS: readonly DispatchAction[] = ["arm-gate", "disarm-gate"];
+
+/** The two actions that name a ticket: which claim to take back or give up. */
+export const ISSUE_ACTIONS: readonly DispatchAction[] = ["abandon", "release"];
+
+/**
+ * What is wrong with a control request's action-specific fields, or null:
+ * `issue` only (and always) on the actions that act on a claim, `scope:
+ * "phase"` only where a phase boundary means something, `phase` only (and
+ * always) on the gate actions. Live dispatch throws it as a request error; the
+ * demo (#103) answers it the same 400, so both refuse exactly the same bodies.
+ */
+export function dispatchFieldProblem(request: Pick<DispatchRequest, "action" | "issue" | "scope" | "phase">): string | null {
+  const { action } = request;
+  const issue = request.issue ?? null;
+  if (ISSUE_ACTIONS.includes(action)) {
+    if (issue === null) return `'issue' is required: the ticket whose claim ${action} acts on`;
+    if (!Number.isSafeInteger(issue) || issue <= 0) return "'issue' must be a positive whole number";
+  } else if (issue !== null) {
+    return `'issue' applies only to ${ISSUE_ACTIONS.join(" and ")}`;
+  }
+  if ((request.scope ?? "iteration") === "phase" && !SCOPED_ACTIONS.includes(action)) {
+    return `'scope' applies only to ${SCOPED_ACTIONS.join(" and ")}`;
+  }
+  const phase = request.phase ?? null;
+  if (GATE_ACTIONS.includes(action)) {
+    if (phase === null) return `'phase' is required: the phase ${action} names`;
+  } else if (phase !== null) {
+    return `'phase' applies only to ${GATE_ACTIONS.join(" and ")}`;
+  }
+  return null;
+}
+
 /**
  * A command id the inbox can name a file after. The poller holds the same
  * rule; an id outside it is refused rather than escaped, because two ids that

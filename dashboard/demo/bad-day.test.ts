@@ -155,6 +155,39 @@ describe("the bad-day engine", () => {
     expect(going.merged.some((ticket) => ticket.loop === "remy")).toBe(true);
   });
 
+  it("lets Resume clear a stopped loop's pause without moving its ticket on; Start carries it on (#126)", () => {
+    const pause = command(MINUTE, "remy", "pause", { scope: "phase" });
+    const heldAt = loopOf(replayBadDay(SEED, HOUR, [pause]), "remy").hold!.since;
+    const stop = command(heldAt + MINUTE, "remy", "stop", { stopKind: "blocked" });
+    const resume = command(heldAt + 2 * MINUTE, "remy", "resume");
+    const stopped = loopOf(replayBadDay(SEED, heldAt + MINUTE, [pause, stop]), "remy");
+    expect(stopped).toMatchObject({ supervisor: "dead", hold: { kind: "pause" } });
+
+    const resumed = replayBadDay(SEED, heldAt + 2 * HOUR, [pause, stop, resume]);
+    expect(answerOf(resumed, resume.key)).toMatchObject({ outcome: "applied" });
+    const remy = loopOf(resumed, "remy");
+    expect(remy).toMatchObject({ supervisor: "dead", hold: null });
+    expect(remy.ticket).toEqual(stopped.ticket);
+    expect(resumed.merged.some((ticket) => ticket.loop === "remy")).toBe(false);
+
+    const start = command(heldAt + 2 * HOUR, "remy", "start");
+    const going = replayBadDay(SEED, heldAt + 5 * HOUR, [pause, stop, resume, start]);
+    expect(answerOf(going, start.key)?.outcome).toBe("started");
+    expect(going.merged.some((ticket) => ticket.loop === "remy")).toBe(true);
+  });
+
+  it("refuses Redo on a loop Stop now left held at a phase boundary, changing nothing (#126)", () => {
+    const pause = command(MINUTE, "remy", "pause", { scope: "phase" });
+    const heldAt = loopOf(replayBadDay(SEED, HOUR, [pause]), "remy").hold!.since;
+    const stopNow = command(heldAt + MINUTE, "remy", "stop-now");
+    const redo = command(heldAt + 2 * MINUTE, "remy", "retry-phase");
+    const before = loopOf(replayBadDay(SEED, heldAt + MINUTE, [pause, stopNow]), "remy");
+    const after = replayBadDay(SEED, heldAt + 2 * MINUTE, [pause, stopNow, redo]);
+    expect(answerOf(after, redo.key)).toMatchObject({ outcome: "refused", why: "the loop is not running" });
+    expect(loopOf(after, "remy").hold).toEqual(before.hold);
+    expect(loopOf(after, "remy").ticket).toEqual(before.ticket);
+  });
+
   it("gives rosa's #302 back to the front of the queue, where a running loop claims it", () => {
     const release = command(MINUTE, "rosa", "release", { issue: 302 });
     const now = replayBadDay(SEED, MINUTE, [release]);

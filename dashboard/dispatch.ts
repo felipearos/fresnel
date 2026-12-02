@@ -39,14 +39,11 @@
  */
 import { randomUUID } from "node:crypto";
 
-import type { DispatchRequest } from "./command-requests";
+import { dispatchFieldProblem, type DispatchRequest } from "./command-requests";
 import type { Liveness, StopKind } from "./contracts";
 import {
   DISPATCH_ACTIONS,
-  GATE_ACTIONS,
-  ISSUE_ACTIONS,
   RECOVERY_ACTIONS,
-  SCOPED_ACTIONS,
   isSafeCommandId,
   type RecoveryPollEnding,
   type ControlAdapter,
@@ -243,23 +240,11 @@ export async function dispatch(
     );
   }
   const action = request.action;
+  const problem = dispatchFieldProblem(request);
+  if (problem !== null) throw new DispatchRequestError(problem);
   const issue = request.issue ?? null;
-  if (ISSUE_ACTIONS.includes(action)) {
-    if (issue === null) throw new DispatchRequestError(`'issue' is required: the ticket whose claim ${action} acts on`);
-    if (!Number.isSafeInteger(issue) || issue <= 0) throw new DispatchRequestError("'issue' must be a positive whole number");
-  } else if (issue !== null) {
-    throw new DispatchRequestError(`'issue' applies only to ${ISSUE_ACTIONS.join(" and ")}`);
-  }
   const scope = request.scope ?? "iteration";
-  if (scope === "phase" && !SCOPED_ACTIONS.includes(action)) {
-    throw new DispatchRequestError(`'scope' applies only to ${SCOPED_ACTIONS.join(" and ")}`);
-  }
   const phase = request.phase ?? null;
-  if (GATE_ACTIONS.includes(action)) {
-    if (phase === null) throw new DispatchRequestError(`'phase' is required: the phase ${action} names`);
-  } else if (phase !== null) {
-    throw new DispatchRequestError(`'phase' applies only to ${GATE_ACTIONS.join(" and ")}`);
-  }
   // A phase retry is applied only while the loop is held at a phase boundary,
   // and a gate command is not scoped: the loop's next poll of either kind applies it.
   const boundary = scope === "phase" || action === "retry-phase" || phase !== null ? "phase" : "iteration";

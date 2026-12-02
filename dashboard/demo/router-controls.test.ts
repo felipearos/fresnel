@@ -294,7 +294,16 @@ describe("the demo's loop controls on legacy-portal", () => {
     const { time, router } = fresh();
     const ticket = (await loopOf(router, "remy")).issue;
     const restarted = await send<RestartResult>(router, `${P}/restart`, { loop: "remy", stopKind: "blocked", why: "new lineup", confirm: true });
-    expect(restarted).toMatchObject({ loop: "remy", action: "restart-to-apply", outcome: "started", halt: null, start: { outcome: "started", pid: 4242 } });
+    // As live restartToApply: halted stop-pending, carrying the stop, until the stop lands.
+    expect(restarted).toMatchObject({
+      loop: "remy",
+      action: "restart-to-apply",
+      outcome: "halted",
+      halt: "stop-pending",
+      start: null,
+      confirmation: "pending",
+      stop: { action: "stop", key: restarted.key, outcome: "applied", stop: { kind: "blocked", confirmation: "pending" } },
+    });
     expect((await view(router, "remy")).status).toBe("stop-pending");
     // A second restart while the first's stop is still on its way is halted.
     const halted = await send<RestartResult>(router, `${P}/restart`, { loop: "remy", stopKind: "blocked", why: "two", confirm: true });
@@ -303,8 +312,66 @@ describe("the demo's loop controls on legacy-portal", () => {
     await until(time, 2 * SIM_HOUR, async () => (await view(router, "remy")).stop === null);
     expect((await loopOf(router, "remy")).supervisor).toBe("alive");
     expect((await frontier(router)).prs?.some((pull) => pull.issue === ticket && pull.state === "merged")).toBe(true);
-    expect(await entryOf(router, "remy", { id: restarted.key })).toMatchObject({ action: "restart", outcome: "started" });
+    expect(await entryOf(router, "remy", { id: restarted.key })).toMatchObject({ action: "restart", outcome: "stop-pending" });
 
+  });
+
+  it("answers the checkout route as live does, the report under `checkout` (#126)", async () => {
+    const { router } = fresh();
+    const answer = await get<{ loop: string; checkout: { midTicket: boolean } }>(router, `${P}/loops/remy/checkout`);
+    expect(answer).toMatchObject({ loop: "remy", checkout: { midTicket: expect.any(Boolean) } });
+  });
+
+  it("refuses a command naming a replaced run until it is reconfirmed, logging nothing (#126)", async () => {
+    const { store, router } = fresh();
+    const stale = await control(router, { loop: "remy", action: "pause", run: "run-replaced" });
+    expect(stale).toMatchObject({ outcome: "needs-reconfirmation", recorded: false, run: "run-replaced" });
+    const stopNow = await send<StopNowResult>(router, `${P}/stop-now`, { loop: "remy", run: "run-replaced", confirm: true });
+    expect(stopNow).toMatchObject({ outcome: "needs-reconfirmation", signals: [] });
+    const restart = await send<RestartResult>(router, `${P}/restart`, { loop: "remy", run: "run-replaced", stopKind: "blocked", confirm: true });
+    expect(restart).toMatchObject({ outcome: "halted", halt: "stop-refused", start: null });
+    expect(JSON.parse(store.value!).commands).toEqual([]);
+    expect((await loopOf(router, "remy")).supervisor).toBe("alive");
+
+    const reconfirmed = await control(router, { loop: "remy", action: "pause", run: "run-replaced", reconfirm: true });
+    expect(reconfirmed.outcome).toBe("applied");
+  });
+
+  it("answers 400 to the fields live dispatch refuses, logging nothing (#126)", async () => {
+    const { store, router } = fresh();
+    for (const body of [
+      { loop: "remy", action: "pause", issue: 306 },
+      { loop: "remy", action: "pause", phase: "review" },
+      { loop: "rosa", action: "release", confirm: true },
+      { loop: "rex", action: "arm-gate" },
+    ]) {
+      const answer = await post<{ error: string }>(router, `${P}/control`, body);
+      expect(answer, JSON.stringify(body)).toMatchObject({ status: 400, body: { error: "ControlRequestError" } });
+    }
+    expect(JSON.parse(store.value!).commands).toEqual([]);
+  });
+
+  it("keeps both commands when another tab saves while this one reads its body (#126)", async () => {
+    const { time, store, router: tabA } = fresh();
+    const tabB = createDemoRouter({ now: time.now, store });
+    let push: (text: string) => void = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (text) => {
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        };
+      },
+    });
+    const pending = tabA(
+      new Request(`${BASE}${P}/control`, { method: "POST", headers: { "content-type": "application/json" }, body, duplex: "half" } as RequestInit),
+    );
+    await control(tabB, { loop: "rex", action: "approve" });
+    push(JSON.stringify({ loop: "remy", action: "pause" }));
+    expect((await pending).status).toBe(200);
+    const kept = JSON.parse(store.value!) as { commands: { loop: string; key: string }[] };
+    expect(kept.commands.map((command) => command.loop)).toEqual(["rex", "remy"]);
+    expect(new Set(kept.commands.map((command) => command.key)).size).toBe(2);
   });
 
   it("answers a re-sent id as a replay, applying and logging it once", async () => {

@@ -27,6 +27,8 @@ import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
 import {
   ControlRouteError,
+  dispatchFieldProblem,
+  invalid,
   json,
   readBody,
   type DispatchRequest,
@@ -264,14 +266,17 @@ function runOf(facts: DemoProjectFacts, loop: string): string | null {
 }
 
 /** A command as a route's body names it, before it is stamped with a key and a time. */
-type IssuedCommand = Omit<DemoCommand, "at" | "key"> & { id: string | null };
+type IssuedCommand = Omit<DemoCommand, "at" | "key"> & { id: string | null; run: string | null; reconfirm: boolean };
 
 /** The parsed body of a control route as the engine's command: each lifecycle route is an action of its own. */
 function issuedOf(kind: string, parsed: unknown): IssuedCommand {
-  const none = { issue: null, scope: null, phase: null, why: null, stopKind: null, id: null };
+  const none = { issue: null, scope: null, phase: null, why: null, stopKind: null, id: null, run: null, reconfirm: false };
   switch (kind) {
     case "control": {
       const request = parsed as DispatchRequest;
+      // The checks live dispatch makes before anything is sent: a body it refuses is a 400 here too.
+      const problem = dispatchFieldProblem(request);
+      if (problem !== null) throw invalid(problem);
       return {
         loop: request.loop,
         action: request.action,
@@ -281,15 +286,17 @@ function issuedOf(kind: string, parsed: unknown): IssuedCommand {
         phase: request.phase ?? null,
         why: request.why ?? null,
         stopKind: request.stopKind ?? null,
+        run: request.run ?? null,
+        reconfirm: request.reconfirm === true,
       };
     }
     case "restart": {
       const request = parsed as RestartRequest;
-      return { ...none, loop: request.loop, action: "restart", id: request.id ?? null, why: request.why ?? null };
+      return { ...none, loop: request.loop, action: "restart", id: request.id ?? null, why: request.why ?? null, run: request.run ?? null, reconfirm: request.reconfirm === true };
     }
     case "stop-now": {
       const request = parsed as StopNowRequest;
-      return { ...none, loop: request.loop, action: "stop-now", id: request.id ?? null, why: request.why ?? null };
+      return { ...none, loop: request.loop, action: "stop-now", id: request.id ?? null, why: request.why ?? null, run: request.run ?? null, reconfirm: request.reconfirm === true };
     }
     default:
       // start and resume-work: a loop name and nothing else.
@@ -310,7 +317,8 @@ function resultOf(kind: string, issued: IssuedCommand, settled: Settled, facts: 
   const { loop } = issued;
   const at = new Date(nowMs).toISOString();
   const worktree = worktreeOf(facts, loop);
-  const run = runOf(facts, loop);
+  // A refused stale run is answered under the run the request named, as live dispatch does.
+  const run = settled.outcome === "needs-reconfirmation" ? issued.run : runOf(facts, loop);
   const recorded = recordedStopOf(facts, loop);
   const started = settled.outcome === "started";
   switch (kind) {
@@ -352,21 +360,40 @@ function resultOf(kind: string, issued: IssuedCommand, settled: Settled, facts: 
         at,
         checkout: checkoutOf(facts, loop),
       } satisfies ResumeWorkResult;
-    case "restart":
+    case "restart": {
+      // As live restartToApply: a stop still on its way halts the restart
+      // `stop-pending`, carrying that stop; the start follows once it lands.
+      const pending = settled.outcome === "stop-pending";
+      const stop: ControlResult | null =
+        pending && recorded !== null && recorded.key === settled.key
+          ? {
+              loop,
+              action: "stop",
+              key: settled.key,
+              run,
+              issue: null,
+              outcome: "applied",
+              recorded: false,
+              why: settled.why,
+              at,
+              stop: { kind: recorded.kind, confirmation: recorded.confirmation },
+            }
+          : null;
       return {
         loop,
         action: "restart-to-apply",
         key: settled.key,
         worktree,
         outcome: started ? "started" : "halted",
-        halt: settled.outcome === "refused" ? "stop-refused" : null,
+        halt: pending ? "stop-pending" : started ? null : "stop-refused",
         why: settled.why,
         at,
-        stop: null,
-        confirmation: null,
+        stop,
+        confirmation: stop === null ? null : (stop.stop?.confirmation ?? null),
         start: started ? { outcome: "started", pid: DEMO_PID, why: settled.why } : null,
         checkout: checkoutOf(facts, loop),
       } satisfies RestartResult;
+    }
     default: {
       const interrupted = settled.outcome === "interrupted";
       return {
@@ -467,6 +494,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const factsAt = (nowMs: number, only?: string): DemoProjectFacts[] =>
     factsOf(advance(createWorld(start.seed, start.commands), simAt(nowMs)), nowMs, only).map((facts) => withCiHealth(facts, nowMs));
 
+  /**
+   * Another tab may have reset the world or sent a command since: the store
+   * is the visitor's world, so read it again. A store that holds fewer
+   * commands than this tab is one that could not save them (full or
+   * blocked), and the commands in memory still stand.
+   */
+  const reload = (nowMs: number): void => {
+    const latest = loadOrigin(store, nowMs);
+    if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || latest.commands.length >= start.commands.length)) {
+      start = latest;
+    }
+  };
+
   /** A key no stored command holds: `demo-<origin>-<n>`, n counting the log. */
   const freshKey = (): string => {
     const taken = new Set(start.commands.map((command) => command.key));
@@ -489,6 +529,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       throw error;
     }
     if (!facts.snapshot.roster.some((entry) => entry.name === issued.loop)) return noLoop(issued.loop);
+    // Reading the body yielded, and another tab may have saved meanwhile: read
+    // the store again, so the read, the key and the append below run as one
+    // synchronous step and never write over that tab's command.
+    reload(nowMs);
     const key = issued.id ?? freshKey();
     if (facts.project.id !== BAD_DAY_ID) {
       return json(resultOf(kind, issued, { key, outcome: "refused", why: CONTROLS_ELSEWHERE, recorded: false }, facts, nowMs));
@@ -500,6 +544,13 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       const why = first === null ? "already sent; not applied yet" : first.why;
       const outcome = kind === "control" ? "replayed" : (first?.outcome ?? "refused");
       return json(resultOf(kind, issued, { key, outcome, why, recorded: true }, facts, nowMs));
+    }
+    // As live dispatch: a command naming a run the loop no longer holds is
+    // refused, never redirected, and nothing is sent or logged.
+    const observed = runOf(facts, issued.loop);
+    if (issued.run !== null && observed !== null && issued.run !== observed && !issued.reconfirm) {
+      const why = `issued against run ${issued.run}, which ${observed} replaced — re-issue it against ${observed}, or send it again with "reconfirm": true`;
+      return json(resultOf(kind, issued, { key, outcome: "needs-reconfirmation", why, recorded: false }, facts, nowMs));
     }
     if (start.commands.length >= DEMO_MAX_COMMANDS) {
       return json(resultOf(kind, issued, { key, outcome: "refused", why: LOG_FULL, recorded: false }, facts, nowMs));
@@ -539,7 +590,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       case "/api/loops/<loop>/history":
         return inRoster ? json(historyView(loop, facts.history?.[loop] ?? NO_RECORDS, generatedAt)) : noLoop(loop);
       case "/api/loops/<loop>/checkout":
-        return inRoster ? json(checkoutOf(facts, loop)) : noLoop(loop);
+        // The live route's shape: the page reads `checkout` off the answer.
+        return inRoster ? json({ loop, checkout: checkoutOf(facts, loop) }) : noLoop(loop);
       case "/api/notifications":
         return json(notificationsOf(facts, generatedAt));
       case "/api/setup":
@@ -597,14 +649,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     const { pathname, searchParams: search } = url;
     // One clock read per request, so every view in one answer describes the same instant.
     const nowMs = now();
-    // Another tab may have reset the world or sent a command since: the store
-    // is the visitor's world, so read it again. A store that holds fewer
-    // commands than this tab is one that could not save them (full or
-    // blocked), and the commands in memory still stand.
-    const latest = loadOrigin(store, nowMs);
-    if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || latest.commands.length >= start.commands.length)) {
-      start = latest;
-    }
+    reload(nowMs);
 
     if (pathname === DEMO_RESET_PATH && request.method === "POST") {
       clearStore(store);
