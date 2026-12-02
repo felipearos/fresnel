@@ -15,11 +15,13 @@
  * once the base branch reads no Linear or Jira tracker.
  *
  * Vercel, Netlify (#164), Buildkite and Slack (#162) test and store their
- * token like Sentry; a Slack the config does not list under plugins then
- * opens the PR listing it, a Netlify site the verifier does not read yet the
- * PR pointing its deploy source there, and its Disconnect opens the PR switching it off, keeping the stored
- * settings while the loops may still read them; they are removed by a
- * Disconnect once the base branch has Slack off. GitHub Actions rides on this host's gh login and stores
+ * token like Sentry. A Slack the config does not list under plugins then
+ * opens the PR listing it, and its Disconnect opens the PR switching it off,
+ * keeping the stored settings while the loops may still read them; they are
+ * removed by a Disconnect once the base branch has Slack off. A Netlify site
+ * the verifier does not read yet opens the PR pointing its deploy source
+ * there; its Disconnect, like Vercel's, removes the stored token. GitHub
+ * Actions rides on this host's gh login and stores
  * nothing; Qodo is a switch in the project config. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *

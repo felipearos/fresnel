@@ -608,12 +608,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
 - `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
-  — `{ connector, token?, org?, project?, host?, retryToken?, channel? }` →
+  — `{ connector, token?, org?, project?, host?, retryToken?, channel?, site? }` →
   `ConnectorTestResult`, `ConnectorSaveResult` or `ConnectorRemoveResult`
-  (#160, #162, #163). `connector` is `sentry`, `posthog`, `vercel`, `buildkite`
-  or `slack`; `host` is PostHog's (an EU or self-hosted URL);
-  `retryToken` (Buildkite's optional retry token, ≤ 4096 characters) and
-  `channel` (Slack's channel id, ≤ 64) ride on stdin beside the token, and
+  (#160, #162, #163, #164). `connector` is `sentry`, `posthog`, `vercel`,
+  `netlify`, `buildkite` or `slack`; `host` is PostHog's (an EU or self-hosted
+  URL); `retryToken` (Buildkite's optional retry token, ≤ 4096 characters),
+  `channel` (Slack's channel id, ≤ 64) and `site` (Netlify's site id or
+  `*.netlify.app` name, ≤ 128) ride on stdin beside the token, and
   every secret sent is redacted from what comes back. Each runs one verb
   of the host connector store, `connectors/store.ts <verb> <connector>
   --project <id>`, the token on stdin and never in argv; `connector` must be
@@ -622,10 +623,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok: false, message }`; no response ever holds the token. Local only.
 - `POST /api/settings/connector` `{ tracker: <block> | null }` or
   `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
-  or `{ slack: boolean }` or `{ qodo: boolean }`
-  — `ProposeProjectResult` (#161, #162): propose the project's issue tracker
+  or `{ slack: boolean }` or `{ qodo: boolean }` or
+  `{ verifierDeploy: { source: "netlify", site } }`
+  — `ProposeProjectResult` (#161, #162, #164): propose the project's issue tracker
   (`null` is GitHub issues), secrets manager, Slack plugin (on adds `slack` to
-  `plugins`) or Qodo review wait (off writes `qodo.enabled: false`) as a
+  `plugins`), Qodo review wait (off writes `qodo.enabled: false`) or the
+  verifier's Netlify deploy source (replaces `verifier.deploy`) as a
   config PR, exactly one per request (else 400; `from` goes only with a
   tracker or secrets disconnect). Validated by `project-config --set-connector --at
   origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is

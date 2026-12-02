@@ -132,7 +132,10 @@ reach. The Connectors page changes them through `--set-connector` instead
 sets `withhold` itself is refused); `null` removes
 the tracker block. It also takes `{ "slack": true | false }`, which adds or
 removes `"slack"` in `plugins`, and `{ "qodo": true | false }`, which removes
-the `qodo` block or writes `{ "enabled": false }` (#162). It too lands only as a config PR a person merges.
+the `qodo` block or writes `{ "enabled": false }` (#162), and `{
+"verifierDeploy": { "source": "netlify", "site": "…" } }`, which replaces
+`verifier.deploy` whole and is refused for a project with no `verifier`
+block (#164). It too lands only as a config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
@@ -1955,10 +1958,12 @@ done, then `report`, then `act`.
 `vercel` (`project` required, `team` optional), `github-deployments`
 (`environment`, default `production`) or `netlify` (`site` required: the site
 id or its `*.netlify.app` name; #164). A Netlify source reads the site's ready
-production deploys with the verifier's Netlify token, walking back at most five
-pages of 50 to the merge, since Netlify's list has no `since` filter; past that
-the read says it cannot tell rather than time check-ins from a later deploy. `checkIns` are hours after the deploy,
-strictly ascending, none past `windowHours`; a `windowHours` under 24 needs its
+production deploys with the verifier's Netlify token and counts one as landed
+only once it is published (`published_at`), so a site with auto-publishing
+locked waits for the Publish click. It walks back at most five pages of 50 to
+the merge, since Netlify's list has no `since` filter; past that the read says
+it cannot tell rather than time check-ins from a later deploy. `checkIns` are
+hours after the deploy, strictly ascending, none past `windowHours`; a `windowHours` under 24 needs its
 own `checkIns`. `follow.loopPrs` and `follow.humanPrs` may not both be false.
 `language` defaults to `screenshots.locale`, else `en`. `mergeCommand` has no
 default: without it, act mode only proposes its reverts. `enabled` defaults to
@@ -2717,13 +2722,16 @@ host instead of the secrets manager, in
 file is refused). Each stored field stands in for one role secret: Sentry's
 `token` for `RALPH_SENTINEL_SENTRY_TOKEN`, PostHog's for
 `RALPH_SENTINEL_POSTHOG_TOKEN` (#163), Vercel's for the verifier's
-Vercel token, Netlify's for the verifier's Netlify token (#164), Buildkite's `token` and `retryToken` for
+Vercel token, Netlify's for the verifier's Netlify token (#164),
+Buildkite's `token` and `retryToken` for
 `RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
 for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
 `save` keeps it: Sentry and PostHog with the sentinel's own check (refusing
 one that can write), Vercel against the verifier's Vercel project (refused when the
 verifier does not read Vercel), Netlify against the site it is given, else
-the verifier's own Netlify site (refused when the project has no verifier),
+the verifier's own Netlify site (refused when the project has no verifier,
+or when its verifier already reads a different Netlify site: that token is
+still the one the loops check),
 Buildkite with `bk-log.ts`'s read-only and
 retry-scope checks (a stored retry token a save carries over that Buildkite
 refuses or that has the wrong scopes is dropped with a note, not a refusal;
