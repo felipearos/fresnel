@@ -363,6 +363,80 @@ describe("caching the open-issue list behind the claims", () => {
     expect(world.callsTo("github")).toHaveLength(settled);
   });
 
+  it("waits out the failed refresh's backoff while a lease waits on its label", async () => {
+    const world = adapterWorld("claims-cache-lease-label-outage")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    // A TTL far past the test: no read below is the TTL's doing.
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    // rafa's lease is stored with no label yet, and gh is down: the moved
+    // lease set reads afresh, fails, and the last good list is kept.
+    world
+      .answer(
+        "claims",
+        store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+      )
+      .answer("github", fail(4, "gh: not logged in"));
+    const kept = (await adapter.read()).claims;
+    expect(kept?.github).toEqual(beforeClaims);
+    expect(kept?.githubFailing).toBe(true);
+    const reads = world.callsTo("github").length;
+    // The label wait is still live, but the outage's backoff decides when to
+    // retry: no poll respawns gh, and each still serves the kept list (#154).
+    for (let poll = 0; poll < 3; poll++) {
+      world.clock.t += 1;
+      const claims = (await adapter.read()).claims;
+      expect(claims?.github).toEqual(beforeClaims);
+      expect(claims?.githubFailing).toBe(true);
+    }
+    expect(world.callsTo("github")).toHaveLength(reads);
+  });
+
+  it("forces reads again for a lease waiting on its label once a refresh works", async () => {
+    const ttl = 10_000;
+    // The whole test runs inside the label wait.
+    expect(ttl).toBeLessThan(LEASE_LABEL_WAIT_MS / 4);
+    const world = adapterWorld("claims-cache-lease-label-outage-over")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: ttl });
+    await adapter.read();
+    // A new lease with no label, read during an outage: the last good list is kept.
+    world
+      .answer(
+        "claims",
+        store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+      )
+      .answer("github", fail(4, "gh: not logged in"));
+    expect((await adapter.read()).claims?.githubFailing).toBe(true);
+    // gh is back, label still absent: past the backoff, the background
+    // refresh runs and works, which clears the failure.
+    world.answer("github", before);
+    world.clock.t += ttl;
+    await vi.waitFor(async () => {
+      const claims = (await adapter.read()).claims;
+      expect(claims?.github).toEqual(beforeClaims);
+      expect(claims?.githubFailing).toBeUndefined();
+    });
+    // The wait forces a read on every poll again, as before the outage.
+    const recovered = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(recovered + 1);
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(recovered + 2);
+    // The label lands: read on the next poll, then settled back to the cache.
+    world.answer("github", after);
+    world.clock.t += 1;
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    const settled = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
   it("reads the list afresh after invalidate", async () => {
     const world = adapterWorld("claims-cache-invalidate").answer("github", before);
     const adapter = world.adapter({ issuesTtlMs: TTL });
