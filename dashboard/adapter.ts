@@ -1691,8 +1691,9 @@ function pushUnique(target: string[], value: string): void {
  * Build an adapter over the configured runtime.
  *
  * Overlapping callers share one in-flight snapshot. Once it settles, the next
- * read gathers fresh loop state; only the frontier, and the Following view on
- * the same TTL, have a time-based cache.
+ * read gathers fresh loop state; only the frontier, the Following view on
+ * the same TTL, and each loop's observer presence (on its own, shorter
+ * bound) have a time-based cache.
  * Each adapter observes one project, so its frontier cache and its `gh` reads
  * are that project's: two projects never share or evict each other's census.
  */
@@ -2053,18 +2054,23 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const timelineCache: PerLoopCache<TimelineView> = new Map();
   const runnerFailureCache: PerLoopCache<RunnerFailuresView> = new Map();
   const presenceCache: PerLoopCache<PresenceView> = new Map();
-  /** `ttlMs`, when given, also expires an entry that old on the adapter's clock. */
+  /**
+   * `ttlMs`, when given, also expires an entry that old on the adapter's
+   * clock; a clock that stepped back expires it too. `keep`, when given,
+   * drops a read it refuses once it arrives, as a null read is dropped.
+   */
   const cachedPerLoop = <T>(
     cache: PerLoopCache<T>,
     worktree: string,
     stamp: string,
     read: () => Promise<T | null>,
     ttlMs?: number,
+    keep: (value: T) => boolean = () => true,
   ): Promise<T | null> => {
     const key = resolve(worktree);
     const cached = cache.get(key);
     const at = now();
-    if (cached !== undefined && cached.stamp === stamp && (ttlMs === undefined || at - cached.at < ttlMs)) {
+    if (cached !== undefined && cached.stamp === stamp && (ttlMs === undefined || (at >= cached.at && at - cached.at < ttlMs))) {
       return cached.value;
     }
     const value = read();
@@ -2074,7 +2080,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       if (cache.get(key) === entry) cache.delete(key);
     };
     value.then((result) => {
-      if (result === null) forget();
+      if (result === null || !keep(result)) forget();
     }, forget);
     return value;
   };
@@ -2291,13 +2297,41 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   };
 
   /**
+   * The part of the host's shared claim-lease file that `observe.ts` reads
+   * for `run` (`runner-failure.ts:leaseForRun`, copied): each of the run's
+   * leases as its issue, claim time and whether it is live now. Every
+   * working loop's heartbeat rewrites that file about every 30 s, so a stat
+   * stamp of it would move every loop's presence stamp whenever any loop
+   * renews. A file that cannot be parsed falls back to its stat stamp.
+   */
+  const runLeaseStamp = (path: string, run: string | null): string => {
+    if (run === null) return "no-run";
+    let store: unknown;
+    try {
+      store = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      return statStamp(path);
+    }
+    const leases = (store as { leases?: unknown } | null)?.leases;
+    if (leases === null || typeof leases !== "object") return statStamp(path);
+    const at = now();
+    return Object.values(leases)
+      .filter((lease): lease is Record<string, unknown> =>
+        lease !== null && typeof lease === "object" && (lease as Record<string, unknown>).run === run)
+      .map((lease) => `${String(lease.issue)}:${String(lease.claimedAt)}:${Date.parse(String(lease.expiresAt)) > at}`)
+      .sort()
+      .join(",");
+  };
+
+  /**
    * A worktree whose observer could not run has no presence (null); drift
    * stays loud. The observer is the heaviest per-loop spawn of a snapshot,
    * so its presence is kept while the loop-state report it was read beside
    * and the files `observe.ts` reads (named one by one, not the whole log
    * dir) are unchanged, for at most {@link PRESENCE_CACHE_TTL_MS}: part of
    * presence comes from the clock and from inputs no stamp covers. A loop
-   * whose supervisor is unknown is never kept: there is nothing to trust.
+   * whose supervisor is unknown, in the report or in the presence the
+   * observer worked out for itself, is never kept: there is nothing to trust.
    */
   const presenceFor = (report: RawLoopReport): Promise<PresenceView | null> => {
     const worktree = report.worktree;
@@ -2316,9 +2350,12 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       statStamp(join(logs, "state.json")),
       entriesStamp(logs, (name) => TIMELINE_EVENTS.test(name)),
       statStamp(join(logs, "runner-failures.jsonl")),
-      statStamp(gitDir === null ? join(worktree, ".ralph-claim-leases.json") : join(gitDir, "ralph-claim-leases.json")),
+      runLeaseStamp(
+        gitDir === null ? join(worktree, ".ralph-claim-leases.json") : join(gitDir, "ralph-claim-leases.json"),
+        report.state?.run ?? null,
+      ),
     ].join("|");
-    return cachedPerLoop(presenceCache, worktree, stamp, read, PRESENCE_CACHE_TTL_MS);
+    return cachedPerLoop(presenceCache, worktree, stamp, read, PRESENCE_CACHE_TTL_MS, (presence) => presence.supervisor !== "unknown");
   };
 
   /**

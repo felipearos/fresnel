@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 
 import { commonGitDir, PRESENCE_CACHE_TTL_MS } from "./adapter";
-import { adapterWorld, fail, loopReport, loopStateAnswer, type AdapterWorld } from "./adapter-script";
+import { adapterWorld, fail, loopReport, loopStateAnswer, ok, presence, type AdapterWorld } from "./adapter-script";
 import { assistantTurn, cleanupFixtures, writeRunnerFailure, writeTranscript } from "./fixtures";
 
 afterAll(cleanupFixtures);
@@ -140,6 +140,8 @@ function observedLoop(label: string, options: { git?: boolean } = {}) {
     world.answer("loopState", loopStateAnswer([{ ...loopReport(ralph, { loop: "ralph", run }), ...over }]));
   };
   report();
+  // The neutral presence says its supervisor is unknown, which is never kept.
+  world.answer("observe", ok(presence({ loop: "ralph", supervisor: "alive" })));
   const adapter = world.adapter();
   const observes = (): number => world.callsTo("observe").length;
   return { world, ralph, logs, adapter, report, observes };
@@ -205,21 +207,50 @@ it("reads presence again when runner-failures.jsonl or an iteration events file 
   expect(observes()).toBe(3);
 });
 
-it("reads presence again when the claim lease file beside a worktree without git moves", async () => {
-  const { adapter, ralph, observes } = observedLoop("presence-lease-plain");
+/** A lease store holding `leases`, each `[key, run, issue, expiresAt]`. */
+const leaseStore = (leases: readonly [string, string, number, number][]): string =>
+  JSON.stringify({
+    version: 1,
+    leases: Object.fromEntries(
+      leases.map(([key, run, issue, expiresAt]) => [
+        key,
+        { run, issue, claimedAt: "2026-01-01T00:00:00.000Z", expiresAt: new Date(expiresAt).toISOString() },
+      ]),
+    ),
+  });
+
+it("reads presence again when the run's lease beside a worktree without git moves", async () => {
+  const { world, adapter, ralph, observes } = observedLoop("presence-lease-plain");
   expect(commonGitDir(ralph)).toBeNull();
   await adapter.read();
-  writeFileSync(join(ralph, ".ralph-claim-leases.json"), "{}\n");
+  writeFileSync(join(ralph, ".ralph-claim-leases.json"), leaseStore([["919", "run-ralph", 919, world.clock.t + 60_000]]));
   await adapter.read();
   expect(observes()).toBe(2);
 });
 
-it("reads presence again when the claim lease file in the common git dir moves", async () => {
-  const { adapter, ralph, observes } = observedLoop("presence-lease-git", { git: true });
+it("reads presence again when the run's lease in the common git dir moves", async () => {
+  const { world, adapter, ralph, observes } = observedLoop("presence-lease-git", { git: true });
   const gitDir = commonGitDir(ralph);
   expect(gitDir).not.toBeNull();
   await adapter.read();
-  writeFileSync(join(gitDir ?? "", "ralph-claim-leases.json"), "{}\n");
+  writeFileSync(join(gitDir ?? "", "ralph-claim-leases.json"), leaseStore([["919", "run-ralph", 919, world.clock.t + 60_000]]));
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("keeps presence while only another run's lease, or this run's renewal, moves the shared lease file", async () => {
+  const { world, adapter, ralph, observes } = observedLoop("presence-lease-other", { git: true });
+  const path = join(commonGitDir(ralph) ?? "", "ralph-claim-leases.json");
+  const mine: [string, string, number, number] = ["919", "run-ralph", 919, world.clock.t + 60_000];
+  writeFileSync(path, leaseStore([mine]));
+  await adapter.read();
+  writeFileSync(path, leaseStore([mine, ["920", "run-rafa", 920, world.clock.t + 60_000]]));
+  await adapter.read();
+  writeFileSync(path, leaseStore([["919", "run-ralph", 919, world.clock.t + 90_000], ["920", "run-rafa", 920, world.clock.t + 90_000]]));
+  await adapter.read();
+  expect(observes()).toBe(1);
+  // The run's lease lapsing is a change in what the observer would show.
+  writeFileSync(path, leaseStore([["919", "run-ralph", 919, world.clock.t - 1]]));
   await adapter.read();
   expect(observes()).toBe(2);
 });
@@ -232,6 +263,23 @@ it("keeps presence within its time bound and reads again past it", async () => {
   await adapter.read();
   expect(observes()).toBe(1);
   world.clock.t = start + PRESENCE_CACHE_TTL_MS + 1;
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when the clock steps back", async () => {
+  const { world, adapter, observes } = observedLoop("presence-clock-back");
+  const start = world.clock.t;
+  await adapter.read();
+  world.clock.t = start - 1;
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("never keeps a presence that itself says its supervisor is unknown", async () => {
+  const { world, adapter, observes } = observedLoop("presence-own-unknown");
+  world.answer("observe", ok(presence({ supervisor: "unknown" })));
+  await adapter.read();
   await adapter.read();
   expect(observes()).toBe(2);
 });
