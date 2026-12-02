@@ -1,6 +1,6 @@
-# Software Factory — autonomous backlog loops
+# Fresnel — autonomous backlog loops
 
-Software Factory runs Claude Code iterations unattended, overnight, against the
+Fresnel, a software factory, runs Claude Code iterations unattended, overnight, against the
 GitHub issues of a project (today: loggd, and this repository itself). Its
 harness is called Ralph: `ralph.sh`, the `RALPH_*` settings, `.ralph/` configs. Nothing here
 may hang, halt or lose a claim while nobody is watching: a missing or

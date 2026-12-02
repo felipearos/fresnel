@@ -1,8 +1,9 @@
-# Software Factory
+# Fresnel
 
-A crew of AI coding agents that works a GitHub backlog on its own: it takes a
-ticket, builds it, reviews it, gets it through CI and code review, and merges
-it. You decide what is worth building; the factory does the rest.
+A software factory: a crew of AI coding agents that works a GitHub backlog on
+its own. It takes a ticket, builds it, reviews it, gets it through CI and code
+review, and merges it. You decide what is worth building; the factory does the
+rest. Named after the Fresnel lens, which lets a lighthouse be seen for miles.
 
 It has merged more than 1,250 tickets across three codebases since August 2026,
 this repository among them.
@@ -83,7 +84,7 @@ can live in GitHub, Linear or Jira, behind one `Tracker` interface
 Prerequisites: Linux, [Bun](https://bun.sh) 1.4 or newer, and git.
 
 ```bash
-git clone https://github.com/felipearos/software-factory.git ~/ralph
+git clone https://github.com/felipearos/fresnel.git ~/ralph
 cd ~/ralph
 bun install --frozen-lockfile
 bun run dashboard:preview      # http://127.0.0.1:8792 — fake loops, touches nothing
