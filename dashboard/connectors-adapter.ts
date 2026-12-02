@@ -24,8 +24,9 @@ export const CONNECTORS_SURFACE = {
 } as const;
 
 /**
- * The CLI makes at most a `gh` and a `doppler` call, each bounded at 10s by
- * the CLI itself; this leaves room for both and bun's start on a loaded host.
+ * The CLI runs `gh`, `doppler` and Slack's status hook together, each
+ * bounded at 10s by the CLI itself; this leaves room for them and bun's
+ * start on a loaded host.
  */
 export const CONNECTORS_TIMEOUT_MS = 30_000;
 

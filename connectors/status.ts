@@ -20,12 +20,13 @@ import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/crede
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { pluginsDir } from "../plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
-import { runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
+import { pipelineFromChecks } from "../bk-log";
+import { dopplerSource, runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
 
 /** The token a Buildkite check's log is read with (`bk-log.ts`). */
 export const BUILDKITE_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
 
-/** Bounds on the two CLI calls: a hung `gh` or `doppler` must not hang the report. */
+/** Bounds on the subprocesses (`gh`, `doppler`, Slack's status hook): a hung one must not hang the report. */
 export const GH_TIMEOUT_MS = 10_000;
 export const DOPPLER_TIMEOUT_MS = 10_000;
 export const PLUGIN_TIMEOUT_MS = 10_000;
@@ -40,10 +41,20 @@ export type SlackStatus = { kind: "posting"; channel: string } | { kind: "missin
  */
 export function parseSlackStatus(stdout: string): SlackStatus {
   const line = stdout.split("\n").find((text) => text.startsWith("slack: "));
-  if (line === undefined) return { kind: "unread", why: "the slack plugin's status printed no slack line" };
+  if (line === undefined) return { kind: "unread", why: "Slack's status hook printed no slack line" };
   const posting = /^slack: posting .* to (\S+)\s*$/.exec(line);
   if (posting !== null) return { kind: "posting", channel: posting[1]! };
-  return { kind: "missing", why: line.slice("slack: ".length).trim() };
+  const why = line.slice("slack: ".length).trim();
+  // `no Slack settings at <path>: <error>`: a missing file is not connected;
+  // any other error (unreadable, not JSON) is "could not tell". The error
+  // itself is dropped, since a parser's message can quote the bot token.
+  const unread = /^no Slack settings at (\S+): (.*)$/.exec(why);
+  if (unread !== null) {
+    return /ENOENT/.test(unread[2]!)
+      ? { kind: "missing", why: `no Slack settings at ${unread[1]}` }
+      : { kind: "unread", why: `the Slack settings at ${unread[1]} could not be read` };
+  }
+  return { kind: "missing", why };
 }
 
 export type ConnectorState = "connected" | "not-connected" | "unknown";
@@ -100,7 +111,13 @@ export const defaultDeps: ConnectorsDeps = {
     return ran.ok ? parseSlackStatus(ran.stdout) : { kind: "unread", why: ran.why };
   },
   readDotenvFile,
-  secretSource: secretSourceFor,
+  // Doppler is held to the same 10s as the CLI's other calls: its own default
+  // (30s) would outlast the dashboard's budget for the whole report, and one
+  // slow read would blank every row instead of reading as one unknown.
+  secretSource: (runner, env) =>
+    runner === "doppler"
+      ? dopplerSource({ project: env.RALPH_SECRETS_PROJECT ?? "", config: env.RALPH_SECRETS_CONFIG ?? "", timeoutMs: DOPPLER_TIMEOUT_MS })
+      : secretSourceFor(runner, env),
   run: runProcess,
   listWorkflows: (root) => readdirSync(join(root, ".github", "workflows")),
   readText: (path) => readFileSync(path, "utf8"),
@@ -197,6 +214,20 @@ class Reads {
   }
 
   private async readSecret(name: string): Promise<Presence> {
+    // `ralph.sh` reads `${NAME}_SECRET:-NAME`: a project may store the token
+    // under its own name, so look under that one.
+    const stored = this.deps.env[`${name}_SECRET`]?.trim() || name;
+    const presence = await this.readStored(stored);
+    // With no secrets runner the token rides in the loops' own launch
+    // environment, which this process does not share: absent here says
+    // nothing about the loops, so it is "could not tell", never "not there".
+    if (presence.kind === "absent" && this.config.secrets.runner === "none") {
+      return { kind: "unread", why: `the project has no secrets runner, so ${stored} would be in the loops' own environment, which this read cannot see` };
+    }
+    return presence;
+  }
+
+  private async readStored(name: string): Promise<Presence> {
     if (this.source === null) return { kind: "unread", why: `the secrets source could not be built (${this.sourceProblem})` };
     let answer: SecretRead;
     try {
@@ -219,6 +250,9 @@ class Reads {
     return this.login;
   }
 }
+
+/** A role block that is switched off reads as no block: its gate never runs. */
+const activeRole = <T extends { enabled: boolean }>(rules: T | null): T | null => (rules !== null && rules.enabled ? rules : null);
 
 const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: null, detail: `not chosen: ${detail}` });
 
@@ -251,7 +285,12 @@ async function credentialCheck(reads: Reads, kind: "linear" | "jira"): Promise<J
     return { state: "unknown", as: null, detail: `the ${name} credential could not be read: ${messageOf(error)}` };
   }
   if (reading.status === "not-connected") return { state: "not-connected", as: null, detail: "no token stored on this host" };
-  if (reading.status === "invalid") return { state: "unknown", as: null, detail: `the ${name} credential stored on this host is unusable: ${reading.problem}` };
+  // A JSON parser's message quotes the text it choked on, which in a
+  // hand-edited credential can be the token itself: name the fault, not it.
+  if (reading.status === "invalid") {
+    const problem = reading.problem.startsWith("not valid JSON") ? "it is not valid JSON" : reading.problem;
+    return { state: "unknown", as: null, detail: `the ${name} credential stored on this host is unusable: ${problem}` };
+  }
   const as = reading.credential.kind === "jira" ? reading.credential.email : null;
   return { state: "connected", as, detail: `the project's tracker is ${name} and its token is stored on this host` };
 }
@@ -260,11 +299,12 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
   // The sentinel and the verifier each read Sentry with their own token; the
   // Connector is connected when any user it is configured for has its token.
   const users: { who: string; token: string; as: string }[] = [];
-  const sentinel = sentinelRules(reads.config);
+  // A role switched off (`enabled: false`) never reads Sentry, so it does not choose it.
+  const sentinel = activeRole(sentinelRules(reads.config));
   if (sentinel !== null && sentinel.reporter.kind === "sentry") {
     users.push({ who: "sentinel", token: SENTINEL_SENTRY_TOKEN_ENV, as: `${sentinel.reporter.org}/${sentinel.reporter.project}` });
   }
-  const verifier = verifierRules(reads.config);
+  const verifier = activeRole(verifierRules(reads.config));
   if (verifier !== null && reads.config.verifier?.sentry !== undefined) {
     users.push({ who: "verifier", token: VERIFIER_SENTRY_TOKEN_ENV, as: `${verifier.sentry.org}/${verifier.sentry.project}` });
   }
@@ -280,9 +320,15 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
 }
 
 async function buildkiteCheck(reads: Reads): Promise<Judgement> {
-  const check = reads.config.requiredChecks.find((name) => name.startsWith("buildkite/"));
-  if (check === undefined) return notChosen("no required check is a Buildkite pipeline");
-  const pipeline = check.slice("buildkite/".length);
+  // The pipeline `bk-log.ts` reads logs from: exactly one required
+  // `buildkite/<slug>` check, or none it can name.
+  const pipeline = pipelineFromChecks(reads.config.requiredChecks);
+  if (pipeline === null) {
+    const any = reads.config.requiredChecks.some((name) => name.trim().startsWith("buildkite/"));
+    if (!any) return notChosen("no required check is a Buildkite pipeline");
+    return { state: "unknown", as: null, detail: "more than one required check is a Buildkite pipeline, so bk-log.ts cannot tell which to read" };
+  }
+  const check = `buildkite/${pipeline}`;
   return byToken(
     reads,
     BUILDKITE_TOKEN_ENV,
@@ -308,7 +354,7 @@ async function githubActionsCheck(reads: Reads): Promise<Judgement> {
 }
 
 async function slackCheck(reads: Reads): Promise<Judgement> {
-  if (!(reads.config.plugins ?? []).includes("slack")) return notChosen("the project does not turn on the slack plugin");
+  if (!(reads.config.plugins ?? []).includes("slack")) return notChosen("the project's config does not list slack under plugins");
   if (reads.projectId === "") return { state: "unknown", as: null, detail: "the Slack settings could not be looked up: the project id is unknown" };
   let status: SlackStatus;
   try {
@@ -316,9 +362,9 @@ async function slackCheck(reads: Reads): Promise<Judgement> {
   } catch (error) {
     status = { kind: "unread", why: messageOf(error) };
   }
-  if (status.kind === "unread") return { state: "unknown", as: null, detail: `the slack plugin's status could not be read: ${status.why}` };
+  if (status.kind === "unread") return { state: "unknown", as: null, detail: `Slack's status could not be read: ${status.why}` };
   if (status.kind === "missing") return { state: "not-connected", as: null, detail: status.why };
-  return { state: "connected", as: `#${status.channel.replace(/^#/, "")}`, detail: "the slack plugin is on and its settings are stored on this host" };
+  return { state: "connected", as: `#${status.channel.replace(/^#/, "")}`, detail: "Slack is listed under the config's plugins and its settings are stored on this host" };
 }
 
 async function dotenvCheck(reads: Reads): Promise<Judgement> {
@@ -385,12 +431,12 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
     case "sentry-token":
       return sentryCheck(reads);
     case "github-deployments": {
-      const verifier = verifierRules(config);
+      const verifier = activeRole(verifierRules(config));
       if (verifier === null || verifier.deploy.source !== "github-deployments") return notChosen("the verifier does not read GitHub Deployments");
       return withLogin(reads, `the verifier reads GitHub Deployments (${verifier.deploy.environment})`);
     }
     case "vercel-token": {
-      const verifier = verifierRules(config);
+      const verifier = activeRole(verifierRules(config));
       if (verifier === null || verifier.deploy.source !== "vercel") return notChosen("the verifier does not read Vercel deploys");
       return byToken(
         reads,

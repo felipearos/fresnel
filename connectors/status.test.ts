@@ -145,6 +145,16 @@ describe("connectorStatuses", () => {
       expect(report.problems[0]).toContain("no project id");
     });
 
+    it("never quotes a credential file's text: a JSON parser's message can hold the token", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: linear, credential: { status: "invalid", path: "/home/acme/.config/ralph/trackers/acme-app.json", problem: `not valid JSON (JSON Parse error: Unexpected identifier "${TOKEN}")` } }),
+      );
+      expect(find(report, "linear")).toMatchObject({ state: "unknown" });
+      expect(find(report, "linear").detail).toContain("not valid JSON");
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
     it("connects Jira as its credential's email", async () => {
       const report = await connectorStatuses(
         { root: ROOT },
@@ -195,12 +205,42 @@ describe("connectorStatuses", () => {
       expect(JSON.stringify(report)).not.toContain(TOKEN);
     });
 
+    const dopplered = { ...watched, secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } } as ProjectConfig;
+
     it("says the Buildkite read token is missing when the check is required but no token is stored", async () => {
-      const report = await connectorStatuses({ root: ROOT }, deps({ config: watched }));
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered }));
       expect(find(report, "buildkite").state).toBe("not-connected");
       expect(find(report, "buildkite").detail).toContain("read token");
       expect(find(report, "sentry").state).toBe("not-connected");
       expect(find(report, "vercel").state).toBe("not-connected");
+    });
+
+    it("reads an absent token as unknown when the project has no secrets runner: the loops' own environment is out of sight", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: watched }));
+      expect(find(report, "buildkite").state).toBe("unknown");
+      expect(find(report, "buildkite").detail).toContain("loops' own environment");
+    });
+
+    it("looks a token up under the name its <NAME>_SECRET variable gives, as ralph.sh does", async () => {
+      const fakes = deps({ config: dopplered, secrets: { ACME_BUILDKITE: { kind: "value", value: TOKEN } } });
+      fakes.env = { RALPH_BUILDKITE_READ_TOKEN_SECRET: "ACME_BUILDKITE" };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "buildkite").state).toBe("connected");
+    });
+
+    it("leaves a switched-off verifier's and sentinel's Connectors unchosen", async () => {
+      const off = config({
+        sentinel: { enabled: false, reporter: { kind: "sentry", org: "acme", project: "acme-web" } },
+        verifier: { enabled: false, deploy: { source: "vercel", project: "acme-web" }, sentry: { org: "acme", project: "acme-web" } },
+      } as Partial<ProjectConfig>);
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: off }));
+      for (const id of ["sentry", "vercel", "github-deployments"]) expect(find(report, id).detail, id).toMatch(/^not chosen: /);
+    });
+
+    it("reads two required Buildkite checks as unknown: bk-log.ts cannot tell which pipeline to read", async () => {
+      const two = { ...dopplered, requiredChecks: ["buildkite/acme-app", "buildkite/acme-web"] } as ProjectConfig;
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: two, secrets: { RALPH_BUILDKITE_READ_TOKEN: { kind: "value", value: TOKEN } } }));
+      expect(find(report, "buildkite")).toMatchObject({ state: "unknown", as: null });
     });
 
     it("never folds an unread secret into not-connected", async () => {
@@ -244,6 +284,13 @@ describe("connectorStatuses", () => {
         why: "/home/acme/.config/ralph/slack/acme-app.json has no 'token'",
       });
       expect(parseSlackStatus("").kind).toBe("unread");
+      expect(parseSlackStatus("slack: no Slack settings at /home/acme/s.json: ENOENT: no such file or directory, open '/home/acme/s.json'\n")).toEqual({
+        kind: "missing",
+        why: "no Slack settings at /home/acme/s.json",
+      });
+      // Unreadable or malformed is "could not tell", and the parser's text (which can quote the token) is dropped.
+      const malformed = parseSlackStatus(`slack: no Slack settings at /home/acme/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
+      expect(malformed).toEqual({ kind: "unread", why: "the Slack settings at /home/acme/s.json could not be read" });
     });
 
     it("is not connected when the settings are missing, saying only what the plugin says", async () => {

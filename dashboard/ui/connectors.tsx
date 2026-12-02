@@ -87,7 +87,7 @@ function ConnectorsList() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <p className="text-sm text-muted-foreground">The services this project's loops work through, by the Slot each fills.</p>
+        <p className="text-sm text-muted-foreground">The outside apps this project's loops work through, one Slot each.</p>
         <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={refresh}>
           <RotateCw className="size-3.5" />
           Refresh

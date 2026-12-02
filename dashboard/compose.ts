@@ -185,7 +185,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   });
   // The sleep CLI reads or writes one small file in the git common directory.
   const sleepExecutor = deps.executor(20_000);
-  // The connectors CLI waits on one `gh` and one `doppler` call at most.
+  // The connectors CLI waits on `gh`, `doppler` and Slack's status hook, 10s each and run together.
   const connectorsExecutor = deps.executor(CONNECTORS_TIMEOUT_MS);
   // Filing a learning publishes through the journal lock and opens an issue:
   // it waits on the network like Unblock & resume's writes do.
