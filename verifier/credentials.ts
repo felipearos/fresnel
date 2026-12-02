@@ -116,14 +116,22 @@ export function vercelCheck(rules: VerifierRules, token: string, fetcher: Fetch)
   );
 }
 
-function netlifyCheck(rules: VerifierRules, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
+export function netlifyCheck(rules: VerifierRules, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
   if (rules.deploy.source !== "netlify") {
     return Promise.resolve({
       code: 1,
       message: `${PREFIX}the project's deploy source is ${rules.deploy.source}, not netlify, so it has no use for ${NETLIFY_TOKEN_ENV}`,
     });
   }
-  const { site } = rules.deploy;
+  return netlifySiteCheck(rules.deploy.site, token, fetcher);
+}
+
+/**
+ * Can the token read Netlify site `site`? Apart from the config so the
+ * connector store can prove a token against the site an operator typed,
+ * before the config names it.
+ */
+export function netlifySiteCheck(site: string, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
   // Netlify takes the site id or its `*.netlify.app` name in the same place.
   return probe(
     `https://api.netlify.com/api/v1/sites/${encodeURIComponent(site)}`,

@@ -2610,7 +2610,7 @@ export interface ConnectorView {
    * Linear or Jira the config does not choose whose credential is stored on
    * this host all the same (a setup PR still open, or one taken back out):
    * it holds a switch to the other tracker and can still be disconnected.
-   * Vercel, Buildkite and Slack: this project's connector store holds its
+   * Vercel, Netlify, Buildkite and Slack: this project's connector store holds its
    * file (for Slack, the pre-store settings file counts too), read or not,
    * so its Disconnect can still remove it.
    */
@@ -2646,11 +2646,19 @@ export const NOT_CHOSEN_PREFIX = "not chosen: ";
 export const QODO_NO_STEP = "does not mention qodo-review.ts";
 
 /**
+ * A deploy connector's not-chosen detail when the project has no active
+ * verifier (`NO_VERIFIER` in `connectors/status.ts`, pinned equal by
+ * `contract-parity.test.ts`): Add is held there, since a token stored for no
+ * verifier would show connected and do nothing.
+ */
+export const NO_VERIFIER = "the project has no verifier";
+
+/**
  * The Connectors whose token the host connector store keeps (#160), a copy
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
-export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "buildkite", "slack"] as const;
+export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "netlify", "buildkite", "slack"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /**

@@ -3415,13 +3415,14 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
  * `--set-connector` (`editConnectors`): which tracker the project reads its
  * issues from, which secrets manager injects its environment, whether the
  * Slack plugin is on (`slack`, a boolean that adds or removes "slack" in
- * `plugins`) and whether a loop waits for Qodo's review (`qodo`, a boolean
- * written as the `qodo` block). Kept out of
+ * `plugins`), whether a loop waits for Qodo's review (`qodo`, a boolean
+ * written as the `qodo` block) and where the verifier learns a deploy landed
+ * (`verifierDeploy`, written as `verifier.deploy`). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo", "verifierDeploy"];
 
 /**
  * The config file with the `tracker` and/or `secrets` block set from
@@ -3437,6 +3438,8 @@ export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "sl
  * file had no `plugins` key to begin with, so a hand-written `[]` stays.
  * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
  * since absent means on. Either refuses a value that is not a boolean.
+ * `verifierDeploy` replaces `verifier.deploy` whole, every other `verifier`
+ * key kept; it needs a `verifier` block to write into.
  * Validated as a whole, so a bad block throws with the read's own message.
  */
 export function editConnectors(text: string, values: unknown, source = CONFIG_RELATIVE_PATH): string {
@@ -3521,6 +3524,18 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     } else {
       next.qodo = { enabled: false };
     }
+  }
+  if ("verifierDeploy" in values) {
+    const deploy = values.verifierDeploy;
+    if (!isObject(deploy)) throw new ProjectConfigError(`'verifierDeploy' must be an object; got ${JSON.stringify(deploy)}`);
+    // Only the Agents page sets a verifier up: its rules and roster entry are
+    // not this edit's to invent, so a deploy source alone has nowhere to go.
+    if (!isObject(raw.verifier)) {
+      throw new ProjectConfigError("the project has no 'verifier' block; set the verifier up on the Agents page first");
+    }
+    // Whole, not merged: Vercel's project/team beside a Netlify site would
+    // read as configured and be ignored, and the read refuses them anyway.
+    next.verifier = { ...raw.verifier, deploy: { ...deploy } };
   }
   const result = `${JSON.stringify(next, null, 2)}\n`;
   parseProjectConfig(result, source);

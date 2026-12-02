@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Fetch } from "./credentials";
 import { scratchDir } from "../test-support/test-scratch";
-import { checkToken } from "./credentials";
+import { checkToken, netlifySiteCheck } from "./credentials";
 
 const FIXTURE = join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json");
 const TOKEN = "sntrys_secret_token_value";
@@ -159,6 +159,15 @@ describe("verifier/credentials --check-token", () => {
     const outage = await checkToken("netlify", netlifyEnv, project(NETLIFY), fake(503).fetcher);
     expect(outage.code).toBe(0);
     expect(outage.message).toContain("api.netlify.com answered 503; handing the token over unproved");
+  });
+
+  it("proves a Netlify token against a site named outright, before any config names it", async () => {
+    const ok = fake(200);
+    expect(await netlifySiteCheck("example-docs", TOKEN, ok.fetcher)).toEqual({ code: 0, message: "verifier-credentials: Netlify token ok, reads example-docs" });
+    expect(ok.calls[0]!.url).toBe("https://api.netlify.com/api/v1/sites/example-docs");
+    const refused = await netlifySiteCheck("example-docs", TOKEN, fake(401).fetcher);
+    expect(refused.code).toBe(1);
+    expect(refused.message).toContain("(401): the token is invalid or revoked");
   });
 
   it("refuses a Netlify check on a project that deploys elsewhere", async () => {
