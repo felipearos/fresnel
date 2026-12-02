@@ -622,7 +622,7 @@ describe("setting a project up", () => {
     const m = machine("setup-1password");
     await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
     const listed = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "1password" });
-    expect(listed.body).toEqual({ ok: true, runner: "1password", account: "operator@example.org · example.1password.com", vaults: ["Widget", "Shared"] });
+    expect(listed.body).toEqual({ ok: true, runner: "1password", account: "operator@example.org · example.1password.com", vaults: [{ id: "v1", name: "Widget" }, { id: "v2", name: "Shared" }] });
     m.opSignedIn(false);
     const out = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "1password" });
     expect(out.body).toMatchObject({ ok: false, reason: "signed-out" });
@@ -635,7 +635,7 @@ describe("setting a project up", () => {
     await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
     m.opDesktopApp();
     const listed = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "1password" });
-    expect(listed.body).toEqual({ ok: true, runner: "1password", account: "", vaults: ["Widget", "Shared"] });
+    expect(listed.body).toEqual({ ok: true, runner: "1password", account: "", vaults: [{ id: "v1", name: "Widget" }, { id: "v2", name: "Shared" }] });
     expect(m.opCallLog()).toEqual(["whoami --format json", "vault list --format json"]);
   });
 

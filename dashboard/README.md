@@ -556,7 +556,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok, workplace, projects, configs?, configsError? }` or `{ ok: false, reason, message }`:
   what the host's `doppler` CLI is signed in to. `{ runner: "1password" }` →
   `{ ok, account, vaults }`: who the host's `op` is signed in as and the vaults
-  it sees (`op whoami`, `op vault list`; never an item or a value, #166). A
+  it sees, each `{ id, name }` (the picker writes a vault by id when the config
+  refuses its name) (`op whoami`, `op vault list`; never an item or a value, #166). A
   whoami that says signed out while the vault list answers is the desktop
   app's integration: `ok`, with an empty `account`.
   Local only; no token crosses it.

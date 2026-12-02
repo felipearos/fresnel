@@ -1519,7 +1519,11 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
               ok: true,
               runner: "1password",
               account: "operator@example.org · example.1password.com",
-              vaults: [id, "Shared"],
+              vaults: [
+                { id: "dmo4vault0000000000000001", name: id },
+                { id: "dmo4vault0000000000000002", name: "Shared" },
+                { id: "dmo4vault0000000000000003", name: "Acme (prod)" },
+              ],
             } satisfies SecretsConnectReport);
           }
           if (body.runner !== "doppler") throw new Refusal(422, "InvalidSecrets", "the secrets runner to connect must be doppler or 1password");

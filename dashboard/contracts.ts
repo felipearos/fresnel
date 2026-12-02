@@ -3005,8 +3005,12 @@ export type SecretsConnectReport =
       runner: "1password";
       /** Who `op whoami` says is signed in, with the account's URL when it names one. */
       account: string;
-      /** The vaults `op vault list` shows that account; never an item or a value. */
-      vaults: string[];
+      /**
+       * The vaults `op vault list` shows that account, each by id and name;
+       * never an item or a value. The id is what the config takes for a vault
+       * whose name it refuses (`Acme (prod)`).
+       */
+      vaults: { id: string; name: string }[];
     }
   | { ok: false; reason: "missing" | "signed-out" | "unreachable"; message: string };
 

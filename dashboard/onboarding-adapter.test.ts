@@ -281,7 +281,14 @@ describe("the setup form's extra reads", () => {
     expect(parseOpWhoami(JSON.stringify({ email: " operator@example.org " }))).toBe("operator@example.org");
     expect(parseOpWhoami(JSON.stringify({ email: "", url: "example.1password.com" }))).toBeNull();
     expect(parseOpWhoami("[ERROR] account is not signed in")).toBeNull();
-    expect(parseOpVaults(JSON.stringify([{ id: "a1", name: "Widget" }, { id: "b2", name: "Shared" }, { id: "c3" }]))).toEqual(["Widget", "Shared"]);
+    expect(
+      parseOpVaults(
+        JSON.stringify([{ id: "a1", name: "Widget" }, { id: "b2", name: "Acme (prod)" }, { id: "c3" }, { name: "No id" }, { id: 4, name: "Bad id" }, { id: "", name: "Empty" }]),
+      ),
+    ).toEqual([
+      { id: "a1", name: "Widget" },
+      { id: "b2", name: "Acme (prod)" },
+    ]);
     expect(parseOpVaults(JSON.stringify([]))).toEqual([]);
     expect(parseOpVaults("{}")).toBeNull();
     expect(parseOpVaults("not json")).toBeNull();

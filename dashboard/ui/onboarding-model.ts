@@ -474,3 +474,33 @@ export function trackerHold(draft: TrackerDraft, saved: boolean): string | null 
   if (draft.claimed === "" || draft.done === "") return "pick the claimed and finished states";
   return null;
 }
+
+/**
+ * Whether `op://<vault>/…` can carry `value` as a 1Password vault or item:
+ * the harness's own rule (`isOnePasswordName` in `loop/project-config.ts`),
+ * copied because the dashboard never imports ralph TypeScript.
+ */
+export const isOnePasswordName = (value: string): boolean =>
+  /^[A-Za-z0-9._ -]+$/.test(value) && value.trim() === value && !value.startsWith("-");
+
+/** One vault the 1Password picker offers: what the config is written with, and what the operator reads. */
+export interface VaultOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * The vault picker's options, from what `op vault list` showed. A vault goes
+ * into the config by its name when the config rule accepts that name, and by
+ * its id otherwise (`Acme (prod)`, `Bob's`), labelled with the name either
+ * way, so a listed vault is never one the config then refuses. A vault
+ * already configured that this sign-in does not list (by id or by name) stays
+ * pickable, first.
+ */
+export function vaultOptions(listed: readonly { id: string; name: string }[], configured: string): VaultOption[] {
+  const options = listed.map(({ id, name }) =>
+    isOnePasswordName(name) ? { value: name, label: name } : { value: id, label: `${name} (by id)` },
+  );
+  const known = configured === "" || listed.some(({ id, name }) => id === configured || name === configured);
+  return known ? options : [{ value: configured, label: configured }, ...options];
+}

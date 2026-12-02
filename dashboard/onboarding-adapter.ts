@@ -635,12 +635,20 @@ export function parseOpWhoami(stdout: string): string | null {
   }
 }
 
-/** The vault names `op vault list --format json` lists, or null when it is not a JSON list. */
-export function parseOpVaults(stdout: string): string[] | null {
+/**
+ * The vaults `op vault list --format json` lists, each by id and name (an
+ * entry without both skipped), or null when it is not a JSON list. The id is
+ * kept because a vault whose name the config rule refuses is configured by it.
+ */
+export function parseOpVaults(stdout: string): { id: string; name: string }[] | null {
   try {
     const value: unknown = JSON.parse(stdout);
     if (!Array.isArray(value)) return null;
-    return value.flatMap((entry) => (isRecord(entry) && typeof entry.name === "string" && entry.name !== "" ? [entry.name] : []));
+    return value.flatMap((entry) =>
+      isRecord(entry) && typeof entry.id === "string" && entry.id !== "" && typeof entry.name === "string" && entry.name !== ""
+        ? [{ id: entry.id, name: entry.name }]
+        : [],
+    );
   } catch {
     return null;
   }

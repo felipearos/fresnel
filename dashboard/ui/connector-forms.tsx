@@ -32,7 +32,7 @@ import type { SecretsConnectReport, SetupDefaultsView, TrackerConnectReport } fr
 import { CommandNotice, send } from "./command";
 import { EMPTY_ANSWER, type CommandError } from "./command-model";
 import { ConnectorMark } from "./connector-marks";
-import { connectRequest, defaultStates, EMPTY_TRACKER, type TrackerDraft } from "./onboarding-model";
+import { connectRequest, defaultStates, EMPTY_TRACKER, vaultOptions, type TrackerDraft } from "./onboarding-model";
 
 type EnvFile = NonNullable<SetupDefaultsView["envFiles"]>[number];
 
@@ -614,12 +614,14 @@ export function OnePasswordConnect({ value, onChange }: { value: OnePasswordScop
     }
     const listed = answer.value;
     setReport(listed);
-    if (listed.ok && value.vault.trim() === "" && listed.vaults.length === 1) onChange({ vault: listed.vaults[0]! });
+    // The one listed vault, written the way the picker would write it.
+    if (listed.ok && value.vault.trim() === "" && listed.vaults.length === 1) onChange({ vault: vaultOptions(listed.vaults, "")[0]!.value });
   };
 
   const ok = report !== null && report.ok ? report : null;
-  // A vault already in the config stays pickable though this sign-in does not list it.
-  const vaults = ok === null ? [] : value.vault !== "" && !ok.vaults.includes(value.vault) ? [value.vault, ...ok.vaults] : ok.vaults;
+  // A vault already in the config stays pickable though this sign-in does not
+  // list it; one whose name the config refuses is offered by its id.
+  const vaults = ok === null ? [] : vaultOptions(ok.vaults, value.vault);
   return (
     <div className="grid gap-3">
       {ok === null ? (
@@ -659,8 +661,8 @@ export function OnePasswordConnect({ value, onChange }: { value: OnePasswordScop
               </SelectTrigger>
               <SelectContent>
                 {vaults.map((vault) => (
-                  <SelectItem key={vault} value={vault}>
-                    {vault}
+                  <SelectItem key={vault.value} value={vault.value}>
+                    {vault.label}
                   </SelectItem>
                 ))}
               </SelectContent>
