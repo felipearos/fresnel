@@ -1,0 +1,433 @@
+/**
+ * Which Connectors a project has, Slot by Slot, whether each is connected,
+ * and as whom (#159). Read-only: it reads the project's config and what this
+ * host holds for it, and never writes anything.
+ *
+ * Every read goes through the injected `deps`, so the tests hand in fakes and
+ * no test spawns a process. A failed read is `unknown` with its reason, never
+ * `not-connected`: "we could not tell" and "it is not there" lead an operator
+ * to different fixes. A secret's value is read only to learn that it exists;
+ * it never reaches the report, a log or an error.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+
+import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotId } from "./catalog";
+import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } from "../project-config";
+import { currentProjectId } from "../project-id";
+import { readCredential, type CredentialReading } from "../tracker/credentials";
+import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { readSettings, settingsPath } from "../plugins/slack/plugin";
+import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
+import { runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
+
+/** The token a Buildkite check's log is read with (`bk-log.ts`). */
+export const BUILDKITE_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
+
+/** Bounds on the two CLI calls: a hung `gh` or `doppler` must not hang the report. */
+export const GH_TIMEOUT_MS = 10_000;
+export const DOPPLER_TIMEOUT_MS = 10_000;
+
+export type ConnectorState = "connected" | "not-connected" | "unknown";
+
+export interface ConnectorStatus {
+  id: ConnectorEntry["id"];
+  slot: SlotId;
+  name: string;
+  builtin: boolean;
+  state: ConnectorState;
+  as: string | null;
+  detail: string;
+}
+
+export interface ConnectorsReport {
+  project: string;
+  slots: { id: SlotId; title: string; connectors: ConnectorStatus[] }[];
+  problems: string[];
+}
+
+export interface ConnectorsInput {
+  /** The project root: the config, the dotenv file and the workflows are read under it. */
+  root: string;
+}
+
+export interface ConnectorsDeps {
+  /** Throws when the config cannot be read or is invalid. */
+  loadConfig(root: string): ProjectConfig;
+  projectId(root: string): string;
+  readCredential(projectId: string): CredentialReading;
+  /** The Slack settings, or why there are none (path and missing key only). */
+  readSlackSettings(projectId: string): { channel: string } | string;
+  readDotenvFile(path: string): DotenvFileRead;
+  secretSource(runner: SecretsRunner, env: Record<string, string | undefined>): SecretSource;
+  run: ProcessRunner;
+  /** The file names under `<root>/.github/workflows`; throws when it cannot be listed. */
+  listWorkflows(root: string): string[];
+  /** A file's text; throws when it cannot be read. */
+  readText(path: string): string;
+  env: Record<string, string | undefined>;
+}
+
+export const defaultDeps: ConnectorsDeps = {
+  loadConfig: (root) => loadProjectConfig(root),
+  projectId: (root) => currentProjectId(root),
+  readCredential: (projectId) => readCredential(projectId),
+  readSlackSettings: (projectId) => readSettings(settingsPath(projectId)),
+  readDotenvFile,
+  secretSource: secretSourceFor,
+  run: runProcess,
+  listWorkflows: (root) => readdirSync(join(root, ".github", "workflows")),
+  readText: (path) => readFileSync(path, "utf8"),
+  env: process.env,
+};
+
+type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail">;
+
+type Presence = { kind: "present" } | { kind: "absent" } | { kind: "unread"; why: string };
+
+type Login = { ok: true; login: string } | { ok: false; why: string };
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
+
+const TRACKER_NAMES: Record<ProjectConfig["tracker"]["kind"], string> = {
+  github: "GitHub issues",
+  linear: "Linear",
+  jira: "Jira",
+  local: "Local",
+};
+
+/** A bounded CLI call that never throws: a spawn error is a failure like any other. */
+async function runBounded(run: ProcessRunner, argv: string[], timeoutMs: number): Promise<{ ok: true; stdout: string } | { ok: false; why: string }> {
+  try {
+    const result = await run(argv, timeoutMs);
+    if (result.timedOut) return { ok: false, why: `${argv[0]} did not answer within ${Math.round(timeoutMs / 1000)}s` };
+    if (result.code !== 0) {
+      const said = result.stderr.replace(/\s+/g, " ").trim().slice(0, 200);
+      return { ok: false, why: `${argv[0]} exited ${result.code ?? "abnormally"}${said ? `: ${said}` : ""}` };
+    }
+    return { ok: true, stdout: result.stdout };
+  } catch (error) {
+    return { ok: false, why: `${argv[0]} could not be run (${messageOf(error)})` };
+  }
+}
+
+/** The workplace `doppler me --json` names, or null when its JSON is not that shape. */
+export function dopplerWorkplace(stdout: string): string | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (typeof value !== "object" || value === null) return null;
+    const workplace = (value as { workplace?: unknown }).workplace;
+    if (typeof workplace !== "object" || workplace === null) return null;
+    const name = (workplace as { name?: unknown }).name;
+    return typeof name === "string" && name.trim() !== "" ? name.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The environment a named-secret read sees, mapped from the config the way `ralph.sh` exports it. */
+function secretsEnv(config: ProjectConfig, root: string, env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const secrets = config.secrets;
+  return {
+    ...env,
+    RALPH_SECRETS_PROJECT: secrets.runner === "doppler" ? secrets.project : "",
+    RALPH_SECRETS_CONFIG: secrets.runner === "doppler" ? secrets.config : "",
+    RALPH_SECRETS_FILE: secrets.runner === "dotenv" ? resolve(root, secrets.file) : "",
+  };
+}
+
+/** Everything the per-Connector checks share, each read at most once. */
+class Reads {
+  private readonly presence = new Map<string, Promise<Presence>>();
+  private login: Promise<Login> | null = null;
+  private readonly source: SecretSource | null;
+  private readonly sourceProblem: string | null;
+
+  constructor(
+    readonly config: ProjectConfig,
+    readonly projectId: string,
+    readonly root: string,
+    readonly deps: ConnectorsDeps,
+  ) {
+    let source: SecretSource | null = null;
+    let problem: string | null = null;
+    try {
+      source = deps.secretSource(config.secrets.runner, secretsEnv(config, root, deps.env));
+    } catch (error) {
+      problem = messageOf(error);
+    }
+    this.source = source;
+    this.sourceProblem = problem;
+  }
+
+  /** Whether a named secret is stored: the value is dropped here and goes no further. */
+  secret(name: string): Promise<Presence> {
+    let read = this.presence.get(name);
+    if (read === undefined) {
+      read = this.readSecret(name);
+      this.presence.set(name, read);
+    }
+    return read;
+  }
+
+  private async readSecret(name: string): Promise<Presence> {
+    if (this.source === null) return { kind: "unread", why: `the secrets source could not be built (${this.sourceProblem})` };
+    let answer: SecretRead;
+    try {
+      answer = await this.source.read(name);
+    } catch (error) {
+      return { kind: "unread", why: messageOf(error) };
+    }
+    if (answer.kind === "value") return { kind: "present" };
+    if (answer.kind === "absent") return { kind: "absent" };
+    return { kind: "unread", why: answer.why };
+  }
+
+  /** The `gh` login: one call shared by every Connector that names it. */
+  ghLogin(): Promise<Login> {
+    this.login ??= runBounded(this.deps.run, ["gh", "api", "user", "--jq", ".login"], GH_TIMEOUT_MS).then((result): Login => {
+      if (!result.ok) return result;
+      const login = result.stdout.trim();
+      return login === "" ? { ok: false, why: "gh answered with no login" } : { ok: true, login };
+    });
+    return this.login;
+  }
+}
+
+const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: null, detail: `not chosen: ${detail}` });
+
+/** A Connector that is chosen and needs one token: connected, missing or unreadable. */
+async function byToken(reads: Reads, name: string, as: string | null, connected: string, missing: string): Promise<Judgement> {
+  const presence = await reads.secret(name);
+  if (presence.kind === "present") return { state: "connected", as, detail: connected };
+  if (presence.kind === "absent") return { state: "not-connected", as: null, detail: missing };
+  return { state: "unknown", as: null, detail: `${name} could not be read: ${presence.why}` };
+}
+
+/** A built-in that is chosen and needs nothing but `gh`: connected whatever the login read says. */
+async function withLogin(reads: Reads, chosen: string): Promise<Judgement> {
+  const login = await reads.ghLogin();
+  return login.ok
+    ? { state: "connected", as: login.login, detail: chosen }
+    : { state: "connected", as: null, detail: `${chosen}; the gh login could not be read (${login.why})` };
+}
+
+async function credentialCheck(reads: Reads, kind: "linear" | "jira"): Promise<Judgement> {
+  const tracker = reads.config.tracker;
+  const name = TRACKER_NAMES[kind];
+  if (tracker.kind !== kind) return notChosen(`the project's tracker is ${TRACKER_NAMES[tracker.kind]}`);
+  // The credential is filed under the project id: without one, any file read would be the wrong project's.
+  if (reads.projectId === "") return { state: "unknown", as: null, detail: `the ${name} credential could not be looked up: the project id is unknown` };
+  let reading: CredentialReading;
+  try {
+    reading = reads.deps.readCredential(reads.projectId);
+  } catch (error) {
+    return { state: "unknown", as: null, detail: `the ${name} credential could not be read: ${messageOf(error)}` };
+  }
+  if (reading.status === "not-connected") return { state: "not-connected", as: null, detail: "no token stored on this host" };
+  if (reading.status === "invalid") return { state: "unknown", as: null, detail: `the ${name} credential stored on this host is unusable: ${reading.problem}` };
+  const as = reading.credential.kind === "jira" ? reading.credential.email : null;
+  return { state: "connected", as, detail: `the project's tracker is ${name} and its token is stored on this host` };
+}
+
+async function sentryCheck(reads: Reads): Promise<Judgement> {
+  // The sentinel and the verifier each read Sentry with their own token; the
+  // Connector is connected when any user it is configured for has its token.
+  const users: { who: string; token: string; as: string }[] = [];
+  const sentinel = sentinelRules(reads.config);
+  if (sentinel !== null && sentinel.reporter.kind === "sentry") {
+    users.push({ who: "sentinel", token: SENTINEL_SENTRY_TOKEN_ENV, as: `${sentinel.reporter.org}/${sentinel.reporter.project}` });
+  }
+  const verifier = verifierRules(reads.config);
+  if (verifier !== null && reads.config.verifier?.sentry !== undefined) {
+    users.push({ who: "verifier", token: VERIFIER_SENTRY_TOKEN_ENV, as: `${verifier.sentry.org}/${verifier.sentry.project}` });
+  }
+  if (users.length === 0) return notChosen("neither the sentinel nor the verifier reads Sentry");
+  const unread: string[] = [];
+  for (const user of users) {
+    const presence = await reads.secret(user.token);
+    if (presence.kind === "present") return { state: "connected", as: user.as, detail: `the ${user.who} reads Sentry and its token is stored` };
+    if (presence.kind === "unread") unread.push(`${user.token} could not be read: ${presence.why}`);
+  }
+  if (unread.length > 0) return { state: "unknown", as: null, detail: unread.join("; ") };
+  return { state: "not-connected", as: null, detail: `Sentry is configured but no token is stored (${users.map((user) => user.token).join(", ")})` };
+}
+
+async function buildkiteCheck(reads: Reads): Promise<Judgement> {
+  const check = reads.config.requiredChecks.find((name) => name.startsWith("buildkite/"));
+  if (check === undefined) return notChosen("no required check is a Buildkite pipeline");
+  const pipeline = check.slice("buildkite/".length);
+  return byToken(
+    reads,
+    BUILDKITE_TOKEN_ENV,
+    pipeline,
+    `the required check ${check} runs on Buildkite and its read token is stored`,
+    `the required check ${check} runs on Buildkite but the read token (${BUILDKITE_TOKEN_ENV}) is missing`,
+  );
+}
+
+async function githubActionsCheck(reads: Reads): Promise<Judgement> {
+  let files: string[];
+  try {
+    files = reads.deps.listWorkflows(reads.root);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return notChosen("the project has no .github/workflows directory");
+    return { state: "unknown", as: null, detail: `.github/workflows could not be listed: ${messageOf(error)}` };
+  }
+  if (!files.some((file) => /\.ya?ml$/.test(file))) return notChosen("the project has no workflow file under .github/workflows");
+  const login = await reads.ghLogin();
+  if (!login.ok) return { state: "unknown", as: null, detail: `the project has GitHub Actions workflows but the gh login could not be read (${login.why})` };
+  return { state: "connected", as: login.login, detail: "the project has GitHub Actions workflows and gh is signed in" };
+}
+
+async function slackCheck(reads: Reads): Promise<Judgement> {
+  if (!(reads.config.plugins ?? []).includes("slack")) return notChosen("the project does not turn on the slack plugin");
+  if (reads.projectId === "") return { state: "unknown", as: null, detail: "the Slack settings could not be looked up: the project id is unknown" };
+  let settings: { channel: string } | string;
+  try {
+    settings = reads.deps.readSlackSettings(reads.projectId);
+  } catch (error) {
+    return { state: "unknown", as: null, detail: `the Slack settings could not be read: ${messageOf(error)}` };
+  }
+  // Only the channel is copied out: the settings also hold the bot token.
+  if (typeof settings === "string") return { state: "not-connected", as: null, detail: settings };
+  return { state: "connected", as: `#${settings.channel.replace(/^#/, "")}`, detail: "the slack plugin is on and its settings are stored on this host" };
+}
+
+async function dotenvCheck(reads: Reads): Promise<Judgement> {
+  const secrets = reads.config.secrets;
+  if (secrets.runner !== "dotenv") return notChosen(`the project's secrets runner is ${secrets.runner}`);
+  const path = resolve(reads.root, secrets.file);
+  const shown = relative(reads.root, path) || path;
+  let read: DotenvFileRead;
+  try {
+    read = reads.deps.readDotenvFile(path);
+  } catch (error) {
+    return { state: "unknown", as: null, detail: `${shown} could not be read: ${messageOf(error)}` };
+  }
+  // `why` names an error code or a line number, never the file's contents.
+  if (read.kind === "ok") return { state: "connected", as: shown, detail: `the project's secrets come from ${shown}, which reads cleanly` };
+  if (read.kind === "missing") return { state: "not-connected", as: null, detail: `the project's secrets runner is dotenv but ${shown} does not exist` };
+  return { state: "unknown", as: null, detail: `${shown} is ${read.kind}: ${read.why}` };
+}
+
+async function dopplerCheck(reads: Reads): Promise<Judgement> {
+  const secrets = reads.config.secrets;
+  if (secrets.runner !== "doppler") return notChosen(`the project's secrets runner is ${secrets.runner}`);
+  const me = await runBounded(reads.deps.run, ["doppler", "me", "--json"], DOPPLER_TIMEOUT_MS);
+  if (!me.ok) {
+    // Doppler says "you must provide a token" when nobody ran `doppler login`
+    // (the same reading as the dashboard's onboarding); anything else is not
+    // fixed by signing in, so it stays unknown.
+    if (/token|login|unauthori[sz]ed|authenticat/i.test(me.why)) {
+      return { state: "not-connected", as: null, detail: `Doppler is not signed in on this host (${me.why})` };
+    }
+    return { state: "unknown", as: null, detail: `doppler me failed: ${me.why}` };
+  }
+  const workplace = dopplerWorkplace(me.stdout);
+  if (workplace === null) return { state: "unknown", as: null, detail: "doppler me answered, but not with a workplace" };
+  return { state: "connected", as: workplace, detail: `the project's secrets come from Doppler (${secrets.project}/${secrets.config}) and it is signed in` };
+}
+
+async function qodoCheck(reads: Reads): Promise<Judgement> {
+  const fragment = reads.config.promptFragment;
+  let text: string;
+  try {
+    text = reads.deps.readText(resolve(reads.root, fragment));
+  } catch (error) {
+    return { state: "unknown", as: null, detail: `the prompt fragment ${fragment} could not be read: ${messageOf(error)}` };
+  }
+  return text.includes("qodo-review.ts")
+    ? { state: "connected", as: null, detail: `the prompt fragment ${fragment} has the loop answer Qodo's review` }
+    : notChosen(`the prompt fragment ${fragment} does not mention qodo-review.ts`);
+}
+
+async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
+  const config = reads.config;
+  switch (check) {
+    case "github-issues":
+      if (config.tracker.kind !== "github") return notChosen(`the project's tracker is ${TRACKER_NAMES[config.tracker.kind]}`);
+      return withLogin(reads, "the project's tracker is GitHub issues");
+    case "local-tracker":
+      if (config.tracker.kind !== "local") return notChosen(`the project's tracker is ${TRACKER_NAMES[config.tracker.kind]}`);
+      return { state: "connected", as: null, detail: `the project's tracker is the local file ${config.tracker.file}` };
+    case "linear-credential":
+      return credentialCheck(reads, "linear");
+    case "jira-credential":
+      return credentialCheck(reads, "jira");
+    case "sentry-token":
+      return sentryCheck(reads);
+    case "github-deployments": {
+      const verifier = verifierRules(config);
+      if (verifier === null || verifier.deploy.source !== "github-deployments") return notChosen("the verifier does not read GitHub Deployments");
+      return withLogin(reads, `the verifier reads GitHub Deployments (${verifier.deploy.environment})`);
+    }
+    case "vercel-token": {
+      const verifier = verifierRules(config);
+      if (verifier === null || verifier.deploy.source !== "vercel") return notChosen("the verifier does not read Vercel deploys");
+      return byToken(
+        reads,
+        VERCEL_TOKEN_ENV,
+        verifier.deploy.project,
+        "the verifier reads Vercel deploys and its token is stored",
+        `the verifier reads Vercel deploys but its token (${VERCEL_TOKEN_ENV}) is missing`,
+      );
+    }
+    case "buildkite-token":
+      return buildkiteCheck(reads);
+    case "github-actions-workflows":
+      return githubActionsCheck(reads);
+    case "slack-settings":
+      return slackCheck(reads);
+    case "dotenv-file":
+      return dotenvCheck(reads);
+    case "doppler-login":
+      return dopplerCheck(reads);
+    case "qodo-fragment":
+      return qodoCheck(reads);
+  }
+}
+
+function report(project: string, problems: string[], judged: Judgement[]): ConnectorsReport {
+  const entries: readonly ConnectorEntry[] = CONNECTORS;
+  const statuses = entries.map((entry, index): ConnectorStatus => ({
+    id: entry.id,
+    slot: entry.slot,
+    name: entry.name,
+    builtin: entry.builtin,
+    ...judged[index]!,
+  }));
+  return {
+    project,
+    slots: SLOTS.map((slot) => ({ id: slot.id, title: slot.title, connectors: statuses.filter((status) => status.slot === slot.id) })),
+    problems,
+  };
+}
+
+/** The project's Connectors, Slot by Slot. Never throws: a failed read is `unknown`. */
+export async function connectorStatuses(input: ConnectorsInput, deps: ConnectorsDeps = defaultDeps): Promise<ConnectorsReport> {
+  const problems: string[] = [];
+  let project = "";
+  try {
+    project = deps.projectId(input.root);
+  } catch (error) {
+    problems.push(`the project id could not be read: ${messageOf(error)}`);
+  }
+  let config: ProjectConfig;
+  try {
+    config = deps.loadConfig(input.root);
+  } catch (error) {
+    const why = `the project config could not be loaded: ${messageOf(error)}`;
+    problems.push(why);
+    return report(project, problems, CONNECTORS.map(() => ({ state: "unknown", as: null, detail: why })));
+  }
+  const reads = new Reads(config, project, input.root, deps);
+  const judged = await Promise.all(
+    CONNECTORS.map((entry) =>
+      judge(entry.check, reads).catch((error: unknown): Judgement => ({ state: "unknown", as: null, detail: `the check failed: ${messageOf(error)}` })),
+    ),
+  );
+  return report(project, problems, judged);
+}
