@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
-import { ACME_SHOP, book, crewFacts, type Busy, type CrewSpec, type RosterChange } from "./crew";
+import { ACME_SHOP, book, crewFacts, numberBuilds, type Busy, type CrewSpec, type RosterChange } from "./crew";
 import { DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
@@ -548,6 +548,19 @@ describe("the crew engine", () => {
       if (shownBefore.has(number)) expect(start, `build ${number}`).toBe(shownBefore.get(number));
       else expect(start, `build ${number} is new, so it started after the remove`).toBeGreaterThanOrEqual(leaves);
     }
+  });
+
+  it("keeps a retained build's number when a dropped claim's build started in the same millisecond", () => {
+    // Before the remove the dropped claim's build sits in claim order; after it, it is pushed last.
+    const retained = { id: "retained", startedAt: 10 * MINUTE, order: 4 };
+    const dropped = { id: "dropped", startedAt: 10 * MINUTE, order: 2 };
+    const seed = { id: "seed", startedAt: -30 * MINUTE, order: -1 };
+    const before = numberBuilds([seed, dropped, retained], HOUR, 100);
+    const after = numberBuilds([seed, retained, dropped], HOUR, 100);
+    const numberOf = (builds: { id: string; number: number }[], id: string) => builds.find((build) => build.id === id)?.number;
+    expect(numberOf(after, "retained")).toBe(numberOf(before, "retained"));
+    expect(numberOf(after, "dropped")).toBe(numberOf(before, "dropped"));
+    expect(after.map((build) => build.number)).toEqual([100, 101, 102]);
   });
 
   it("adds a removed name back as a new coder, and reads the same facts for the same edits", () => {

@@ -630,43 +630,60 @@ interface BuildSpec {
   fixes: Incident | null;
   /** A dropped claim's build: it holds its number, so later builds keep theirs, but is never shown. */
   cancelled?: true;
+  /**
+   * The tie-break between builds that started in the same millisecond. A dropped claim's builds are
+   * pushed after the retained ones, so list order alone would renumber a tie when a coder is removed;
+   * this order is the one the claims had before any removal (seed, PR builds by claim, main builds).
+   */
+  order: number;
+}
+
+/**
+ * Numbers the builds started so far in start order: a later build only ever starts later, so a number
+ * never moves. A tie in start time falls to `order`, never to list position, which a coder's removal changes.
+ */
+export function numberBuilds<T extends { startedAt: number; order: number }>(specs: readonly T[], elapsed: number, firstBuild: number): (T & { number: number })[] {
+  const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt || left.order - right.order);
+  return started.map((spec, position) => ({ ...spec, number: firstBuild + position }));
 }
 
 /** The raw ci-health store (version 1) the project's ci-doctor keeps, as `foldCiHealth` reads it. */
 function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: number, stamp: (simMs: number) => string, nowMs: number): unknown {
   const base = project.baseBranch;
   const specs: BuildSpec[] = [
-    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null, fixes: null },
+    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null, fixes: null, order: -1 },
   ];
+  // A claim's first PR build, then its second; every main build sorts after every PR build, in push order.
+  const prOrder = (ticket: Ticket, phase: 0 | 1): number => ticket.seq * 2 + phase;
+  const MAIN_ORDER = Number.MAX_SAFE_INTEGER / 2;
   for (const ticket of sim.tickets) {
     const branch = branchOf(ticket);
     if (ticket.red) {
-      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null, fixes: null });
-      specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
+      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null, fixes: null, order: prOrder(ticket, 0) });
+      specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null, order: prOrder(ticket, 1) });
     } else {
-      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
+      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null, order: prOrder(ticket, 0) });
     }
   }
   // A dropped claim's PR builds that started before the drop keep their numbers; they are counted, never listed.
   for (const { ticket, at } of sim.dropped) {
     const branch = branchOf(ticket);
-    if (ticket.prOpenAt <= at) specs.push({ startedAt: ticket.prOpenAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true });
-    if (ticket.red && ticket.mediEndAt <= at) specs.push({ startedAt: ticket.mediEndAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true });
+    if (ticket.prOpenAt <= at) specs.push({ startedAt: ticket.prOpenAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true, order: prOrder(ticket, 0) });
+    if (ticket.red && ticket.mediEndAt <= at) specs.push({ startedAt: ticket.mediEndAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true, order: prOrder(ticket, 1) });
   }
+  let mainOrder = MAIN_ORDER;
   for (const ticket of sim.tickets) {
     if (ticket.mergeAt > elapsed) continue;
     const caused = sim.incidentOf.get(ticket.seq) ?? null;
     const incident = caused ?? sim.heldBy.get(ticket.seq) ?? null;
     const held = sim.heldBy.get(ticket.seq);
     const finishedAt = caused?.redAt ?? (held === undefined ? ticket.mergeAt + MAIN_BUILD_MS : Math.max(ticket.mergeAt + MAIN_BUILD_MS, held.redAt));
-    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident, fixes: null });
+    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident, fixes: null, order: mainOrder++ });
     if (caused !== null) {
-      specs.push({ startedAt: caused.fixAt - MAIN_BUILD_MS, finishedAt: caused.fixAt, passed: true, branch: base, pr: null, test: null, incident: null, fixes: caused });
+      specs.push({ startedAt: caused.fixAt - MAIN_BUILD_MS, finishedAt: caused.fixAt, passed: true, branch: base, pr: null, test: null, incident: null, fixes: caused, order: mainOrder++ });
     }
   }
-  // Numbered in start order among the builds started so far: a later build only ever starts later, so a number never moves.
-  const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt);
-  const numbered = started.map((spec, position) => ({ ...spec, number: project.firstBuild + position }));
+  const numbered = numberBuilds(specs, elapsed, project.firstBuild);
   const fixBuild = new Map<Incident, number>(numbered.filter((spec) => spec.fixes !== null).map((spec) => [spec.fixes!, spec.number]));
   const finished = numbered.filter((spec) => spec.cancelled !== true && spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
 
