@@ -1,7 +1,8 @@
 /**
  * The Add connector modal's decisions (#160): which app cards the search and
  * the Slot chip leave, what each card offers, the "N added" count, the Sentry
- * form's checks, and what follows a test, a save or a disconnect. `.tsx` has
+ * form's checks, the Linear, Jira and Doppler config PR bodies (#161), and
+ * what follows a test, a save, a setup PR or a disconnect. `.tsx` has
  * no tests, so what the modal shows and sends is pinned in
  * `add-connector-model.test.ts`.
  *
@@ -17,8 +18,11 @@ import {
   type ConnectorTestResult,
   type ConnectorsView,
   type RosterPrView,
+  type ProposeProjectResult,
   type RulesSaveResult,
+  type TrackerRemoveResult,
 } from "../contracts";
+import { trackerBlock, type TrackerDraft } from "./onboarding-model";
 import type { SaveNotice } from "./rules-save-model";
 
 /** The chip that leaves every Slot in. */
@@ -34,10 +38,13 @@ export interface AppCard {
   slotTitle: string;
   state: ConnectorState;
   action: CardAction;
+  /** Why an `unavailable` card cannot be added, shown on its disabled Add. */
+  reason: string;
   /**
    * A connected Connector this modal can disconnect: Sentry read by the
-   * sentinel, the one role its Disconnect switches off. One the verifier
-   * alone reads is not: that would switch off a sentinel that is not using it.
+   * sentinel, the one role its Disconnect switches off (one the verifier
+   * alone reads is not: that would switch off a sentinel that is not using
+   * it), and Linear, Jira or Doppler, which a config PR takes back out.
    */
   disconnectable: boolean;
 }
@@ -49,29 +56,61 @@ export interface SlotChip {
 
 export const NOT_ADDABLE = "Not addable from here yet";
 
+/**
+ * The Connectors this modal adds through the project config (#161): a setup
+ * PR writes the tracker or secrets block, and for Linear and Jira the
+ * credential is stored on this host by the same Connect setup uses.
+ */
+export const CONFIG_CONNECTOR_IDS = ["linear", "jira", "doppler"] as const;
+
+export type ConfigConnectorId = (typeof CONFIG_CONNECTOR_IDS)[number];
+
 const storable = (id: string): boolean => (STORABLE_CONNECTOR_IDS as readonly string[]).includes(id);
+
+export const isConfigConnector = (id: string): id is ConfigConnectorId => (CONFIG_CONNECTOR_IDS as readonly string[]).includes(id);
 
 export function cardAction(connector: { id: string; builtin: boolean; state: ConnectorState }): CardAction {
   if (connector.state === "connected") return "added";
   if (connector.builtin) return "builtin";
-  if (storable(connector.id)) return "add";
+  if (storable(connector.id) || isConfigConnector(connector.id)) return "add";
   return "unavailable";
+}
+
+function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; via?: string }): boolean {
+  if (connector.state !== "connected" || connector.builtin) return false;
+  if (isConfigConnector(connector.id)) return true;
+  return storable(connector.id) && connector.via === "sentinel";
+}
+
+/**
+ * Why Linear or Jira cannot be added while the other is connected: a project
+ * keeps one tracker credential on this host (`tracker/credentials.ts`), so
+ * connecting the second would overwrite the token the loops read today, long
+ * before the PR switching trackers merges. Null when nothing stands in the way.
+ */
+export function trackerSwitchHold(id: string, view: ConnectorsView): string | null {
+  if (id !== "linear" && id !== "jira") return null;
+  const other = view.slots.flatMap((slot) => slot.connectors).find((connector) => (connector.id === "linear" || connector.id === "jira") && connector.id !== id && connector.state === "connected");
+  return other === undefined ? null : `Disconnect ${other.name} first: this project keeps one tracker credential on this host`;
 }
 
 /** Every Connector in the view as a card, in the view's order. */
 export function appCards(view: ConnectorsView): AppCard[] {
   return view.slots.flatMap((slot) =>
-    slot.connectors.map(
-      (connector): AppCard => ({
+    slot.connectors.map((connector): AppCard => {
+      const hold = connector.state === "connected" ? null : trackerSwitchHold(connector.id, view);
+      const action = cardAction(connector);
+      return {
         id: connector.id,
         name: connector.name,
         slot: slot.id,
         slotTitle: slot.title,
         state: connector.state,
-        action: cardAction(connector),
-        disconnectable: connector.state === "connected" && !connector.builtin && storable(connector.id) && connector.via === "sentinel",
-      }),
-    ),
+        action: hold !== null && action === "add" ? "unavailable" : action,
+        reason: hold ?? NOT_ADDABLE,
+        disconnectable: disconnectable(connector),
+      };
+    }),
   );
 }
 
@@ -216,4 +255,92 @@ export function disconnectNotice(off: SwitchedOff, removal: ConnectorRemoveResul
   }
   const tail = removal.removed ? "Removed the stored token." : "No stored token to remove.";
   return { tone: off.outcome === "proposed" ? "warn" : "good", text: `${lead} ${tail}`, ...url };
+}
+
+/* ------------------------------------------- Linear, Jira and Doppler (#161) */
+
+/** The connector route's body that opens the setup PR writing this tracker block. */
+export const trackerConnectBody = (draft: TrackerDraft): { tracker: Record<string, unknown> | null } => ({ tracker: trackerBlock(draft) });
+
+/** The connector route's body that opens the setup PR running the loops under Doppler; null while the project or config is blank. */
+export function dopplerConnectBody(scope: { project: string; config: string }): { secrets: { runner: "doppler"; project: string; config: string } } | null {
+  const project = scope.project.trim();
+  const config = scope.config.trim();
+  if (project === "" || config === "") return null;
+  return { secrets: { runner: "doppler", project, config } };
+}
+
+/** The bodies that open the PR taking the tracker or the secrets runner back out. */
+export const TRACKER_DISCONNECT_BODY = { tracker: null } as const;
+export const DOPPLER_DISCONNECT_BODY = { secrets: { runner: "none" } } as const;
+
+const STORED = "Token stored on this host. ";
+
+/** What the setup PR's answer says after a Linear, Jira or Doppler connect; `stored` when a token was stored first. */
+export function configNotice(name: string, result: ProposeProjectResult, { stored }: { stored: boolean }): SaveNotice {
+  const lead = stored ? STORED : "";
+  switch (result.outcome) {
+    case "proposed":
+      return { tone: "warn", text: `${lead}Opened the setup PR: ${name} is read once it merges and the loops restart.`, url: result.pr.url };
+    case "reused":
+      return { tone: "warn", text: `${lead}The setup PR is already open: ${name} is read once it merges and the loops restart.`, url: result.pr.url };
+    case "refused":
+      if (result.why.startsWith("nothing to change")) return { tone: "good", text: `${lead}${name} is already set up in the project config.` };
+      return { tone: "bad", text: `${lead}The setup PR was refused: ${result.why}` };
+    case "pr-failed":
+      return { tone: "warn", text: `${lead}The setup branch may be pushed, but the PR was not opened: ${result.why}` };
+  }
+}
+
+/** A tracker's config PR that went far enough for the stored credential to go. */
+export type TrackerOff = Extract<ProposeProjectResult, { outcome: "proposed" | "reused" }>;
+
+/**
+ * Whether the config PR taking the tracker out went through. Disconnect
+ * opens it first and removes the stored credential only after this, as
+ * Sentry's does: a refused or unopened PR would otherwise leave a project
+ * reading a tracker whose credential is gone.
+ */
+export const trackerTakenOut = (result: ProposeProjectResult | null): result is TrackerOff =>
+  result !== null && (result.outcome === "proposed" || result.outcome === "reused");
+
+/**
+ * What a Linear or Jira disconnect says: the PR and what became of the
+ * stored credential, or why the PR did not open and the credential is kept.
+ */
+export function trackerDisconnectNotice(
+  name: string,
+  result: ProposeProjectResult | null,
+  removal: TrackerRemoveResult | null,
+  failure: string | null = null,
+): SaveNotice {
+  const kept = "so the stored credential is kept.";
+  if (!trackerTakenOut(result)) {
+    if (result === null) return { tone: "bad", text: `The PR taking ${name} out could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
+    if (result.outcome === "pr-failed") return { tone: "warn", text: `The branch may be pushed, but the PR taking ${name} out was not opened (${result.why}), ${kept}` };
+    return { tone: "bad", text: `The PR taking ${name} out was refused (${result.why}), ${kept}` };
+  }
+  const lead = result.outcome === "proposed" ? `Opened the PR taking ${name} out.` : `The PR taking ${name} out is already open.`;
+  const url = { url: result.pr.url };
+  if (removal === null) return { tone: "bad", text: `${lead} The stored credential was not removed: ${failure ?? "the server answered nothing"}`, ...url };
+  const tail = removal.removed
+    ? `Removed the stored credential: the loops cannot read ${name} from now until the PR merges and they restart.`
+    : "No stored credential to remove.";
+  return { tone: "warn", text: `${lead} ${tail}`, ...url };
+}
+
+/** What a Doppler disconnect says: the PR alone, there is no token. */
+export function dopplerDisconnectNotice(result: ProposeProjectResult | null, failure: string | null = null): SaveNotice {
+  if (result === null) return { tone: "bad", text: `The PR taking Doppler out could not be opened: ${failure ?? "the server answered nothing"}` };
+  switch (result.outcome) {
+    case "proposed":
+      return { tone: "warn", text: "Opened the PR taking Doppler out: the loops stop running under it once it merges and they restart.", url: result.pr.url };
+    case "reused":
+      return { tone: "warn", text: "The PR taking Doppler out is already open: the loops stop running under it once it merges and they restart.", url: result.pr.url };
+    case "refused":
+      if (result.why.startsWith("nothing to change")) return { tone: "good", text: "Doppler is already out of the project config." };
+      return { tone: "bad", text: `The PR taking Doppler out was refused: ${result.why}` };
+    case "pr-failed":
+      return { tone: "warn", text: `The branch may be pushed, but the PR taking Doppler out was not opened: ${result.why}` };
+  }
 }

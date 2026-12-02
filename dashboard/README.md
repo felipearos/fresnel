@@ -588,6 +588,15 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   through `tracker/tracker.ts connect-remove --project <id>`; `removed` is
   false when there was none. Takes no token. Local only, POST only.
 
+  The Connectors page's Add connector modal connects and disconnects Linear,
+  Jira and Doppler through these two routes, drawing the same cards and forms
+  as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
+  credential on Connect, then open the setup PR writing the tracker block;
+  Doppler opens the PR writing the secrets runner. Disconnect opens the PR
+  taking the block out (`{ tracker: null }` or `{ secrets: { runner: "none" } }`)
+  and, for Linear and Jira, removes the stored credential only once that PR is
+  opened or already open, so a refused PR keeps it.
+
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
   (at most `AUTOMATION_RUNS_LISTED`), and whether the systemd user timer that
