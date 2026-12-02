@@ -1947,6 +1947,38 @@ describe("the connectors config (#161)", () => {
     expect(pushes(m)).toEqual([]);
   });
 
+  it("refuses a disconnect from a card the base branch has moved past, opening no PR", async () => {
+    const JIRA = { kind: "jira", site: "acme.example.org", project: "ACME" };
+    const jira = machine(CONFIG.loops, { tracker: JIRA });
+    const stale = (await (await post(jira, PATH, { tracker: null, from: "linear" })).json()) as ProposeProjectResult;
+    expect(stale).toEqual({ outcome: "refused", why: "main now reads Jira, not Linear: reload the Connectors page" });
+    const dotenv = machine(CONFIG.loops, { secrets: { runner: "dotenv", file: ".env.acme", withhold: [] } });
+    const runner = (await (await post(dotenv, PATH, { secrets: { runner: "none" }, from: "doppler" })).json()) as ProposeProjectResult;
+    expect(runner).toEqual({ outcome: "refused", why: "main now reads dotenv, not Doppler: reload the Connectors page" });
+    for (const m of [jira, dotenv]) {
+      expect(pushes(m)).toEqual([]);
+      expect(prCreates(m)).toEqual([]);
+    }
+  });
+
+  it("opens the PR for a Linear disconnect against a Linear base, and links it again", async () => {
+    const m = machine(CONFIG.loops, { tracker: LINEAR });
+    const result = (await (await post(m, PATH, { tracker: null, from: "linear" })).json()) as ProposeProjectResult;
+    expect(result.outcome).toBe("proposed");
+    const BRANCH = result.outcome === "proposed" ? result.pr.branch : "";
+    // `from` guards the request; it never reaches the config.
+    expect(JSON.stringify(configAt(m, `refs/heads/${BRANCH}`))).not.toContain("from");
+    m.prs([{ url: result.outcome === "proposed" ? result.pr.url : "", state: "OPEN", headRefName: BRANCH }]);
+    expect((await (await post(m, PATH, { tracker: null, from: "linear" })).json()) as ProposeProjectResult).toMatchObject({ outcome: "reused" });
+    expect(prCreates(m)).toHaveLength(1);
+    // Already off Linear and Jira: nothing to change, whatever the card says.
+    const off = machine();
+    expect((await (await post(off, PATH, { tracker: null, from: "jira" })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: expect.stringContaining("nothing to change"),
+    });
+  });
+
   it("refuses a malformed body before anything runs, and is POST-only", async () => {
     const m = machine();
     for (const body of [
@@ -1959,6 +1991,11 @@ describe("the connectors config (#161)", () => {
       { secrets: { runner: "doppler", project: "acme" } },
       { secrets: { runner: "none", withhold: [] } },
       { secrets: { runner: "dotenv", file: 1 } },
+      { tracker: LINEAR, from: "linear" },
+      { tracker: null, from: "doppler" },
+      { secrets: { runner: "doppler", project: "acme", config: "dev" }, from: "doppler" },
+      { secrets: { runner: "none" }, from: "linear" },
+      { from: "linear" },
     ]) {
       expect((await post(m, PATH, body)).status).toBe(400);
     }

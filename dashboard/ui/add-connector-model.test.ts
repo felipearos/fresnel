@@ -11,8 +11,8 @@ import { EMPTY_TRACKER } from "./onboarding-model";
 import {
   ALL_SLOTS,
   CONFIG_CONNECTOR_IDS,
-  DOPPLER_DISCONNECT_BODY,
-  TRACKER_DISCONNECT_BODY,
+  dopplerDisconnectBody,
+  trackerDisconnectBody,
   configNotice,
   dopplerConnectBody,
   dopplerDisconnectNotice,
@@ -249,6 +249,12 @@ describe("Linear, Jira and Doppler", () => {
     expect(card("sentry", { state: "not-connected", detail: "no token" }).disconnectable).toBe(false);
   });
 
+  it("offers Disconnect on a not-chosen Linear or Jira whose credential is still stored", () => {
+    const detail = "not chosen: the project's tracker is GitHub issues; a Linear token is stored on this host";
+    expect(card("linear", { state: "not-connected", detail, stored: true }).disconnectable).toBe(true);
+    expect(card("linear", { state: "not-connected", detail }).disconnectable).toBe(false);
+  });
+
   it("calls a card chosen when connected or when its detail is not the not-chosen one", () => {
     expect(chosen({ state: "connected", detail: "not chosen: stored but unused" })).toBe(true);
     expect(chosen({ state: "not-connected", detail: "no credential stored" })).toBe(true);
@@ -278,8 +284,9 @@ describe("Linear, Jira and Doppler", () => {
   });
 
   it("takes the tracker or the secrets runner out with the disconnect bodies", () => {
-    expect(TRACKER_DISCONNECT_BODY).toEqual({ tracker: null });
-    expect(DOPPLER_DISCONNECT_BODY).toEqual({ secrets: { runner: "none" } });
+    expect(trackerDisconnectBody("linear")).toEqual({ tracker: null, from: "linear" });
+    expect(trackerDisconnectBody("jira")).toEqual({ tracker: null, from: "jira" });
+    expect(dopplerDisconnectBody()).toEqual({ secrets: { runner: "none" }, from: "doppler" });
   });
 
   it("says what the setup PR came to, with the stored token when there was one", () => {
@@ -366,6 +373,16 @@ describe("switching between Linear and Jira", () => {
     expect(jira.reason).toMatch(/^Disconnect Linear first/);
     expect(cards.find((card) => card.id === "linear")!.action).toBe("added");
     expect(trackerSwitchHold("sentry", view("connected", "not-connected"))).toBeNull();
+  });
+
+  it("holds the other tracker's Add while one's credential is stored though not chosen", () => {
+    const stored = view("not-connected", "not-connected");
+    stored.slots[0]!.connectors[1]!.stored = true;
+    const cards = appCards(stored);
+    const linear = cards.find((card) => card.id === "linear")!;
+    expect(linear.action).toBe("unavailable");
+    expect(linear.reason).toBe("Remove the stored Jira credential first: this project keeps one tracker credential on this host");
+    expect(cards.find((card) => card.id === "jira")!.action).toBe("add");
   });
 
   it("offers both while neither is connected", () => {

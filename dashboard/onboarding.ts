@@ -721,8 +721,39 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { saved: true };
   };
 
+  /**
+   * The Linear or Jira tracker the project's checkout config still names, or
+   * null when it names neither. The base branch may be off it already while
+   * the checkout (and every loop not restarted since) still reads it.
+   * Throws when the config cannot be read: keeping a token is safe, deleting
+   * one a loop still reads is not.
+   */
+  const checkoutTracker = (project: ProjectView): "Linear" | "Jira" | null => {
+    let config: unknown;
+    try {
+      config = JSON.parse(readFileSync(join(project.path, CONFIG_FILE), "utf8"));
+    } catch (error) {
+      throw new OnboardingError(
+        422,
+        "TrackerRefused",
+        `the project's checkout config could not be read (${error instanceof Error ? error.message : String(error)}), so the stored credential is kept`,
+      );
+    }
+    const tracker = isRecord(config) ? config.tracker : undefined;
+    const kind = isRecord(tracker) ? tracker.kind : undefined;
+    return kind === "linear" ? "Linear" : kind === "jira" ? "Jira" : null;
+  };
+
   // Nothing to test first: removing a credential sends none.
   const removeTracker = async (project: ProjectView): Promise<TrackerRemoveResult> => {
+    const reads = checkoutTracker(project);
+    if (reads !== null) {
+      throw new OnboardingError(
+        422,
+        "TrackerRefused",
+        `the project's checkout still reads ${reads}: pull its base branch and restart the loops, then Disconnect again`,
+      );
+    }
     const answer = await connect(SURFACE.tracker.connectRemove(project.id), {});
     if (answer.ok !== true) throw new OnboardingError(422, "TrackerRefused", String(answer.message ?? "the credential was not removed"));
     return { removed: answer.removed === true };

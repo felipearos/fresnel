@@ -126,7 +126,8 @@ echo '{ "baseBranch": "dev" }' |
 reach. The Connectors page changes them through `--set-connector` instead
 (#161), which reads `{ "tracker": <block> | null }` and/or `{ "secrets": {
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
-`file`, or `none`) and keeps the existing `secrets.withhold`; `null` removes
+`file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
+sets `withhold` itself is refused); `null` removes
 the tracker block. It too lands only as a config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
@@ -193,11 +194,17 @@ a hand-set `scopeLabel`, `states.review` or `states.canceled` survives. Its
 Disconnect opens the PR removing the block (back to GitHub issues) and keeps
 the stored credential while that PR is open, since running loops still read
 the tracker: once it merges, restart the loops and Disconnect again, and with
-the base branch already off Linear and Jira it deletes the credential
+the base branch already off Linear and Jira and the project's checkout
+config pulled off it too (a checkout that still names Linear or Jira, or
+whose config cannot be read, keeps the credential) it deletes the credential
 (`tracker/tracker.ts connect-remove --project <id>`). A chosen card whose
-credential is missing offers Disconnect as well as Add. A project keeps one
-tracker credential, so switching between Linear and Jira means disconnecting
-the one first:
+credential is missing offers Disconnect as well as Add, and a Linear or Jira
+card the config no longer names whose credential is still stored offers
+Disconnect, so a leftover token can be removed. A project keeps one tracker
+credential, so switching between Linear and Jira means disconnecting the one
+first, whether it is connected or only stored (a setup PR still open):
+the other's Add waits, and `connect-save` refuses to store one kind over a
+valid credential of the other (a same-kind save rotates the token):
 
 ```json
 "tracker": { "kind": "linear", "team": "AND", "workspace": "exampleorg", "scopeLabel": "acme-backoffice" }
@@ -2686,10 +2693,15 @@ setup form's own tracker form (the credential stored on Connect), then open
 the config PR writing the `tracker` block (`POST /api/settings/connector`);
 Doppler connects through the host's `doppler login`, never a pasted token, and
 opens the PR writing the `secrets` runner. Their Disconnect opens the PR
-taking the block out; for Linear and Jira the stored credential stays while
-the loops may still read it, and a Disconnect once the base branch reads no
-Linear or Jira tracker removes it (`POST /api/setup/tracker/remove`). A card
-the config chooses but that is not connected shows Disconnect beside Add. A credential stored before
+taking the block out, naming the card clicked (`from`) so a card the base
+branch has moved past is refused instead of taking out the new tracker or
+runner; for Linear and Jira the stored credential stays while the loops may
+still read it, and a Disconnect once both the base branch and the project's
+checkout read no Linear or Jira tracker removes it (`POST
+/api/setup/tracker/remove`). A card the config chooses but that is not
+connected shows Disconnect beside Add, as does a Linear or Jira the config no
+longer names whose credential is still stored; that stored credential also
+holds the other tracker's Add. A credential stored before
 #161 keeps working: it is the same file. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.

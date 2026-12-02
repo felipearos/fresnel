@@ -5,7 +5,11 @@
  * told back. The token must reach `tracker/tracker.ts` on stdin and nowhere else: not
  * argv, not a response, not an error message.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { scratchDir } from "../test-support/test-scratch";
 
 import type { ExecResult, Invocation } from "./control-adapter";
 import type { ProjectView } from "./contracts";
@@ -19,7 +23,7 @@ const PROJECT: ProjectView = { id: "acme-backoffice", path: "/work/acme-backoffi
 const REGISTRY = { file: "/dev/null", readOnly: false, list: () => [], add: () => ({}), remove: () => false } as unknown as ProjectRegistry;
 
 /** A `tracker/tracker.ts` that answers each connect command from `answers`, recording every call. */
-function connector(answers: { test?: object | string; save?: object | string; remove?: object | string } = {}) {
+function connector(answers: { test?: object | string; save?: object | string; remove?: object | string } = {}, project: ProjectView = PROJECT) {
   const calls: Invocation[] = [];
   const exec = async (invocation: Invocation): Promise<ExecResult> => {
     calls.push(invocation);
@@ -38,9 +42,9 @@ function connector(answers: { test?: object | string; save?: object | string; re
   const onboarding = createOnboarding({ adapter, registry: REGISTRY });
   const post = async (path: string, body: unknown) => {
     const response = await handleSetupRoute(
-      new Request(`http://127.0.0.1/api/p/${PROJECT.id}${path}`, { method: "POST", body: JSON.stringify(body) }),
+      new Request(`http://127.0.0.1/api/p/${project.id}${path}`, { method: "POST", body: JSON.stringify(body) }),
       path,
-      PROJECT,
+      project,
       onboarding,
     );
     return { status: response!.status, text: await response!.text() };
@@ -115,8 +119,40 @@ describe("the Tracker connector", () => {
     expect(response.text).not.toContain(TOKEN);
   });
 
+  /** A project whose checkout config holds `config`, or none at all when it is undefined. */
+  const checkout = (config?: object): ProjectView => {
+    const path = scratchDir("tracker-remove-");
+    if (config !== undefined) {
+      mkdirSync(join(path, ".ralph"), { recursive: true });
+      writeFileSync(join(path, ".ralph", "config.json"), JSON.stringify(config));
+    }
+    return { ...PROJECT, path };
+  };
+  const OFF = { baseBranch: "main" };
+
+  it("refuses to remove the credential while the project's checkout still reads Linear or Jira", async () => {
+    for (const [kind, name] of [["linear", "Linear"], ["jira", "Jira"]] as const) {
+      const { calls, post } = connector({}, checkout({ ...OFF, tracker: { kind } }));
+      const response = await post("/api/setup/tracker/remove", {});
+      expect(response.status).toBe(422);
+      expect(JSON.parse(response.text)).toEqual({
+        error: "TrackerRefused",
+        message: `the project's checkout still reads ${name}: pull its base branch and restart the loops, then Disconnect again`,
+      });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("keeps the credential when the checkout config cannot be read", async () => {
+    const { calls, post } = connector({}, checkout());
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(422);
+    expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerRefused", message: expect.stringContaining("stored credential is kept") });
+    expect(calls).toEqual([]);
+  });
+
   it("removes the stored credential through tracker.ts connect-remove, under the project's id (#161)", async () => {
-    const { calls, post } = connector();
+    const { calls, post } = connector({}, checkout({ ...OFF, tracker: { kind: "github" } }));
     const response = await post("/api/setup/tracker/remove", {});
     expect(response.status).toBe(200);
     expect(JSON.parse(response.text)).toEqual({ removed: true });
@@ -124,12 +160,12 @@ describe("the Tracker connector", () => {
   });
 
   it("says when there was no credential to remove", async () => {
-    const { post } = connector({ remove: { ok: true, removed: false } });
+    const { post } = connector({ remove: { ok: true, removed: false } }, checkout(OFF));
     expect(JSON.parse((await post("/api/setup/tracker/remove", {})).text)).toEqual({ removed: false });
   });
 
   it("reports a remove tracker.ts did not answer as unavailable", async () => {
-    const { post } = connector({ remove: "tracker: cannot find module" });
+    const { post } = connector({ remove: "tracker: cannot find module" }, checkout(OFF));
     const response = await post("/api/setup/tracker/remove", {});
     expect(response.status).toBe(502);
     expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerUnavailable" });

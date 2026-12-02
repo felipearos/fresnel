@@ -88,23 +88,30 @@ export function cardAction(connector: { id: string; builtin: boolean; state: Con
 export const chosen = (connector: { state: ConnectorState; detail: string }): boolean =>
   connector.state === "connected" || !connector.detail.startsWith(NOT_CHOSEN_PREFIX);
 
-function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string }): boolean {
+function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string; stored?: boolean }): boolean {
   if (connector.builtin) return false;
   // A chosen Linear, Jira or Doppler whose credential is gone is still read by the loops' config: taking it out is the way back.
-  if (isConfigConnector(connector.id)) return chosen(connector);
+  // A Linear or Jira the config no longer names whose credential is still stored keeps its Disconnect too, or the token could never be removed.
+  if (isConfigConnector(connector.id)) return chosen(connector) || connector.stored === true;
   return connector.state === "connected" && storable(connector.id) && connector.via === "sentinel";
 }
 
 /**
- * Why Linear or Jira cannot be added while the other is connected: a project
- * keeps one tracker credential on this host (`tracker/credentials.ts`), so
- * connecting the second would overwrite the token the loops read today, long
- * before the PR switching trackers merges. Null when nothing stands in the way.
+ * Why Linear or Jira cannot be added while the other is connected or has its
+ * credential stored: a project keeps one tracker credential on this host
+ * (`tracker/credentials.ts`), so connecting the second would overwrite the
+ * token the loops read today, long before the PR switching trackers merges,
+ * or the one a setup PR still open stored for when it merges. Null when
+ * nothing stands in the way.
  */
 export function trackerSwitchHold(id: string, view: ConnectorsView): string | null {
   if (id !== "linear" && id !== "jira") return null;
-  const other = view.slots.flatMap((slot) => slot.connectors).find((connector) => (connector.id === "linear" || connector.id === "jira") && connector.id !== id && connector.state === "connected");
-  return other === undefined ? null : `Disconnect ${other.name} first: this project keeps one tracker credential on this host`;
+  const others = view.slots.flatMap((slot) => slot.connectors).filter((connector) => (connector.id === "linear" || connector.id === "jira") && connector.id !== id);
+  const connected = others.find((connector) => connector.state === "connected");
+  if (connected !== undefined) return `Disconnect ${connected.name} first: this project keeps one tracker credential on this host`;
+  const stored = others.find((connector) => connector.stored === true);
+  if (stored !== undefined) return `Remove the stored ${stored.name} credential first: this project keeps one tracker credential on this host`;
+  return null;
 }
 
 /** Every Connector in the view as a card, in the view's order. */
@@ -283,9 +290,14 @@ export function dopplerConnectBody(scope: { project: string; config: string }): 
   return { secrets: { runner: "doppler", project, config } };
 }
 
-/** The bodies that open the PR taking the tracker or the secrets runner back out. */
-export const TRACKER_DISCONNECT_BODY = { tracker: null } as const;
-export const DOPPLER_DISCONNECT_BODY = { secrets: { runner: "none" } } as const;
+/**
+ * The bodies that open the PR taking the tracker or the secrets runner back
+ * out. Each names the card clicked in `from`, so the server refuses a stale
+ * card (the base branch moved to the other tracker or runner since the page
+ * loaded) rather than taking out the new one.
+ */
+export const trackerDisconnectBody = (from: "linear" | "jira") => ({ tracker: null, from }) as const;
+export const dopplerDisconnectBody = () => ({ secrets: { runner: "none" }, from: "doppler" }) as const;
 
 const STORED = "Token stored on this host. ";
 

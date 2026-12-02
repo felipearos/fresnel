@@ -62,7 +62,7 @@ import { recordSpeedEvent, type RecordFields, type SpeedKind } from "../loop/spe
 import { loadProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { testConnection, parseConnectRequest } from "./connect";
-import { credentialProblem, removeCredential, writeCredential, type TrackerCredential } from "./credentials";
+import { credentialProblem, readCredential, removeCredential, writeCredential, type TrackerCredential } from "./credentials";
 import { createTracker } from "./index";
 import { TrackerIssueNotFoundError, TrackerUnavailableError, type Tracker } from "./types";
 
@@ -457,6 +457,22 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         const problem = credentialProblem(credential);
         if (problem !== null) {
           out(JSON.stringify({ ok: false, reason: "invalid", message: problem }));
+          return EXIT.failed;
+        }
+        // One tracker credential per project: saving one kind over a valid
+        // credential of the other would leave the loops (or the setup PR
+        // still open for it) without theirs. Rotating the same kind's token is fine.
+        const kind = (credential as TrackerCredential).kind;
+        const stored = readCredential(project, deps.env ?? process.env);
+        if (stored.status === "ok" && stored.credential.kind !== kind) {
+          const name = (id: string): string => (id === "jira" ? "Jira" : "Linear");
+          out(
+            JSON.stringify({
+              ok: false,
+              reason: "invalid",
+              message: `a ${name(stored.credential.kind)} credential is already stored for ${project}: disconnect ${name(stored.credential.kind)} first, this project keeps one tracker credential on this host`,
+            }),
+          );
           return EXIT.failed;
         }
         const path = writeCredential(project, credential as TrackerCredential, deps.env ?? process.env);

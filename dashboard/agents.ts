@@ -1920,6 +1920,9 @@ function trackerUnchanged(edit: Record<string, unknown> | null, base: Record<str
   return canonicalJson(resolvedTracker(merged)) === canonicalJson(base);
 }
 
+const CONNECTOR_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira", doppler: "Doppler", dotenv: "dotenv" };
+const connectorName = (id: string): string => CONNECTOR_NAMES[id] ?? id;
+
 /** The tracker or secrets manager a connector edit names, in a PR title's words. */
 function connectorWords(edit: ConnectorConfigEdit): string {
   if ("tracker" in edit) {
@@ -1941,7 +1944,12 @@ function connectorWords(edit: ConnectorConfigEdit): string {
  * branch: a tracker block with its defaults filled, and for secrets only the
  * runner and its own keys, since `withhold` is carried over, never edited here.
  */
-export async function proposeConnector(deps: AgentsDeps, edit: ConnectorConfigEdit): Promise<ProposeProjectResult> {
+export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfigEdit): Promise<ProposeProjectResult> {
+  // `from` only guards a disconnect against a stale card: it never reaches
+  // project-config (which refuses unknown keys) nor the PR's hash, so the
+  // same Disconnect twice still links the PR the first opened.
+  const from = "from" in request ? request.from : undefined;
+  const edit: ConnectorConfigEdit = "tracker" in request ? { tracker: request.tracker } as ConnectorConfigEdit : { secrets: request.secrets } as ConnectorConfigEdit;
   // To the millisecond: two proposals in one second would otherwise share a branch.
   const now = new Date();
   const { agents } = deps;
@@ -1959,6 +1967,17 @@ export async function proposeConnector(deps: AgentsDeps, edit: ConnectorConfigEd
       : base.value.secrets != null &&
         canonicalJson(edit.secrets) === canonicalJson(Object.fromEntries(Object.entries(base.value.secrets).filter(([name]) => name !== "withhold")));
   if (unchanged) return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has this ${key === "tracker" ? "issue tracker" : "secrets manager"}`);
+
+  // A disconnect from a card the base branch has moved past would take out
+  // the new tracker or runner, not the one the operator clicked: refuse it
+  // (not as nothing-to-change, which would free a tracker credential).
+  if (from !== undefined) {
+    const current = "tracker" in edit ? base.value.tracker?.kind : base.value.secrets?.runner;
+    const rivals: readonly string[] = "tracker" in edit ? ["linear", "jira"] : ["doppler", "dotenv"];
+    if (typeof current === "string" && current !== from && rivals.includes(current)) {
+      return refused(`${base.value.baseBranch} now reads ${connectorName(current)}, not ${connectorName(from)}: reload the Connectors page`);
+    }
+  }
 
   const edited = await agents.editConnectors(edit, baseRef(base.value));
   if (!edited.ok) return refused(edited.why);

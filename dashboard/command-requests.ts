@@ -767,14 +767,22 @@ const SECRETS_RUNNER_KEYS: Record<string, readonly string[]> = { doppler: ["proj
  */
 export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
   if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker' and 'secrets'");
-  const keys = Object.keys(raw);
+  const keys = Object.keys(raw).filter((key) => key !== "from");
   if (keys.length !== 1 || (keys[0] !== "tracker" && keys[0] !== "secrets")) {
     throw invalid("send exactly one of 'tracker' and 'secrets', and nothing else");
   }
+  // `from` names the Connector a disconnect means, so a stale card is refused; only a disconnect carries one.
+  const from = raw.from;
   if ("tracker" in raw) {
     const tracker = raw.tracker;
     if (tracker !== null && !isObject(tracker)) throw invalid("'tracker' must be null (GitHub issues) or a tracker block object");
-    return { tracker: tracker === null ? null : { ...tracker } };
+    if (tracker !== null) {
+      if (from !== undefined) throw invalid("'from' goes only with a disconnect: 'tracker: null' or 'secrets.runner: none'");
+      return { tracker: { ...tracker } };
+    }
+    if (from === undefined) return { tracker: null };
+    if (from !== "linear" && from !== "jira") throw invalid("'from' with 'tracker: null' must be 'linear' or 'jira'");
+    return { tracker: null, from };
   }
   const secrets = raw.secrets;
   const runner = isObject(secrets) ? secrets.runner : undefined;
@@ -787,9 +795,12 @@ export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
   for (const key of own) {
     if (typeof secrets[key] !== "string") throw invalid(`'secrets.${key}' must be a string`);
   }
+  if (runner !== "none" && from !== undefined) throw invalid("'from' goes only with a disconnect: 'tracker: null' or 'secrets.runner: none'");
   if (runner === "doppler") return { secrets: { runner, project: secrets.project as string, config: secrets.config as string } };
   if (runner === "dotenv") return { secrets: { runner, file: secrets.file as string } };
-  return { secrets: { runner: "none" } };
+  if (from === undefined) return { secrets: { runner: "none" } };
+  if (from !== "doppler" && from !== "dotenv") throw invalid("'from' with 'secrets.runner: none' must be 'doppler' or 'dotenv'");
+  return { secrets: { runner: "none" }, from };
 };
 
 /** Each relayed command's parser: the one the local route answers its body with. */

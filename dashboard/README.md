@@ -583,7 +583,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   (`null` is GitHub issues) or secrets manager as a config PR, exactly one
   per request (else 400). Validated by `project-config --set-connector --at
   origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
-  carried over there), pushed and linked again like `/api/settings/project`;
+  carried over there, never set), pushed and linked again like `/api/settings/project`;
   an edit the base branch already resolves to is refused "nothing to change".
   Local only.
 - `POST /api/setup/tracker/remove` — `TrackerRemoveResult` `{ removed }`
@@ -596,14 +596,24 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
   credential on Connect, then open the setup PR writing the tracker block;
   Doppler opens the PR writing the secrets runner. Disconnect opens the PR
-  taking the block out (`{ tracker: null }` or `{ secrets: { runner: "none" } }`).
-  For Linear and Jira an opened or already open PR keeps the stored
-  credential, since running loops still read the tracker until it merges and
-  they restart; only when that PR is refused as nothing to change (the base
-  branch reads no Linear or Jira tracker) does Disconnect remove the
-  credential. Any other refusal or failure keeps it. A chosen card that is not
-  connected (credential missing, Doppler signed out) shows Disconnect beside
-  Add.
+  taking the block out (`{ tracker: null, from: "linear" | "jira" }` or
+  `{ secrets: { runner: "none" }, from: "doppler" }`); `from` names the card
+  clicked, so a stale card (the base branch moved Linear → Jira, or Doppler →
+  dotenv, since the page loaded) is refused with "reload the Connectors page"
+  rather than taking out the new one. For Linear and Jira an opened or
+  already open PR keeps the stored credential, since running loops still read
+  the tracker until it merges and they restart; only when that PR is refused
+  as nothing to change (the base branch reads no Linear or Jira tracker) does
+  Disconnect ask to remove the credential, and the remove route refuses too
+  while the project's checkout config still names Linear or Jira (pull the
+  base branch and restart the loops first) or cannot be read. Any other
+  refusal or failure keeps it. A chosen card that is not connected
+  (credential missing, Doppler signed out) shows Disconnect beside Add, and so
+  does a Linear or Jira the config no longer names whose credential is still
+  stored (`stored: true` on the connector), so a leftover token can be
+  removed. A stored credential of one tracker, chosen or not (a setup PR still
+  open), holds the other's Add, and `tracker.ts connect-save` refuses to
+  overwrite it with the other kind.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs

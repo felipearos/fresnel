@@ -119,4 +119,18 @@ describe("tracker.ts connect-test and connect-save", () => {
     expect(JSON.parse(incomplete.out[0]!)).toMatchObject({ ok: false, message: "a jira credential needs 'email' and 'apiToken'" });
     expect((await cli(["connect-save"], "{}", { env })).status).toBe(EXIT.usage);
   });
+
+  it("refuses to save over a valid credential of the other tracker, writing nothing, but rotates the same kind's", async () => {
+    const env = { XDG_CONFIG_HOME: scratchDir("connect-save-switch-") };
+    const path = `${env.XDG_CONFIG_HOME}/ralph/trackers/acme-backoffice.json`;
+    const jira = { kind: "jira", email: "ops@example.org", apiToken: "jira_tok" };
+    expect((await cli(["connect-save", "--project", "acme-backoffice"], JSON.stringify(jira), { env })).status).toBe(EXIT.ok);
+    const switched = await cli(["connect-save", "--project", "acme-backoffice"], JSON.stringify({ kind: "linear", apiKey: "lin_api_x" }), { env });
+    expect(switched.status).toBe(EXIT.failed);
+    expect(JSON.parse(switched.out[0]!)).toMatchObject({ ok: false, message: expect.stringContaining("a Jira credential is already stored for acme-backoffice") });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(jira);
+    const rotated = { ...jira, apiToken: "jira_tok_2" };
+    expect((await cli(["connect-save", "--project", "acme-backoffice"], JSON.stringify(rotated), { env })).status).toBe(EXIT.ok);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(rotated);
+  });
 });

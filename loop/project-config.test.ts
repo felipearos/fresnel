@@ -1293,6 +1293,19 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });
 
+  it("--set-connector refuses a secrets edit that sets withhold, so the stored list stays", () => {
+    const root = repoAt(LOGGD);
+    const set = (input: string) =>
+      spawnSync(bun, [cli, "--set-connector", "--at", "base"], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
+    const emptied = set(JSON.stringify({ secrets: { runner: "none", withhold: [] } }));
+    expect(emptied.status).toBe(1);
+    expect(emptied.stdout).toBe("");
+    expect(emptied.stderr).toContain("the connector values never set 'secrets.withhold'; it is carried over");
+    const kept = set(JSON.stringify({ secrets: { runner: "none" } }));
+    expect(kept.status).toBe(0);
+    expect(JSON.parse(kept.stdout).secrets).toEqual({ runner: "none", withhold: LOGGD.secrets.withhold });
+  });
+
   it("--add-loop refuses a ref whose config names no loops", () => {
     const { loops: _loops, ...unnamed } = LOGGD;
     const root = repoAt(unnamed);

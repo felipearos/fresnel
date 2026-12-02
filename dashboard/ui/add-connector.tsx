@@ -40,9 +40,9 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   ALL_SLOTS,
-  DOPPLER_DISCONNECT_BODY,
+  dopplerDisconnectBody,
   EMPTY_SENTRY,
-  TRACKER_DISCONNECT_BODY,
+  trackerDisconnectBody,
   configNotice,
   dopplerConnectBody,
   dopplerDisconnectNotice,
@@ -402,8 +402,8 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
       onNotice(disconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
     }
   };
-  const tracker = async () => {
-    const out = await remove.send<ProposeProjectResult>(TRACKER_DISCONNECT_BODY, {}, CONNECTOR_ROUTE);
+  const tracker = async (from: "linear" | "jira") => {
+    const out = await remove.send<ProposeProjectResult>(trackerDisconnectBody(from), {}, CONNECTOR_ROUTE);
     const result = out.ok ? out.value : null;
     if (!trackerCredentialFree(result)) {
       onNotice(trackerDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
@@ -413,12 +413,12 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     onNotice(trackerDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
   const doppler = async () => {
-    const out = await remove.send<ProposeProjectResult>(DOPPLER_DISCONNECT_BODY, {}, CONNECTOR_ROUTE);
+    const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
     onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
   const run = async () => {
     if (card.id === "sentry") await sentry();
-    else if (card.id === "linear" || card.id === "jira") await tracker();
+    else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
     setConfirming(false);
     onChanged();

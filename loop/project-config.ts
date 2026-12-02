@@ -3349,9 +3349,12 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     // The new block is built from the runner's own keys alone, so the old
     // runner's keys (doppler's project/config, dotenv's file) cannot survive a
     // switch; a key the new runner does not allow is the read's to refuse.
+    // `withhold` is the operator's hand-kept list of what the runner must not
+    // hand the agents: a connector edit never sets it, so it cannot empty it.
+    if ("withhold" in secrets) throw new ProjectConfigError("the connector values never set 'secrets.withhold'; it is carried over");
     const block: Record<string, unknown> = { ...secrets };
     const existing = isObject(raw.secrets) ? raw.secrets : {};
-    if (!("withhold" in block) && "withhold" in existing) block.withhold = existing.withhold;
+    if ("withhold" in existing) block.withhold = existing.withhold;
     next.secrets = block;
   }
   const result = `${JSON.stringify(next, null, 2)}\n`;
