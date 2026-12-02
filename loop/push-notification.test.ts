@@ -13,7 +13,7 @@ import {
   type PushState,
   usageCli,
 } from "./push-notification";
-import { STAGED_DASHBOARD_MODULES } from "../backtest/trial-sandbox";
+import { STAGED_DASHBOARD_MODULES } from "../backtest/staged-dashboard-modules";
 import { buildObservation } from "../runners/runner-failure";
 import { subprocessSuite } from "../test-support/test-timeouts";
 

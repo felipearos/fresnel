@@ -1985,7 +1985,7 @@ describe("a project put to sleep", () => {
     expect(verdict(held)[2]).toContain(" — wakes 299");
   });
 
-    it("reads a marker nobody can parse as awake, never as a hold", () => {
+  it("reads a marker nobody can parse as awake, never as a hold", () => {
     const f = fixture("sleep-garbled");
     asleep(f, "{ half a marker");
     expect(f.run(["poll", "--supervised"], noOrca(f)).status).toBe(0);

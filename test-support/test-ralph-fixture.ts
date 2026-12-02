@@ -43,7 +43,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll } from 'vitest';
-import { STAGED_DASHBOARD_MODULES } from '../backtest/trial-sandbox';
+import { STAGED_DASHBOARD_MODULES } from '../backtest/staged-dashboard-modules';
 import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from '../claims/host-lease';
 
 export const HARNESS = join(__dirname, '..');

@@ -41,6 +41,7 @@ import { WORKFLOW_PATH } from "../review/local-review";
 import { buildRedactor } from "../runners/runner-failure";
 import { readSpeedLedger, type SpeedEvent } from "../loop/speed";
 import { seedLocalTracker, type LocalSeedIssue } from "../tracker/local";
+import { STAGED_DASHBOARD_MODULES } from "./staged-dashboard-modules";
 import { summarizeReview, type TrialReview } from "./trial-review";
 
 /** This module's directory: the harness a trial runs unless told otherwise. */
@@ -300,20 +301,12 @@ export function localReviewFindingsCommand(harness: string, checkout: string): s
     `--base "$FAKE_GH_BASE_SHA" --head "$FAKE_GH_HEAD_SHA" --repo "$FAKE_GH_REPO" --fake-gh-findings`;
 }
 
-/** Paths a staged harness leaves out: the operator's state and pages, and what only its own tests read. */
-const UNSTAGED = /^(dashboard|journal|learnings|backtests|incidents|fixtures|\.ralph|node_modules)(\/|$)|\.test\.ts$/;
-
 /**
- * The dashboard's pure modules the loops themselves import, staged despite
- * `dashboard/` being left out: `loop/project-sleep.ts`, which every control
- * poll reads, takes the host's Time zone setting and the wake-time grammar
- * from them (#133). Without them a staged iteration dies at its first poll.
+ * Paths a staged harness leaves out: the operator's state and pages, and what
+ * only its own tests read, all but the dashboard modules the loops import
+ * (`STAGED_DASHBOARD_MODULES`).
  */
-export const STAGED_DASHBOARD_MODULES: ReadonlySet<string> = new Set([
-  "dashboard/host-settings.ts",
-  "dashboard/ui/host-settings-model.ts",
-  "dashboard/ui/wake-time.ts",
-]);
+const UNSTAGED = /^(dashboard|journal|learnings|backtests|incidents|fixtures|\.ralph|node_modules)(\/|$)|\.test\.ts$/;
 
 /** Every file under `dir`, relative to it, without descending into a nested `.git`. */
 function walkFiles(dir: string, prefix = ""): string[] {

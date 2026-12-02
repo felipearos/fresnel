@@ -103,7 +103,10 @@ export function ProjectSleepDialog({
   const choice = wakeChoiceOf(wakeOption, wakeAt);
   // The preview ticks only on a re-render; the instant sent is computed again at submit.
   const now = new Date();
-  const wakeValid = wakeInstant(choice, zone, now).ok;
+  const wake = wakeInstant(choice, zone, now);
+  const wakeValid = wake.ok;
+  // The zone's offset AT the wake time: a wake past a DST change keeps the other one.
+  const wakeAtInstant = wake.ok ? wake.until : null;
   const blocked = hint !== null || !wakeValid;
 
   const close = (): void => {
@@ -178,7 +181,7 @@ export function ProjectSleepDialog({
             />
           )}
           <span className="text-xs text-muted-foreground">
-            Times in {zoneLabel(zone, now)}. <span className={wakeValid ? undefined : "text-status-warn"}>{wakePreview(choice, zone, now)}</span>
+            Times in {zoneLabel(zone, wakeAtInstant ?? now)}. <span className={wakeValid ? undefined : "text-status-warn"}>{wakePreview(choice, zone, now)}</span>
           </span>
           {failure !== null && <span className="text-xs text-status-bad">{failure}</span>}
         </form>
