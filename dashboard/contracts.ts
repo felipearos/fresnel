@@ -3708,6 +3708,24 @@ export interface ProjectEdit {
   worktreeSetup?: WorktreeSetupStepConfig[];
 }
 
+/**
+ * `POST /api/settings/connector` (#161): the project's issue tracker or its
+ * secrets manager, set on the base branch's `.ralph/config.json` as a PR.
+ * Exactly one of the two per edit. `tracker: null` goes back to GitHub
+ * issues; an object is the whole block, as the setup form's `trackerBlock`
+ * writes it. `secrets` names the runner and its own keys; the config's
+ * `withhold` list is carried over by `project-config`, never sent. Its result
+ * is a `ProposeProjectResult`.
+ */
+export type ConnectorConfigEdit =
+  | { tracker: Record<string, unknown> | null }
+  | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } | { runner: "none" } };
+
+/** `POST /api/p/:project/setup/tracker/remove`: whether a stored Linear/Jira credential was on this host to remove. */
+export interface TrackerRemoveResult {
+  removed: boolean;
+}
+
 /** What proposing project settings came to. */
 export type ProposeProjectResult =
   /**

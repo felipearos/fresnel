@@ -176,6 +176,8 @@ export const ONBOARDING_SURFACE = {
     script: "tracker/tracker.ts",
     connectTest: ["connect-test"],
     connectSave: (projectId: string): string[] => ["connect-save", "--project", projectId],
+    /** Deletes the project's stored credential (#161); takes no token, so stdin is empty. */
+    connectRemove: (projectId: string): string[] => ["connect-remove", "--project", projectId],
   },
 } as const;
 

@@ -574,6 +574,19 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
   (≤ 4096 characters), else 400. A refused token or a CLI failure is a 200
   `{ ok: false, message }`; no response ever holds the token. Local only.
+- `POST /api/settings/connector` `{ tracker: <block> | null }` or
+  `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
+  — `ProposeProjectResult` (#161): propose the project's issue tracker
+  (`null` is GitHub issues) or secrets manager as a config PR, exactly one
+  per request (else 400). Validated by `project-config --set-connector --at
+  origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
+  carried over there), pushed and linked again like `/api/settings/project`;
+  an edit the base branch already resolves to is refused "nothing to change".
+  Local only.
+- `POST /api/setup/tracker/remove` — `TrackerRemoveResult` `{ removed }`
+  (#161): deletes the project's stored Linear/Jira credential from this host
+  through `tracker/tracker.ts connect-remove --project <id>`; `removed` is
+  false when there was none. Takes no token. Local only, POST only.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs

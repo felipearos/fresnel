@@ -1848,6 +1848,103 @@ describe("the project settings", () => {
   });
 });
 
+describe("the connectors config (#161)", () => {
+  const PREFIX = "ralph-roster/project-settings-";
+  const PATH = "/api/p/proj/settings/connector";
+  const LINEAR = { kind: "linear", team: "AND", workspace: "acme" };
+  const pushes = (m: Machine): string[] => writes(m.gitCalls()).filter((line) => line.startsWith("push"));
+  const prCreates = (m: Machine): string[][] => m.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create");
+
+  it("opens one PR whose commit, on main, changes only the tracker", async () => {
+    const m = machine();
+    const response = await post(m, PATH, { tracker: LINEAR });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as ProposeProjectResult;
+    expect(result).toMatchObject({ outcome: "proposed", pr: { state: "open" }, warnings: [] });
+    const BRANCH = result.outcome === "proposed" ? result.pr.branch : "";
+    expect(BRANCH.startsWith(PREFIX)).toBe(true);
+
+    // Edited from the base branch's config: one commit straight on main.
+    expect(m.git(m.origin, "rev-parse", `refs/heads/${BRANCH}^`).trim()).toBe(m.git(m.origin, "rev-parse", "refs/heads/main").trim());
+    expect(m.git(m.origin, "diff", "--name-only", "refs/heads/main", `refs/heads/${BRANCH}`).trim()).toBe(".ralph/config.json");
+    const { tracker: _none, ...baseRest } = configAt(m, "refs/heads/main") as unknown as Record<string, unknown>;
+    const { tracker, ...branchRest } = configAt(m, `refs/heads/${BRANCH}`) as unknown as Record<string, unknown>;
+    expect(branchRest).toEqual(baseRest);
+    expect(tracker).toMatchObject(LINEAR);
+
+    const created = prCreates(m);
+    expect(created).toHaveLength(1);
+    expect(created[0]![created[0]!.indexOf("--base") + 1]).toBe("main");
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: issue tracker → Linear");
+    const body = created[0]![created[0]!.indexOf("--body") + 1]!;
+    expect(body).toContain("Changes only `tracker` in `.ralph/config.json`");
+    expect(body).toContain("restart the project's loops");
+    expect(pushes(m)).toHaveLength(1);
+  });
+
+  it("switches the secrets runner, keeping the rest of the config", async () => {
+    const m = machine();
+    const result = (await (await post(m, PATH, { secrets: { runner: "doppler", project: "acme", config: "dev" } })).json()) as ProposeProjectResult;
+    expect(result.outcome).toBe("proposed");
+    const BRANCH = result.outcome === "proposed" ? result.pr.branch : "";
+    expect((configAt(m, `refs/heads/${BRANCH}`) as unknown as Record<string, unknown>).secrets).toMatchObject({ runner: "doppler", project: "acme", config: "dev" });
+    expect(prCreates(m)[0]![prCreates(m)[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: secrets → Doppler");
+  });
+
+  it("links the open PR again for the same change, pushing nothing", async () => {
+    const m = machine();
+    const first = (await (await post(m, PATH, { tracker: LINEAR })).json()) as ProposeProjectResult;
+    expect(first.outcome).toBe("proposed");
+    const url = first.outcome === "proposed" ? first.pr.url : "";
+    const BRANCH = first.outcome === "proposed" ? first.pr.branch : "";
+    m.prs([{ url, state: "OPEN", headRefName: BRANCH }]);
+    const pushed = pushes(m).length;
+    const created = prCreates(m).length;
+
+    const again = (await (await post(m, PATH, { tracker: LINEAR })).json()) as ProposeProjectResult;
+    expect(again).toMatchObject({ outcome: "reused", pr: { url, branch: BRANCH } });
+    expect(pushes(m)).toHaveLength(pushed);
+    expect(prCreates(m)).toHaveLength(created);
+  });
+
+  it("refuses what main already has, pushing nothing", async () => {
+    const m = machine();
+    // The fixture's main reads GitHub issues and runs no secrets manager.
+    for (const body of [{ tracker: null }, { secrets: { runner: "none" } }]) {
+      const result = (await (await post(m, PATH, body)).json()) as ProposeProjectResult;
+      expect(result).toEqual({ outcome: "refused", why: expect.stringContaining("nothing to change") });
+    }
+    expect(pushes(m)).toEqual([]);
+    expect(prCreates(m)).toEqual([]);
+  });
+
+  it("refuses a tracker block project-config rejects, in its words", async () => {
+    const m = machine();
+    const result = (await (await post(m, PATH, { tracker: { kind: "trello" } })).json()) as ProposeProjectResult;
+    expect(result).toEqual({ outcome: "refused", why: expect.stringContaining("tracker.kind") });
+    expect(pushes(m)).toEqual([]);
+  });
+
+  it("refuses a malformed body before anything runs, and is POST-only", async () => {
+    const m = machine();
+    for (const body of [
+      {},
+      [],
+      { tracker: null, secrets: { runner: "none" } },
+      { tracker: "linear" },
+      { displayName: "x" },
+      { secrets: { runner: "vault" } },
+      { secrets: { runner: "doppler", project: "acme" } },
+      { secrets: { runner: "none", withhold: [] } },
+      { secrets: { runner: "dotenv", file: 1 } },
+    ]) {
+      expect((await post(m, PATH, body)).status).toBe(400);
+    }
+    expect(writes(m.gitCalls())).toEqual([]);
+    expect((await get(m, PATH)).status).toBe(405);
+  });
+});
+
 describe("the sentinel", () => {
   // Where a sentinel looks is no rule: the form keeps it, and the panel never shows it.
   const REPORTER = { kind: "sentry", org: "your-org", project: "proj" };

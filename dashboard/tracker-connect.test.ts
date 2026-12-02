@@ -19,13 +19,18 @@ const PROJECT: ProjectView = { id: "acme-backoffice", path: "/work/acme-backoffi
 const REGISTRY = { file: "/dev/null", readOnly: false, list: () => [], add: () => ({}), remove: () => false } as unknown as ProjectRegistry;
 
 /** A `tracker/tracker.ts` that answers each connect command from `answers`, recording every call. */
-function connector(answers: { test?: object | string; save?: object | string } = {}) {
+function connector(answers: { test?: object | string; save?: object | string; remove?: object | string } = {}) {
   const calls: Invocation[] = [];
   const exec = async (invocation: Invocation): Promise<ExecResult> => {
     calls.push(invocation);
     const command = invocation.args[1];
-    const answer = command === "connect-test" ? answers.test : answers.save;
-    const fallback = command === "connect-test" ? { ok: true, kind: "linear", user: "faros", workspace: "exampleorg", options: [{ key: "AND", name: "Example" }] } : { ok: true, path: "/cfg/x.json" };
+    const answer = command === "connect-test" ? answers.test : command === "connect-remove" ? answers.remove : answers.save;
+    const fallback =
+      command === "connect-test"
+        ? { ok: true, kind: "linear", user: "faros", workspace: "exampleorg", options: [{ key: "AND", name: "Example" }] }
+        : command === "connect-remove"
+          ? { ok: true, removed: true }
+          : { ok: true, path: "/cfg/x.json" };
     const body = answer ?? fallback;
     return typeof body === "string" ? { status: 1, stdout: "", stderr: body } : { status: (body as { ok?: boolean }).ok ? 0 : 1, stdout: `${JSON.stringify(body)}\n`, stderr: "" };
   };
@@ -108,6 +113,35 @@ describe("the Tracker connector", () => {
     expect(response.status).toBe(502);
     expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerUnavailable" });
     expect(response.text).not.toContain(TOKEN);
+  });
+
+  it("removes the stored credential through tracker.ts connect-remove, under the project's id (#161)", async () => {
+    const { calls, post } = connector();
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text)).toEqual({ removed: true });
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-remove", "--project", "acme-backoffice"]]);
+  });
+
+  it("says when there was no credential to remove", async () => {
+    const { post } = connector({ remove: { ok: true, removed: false } });
+    expect(JSON.parse((await post("/api/setup/tracker/remove", {})).text)).toEqual({ removed: false });
+  });
+
+  it("reports a remove tracker.ts did not answer as unavailable", async () => {
+    const { post } = connector({ remove: "tracker: cannot find module" });
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(502);
+    expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerUnavailable" });
+  });
+
+  it("answers the remove only on POST", async () => {
+    const { calls } = connector();
+    const adapter = createOnboardingAdapter({ cliDir: "/harness", bunPath: "/usr/bin/bun", env: {}, exec: async () => ({ status: 0, stdout: "", stderr: "" }) });
+    const onboarding = createOnboarding({ adapter, registry: REGISTRY });
+    const response = await handleSetupRoute(new Request("http://127.0.0.1/x", { method: "GET" }), "/api/setup/tracker/remove", PROJECT, onboarding);
+    expect(response!.status).toBe(405);
+    expect(calls).toEqual([]);
   });
 
   it("answers only POST", async () => {

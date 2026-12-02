@@ -70,6 +70,7 @@ import {
   type SetupValidation,
   type TrackerConnectReport,
   type TrackerConnectRequest,
+  type TrackerRemoveResult,
   type TrackerSaveResult,
 } from "./contracts";
 import {
@@ -129,6 +130,8 @@ export interface Onboarding {
   testTracker(project: ProjectView, request: unknown): Promise<TrackerConnectReport>;
   /** Store the token on this host for the project's loops, once it has tested good. */
   saveTracker(project: ProjectView, request: unknown): Promise<TrackerSaveResult>;
+  /** Delete the project's stored Linear/Jira credential from this host (#161); `removed` is false when there was none. */
+  removeTracker(project: ProjectView): Promise<TrackerRemoveResult>;
   /** What the host's secrets manager (Doppler) is signed in to, and its projects and configs. */
   testSecrets(project: ProjectView, request: unknown): Promise<SecretsConnectReport>;
 }
@@ -718,6 +721,13 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { saved: true };
   };
 
+  // Nothing to test first: removing a credential sends none.
+  const removeTracker = async (project: ProjectView): Promise<TrackerRemoveResult> => {
+    const answer = await connect(SURFACE.tracker.connectRemove(project.id), {});
+    if (answer.ok !== true) throw new OnboardingError(422, "TrackerRefused", String(answer.message ?? "the credential was not removed"));
+    return { removed: answer.removed === true };
+  };
+
   /**
    * Ask the host's Doppler CLI who it is signed in as and what it can see.
    * Like the tracker test, a refusal is a report the form shows, not an
@@ -763,7 +773,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { ...listed, configs: configNames };
   };
 
-  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, testSecrets };
+  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, removeTracker, testSecrets };
 }
 
 /** The connector's request, refused with the field at fault; the token itself is never quoted. */

@@ -88,6 +88,7 @@ import {
   type StopNowOutcome,
   type StopNowResult,
   type TrackerConnectReport,
+  type TrackerRemoveResult,
   type TrackerSaveResult,
 } from "../contracts";
 import type { ControlStatusRead, RecordedStop } from "../control-adapter";
@@ -223,6 +224,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "POST /api/setup/validate",
   "POST /api/setup/tracker/test",
   "POST /api/setup/tracker/save",
+  "POST /api/setup/tracker/remove",
   "POST /api/setup/secrets/test",
   "POST /api/setup",
   "GET /api/automations",
@@ -398,6 +400,7 @@ const PROJECT_EDIT_ROWS = new Set([
   "POST /api/setup/validate",
   "POST /api/setup/tracker/test",
   "POST /api/setup/tracker/save",
+  "POST /api/setup/tracker/remove",
   "POST /api/setup/secrets/test",
   "POST /api/setup",
 ]);
@@ -1179,6 +1182,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
           // Checked as the live save checks it; the demo keeps no credential.
           trackerKindOf(await onboardingBody(request));
           return json({ saved: true } satisfies TrackerSaveResult);
+        case "POST /api/setup/tracker/remove":
+          // The demo keeps no credential, so there is never one to remove.
+          return json({ removed: false } satisfies TrackerRemoveResult);
         case "POST /api/setup/secrets/test": {
           const body = await onboardingBody(request);
           if (body.runner !== "doppler") throw new Refusal(422, "InvalidSecrets", "the secrets runner to connect must be doppler");
