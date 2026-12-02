@@ -7,7 +7,9 @@
  * `composeControlViews`, `readProjectHealth`, `foldCiHealth` over the
  * ci-doctor's raw store, `notificationFeed` and `mergeFeeds` over each loop's
  * raw notification lines), so the demo can only ever show what the real page
- * would. What the demo does not simulate is refused plainly
+ * would. The pages no simulation drives (usage, the lineup, settings, evals,
+ * intake, the plugin doctor) are fixed facts laid out beside the clock and
+ * answered by `pages.ts`. What the demo does neither is refused plainly
  * with a 501 rather than faked: `DEMO_ANSWERED` is that decision as data, and
  * `parity.test.ts` pins it against every row of the route table.
  *
@@ -89,7 +91,6 @@ import {
   type ReadinessItemKey,
   type ProjectSetupView,
   type ProjectSleepView,
-  type ConnectorsView,
   type ProjectHealthView,
   type ProjectsHealthView,
   type ProjectSourcesView,
@@ -121,6 +122,9 @@ import type { JsonObject, LineupPreview, LineupRead, LineupSave, ResolvedLineup 
 import { createDemoChat, type DemoChatPath } from "./chat";
 import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
 import { LINEUP_SCHEMAS } from "./lineup-rules";
+import { demoConnectors } from "./connectors";
+import type { DemoPageContext } from "./page-context";
+import { answerPage, DEMO_PAGE_ROWS } from "./pages";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -152,56 +156,6 @@ export interface DemoRouterOptions {
   /** Simulated ms per real ms. */
   speed?: number;
   store?: DemoStore;
-}
-
-/**
- * The Connectors page's answer (#159): a placeholder, since the simulated
- * world has no services to probe. GitHub issues and Buildkite are connected,
- * as a small project's would be; the rest are not chosen.
- */
-function connectorsOf(project: string): ConnectorsView {
-  const off = (id: string, slot: string, name: string, builtin: boolean) => ({
-    id,
-    slot,
-    name,
-    builtin,
-    state: "not-connected" as const,
-    as: null,
-    detail: "Not chosen for this project.",
-  });
-  return {
-    project,
-    slots: [
-      {
-        id: "issue-tracker",
-        title: "Issue tracker",
-        connectors: [
-          { ...off("github-issues", "issue-tracker", "GitHub issues", true), state: "connected", as: "acme-bot", detail: "Tickets are read from the project's repository." },
-          off("local", "issue-tracker", "Local", true),
-          off("linear", "issue-tracker", "Linear", false),
-          off("jira", "issue-tracker", "Jira", false),
-        ],
-      },
-      { id: "error-monitoring", title: "Error monitoring", connectors: [off("sentry", "error-monitoring", "Sentry", false)] },
-      {
-        id: "deploys",
-        title: "Deploys",
-        connectors: [off("github-deployments", "deploys", "GitHub Deployments", true), off("vercel", "deploys", "Vercel", false)],
-      },
-      {
-        id: "ci",
-        title: "CI",
-        connectors: [
-          { ...off("buildkite", "ci", "Buildkite", false), state: "connected", as: "acme-app", detail: "Red checks' logs are read from the pipeline." },
-          off("github-actions", "ci", "GitHub Actions", false),
-        ],
-      },
-      { id: "chat", title: "Chat and notifications", connectors: [off("slack", "chat", "Slack", false)] },
-      { id: "secrets", title: "Secrets", connectors: [off("dotenv", "secrets", "dotenv", true), off("doppler", "secrets", "Doppler", false)] },
-      { id: "code-review", title: "Code review", connectors: [off("qodo", "code-review", "Qodo", false)] },
-    ],
-    problems: [],
-  };
 }
 
 /** The demo's own route, outside the route table: no live surface has a world to reset. */
@@ -261,6 +215,8 @@ export const DEMO_ANSWERED: readonly string[] = [
   "DELETE /api/chat/<id>",
   "POST /api/chat/<id>/turn",
   "GET /api/chat/<id>/events",
+  // The pages laid out beside the clock (`pages.ts`): usage, Jav, settings, evals, intake, the plugin doctor.
+  ...DEMO_PAGE_ROWS,
 ];
 
 const ANSWERED = new Set(DEMO_ANSWERED);
@@ -853,6 +809,8 @@ function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealth
     project: facts.project.id,
     local: async () => facts.snapshot,
     controlStatus: readStatusOf(facts),
+    // The rail's moon: the project's sleep rides along with its health, as live.
+    sleep: async () => facts.sleep,
     now: () => nowMs,
   });
 }
@@ -877,7 +835,7 @@ function notSetUpHealth(facts: DemoProjectFacts, nowMs: number): Promise<Project
  * missing file does.
  */
 function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts {
-  const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs), problem: null };
+  const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs, facts.ciWaits), problem: null };
   return { ...facts, snapshot: { ...facts.snapshot, ciHealth } };
 }
 
@@ -927,6 +885,17 @@ function sentinelOf(facts: DemoProjectFacts): SentinelPanelView {
   if (facts.sentinel === null) return { rostered: false, rules: null, issues: null, problem: null };
   return { rostered: true, rules: facts.sentinel.rules, issues: facts.sentinel.issues, problem: null };
 }
+
+/** What a page laid out beside the clock is built from: the project as its facts describe it, at this instant. */
+const pageContextOf = (facts: DemoProjectFacts, nowMs: number): DemoPageContext => ({
+  id: facts.project.id,
+  path: facts.project.path,
+  repo: repoOf(facts),
+  baseBranch: facts.setup.baseBranch,
+  tracker: facts.snapshot.tracker ?? { kind: "github", prefix: "#", link: null },
+  roster: facts.snapshot.roster,
+  nowMs,
+});
 
 /** No command, signal or repair recorded: the live history view over empty, readable records. */
 const NO_RECORDS: RawHistory = {
@@ -1642,6 +1611,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     if (LINEUP_ROWS.has(`${row.method} ${row.path}`)) return lineupRow(facts, `${row.method} ${row.path}`, request, nowMs);
     if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
+    const page = await answerPage({
+      key: `${row.method} ${row.path}`,
+      request,
+      contextAt: (at) => pageContextOf(facts, at),
+      now,
+      projectIds: () => projectIdsOf(worldAt(simAt(nowMs))),
+    });
+    if (page !== null) return page;
     const search = new URL(request.url).searchParams;
     const generatedAt = new Date(nowMs).toISOString();
     const dashboard = aggregateDashboard(facts.snapshot, { nowMs });
@@ -1681,7 +1658,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       case "/api/sentinel":
         return json(sentinelOf(facts));
       case "/api/connectors":
-        return json(connectorsOf(facts.project.id));
+        return json(demoConnectors(pageContextOf(facts, nowMs)));
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.

@@ -114,7 +114,9 @@ folder by what it does; tests sit beside their sources.
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted
   remote dashboard; `dashboard/demo/` is the demo, the shell over a simulated
-  factory in the browser (`bun run dashboard:demo`, `bun run demo:build`), and
+  factory in the browser (`bun run dashboard:demo`, `bun run demo:build`; its
+  `kitchen-sink` project, `demo/showcase.ts`, holds every state the page
+  draws, so a new state gets its example there), and
   `dashboard/site/` the public landing page that links to it (static Vite +
   React, Linear-style components from the Better Design registry; its README
   says how to build and deploy it).
