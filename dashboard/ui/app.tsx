@@ -141,8 +141,9 @@ import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
+import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
-import { PAGE_MIN_SIZE, PANEL_SIZE } from "./side-panel-model";
+import { openTab, PAGE_MIN_SIZE, PANEL_SIZE, type PanelTab } from "./side-panel-model";
 import {
   type Tone,
   toneOf,
@@ -152,7 +153,6 @@ import {
   Dot,
   StatusBadge,
   Absent,
-  RepoLink,
   RoleBadge,
   Reading,
   ageOf,
@@ -1292,9 +1292,13 @@ function LoopDetail({
                               <TableCell className="font-mono text-xs whitespace-nowrap">
                                 {issue.pr !== null ? (
                                   <>
-                                    <RepoLink repoUrl={entry.repoUrl} path={`pull/${issue.pr}`}>
-                                      #{issue.pr}
-                                    </RepoLink>
+                                    {entry.repoUrl === null ? (
+                                      <>#{issue.pr}</>
+                                    ) : (
+                                      <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} className="underline-offset-4 hover:underline">
+                                        #{issue.pr}
+                                      </PanelLink>
+                                    )}
                                     {issue.draft && <span className="ml-1.5 text-muted-foreground">draft</span>}
                                   </>
                                 ) : (
@@ -2032,6 +2036,8 @@ function ProjectApp({
   const fits = useFitsSplit(inset);
   const panelShown = fits && screen.page !== "factory";
   const panelOpen = panel.open && panelShown;
+  // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
+  const openInPanel = useCallback((tab: PanelTab) => setPanel((current) => openTab(current, tab)), [setPanel]);
   const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
   const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
   useEffect(() => {
@@ -2134,7 +2140,10 @@ function ProjectApp({
                 <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
                   {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
                   <ProjectPageContext.Provider value={page}>
-                    <Outlet />
+                    {/* None where the panel cannot show: numbers stay plain links out. */}
+                    <PanelOpenerContext.Provider value={panelShown ? openInPanel : null}>
+                      <Outlet />
+                    </PanelOpenerContext.Provider>
                   </ProjectPageContext.Provider>
 
                   <footer className="mt-auto pt-4 text-xs text-muted-foreground">

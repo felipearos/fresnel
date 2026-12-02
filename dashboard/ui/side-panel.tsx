@@ -686,10 +686,11 @@ function Section({ title, count, children }: { title: string; count?: number; ch
   );
 }
 
-function Gone({ what, back }: { what: string; back: () => void }) {
+/** A number the panel holds no row for: closed, merged or not read yet. Its page is still a click away. */
+function Gone({ what, back, href }: { what: string; back: () => void; href: string | null }) {
   return (
     <>
-      <DetailHeader back={back} crumb={<span className="font-mono">{what}</span>} href={null} />
+      <DetailHeader back={back} crumb={<span className="font-mono">{what}</span>} href={href} />
       <Quiet>{what} is no longer open, or has not been read yet.</Quiet>
     </>
   );
@@ -709,7 +710,7 @@ function TicketDetail({
   open: (tab: PanelTab) => void;
 }) {
   const back = () => open({ kind: "tickets" });
-  if (row === null) return <Gone what={issueRef(number)} back={back} />;
+  if (row === null) return <Gone what={issueRef(number)} back={back} href={issueHref(repoUrl, number)} />;
   const look = GROUP_ICON[row.group];
   const linked = (pulls ?? []).filter((pull) => pull.closes.includes(row.number));
   const note = ticketNote(row);
@@ -787,7 +788,7 @@ function PullDetail({
 }) {
   const back = () => open({ kind: "pulls" });
   const now = useNow();
-  if (pull === null) return <Gone what={`#${number}`} back={back} />;
+  if (pull === null) return <Gone what={`#${number}`} back={back} href={repoUrl === null ? null : `${repoUrl}/pull/${number}`} />;
   const check = CHECK_LOOK[pull.state];
   const review = pull.review ? REVIEW_LOOK[pull.review] : null;
   const href = repoUrl ? `${repoUrl}/pull/${pull.number}` : null;

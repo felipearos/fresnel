@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { followingPanel } from "./following-model";
 import { issueHref } from "./issue-link";
 import { PullLink, Quiet } from "./label";
+import { PanelLink } from "./panel-link";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
@@ -36,9 +37,9 @@ function Ticket({ repoUrl, ticket, ticketRef }: { repoUrl: string | null; ticket
   const href = issueHref(repoUrl, ticket);
   if (href === null) return <>{ticketRef}</>;
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">
+    <PanelLink href={href} tab={{ kind: "ticket", number: ticket }} className="underline-offset-4 hover:underline">
       {ticketRef}
-    </a>
+    </PanelLink>
   );
 }
 
