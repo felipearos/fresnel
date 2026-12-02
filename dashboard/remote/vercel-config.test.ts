@@ -171,6 +171,36 @@ const pathspecs = (() => {
 /** Whether a commit touching `file` (repo-relative) is one the ignoreCommand deploys. */
 const covered = (file: string) => pathspecs.some((spec) => file === spec || file.startsWith(`${spec}/`));
 
+/**
+ * The screens split out of the entry (#119). A single static import of one
+ * from the shell pulls it back into the first load without failing anything
+ * else, so each is pinned here against the build itself.
+ */
+const SPLIT_SCREENS = ["chat-sheet", "settings", "claude-accounts", "evals", "lineup", "setup", "agents", "add-project", "states", "intake"];
+
+describe("the shell's first load", () => {
+  it("leaves every split screen out of the entry and the chunks it imports statically", async () => {
+    const outputs = await shellOutputs();
+    const chunks = new Map(outputs.flatMap((output) => (output.type === "chunk" ? [[output.fileName, output] as const] : [])));
+    const entry = [...chunks.values()].find((chunk) => chunk.isEntry);
+    expect(entry).toBeDefined();
+    // The entry and its static imports are what the document loads up front.
+    const first = new Set<string>();
+    const walk = (name: string): void => {
+      if (first.has(name)) return;
+      first.add(name);
+      for (const next of chunks.get(name)?.imports ?? []) walk(next);
+    };
+    walk(entry!.fileName);
+    const upFront = [...first].flatMap((name) => chunks.get(name)?.moduleIds ?? []).map((id) => id.replace(/\?.*$/, "").split(sep).join("/"));
+    for (const screen of SPLIT_SCREENS) {
+      expect(upFront.filter((id) => id.endsWith(`/dashboard/ui/${screen}.tsx`)), screen).toEqual([]);
+      // And it is still built, as a chunk of its own or a shared one.
+      expect([...chunks.values()].some((chunk) => chunk.moduleIds.some((id) => id.replace(/\?.*$/, "").split(sep).join("/").endsWith(`/dashboard/ui/${screen}.tsx`))), screen).toBe(true);
+    }
+  });
+});
+
 describe("vercel.json ignoreCommand", () => {
   it("fits Vercel's 256-character limit and runs the ignore script", () => {
     expect(config.ignoreCommand.length).toBeLessThanOrEqual(256);

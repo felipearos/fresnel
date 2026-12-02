@@ -162,6 +162,7 @@ it sends back. It is live since 2026-11-10:
 | Web app | Vercel project `ralph-dashboard` (team `felipearosrs-projects`), <https://ralph-dashboard-chi.vercel.app>, region `gru1` |
 | Store | Supabase project `ralph-dashboard` (org `felipe-personal`), `sa-east-1` |
 | Bridge | `ralph-bridge.service` on the host (see "Running as services") |
+| Caching | `vercel.json`'s `headers` give every content-hashed build artifact (the entry and each screen's chunk, #119) `Cache-Control: public, max-age=31536000, immutable`, as the local server does; the document is not cached |
 | Secrets | Doppler project `software-factory` (Personal workspace): config `bridge` (the bridge's six values), `web` (`RALPH_WEB_DATABASE_URL`, copied into Vercel), `admin` (`RALPH_SUPABASE_OWNER_URL`, for schema changes only) |
 
 **What must stay true.** Each of these was checked at go-live; recheck after
@@ -2171,7 +2172,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   are fetched the first time they render, behind a `Skeleton`, so the first
   load carries only the overview and loop pages. `lazyDialog` waits for the
   dialog's first open. A static import of one of those modules from the shell
-  pulls it back into the entry.
+  pulls it back into the entry; `remote/vercel-config.test.ts` builds the
+  shell and fails if one does. A chunk that will not load (its hashed name
+  gone after a redeploy under an open tab) reloads the page once, then shows
+  a Reload notice in place instead of taking the route down; the rule is
+  `ui/lazy-model.ts`'s.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
   out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery

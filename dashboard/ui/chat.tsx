@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { MessageSquare } from "lucide-react";
 
 import type { ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
 import { send } from "./command";
+import { DialogLoading, lazyDialog } from "./lazy";
 import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type CommandPath, type Result } from "./command-model";
 import {
   beginConfirm,
@@ -233,27 +234,11 @@ export function useTalk(loop: string, ticket: number | null) {
  * The sheet renders Markdown (streamdown, micromark, parse5…), a few hundred
  * KB the page has no use for until a chat is opened, so it is its own chunk
  * (#119). Import it only through here: a static import of `./chat-sheet`
- * would pull it back into the entry.
+ * would pull it back into the entry. It is fetched the first time a sheet
+ * opens: a page full of Talk buttons loads none of it, and once opened it
+ * stays mounted, so closing it still animates out.
  */
-const LazySheet = lazy(() => import("./chat-sheet").then((m) => ({ default: m.ChatSheet })));
-
-/**
- * The chat sheet, fetched the first time it is opened. A page full of Talk
- * buttons loads none of it; once opened it stays mounted, so closing it
- * still animates out.
- */
-export function ChatSheet(props: ComponentProps<typeof LazySheet>) {
-  const [opened, setOpened] = useState(props.open);
-  useEffect(() => {
-    if (props.open) setOpened(true);
-  }, [props.open]);
-  if (!opened && !props.open) return null;
-  return (
-    <Suspense fallback={null}>
-      <LazySheet {...props} />
-    </Suspense>
-  );
-}
+export const ChatSheet = lazyDialog(() => import("./chat-sheet"), "ChatSheet", <DialogLoading label="Opening the chat…" />);
 
 /** What the Talk button says, given its chat's state: short, since it sits in a narrow card. */
 function talkLabel(status: TalkState, idle: string): ReactNode {
