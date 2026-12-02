@@ -101,6 +101,18 @@ export function medicNextStep(wait: WaitResult): string {
         `No required check ever reported on the head. If none will — a pipeline that skipped it —`,
         `take §5.7's blocked path; otherwise ${keep} ${never}`,
       ].join("\n");
+    case "conflicting":
+      // GitHub runs no checks on a conflicting PR, so waiting for CI would wait for nothing.
+      return [
+        `The pull request conflicts with its base, so no CI will run on it. Do not rebase or push`,
+        `for it from here: ${keep} ${never}`,
+      ].join("\n");
+    case "missing-check":
+      return [
+        `A required check never reported on the head while others did; the required list may be`,
+        `stale. Do not wait again from here: name the absent check in the handoff note, then ${keep}`,
+        never,
+      ].join("\n");
     case "queued":
       return [
         `CI has not failed: the build is **queued** behind other builds and no agent has started it`,
@@ -175,6 +187,27 @@ export function nextStep(
         `No required check ever reported on the PR's head. Look once at why (a skipped`,
         `pipeline, a missing webhook); if a push or re-trigger fixes it, ${awaitAgain}.`,
         `Otherwise hand off per the HARD RAIL.`,
+      ].join("\n");
+    case "conflicting":
+      // GitHub runs no pull_request workflow on a conflicting PR, so its
+      // required checks would stay absent until the deadline.
+      return [
+        `The PR conflicts with its base (the detail below names what GitHub reported), so no CI`,
+        `will run on it. Follow §5.6's CONFLICTING/DIRTY path: rebase onto the base, resolve the`,
+        `conflicts, push with the pinned \`--force-with-lease\`, then ${awaitAgain}.`,
+      ].join("\n");
+    case "missing-check":
+      // Usually the base renamed its CI checks and this session still exports the old list.
+      return [
+        `A required check never reported on the PR's head while other checks did. Compare`,
+        `\`RALPH_REQUIRED_CHECKS\` with the base branch's \`requiredChecks\``,
+        `(\`git show origin/<base>:.ralph/config.json\`). If the base no longer requires it, rebase`,
+        `onto the base so this worktree's config matches, push with the pinned \`--force-with-lease\`,`,
+        `and hand off: journal, leave the claim, and end with \`<ralph>DONE</ralph>\` so the next`,
+        `iteration exports the new checks. Do not end with AWAIT_PR then: this session's list is`,
+        `stale. Otherwise look once at why the check never registered (a skipped pipeline, a`,
+        `missing webhook); if a push or re-trigger fixes it, ${awaitAgain}. Otherwise hand off per`,
+        `the HARD RAIL.`,
       ].join("\n");
     case "head-mismatch":
       return [

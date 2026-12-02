@@ -58,8 +58,11 @@ const PROJECT_CONFIG_PATH = join(".ralph", "config.json");
 export const WAIT_LOG_DIR = join(".ralph", "logs");
 export const WAIT_RESULT = /^pr-wait-(.+)-(\d+)\.json$/;
 
-/** Outcomes that mean the waiter could not read the PR, so it measured nothing. */
-const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch"]);
+/**
+ * Outcomes that measured no CI time: the waiter could not read the PR, or
+ * ended before CI could finish (a conflict, a required check that never came).
+ */
+const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch", "conflicting", "missing-check"]);
 
 /* -------------------------------------------------------------- the path */
 
