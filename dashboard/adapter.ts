@@ -1930,9 +1930,11 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   // operator write to invalidate the list) is seen as soon as its lease is.
   const leaseIds = new Map<string, ReadonlySet<string>>();
   const leaseId = (lease: LeaseView): string => `${lease.issue}#${lease.loop}#${lease.run}#${lease.claimedAt}`;
-  // Per root, the new leases whose label the list has not shown yet, and
-  // until when to keep reading it afresh for them.
-  const labelWaits = new Map<string, { leases: readonly LeaseView[]; until: number }>();
+  // Per root, the new leases whose label the list has not shown yet, each
+  // with its own deadline from when it was first seen: one deadline shared by
+  // every lease was reset by each new claim, so steady claiming kept the list
+  // uncached for minutes at a stretch (#155).
+  const labelWaits = new Map<string, readonly { lease: LeaseView; until: number }[]>();
 
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
@@ -1969,16 +1971,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       // Pruned on every read, not only when a lease appears: a lease rolled
       // back or released before its label landed would otherwise keep forcing
       // fresh list reads until its wait ran out (#153).
-      const pending = labelWaits.get(root);
-      const waiting = pending?.leases.filter((lease) => ids.has(leaseId(lease))) ?? [];
-      if (fresh.length > 0) {
-        labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
-      } else if (pending !== undefined && waiting.length === 0) {
-        labelWaits.delete(root);
-      } else if (pending !== undefined && waiting.length < pending.leases.length) {
-        // The leases still waiting keep their deadline: a release never extends it.
-        labelWaits.set(root, { leases: waiting, until: pending.until });
-      }
+      // A new lease's deadline is its own: the leases already waiting keep
+      // theirs, so neither a new claim nor a release extends another's wait.
+      const pending = labelWaits.get(root) ?? [];
+      const waiting = [
+        ...pending.filter((wait) => ids.has(leaseId(wait.lease))),
+        ...fresh.map((lease) => ({ lease, until: now() + LEASE_LABEL_WAIT_MS })),
+      ];
+      if (waiting.length === 0) labelWaits.delete(root);
+      else labelWaits.set(root, waiting);
       if (moved) {
         // A lease appeared or moved since the last read: its label was most
         // likely written with it, and a cached list would show the claim as
@@ -1993,14 +1994,17 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     // reported, as it was before the cache.
     const failing = issueLists.failing(list.key);
     const claims: RuntimeClaims = failing ? { leases, github, githubFailing: true } : { leases, github };
-    const wait = labelWaits.get(root);
-    if (wait !== undefined && github !== null) {
-      const unlabeled = wait.leases.filter(
-        (lease) => !github.some((claim) => claim.issue === lease.issue && claim.loop === lease.loop),
+    const waits = labelWaits.get(root);
+    if (waits !== undefined && github !== null) {
+      // A lease stops waiting once its label shows or its own deadline passes.
+      const at = now();
+      const unlabeled = waits.filter(
+        ({ lease, until }) =>
+          at < until && !github.some((claim) => claim.issue === lease.issue && claim.loop === lease.loop),
       );
-      if (unlabeled.length === 0 || now() >= wait.until) labelWaits.delete(root);
+      if (unlabeled.length === 0) labelWaits.delete(root);
       else {
-        labelWaits.set(root, { leases: unlabeled, until: wait.until });
+        labelWaits.set(root, unlabeled);
         // Read before the label landed: the next poll reads afresh rather
         // than serving this list for a whole TTL. Not while the list is
         // failing, though: forcing a read then retries the outage on every
