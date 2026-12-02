@@ -6,21 +6,29 @@
  * printing it.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { SentinelRules } from "../loop/project-config";
+import type { ProjectConfig, SentinelRules } from "../loop/project-config";
 import { seedOf } from "../reporter/contract";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { BUILDKITE_TOKEN_ENV } from "./status";
 import {
+  STORABLE_CONNECTORS,
   connectorForSecret,
+  legacySlackSettingsPath,
+  readStoredFile,
+  readStoredSecret,
   readStoredToken,
   removeStoredToken,
   runStore,
+  SLACK_AUTH_TEST_URL,
   storedTokenPath,
+  writeStored,
   writeStoredToken,
   type StoreDeps,
   type StoreRun,
@@ -49,16 +57,72 @@ function deps(env: Record<string, string>, stdin: unknown, overrides: Partial<St
     stdin: typeof stdin === "string" ? stdin : JSON.stringify(stdin),
     fetcher: sentryEmulator(seedOf([])),
     loadRules: () => OWN,
+    loadConfig: () => CONFIG,
     ...overrides,
   };
 }
 
 const output = (run: StoreRun) => `${run.stdout}${run.stderr}`;
 
+/** A project that reads Vercel deploys, runs on Buildkite and lists the Slack plugin. */
+const CONFIG = {
+  tracker: { kind: "github" },
+  secrets: { runner: "none", withhold: [] },
+  requiredChecks: ["buildkite/acme-app"],
+  plugins: ["slack"],
+  verifier: { deploy: { source: "vercel", project: "acme-web" }, sentry: { org: "acme", project: "acme-web" } },
+} as unknown as ProjectConfig;
+
+const RETRY = "bkua_planted_retry_token_9876543210";
+
+/** The same project once its base branch has Slack off. */
+const SLACK_OFF = { ...CONFIG, plugins: [] } as ProjectConfig;
+
+/**
+ * A fake vendor for Vercel, Buildkite and Slack: Buildkite's scopes per
+ * bearer token, Slack's auth.test answer, Vercel's project read.
+ */
+function vendors(options: { scopes?: Record<string, string[]>; slack?: Record<string, unknown>; down?: boolean } = {}) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetcher = async (url: string, init: RequestInit): Promise<Response> => {
+    calls.push({ url, init });
+    if (options.down) throw new Error(`connect ECONNREFUSED near ${TOKEN}`);
+    const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+    if (url.endsWith("/access-token")) {
+      return Response.json({ scopes: options.scopes?.[bearer] ?? ["read_builds", "read_build_logs", "read_artifacts"] });
+    }
+    if (url === SLACK_AUTH_TEST_URL) return Response.json(options.slack ?? { ok: true, team: "Acme", user: "ralph" });
+    if (url.startsWith("https://api.vercel.com/")) return Response.json({ name: "acme-web" });
+    return new Response("not found", { status: 404 });
+  };
+  return { calls, fetcher };
+}
+
 describe("connectors/store library", () => {
-  it("maps the sentinel's secret to the sentry connector", () => {
-    expect(connectorForSecret("RALPH_SENTINEL_SENTRY_TOKEN")).toBe("sentry");
+  it("maps every role secret to its connector and field", () => {
+    expect(connectorForSecret("RALPH_SENTINEL_SENTRY_TOKEN")).toEqual({ connector: "sentry", field: "token" });
+    expect(connectorForSecret("RALPH_VERIFIER_VERCEL_TOKEN")).toEqual({ connector: "vercel", field: "token" });
+    expect(connectorForSecret("RALPH_BUILDKITE_READ_TOKEN")).toEqual({ connector: "buildkite", field: "token" });
+    expect(connectorForSecret("RALPH_BUILDKITE_RETRY_TOKEN")).toEqual({ connector: "buildkite", field: "retryToken" });
+    expect(connectorForSecret("RALPH_SLACK_BOT_TOKEN")).toEqual({ connector: "slack", field: "token" });
     expect(connectorForSecret("SOMETHING_ELSE")).toBeNull();
+  });
+
+  it("round-trips Buildkite with and without a retry token", () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "buildkite", { token: TOKEN, retryToken: RETRY }, env);
+    expect(readStoredSecret("acme-app", "RALPH_BUILDKITE_READ_TOKEN", env)).toEqual({ kind: "ok", token: TOKEN });
+    expect(readStoredSecret("acme-app", "RALPH_BUILDKITE_RETRY_TOKEN", env)).toEqual({ kind: "ok", token: RETRY });
+    const path = writeStored("acme-app", "buildkite", { token: TOKEN, retryToken: "" }, env);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+    expect(readStoredSecret("acme-app", "RALPH_BUILDKITE_READ_TOKEN", env)).toEqual({ kind: "ok", token: TOKEN });
+    // The optional field missing is not connected; the required one missing is a broken file.
+    expect(readStoredSecret("acme-app", "RALPH_BUILDKITE_RETRY_TOKEN", env)).toEqual({ kind: "not-connected" });
+    writeFileSync(path, JSON.stringify({ retryToken: RETRY }), { mode: 0o600 });
+    const broken = readStoredSecret("acme-app", "RALPH_BUILDKITE_READ_TOKEN", env);
+    expect(broken.kind).toBe("invalid");
+    expect(JSON.stringify(broken)).not.toContain(RETRY);
   });
 
   it("lives under the XDG config home, per project, and refuses a climbing id", () => {
@@ -73,6 +137,22 @@ describe("connectors/store library", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
     expect(readStoredToken("acme-app", "sentry", env)).toEqual({ kind: "ok", token: TOKEN });
+  });
+
+  it("creates a record exclusively: EEXIST when one is there, which stays as it was, and no temporary file left", () => {
+    const env = scratchEnv();
+    const path = writeStored("acme-app", "slack", { token: "xoxb-first", channel: "C0FIRST00" }, env, { exclusive: true });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: "xoxb-first", channel: "C0FIRST00" } });
+    let thrown: unknown = null;
+    try {
+      writeStored("acme-app", "slack", { token: "xoxb-second", channel: "C0SECOND0" }, env, { exclusive: true });
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as NodeJS.ErrnoException | null)?.code).toBe("EEXIST");
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: "xoxb-first", channel: "C0FIRST00" } });
+    expect(readdirSync(dirname(path))).toEqual(["slack.json"]);
   });
 
   it("reports a missing file as not connected", () => {
@@ -203,7 +283,7 @@ describe("connectors/store CLI core", () => {
 
   it("answers usage with 64, and bad stdin without echoing it", async () => {
     const env = scratchEnv();
-    for (const argv of [["list", "sentry", "--project", "p"], ["test", "slack", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
+    for (const argv of [["list", "sentry", "--project", "p"], ["test", "discord", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
       const run = await runStore(argv, deps(env, { token: TOKEN }));
       expect(run.code).toBe(64);
       expect(run.stderr).toContain("usage:");
@@ -211,6 +291,329 @@ describe("connectors/store CLI core", () => {
     const garbled = await runStore(["save", "sentry", "--project", "p"], deps(env, `{"token": ${TOKEN}`));
     expect(garbled.code).toBe(64);
     expect(output(garbled)).not.toContain(TOKEN);
+  });
+});
+
+describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => {
+  it("spells each role secret's name as its own module does (the store keeps its imports few)", () => {
+    expect(STORABLE_CONNECTORS.vercel.token).toBe(VERCEL_TOKEN_ENV);
+    expect(STORABLE_CONNECTORS.buildkite.token).toBe(BUILDKITE_TOKEN_ENV);
+  });
+
+  it("tests and saves a Vercel token against the project's verifier", async () => {
+    const env = scratchEnv();
+    const { calls, fetcher } = vendors();
+    const run = await runStore(["save", "vercel", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: true });
+    expect(calls.some((call) => call.url.includes("/v9/projects/acme-web"))).toBe(true);
+    expect(readStoredSecret("acme-app", "RALPH_VERIFIER_VERCEL_TOKEN", env)).toEqual({ kind: "ok", token: TOKEN });
+  });
+
+  it("refuses a Vercel token for a project whose verifier does not read Vercel", async () => {
+    const env = scratchEnv();
+    const noVerifier = { ...CONFIG, verifier: undefined } as ProjectConfig;
+    const run = await runStore(["save", "vercel", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: vendors().fetcher, loadConfig: () => noVerifier }));
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).message).toBe("the project's verifier does not read Vercel deploys; set it up on the Agents page first");
+    expect(existsSync(storedTokenPath("acme-app", "vercel", env))).toBe(false);
+  });
+
+  it("saves a Buildkite read token and its retry token, shown as the pipeline", async () => {
+    const env = scratchEnv();
+    const { fetcher } = vendors({ scopes: { [RETRY]: ["write_builds"] } });
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: RETRY }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ saved: true, as: "acme-app", configured: true });
+    expect(output(run)).not.toContain(TOKEN);
+    expect(output(run)).not.toContain(RETRY);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN, retryToken: RETRY } });
+
+    const bare = await runStore(["test", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher, loadConfig: () => ({ ...CONFIG, requiredChecks: [] }) }));
+    expect(JSON.parse(bare.stdout)).toMatchObject({ ok: true, as: "Buildkite" });
+  });
+
+  it("carries a stored retry token over a save that leaves it blank, and bounds every Buildkite call", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+    const { calls, fetcher } = vendors({ scopes: { [RETRY]: ["write_builds"] } });
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: " " }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(output(run)).not.toContain(RETRY);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN, retryToken: RETRY } });
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of calls) expect(call.init.signal).toBeInstanceOf(AbortSignal);
+
+    // A carried-over token a vendor echoes back is redacted like one from stdin.
+    const echo = async (_url: string, init: RequestInit): Promise<Response> => {
+      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+      if (bearer === RETRY) return Response.json({ message: `token ${RETRY} is revoked` }, { status: 401 });
+      return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+    };
+    const revoked = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: echo }));
+    expect(output(revoked)).not.toContain(RETRY);
+    writeStored("acme-app", "buildkite", { token: TOKEN, retryToken: RETRY }, env);
+
+    // An unreadable store file carries nothing over: the read token alone is saved.
+    chmodSync(storedTokenPath("acme-app", "buildkite", env), 0o644);
+    const loose = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+    expect(loose.code).toBe(0);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+  });
+
+  it("keeps a signal the caller gave on a bounded Buildkite call", async () => {
+    const env = scratchEnv();
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const fetcher = async (url: string, init: RequestInit): Promise<Response> => {
+      seen.push(init.signal);
+      return vendors().fetcher(url, init);
+    };
+    const run = await runStore(["test", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(seen.length).toBeGreaterThanOrEqual(1);
+    for (const signal of seen) expect(signal?.aborted).toBe(false);
+  });
+
+  it("refuses a Buildkite read token with a write scope, and a retry token wider than write_builds", async () => {
+    const env = scratchEnv();
+    const write = await runStore(
+      ["save", "buildkite", "--project", "acme-app"],
+      deps(env, { token: TOKEN }, { fetcher: vendors({ scopes: { [TOKEN]: ["read_builds", "write_builds"] } }).fetcher }),
+    );
+    expect(write.code).toBe(1);
+    expect(JSON.parse(write.stdout).message).toContain("the read token");
+    expect(JSON.parse(write.stdout).message).toContain("write_builds");
+    const wide = await runStore(
+      ["save", "buildkite", "--project", "acme-app"],
+      deps(env, { token: TOKEN, retryToken: RETRY }, { fetcher: vendors({ scopes: { [RETRY]: ["write_builds", "write_pipelines"] } }).fetcher }),
+    );
+    expect(wide.code).toBe(1);
+    expect(JSON.parse(wide.stdout).message).toContain("the retry token");
+    expect(existsSync(storedTokenPath("acme-app", "buildkite", env))).toBe(false);
+  });
+
+  it("refuses, never throws, when Buildkite is unreachable, and redacts every token", async () => {
+    const env = scratchEnv();
+    const run = await runStore(["test", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: RETRY }, { fetcher: vendors({ down: true }).fetcher }));
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).message).toContain("the read token could not be checked");
+    expect(output(run)).not.toContain(TOKEN);
+  });
+
+  it("redacts the retry token from a vendor message that echoes it", async () => {
+    const env = scratchEnv();
+    const echo = async (url: string, init: RequestInit): Promise<Response> => {
+      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+      if (bearer === RETRY) return Response.json({ message: `token ${RETRY} is revoked` }, { status: 401 });
+      return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+    };
+    const run = await runStore(["test", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: RETRY }, { fetcher: echo }));
+    expect(run.code).toBe(1);
+    expect(run.stdout).toContain("<redacted>");
+    expect(output(run)).not.toContain(RETRY);
+  });
+
+  it("refuses a Slack channel name, and a token auth.test refuses", async () => {
+    const env = scratchEnv();
+    const named = await runStore(["test", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "#general" }, { fetcher: vendors().fetcher }));
+    expect(named.code).toBe(1);
+    expect(JSON.parse(named.stdout).message).toBe("use the channel id (C…), not its name");
+    const bad = await runStore(
+      ["save", "slack", "--project", "acme-app"],
+      deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: vendors({ slack: { ok: false, error: "invalid_auth" } }).fetcher }),
+    );
+    expect(bad.code).toBe(1);
+    expect(JSON.parse(bad.stdout).message).toContain("invalid_auth");
+    expect(existsSync(storedTokenPath("acme-app", "slack", env))).toBe(false);
+  });
+
+  it("saves a Slack token as the team and channel, keeping the stored kinds and template", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "slack", { token: "xoxb-old", channel: "C0OLD0000", kinds: ["pr-merged"], template: "{{title}}" }, env);
+    const { calls, fetcher } = vendors();
+    const run = await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ saved: true, as: "Acme #C0ACME123", configured: true });
+    expect(output(run)).not.toContain(TOKEN);
+    const auth = calls.find((call) => call.url === SLACK_AUTH_TEST_URL)!;
+    expect(auth.init.method).toBe("POST");
+    expect(auth.init.signal).toBeDefined();
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({
+      kind: "ok",
+      record: { token: TOKEN, channel: "C0ACME123", kinds: ["pr-merged"], template: "{{title}}" },
+    });
+
+    const unlisted = await runStore(
+      ["test", "slack", "--project", "acme-app"],
+      deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: vendors({ slack: { ok: true } }).fetcher, loadConfig: () => ({ ...CONFIG, plugins: [] }) }),
+    );
+    expect(JSON.parse(unlisted.stdout)).toMatchObject({ ok: true, as: "#C0ACME123" });
+  });
+
+  it("carries Slack's kinds and template from the pre-store file, else its migrated copy, when the store has none", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    const legacy = legacySlackSettingsPath("acme-app", env);
+    writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: "xoxb-old", channel: "C0OLD0000", kinds: ["gate-failure"], template: "{url}" }), { mode: 0o600 });
+    const { fetcher } = vendors();
+    const fromMigrated = await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(fromMigrated.code).toBe(0);
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({
+      kind: "ok",
+      record: { token: TOKEN, channel: "C0ACME123", kinds: ["gate-failure"], template: "{url}" },
+    });
+
+    removeStoredToken("acme-app", "slack", env);
+    writeFileSync(legacy, JSON.stringify({ token: "xoxb-old", channel: "C0OLD0000", kinds: ["pr-opened", "pr-merged"] }), { mode: 0o600 });
+    writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: "xoxb-older", channel: "C0OLD0000", template: "{title}" }), { mode: 0o600 });
+    await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: TOKEN, channel: "C0ACME123", kinds: ["pr-opened", "pr-merged"] } });
+
+    // An old file that does not parse is skipped, not a refusal.
+    removeStoredToken("acme-app", "slack", env);
+    writeFileSync(legacy, "not json", { mode: 0o600 });
+    const broken = await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(broken.code).toBe(0);
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: TOKEN, channel: "C0ACME123" } });
+  });
+
+  it("removes any storable connector", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    writeStored("acme-app", "slack", { token: TOKEN, channel: "C0ACME123" }, env);
+    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, "", { loadConfig: () => SLACK_OFF }));
+    expect(JSON.parse(run.stdout)).toEqual({ removed: true });
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "not-connected" });
+  });
+
+  it("removes Slack's pre-store settings file and its migrated copy too, so a disconnect leaves nothing to reconnect from", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    const legacy = legacySlackSettingsPath("acme-app", env);
+    expect(legacy).toBe(join(env.RALPH_SLACK_CONFIG_DIR, "acme-app.json"));
+    writeFileSync(legacy, JSON.stringify({ token: TOKEN, channel: "C0ACME123" }), { mode: 0o600 });
+    writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: TOKEN, channel: "C0ACME123" }), { mode: 0o600 });
+    // Only the old files, no store record: still something removed.
+    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, "", { loadConfig: () => SLACK_OFF }));
+    expect(JSON.parse(run.stdout)).toEqual({ removed: true });
+    expect(existsSync(legacy)).toBe(false);
+    expect(existsSync(`${legacy}.migrated`)).toBe(false);
+    const again = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, "", { loadConfig: () => SLACK_OFF }));
+    expect(JSON.parse(again.stdout)).toEqual({ removed: false });
+  });
+
+  it("drops a carried-over retry token that no longer passes, saving the read token, and says so redacted", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+    const revokedRetry = async (_url: string, init: RequestInit): Promise<Response> => {
+      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+      if (bearer === RETRY) return Response.json({ message: `token ${RETRY} is revoked` }, { status: 401 });
+      return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+    };
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: revokedRetry }));
+    expect(run.code).toBe(0);
+    const saved = JSON.parse(run.stdout);
+    expect(saved).toMatchObject({ saved: true });
+    expect(saved.message).toContain("the stored retry token no longer passes (");
+    expect(saved.message).toContain("and was dropped; paste a new one to restore the CI doctor's retries");
+    expect(output(run)).not.toContain(RETRY);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+
+  });
+
+  it("keeps a carried-over retry token whose check fails on an outage, a timeout or a server error", async () => {
+    const env = scratchEnv();
+    const failures: Array<() => Promise<Response>> = [
+      async () => {
+        throw new Error(`connect ECONNREFUSED for ${RETRY}`);
+      },
+      async () => Response.json({ message: `upstream down for ${RETRY}` }, { status: 503 }),
+      async () => Response.json({ message: "slow down" }, { status: 429 }),
+    ];
+    for (const fail of failures) {
+      writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+      const fetcher = async (_url: string, init: RequestInit): Promise<Response> => {
+        const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+        if (bearer === RETRY) return fail();
+        return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+      };
+      const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+      expect(run.code).toBe(0);
+      const saved = JSON.parse(run.stdout);
+      expect(saved).toMatchObject({ saved: true });
+      expect(saved.message).toContain("the stored retry token could not be checked (");
+      expect(saved.message).toContain("and was kept");
+      expect(output(run)).not.toContain(RETRY);
+      expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN, retryToken: RETRY } });
+    }
+  });
+
+  it("still refuses a pasted retry token that does not pass, storing nothing", async () => {
+    const env = scratchEnv();
+    const { fetcher } = vendors({ scopes: { [RETRY]: ["write_builds", "write_pipelines"] } });
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: RETRY }, { fetcher }));
+    expect(run.code).toBe(1);
+    expect(JSON.parse(run.stdout).message).toContain("the retry token");
+    expect(output(run)).not.toContain(RETRY);
+    expect(existsSync(storedTokenPath("acme-app", "buildkite", env))).toBe(false);
+  });
+
+  it("refuses a Slack token whose scopes leave out chat:write, and accepts one with it, with the legacy bot scope or with no scope header", async () => {
+    const env = scratchEnv();
+    const withScopes = (scopes: string | null) => async (): Promise<Response> =>
+      Response.json({ ok: true, team: "Acme" }, scopes === null ? {} : { headers: { "x-oauth-scopes": scopes } });
+    const lacking = await runStore(
+      ["save", "slack", "--project", "acme-app"],
+      deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: withScopes("channels:read,users:read") }),
+    );
+    expect(lacking.code).toBe(1);
+    expect(JSON.parse(lacking.stdout).message).toBe("the token lacks the chat:write scope, so it cannot post");
+    expect(existsSync(storedTokenPath("acme-app", "slack", env))).toBe(false);
+
+    // A legacy bot token's umbrella `bot` scope posts too.
+    for (const scopes of ["channels:read, chat:write", "bot,incoming-webhook", null]) {
+      const run = await runStore(["test", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: withScopes(scopes) }));
+      expect(run.code).toBe(0);
+      expect(JSON.parse(run.stdout)).toMatchObject({ ok: true });
+    }
+  });
+
+  it("refuses to remove Slack while the checkout still lists it, or its config cannot be read, and keeps the settings", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    writeStored("acme-app", "slack", { token: TOKEN, channel: "C0ACME123" }, env);
+    const listed = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    expect(listed.code).toBe(1);
+    expect(JSON.parse(listed.stdout)).toEqual({
+      ok: false,
+      message: "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again",
+    });
+    expect(readStoredFile("acme-app", "slack", env).kind).toBe("ok");
+
+    const unreadable = await runStore(
+      ["remove", "slack", "--project", "acme-app"],
+      deps(env, "", {
+        loadConfig: () => {
+          throw new Error("/acme/.ralph/config.json: not valid JSON");
+        },
+      }),
+    );
+    expect(unreadable.code).toBe(1);
+    expect(JSON.parse(unreadable.stdout).message).toContain("could not be read");
+    expect(JSON.parse(unreadable.stdout).message).toContain("so the stored settings are kept");
+    expect(readStoredFile("acme-app", "slack", env).kind).toBe("ok");
+
+    // No config file at all: no loop reads the settings, so they go.
+    const missing = await runStore(
+      ["remove", "slack", "--project", "acme-app"],
+      deps(env, "", {
+        loadConfig: () => {
+          throw new Error("cannot read /acme/.ralph/config.json (ENOENT); a project opts in to the harness by committing .ralph/config.json");
+        },
+      }),
+    );
+    expect(JSON.parse(missing.stdout)).toEqual({ removed: true });
+
+    // Other connectors are removed whatever the checkout lists.
+    writeStored("acme-app", "vercel", { token: TOKEN }, env);
+    const vercel = await runStore(["remove", "vercel", "--project", "acme-app"], deps(env, ""));
+    expect(JSON.parse(vercel.stdout)).toEqual({ removed: true });
   });
 });
 

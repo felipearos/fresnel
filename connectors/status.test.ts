@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, parseSlackStatus, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, NOT_CHOSEN_PREFIX, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -28,7 +28,12 @@ interface Fakes {
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
   slack?: SlackStatus | Error;
   dotenv?: ReturnType<ConnectorsDeps["readDotenvFile"]>;
-  stored?: ReturnType<ConnectorsDeps["readStoredToken"]>;
+  /** The store's answer for any name not in `storedBy`. */
+  stored?: ReturnType<ConnectorsDeps["readStoredSecret"]>;
+  /** The store's answer per env name (#162). */
+  storedBy?: Record<string, ReturnType<ConnectorsDeps["readStoredSecret"]>>;
+  /** The connectors whose store file exists, or an error the check throws. */
+  storedFiles?: string[] | Error;
 }
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
@@ -45,7 +50,11 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
     },
     projectId: () => "acme-app",
     readCredential: () => fakes.credential ?? { status: "not-connected", path: "/home/acme/.config/ralph/trackers/acme-app.json" },
-    readStoredToken: () => fakes.stored ?? { kind: "not-connected" },
+    readStoredSecret: (_projectId, name) => fakes.storedBy?.[name] ?? fakes.stored ?? { kind: "not-connected" },
+    storedFileExists: (_projectId, connector) => {
+      if (fakes.storedFiles instanceof Error) throw fakes.storedFiles;
+      return (fakes.storedFiles ?? []).includes(connector);
+    },
     slackStatus: async () => {
       const slack = fakes.slack ?? { kind: "missing", why: "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT" };
       if (slack instanceof Error) throw slack;
@@ -243,6 +252,27 @@ describe("connectorStatuses", () => {
       expect(find(report, "vercel").state).toBe("not-connected");
     });
 
+    it("marks Vercel, Buildkite and Slack stored, in any state, when their store file exists; a failed check is not stored", async () => {
+      const unwatched = config();
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: ["vercel", "buildkite", "slack"] }));
+      for (const id of ["vercel", "buildkite", "slack"]) {
+        expect(find(report, id)).toMatchObject({ state: "not-connected", stored: true });
+        expect(find(report, id).detail.startsWith(NOT_CHOSEN_PREFIX)).toBe(true);
+      }
+      const connected = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: dopplered, storedFiles: ["buildkite"], storedBy: { RALPH_BUILDKITE_READ_TOKEN: { kind: "ok", token: TOKEN } } }),
+      );
+      expect(find(connected, "buildkite")).toMatchObject({ state: "connected", stored: true });
+      expect(find(connected, "vercel").stored).toBeUndefined();
+      expect(find(connected, "sentry").stored).toBeUndefined();
+      const none = await connectorStatuses({ root: ROOT }, deps({ config: unwatched }));
+      for (const id of ["vercel", "buildkite", "slack"]) expect(find(none, id).stored).toBeUndefined();
+      const thrown = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: new Error("EACCES") }));
+      for (const id of ["vercel", "buildkite", "slack"]) expect(find(thrown, id)).toMatchObject({ state: "not-connected" });
+      for (const id of ["vercel", "buildkite", "slack"]) expect(find(thrown, id).stored).toBeUndefined();
+    });
+
     it("reads an absent token as unknown when the project has no secrets runner: the loops' own environment is out of sight", async () => {
       const report = await connectorStatuses({ root: ROOT }, deps({ config: watched }));
       expect(find(report, "buildkite").state).toBe("unknown");
@@ -344,6 +374,19 @@ describe("connectorStatuses", () => {
         expect(find(report, "sentry").state).toBe("not-connected");
       });
 
+      it("connects Vercel and Buildkite from the tokens stored for their env names (#162)", async () => {
+        const storedBy = {
+          RALPH_VERIFIER_VERCEL_TOKEN: { kind: "ok", token: TOKEN },
+          RALPH_BUILDKITE_READ_TOKEN: { kind: "ok", token: TOKEN },
+        } as const;
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, storedBy }));
+        expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
+        expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
+        // Only those two were stored: the sentinel's token is still missing.
+        expect(find(report, "sentry").state).toBe("not-connected");
+        expect(JSON.stringify(report)).not.toContain(TOKEN);
+      });
+
       it("never consults the store over an unread manager", async () => {
         const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: { kind: "unread", why: "doppler timed out" } as SecretRead };
         const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, secrets, stored: { kind: "ok", token: TOKEN } }));
@@ -392,6 +435,14 @@ describe("connectorStatuses", () => {
       // A path with a space still drops the parser's text.
       const spaced = parseSlackStatus(`slack: no Slack settings at /home/acme ops/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
       expect(spaced).toEqual({ kind: "unread", why: "the Slack settings at /home/acme ops/s.json could not be read" });
+    });
+
+    it("reads a stored Slack file the plugin refused or could not read as unread, so the card shows unknown", async () => {
+      const refusedLine = "slack: the stored Slack settings are refused: mode 644 lets other users read it; run chmod 600 /home/acme/x.json\n";
+      expect(parseSlackStatus(refusedLine)).toMatchObject({ kind: "unread" });
+      expect(parseSlackStatus("slack: the stored Slack settings could not be read: EACCES\n")).toMatchObject({ kind: "unread" });
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: parseSlackStatus(refusedLine) }));
+      expect(find(report, "slack")).toMatchObject({ state: "unknown", as: null });
     });
 
     it("follows a run's RALPH_PLUGINS over the config, as plugins.ts does", async () => {
@@ -453,5 +504,31 @@ describe("connectorStatuses", () => {
   it("connects Qodo when the prompt fragment runs qodo-review.ts", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }));
     expect(find(report, "qodo")).toMatchObject({ state: "connected", as: null });
+  });
+
+  it("reads Qodo switched off in the config as not chosen, when the fragment has the step", async () => {
+    const report = await connectorStatuses(
+      { root: ROOT },
+      deps({ config: config({ qodo: { enabled: false } }), fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }),
+    );
+    expect(find(report, "qodo")).toEqual(
+      expect.objectContaining({
+        state: "not-connected",
+        as: null,
+        detail: `${NOT_CHOSEN_PREFIX}the project's config turns Qodo's review wait off (qodo.enabled is false)`,
+      }),
+    );
+  });
+
+  it("says a fragment without the Qodo step does not mention qodo-review.ts", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "No review step here." }));
+    expect(find(report, "qodo").detail).toContain(QODO_NO_STEP);
+  });
+
+  it("names the missing Qodo step over the switch: a fragment without it is a prompt edit even with qodo.enabled false", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ config: config({ qodo: { enabled: false } }), fragment: "No review step here." }));
+    expect(find(report, "qodo")).toMatchObject({ state: "not-connected", as: null });
+    expect(find(report, "qodo").detail).toContain(QODO_NO_STEP);
+    expect(find(report, "qodo").detail).not.toContain("qodo.enabled");
   });
 });

@@ -600,8 +600,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
 - `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
-  — `{ connector, token?, org?, project? }` → `ConnectorTestResult`,
-  `ConnectorSaveResult` or `ConnectorRemoveResult` (#160). Each runs one verb
+  — `{ connector, token?, org?, project?, retryToken?, channel? }` →
+  `ConnectorTestResult`, `ConnectorSaveResult` or `ConnectorRemoveResult`
+  (#160, #162). `connector` is `sentry`, `vercel`, `buildkite` or `slack`;
+  `retryToken` (Buildkite's optional retry token, ≤ 4096 characters) and
+  `channel` (Slack's channel id, ≤ 64) ride on stdin beside the token, and
+  every secret sent is redacted from what comes back. Each runs one verb
   of the host connector store, `connectors/store.ts <verb> <connector>
   --project <id>`, the token on stdin and never in argv; `connector` must be
   one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
@@ -609,9 +613,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok: false, message }`; no response ever holds the token. Local only.
 - `POST /api/settings/connector` `{ tracker: <block> | null }` or
   `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
-  — `ProposeProjectResult` (#161): propose the project's issue tracker
-  (`null` is GitHub issues) or secrets manager as a config PR, exactly one
-  per request (else 400). Validated by `project-config --set-connector --at
+  or `{ slack: boolean }` or `{ qodo: boolean }`
+  — `ProposeProjectResult` (#161, #162): propose the project's issue tracker
+  (`null` is GitHub issues), secrets manager, Slack plugin (on adds `slack` to
+  `plugins`) or Qodo review wait (off writes `qodo.enabled: false`) as a
+  config PR, exactly one per request (else 400; `from` goes only with a
+  tracker or secrets disconnect). Validated by `project-config --set-connector --at
   origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
   carried over there, never set), pushed and linked again like `/api/settings/project`;
   an edit the base branch already resolves to is refused "nothing to change".

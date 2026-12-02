@@ -766,13 +766,21 @@ const SECRETS_RUNNER_KEYS: Record<string, readonly string[]> = { doppler: ["proj
  * tracker is `project-config`'s to say, as a `refused` result in its words.
  */
 export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
-  if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker' and 'secrets'");
+  if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker', 'secrets', 'slack' and 'qodo'");
   const keys = Object.keys(raw).filter((key) => key !== "from");
-  if (keys.length !== 1 || (keys[0] !== "tracker" && keys[0] !== "secrets")) {
-    throw invalid("send exactly one of 'tracker' and 'secrets', and nothing else");
+  if (keys.length !== 1 || !["tracker", "secrets", "slack", "qodo"].includes(keys[0]!)) {
+    throw invalid("send exactly one of 'tracker', 'secrets', 'slack' and 'qodo', and nothing else");
   }
   // `from` names the Connector a disconnect means, so a stale card is refused; only a disconnect carries one.
   const from = raw.from;
+  // Slack and Qodo are a plain on/off: there is no other Connector a stale card could mean.
+  if ("slack" in raw || "qodo" in raw) {
+    const key = "slack" in raw ? "slack" : "qodo";
+    const value = raw[key];
+    if (typeof value !== "boolean") throw invalid(`'${key}' must be true or false`);
+    if (from !== undefined) throw invalid(`'from' does not go with '${key}'`);
+    return key === "slack" ? { slack: value } : { qodo: value };
+  }
   if ("tracker" in raw) {
     const tracker = raw.tracker;
     if (tracker !== null && !isObject(tracker)) throw invalid("'tracker' must be null (GitHub issues) or a tracker block object");

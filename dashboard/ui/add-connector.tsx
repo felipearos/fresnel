@@ -11,12 +11,19 @@
  * Doppler opens the PR writing the secrets runner. Their Disconnect opens the
  * PR taking the block back out; for Linear and Jira the stored credential
  * stays while the loops may still read it, and is removed by a Disconnect
- * once the base branch reads no Linear or Jira tracker. Every decision is in
+ * once the base branch reads no Linear or Jira tracker.
+ *
+ * Vercel, Buildkite and Slack (#162) test and store their token like Sentry;
+ * a Slack the config does not list under plugins then opens the PR listing
+ * it, and its Disconnect opens the PR switching it off, keeping the stored
+ * settings while the loops may still read them; they are removed by a
+ * Disconnect once the base branch has Slack off. GitHub Actions rides on this host's gh login and stores
+ * nothing; Qodo is a switch in the project config. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *
  * A token lives in its form's state only, never drawn back into the page
- * except as the password input's value. Sentry's is cleared after a
- * successful save; a Linear or Jira token stays in the form's draft until the
+ * except as the password input's value. Sentry's, Vercel's, Buildkite's and
+ * Slack's are cleared after a successful save; a Linear or Jira token stays in the form's draft until the
  * dialog closes, since a team pick re-tests with it, and is sent nowhere but
  * the tracker test and save routes.
  */
@@ -40,6 +47,24 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   ALL_SLOTS,
+  afterTokenSave,
+  buildkiteRequest,
+  EMPTY_BUILDKITE,
+  EMPTY_SLACK,
+  GITHUB_ACTIONS_DISCONNECT_NOTICE,
+  GITHUB_ACTIONS_LOGOUT,
+  QODO_OFF_BODY,
+  QODO_ON_BODY,
+  qodoDisconnectNotice,
+  SLACK_OFF_BODY,
+  SLACK_ON_BODY,
+  slackDisconnectNotice,
+  slackSettingsFree,
+  slackProblems,
+  slackRequest,
+  tokenProblems,
+  tokenRemoveNotice,
+  vercelRequest,
   dopplerDisconnectBody,
   EMPTY_SENTRY,
   trackerDisconnectBody,
@@ -372,12 +397,272 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
   );
 }
 
+/** One field of a token form: a password field is cleared once the token is stored. */
+interface TokenFieldSpec<K extends string> {
+  key: K;
+  label: string;
+  hint: string;
+  placeholder: string;
+  type?: "text" | "password";
+}
+
+/**
+ * The Vercel, Buildkite or Slack form: Test, then Connect once a test passed.
+ * Connect stores the token; when the save says the config does not read it
+ * yet (Slack not under plugins), `configBody` opens the PR that does.
+ */
+function TokenAdd<K extends string>({
+  id,
+  name,
+  fields,
+  empty,
+  problems,
+  request,
+  configBody,
+  onBack,
+  onChanged,
+}: {
+  id: string;
+  name: string;
+  fields: TokenFieldSpec<K>[];
+  empty: Record<K, string>;
+  problems: (form: Record<K, string>) => Partial<Record<K, string>>;
+  request: (form: Record<K, string>) => object | null;
+  configBody?: object;
+  onBack: () => void;
+  onChanged: () => void;
+}) {
+  const test = useCommand("/api/connectors/test");
+  const [form, setForm] = useState<Record<K, string>>(empty);
+  const [touched, setTouched] = useState<Set<K>>(new Set());
+  const [tested, setTested] = useState(false);
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [busy, setBusy] = useState<"test" | "connect" | null>(null);
+  const [done, setDone] = useState(false);
+
+  const found = problems(form);
+  const shown = (key: K) => (touched.has(key) ? found[key] : undefined);
+  const touchAll = () => setTouched(new Set(fields.map((field) => field.key)));
+  const edit = (key: K, value: string) => {
+    setForm({ ...form, [key]: value });
+    setTouched(new Set([...touched, key]));
+    // A changed field is a different connection: test it again before storing it.
+    setTested(false);
+  };
+
+  const runTest = async () => {
+    touchAll();
+    const body = request(form);
+    if (body === null) return;
+    setBusy("test");
+    const result = await test.send<ConnectorTestResult>(body);
+    setBusy(null);
+    if (!result.ok) {
+      if (result.error.kind !== "Aborted") setNotice({ tone: "bad", text: noticeText(result.error) });
+      setTested(false);
+      return;
+    }
+    if (result.value === null) {
+      setNotice({ tone: "bad", text: "The server answered nothing" });
+      setTested(false);
+      return;
+    }
+    setNotice(testNotice(result.value));
+    setTested(result.value.ok);
+  };
+
+  const connect = async () => {
+    touchAll();
+    const body = request(form);
+    if (body === null) return;
+    setBusy("connect");
+    try {
+      const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
+      if (!saved.ok || saved.value === null) {
+        setNotice({ tone: "bad", text: saved.ok ? "The server answered nothing" : noticeText(saved.error) });
+        return;
+      }
+      const next = afterTokenSave(name, saved.value);
+      if (next.kind === "refused") {
+        setNotice(next.notice);
+        return;
+      }
+      // Stored: the tokens have done their job in this page.
+      setForm(Object.fromEntries(fields.map((field) => [field.key, field.type === "password" ? "" : form[field.key]])) as Record<K, string>);
+      setDone(true);
+      if (next.kind === "done") {
+        setNotice(next.notice);
+      } else if (configBody === undefined) {
+        setNotice({ tone: "good", text: "Token stored on this host." });
+      } else {
+        const setup = await test.send<ProposeProjectResult>(configBody, {}, CONNECTOR_ROUTE);
+        if (!setup.ok || setup.value === null) {
+          const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
+          setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
+        } else {
+          setNotice(configNotice(name, setup.value, { stored: true }));
+        }
+      }
+      onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id={id} title={`Connect ${name}`} onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          {fields.map((field) => (
+            <Field
+              key={field.key}
+              id={`add-${id}-${field.key}`}
+              label={field.label}
+              hint={field.hint}
+              type={field.type}
+              placeholder={field.placeholder}
+              value={form[field.key]}
+              error={shown(field.key)}
+              onChange={(value) => edit(field.key, value)}
+            />
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} title={test.why ?? undefined} onClick={runTest}>
+              {busy === "test" ? "Testing…" : "Test"}
+            </Button>
+            <Button size="sm" disabled={!tested || busy !== null || test.disabled} title={test.why ?? undefined} onClick={connect}>
+              {busy === "connect" ? "Connecting…" : "Connect"}
+            </Button>
+            <LocalOnlyNote route="/api/connectors/test" />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+const STORED_HERE = "Stored on this host only, never in the project config.";
+
+function VercelAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="vercel"
+      name="Vercel"
+      fields={[{ key: "token", label: "Token", hint: STORED_HERE, placeholder: "Vercel access token", type: "password" }]}
+      empty={{ token: "" }}
+      problems={(form) => tokenProblems(form, "Vercel")}
+      request={(form) => vercelRequest(form.token)}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
+function BuildkiteAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="buildkite"
+      name="Buildkite"
+      fields={[
+        { key: "token", label: "Read token", hint: STORED_HERE, placeholder: "bkua_…", type: "password" },
+        { key: "retryToken", label: "Retry token (optional)", hint: "Only a ci-doctor loop uses it, to retry a flaky job", placeholder: "bkua_…", type: "password" },
+      ]}
+      empty={EMPTY_BUILDKITE}
+      problems={(form) => tokenProblems(form, "Buildkite")}
+      request={buildkiteRequest}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
+function SlackAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="slack"
+      name="Slack"
+      fields={[
+        { key: "token", label: "Bot token", hint: STORED_HERE, placeholder: "xoxb-…", type: "password" },
+        { key: "channel", label: "Channel id", hint: "The channel the loops post to, by id: Slack shows it under the channel's details.", placeholder: "C0123ABCD" },
+      ]}
+      empty={EMPTY_SLACK}
+      problems={slackProblems}
+      request={slackRequest}
+      configBody={SLACK_ON_BODY}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
+/** GitHub Actions: nothing to paste, it reads through this host's gh login; the panel re-reads the card. */
+function GithubActionsAdd({ detail, onBack, refresh }: { detail: string; onBack: () => void; refresh: () => void }) {
+  return (
+    <div className="space-y-4">
+      <FormHead id="github-actions" title="Connect GitHub Actions" onBack={onBack} />
+      <p className="text-sm">
+        GitHub Actions uses this host's <code>gh</code> login; nothing is stored. Run <code>gh auth login</code> on this host, then check again.
+      </p>
+      <p className="text-xs text-muted-foreground">{detail}</p>
+      <Button size="sm" variant="outline" onClick={refresh}>
+        Check again
+      </Button>
+    </div>
+  );
+}
+
+/** Qodo: a switch in the project config, turned on by a setup PR. */
+function QodoAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  const propose = useCommand(CONNECTOR_ROUTE);
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [done, setDone] = useState(false);
+
+  const turnOn = async () => {
+    const result = await propose.send<ProposeProjectResult>(QODO_ON_BODY);
+    if (!result.ok || result.value === null) {
+      if (!result.ok && result.error.kind === "Aborted") return;
+      setNotice({ tone: "bad", text: `The setup PR was not opened: ${result.ok ? "the server answered nothing" : noticeText(result.error)}` });
+      return;
+    }
+    setNotice(configNotice("Qodo", result.value, { stored: false }));
+    if (configSettled(result.value)) setDone(true);
+    onChanged();
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id="qodo" title="Connect Qodo" onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          <p className="text-sm">
+            Turn Qodo's review wait on: a setup PR removes <code>qodo.enabled false</code> from <code>.ralph/config.json</code>.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={propose.disabled || propose.pending} title={propose.why ?? undefined} onClick={turnOn}>
+              {propose.pending ? "Opening…" : "Turn on"}
+            </Button>
+            <LocalOnlyNote route={CONNECTOR_ROUTE} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** What the inline confirm asks before each Disconnect. */
 const CONFIRM: Record<string, string> = {
   sentry: "Remove the token and switch the sentinel off?",
   linear: "Open the PR taking Linear out?",
   jira: "Open the PR taking Jira out?",
   doppler: "Open the PR taking Doppler out of the project config?",
+  vercel: "Remove the stored Vercel token from this host?",
+  buildkite: "Remove the stored Buildkite tokens from this host?",
+  slack: "Open the PR switching Slack off? Its stored settings go once the base branch has it off.",
+  "github-actions": GITHUB_ACTIONS_LOGOUT,
+  qodo: "Open the PR turning Qodo's review wait off?",
 };
 
 /**
@@ -386,8 +671,11 @@ const CONFIRM: Record<string, string> = {
  * refused switch-off keeps the token, so an enabled sentinel never loses it.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
- * Linear or Jira tracker is the credential removed. Doppler: the PR alone,
- * there is no token.
+ * Linear or Jira tracker is the credential removed. Doppler and Qodo: the
+ * PR alone, there is no token. Vercel and Buildkite: the stored token
+ * removed. Slack: the PR switching it off, keeping the stored settings while
+ * it is open; only when the base branch already has Slack off are they
+ * removed. GitHub Actions: a notice, no request.
  */
 function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
@@ -416,10 +704,32 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
     onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
+  const token = async (connector: "vercel" | "buildkite") => {
+    const removed = await remove.send<ConnectorRemoveResult>({ connector });
+    onNotice(tokenRemoveNotice(removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+  };
+  const slack = async () => {
+    const out = await remove.send<ProposeProjectResult>(SLACK_OFF_BODY, {}, CONNECTOR_ROUTE);
+    const result = out.ok ? out.value : null;
+    if (!slackSettingsFree(result)) {
+      onNotice(slackDisconnectNotice(result, null, out.ok ? null : noticeText(out.error)));
+      return;
+    }
+    const removed = await remove.send<ConnectorRemoveResult>({ connector: "slack" });
+    onNotice(slackDisconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+  };
+  const qodo = async () => {
+    const out = await remove.send<ProposeProjectResult>(QODO_OFF_BODY, {}, CONNECTOR_ROUTE);
+    onNotice(qodoDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
+  };
   const run = async () => {
     if (card.id === "sentry") await sentry();
     else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
+    else if (card.id === "vercel" || card.id === "buildkite") await token(card.id);
+    else if (card.id === "slack") await slack();
+    else if (card.id === "qodo") await qodo();
+    else if (card.id === "github-actions") onNotice(GITHUB_ACTIONS_DISCONNECT_NOTICE);
     setConfirming(false);
     onChanged();
   };
@@ -491,7 +801,10 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
   const [adding, setAdding] = useState<{ id: string; name: string } | null>(null);
   const trackerKind = adding?.id === "linear" ? "linear" : adding?.id === "jira" ? "jira" : null;
   const [notice, setNotice] = useState<SaveNotice | null>(null);
-  const cards = filterCards(appCards(view), search, slot);
+  const all = appCards(view);
+  const cards = filterCards(all, search, slot);
+  // The GitHub Actions panel shows the card as the latest read has it, so Check again shows what changed.
+  const addingCard = adding === null ? undefined : all.find((card) => card.id === adding.id);
   const chips = slotChips(view);
 
   const change = (next: boolean) => {
@@ -520,6 +833,16 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
           <TrackerAdd key={trackerKind} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "doppler" ? (
           <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "vercel" ? (
+          <VercelAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "buildkite" ? (
+          <BuildkiteAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "slack" ? (
+          <SlackAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "github-actions" ? (
+          <GithubActionsAdd detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
+        ) : adding?.id === "qodo" ? (
+          <QodoAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : (
           <div className="space-y-4">
             {notice !== null && <SaveBanner notice={notice} />}

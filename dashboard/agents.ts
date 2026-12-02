@@ -1923,8 +1923,10 @@ function trackerUnchanged(edit: Record<string, unknown> | null, base: Record<str
 const CONNECTOR_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira", doppler: "Doppler", dotenv: "dotenv" };
 const connectorName = (id: string): string => CONNECTOR_NAMES[id] ?? id;
 
-/** The tracker or secrets manager a connector edit names, in a PR title's words. */
+/** The tracker, secrets manager or switch a connector edit names, in a PR title's words. */
 function connectorWords(edit: ConnectorConfigEdit): string {
+  if ("slack" in edit) return `Slack notifications → ${edit.slack ? "on" : "off"}`;
+  if ("qodo" in edit) return `Qodo review wait → ${edit.qodo ? "on" : "off"}`;
   if ("tracker" in edit) {
     const kind = edit.tracker === null ? "github" : edit.tracker.kind;
     const name = kind === "linear" ? "Linear" : kind === "jira" ? "Jira" : kind === "github" ? "GitHub issues" : String(kind);
@@ -1935,9 +1937,10 @@ function connectorWords(edit: ConnectorConfigEdit): string {
 }
 
 /**
- * Propose a project's issue tracker or secrets manager (#161) as a config PR,
- * the way `proposeProject` proposes its settings: only `tracker` or `secrets`
- * in `.ralph/config.json` changes, the same Save twice links the PR the first
+ * Propose a project's issue tracker or secrets manager (#161), or its Slack
+ * plugin or Qodo review wait (#162), as a config PR, the way `proposeProject`
+ * proposes its settings: only `tracker`, `secrets`, `plugins` or `qodo` in
+ * `.ralph/config.json` changes, the same Save twice links the PR the first
  * opened, and an edit the base branch already has is refused, not pushed.
  *
  * The comparison is against what `project-config --json` resolves on the base
@@ -1949,7 +1952,12 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
   // project-config (which refuses unknown keys) nor the PR's hash, so the
   // same Disconnect twice still links the PR the first opened.
   const from = "from" in request ? request.from : undefined;
-  const edit: ConnectorConfigEdit = "tracker" in request ? { tracker: request.tracker } as ConnectorConfigEdit : { secrets: request.secrets } as ConnectorConfigEdit;
+  const edit: ConnectorConfigEdit =
+    "tracker" in request
+      ? ({ tracker: request.tracker } as ConnectorConfigEdit)
+      : "secrets" in request
+        ? ({ secrets: request.secrets } as ConnectorConfigEdit)
+        : request;
   // To the millisecond: two proposals in one second would otherwise share a branch.
   const now = new Date();
   const { agents } = deps;
@@ -1960,18 +1968,33 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
   const base = await readBaseConfig(deps, config.value);
   if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
 
-  const key = "tracker" in edit ? "tracker" : "secrets";
+  // Slack and Qodo are switches: unchanged when the base already reads the
+  // asked-for state (absent `plugins` reads off, absent `qodo` reads on).
+  if ("slack" in edit || "qodo" in edit) {
+    const slackOn = (base.value.plugins ?? []).includes("slack");
+    const qodoOn = base.value.qodoEnabled !== false;
+    if ("slack" in edit && edit.slack === slackOn) {
+      return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Slack plugin ${slackOn ? "on" : "off"}`);
+    }
+    if ("qodo" in edit && edit.qodo === qodoOn) {
+      return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Qodo review wait ${qodoOn ? "on" : "off"}`);
+    }
+  }
+
+  // The config key the PR changes: Slack lives in `plugins`.
+  const key = "tracker" in edit ? "tracker" : "secrets" in edit ? "secrets" : "slack" in edit ? "plugins" : "qodo";
   const unchanged =
     "tracker" in edit
       ? base.value.tracker != null && trackerUnchanged(edit.tracker, base.value.tracker)
-      : base.value.secrets != null &&
+      : "secrets" in edit &&
+        base.value.secrets != null &&
         canonicalJson(edit.secrets) === canonicalJson(Object.fromEntries(Object.entries(base.value.secrets).filter(([name]) => name !== "withhold")));
   if (unchanged) return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has this ${key === "tracker" ? "issue tracker" : "secrets manager"}`);
 
   // A disconnect from a card the base branch has moved past would take out
   // the new tracker or runner, not the one the operator clicked: refuse it
   // (not as nothing-to-change, which would free a tracker credential).
-  if (from !== undefined) {
+  if (from !== undefined && ("tracker" in edit || "secrets" in edit)) {
     const current = "tracker" in edit ? base.value.tracker?.kind : base.value.secrets?.runner;
     const rivals: readonly string[] = "tracker" in edit ? ["linear", "jira"] : ["doppler", "dotenv"];
     if (typeof current === "string" && current !== from && rivals.includes(current)) {

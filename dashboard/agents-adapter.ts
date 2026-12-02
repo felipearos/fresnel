@@ -347,6 +347,14 @@ export interface AgentProjectConfig {
    */
   tracker?: Record<string, unknown> | null;
   secrets?: Record<string, unknown> | null;
+  /**
+   * The config's `plugins` list, and whether its Qodo review wait is on
+   * (false only for an explicit `qodo.enabled: false`). Optional as for
+   * `tracker`: only a Slack or Qodo Connectors edit (#162) reads them, to
+   * refuse one that changes nothing; absent reads as `[]` and on.
+   */
+  plugins?: string[];
+  qodoEnabled?: boolean;
 }
 
 /**
@@ -926,6 +934,9 @@ export function parseAgentConfig(result: ExecResult): Read<AgentProjectConfig> {
       worktreeSetup: narrowWorktreeSetup(value.worktreeSetup),
       tracker: isRecord(value.tracker) ? value.tracker : null,
       secrets: isRecord(value.secrets) ? value.secrets : null,
+      plugins: narrowStrings(value.plugins),
+      // Absent means on (project-config resolves it so), so only an explicit `enabled: false` reads off.
+      qodoEnabled: !(isRecord(value.qodo) && value.qodo.enabled === false),
     },
   };
 }

@@ -208,6 +208,14 @@ export interface ProjectConfig {
    */
   plugins?: string[];
   /**
+   * Whether a loop waits for Qodo's review of its pull request
+   * (`review/qodo-review.ts`). Optional in the file and absent means on, so a
+   * project that never names it keeps the wait it always had; `{ "enabled":
+   * false }` makes the tool answer "nothing to wait for" (exit 0), so a prompt
+   * fragment that still runs the step simply proceeds.
+   */
+  qodo: { enabled: boolean };
+  /**
    * Commands the executor's guard (`executor-guard/guard.ts`) refuses on top
    * of its built-in tool knowledge: `refuse` outright, `requireTargets` unless
    * given a narrow file target. Each is a command as typed — `bun run
@@ -857,7 +865,7 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover"] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "qodo"] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1196,6 +1204,17 @@ export function validateProjectConfig(raw: unknown): string[] {
   if ("plugins" in raw) {
     if (!Array.isArray(raw.plugins) || !raw.plugins.every((name) => typeof name === "string" && PLUGIN_NAME.test(name))) {
       problems.push("'plugins' must be an array of plugin names (lowercase kebab-case)");
+    }
+  }
+
+  if ("qodo" in raw) {
+    if (!isObject(raw.qodo)) {
+      problems.push("'qodo' must be an object like { \"enabled\": false }");
+    } else {
+      for (const key of Object.keys(raw.qodo)) {
+        if (key !== "enabled") problems.push(`unknown key 'qodo.${key}'`);
+      }
+      if (typeof raw.qodo.enabled !== "boolean") problems.push("'qodo.enabled' must be true or false");
     }
   }
 
@@ -2990,6 +3009,7 @@ export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH):
       ? { screenshots: resolveScreenshots((raw as { screenshots: Record<string, unknown> }).screenshots) }
       : {}),
     worktreeSetup: resolveWorktreeSetup((raw as { worktreeSetup?: unknown }).worktreeSetup),
+    qodo: { enabled: (raw as { qodo?: { enabled: boolean } }).qodo?.enabled ?? true },
   } as ProjectConfig;
 }
 
@@ -3326,12 +3346,15 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
 /**
  * The keys the dashboard's Connectors page may edit, and only through
  * `--set-connector` (`editConnectors`): which tracker the project reads its
- * issues from, and which secrets manager injects its environment. Kept out of
+ * issues from, which secrets manager injects its environment, whether the
+ * Slack plugin is on (`slack`, a boolean that adds or removes "slack" in
+ * `plugins`) and whether a loop waits for Qodo's review (`qodo`, a boolean
+ * written as the `qodo` block). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo"];
 
 /**
  * The config file with the `tracker` and/or `secrets` block set from
@@ -3342,6 +3365,11 @@ export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets"];
  * its own keys; the existing block's `withhold` is carried over (the
  * Connectors page switches the manager, not which secrets the model never
  * sees), and the old runner's keys the new one does not allow are dropped.
+ * `slack: true` adds "slack" to `plugins` (creating the list, never twice);
+ * `slack: false` removes it, and drops a list it leaves empty only when the
+ * file had no `plugins` key to begin with, so a hand-written `[]` stays.
+ * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
+ * since absent means on. Either refuses a value that is not a boolean.
  * Validated as a whole, so a bad block throws with the read's own message.
  */
 export function editConnectors(text: string, values: unknown, source = CONFIG_RELATIVE_PATH): string {
@@ -3401,6 +3429,32 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     block.withhold = Array.isArray(existing.withhold) ? existing.withhold : [];
     next.secrets = block;
   }
+  if ("slack" in values) {
+    if (typeof values.slack !== "boolean") throw new ProjectConfigError(`'slack' must be true or false; got ${JSON.stringify(values.slack)}`);
+    // A malformed list is left as it is: the whole-file read below refuses it
+    // in its own words rather than this edit silently rewriting it.
+    const plugins = Array.isArray(raw.plugins) ? (raw.plugins as unknown[]) : raw.plugins === undefined ? [] : null;
+    if (plugins !== null) {
+      const list = values.slack
+        ? plugins.includes("slack") ? plugins : [...plugins, "slack"]
+        : plugins.filter((name) => name !== "slack");
+      if (list.length === 0 && !("plugins" in raw)) {
+        const { plugins: _dropped, ...rest } = next;
+        next = rest;
+      } else {
+        next.plugins = list;
+      }
+    }
+  }
+  if ("qodo" in values) {
+    if (typeof values.qodo !== "boolean") throw new ProjectConfigError(`'qodo' must be true or false; got ${JSON.stringify(values.qodo)}`);
+    if (values.qodo) {
+      const { qodo: _removed, ...rest } = next;
+      next = rest;
+    } else {
+      next.qodo = { enabled: false };
+    }
+  }
   const result = `${JSON.stringify(next, null, 2)}\n`;
   parseProjectConfig(result, source);
   return result;
@@ -3421,7 +3475,7 @@ function main(argv: string[]): number {
   const disconnectSentinelMode = mode === "--disconnect-sentinel";
   // Likewise the Settings form's project values and gates.
   const setProject = mode === "--set-project";
-  // And the Connectors page's tracker and secrets blocks.
+  // And the Connectors page's tracker, secrets, Slack and Qodo edits.
   const setConnector = mode === "--set-connector";
   // Three questions about one loop, answered from the same roster lookup: which
   // role it holds, which intake gate that role declares, and how long that
