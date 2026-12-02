@@ -732,15 +732,14 @@ describe("the declared read surfaces are a closed list", () => {
       "sleep.sleep": { script: "loop/project-sleep.ts", args: ["sleep", "--json"] },
       "sleep.wake": { script: "loop/project-sleep.ts", args: ["wake", "--json"] },
       // One entry by slug; the adapter adds only `<slug> --scope <scope>`.
-      "findings.file": { script: "findings.ts", args: ["file"] },
-      "accounts.view": { script: "claude-account.ts", args: ["view", "--json"] },
-      "accounts.add": { script: "claude-account.ts", args: ["add"] },
-      "accounts.remove": { script: "claude-account.ts", args: ["remove"] },
-      "accounts.clear": { script: "claude-account.ts", args: ["clear"] },
-      "accounts.login": { script: "claude-account.ts", args: ["login"] },
-      "accounts.assign": { script: "claude-account.ts", args: ["assign"] },
-      "accounts.unassign": { script: "claude-account.ts", args: ["unassign"] },
-      "connectors.view": { script: "connectors.ts", args: ["--json"] },
+      "findings.file": { script: "review/findings.ts", args: ["file"] },
+      "accounts.view": { script: "runners/claude-account.ts", args: ["view", "--json"] },
+      "accounts.add": { script: "runners/claude-account.ts", args: ["add"] },
+      "accounts.remove": { script: "runners/claude-account.ts", args: ["remove"] },
+      "accounts.clear": { script: "runners/claude-account.ts", args: ["clear"] },
+      "accounts.login": { script: "runners/claude-account.ts", args: ["login"] },
+      "accounts.assign": { script: "runners/claude-account.ts", args: ["assign"] },
+      "accounts.unassign": { script: "runners/claude-account.ts", args: ["unassign"] },
       "connectors.view": { script: "connectors/connectors.ts", args: ["--json"] },
     });
     expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", by: "--by", byPage: "dashboard" });
