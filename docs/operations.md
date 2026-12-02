@@ -3468,7 +3468,7 @@ account home: `CODEX_HOME` (default `~/.codex`) for codex, `CLAUDE_CONFIG_DIR`
 (default `~/.claude`) for claude, each resolved with `readlink -f`, and the
 runner name alone for opencode. While the mark lasts, `delegate.sh`'s preflight
 prints `delegate: <runner> usage limit until <time>` and exits 2 without
-starting the executor, so a limit that lasts weeks costs one refused call an
+starting the executor, so a limit that lasts weeks costs one failed call an
 hour instead of one per slice. Another account of the same runner is not
 affected. The marks live in one per-host JSON file,
 `RALPH_RUNNER_LIMIT_FILE` (default

@@ -488,6 +488,17 @@ describe('a runner usage limit', () => {
     expect(until).toBeLessThanOrEqual(before + 65 * 60_000);
   });
 
+  it('marks the runner even when it reports the limit and still exits 0', () => {
+    const file = limitFile();
+    const run = delegate(
+      fakeOpencode([JSON.stringify({ type: 'error', error: { message: 'You have hit your usage limit.' } })]),
+      { RALPH_RUNNER_LIMIT_FILE: file },
+    );
+
+    expect(run.status).toBe(0);
+    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)).toEqual(['opencode']);
+  });
+
   it('writes no mark when only the assistant or a tool mentions a usage limit', () => {
     const file = limitFile();
     const run = delegate(
@@ -530,7 +541,7 @@ describe('a runner usage limit', () => {
     const configDir = dir('delegate-limit-claude-');
     writeFileSync(
       file,
-      JSON.stringify({ [`claude:${realpathSync(configDir)}`]: { runner: 'claude', account: configDir, until: inMinutes(30), evidence: 'x' } }),
+      JSON.stringify({ [`claude:${realpathSync(configDir)}`]: { runner: 'claude', account: realpathSync(configDir), until: inMinutes(30), evidence: 'x' } }),
     );
     const marker = join(dir('delegate-limit-marker-'), 'ran');
     const run = delegate(fakeClaude([claudeResult()], { execMarker: marker }), {

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { checkLimit, limitKey, main, markLimit, writeLimit } from "./runner-limit";
+import { checkLimit, limitKey, main, MARK_MINUTES, markLimit, writeLimit } from "./runner-limit";
 
 const root = mkdtempSync(join(tmpdir(), "runner-limit-"));
 let counter = 0;
@@ -24,14 +24,13 @@ const now = new Date("2026-12-01T12:00:00Z");
 const account = "/home/acme/.codex-a";
 
 describe("runner-limit mark", () => {
-  it("marks a runner usage-limit signal for about an hour", () => {
+  it("marks a runner usage-limit signal for an hour", () => {
     const { file, signals } = fresh();
     writeFileSync(signals, ["", "not json", signal({ kind: "usage-limit", source: "runner" })].join("\n"));
     const until = markLimit(file, "codex", account, signals, now);
     expect(until).not.toBeNull();
-    const minutes = (Date.parse(until as string) - now.getTime()) / 60_000;
-    expect(minutes).toBeGreaterThanOrEqual(55);
-    expect(minutes).toBeLessThanOrEqual(65);
+    // `now` is injected, so the hour is exact rather than a wall-clock window.
+    expect(Date.parse(until as string) - now.getTime()).toBe(MARK_MINUTES * 60_000);
     const stored = JSON.parse(readFileSync(file, "utf8"));
     expect(stored[limitKey("codex", account)]).toMatchObject({ runner: "codex", account, until });
   });

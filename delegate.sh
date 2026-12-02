@@ -72,8 +72,9 @@ esac
 # The runner ACCOUNT a usage limit is remembered against (#78), not just the
 # runner: loops on one host run on different accounts (`claude-account.ts`,
 # CODEX_HOME), and a limit spent on one must not stop the others. Resolved so
-# two spellings of one directory share a mark; opencode keeps one host-wide
-# credential, so its account is empty.
+# two spellings of one directory share a mark. opencode is keyed on the runner
+# alone, as #78 specifies: its loops share one OpenCode Go login in practice,
+# and a relocated XDG_DATA_HOME store would need its own key.
 case "$RUNNER" in
   codex) LIMIT_ACCOUNT="${CODEX_HOME:-${HOME}/.codex}" ;;
   claude) LIMIT_ACCOUNT="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" ;;
@@ -478,15 +479,20 @@ if [ "$rc" -eq 124 ]; then
   echo "          rather than rewriting what is already in the working tree." >&2
   exit 4
 fi
-if [ "$rc" -ne 0 ]; then
-  # Before `observe`, which may consume the signals file: a runner-sourced
-  # usage-limit signal marks this account for an hour so the next delegations
-  # degrade at the preflight instead of each failing the same way (#78).
-  # Bookkeeping only — it never changes this exit code.
+# Before `observe`, which may consume the signals file: a runner-sourced
+# usage-limit signal marks this account for an hour so the next delegations
+# degrade at the preflight instead of each failing the same way (#78). Run on a
+# clean exit too, in case a runner reports the limit and still exits 0; it only
+# writes when the signal is there. Bookkeeping only — it never changes the exit
+# code, so its stderr goes through (unlike the preflight's quiet `check`).
+mark_limit() {
   limit_until="$(bun "${RALPH_HOME}/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
   if [ -n "${limit_until:-}" ]; then
     echo "delegate: ${RUNNER} hit its usage limit; delegations degrade (exit 2) until ${limit_until}." >&2
   fi
+}
+if [ "$rc" -ne 0 ]; then
+  mark_limit
   observe --exit "$rc" --log "$log" --signals "$signals"
   exit 4
 fi
@@ -509,5 +515,6 @@ done
 # The clean path, and not a formality: an executor that was denied every tool
 # it reached for exits 0 with an empty diff, and the denial is the only thing
 # that explains it. `observe` writes nothing when there is nothing to say.
+mark_limit
 observe --exit 0 --log "$log" --signals "$signals"
 exit 0
