@@ -67,6 +67,13 @@ export interface FollowingPanelView {
   /** When the read was taken; null when none was. */
   readAt: string | null;
   /**
+   * Why the lists below are the last view that read rather than a fresh one:
+   * the latest refresh failed and the adapter kept the earlier view. Null when
+   * the view is fresh. Without it a store that stopped reading would show old
+   * watches as if they were current.
+   */
+  stale: string | null;
+  /**
    * The sentence for an empty store, or null when there is something to show.
    * An empty store is a complete answer, never an error: a verifier that has
    * not been handed a merge yet has nothing to follow.
@@ -153,6 +160,7 @@ const finishedRow = (watch: FollowingWatchView): FollowingFinishedRow => ({
 const degraded = (problem: string, readAt: string | null): FollowingPanelView => ({
   problem,
   readAt,
+  stale: null,
   empty: null,
   inProgress: [],
   finished: [],
@@ -176,6 +184,7 @@ export function followingPanel(data: DashboardOverview, now: Date): FollowingPan
   return {
     problem: null,
     readAt: read.readAt,
+    stale: read.failedAt ? (read.problem ?? "no reason was reported") : null,
     empty: watches.length === 0 ? "nothing is being followed" : null,
     inProgress: watches.filter((watch) => watch.state === "in-progress").map((watch) => progressRow(watch, now)),
     finished: watches.filter((watch) => watch.state === "finished").map(finishedRow),
