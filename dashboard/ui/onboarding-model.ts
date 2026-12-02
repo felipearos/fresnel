@@ -207,10 +207,13 @@ export interface SetupForm {
   /** The Doppler project and config the loops run under; only sent for `doppler`. */
   secretsProject: string;
   secretsConfig: string;
+  /** The 1Password vault and item the loops read; only sent for `1password`. */
+  secretsVault: string;
+  secretsItem: string;
 }
 
 /** The secrets runners the form offers, each one the harness runs (`ralph.sh`'s `RALPH_SECRETS_RUNNER`). */
-export type SecretsChoice = "none" | "dotenv" | "doppler";
+export type SecretsChoice = "none" | "dotenv" | "doppler" | "1password";
 
 const secretsOf = (config: Record<string, unknown>): Record<string, unknown> | null =>
   typeof config.secrets === "object" && config.secrets !== null && !Array.isArray(config.secrets)
@@ -230,6 +233,9 @@ function secretsFromForm(defaults: Record<string, unknown>, form: SetupForm): Re
   if (form.secretsRunner === "dotenv") return { runner: "dotenv", file: form.secretsFile.trim(), withhold };
   if (form.secretsRunner === "doppler") {
     return { runner: "doppler", project: form.secretsProject.trim(), config: form.secretsConfig.trim(), withhold };
+  }
+  if (form.secretsRunner === "1password") {
+    return { runner: "1password", vault: form.secretsVault.trim(), item: form.secretsItem.trim(), withhold };
   }
   if (form.secretsRunner !== "none" && base !== null && base.runner === form.secretsRunner) return base;
   return { runner: form.secretsRunner, withhold };
@@ -325,6 +331,8 @@ export function formFromConfig(config: Record<string, unknown>, { checksRead = t
     secretsFile: text(secretsOf(config)?.file),
     secretsProject: text(secretsOf(config)?.project),
     secretsConfig: text(secretsOf(config)?.config),
+    secretsVault: text(secretsOf(config)?.vault),
+    secretsItem: text(secretsOf(config)?.item),
   };
 }
 

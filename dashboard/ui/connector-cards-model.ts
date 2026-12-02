@@ -45,6 +45,7 @@ export const SECRETS_CARDS: readonly SetupCard<SecretsChoice>[] = [
   { id: "none", name: "No secrets manager", slotTitle: "Secrets", slot: "secrets", choice: "none" },
   { id: "dotenv", name: "dotenv", slotTitle: "Secrets", slot: "secrets", choice: "dotenv" },
   { id: "doppler", name: "Doppler", slotTitle: "Secrets", slot: "secrets", choice: "doppler" },
+  { id: "1password", name: "1Password", slotTitle: "Secrets", slot: "secrets", choice: "1password" },
 ];
 
 /** The tracker the draft holds: always one of the choosable cards. */

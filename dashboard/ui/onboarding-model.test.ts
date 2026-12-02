@@ -190,6 +190,16 @@ describe("the setup form", () => {
     expect(configFromForm(defaults, picked).secrets).toEqual({ runner: "doppler", project: "widget", config: "prd", withhold: [] });
   });
 
+  it("round-trips a 1password block, and writes one with the picked vault and item", () => {
+    const onePassword = { ...defaults, secrets: { runner: "1password", vault: "Ops", item: "acme env", withhold: ["X"] } };
+    const form = formFromConfig(onePassword);
+    expect(form).toMatchObject({ secretsRunner: "1password", secretsVault: "Ops", secretsItem: "acme env" });
+    expect(configFromForm(onePassword, form)).toEqual(onePassword);
+    expect(configFromForm(onePassword, { ...form, secretsRunner: "none" }).secrets).toEqual({ runner: "none", withhold: ["X"] });
+    const picked: SetupForm = { ...formFromConfig(defaults), secretsRunner: "1password", secretsVault: " Ops ", secretsItem: "widget env " };
+    expect(configFromForm(defaults, picked).secrets).toEqual({ runner: "1password", vault: "Ops", item: "widget env", withhold: [] });
+  });
+
   it("passes a runner the form does not offer through unchanged when the choice is left alone", () => {
     const vault = { ...defaults, secrets: { runner: "vault", path: "x", withhold: [] } };
     expect(configFromForm(vault, formFromConfig(vault))).toEqual(vault);
