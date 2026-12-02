@@ -20,7 +20,7 @@
  *   - Jav under `/api/jav*`, which writes only the project's block in the
  *     harness's `jav.json`;
  *   - the project's sleep at `/api/sleep` in `project-sleep-routes.ts`, which
- *     sets or clears its one marker through the harness's `project-sleep.ts`;
+ *     sets or clears its one marker through the harness's `loop/project-sleep.ts`;
  *   - filing one learning as a ticket at `/api/learnings/file` in
  *     `learnings-file-routes.ts`, through the harness's `findings.ts file`;
  *   - adding a project (`POST /api/projects`, `GET /api/github/repos`) and
@@ -96,8 +96,12 @@ import { outputResponse, type Emit, type Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
 import { handleJavRoute } from "./jav-routes";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
+import type { AutomationsAdapter } from "./automations-adapter";
+import { handleAutomationsRoute } from "./automations-routes";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { handleClaudeAccountsRoute } from "./claude-accounts-routes";
+import type { ConnectorsAdapter } from "./connectors-adapter";
+import { handleConnectorsRoute } from "./connectors-routes";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
 import type { LearningsFileAdapter } from "./learnings-file-adapter";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
@@ -139,7 +143,7 @@ import { hostAllowed, isShellPath, isTopLevelPage, PROJECTS_HEALTH_PATH, sameSit
 import { accountPlan, mergeDaily, sumSpend } from "./usage";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
-import { RALPH_HOME, projectRoot } from "../paths";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
 
 interface BunServer {
   hostname: string;
@@ -181,6 +185,13 @@ export interface ProjectScope {
    * on, at `/api/claude-accounts`. Absent, the path is 404.
    */
   claudeAccounts?: ClaudeAccountsAdapter;
+  /**
+   * The project's Connectors and whether each is connected, at
+   * `/api/connectors` (#159), and a Connector's token tested, saved or
+   * removed in the host connector store at `/api/connectors/{test,save,remove}`
+   * (#160). Absent, the paths are 404.
+   */
+  connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is 404. */
   learningsFile?: LearningsFileAdapter;
   /** The Evals tab's runs at `/api/evals*` (#801). Absent, those paths are 404. */
@@ -344,6 +355,12 @@ export interface HandlerOptions {
    */
   onboarding?: Onboarding;
   /**
+   * Automations (`automations.ts`): the machine's scheduled loop actions and
+   * agent prompts, served at the top level under `/api/automations*`, since
+   * one may reach every project. Absent, those paths are not served.
+   */
+  automations?: AutomationsAdapter;
+  /**
    * What agent dispatch runs against for a project. Absent, `/api/agents*` is
    * not served and a start is not gated.
    */
@@ -429,9 +446,11 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   sleep?: ProjectSleepAdapter;
   /** The host's Claude accounts, read and set through the harness's CLI. */
   claudeAccounts?: ClaudeAccountsAdapter;
+  /** The project's Connectors, read, and a token stored, through the harness's CLIs. */
+  connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket through the harness's CLI. */
   learningsFile?: LearningsFileAdapter;
-  /** The project's eval runs, through the harness's `experiments.ts`. */
+  /** The project's eval runs, through the harness's `evals/experiments.ts`. */
   evals?: EvalsAdapter;
   /** The Settings page's gate runs, one runner for every project of the server. */
   gates?: GateRunner;
@@ -467,6 +486,7 @@ function createProjectHandler({
   intake,
   sleep,
   claudeAccounts,
+  connectors,
   learningsFile,
   evals,
   usage,
@@ -504,15 +524,26 @@ function createProjectHandler({
   const forget = (): void => {
     kept = null;
     generation += 1;
+    // The adapter keeps the open-issue list for a TTL; a write may have just
+    // moved a label, so it must be read afresh, not served stale.
+    adapter.invalidate?.();
   };
   // Where and when each adapter read began. The adapter hands an overlapping
   // caller the read already on the wire, so a caller's own start says nothing:
   // a read that began before a write, joined after it, must still carry the
   // write's old generation and its real start, or it would be kept as fresh.
   const origins = new WeakMap<Promise<Runtime>, { startedMs: number; generation: number }>();
-  const readFresh = (): Promise<Runtime> => {
+  const readFresh = (rejoin = true): Promise<Runtime> => {
     const pending = adapter.read();
     let origin = origins.get(pending);
+    if (rejoin && origin !== undefined && origin.generation !== generation) {
+      // The read on the wire began before a write: its claims may show the
+      // labels the write just moved. Wait it out and read once more, rather
+      // than hand a post-write caller the pre-write answer. Once only, so an
+      // adapter that keeps handing back the same promise cannot spin.
+      const again = (): Promise<Runtime> => readFresh(false);
+      return pending.then(again, again);
+    }
     if (origin === undefined) {
       origin = { startedMs: performance.now(), generation };
       origins.set(pending, origin);
@@ -592,6 +623,10 @@ function createProjectHandler({
       }
       if (claudeAccounts !== undefined) {
         const routed = await handleClaudeAccountsRoute(request, pathname, claudeAccounts);
+        if (routed !== null) return routed;
+      }
+      if (connectors !== undefined) {
+        const routed = await handleConnectorsRoute(request, pathname, connectors);
         if (routed !== null) return routed;
       }
       if (learningsFile !== undefined) {
@@ -956,6 +991,7 @@ export function createHandler({
         ...(scope.intake === undefined ? {} : { intake: scope.intake }),
         ...(scope.sleep === undefined ? {} : { sleep: scope.sleep }),
         ...(scope.claudeAccounts === undefined ? {} : { claudeAccounts: scope.claudeAccounts }),
+        ...(scope.connectors === undefined ? {} : { connectors: scope.connectors }),
         ...(scope.learningsFile === undefined ? {} : { learningsFile: scope.learningsFile }),
         ...(scope.evals === undefined ? {} : { evals: scope.evals }),
         ...(agents === undefined ? {} : { agents: () => agents(scope.project) }),
@@ -1031,6 +1067,14 @@ export function createHandler({
     if (shared.onboarding !== undefined) {
       try {
         const routed = await handleProjectsRoute(request, pathname, shared.onboarding);
+        if (routed !== null) return routed;
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    if (shared.automations !== undefined) {
+      try {
+        const routed = await handleAutomationsRoute(request, pathname, shared.automations);
         if (routed !== null) return routed;
       } catch (error) {
         return failure(error);

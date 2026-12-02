@@ -3,34 +3,31 @@
 # host of the live loops.
 #
 # The commands mirror .github/workflows/ci.yml, which stays as a manual-only
-# fallback. Change one, change the other.
+# fallback and always runs the full suite. Change one, change the other.
 #
 # The repository is public. The pipeline must keep "Build pull requests from
 # third-party forked repositories" OFF in Buildkite's GitHub settings: a fork's
 # code would otherwise run on the machine that runs the loops.
 #
-# `$$VAR` defers a variable to the job: a bare `$VAR` is interpolated at upload.
+# Buildkite's settings upload this file through .buildkite/upload.sh, which
+# decides whether the build needs it at all.
 steps:
   - label: ":test_tube: typecheck, lint, test"
     key: test
     agents:
       queue: software-factory
     # One job at a time: the suite is sized for the whole host, and the loops'
-    # own `test` gates run beside it.
+    # own `test` gates run beside it. test.sh holds a host lock as well.
     concurrency: 1
     concurrency_group: software-factory/test
-    timeout_in_minutes: 20
-    command:
-      # The loops push their journal and learnings straight to main, dozens of
-      # times a day (ci.yml's old paths-ignore). Markdown no test reads cannot
-      # change the result, so such a push to main passes without the suite.
-      - |
-        if [ "$$BUILDKITE_PULL_REQUEST" = "false" ] && [ "$$BUILDKITE_BRANCH" = "main" ] \
-          && ! git diff --name-only HEAD~1 HEAD | grep -qvE '^(journal|learnings)/'; then
-          echo "journal/learnings-only push to main: nothing to test"
-          exit 0
-        fi
-        bun install --frozen-lockfile
-        bun run typecheck
-        bun run lint
-        bun run test
+    # Eager, not first-come: upload.sh raises a merge-queue build's priority so
+    # a merge does not wait behind every branch build queued before it, and an
+    # ordered group would release the oldest job regardless.
+    concurrency_method: eager
+    priority: 0
+    # 20 min for the suite, and up to 20 more waiting on the host lock.
+    timeout_in_minutes: 40
+    # A journal/learnings-only push to main never gets this step: upload.sh
+    # uploads nothing for it. A branch runs only the tests its change can reach (ci/test-scope.ts);
+    # main and the merge queue run everything.
+    command: .buildkite/test.sh

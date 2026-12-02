@@ -3,7 +3,7 @@
  * The project's sleep, from the page's side: the adapter against a recording
  * executor (what crosses the process boundary, and how every answer the CLI
  * may give is narrowed), then the route through the real handler. Nothing
- * here spawns: `project-sleep.ts` is the harness's, and is faked by the
+ * here spawns: `loop/project-sleep.ts` is the harness's, and is faked by the
  * executor the way every adapter suite fakes its CLI.
  */
 import { join } from "node:path";
@@ -42,7 +42,7 @@ describe("the sleep adapter", () => {
     expect(calls).toHaveLength(1);
     const { invocation } = calls[0]!;
     expect(invocation.command).toBe("/bin/bun");
-    expect(invocation.args).toEqual([join(HARNESS, "project-sleep.ts"), "status", "--json"]);
+    expect(invocation.args).toEqual([join(HARNESS, "loop/project-sleep.ts"), "status", "--json"]);
     expect(invocation.cwd).toBe(ROOT);
     expect(invocation.env.RALPH_STATE_ROOT).toBe(ROOT);
   });
@@ -57,7 +57,7 @@ describe("the sleep adapter", () => {
       problem: null,
     });
     expect(calls[0]!.invocation.args).toEqual([
-      join(HARNESS, "project-sleep.ts"),
+      join(HARNESS, "loop/project-sleep.ts"),
       "sleep",
       "--json",
       "--why",
@@ -86,7 +86,7 @@ describe("the sleep adapter", () => {
 
   it("declares exactly the three verbs of one script", () => {
     expect(Object.keys(PROJECT_SLEEP_SURFACE).sort()).toEqual(["sleep", "status", "wake"]);
-    expect(new Set(Object.values(PROJECT_SLEEP_SURFACE).map((surface) => surface.script))).toEqual(new Set(["project-sleep.ts"]));
+    expect(new Set(Object.values(PROJECT_SLEEP_SURFACE).map((surface) => surface.script))).toEqual(new Set(["loop/project-sleep.ts"]));
   });
 });
 

@@ -8,7 +8,7 @@
  * write, so the write is enforced HERE, in code, rather than in a sentence of
  * the prompt: the executor guard exists because `rafa #1108` ran the command
  * its brief forbade (`executor-guard/guard.ts`), and the medic's orchestrator
- * is denied a raw `git push` for the same reason (`roles.ts`
+ * is denied a raw `git push` for the same reason (`roles/roles.ts`
  * `orchestratorSettings`, `pr-medic/orchestrator-settings.json`), which leaves
  * this script the one route.
  *
@@ -50,9 +50,9 @@ import {
   type DiffGuardConfig,
 } from "../executor-guard/diff-guard";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
-import { projectRoot } from "../paths";
-import { loadProjectConfig, type RosterEntry } from "../project-config";
-import type { Role } from "../roles";
+import { projectRoot } from "../loop/paths";
+import { loadProjectConfig, type RosterEntry } from "../loop/project-config";
+import type { Role } from "../roles/roles";
 import { nearestConfig } from "../ci-doctor/verify";
 import { liveUnattendedRunner, readUnattended, type Unattended } from "./adoption";
 
@@ -130,7 +130,7 @@ export function ownerOf(branch: string, roster: readonly RosterEntry[]): string 
  * the pull request minutes ago, and a draft, a close or an operator push since
  * then each mean the medic is no longer working on what it thinks it is.
  *
- * The loop-prefix check is made AGAIN although `project-config.ts` already
+ * The loop-prefix check is made AGAIN although `loop/project-config.ts` already
  * refuses a `branches` glob that overlaps a loop prefix: that validator guards
  * the config, this guards the push, and a second loop added to the roster
  * after the medic started is exactly the case where only the second holds.

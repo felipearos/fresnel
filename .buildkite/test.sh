@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The test step (.buildkite/pipeline.yml): typecheck, lint, then the tests.
+# main and the merge queue run the full suite, decided here and not by the
+# selector, so a change to the selector cannot narrow the gate that tests it.
+# Any other branch runs what ci/test-scope.ts says its change can reach.
+set -euo pipefail
+
+# One suite at a time on this host, whatever Buildkite dispatches. The step's
+# concurrency group should already ensure it, but with two agents Buildkite
+# twice started two test jobs in the same second (builds 96/97, 100/101), and
+# the pair starved each other into timeouts. A second job waits here instead.
+# Every command below gets `9>&-`: a process a test leaves behind must not
+# inherit the lock and hold it after the job.
+lock="${FRESNEL_CI_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/fresnel-ci-test.lock}"
+exec 9>"$lock"
+if ! flock -n 9; then
+  echo "--- waiting for the suite already running on this host"
+  flock -w 1200 9 || { echo "the lock was held for 20 minutes; giving up" >&2; exit 1; }
+fi
+
+bun install --frozen-lockfile 9>&-
+bun run typecheck 9>&-
+bun run lint 9>&-
+
+case "${BUILDKITE_BRANCH:-}" in
+  main | mergify/merge-queue/*)
+    echo "--- full suite: ${BUILDKITE_BRANCH} gates main"
+    bun run test 9>&-
+    exit 0
+    ;;
+esac
+
+git fetch -q origin main 9>&-
+base=$(git merge-base HEAD FETCH_HEAD)
+# Captured first, so a failing selector fails the step instead of an empty scope.
+out=$(bun ci/test-scope.ts "$base" 9>&-)
+mapfile -t scope <<<"$out"
+
+if [ "${scope[0]}" = "full" ]; then
+  echo "--- full suite: ${scope[1]}"
+  bun run test 9>&-
+elif [ "${scope[0]}" = "affected" ] && [ "${#scope[@]}" -gt 1 ]; then
+  echo "--- affected tests since ${base:0:8}: $(( ${#scope[@]} - 1 )) paths, then what imports them"
+  printf '  %s\n' "${scope[@]:1}"
+  bun x vitest related --run "${scope[@]:1}" 9>&-
+else
+  echo "ci/test-scope.ts printed no scope: $out" >&2
+  exit 1
+fi

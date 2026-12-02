@@ -1,7 +1,7 @@
 {
   "asOf": "2026-12-01",
   "since": "2026-08-18",
-  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/software-factory, felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3. Qodo: qodo read pr-review-session findings for every merged PR of felipearos/software-factory.",
+  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/fresnel (formerly software-factory), felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3. Qodo: qodo read pr-review-session findings for every merged PR of felipearos/software-factory.",
   "total": 1262,
   "months": [
     { "label": "Aug", "merged": 48 },

@@ -6,7 +6,7 @@
  * connected", which callers treat as a degraded tracker (wait and retry), not
  * as a crash. A local tracker is a file on the host and needs none.
  */
-import type { ProjectConfig, TrackerConfig } from "../project-config";
+import type { ProjectConfig, TrackerConfig } from "../loop/project-config";
 import { readCredential, type TrackerCredential } from "./credentials";
 import { createGithubTracker, type GithubTrackerOptions } from "./github";
 import { createJiraTracker } from "./jira";

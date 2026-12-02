@@ -7,10 +7,10 @@ import { writeFileSync, mkdirSync, cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { fetchFromTracker, renderSpec } from "../issue-spec";
-import { checkTrackerLabels } from "../preflight";
-import { currentProjectId } from "../project-id";
-import { scratchDir } from "../test-scratch";
+import { fetchFromTracker, renderSpec } from "../review/issue-spec";
+import { checkTrackerLabels } from "../loop/preflight";
+import { currentProjectId } from "../loop/project-id";
+import { scratchDir } from "../test-support/test-scratch";
 import { writeCredential } from "./credentials";
 import { createFakeTracker } from "./fake";
 import { keyedProjectTracker, projectTrackerConfig } from "./project";

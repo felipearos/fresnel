@@ -463,7 +463,7 @@ describe("reading the control record", () => {
 
   it("makes only the status read", async () => {
     const recorder = createRecordingExecutor().on(
-      { command: "bun", args: ["/cli/controls.ts", "status", "--json"] },
+      { command: "bun", args: ["/cli/loop/controls.ts", "status", "--json"] },
       { status: 0, stdout: JSON.stringify(record()), stderr: "" },
     );
     const result = await readControlStatus(adapterOver(recorder.exec));

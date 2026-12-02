@@ -25,7 +25,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type BlockReason } from '../block-reason';
+import { type BlockReason } from '../claims/block-reason';
 import {
   claimLease,
   DEFAULT_LEASE_SECONDS,
@@ -34,8 +34,8 @@ import {
   RECONNECT_GRACE_SECONDS,
   writeLeaseStore,
   type LeaseStore,
-} from '../claim-lease';
-import { DEFAULT_JAV, routeByDifficulty, type JavConfig } from '../jav';
+} from '../claims/claim-lease';
+import { DEFAULT_JAV, routeByDifficulty, type JavConfig } from '../models/jav';
 import { cleanupFixtures, scratchProject, writeProjectConfig } from '../dashboard/fixtures';
 
 import {
@@ -108,12 +108,12 @@ import {
 } from './next-tasks';
 import { RateLimitedError } from './github-rate-limit';
 import { createGithubTracker } from '../tracker/github';
-import { decide, frontierOutcome } from '../frontier-gate';
-import type { IssueComment } from '../block-reason';
+import { decide, frontierOutcome } from './frontier-gate';
+import type { IssueComment } from '../claims/block-reason';
 import type { BranchClaim } from './branch-claims';
-import { UNBLOCK_MARKER_OP, formatTriageMarker, triageBodyHash, type TriageOutcome } from '../triage-marker';
-import { subprocessSuite } from '../test-timeouts';
-import { park as parkIn, withStore, type ListedPark } from '../park-store';
+import { UNBLOCK_MARKER_OP, formatTriageMarker, triageBodyHash, type TriageOutcome } from '../triage/triage-marker';
+import { subprocessSuite } from '../test-support/test-timeouts';
+import { park as parkIn, withStore, type ListedPark } from '../claims/park-store';
 
 // The scratch projects this file registers with the fixtures; nothing drains
 // them unless the suite says so (#271).
@@ -4087,7 +4087,7 @@ describe('reclaiming an expired lease', () => {
       expect(leaseStatus(lease, { nowMs: late })).toBe('slow');
 
       // The supervisor's heartbeat, one pulse, resolving the same store.
-      const beat = spawnSync(bun, [join(__dirname, '..', 'claim-lease.ts'), 'heartbeat'], {
+      const beat = spawnSync(bun, [join(__dirname, '..', 'claims/claim-lease.ts'), 'heartbeat'], {
         encoding: 'utf8',
         cwd: f.root,
         env: {

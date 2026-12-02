@@ -40,7 +40,7 @@ export type Snapshot = {
 };
 
 const SIZE = 1200;
-const REPO = "github.com/<br>felipearos/software-factory";
+const REPO = "github.com/<br>felipearos/fresnel";
 
 const BASE_CSS = `
 :root { --bg:#0b0b0c; --panel:#141416; --line:#26262a; --text:#ededee; --muted:#8b8b92; --accent:#7c9cff; --dim:#3b4670; --gate:#4fd1a5; --warn:#f2b866; }
@@ -92,7 +92,7 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
 .projects { display:flex; gap:44px; }
 .p b { display:block; font-family:'JetBrains Mono', monospace; font-size:34px; font-weight:600; }
 .p span { font-size:22px; color:var(--muted); }`,
-      `<div class="kicker">Software Factory · since ${day(d.since)}</div>
+      `<div class="kicker">Fresnel · since ${day(d.since)}</div>
 <div class="big">${n(d.total)}</div>
 <div class="sub">tickets merged by agents <span>· ${d.projects.length} codebases</span></div>
 <div class="chart">${cols}${projected}</div>
@@ -121,7 +121,7 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
 .chip { font-family:'JetBrains Mono', monospace; font-size:20px; border:1px solid var(--line); border-radius:999px; padding:8px 16px; }
 .legend { display:flex; gap:22px; font-size:19px; color:var(--muted); }
 .dot { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:8px; vertical-align:middle; }`,
-      `<div class="kicker">Software Factory · how a ticket ships</div>
+      `<div class="kicker">Fresnel · how a ticket ships</div>
 <h1>Not one agent in a loop.<br>A crew with one job each.</h1>
 <div class="flow">
 <div class="step you"><div class="who">me</div><div class="what">Decide what's worth building <span>· file the issue</span></div></div><div class="arrow"></div>
@@ -152,7 +152,7 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
 .track { flex:1; height:44px; background:var(--panel); border-radius:8px; overflow:hidden; }
 .fill { height:100%; background:var(--accent); border-radius:8px; }
 .v { width:80px; text-align:right; font-size:30px; font-weight:600; }`,
-      `<div class="kicker">Software Factory · the coders</div>
+      `<div class="kicker">Fresnel · the coders</div>
 <div class="big">${d.coders.length}</div>
 <div class="sub">coding agents <span>· one backlog, never the same ticket</span></div>
 <div class="rows">${rows}</div>
@@ -178,7 +178,7 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
 .lab div { flex:1; font-family:'JetBrains Mono', monospace; font-size:18px; color:var(--muted); }
 .leg { margin-top:28px; display:flex; gap:34px; font-size:22px; color:var(--muted); }
 .dot { display:inline-block; width:14px; height:14px; border-radius:3px; margin-right:10px; vertical-align:middle; }`,
-      `<div class="kicker">Software Factory · when tickets merge</div>
+      `<div class="kicker">Fresnel · when tickets merge</div>
 <div class="big">${Math.round((100 * outside) / total)}%</div>
 <div class="sub">merged outside working hours <span>· it never clocks out</span></div>
 <div class="chart">${bars}</div><div class="lab">${labels}</div>
@@ -205,7 +205,7 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
 .r .t { flex:1; height:26px; background:var(--panel); border-radius:6px; overflow:hidden; }
 .r .f { height:100%; background:var(--accent); border-radius:6px; }
 .r .v { width:60px; text-align:right; font-family:'JetBrains Mono', monospace; font-size:24px; }`,
-      `<div class="kicker">Software Factory · the review gate</div>
+      `<div class="kicker">Fresnel · the review gate</div>
 <div class="big">${Math.round((100 * q.fixed) / q.findings)}%</div>
 <div class="sub">of Qodo's findings fixed <span>· ${n(q.fixed)} of ${n(q.findings)}</span></div>
 <div class="grid">

@@ -1,7 +1,7 @@
 /**
  * The setup form's Tracker section (felipearos/ralph#338): where a project's
  * tickets live. GitHub issues need nothing here. For Linear or Jira the
- * operator pastes a token and presses Connect, which asks `tracker.ts` what
+ * operator pastes a token and presses Connect, which asks `tracker/tracker.ts` what
  * the token can see and, when it is accepted, stores it on this host for the
  * loops in the same step. The connection then folds into one summary line,
  * and the team or project and the two workflow states are picked from what

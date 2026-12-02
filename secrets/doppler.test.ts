@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { scratchDir } from "../test-scratch";
-import { subprocessSuite } from "../test-timeouts";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { secretSourceContract } from "./contract";
 import { FIXTURE_VALUE, writeFakeDoppler } from "./doppler-fixture";
 import { dopplerSource, MAX_WHY_CHARS, type ProcessRunner, type RunResult } from "./source";

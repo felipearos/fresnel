@@ -147,8 +147,19 @@ export const ACME_SHOP: CrewSpec = {
   firstBuild: 5001,
 };
 
-/** The roster as the project config would list it: the coders, then each supporting role the project has. */
-function rosterOf(spec: CrewSpec): RosterLoop[] {
+/** An operator's roster edit on a crew project, at simulated ms `at` (#104). */
+export interface RosterChange {
+  at: number;
+  name: string;
+  change: "add" | "remove";
+}
+
+/** The supporting roles' names the project has, in roster order. */
+const supportOf = (spec: CrewSpec): string[] =>
+  [spec.medic, spec.doctor, spec.triager, spec.sentinel, spec.verifier].filter((name): name is string => name !== null);
+
+/** The roster as the project config would list it: the coders on it now, then each supporting role the project has. */
+function rosterOf(spec: CrewSpec, coders: readonly string[]): RosterLoop[] {
   const roles: [string | null, RosterLoop["role"]][] = [
     [spec.medic, "pr-medic"],
     [spec.doctor, "ci-doctor"],
@@ -157,7 +168,7 @@ function rosterOf(spec: CrewSpec): RosterLoop[] {
     [spec.verifier, "verifier"],
   ];
   return [
-    ...spec.coders.map((name): RosterLoop => ({ name, role: "coder" })),
+    ...coders.map((name): RosterLoop => ({ name, role: "coder" })),
     ...roles.filter(([name]) => name !== null).map(([name, role]): RosterLoop => ({ name: name!, role })),
   ];
 }
@@ -232,6 +243,8 @@ interface Ticket {
   /** The claim order across every coder: the PR number and the main-red draw follow it. */
   seq: number;
   coder: string;
+  /** The coder's position: a name removed and added again is a new coder with a new one. */
+  position: number;
   /** The coder's own count of tickets before this one. */
   index: number;
   issue: Issue;
@@ -292,8 +305,12 @@ function ticketDraws(spec: CrewSpec, seed: number, position: number, index: numb
 
 interface Simulation {
   units: TriageUnit[];
-  /** Every claim, in claim order. */
+  /** Every claim, in claim order, less those a coder's removal dropped. */
   tickets: Ticket[];
+  /** The claims a coder's removal dropped, with when: their PR builds that had started keep their build numbers. */
+  dropped: { ticket: Ticket; at: number }[];
+  /** The coders on the roster at `elapsed`, in roster order: the spec's, then those added since. */
+  coders: { name: string; position: number; joinedAt: number }[];
   sightings: Sighting[];
   incidents: Incident[];
   /** Each ticket's main red, by its `seq`: the one it caused. */
@@ -339,7 +356,7 @@ export function book(busy: Busy, at: number, length: number): number {
   return start;
 }
 
-function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
+function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readonly RosterChange[]): Simulation {
   // The open issues live in sets of their own, so a claim never scans every
   // issue ever filed: over 240 simulated hours several coders file thousands.
   const ready: Issue[] = [];
@@ -393,8 +410,29 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
   let triageFreeAt = 0;
   // The one medic fixes one red PR at a time; a coder without one fixes its own, which is serial already.
   const medicBusy: Busy = [];
-  const coders = spec.coders.map((name, position) => ({ name, position, freeAt: 0, taken: 0, draws: ticketDraws(spec, seed, position, 0) }));
+  interface Coder {
+    name: string;
+    position: number;
+    freeAt: number;
+    taken: number;
+    draws: ReturnType<typeof ticketDraws>;
+    /** Its newest claim, which a removal drops if it is still in flight. */
+    last: Ticket | null;
+    /** When it joined: 0 for the spec's own coders, the start's time for one added since. */
+    joinedAt: number;
+  }
+  const coderOf = (name: string, position: number, freeAt: number): Coder => ({ name, position, freeAt, taken: 0, draws: ticketDraws(spec, seed, position, 0), last: null, joinedAt: freeAt });
+  // Only the coders on the roster: a removed one leaves this list and claims nothing more.
+  let coders: Coder[] = spec.coders.map((name, position) => coderOf(name, position, 0));
   let nextSighting = 0;
+  // The roster edits whose time has come, in time order (a stable sort keeps the operator's order on a tie).
+  const edits = changes.filter((change) => change.at <= elapsed).sort((left, right) => left.at - right.at);
+  let nextEdit = 0;
+  const support = new Set(supportOf(spec));
+  let added = 0;
+  // The claim count, not `tickets.length`: a dropped claim's PR number is spent, never handed out again.
+  let claims = 0;
+  const dropped = new Map<Ticket, number>();
 
   for (;;) {
     const sentinelAt = nextSighting < sightings.length ? sightings[nextSighting]!.observedAt + FILE_MS : Infinity;
@@ -416,10 +454,33 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
         coder = candidate;
       }
     }
-    const at = Math.min(sentinelAt, triageAt, coderAt);
+    const editAt = nextEdit < edits.length ? edits[nextEdit]!.at : Infinity;
+    const at = Math.min(editAt, sentinelAt, triageAt, coderAt);
     if (!(at <= elapsed)) break;
 
-    if (sentinelAt === at) {
+    // An edit goes first on a tie: a coder removed at `at` claims nothing at
+    // `at`, and one added at `at` still waits its idle draw before its first.
+    if (editAt === at) {
+      const edit = edits[nextEdit++]!;
+      const current = coders.find((entry) => entry.name === edit.name);
+      if (edit.change === "add") {
+        // A name already on the roster stays as it is; a returning one is a new coder, drawing from a stream no one else used.
+        if (current === undefined && !support.has(edit.name)) coders.push(coderOf(edit.name, spec.coders.length + added++, at));
+      } else if (current !== undefined) {
+        coders = coders.filter((entry) => entry !== current);
+        const held = current.last;
+        if (held !== null && held.mergeAt > at) {
+          // The ticket in flight goes as if never claimed: its issue is ready again now, for another coder.
+          dropped.set(held, at);
+          if (held.red && spec.medic !== null) {
+            const span = medicBusy.findIndex((entry) => entry.startAt === held.mediStartAt && entry.endAt === held.mediEndAt);
+            if (span !== -1) medicBusy.splice(span, 1);
+          }
+          held.issue.readyAt = at;
+          insertReady(held.issue);
+        }
+      }
+    } else if (sentinelAt === at) {
       const sighting = sightings[nextSighting++]!;
       // The sentinel files a diagnosed ticket: ready as it lands.
       const issue = file(at, `Production error: ${sighting.title}`);
@@ -453,8 +514,10 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
       const mediEndAt = mediStartAt + draws.mediWork;
       const greenAt = draws.red ? mediEndAt + draws.retest : prOpenAt + draws.greenTesting;
       const mergeAt = greenAt + draws.green;
-      const seq = tickets.length;
-      tickets.push({ seq, coder: coder!.name, index: coder!.taken, issue: pick, pr: spec.firstPr + seq, claimAt: at, phaseAt, prOpenAt, red: draws.red, failAt, mediStartAt, mediEndAt, greenAt, mergeAt, test: draws.test });
+      const seq = claims++;
+      const ticket: Ticket = { seq, coder: coder!.name, position: coder!.position, index: coder!.taken, issue: pick, pr: spec.firstPr + seq, claimAt: at, phaseAt, prOpenAt, red: draws.red, failAt, mediStartAt, mediEndAt, greenAt, mergeAt, test: draws.test };
+      tickets.push(ticket);
+      coder!.last = ticket;
       coder!.freeAt = mergeAt;
       coder!.taken += 1;
       coder!.draws = ticketDraws(spec, seed, coder!.position, coder!.taken);
@@ -465,6 +528,9 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
     }
   }
 
+  // One pass at the end, not a splice per removal: over a long visit there are thousands of tickets.
+  const kept = dropped.size === 0 ? tickets : tickets.filter((ticket) => !dropped.has(ticket));
+
   // After a merge main goes red now and then: the third merge always, so it shows early. Only a ci-doctor's project watches main.
   // Walked in MERGE order, not claim order: with several coders the two
   // differ, and a merge only ever lands after every earlier one, so an
@@ -473,7 +539,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
   const incidentOf = new Map<number, Incident>();
   const heldBy = new Map<number, Incident>();
   if (spec.doctor !== null) {
-    const merges = tickets.filter((ticket) => ticket.mergeAt <= elapsed).sort((left, right) => left.mergeAt - right.mergeAt || left.seq - right.seq);
+    const merges = kept.filter((ticket) => ticket.mergeAt <= elapsed).sort((left, right) => left.mergeAt - right.mergeAt || left.seq - right.seq);
     merges.forEach((ticket, position) => {
       const open = incidents.at(-1);
       // While main is red, a merge cannot break it again: its main build
@@ -498,7 +564,18 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number): Simulation {
     });
   }
 
-  return { units, tickets, sightings, incidents, incidentOf, heldBy, ready, untriaged };
+  return {
+    units,
+    tickets: kept,
+    dropped: [...dropped].map(([ticket, at]) => ({ ticket, at })),
+    coders: coders.map(({ name, position, joinedAt }) => ({ name, position, joinedAt })),
+    sightings,
+    incidents,
+    incidentOf,
+    heldBy,
+    ready,
+    untriaged,
+  };
 }
 
 /** The PR's CI state at `at`, or null before it opens. */
@@ -551,39 +628,64 @@ interface BuildSpec {
   incident: Incident | null;
   /** The incident this main build fixes, so the case can name its build. */
   fixes: Incident | null;
+  /** A dropped claim's build: it holds its number, so later builds keep theirs, but is never shown. */
+  cancelled?: true;
+  /**
+   * The tie-break between builds that started in the same millisecond. A dropped claim's builds are
+   * pushed after the retained ones, so list order alone would renumber a tie when a coder is removed;
+   * this order is the one the claims had before any removal (seed, PR builds by claim, main builds).
+   */
+  order: number;
+}
+
+/**
+ * Numbers the builds started so far in start order: a later build only ever starts later, so a number
+ * never moves. A tie in start time falls to `order`, never to list position, which a coder's removal changes.
+ */
+export function numberBuilds<T extends { startedAt: number; order: number }>(specs: readonly T[], elapsed: number, firstBuild: number): (T & { number: number })[] {
+  const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt || left.order - right.order);
+  return started.map((spec, position) => ({ ...spec, number: firstBuild + position }));
 }
 
 /** The raw ci-health store (version 1) the project's ci-doctor keeps, as `foldCiHealth` reads it. */
 function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: number, stamp: (simMs: number) => string, nowMs: number): unknown {
   const base = project.baseBranch;
   const specs: BuildSpec[] = [
-    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null, fixes: null },
+    { startedAt: -30 * MINUTE, finishedAt: -20 * MINUTE, passed: true, branch: base, pr: null, test: null, incident: null, fixes: null, order: -1 },
   ];
+  // A claim's first PR build, then its second; every main build sorts after every PR build, in push order.
+  const prOrder = (ticket: Ticket, phase: 0 | 1): number => ticket.seq * 2 + phase;
+  const MAIN_ORDER = Number.MAX_SAFE_INTEGER / 2;
   for (const ticket of sim.tickets) {
     const branch = branchOf(ticket);
     if (ticket.red) {
-      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null, fixes: null });
-      specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
+      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.failAt, passed: false, branch, pr: ticket.pr, test: ticket.test, incident: null, fixes: null, order: prOrder(ticket, 0) });
+      specs.push({ startedAt: ticket.mediEndAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null, order: prOrder(ticket, 1) });
     } else {
-      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
+      specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null, order: prOrder(ticket, 0) });
     }
   }
+  // A dropped claim's PR builds that started before the drop keep their numbers; they are counted, never listed.
+  for (const { ticket, at } of sim.dropped) {
+    const branch = branchOf(ticket);
+    if (ticket.prOpenAt <= at) specs.push({ startedAt: ticket.prOpenAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true, order: prOrder(ticket, 0) });
+    if (ticket.red && ticket.mediEndAt <= at) specs.push({ startedAt: ticket.mediEndAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true, order: prOrder(ticket, 1) });
+  }
+  let mainOrder = MAIN_ORDER;
   for (const ticket of sim.tickets) {
     if (ticket.mergeAt > elapsed) continue;
     const caused = sim.incidentOf.get(ticket.seq) ?? null;
     const incident = caused ?? sim.heldBy.get(ticket.seq) ?? null;
     const held = sim.heldBy.get(ticket.seq);
     const finishedAt = caused?.redAt ?? (held === undefined ? ticket.mergeAt + MAIN_BUILD_MS : Math.max(ticket.mergeAt + MAIN_BUILD_MS, held.redAt));
-    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident, fixes: null });
+    specs.push({ startedAt: ticket.mergeAt, finishedAt, passed: incident === null, branch: base, pr: null, test: incident?.test ?? null, incident, fixes: null, order: mainOrder++ });
     if (caused !== null) {
-      specs.push({ startedAt: caused.fixAt - MAIN_BUILD_MS, finishedAt: caused.fixAt, passed: true, branch: base, pr: null, test: null, incident: null, fixes: caused });
+      specs.push({ startedAt: caused.fixAt - MAIN_BUILD_MS, finishedAt: caused.fixAt, passed: true, branch: base, pr: null, test: null, incident: null, fixes: caused, order: mainOrder++ });
     }
   }
-  // Numbered in start order among the builds started so far: a later build only ever starts later, so a number never moves.
-  const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt);
-  const numbered = started.map((spec, position) => ({ ...spec, number: project.firstBuild + position }));
+  const numbered = numberBuilds(specs, elapsed, project.firstBuild);
   const fixBuild = new Map<Incident, number>(numbered.filter((spec) => spec.fixes !== null).map((spec) => [spec.fixes!, spec.number]));
-  const finished = numbered.filter((spec) => spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
+  const finished = numbered.filter((spec) => spec.cancelled !== true && spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
 
   const builds = finished
     .filter((spec) => spec.finishedAt > elapsed - 3 * DAY_MS)
@@ -697,13 +799,17 @@ function projectSeed(spec: CrewSpec, seed: number): number {
   return hash;
 }
 
-/** The project's facts at real time `nowMs`, `elapsed` simulated ms into a world of `seed`. */
-export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: number): DemoProjectFacts {
+/**
+ * The project's facts at real time `nowMs`, `elapsed` simulated ms into a
+ * world of `seed`, with the operator's roster `changes` applied as their
+ * times come (#104); without any, the spec's crew as it always was.
+ */
+export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: number, changes: readonly RosterChange[] = []): DemoProjectFacts {
   const stamp = stamperOf(elapsed, nowMs);
   const now = stamp(elapsed);
-  const sim = simulate(spec, projectSeed(spec, seed), elapsed);
+  const sim = simulate(spec, projectSeed(spec, seed), elapsed, changes);
   const { tickets, units, sightings, incidents } = sim;
-  const roster = rosterOf(spec);
+  const roster = rosterOf(spec, sim.coders.map((coder) => coder.name));
   const base = spec.baseBranch;
   /** A ticket as a person reads it on the project's tracker: `#12`, `POC-12`. PRs stay `#n`: they are GitHub's everywhere. */
   const ref = (number: number): string => `${spec.tracker.prefix}${number}`;
@@ -714,8 +820,14 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
   /** When the verifier finishes a merge's check-in number `index`: the minute of work its loop shows, then the result. */
   const checkInEnd = (ticket: Ticket, index: number): number => checkIns.get(ticket)![index]! + CHECK_IN_MS;
   const lastCheckIn = CHECK_INS.length - 1;
-  const byCoder = new Map<string, Ticket[]>(spec.coders.map((name) => [name, []]));
-  for (const ticket of tickets) byCoder.get(ticket.coder)!.push(ticket);
+  // By position, not name: every coder that ever claimed, a removed one and a name added back included.
+  const byCoder = new Map<number, Ticket[]>();
+  for (const ticket of tickets) {
+    const own = byCoder.get(ticket.position);
+    if (own === undefined) byCoder.set(ticket.position, [ticket]);
+    else own.push(ticket);
+  }
+  const ticketsOf = (position: number): Ticket[] => byCoder.get(position) ?? [];
 
   /* ------------------------------------------------------------ journal */
   const entries: { at: number; issue: number; loop: string; title: string; outcome: string }[] = [
@@ -758,8 +870,8 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     branch: string | null;
   }
   const coderStates: CoderState[] = [];
-  const coderLoops: RuntimeLoop[] = spec.coders.map((name) => {
-    const own = byCoder.get(name)!;
+  const coderLoops: RuntimeLoop[] = sim.coders.map(({ name, position, joinedAt }) => {
+    const own = ticketsOf(position);
     const lastTicket = own.at(-1);
     const active = lastTicket !== undefined && lastTicket.mergeAt > elapsed ? lastTicket : null;
     const ownMerged = active === null ? own : own.slice(0, -1);
@@ -801,7 +913,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     const lastEvent =
       active === null
         ? lastTicket === undefined
-          ? { name: "loop.started", at: stamp(0) }
+          ? { name: "loop.started", at: stamp(joinedAt) }
           : { name: "pr.merged", at: stamp(lastTicket.mergeAt), detail: `PR #${lastTicket.pr}` }
         : phase === "finish"
           ? { name: "pr.opened", at: stamp(active.prOpenAt), detail: `PR #${active.pr}` }
@@ -1027,8 +1139,8 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
       iteration: incident.index + 1,
     }));
   const notifications: Record<string, string> = Object.fromEntries(roster.map(({ name }) => [name, ""]));
-  for (const name of spec.coders) {
-    const alerts: DemoAlert[] = byCoder.get(name)!.flatMap((ticket) => {
+  for (const { name, position } of sim.coders) {
+    const alerts: DemoAlert[] = ticketsOf(position).flatMap((ticket) => {
       const about = { ticket: ticket.issue.number, iteration: ticket.index + 1 };
       return [
         ...(ticket.prOpenAt <= elapsed

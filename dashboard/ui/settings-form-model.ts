@@ -2,7 +2,7 @@
  * The Settings page's Edit form (#691): its draft, its checks and what a
  * proposal came to, kept apart from the React so they are tested without a DOM.
  *
- * The checks are a hand-kept copy of `project-config.ts`'s read of
+ * The checks are a hand-kept copy of `loop/project-config.ts`'s read of
  * `displayName`, `baseBranch` and the gate keys, message for message: the
  * page may not import the harness, and a form that offers Save for what the
  * proposal then refuses is two rules. `settings-form-parity.test.ts` runs

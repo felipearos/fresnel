@@ -2,7 +2,7 @@
 /**
  * The notification feed and the audit history, driven in-process through the
  * real handler over a scratch checkout whose records were written by the real
- * writers: `push-notification.ts` for the feed, `control-inbox.ts` for settled
+ * writers: `loop/push-notification.ts` for the feed, `loop/control-inbox.ts` for settled
  * commands and the Stop now adapter for its audit. What the harness writes is
  * what the page reads.
  */
@@ -12,13 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { settleInboxEntry, writeInboxCommand } from "../control-inbox";
+import { settleInboxEntry, writeInboxCommand } from "../loop/control-inbox";
 import { coderRoster } from "./contracts";
 import type { HistoryView, MarkReadResult, NotificationFeed, NotificationsView, RuntimeSnapshot } from "./contracts";
 import { createInterruptAdapter } from "./interrupt-adapter";
 import { createRecordsAdapter } from "./records-adapter";
 import { createHandler } from "./server";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("reads records through bash CLIs");
 
@@ -101,7 +101,7 @@ function raise(
   const ran = spawnSync(
     BUN,
     [
-      join(HARNESS, "push-notification.ts"),
+      join(HARNESS, "loop/push-notification.ts"),
       "push",
       "--kind",
       alert.kind ?? "gate-failure",

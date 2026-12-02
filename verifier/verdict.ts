@@ -32,7 +32,7 @@
 
 // One mode vocabulary: the config validator owns it, and a watch records it
 // from there, so the verdict must not hold a second copy that could drift.
-import type { VerifierMode } from "../project-config";
+import type { VerifierMode } from "../loop/project-config";
 export type { VerifierMode };
 
 export type AcceptanceResultKind = "passed" | "failed" | "hard-break" | "not-verifiable";

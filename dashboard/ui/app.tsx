@@ -19,6 +19,7 @@ import {
   Database,
   GitMerge,
   GitPullRequestArrow,
+  CalendarClock,
   HeartPulse,
   FlaskConical,
   Lightbulb,
@@ -26,6 +27,7 @@ import {
   PanelRight,
   RotateCcw,
   Tag,
+  Cable,
   TriangleAlert,
   UserRound,
   Wrench,
@@ -86,6 +88,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
+import { ConnectorsPage } from "./connectors";
 import { Backlog } from "./backlog";
 import { Factory } from "./factory";
 import { TriagePanel } from "./triage";
@@ -172,6 +175,7 @@ const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", n
 const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
 const HostSettings = lazyNamed(() => import("./host-settings"), "HostSettings");
 const EvalsPage = lazyNamed(() => import("./evals"), "EvalsPage");
+const AutomationsPage = lazyNamed(() => import("./automations"), "AutomationsPage");
 const IntakeNotFound = lazyNamed(() => import("./intake"), "IntakeNotFound", null);
 const IntakePage = lazyNamed(() => import("./intake"), "IntakePage");
 const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
@@ -471,6 +475,8 @@ const PAGES = [
   { id: "ownership", title: "Ownership", path: "/ownership", to: "/p/$project/ownership", icon: UserRound },
   { id: "reconciliation", title: "Reconciliation", path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
   { id: "labels", title: "Labels", path: "/labels", to: "/p/$project/labels", icon: Tag },
+  { id: "automations", title: "Automations", path: "/automations", to: "/p/$project/automations", icon: CalendarClock },
+  { id: "connectors", title: "Connectors", path: "/connectors", to: "/p/$project/connectors", icon: Cable },
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
@@ -1027,6 +1033,11 @@ function Overview({
       return data ? <Reconciliation data={data} /> : <Skeleton className="h-64" />;
     case "labels":
       return <LabelsPage />;
+    case "automations":
+      // The machine's automations, opened on this project's and the factory-wide ones.
+      return <AutomationsPage project={project} />;
+    case "connectors":
+      return <ConnectorsPage />;
   }
 }
 
@@ -1862,13 +1873,8 @@ function SidebarLoop({
             href={pagePath(project, `/loops/${encodeURIComponent(entry.loop)}`)}
             navigate={navigate}
           >
-            {/* The same face the loop's card wears, still here: the sidebar's only motion is the dot of a loop that wants you. */}
-            <span className="relative size-6 shrink-0">
-              <Blobatar name={entry.loop} className="size-6" blobatar={{ expression: expressionFor(entry, control.read.state === "ready" ? control.read.data : null) }} />
-              <span className="absolute -right-0.5 -bottom-0.5 flex origin-bottom-right scale-75 rounded-full bg-sidebar p-[2px]">
-                <Dot tone={awaiting ? "warn" : toneOf(entry.loopStatus)} pulse={awaiting} />
-              </span>
-            </span>
+            {/* The same face the loop's card wears, still here; its status is the dot at the row's end. */}
+            <Blobatar name={entry.loop} className="size-5 shrink-0" blobatar={{ expression: expressionFor(entry, control.read.state === "ready" ? control.read.data : null) }} />
             <span className="shrink-0">{entry.loop}</span>
             {loopWorkLabel(entry) && (
               <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
@@ -1877,7 +1883,11 @@ function SidebarLoop({
             )}
           </NavLink>
         </SidebarMenuButton>
-        <SidebarMenuBadge className="font-normal text-muted-foreground">{entry.loopStatus}</SidebarMenuBadge>
+        {/* Status as a dot, not a word, so the row keeps room for its PR or issue; the word stays in the tooltip and for screen readers. The sidebar's only motion is the dot of a loop that wants you. */}
+        <SidebarMenuBadge>
+          <Dot tone={awaiting ? "warn" : toneOf(entry.loopStatus)} pulse={awaiting} />
+          <span className="sr-only">{entry.loopStatus}</span>
+        </SidebarMenuBadge>
       </Controls>
     </SidebarMenuItem>
   );
@@ -2034,16 +2044,18 @@ function currentPr(entry: DashboardLoop): number | null {
   return entry.presence?.issues.find((issue) => issue.issue === entry.issue)?.pr ?? null;
 }
 
-/** What the sidebar shows beside a loop's name: its issue, and its PR once opened. */
+/** What the sidebar shows beside a loop's name: one number, the PR once opened, else the issue. */
 function loopWorkLabel(entry: DashboardLoop): string | null {
   if (entry.issue === null) return null;
   const pr = currentPr(entry);
-  return pr === null ? `#${entry.issue}` : `#${entry.issue} · PR #${pr}`;
+  return pr === null ? `#${entry.issue}` : `PR #${pr}`;
 }
 
+/** The row's hover detail keeps both numbers and the issue's title. */
 function loopWorkTooltip(entry: DashboardLoop): string | null {
-  const label = loopWorkLabel(entry);
-  if (label === null) return null;
+  if (entry.issue === null) return null;
+  const pr = currentPr(entry);
+  const label = pr === null ? `#${entry.issue}` : `#${entry.issue} · PR #${pr}`;
   return entry.issueTitle ? `${label} ${entry.issueTitle}` : label;
 }
 
@@ -2511,6 +2523,16 @@ export function ReconciliationOverviewPage(): React.ReactNode {
 /** `/p/$project/labels` */
 export function LabelsOverviewPage(): React.ReactNode {
   return <ProjectOverview page="labels" />;
+}
+
+/** `/p/$project/automations`: the machine's automations, filtered to this project first. */
+export function AutomationsOverviewPage(): React.ReactNode {
+  return <ProjectOverview page="automations" />;
+}
+
+/** `/p/$project/connectors` */
+export function ConnectorsOverviewPage(): React.ReactNode {
+  return <ProjectOverview page="connectors" />;
 }
 
 /** `/p/$project/loops/$name`: one loop, named by the route's (decoded) param. */

@@ -5,7 +5,7 @@ The backend for the local-only lineup editor: a small Bun HTTP server that reads
 by spawning the `ralph/models.ts` CLI, never by importing it.
 
 It sits on the pure edit/validate/serialize layer in
-[`../lineup-editor.ts`](../lineup-editor.ts). The **runtime adapter**
+[`../lineup-editor.ts`](lineup-editor.ts). The **runtime adapter**
 (`adapter.ts`) chooses every read/preview/save invocation, owns its environment,
 and narrows each response against the JSON contract; the HTTP handlers hold no
 validation logic and never touch a subprocess or a file. The static front-end
@@ -57,7 +57,7 @@ model-id rule. `lineup-view.d.ts` types it for the Vitest suites.
 | --- | --- | --- |
 | `RALPH_LINEUP_PORT` | `8792` | TCP port. `0` asks the OS for an ephemeral port. |
 | `RALPH_LINEUP_ROOTS` | the harness checkout (`RALPH_HOME`) | Comma-separated **absolute** repo/checkout roots, each holding the `models.json` it edits. |
-| `RALPH_LINEUP_BUN` | the running Bun (or `bun`) | Bun executable used to invoke `models.ts`. |
+| `RALPH_LINEUP_BUN` | the running Bun (or `bun`) | Bun executable used to invoke `models/models.ts`. |
 | `RALPH_LINEUP_PROJECT` | `loggd` | The project whose keys a request that names none edits. |
 
 The tool works from any working directory: roots are absolute, and the default
@@ -74,7 +74,7 @@ project's key (`mergeProjectView` in `../lineup-editor.ts`), judges the whole
 file the merge makes, and a save writes it. Every other key — the file's
 `default`, other projects, commentary — is carried over untouched. The view's
 `default` becomes the project's own only when it was already, or the edit
-changed it. Before reading, the adapter runs `models.ts --migrate`, the
+changed it. Before reading, the adapter runs `models/models.ts --migrate`, the
 one-time move of pre-project loop blocks under `loggd` (a no-op once done).
 
 ## HTTP surface
@@ -125,10 +125,10 @@ one-time move of pre-project loop blocks under `loggd` (a no-op once done).
 - `GET /api/lineup/updates?root=&project=` — the project's blocks (and the
   file's `default`) with the stages on an older Claude id than their family's
   latest, each block's `updates` policy and whether to ask (#851), from
-  `model-updates.ts --json`.
+  `models/model-updates.ts --json`.
 - `POST /api/lineup/updates/answer` — `{ root?, project?, block?, fileDefault?, answer }`,
   `answer` one of `update`, `snooze`, `skip`, `pin`, `auto`, `ask`. Runs
-  `model-updates.ts --answer`, which writes `models.json` itself and refuses
+  `models/model-updates.ts --answer`, which writes `models.json` itself and refuses
   an edit that would add a resolver problem (a 400 with its sentence); returns
   the stages it moved and the block as it reads after.
 - Everything else is 404; a route with the wrong method is 405.
@@ -151,7 +151,7 @@ survive the round trip.
     "role": "coder",
     "stages": {
       "mapper": { "model": "sonnet", "runner": "claude", "source": "loop" }
-      // … one entry per stage the ROLE runs, from `bun models.ts --json`
+      // … one entry per stage the ROLE runs, from `bun models/models.ts --json`
     }
   },
   // The schema is read for the role the caller named, else the one `resolved` reports, so `stages` is that
@@ -184,7 +184,7 @@ environment override would win over the file — `RALPH_MODEL_<STAGE>`,
 - `contracts.ts` — the editor's own typed view models, and nothing else.
 - `adapter.ts` — **the only code that chooses the CLI invocation** (command,
   flags, environment) **and owns the JSON shapes.** Besides the three
-  `models.ts` flags it runs `../harness-catalog.ts --json`, the one command
+  `models/models.ts` flags it runs `../harness-catalog.ts --json`, the one command
   that asks the harnesses rather than the resolver. It narrows and validates
   every response and fails loudly with `LineupContractError` (naming the command
   and the unexpected output) on drift; a resolver refusal becomes
@@ -202,7 +202,7 @@ environment override would win over the file — `RALPH_MODEL_<STAGE>`,
 - `static/` — the page and its helper module (see [The page](#the-page)).
 - `../lineup-editor.ts` — the pure edit/validate/serialize layer and the atomic
   writer, reused unchanged from issue #9. It imports no `ralph/*.ts` and hands a
-  candidate to `models.ts --validate`; the adapter still chooses every
+  candidate to `models/models.ts --validate`; the adapter still chooses every
   read/preview/save invocation and its environment.
 
 ## Tests

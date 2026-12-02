@@ -9,7 +9,7 @@
  *
  * - **Is the loop stopped?** `fixGate` reads the supervisor's liveness through
  *   `lifecycle.ts`'s `readLiveness`, the same `loop-state status` read Resume
- *   work and restart make, which is `controls.ts`'s `ownerLiveness` check
+ *   work and restart make, which is `loop/controls.ts`'s `ownerLiveness` check
  *   (`supervisorPidMatches`) seen from this side of the process boundary. Not
  *   a second liveness read: one that disagreed with Stop now's would let Fix
  *   run beside a supervisor the rest of the dashboard can see. `unknown` is

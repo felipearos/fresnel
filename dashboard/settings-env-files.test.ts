@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { createAgentsAdapter } from "./agents-adapter";
 import { createProcessExecutor } from "./executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs git ls-files in a scratch repository");
 

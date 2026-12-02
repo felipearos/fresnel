@@ -687,7 +687,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
   };
 
   /**
-   * One connect call through `tracker.ts`, the request on stdin. Its stdout is
+   * One connect call through `tracker/tracker.ts`, the request on stdin. Its stdout is
    * one JSON report whether or not the connection worked; anything else is the
    * harness failing, said in its own words, which never include the token.
    */

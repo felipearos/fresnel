@@ -57,7 +57,7 @@ not that: the frontier wrote it for you, and it fences nothing off from you.
 
 ## Model routing
 
-The lineup lives in `$RALPH_HOME/models.json` and `ralph.sh` renders it into the
+The lineup lives in `$RALPH_HOME/models/models.json` and `ralph.sh` renders it into the
 lines below before handing you this prompt. **Use the models named here.** Never
 substitute your own choice and never change your own model. A triager runs three
 stages; the other two belong to roles that write code.
@@ -72,7 +72,7 @@ stages; the other two belong to roles that write code.
 - For the spec review of anything you are about to write into an issue:
   {{RALPH_HOWTO_REVIEW_SPEC}}.
 
-Where a stage is `"$RALPH_HOME/inspect.sh"`, write the brief to a file under
+Where a stage is `"$RALPH_HOME/loop/inspect.sh"`, write the brief to a file under
 `.ralph/logs/` and pass the path; what the script prints is the stage's report,
 and you own what it concludes. Exit **2** means the runner is unavailable and
 exit **4** that it errored or timed out — in either case follow the next route
@@ -81,7 +81,7 @@ for it and read its output rather than starting it again. A partial review is no
 a review. If every listed route fails, say the stage is blocked (§5) rather than
 dropping it.
 
-Switching a stage's model is an edit to `$RALPH_HOME/models.json` between runs,
+Switching a stage's model is an edit to `$RALPH_HOME/models/models.json` between runs,
 never something you decide mid-iteration. If a stage's model is plainly wrong for
 the unit, say so in the journal rather than routing around it.
 
@@ -92,7 +92,7 @@ from memory. Generate the footer immediately before posting and paste its output
 verbatim as the last block of the comment body:
 
 ```bash
-"$RALPH_HOME/usage.py" --step "<what this step was>" --md
+"$RALPH_HOME/usage/usage.py" --step "<what this step was>" --md
 ```
 
 Post a footer on at least: the claim comment (§1), any stuck comment, and the
@@ -136,13 +136,13 @@ Then read, in this order:
    `journal.branch`) and not out of any working tree:
 
    ```bash
-   bun "$RALPH_HOME/journal-read.ts" recent --count 8
+   bun "$RALPH_HOME/records/journal-read.ts" recent --count 8
    ```
 
    These are **every loop's entries, not just yours**. They are also evidence you
    need: a journal entry recording a failed or blocked attempt on a ticket — or on
    a sibling of the same shape — is a reason to route that ticket hard.
-3. The project's difficulty vocabulary: `bun "$RALPH_HOME/jav.ts" --json`. It
+3. The project's difficulty vocabulary: `bun "$RALPH_HOME/models/jav.ts" --json`. It
    prints the project's Jav block with its problems: `labels` is the difficulty
    vocabulary, `routes` says which of those labels each coder takes, `loops` names
    the coders a route may target, and `reserved` the claim labels. It prints all of
@@ -220,7 +220,7 @@ nothing else. So for every OTHER number in `tickets`:
 - you release its lease by hand, once the apply has succeeded:
 
   ```bash
-  bun "$RALPH_HOME/claim-lease.ts" release <n>
+  bun "$RALPH_HOME/claims/claim-lease.ts" release <n>
   ```
 
 The lease is the half that is easy to miss and the half that has no label to
@@ -232,13 +232,13 @@ reason; it is not a GitHub write, and `release` is the command for a run giving 
 its own claim.
 
 Then comment on the unit's issue, naming yourself: "$RALPH_LOOP_NAME loop
-triaging this." plus a token footer from `"$RALPH_HOME/usage.py" --step "claim
+triaging this." plus a token footer from `"$RALPH_HOME/usage/usage.py" --step "claim
 #<n>" --md`. Do not create a branch: you have nothing to put on one.
 
 ## 1b. On a Linear or Jira project: the Slack intake
 
 Check which tracker this project uses before you read the unit:
-`bun "$RALPH_HOME/tracker.ts" ref 1` prints `#1` on GitHub and a key such as
+`bun "$RALPH_HOME/tracker/tracker.ts" ref 1` prints `#1` on GitHub and a key such as
 `AND-1` on Linear or Jira. **On GitHub, skip this section.** On Linear or Jira
 it replaces §2's buckets and §4's plan ops for you, and everything else in
 this prompt still holds (§0, §1, §3, the guardrails, §4's write path, §5):
@@ -249,9 +249,9 @@ this prompt still holds (§0, §1, §3, the guardrails, §4's write path, §5):
   `moved-to-jira`, and no current triage marker. The guardrails' author rule
   does not apply here: a Linear or Jira author is never
   `{{RALPH_PROJECT_OWNER}}`, and those labels are the fence instead.
-- **Every issue step goes through `bun "$RALPH_HOME/tracker.ts"`, never
-  `gh issue`.** Read the unit with `bun "$RALPH_HOME/tracker.ts" view <n>`, post
-  your claim comment with `bun "$RALPH_HOME/tracker.ts" comment <n> --body-file
+- **Every issue step goes through `bun "$RALPH_HOME/tracker/tracker.ts"`, never
+  `gh issue`.** Read the unit with `bun "$RALPH_HOME/tracker/tracker.ts" view <n>`, post
+  your claim comment with `bun "$RALPH_HOME/tracker/tracker.ts" comment <n> --body-file
   <file>`, and name the ticket by the key `tracker.ts ref <n>` prints.
 - **Read the code before you decide.** Ask the mapper where the reported
   behaviour lives at `origin/$RALPH_BASE_BRANCH`. "Agent-ready" means the code
@@ -531,7 +531,7 @@ The reviewer reads the issue as GitHub has it, fetched by you, never your summar
 of it. Before each review:
 
 ```bash
-bun "$RALPH_HOME/issue-spec.ts" fetch <n>     # writes .ralph/logs/spec-<n>.md
+bun "$RALPH_HOME/review/issue-spec.ts" fetch <n>     # writes .ralph/logs/spec-<n>.md
 ```
 
 Put `Spec: .ralph/logs/spec-<n>.md` in the brief. Fetch again for a re-review,
@@ -567,7 +567,7 @@ ledger and the frontier simulation, so the next iteration cannot tell what you
 did. There is exactly one write path:
 
 ```bash
-bun "$RALPH_HOME/triage-apply.ts" --plan .ralph/logs/triage-plan-<unit>.json [--dry-run] [--json]
+bun "$RALPH_HOME/triage/triage-apply.ts" --plan .ralph/logs/triage-plan-<unit>.json [--dry-run] [--json]
 ```
 
 You write the plan; the tool validates it, simulates the frontier it would
@@ -718,7 +718,7 @@ in `"$RALPH_HOME/journal/README.md"`: a `#` heading and an `**Outcome:**` line
 (both of which `status.sh` reads), then date, unit, outcome, what you decided and
 why, each op applied, the difficulty reason for every routed ticket, the plan
 file's path, and anything the next iteration should know or skip. End it with the
-plain-text token summary (`"$RALPH_HOME/usage.py" --step journal`).
+plain-text token summary (`"$RALPH_HOME/usage/usage.py" --step journal`).
 
 The `**Outcome:**` line uses this vocabulary, so that `status.sh` and the
 dashboard read one language: `triaged (ready)`, `triaged (needs-info)`,
@@ -738,7 +738,7 @@ mkdir -p .ralph/logs
 cat > "$draft" <<'ENTRY'
 <your entry, per the template>
 ENTRY
-bun "$RALPH_HOME/publish-journal.ts" --draft "$draft" --issue <n>
+bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue <n>
 ```
 
 `<n>` is the unit's issue number, or `none` if you took nothing. The publisher
@@ -755,7 +755,7 @@ tried and why it is stuck, first line `blocked: <one line>`, then push the state
 before clearing anything:
 
 ```bash
-bun "$RALPH_HOME/push-notification.ts" push --kind ticket-blocked \
+bun "$RALPH_HOME/loop/push-notification.ts" push --kind ticket-blocked \
   --occurrence "ticket-blocked:<n>:${RALPH_SESSION_ID}" \
   --subject "Ticket #<n> blocked" --body "<why it is stuck>" \
   --priority high --ticket <n>
@@ -773,7 +773,7 @@ gh issue edit <n> --add-label "$RALPH_LOOP_NAME-blocked"
 ```
 
 On a Linear or Jira project (§1b) one command does both, whichever `-wip` the
-issue carries: `bun "$RALPH_HOME/tracker.ts" blocked <n>`.
+issue carries: `bun "$RALPH_HOME/tracker/tracker.ts" blocked <n>`.
 
 Never leave a `-wip` on a unit you have finished with. The frontier reads any
 `*-wip` as in flight, so a released unit still wearing one is hidden from every

@@ -125,6 +125,10 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/sleep", "project", "local-only POST /api/sleep"],
   ["GET", "/api/claude-accounts", "project", "local-only GET /api/claude-accounts"],
   ["POST", "/api/claude-accounts", "project", "local-only POST /api/claude-accounts"],
+  ["GET", "/api/connectors", "project", "local-only GET /api/connectors"],
+  ["POST", "/api/connectors/test", "project", "local-only POST /api/connectors/test"],
+  ["POST", "/api/connectors/save", "project", "local-only POST /api/connectors/save"],
+  ["POST", "/api/connectors/remove", "project", "local-only POST /api/connectors/remove"],
   ["POST", "/api/learnings/file", "project", "local-only POST /api/learnings/file"],
   ["GET", "/api/evals/patch", "project", "derived evals-patches eval-patch"],
   ["GET", "/api/labels", "project", "local-only GET /api/labels"],
@@ -153,6 +157,11 @@ const EXPECTED: [string, string, string, string][] = [
   ["GET", "/api/projects/sources", "global", "local-only GET /api/projects/sources"],
   ["GET", "/api/host-settings", "global", "snapshot _/host-settings"],
   ["POST", "/api/host-settings", "global", "local-only POST /api/host-settings"],
+  ["GET", "/api/automations", "global", "local-only GET /api/automations"],
+  ["POST", "/api/automations", "global", "local-only POST /api/automations"],
+  ["POST", "/api/automations/remove", "global", "local-only POST /api/automations/remove"],
+  ["POST", "/api/automations/enabled", "global", "local-only POST /api/automations/enabled"],
+  ["POST", "/api/automations/run", "global", "local-only POST /api/automations/run"],
 ];
 
 const describeRow = (row: RouteRow): string => {

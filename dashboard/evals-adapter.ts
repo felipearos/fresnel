@@ -1,6 +1,6 @@
 /**
  * The project's eval runs (#801), from the page's side of the process
- * boundary: the harness's `experiments.ts` owns the run directories, their
+ * boundary: the harness's `evals/experiments.ts` owns the run directories, their
  * reports and how a run is launched, and this module names its four verbs
  * and narrows what they print. Nothing here imports ralph TypeScript.
  *
@@ -9,7 +9,7 @@
  * The CLI runs in the project's registered checkout, whose experiment logs
  * hold the runs.
  *
- * The test set (#856) is `evals-set.ts`'s: its view, one case's curation for
+ * The test set (#856) is `evals/evals-set.ts`'s: its view, one case's curation for
  * the edit form, and the four writes. Those writes wait on `gh` and the
  * journal's lock, so they run under a longer timeout than the reads, still
  * inside the local server's idle timeout.
@@ -17,7 +17,7 @@
  * The suggestions (#858) are `evals-set.ts suggest`'s: merged PRs ranked by
  * how the loop struggled on them, read through `gh` and the tracker.
  *
- * The recommended-runs inbox (#872) is `evals-inbox.ts`'s: its list, and the
+ * The recommended-runs inbox (#872) is `evals/evals-inbox.ts`'s: its list, and the
  * add, start and dismiss that change it. Its rows carry a plan's counts and
  * the recommender's reason, never the plan.
  *
@@ -39,7 +39,7 @@ import { EVAL_AXES } from "./contracts";
 import { guarded, type ExecResult, type Executor } from "./executor";
 
 export const EVALS_SURFACE = {
-  script: "experiments.ts",
+  script: "evals/experiments.ts",
   runs: ["runs", "--json"],
   start: ["start", "--json"],
   patches: ["patches", "--json"],
@@ -48,7 +48,7 @@ export const EVALS_SURFACE = {
 } as const;
 
 export const EVALS_SET_SURFACE = {
-  script: "evals-set.ts",
+  script: "evals/evals-set.ts",
   view: ["view"],
   show: (id: string) => ["show", id],
   add: (body: EvalSetAddBody) => [
@@ -74,7 +74,7 @@ export const EVALS_SET_SURFACE = {
 } as const;
 
 export const EVALS_INBOX_SURFACE = {
-  script: "evals-inbox.ts",
+  script: "evals/evals-inbox.ts",
   list: ["list"],
   // The plan goes on stdin, as `experiments.ts start --json` takes it; the
   // recommender is the CLI's default, the operator running the dashboard.
@@ -84,7 +84,7 @@ export const EVALS_INBOX_SURFACE = {
 } as const;
 
 export const EVALS_PROPOSALS_SURFACE = {
-  script: "evals-proposals.ts",
+  script: "evals/evals-proposals.ts",
   // List also advances the proposals, so a promising subset run earns its
   // full-set run on this read. The project is named, not left to git.
   list: (project: string) => ["list", "--project", project],
@@ -101,7 +101,7 @@ export const EVALS_PROPOSALS_SURFACE = {
 export const EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS = 240_000;
 
 export const EVALS_IMPROVE_SURFACE = {
-  script: "evals-improve.ts",
+  script: "evals/evals-improve.ts",
   // --detach: the model session takes minutes and the exec waits 30 s, so the
   // CLI checks the run, starts itself in the background and answers at once.
   propose: (run: string, goal: "quality" | "cost") => ["propose", "--run", run, "--goal", goal, "--detach"],
@@ -217,7 +217,7 @@ const why = (result: ExecResult, verb: string): string => {
 };
 
 /**
- * `evals-set.ts`'s refusal, verbatim: its last `evals-set: ` line with the
+ * `evals/evals-set.ts`'s refusal, verbatim: its last `evals-set: ` line with the
  * prefix stripped. A usage error prints the usage after that line, so the
  * last line alone would be the usage, not the reason.
  */
@@ -227,14 +227,14 @@ const setWhy = (result: ExecResult, verb: string): string => {
   return said || `evals-set.ts ${verb} ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
 };
 
-/** `evals-inbox.ts`'s refusal: its last `evals-inbox: ` line with the prefix stripped, as `setWhy` reads the set's. */
+/** `evals/evals-inbox.ts`'s refusal: its last `evals-inbox: ` line with the prefix stripped, as `setWhy` reads the set's. */
 const inboxWhy = (result: ExecResult, verb: string): string => {
   const lines = result.stderr.trim().split("\n").filter(Boolean);
   const said = ([...lines].reverse().find((line) => line.startsWith("evals-inbox: ")) ?? lines.at(-1))?.replace(/^evals-inbox: (Error: )?/, "");
   return said || `evals-inbox.ts ${verb} ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
 };
 
-/** `evals-improve.ts`'s refusal: its last `evals-improve: ` line with the prefix stripped; a usage error prints the usage after it. */
+/** `evals/evals-improve.ts`'s refusal: its last `evals-improve: ` line with the prefix stripped; a usage error prints the usage after it. */
 const improveWhy = (result: ExecResult): string => {
   const lines = result.stderr.trim().split("\n").filter(Boolean);
   const said = ([...lines].reverse().find((line) => line.startsWith("evals-improve: ")) ?? lines.at(-1))?.replace(/^evals-improve: (Error: )?/, "");
@@ -565,7 +565,7 @@ export function parseEvalInboxOutput(result: ExecResult): EvalInboxView {
   return { entries: (value.entries as unknown[]).map(inboxRow).filter((row): row is EvalInboxRowView => row !== null), problem: null };
 }
 
-/** `evals-proposals.ts`'s refusal: its last `evals-proposals: ` line with the prefix stripped, as `inboxWhy` reads the inbox's. */
+/** `evals/evals-proposals.ts`'s refusal: its last `evals-proposals: ` line with the prefix stripped, as `inboxWhy` reads the inbox's. */
 const proposalsWhy = (result: ExecResult, verb = "list"): string => {
   const lines = result.stderr.trim().split("\n").filter(Boolean);
   const said = ([...lines].reverse().find((line) => line.startsWith("evals-proposals: ")) ?? lines.at(-1))?.replace(/^evals-proposals: (Error: )?/, "");

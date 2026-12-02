@@ -18,7 +18,7 @@ import { ChatSessions, type ChatEvent } from "./chat";
 import { CHAT_PATH, evidenceOf } from "./chat-routes";
 import { coderRoster, type Dashboard, type JournalEntryView, type RuntimeSnapshot, type StuckReason } from "./contracts";
 import { createHandler } from "./server";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs chat routes over real child processes");
 

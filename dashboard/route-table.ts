@@ -421,6 +421,16 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // logins and the override live on this machine, so neither is relayed.
   localOnly("project", "GET", "/api/claude-accounts"),
   localOnly("project", "POST", "/api/claude-accounts"),
+  // The project's Connectors (connectors-routes.ts, #159): read off this
+  // machine's credentials and sign-ins (gh, Doppler, the host's env files),
+  // so it is neither in the snapshot nor relayed.
+  localOnly("project", "GET", "/api/connectors"),
+  // A Connector's token (#160): tested against the vendor, then kept in this
+  // machine's host connector store, so it is never relayed, like the
+  // Tracker connector's.
+  localOnly("project", "POST", "/api/connectors/test"),
+  localOnly("project", "POST", "/api/connectors/save"),
+  localOnly("project", "POST", "/api/connectors/remove"),
   // Filing a learning as a ticket (learnings-file-routes.ts) publishes from
   // this machine's harness checkout and opens an issue with its `gh`: never
   // relayed, so the remote page offers no File ticket.
@@ -463,6 +473,13 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // the remote page shows times in the host's zone; the write is the machine's.
   snapshot("global", "/api/host-settings", "_/host-settings"),
   localOnly("global", "POST", "/api/host-settings"),
+  // Automations are the machine's, not a project's: one may reach every
+  // project. Local-only, since a run starts and stops loops and agents on it.
+  localOnly("global", "GET", "/api/automations"),
+  localOnly("global", "POST", "/api/automations"),
+  localOnly("global", "POST", "/api/automations/remove"),
+  localOnly("global", "POST", "/api/automations/enabled"),
+  localOnly("global", "POST", "/api/automations/run"),
 ];
 
 /* ------------------------------------------------------------ bridge lists */

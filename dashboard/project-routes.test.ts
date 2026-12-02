@@ -81,7 +81,7 @@ function twoProjects(over: Partial<HandlerOptions> = {}) {
     },
   ];
   const exec: Executor = async (invocation) =>
-    invocation.args.some((arg) => arg.endsWith("controls.ts"))
+    invocation.args.some((arg) => arg.endsWith("loop/controls.ts"))
       ? { status: 0, stdout: "null", stderr: "" }
       : { status: 1, stdout: "", stderr: "unexpected" };
   const handler = createHandler({

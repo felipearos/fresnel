@@ -1,0 +1,441 @@
+import { describe, expect, it } from "vitest";
+
+import { connectorStatuses, parseSlackStatus, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import type { ProjectConfig } from "../loop/project-config";
+import type { RunResult, SecretRead } from "../secrets/source";
+
+const ROOT = "/srv/acme-app";
+const TOKEN = "planted-secret-value-acme-0123456789";
+
+/** Only the keys `connectorStatuses` reads; the rest of a real config is noise here. */
+function config(overrides: Partial<ProjectConfig> = {}): ProjectConfig {
+  return {
+    tracker: { kind: "github" },
+    secrets: { runner: "none", withhold: [] },
+    requiredChecks: [],
+    promptFragment: ".ralph/prompt.md",
+    ...overrides,
+  } as ProjectConfig;
+}
+
+interface Fakes {
+  config?: ProjectConfig | Error;
+  secrets?: Record<string, SecretRead>;
+  gh?: RunResult | Error;
+  doppler?: RunResult;
+  workflows?: string[] | Error;
+  fragment?: string;
+  credential?: ReturnType<ConnectorsDeps["readCredential"]>;
+  slack?: SlackStatus | Error;
+  dotenv?: ReturnType<ConnectorsDeps["readDotenvFile"]>;
+  stored?: ReturnType<ConnectorsDeps["readStoredToken"]>;
+}
+
+const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
+
+function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
+  const calls: string[][] = [];
+  const enoent = Object.assign(new Error("ENOENT: no such directory"), { code: "ENOENT" });
+  return {
+    calls,
+    loadConfig: () => {
+      const value = fakes.config ?? config();
+      if (value instanceof Error) throw value;
+      return value;
+    },
+    projectId: () => "acme-app",
+    readCredential: () => fakes.credential ?? { status: "not-connected", path: "/home/acme/.config/ralph/trackers/acme-app.json" },
+    readStoredToken: () => fakes.stored ?? { kind: "not-connected" },
+    slackStatus: async () => {
+      const slack = fakes.slack ?? { kind: "missing", why: "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT" };
+      if (slack instanceof Error) throw slack;
+      return slack;
+    },
+    readDotenvFile: () => fakes.dotenv ?? { kind: "missing" },
+    secretSource: () => ({
+      kind: "fake",
+      read: async (name) => fakes.secrets?.[name] ?? { kind: "absent" },
+    }),
+    run: async (argv) => {
+      calls.push(argv);
+      if (argv[0] === "gh") {
+        const gh = fakes.gh ?? ok("acme-bot\n");
+        if (gh instanceof Error) throw gh;
+        return gh;
+      }
+      return fakes.doppler ?? { code: 1, stdout: "", stderr: "doppler: not found", timedOut: false };
+    },
+    listWorkflows: () => {
+      const workflows = fakes.workflows ?? enoent;
+      if (workflows instanceof Error) throw workflows;
+      return workflows;
+    },
+    readText: () => fakes.fragment ?? "Answer every review thread.",
+    env: {},
+  };
+}
+
+function find(report: ConnectorsReport, id: string): ConnectorStatus {
+  const status = report.slots.flatMap((slot) => slot.connectors).find((connector) => connector.id === id);
+  if (status === undefined) throw new Error(`no ${id} in the report`);
+  return status;
+}
+
+describe("connectorStatuses", () => {
+  it("reports every Slot in order, a project on GitHub issues as connected as the gh login", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps());
+    expect(report.project).toBe("acme-app");
+    expect(report.slots.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets", "code-review"]);
+    expect(report.slots[0]!.connectors.map((connector) => connector.id)).toEqual(["github-issues", "local", "linear", "jira"]);
+    expect(find(report, "github-issues")).toMatchObject({ state: "connected", as: "acme-bot", builtin: true });
+    expect(find(report, "linear")).toMatchObject({ state: "not-connected", as: null });
+    expect(find(report, "linear").detail).toContain("not chosen: the project's tracker is GitHub issues");
+    expect(report.problems).toEqual([]);
+  });
+
+  it("reads the gh login once, however many Connectors need it", async () => {
+    const fake = deps({
+      config: config({ verifier: { deploy: { source: "github-deployments", environment: "Production" } } } as Partial<ProjectConfig>),
+      workflows: ["ci.yml"],
+    });
+    const report = await connectorStatuses({ root: ROOT }, fake);
+    expect(find(report, "github-deployments")).toMatchObject({ state: "connected", as: "acme-bot" });
+    expect(find(report, "github-actions")).toMatchObject({ state: "connected", as: "acme-bot" });
+    expect(fake.calls.filter((argv) => argv[0] === "gh")).toHaveLength(1);
+  });
+
+  it("reads GitHub issues as unknown, never connected, when the gh login cannot be read", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ gh: { code: null, stdout: "", stderr: "", timedOut: true }, workflows: ["ci.yaml"] }));
+    expect(find(report, "github-issues")).toMatchObject({ state: "unknown", as: null });
+    expect(find(report, "github-issues").detail).toContain("login could not be read");
+    expect(find(report, "github-actions").state).toBe("unknown");
+  });
+
+  it("treats a gh that cannot be spawned as an unread login, not a throw", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ gh: new Error("spawn gh ENOENT") }));
+    expect(find(report, "github-issues")).toMatchObject({ state: "unknown", as: null });
+  });
+
+  it("marks every Connector unknown when the config cannot load", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ config: new Error("cannot read /srv/acme-app/.ralph/config.json (ENOENT)") }));
+    const all = report.slots.flatMap((slot) => slot.connectors);
+    expect(all).toHaveLength(13);
+    for (const connector of all) expect(connector.state, connector.id).toBe("unknown");
+    expect(report.problems).toHaveLength(1);
+    expect(report.problems[0]).toContain("cannot read /srv/acme-app/.ralph/config.json");
+  });
+
+  describe("tracker credentials", () => {
+    const linear = config({ tracker: { kind: "linear", team: "ACME", workspace: "acme", scopeLabel: null, states: { claimed: "In Progress", done: "Done" } } });
+    const jira = config({ tracker: { kind: "jira", site: "acme.example.org", project: "ACME", scopeLabel: null, states: { claimed: "In Progress", done: "Done" } } });
+
+    it("connects Linear when its credential is stored", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: linear, credential: { status: "ok", credential: { kind: "linear", apiKey: TOKEN } } }));
+      expect(find(report, "linear")).toMatchObject({ state: "connected", as: null });
+      expect(find(report, "linear").detail).toBe("the project's tracker is Linear and its token is stored on this host");
+      expect(find(report, "github-issues").state).toBe("not-connected");
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("reads a chosen tracker as unknown when the project id cannot be read, never another project's credential", async () => {
+      const fakes = deps({ config: linear, credential: { status: "ok", credential: { kind: "linear", apiKey: TOKEN } } });
+      fakes.projectId = () => {
+        throw new Error("no project id");
+      };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "linear").state).toBe("unknown");
+      expect(report.problems[0]).toContain("no project id");
+    });
+
+    it("never quotes a credential file's text: a JSON parser's message can hold the token", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: linear, credential: { status: "invalid", path: "/home/acme/.config/ralph/trackers/acme-app.json", problem: `not valid JSON (JSON Parse error: Unexpected identifier "${TOKEN}")` } }),
+      );
+      expect(find(report, "linear")).toMatchObject({ state: "unknown" });
+      expect(find(report, "linear").detail).toContain("not valid JSON");
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("does not call a credential filed for the other tracker connected: the tracker refuses it", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: linear, credential: { status: "ok", credential: { kind: "jira", email: "ops@example.org", apiToken: TOKEN } } }),
+      );
+      expect(find(report, "linear")).toMatchObject({ state: "not-connected", as: null });
+      expect(find(report, "linear").detail).toContain("for Jira");
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("connects Jira as its credential's email", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: jira, credential: { status: "ok", credential: { kind: "jira", email: "bot@example.org", apiToken: TOKEN } } }),
+      );
+      expect(find(report, "jira")).toMatchObject({ state: "connected", as: "bot@example.org" });
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("says no token is stored when the tracker is chosen but not connected", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: linear }));
+      expect(find(report, "linear")).toMatchObject({ state: "not-connected", detail: "no token stored on this host" });
+    });
+
+    it("reads an invalid credential as unknown with its problem", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: jira, credential: { status: "invalid", path: "/home/acme/x.json", problem: "a jira credential needs 'email' and 'apiToken'" } }),
+      );
+      expect(find(report, "jira").state).toBe("unknown");
+      expect(find(report, "jira").detail).toContain("needs 'email' and 'apiToken'");
+    });
+
+    it("connects the local tracker", async () => {
+      const local = config({ tracker: { kind: "local", key: "ACME", file: "issues.json", scopeLabel: null, states: { claimed: "In Progress", done: "Done" } } });
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: local }));
+      expect(find(report, "local").state).toBe("connected");
+    });
+  });
+
+  describe("token-backed Connectors", () => {
+    const watched = config({
+      sentinel: { reporter: { kind: "sentry", org: "acme", project: "acme-web" } },
+      verifier: { deploy: { source: "vercel", project: "acme-web" }, sentry: { org: "acme", project: "acme-web" } },
+      requiredChecks: ["buildkite/acme-app"],
+    } as Partial<ProjectConfig>);
+    // A runner the read can ask: with none, a token is out of sight (see below).
+    const dopplered = { ...watched, secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } } as ProjectConfig;
+
+    it("connects Sentry, Vercel and Buildkite when their tokens are stored, and never shows a value", async () => {
+      const secrets: Record<string, SecretRead> = {
+        RALPH_SENTINEL_SENTRY_TOKEN: { kind: "value", value: TOKEN },
+        RALPH_VERIFIER_VERCEL_TOKEN: { kind: "value", value: TOKEN },
+        RALPH_BUILDKITE_READ_TOKEN: { kind: "value", value: TOKEN },
+      };
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
+      expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web", via: "sentinel" });
+      expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
+      expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("says the Buildkite read token is missing when the check is required but no token is stored", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered }));
+      expect(find(report, "buildkite").state).toBe("not-connected");
+      expect(find(report, "buildkite").detail).toContain("read token");
+      expect(find(report, "sentry").state).toBe("not-connected");
+      expect(find(report, "vercel").state).toBe("not-connected");
+    });
+
+    it("reads an absent token as unknown when the project has no secrets runner: the loops' own environment is out of sight", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: watched }));
+      expect(find(report, "buildkite").state).toBe("unknown");
+      expect(find(report, "buildkite").detail).toContain("loops' own environment");
+    });
+
+    it("looks a token up under the name its <NAME>_SECRET variable gives, as ralph.sh does", async () => {
+      const fakes = deps({ config: dopplered, secrets: { ACME_BUILDKITE: { kind: "value", value: TOKEN } } });
+      fakes.env = { RALPH_BUILDKITE_READ_TOKEN_SECRET: "ACME_BUILDKITE" };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "buildkite").state).toBe("connected");
+    });
+
+    it("never echoes a <NAME>_SECRET rename when the project has no secrets runner", async () => {
+      const fakes = deps({ config: watched });
+      fakes.env = { RALPH_BUILDKITE_READ_TOKEN_SECRET: "sk-planted-value" };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "buildkite").state).toBe("unknown");
+      expect(find(report, "buildkite").detail).toContain("RALPH_BUILDKITE_READ_TOKEN would be in");
+      expect(JSON.stringify(report)).not.toContain("sk-planted-value");
+    });
+
+    it("says an absent token was looked up under its default name, a launch-environment rename being out of sight", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered }));
+      expect(find(report, "buildkite").state).toBe("not-connected");
+      expect(find(report, "buildkite").detail).toContain(
+        "(looked under RALPH_BUILDKITE_READ_TOKEN; a RALPH_BUILDKITE_READ_TOKEN_SECRET rename in the loops' launch environment is out of this read's sight)",
+      );
+    });
+
+    it("says an absent token was looked up under the visible rename, without naming its entry", async () => {
+      const fakes = deps({ config: dopplered });
+      fakes.env = { RALPH_BUILDKITE_READ_TOKEN_SECRET: "ACME_BUILDKITE_PLANTED" };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "buildkite").state).toBe("not-connected");
+      expect(find(report, "buildkite").detail).toContain("(looked under the RALPH_BUILDKITE_READ_TOKEN_SECRET rename)");
+      expect(JSON.stringify(report)).not.toContain("ACME_BUILDKITE_PLANTED");
+    });
+
+    it("leaves a switched-off verifier's and sentinel's Connectors unchosen", async () => {
+      const off = config({
+        sentinel: { enabled: false, reporter: { kind: "sentry", org: "acme", project: "acme-web" } },
+        verifier: { enabled: false, deploy: { source: "vercel", project: "acme-web" }, sentry: { org: "acme", project: "acme-web" } },
+      } as Partial<ProjectConfig>);
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: off }));
+      for (const id of ["sentry", "vercel", "github-deployments"]) expect(find(report, id).detail, id).toMatch(/^not chosen: /);
+    });
+
+    it("reads two required Buildkite checks as unknown: bk-log.ts cannot tell which pipeline to read", async () => {
+      const two = { ...dopplered, requiredChecks: ["buildkite/acme-app", "buildkite/acme-web"] } as ProjectConfig;
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: two, secrets: { RALPH_BUILDKITE_READ_TOKEN: { kind: "value", value: TOKEN } } }));
+      expect(find(report, "buildkite")).toMatchObject({ state: "unknown", as: null });
+    });
+
+    it("never folds an unread secret into not-connected", async () => {
+      const unread: SecretRead = { kind: "unread", why: "doppler timed out" };
+      const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: unread, RALPH_VERIFIER_SENTRY_TOKEN: unread, RALPH_VERIFIER_VERCEL_TOKEN: unread, RALPH_BUILDKITE_READ_TOKEN: unread };
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
+      for (const id of ["sentry", "vercel", "buildkite"]) {
+        expect(find(report, id).state, id).toBe("unknown");
+        expect(find(report, id).detail, id).toContain("doppler timed out");
+      }
+    });
+
+    describe("a token in the host connector store (#160)", () => {
+      const sentinelOnly = config({ sentinel: { reporter: { kind: "sentry", org: "acme", project: "acme-web" } } } as Partial<ProjectConfig>);
+      const sentinelDopplered = { ...sentinelOnly, secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } } as ProjectConfig;
+
+      it("connects Sentry with no manager entry, saying the token is stored on this host", async () => {
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, stored: { kind: "ok", token: TOKEN } }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
+        expect(find(report, "sentry").detail).toContain("stored on this host");
+        expect(JSON.stringify(report)).not.toContain(TOKEN);
+      });
+
+      it("says when only the verifier's token connects Sentry, which no Disconnect switches off", async () => {
+        const secrets: Record<string, SecretRead> = { RALPH_VERIFIER_SENTRY_TOKEN: { kind: "value", value: TOKEN } };
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", via: "verifier" });
+      });
+
+      it("connects Sentry from the store when the project has no secrets runner", async () => {
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelOnly, stored: { kind: "ok", token: TOKEN } }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
+      });
+
+      it("reads a refused stored token as unknown, saying why", async () => {
+        const stored = { kind: "invalid", why: "mode 644 lets other users read it" } as const;
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, stored }));
+        expect(find(report, "sentry").state).toBe("unknown");
+        expect(find(report, "sentry").detail).toContain("mode 644");
+      });
+
+      it("does not count the store when the project renames the entry, since the loop then never reads it", async () => {
+        const report = await connectorStatuses(
+          { root: ROOT },
+          { ...deps({ config: sentinelDopplered, stored: { kind: "ok", token: TOKEN } }), env: { RALPH_SENTINEL_SENTRY_TOKEN_SECRET: "ACME_SENTRY" } },
+        );
+        expect(find(report, "sentry").state).toBe("not-connected");
+      });
+
+      it("never consults the store over an unread manager", async () => {
+        const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: { kind: "unread", why: "doppler timed out" } as SecretRead };
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, secrets, stored: { kind: "ok", token: TOKEN } }));
+        expect(find(report, "sentry").state).toBe("unknown");
+      });
+    });
+
+    it("leaves them unchosen when nothing in the config names them", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps());
+      for (const id of ["sentry", "vercel", "buildkite", "github-deployments", "github-actions", "slack", "qodo"]) {
+        expect(find(report, id).state, id).toBe("not-connected");
+        expect(find(report, id).detail, id).toMatch(/^not chosen: /);
+      }
+    });
+  });
+
+  describe("Slack", () => {
+    const slack = config({ plugins: ["slack"] });
+
+    it("connects as the channel the plugin's status line names", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: { kind: "posting", channel: "acme-alerts" } }));
+      expect(find(report, "slack")).toMatchObject({ state: "connected", as: "#acme-alerts" });
+    });
+
+    it("reads a plugin status that could not run as unknown, never as not connected", async () => {
+      const unread = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: { kind: "unread", why: "bun did not answer within 10s" } }));
+      expect(find(unread, "slack")).toMatchObject({ state: "unknown", as: null });
+      const thrown = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: new Error("spawn failed") }));
+      expect(find(thrown, "slack").state).toBe("unknown");
+    });
+
+    it("parses the plugin's status line: posting, missing settings, or no slack line", () => {
+      expect(parseSlackStatus("slack: posting pr-opened, ticket-blocked to C0ACME123\n")).toEqual({ kind: "posting", channel: "C0ACME123" });
+      expect(parseSlackStatus("slack: /home/acme/.config/ralph/slack/acme-app.json has no 'token'\n")).toEqual({
+        kind: "missing",
+        why: "/home/acme/.config/ralph/slack/acme-app.json has no 'token'",
+      });
+      expect(parseSlackStatus("").kind).toBe("unread");
+      expect(parseSlackStatus("slack: no Slack settings at /home/acme/s.json: ENOENT: no such file or directory, open '/home/acme/s.json'\n")).toEqual({
+        kind: "missing",
+        why: "no Slack settings at /home/acme/s.json",
+      });
+      // Unreadable or malformed is "could not tell", and the parser's text (which can quote the token) is dropped.
+      const malformed = parseSlackStatus(`slack: no Slack settings at /home/acme/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
+      expect(malformed).toEqual({ kind: "unread", why: "the Slack settings at /home/acme/s.json could not be read" });
+      // A path with a space still drops the parser's text.
+      const spaced = parseSlackStatus(`slack: no Slack settings at /home/acme ops/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
+      expect(spaced).toEqual({ kind: "unread", why: "the Slack settings at /home/acme ops/s.json could not be read" });
+    });
+
+    it("follows a run's RALPH_PLUGINS over the config, as plugins.ts does", async () => {
+      const off = deps({ config: slack, slack: { kind: "posting", channel: "acme-alerts" } });
+      off.env = { RALPH_PLUGINS: "none" };
+      const offReport = await connectorStatuses({ root: ROOT }, off);
+      expect(find(offReport, "slack")).toMatchObject({ state: "not-connected", as: null, detail: "not chosen: this run's RALPH_PLUGINS does not list slack" });
+
+      const on = deps({ config: config(), slack: { kind: "posting", channel: "acme-alerts" } });
+      on.env = { RALPH_PLUGINS: "slack" };
+      const onReport = await connectorStatuses({ root: ROOT }, on);
+      expect(find(onReport, "slack")).toMatchObject({ state: "connected", as: "#acme-alerts" });
+    });
+
+    it("is not connected when the settings are missing, saying only what the plugin says", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: slack }));
+      expect(find(report, "slack")).toMatchObject({ state: "not-connected", as: null });
+      expect(find(report, "slack").detail).toContain("no Slack settings at");
+    });
+  });
+
+  describe("secrets runners", () => {
+    it("connects dotenv as the file relative to the root", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: config({ secrets: { runner: "dotenv", file: ".env.ralph", withhold: [] } }), dotenv: { kind: "ok", vars: new Map([["API_KEY", TOKEN]]) } }),
+      );
+      expect(find(report, "dotenv")).toMatchObject({ state: "connected", as: ".env.ralph" });
+      expect(find(report, "doppler").state).toBe("not-connected");
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("reads a malformed dotenv file as unknown", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: config({ secrets: { runner: "dotenv", file: ".env.ralph", withhold: [] } }), dotenv: { kind: "malformed", why: "line 3 has no '='" } }),
+      );
+      expect(find(report, "dotenv").state).toBe("unknown");
+    });
+
+    const doppler = config({ secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } });
+
+    it("connects Doppler as its workplace", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: doppler, doppler: ok(JSON.stringify({ workplace: { name: "Acme Inc" }, token_preview: "dp.st…" })) }));
+      expect(find(report, "doppler")).toMatchObject({ state: "connected", as: "Acme Inc" });
+    });
+
+    it("reads a signed-out Doppler as not connected and any other failure as unknown", async () => {
+      const signedOut = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: doppler, doppler: { code: 1, stdout: "", stderr: "Doppler Error: you must provide a token", timedOut: false } }),
+      );
+      expect(find(signedOut, "doppler").state).toBe("not-connected");
+      const down = await connectorStatuses({ root: ROOT }, deps({ config: doppler, doppler: { code: null, stdout: "", stderr: "", timedOut: true } }));
+      expect(find(down, "doppler").state).toBe("unknown");
+    });
+  });
+
+  it("connects Qodo when the prompt fragment runs qodo-review.ts", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }));
+    expect(find(report, "qodo")).toMatchObject({ state: "connected", as: null });
+  });
+});

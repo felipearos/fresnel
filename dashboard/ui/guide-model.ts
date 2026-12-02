@@ -1,7 +1,7 @@
 /**
  * The "adding a new agent" guide, as the Add-agent panel renders it.
  *
- * `adding-an-agent.md` in the harness checkout is the single source of the
+ * `docs/adding-an-agent.md` in the harness checkout is the single source of the
  * steps, the checklist and the troubleshooting table: the server sends its
  * bytes and this module parses them, so the dashboard holds no second copy of
  * any of it (`guide-model.test.ts` pins that by scanning the dashboard's own
@@ -142,7 +142,7 @@ export function parseGuide(markdown: string): Guide {
  * `testo` with the new name throughout" — so parsing it keeps the file the
  * single source of the substitution as much as of the steps. And the
  * dashboard may not name the operator's workspace manager at all (the
- * harness's own `plugin-boundary.test.ts`), which a hardcoded example worktree
+ * harness's own `plugins/plugin-boundary.test.ts`), which a hardcoded example worktree
  * path would.
  */
 export interface GuideExamples {

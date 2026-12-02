@@ -13,7 +13,7 @@
 set -uo pipefail
 RALPH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 # shellcheck source=project.sh
-. "${RALPH_HOME}/project.sh"
+. "${RALPH_HOME}/loop/project.sh"
 
 MAX="${1:-15}"
 mkdir -p .ralph/logs
@@ -106,7 +106,7 @@ LOOP_DISPLAY="$(loop_display "${RALPH_LOOP_NAME:-ralph}")"
 #
 # A role that holds at the gate (RALPH_ROLE_GATE_HOLDS, #771) goes further: the
 # blocked iteration writes the verdict it refuted to the record in
-# `gate-verdict-store.ts`, and the gate holds on that unchanged verdict rather
+# `claims/gate-verdict-store.ts`, and the gate holds on that unchanged verdict rather
 # than waking the loop for it again. Past RALPH_GATE_HOLD_BUDGET_HOURS (default
 # 48) of the same verdict the gate hands back once, the operator is notified
 # once, and the loop keeps holding while it reads as blocked.
@@ -139,9 +139,9 @@ fi
 # manager injects the environment and which of its secrets are withheld, the
 # files that would shadow it, the environment check, the gates — comes from the
 # project's committed `.ralph/config.json`, validated strictly by
-# `project-config.ts`. Refused rather than defaulted: a harness that guessed a
+# `loop/project-config.ts`. Refused rather than defaulted: a harness that guessed a
 # project's secret scope or withhold list would be guessing at a fence.
-if ! RALPH_PROJECT_EXPORTS="$(bun "${RALPH_HOME}/project-config.ts" --export)"; then
+if ! RALPH_PROJECT_EXPORTS="$(bun "${RALPH_HOME}/loop/project-config.ts" --export)"; then
   echo "${LOOP_DISPLAY}: refusing to start without a valid ${RALPH_PROJECT}/.ralph/config.json." >&2
   exit 1
 fi
@@ -157,29 +157,29 @@ case " ${RALPH_PROJECT_LOOPS} " in
     exit 1
     ;;
 esac
-# The loop's role (`roles.ts`): a plain roster name is a coder, and an entry
+# The loop's role (`roles/roles.ts`): a plain roster name is a coder, and an entry
 # `{ "name", "role" }` names another. Always the roster's, never the caller's
 # environment: a role decides what the loop may do. RALPH_PROJECT_LOOPS stays
 # names only, whatever their roles, so its readers need not know about roles.
-RALPH_LOOP_ROLE="$(bun "${RALPH_HOME}/project-config.ts" --role-of "$RALPH_LOOP_NAME")" || {
+RALPH_LOOP_ROLE="$(bun "${RALPH_HOME}/loop/project-config.ts" --role-of "$RALPH_LOOP_NAME")" || {
   echo "${LOOP_DISPLAY}: refusing to start: could not read ${RALPH_LOOP_NAME}'s role from ${RALPH_PROJECT}/.ralph/config.json." >&2
   exit 1
 }
 export RALPH_LOOP_ROLE
-# And the intake gate that role declares, in place of `frontier-gate.ts`. A
+# And the intake gate that role declares, in place of `frontier/frontier-gate.ts`. A
 # doctor's gate asks Buildkite rather than the backlog, so what counts as "there
 # is work" is the role's to answer; the CONTRACT does not vary, which is why
 # everything below reads any of them the same way — exit 0 with a
 # `work available — ` line, block or wait otherwise, honour the control inbox.
-# Read from the descriptor rather than built here, so `roles.ts` stays the one
+# Read from the descriptor rather than built here, so `roles/roles.ts` stays the one
 # place a role says what differs.
-INTAKE_GATE="$(bun "${RALPH_HOME}/project-config.ts" --intake-gate-of "$RALPH_LOOP_NAME")" || {
+INTAKE_GATE="$(bun "${RALPH_HOME}/loop/project-config.ts" --intake-gate-of "$RALPH_LOOP_NAME")" || {
   echo "${LOOP_DISPLAY}: refusing to start: could not read ${RALPH_LOOP_NAME}'s intake gate from ${RALPH_PROJECT}/.ralph/config.json." >&2
   exit 1
 }
 # Not checked for existence here: a gate that is missing from a stale worktree
 # already stops the loop where it is invoked below, with the log line that says
-# so. Nothing checks it EARLIER yet — `preflight.ts`'s `HARNESS_FILES` knows only
+# so. Nothing checks it EARLIER yet — `loop/preflight.ts`'s `HARNESS_FILES` knows only
 # the coder's gate — so a role whose gate has not shipped starts and then dies on
 # its first poll. That check belongs in the role preflight (#158); until it
 # lands, `ci-doctor/gate.ts` is a descriptor value with no file behind it (#156).
@@ -187,10 +187,10 @@ INTAKE_GATE="$(bun "${RALPH_HOME}/project-config.ts" --intake-gate-of "$RALPH_LO
 # And the rest of what the role changes about this script — which sigils its
 # sessions may end with, whether it has phases, the environment it is given,
 # the worktree it must leave behind, whether it takes part in the host lease.
-# `role-behaviour.ts` renders the descriptor as `export` lines; everything
+# `roles/role-behaviour.ts` renders the descriptor as `export` lines; everything
 # below reads RALPH_ROLE_* rather than asking what role this is, so a role
-# added to `roles.ts` needs no edit here.
-if ! RALPH_ROLE_EXPORTS="$(bun "${RALPH_HOME}/role-behaviour.ts" --export "$RALPH_LOOP_ROLE")"; then
+# added to `roles/roles.ts` needs no edit here.
+if ! RALPH_ROLE_EXPORTS="$(bun "${RALPH_HOME}/roles/role-behaviour.ts" --export "$RALPH_LOOP_ROLE")"; then
   echo "${LOOP_DISPLAY}: refusing to start: could not read the ${RALPH_LOOP_ROLE} role's behaviour from ${RALPH_HOME}/role-behaviour.ts." >&2
   exit 1
 fi
@@ -201,7 +201,7 @@ RALPH_BASE_REF="origin/${RALPH_BASE_BRANCH}"
 # `RALPH_PLUGINS` (empty for none). Resolved once and exported, so every child
 # — the control poll, the stage scripts' notifications — agrees on it for the
 # whole run. Off by default: the loop needs no plugin to run, be controlled,
-# or report its state. See `plugins.ts`.
+# or report its state. See `plugins/plugins.ts`.
 export RALPH_PLUGINS="${RALPH_PLUGINS-${RALPH_PROJECT_PLUGINS:-}}"
 
 # --- Harness freshness ------------------------------------------------------
@@ -283,7 +283,7 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
       # Through the project's tracker (#334): GitHub issues, Linear or Jira.
       RALPH_OWN_CLAIMS="$(
         timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" \
-          bun "${RALPH_HOME}/tracker.ts" claimed 2>/dev/null | head -n 1 || true
+          bun "${RALPH_HOME}/tracker/tracker.ts" claimed 2>/dev/null | head -n 1 || true
       )"
       if [ -n "$RALPH_OWN_CLAIMS" ]; then
         echo "${LOOP_DISPLAY}: this worktree is behind ${RALPH_BASE_REF}, but this loop has an unfinished claim to recover." >&2
@@ -312,7 +312,7 @@ fi
 # Which model runs which stage is one file — `ralph/models.json` — resolved by
 # `ralph/models.ts`, and this is the only place the supervisor asks. The five
 # stages used to name their models in four different places, prose included;
-# now the flag below, the executor in `delegate.sh`, and the subagent models
+# now the flag below, the executor in `runners/delegate.sh`, and the subagent models
 # rendered into the prompt all read the same answer.
 #
 # Resolved BEFORE the run id and the log exist, because a lineup that cannot be
@@ -345,14 +345,14 @@ trap 'rm -f "$RALPH_MODEL_WARNINGS_FILE"' EXIT
 # on a disk. Its lines are held until the export below has written the
 # warnings file, which that redirect truncates.
 RALPH_MODEL_UPDATES=""
-if ! RALPH_MODEL_UPDATES="$(timeout 60 bun "${RALPH_HOME}/model-updates.ts" --apply-auto --project "$RALPH_PROJECT_ID" 2>&1)"; then
+if ! RALPH_MODEL_UPDATES="$(timeout 60 bun "${RALPH_HOME}/models/model-updates.ts" --apply-auto --project "$RALPH_PROJECT_ID" 2>&1)"; then
   RALPH_MODEL_UPDATES="auto model updates were skipped this start: $(printf '%s\n' "$RALPH_MODEL_UPDATES" | head -n 1)"
 fi
-# `--role` because a role declares WHICH stages it runs (`roles.ts` `stages`), and
+# `--role` because a role declares WHICH stages it runs (`roles/roles.ts` `stages`), and
 # the exports are that set: a triager gets three stage variables, not five with
 # two models nothing will ever invoke. The role also picks the project's `@<role>`
 # block, so a second loop of a role needs no `models.json` edit.
-if ! RALPH_MODEL_EXPORTS="$(bun "${RALPH_HOME}/models.ts" --export --role "$RALPH_LOOP_ROLE" 2>"$RALPH_MODEL_WARNINGS_FILE")"; then
+if ! RALPH_MODEL_EXPORTS="$(bun "${RALPH_HOME}/models/models.ts" --export --role "$RALPH_LOOP_ROLE" 2>"$RALPH_MODEL_WARNINGS_FILE")"; then
   cat "$RALPH_MODEL_WARNINGS_FILE" >&2
   echo "${LOOP_DISPLAY}: refusing to start without a model lineup." >&2
   exit 1
@@ -368,12 +368,12 @@ fi
 # aborts inside `$( )` under `set -uo pipefail` yields an EMPTY prompt that any
 # placeholder check then passes. An unrendered placeholder is refused there.
 #
-# WHICH template is the role's to declare (`roles.ts` `prompt`), so the role is
+# WHICH template is the role's to declare (`roles/roles.ts` `prompt`), so the role is
 # all this passes: a coder gets `prompt.md`, a triager `prompts/triager.md`. The
 # same flag holds the project fragment's splice to that role's sections, so one
 # `.ralph/prompt.md` can carry every role's guidance without a coder's render
 # tripping over a triager's.
-if ! RALPH_PROMPT="$(bun "${RALPH_HOME}/models.ts" --render-prompt --role "$RALPH_LOOP_ROLE")"; then
+if ! RALPH_PROMPT="$(bun "${RALPH_HOME}/models/models.ts" --render-prompt --role "$RALPH_LOOP_ROLE")"; then
   echo "${LOOP_DISPLAY}: could not render the ${RALPH_LOOP_ROLE} prompt under ${RALPH_HOME} (see above)." >&2
   exit 1
 fi
@@ -397,7 +397,7 @@ if [ "$RALPH_LOOP_ROLE" = clerk ]; then
   # Stderr apart from the prompt, so a warning the renderer prints on success
   # never ends up in front of the model; its first line is the reason on failure.
   code_context_render_err=".ralph/logs/.code-context-render-$$"
-  if ! RALPH_CODE_CONTEXT_PROMPT="$(bun "${RALPH_HOME}/models.ts" --render-prompt "${RALPH_HOME}/${RALPH_CODE_CONTEXT_TEMPLATE}" --role clerk 2>"$code_context_render_err")" \
+  if ! RALPH_CODE_CONTEXT_PROMPT="$(bun "${RALPH_HOME}/models/models.ts" --render-prompt "${RALPH_HOME}/${RALPH_CODE_CONTEXT_TEMPLATE}" --role clerk 2>"$code_context_render_err")" \
      || [ -z "$RALPH_CODE_CONTEXT_PROMPT" ]; then
     printf '%s\n' "code context is off for this run: ${RALPH_CODE_CONTEXT_TEMPLATE} could not be rendered ($(head -n 1 "$code_context_render_err" 2>/dev/null || true)); a code-context case runs with the clerk prompt and model instead." \
       >> "$RALPH_MODEL_WARNINGS_FILE"
@@ -423,7 +423,7 @@ for stage_var in ${RALPH_MODEL_STAGE_VARS:?the resolver emitted no stage roster}
                  ${RALPH_RUNNER_STAGE_VARS:?the resolver emitted no runner roster}; do
   if [ -z "${!stage_var:-}" ]; then
     echo "${LOOP_DISPLAY}: the resolved lineup has no ${stage_var}." >&2
-    echo "       Check: bun ${RALPH_HOME}/models.ts --list --role ${RALPH_LOOP_ROLE}" >&2
+    echo "       Check: bun ${RALPH_HOME}/models/models.ts --list --role ${RALPH_LOOP_ROLE}" >&2
     exit 1
   fi
 done
@@ -440,16 +440,16 @@ if [ -n "${RALPH_CLAUDE_AGENTS:-}" ]; then
   RALPH_CLAUDE_MODEL_ARGS+=(--agents "$RALPH_CLAUDE_AGENTS")
 fi
 # The orchestrator's rails. Every claude orchestrator carries
-# `claude-orchestrator-settings.json`: the session reads untrusted ticket
+# `runners/claude-orchestrator-settings.json`: the session reads untrusted ticket
 # text, and the project's secrets CLI is still authenticated on this host, so
 # the withheld names (`secrets.withhold`) are denied to it the way the
 # executor's rails already deny them. A role may name its OWN file in
-# `roles.ts` (`orchestratorSettings`: the pr-medic, denied a raw `git push`
+# `roles/roles.ts` (`orchestratorSettings`: the pr-medic, denied a raw `git push`
 # so `pr-medic/push.ts` is its one route to the operator's branch); that file
 # replaces the harness one, so it repeats every rule of it
-# (`claude-executor-rails.test.ts` checks). One `--settings` per session,
+# (`runners/claude-executor-rails.test.ts` checks). One `--settings` per session,
 # every turn, a resumed one included.
-RALPH_ORCHESTRATOR_RAILS="${RALPH_ROLE_ORCHESTRATOR_SETTINGS:-claude-orchestrator-settings.json}"
+RALPH_ORCHESTRATOR_RAILS="${RALPH_ROLE_ORCHESTRATOR_SETTINGS:-runners/claude-orchestrator-settings.json}"
 if [ "$RALPH_RUNNER_ORCHESTRATOR" != claude ]; then
   # The codex orchestrator runs with approvals and sandbox bypassed and reads
   # its rules from the operator's own CODEX_HOME, so there is no rail this
@@ -459,7 +459,7 @@ if [ "$RALPH_RUNNER_ORCHESTRATOR" != claude ]; then
   # is said once here rather than refused.
   if [ -n "${RALPH_ROLE_ORCHESTRATOR_SETTINGS:-}" ]; then
     echo "${LOOP_DISPLAY}: refusing to start: the ${RALPH_LOOP_ROLE} role's orchestrator must run under rails (${RALPH_ROLE_ORCHESTRATOR_SETTINGS}), which only the claude runner can carry; its lineup names ${RALPH_RUNNER_ORCHESTRATOR}." >&2
-    echo "       Give the role a claude orchestrator: bun ${RALPH_HOME}/models.ts --list --role ${RALPH_LOOP_ROLE}" >&2
+    echo "       Give the role a claude orchestrator: bun ${RALPH_HOME}/models/models.ts --list --role ${RALPH_LOOP_ROLE}" >&2
     exit 1
   fi
   echo "${LOOP_DISPLAY}: the ${RALPH_RUNNER_ORCHESTRATOR} orchestrator carries no settings rails; its role prompt's rule on the secrets CLI is its only fence." >&2
@@ -470,7 +470,7 @@ else
   fi
   RALPH_CLAUDE_MODEL_ARGS+=(--settings "${RALPH_HOME}/${RALPH_ORCHESTRATOR_RAILS}")
 fi
-# `merge: "human"` (`project-config.ts`): a person merges every PR, so the
+# `merge: "human"` (`loop/project-config.ts`): a person merges every PR, so the
 # orchestrator is denied `gh pr merge` on top of its prompt's rule. Like the
 # rails above it is a tripwire (`gh api` could still merge); the boundary is a
 # branch rule requiring a review the loop's own account cannot give.
@@ -537,7 +537,7 @@ ITERATION_RECOVERY_PROMPT=""
 #
 # The deny is on the *environment*, not on the manager itself: its CLI is still
 # authed on this host. A claude orchestrator is denied the CLI and its store by
-# `claude-orchestrator-settings.json` (a tripwire, like the executor's rails);
+# `runners/claude-orchestrator-settings.json` (a tripwire, like the executor's rails);
 # every role's prompt states the rule, and it is the only fence a codex
 # orchestrator has.
 read -r -a RALPH_WITHHELD_SECRET_NAMES <<< "${RALPH_WITHHELD_SECRETS}"
@@ -557,7 +557,7 @@ done
 
 # The command every child runs under: the secrets manager scoped explicitly to
 # the configured project/config (never a per-directory setup), or nothing.
-# A role may be given no application environment at all (`roles.ts`): a
+# A role may be given no application environment at all (`roles/roles.ts`): a
 # triager reads and labels issues, runs no gate, and touches no application
 # code, so there is nothing for the project's configuration to validate. Its
 # children run unwrapped, and the project's own env check is skipped with the
@@ -574,7 +574,7 @@ if [ "$RALPH_ROLE_SECRETS_MANAGER" != 1 ]; then
   #
   # The preflight agrees with this line: it reads the ROLE, so a manager-less
   # role is asked neither for the secrets CLI on PATH nor for the scope behind
-  # it (`preflight.ts`'s `requiredTools` and its `doppler-scope` gate). A host
+  # it (`loop/preflight.ts`'s `requiredTools` and its `doppler-scope` gate). A host
   # with no manager auth at all therefore starts such a role.
   echo "${LOOP_DISPLAY}: the ${RALPH_LOOP_ROLE} role is given no application environment; the project's secrets manager is not run for it." >&2
   RALPH_SECRETS_RUNNER=none
@@ -618,7 +618,7 @@ RALPH_ENV_FILTER+=(-u RALPH_SECRETS_FILE)
 for secret in "${RALPH_WITHHELD_SECRET_NAMES[@]}"; do
   RALPH_ENV_FILTER+=(-u "$secret")
 done
-[ "$RALPH_ROLE_SECRETS_MANAGER" = 1 ] && RALPH_ENV_FILTER+=(bash "${RALPH_HOME}/development-env.sh")
+[ "$RALPH_ROLE_SECRETS_MANAGER" = 1 ] && RALPH_ENV_FILTER+=(bash "${RALPH_HOME}/tools/development-env.sh")
 
 # One run id for this whole invocation, so usage.py can total across the
 # iterations below; one fixed session id per iteration, so usage.py knows which
@@ -626,17 +626,17 @@ done
 #
 # The pid is part of the id because the timestamp alone is not unique: two
 # supervisors started inside the same second, which is exactly what starting a
-# second loop looks like, would share a run id and `usage.py` would silently
+# second loop looks like, would share a run id and `usage/usage.py` would silently
 # report one run whose tokens are the sum of two.
 export RALPH_RUN_ID="${RALPH_RUN_ID:-${RALPH_LOOP_NAME}-run-$(date +%Y%m%dT%H%M%S)-$$}"
 export RALPH_SUPERVISOR_PID="$$"
 
-# The orchestrator waits on `delegate.sh` through its Bash tool, whose ceiling
+# The orchestrator waits on `runners/delegate.sh` through its Bash tool, whose ceiling
 # is 600s unless this raises it — shorter than an executor's budget, so rafa
 # #1107's orchestrator wrapped the call in `timeout 590` and walked away from a
 # run that was nearly done. Raise the ceiling to cover the largest budget a
 # brief can declare (ralph/executor-budget.ts), never lower one already set.
-if delegate_wait_ms="$(bun "${RALPH_HOME}/executor-budget.ts" orchestrator-wait-ms 2>/dev/null)" \
+if delegate_wait_ms="$(bun "${RALPH_HOME}/runners/executor-budget.ts" orchestrator-wait-ms 2>/dev/null)" \
    && [[ "$delegate_wait_ms" =~ ^[0-9]+$ ]]; then
   if ! [[ "${BASH_MAX_TIMEOUT_MS:-}" =~ ^[0-9]+$ ]] || [ "$BASH_MAX_TIMEOUT_MS" -lt "$delegate_wait_ms" ]; then
     export BASH_MAX_TIMEOUT_MS="$delegate_wait_ms"
@@ -666,7 +666,7 @@ say() { printf '%s\n' "$*" | tee -a "$SUPERVISOR_LOG"; }
 # somebody else's work. Supervisor records pulse the active lease at every
 # state boundary; a separate heartbeat invocation can be scheduled for long
 # iterations.
-renew_leases() { bun "${RALPH_HOME}/claim-lease.ts" heartbeat >/dev/null 2>&1 || true; }
+renew_leases() { bun "${RALPH_HOME}/claims/claim-lease.ts" heartbeat >/dev/null 2>&1 || true; }
 LEASE_HEARTBEAT_PID=""
 stop_lease_heartbeat() {
   if [ -n "$LEASE_HEARTBEAT_PID" ]; then
@@ -700,11 +700,11 @@ trap 'stop_lease_heartbeat; stop_plugin_pulse; stop_budget_guard; rm -f "$RALPH_
 # SIGTERM, SIGINT and SIGHUP end the run as `interrupted`, the way Stop now
 # does, so a shutdown or a `kill` stays stopped instead of reading to the
 # dashboard's reconciler as a crash to restart. See signal-stop.sh.
-. "${RALPH_HOME}/signal-stop.sh"
-# One event, and everyone who reads it. `loop-state.ts` is the record an
+. "${RALPH_HOME}/loop/signal-stop.sh"
+# One event, and everyone who reads it. `loop/loop-state.ts` is the record an
 # operator already in this worktree reads; the lease is the fence that lets a
-# replacement recover a dead owner; `push-notification.ts` decides whether it
-# is worth an alert; and `plugins.ts` hands the same event to every enabled
+# replacement recover a dead owner; `loop/push-notification.ts` decides whether it
+# is worth an alert; and `plugins/plugins.ts` hands the same event to every enabled
 # plugin's `on-event` hook — after the durable record has it, so a plugin never
 # hears about an event the loop's own record does not have. One call site, so
 # none of them can drift into describing a different run; each takes these
@@ -715,13 +715,13 @@ trap 'stop_lease_heartbeat; stop_plugin_pulse; stop_budget_guard; rm -f "$RALPH_
 # plugin, never against the loop. With no plugin enabled, no subprocess is made
 # for them at all.
 record() {
-  bun "${RALPH_HOME}/loop-state.ts" record "$@" >/dev/null 2>&1 || true
-  [ -n "$RALPH_PLUGINS" ] && { bun "${RALPH_HOME}/plugins.ts" event "$@" >/dev/null 2>&1 || true; }
-  bun "${RALPH_HOME}/push-notification.ts" record "$@" >/dev/null 2>&1 || true
+  bun "${RALPH_HOME}/loop/loop-state.ts" record "$@" >/dev/null 2>&1 || true
+  [ -n "$RALPH_PLUGINS" ] && { bun "${RALPH_HOME}/plugins/plugins.ts" event "$@" >/dev/null 2>&1 || true; }
+  bun "${RALPH_HOME}/loop/push-notification.ts" record "$@" >/dev/null 2>&1 || true
   renew_leases
 }
 
-# One event in the speed ledger (`speed.ts`, #578): how long a ticket takes
+# One event in the speed ledger (`loop/speed.ts`, #578): how long a ticket takes
 # from its first claim to the PR being ready for a person, and how much of
 # that an iteration was actually running. Only for a coder: that clock is a
 # coder measure, and a triager's claim is routing, not a ticket being built.
@@ -729,7 +729,7 @@ record() {
 # iteration it describes must finish regardless.
 speed_record() {
   [ "$RALPH_LOOP_ROLE" = coder ] || return 0
-  bun "${RALPH_HOME}/speed.ts" record "$@" >/dev/null 2>> "$SUPERVISOR_LOG" || true
+  bun "${RALPH_HOME}/loop/speed.ts" record "$@" >/dev/null 2>> "$SUPERVISOR_LOG" || true
 }
 # The name of the last sigil in <file>, or `no-sigil`: the outcome an
 # iteration-end carries into the speed ledger. Any spelling counts here, the
@@ -796,7 +796,7 @@ CONTROL_RETRY_PHASE=""
 # and a loop that slept through its project falling asleep would wake to new
 # work and claim it. The marker is in git's common directory, shared by every
 # worktree of the project; the cheap existence test runs every slice, and
-# `project-sleep.ts` only once one is there, so a marker it cannot read
+# `loop/project-sleep.ts` only once one is there, so a marker it cannot read
 # reads as awake here exactly as it does at the checkpoint.
 RALPH_SLEEP_MARKER="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 RALPH_SLEEP_MARKER="${RALPH_SLEEP_MARKER:+${RALPH_SLEEP_MARKER}/ralph-sleep.json}"
@@ -809,7 +809,7 @@ control_pending() {
     [ -f ".ralph/control/processed/${stem}.outcome.json" ] || return 0
   done
   if [ -f "$RALPH_SLEEP_MARKER" ] &&
-    bun "${RALPH_HOME}/project-sleep.ts" status --json 2>/dev/null | grep -q '"asleep":true'; then
+    bun "${RALPH_HOME}/loop/project-sleep.ts" status --json 2>/dev/null | grep -q '"asleep":true'; then
     return 0
   fi
   return 1
@@ -850,7 +850,7 @@ control_checkpoint() {
     # lets a stop it reads be recorded as confirmed rather than as a note left
     # for a process nobody can find. `--phase` says the boundary is inside an
     # iteration, so a command meant for the next one waits for it.
-    out="$(bun "${RALPH_HOME}/controls.ts" poll --supervised "${where[@]}" 2>/dev/null)"
+    out="$(bun "${RALPH_HOME}/loop/controls.ts" poll --supervised "${where[@]}" 2>/dev/null)"
     status=$?
     IFS=$'\t' read -r verdict detail why <<< "$(printf '%s\n' "$out" | head -n 1)"
     # Everything after the machine line is for a human reading the pane.
@@ -865,7 +865,7 @@ control_checkpoint() {
         return 1
         ;;
       30)
-        # Only a phase boundary has a phase to run again; `controls.ts` refuses
+        # Only a phase boundary has a phase to run again; `loop/controls.ts` refuses
         # the command anywhere else, and a detail that is not a phase is read as
         # the phase just finished.
         if [ -n "$next" ]; then
@@ -888,7 +888,7 @@ control_checkpoint() {
           held_as="${detail:-hold}"
           if [ "$held_as" = sleep ]; then
             say "${LOOP_DISPLAY}: asleep with its project${next:+ before ${next}} — ${why:-the project is asleep}"
-            say "       Polling every ${CONTROL_POLL_SECONDS}s; wake the project from the dashboard (or bun ${RALPH_HOME}/project-sleep.ts wake), or Ctrl-C to stop."
+            say "       Polling every ${CONTROL_POLL_SECONDS}s; wake the project from the dashboard (or bun ${RALPH_HOME}/loop/project-sleep.ts wake), or Ctrl-C to stop."
           else
             say "${LOOP_DISPLAY}: held by an operator (${detail:-hold})${next:+ before ${next}} — ${why:-no reason given}"
             say "       Polling every ${CONTROL_POLL_SECONDS}s; resume it from the dashboard, or Ctrl-C to stop."
@@ -923,7 +923,7 @@ control_checkpoint() {
 }
 
 # What the orchestrator's own turn did, in the same durable, attributed and
-# redacted form `delegate.sh` and `inspect.sh` write for the stages below it.
+# redacted form `runners/delegate.sh` and `loop/inspect.sh` write for the stages below it.
 #
 # `record` above says WHERE the loop got to; this says WHY a turn ended badly.
 # Those were the same answer for as long as the only orchestrator failure the
@@ -938,9 +938,9 @@ control_checkpoint() {
 #
 # Never fatal, like everything else in this block.
 observe_orchestrator() {
-  bun "${RALPH_HOME}/runner-failure.ts" observe --stage orchestrator --runner "$RALPH_RUNNER_ORCHESTRATOR" \
+  bun "${RALPH_HOME}/runners/runner-failure.ts" observe --stage orchestrator --runner "$RALPH_RUNNER_ORCHESTRATOR" \
     --model "${ITERATION_MODEL:-$RALPH_MODEL_ORCHESTRATOR}" "$@" >/dev/null 2>&1 || true
-  bun "${RALPH_HOME}/push-notification.ts" observation --stage orchestrator >/dev/null 2>&1 || true
+  bun "${RALPH_HOME}/loop/push-notification.ts" observation --stage orchestrator >/dev/null 2>&1 || true
 }
 
 # --- Waiting on a PR without a model, and the token cap ---------------------
@@ -951,13 +951,13 @@ observe_orchestrator() {
 # of that week's cache reads came after the PR was already open.
 #
 # So a session that has pushed and needs CI or the queue to settle ends with
-# `<ralph>AWAIT_PR <pr> ci|merge</ralph>`. The supervisor waits (`pr-wait.ts`,
+# `<ralph>AWAIT_PR <pr> ci|merge</ralph>`. The supervisor waits (`ci/pr-wait.ts`,
 # no model involved) and then starts a FRESH session on the same iteration,
-# whose prompt (`ship-prompt.ts`) is the shipping half of `prompt.md` under a
+# whose prompt (`prompts/ship-prompt.ts`) is the shipping half of `prompt.md` under a
 # preamble carrying the outcome. RALPH_PR_WAIT_ROUNDS bounds how many waits one
 # iteration gets; past it the fresh session is told to hand off instead.
 #
-# Before waiting, `await-pr-check.ts` judges the number (#807: testo ended with
+# Before waiting, `ci/await-pr-check.ts` judges the number (#807: testo ended with
 # `AWAIT_PR 2694` — the issue, read off its branch `testo/2694-...` — and the
 # supervisor waited on a number that was no PR while its PR was #2768). A
 # number gh says is no PR resumes the SAME session with the branch's open PR
@@ -966,7 +966,7 @@ observe_orchestrator() {
 #
 # RALPH_ITERATION_TOKEN_CAP is the backstop the prompt cannot be: tokens
 # processed by every session of the iteration, counted from its events file by
-# `iteration-budget.ts`, which stops the session past the cap. The default sits
+# `loop/iteration-budget.ts`, which stops the session past the cap. The default sits
 # well above every normal iteration (p95 63M that week) and well below the one
 # that was not (549M). A stopped iteration gets a short handoff session with a
 # cap of its own, RALPH_HANDOFF_TOKEN_CAP; the RALPH_BUDGET_STRIKES-th stop on
@@ -990,13 +990,13 @@ for knob in RALPH_PR_WAIT_ROUNDS RALPH_PR_WAIT_EXTENSIONS RALPH_ITERATION_TOKEN_
     exit 1
   fi
 done
-# Extra `pr-wait.ts` flags, for a test that cannot wait out a real interval.
+# Extra `ci/pr-wait.ts` flags, for a test that cannot wait out a real interval.
 read -r -a RALPH_PR_WAIT_FLAGS <<< "${RALPH_PR_WAIT_ARGS:-}"
 AWAIT_SIGIL='<ralph>AWAIT_PR [0-9]+( (ci|merge))?</ralph>'
 STOP_SIGILS='<ralph>(NEEDS_TRIAGE|COMPLETE|ALL_BLOCKED|DONE|RETRY_LATER)</ralph>'
 # `<ralph>AWAIT_HOST <n></ralph>`: the session needs a heavy local command the
 # project's host fence refuses while CI is busy, for an acceptance criterion CI
-# does not produce. `host-lease.ts` owns the policy; `await_host` below runs it.
+# does not produce. `claims/host-lease.ts` owns the policy; `await_host` below runs it.
 HOST_SIGIL='<ralph>AWAIT_HOST #?[0-9]+</ralph>'
 
 # --- Phase boundaries ---------------------------------------------------------
@@ -1007,14 +1007,14 @@ HOST_SIGIL='<ralph>AWAIT_HOST #?[0-9]+</ralph>'
 # RESUMES THE SAME SESSION: unlike AWAIT_PR's fresh session, the context carries
 # over, so a boundary costs one short turn. A terminal sigil or AWAIT_PR in the
 # same message wins over it; a malformed one is no sigil at all, and goes to the
-# missing-sigil recovery like any other. `phase.test.ts` pins this pattern to
+# missing-sigil recovery like any other. `loop/phase.test.ts` pins this pattern to
 # the roster. RALPH_PHASE_YIELDS bounds the boundaries one iteration may take,
 # so a session that yields in a circle hands off rather than spinning.
 PHASE_SIGIL='<ralph>PHASE (select|implement|verify|review|finish)( #?[0-9]+)?</ralph>'
 
 # Those four are the WHOLE vocabulary — every ending the supervisor knows how
-# to read, and the text `phase.test.ts` pins against `ralph/phase.ts`. What a
-# given role may actually end with is a subset of it (`roles.ts`), so each is
+# to read, and the text `loop/phase.test.ts` pins against `ralph/phase.ts`. What a
+# given role may actually end with is a subset of it (`roles/roles.ts`), so each is
 # narrowed here, once, before anything reads them.
 #
 # A sigil outside the role's set is not matched at all: an empty pattern, which
@@ -1093,7 +1093,7 @@ fi
 # on a PR that never changed. The ninth ended NEEDS_TRIAGE to stop the spin,
 # and the loop was dead for the night over an outage it could have waited out.
 #
-# `backoff.ts` separates the two things DONE was carrying. An iteration that
+# `loop/backoff.ts` separates the two things DONE was carrying. An iteration that
 # found the work blocked on something external ends `<ralph>RETRY_LATER</ralph>`;
 # an iteration that left its shepherd PR exactly as it found it is treated the
 # same way whatever it ended with. Either one starts a wait with no model in
@@ -1129,7 +1129,7 @@ USAGE_WAIT_SAID=""
 # armed and USAGE_WAIT_SAID set. Never fatal: a reader that cannot run is "not
 # limited", which is how every no-sigil ending was read before.
 usage_limited() {
-  USAGE_WAIT_SAID="$(bun "${RALPH_HOME}/usage-limit.ts" detect --events "$events" \
+  USAGE_WAIT_SAID="$(bun "${RALPH_HOME}/usage/usage-limit.ts" detect --events "$events" \
     --state "$USAGE_WAIT_STATE" 2>> "$SUPERVISOR_LOG")" || { USAGE_WAIT_SAID=""; return 1; }
   # Both detect's own line and the state it arms: anything else on stdout is
   # not a limit, and a limit with no state would skip the wait and spin
@@ -1165,7 +1165,7 @@ export RALPH_CLAUDE_ACCOUNT
 
 claude_account_pick() {
   local out
-  out="$(bun "${RALPH_HOME}/claude-account.ts" pick --loop "$RALPH_LOOP_NAME" 2>> "$SUPERVISOR_LOG" | head -n 1)" || out=""
+  out="$(bun "${RALPH_HOME}/runners/claude-account.ts" pick --loop "$RALPH_LOOP_NAME" 2>> "$SUPERVISOR_LOG" | head -n 1)" || out=""
   IFS=$'\t' read -r CLAUDE_ACCOUNT_VERDICT CLAUDE_ACCOUNT_NAME CLAUDE_ACCOUNT_DIR CLAUDE_ACCOUNT_SECONDS \
     RALPH_CLAUDE_ON_LIMIT CLAUDE_ACCOUNT_DETAIL <<< "$out"
   [ "$CLAUDE_ACCOUNT_NAME" = - ] && CLAUDE_ACCOUNT_NAME=""
@@ -1212,7 +1212,7 @@ claude_account_apply() {
 # the earliest reset, or a stop).
 claude_account_limited() {
   [ -n "$RALPH_CLAUDE_ACCOUNT" ] || return 0
-  bun "${RALPH_HOME}/claude-account.ts" mark --account "$RALPH_CLAUDE_ACCOUNT" \
+  bun "${RALPH_HOME}/runners/claude-account.ts" mark --account "$RALPH_CLAUDE_ACCOUNT" \
     --state "$USAGE_WAIT_STATE" --loop "$RALPH_LOOP_NAME" 2>> "$SUPERVISOR_LOG" || return 0
   [ "$RALPH_CLAUDE_ON_LIMIT" = wait ] || rm -f "$USAGE_WAIT_STATE"
 }
@@ -1240,7 +1240,7 @@ USAGE_DRAINING=0
 
 usage_stop_check() {
   local out
-  out="$(bun "${RALPH_HOME}/usage-stop.ts" check --loop "$RALPH_LOOP_NAME" 2>> "$SUPERVISOR_LOG" | head -n 1)" || out=""
+  out="$(bun "${RALPH_HOME}/usage/usage-stop.ts" check --loop "$RALPH_LOOP_NAME" 2>> "$SUPERVISOR_LOG" | head -n 1)" || out=""
   IFS=$'\t' read -r USAGE_STOP_VERDICT USAGE_STOP_SECONDS USAGE_STOP_KEY USAGE_STOP_DETAIL <<< "$out"
   case "$USAGE_STOP_VERDICT" in
     run|drain|park) ;;
@@ -1264,12 +1264,12 @@ usage_stop_park() { # <why>
   local why="$1" step
   if [ "$USAGE_STOP_SAID" != "park:${USAGE_STOP_KEY}:${why}" ]; then
     USAGE_STOP_SAID="park:${USAGE_STOP_KEY}:${why}"
-    say "${LOOP_DISPLAY}: plan usage stop — ${USAGE_STOP_DETAIL}; ${why}. Parked, claim kept (waive: bun ${RALPH_HOME}/usage-stop.ts waive --loop ${RALPH_LOOP_NAME})."
+    say "${LOOP_DISPLAY}: plan usage stop — ${USAGE_STOP_DETAIL}; ${why}. Parked, claim kept (waive: bun ${RALPH_HOME}/usage/usage-stop.ts waive --loop ${RALPH_LOOP_NAME})."
     record --event usage-stop --stage gate --detail "${USAGE_STOP_DETAIL}; ${why}"
-    bun "${RALPH_HOME}/push-notification.ts" push --kind usage-stop \
+    bun "${RALPH_HOME}/loop/push-notification.ts" push --kind usage-stop \
       --occurrence "usage-stop:${RALPH_LOOP_NAME}:${USAGE_STOP_KEY}" \
       --subject "${RALPH_LOOP_NAME} parked at its plan usage stop" \
-      --body "${USAGE_STOP_DETAIL}; ${why}. It resumes on its own when the window resets; to run it sooner: bun ${RALPH_HOME}/usage-stop.ts waive --loop ${RALPH_LOOP_NAME} (in $(pwd))." \
+      --body "${USAGE_STOP_DETAIL}; ${why}. It resumes on its own when the window resets; to run it sooner: bun ${RALPH_HOME}/usage/usage-stop.ts waive --loop ${RALPH_LOOP_NAME} (in $(pwd))." \
       --priority normal >/dev/null 2>> "$SUPERVISOR_LOG" || true
   fi
   renew_leases
@@ -1289,7 +1289,7 @@ usage_drain_announce() {
 # 0 when the gate's verdict line is work this loop already holds: a pull
 # request of its own to shepherd, its own unfinished claim, or local recovery
 # work. A frontier ticket or a spec to close is new work, which a drain does
-# not take. Matched on the verdict's own phrasing (`frontier-gate.ts`),
+# not take. Matched on the verdict's own phrasing (`frontier/frontier-gate.ts`),
 # anchored like the gate lines below so a ticket title cannot pass for one.
 usage_drain_held() { # <gate line>
   local case_text
@@ -1317,7 +1317,7 @@ any_sigil() { # <file>
 start_budget_guard() { # <session> <cap> [--only-session]
   BUDGET_GUARD_PID=""
   [ "$2" -gt 0 ] || return 0
-  bun "${RALPH_HOME}/iteration-budget.ts" watch --events "$events" --limit "$2" \
+  bun "${RALPH_HOME}/loop/iteration-budget.ts" watch --events "$events" --limit "$2" \
     --session "$1" --marker "$budget_marker" --supervisor "$$" ${3:-} >/dev/null 2>&1 &
   BUDGET_GUARD_PID=$!
 }
@@ -1372,7 +1372,7 @@ await_secrets_scope() {
       esac
       failure="unavailable"
     else
-      failure="$(bun "${RALPH_HOME}/preflight.ts" --doppler-failure < "$probe_err" 2>/dev/null || true)"
+      failure="$(bun "${RALPH_HOME}/loop/preflight.ts" --doppler-failure < "$probe_err" 2>/dev/null || true)"
     fi
     if [ "$failure" = "denied" ]; then
       why="$(head -n 1 "$probe_err" 2>/dev/null | cut -c 1-200)"
@@ -1399,7 +1399,7 @@ await_secrets_scope() {
     # prefix so it never collapses into the preflight's own alert.
     if [ -z "$alerted" ] && [ "$waited" -ge "$PREFLIGHT_ALERT" ]; then
       alerted=1
-      bun "${RALPH_HOME}/push-notification.ts" push --kind preflight-stalled \
+      bun "${RALPH_HOME}/loop/push-notification.ts" push --kind preflight-stalled \
         --occurrence "secrets-scope-stalled:${RALPH_RUN_ID}:${started}" \
         --subject "${RALPH_LOOP_NAME} waiting on its secrets scope" \
         --body "the ${RALPH_LOOP_NAME} loop has waited ${waited}s before a turn because its secrets scope cannot be read; it keeps waiting. See ${SUPERVISOR_LOG}." \
@@ -1435,11 +1435,11 @@ orchestrator_turn() {
   # Before the host lease, so a loop waiting on its own secrets never holds
   # the host from another loop.
   await_secrets_scope
-  # Held here while another loop has the host (`host-lease.ts`), and counted
+  # Held here while another loop has the host (`claims/host-lease.ts`), and counted
   # as inside a turn from here to the end, so a draining holder can see it.
   # Never fatal: a store that cannot be read lets the turn through.
   #
-  # A role that runs no local gates takes no part in the lease (`roles.ts`):
+  # A role that runs no local gates takes no part in the lease (`roles/roles.ts`):
   # it never holds the host and is never held waiting for it, because holding
   # a triager behind a busy host pays an iteration's latency for a fence its
   # work cannot trip. `AWAIT_HOST` is not among its sigils either, so it
@@ -1452,7 +1452,7 @@ orchestrator_turn() {
   if [ "$RALPH_ROLE_HOST_LEASE" = 1 ]; then
     local turn_hold
     while :; do
-      bun "${RALPH_HOME}/host-lease.ts" turn-begin 2>> "$SUPERVISOR_LOG" | tee -a "$SUPERVISOR_LOG"
+      bun "${RALPH_HOME}/claims/host-lease.ts" turn-begin 2>> "$SUPERVISOR_LOG" | tee -a "$SUPERVISOR_LOG"
       turn_hold="${PIPESTATUS[0]}"
       [ "$turn_hold" -eq 3 ] || break
       # No boundary argument: a held turn is not a phase boundary, and the
@@ -1484,7 +1484,7 @@ orchestrator_turn() {
   local turn_input
   if [ "$RALPH_RUNNER_ORCHESTRATOR" = codex ]; then
     exec {turn_input}<<< "$turn_prompt"
-    turn_command=(python3 "${RALPH_HOME}/codex-orchestrator.py" --session-id "$2" --model "$RALPH_MODEL_ORCHESTRATOR")
+    turn_command=(python3 "${RALPH_HOME}/runners/codex-orchestrator.py" --session-id "$2" --model "$RALPH_MODEL_ORCHESTRATOR")
     [ "$1" != --resume ] || turn_command+=(--resume)
     [ -z "${RALPH_MODEL_ORCHESTRATOR_EFFORT:-}" ] || turn_command+=(--effort "$RALPH_MODEL_ORCHESTRATOR_EFFORT")
   else
@@ -1500,9 +1500,9 @@ orchestrator_turn() {
     "${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" \
       nice -n 5 "${turn_command[@]}" <&"$turn_input" \
       2> >("${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" \
-             bun "${RALPH_HOME}/runner-failure.ts" redact --done "$turn_errdone" > "$turn_errlog") \
+             bun "${RALPH_HOME}/runners/runner-failure.ts" redact --done "$turn_errdone" > "$turn_errlog") \
       | "${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" \
-          python3 "${RALPH_HOME}/stream-render.py" \
+          python3 "${RALPH_HOME}/runners/stream-render.py" \
             --events "$events" --final "$turn_final" --signals "$turn_signals" \
       | tee -a "$log"
     printf '%s\n' "${PIPESTATUS[*]}" > "$turn_pipestatus"
@@ -1523,7 +1523,7 @@ orchestrator_turn() {
   fi
   exec {turn_input}<&-
   [ "$RALPH_ROLE_HOST_LEASE" = 1 ] &&
-    bun "${RALPH_HOME}/host-lease.ts" turn-end >/dev/null 2>> "$SUPERVISOR_LOG" || true
+    bun "${RALPH_HOME}/claims/host-lease.ts" turn-end >/dev/null 2>> "$SUPERVISOR_LOG" || true
   stop_budget_guard
   while [ ! -f "$turn_errdone" ] && [ "$errwait" -lt 100 ]; do
     sleep 0.1
@@ -1559,7 +1559,7 @@ recover_missing_sigil() {
   recovery_final=".ralph/logs/iter-${recovery_ts}-$$-recovery.final.txt"
   recovery_signals=".ralph/logs/signals-orchestrator-${recovery_ts}-$$-recovery.jsonl"
   recovery_errlog=".ralph/logs/iter-${recovery_ts}-$$-recovery.err"
-  # The role's own text (`roles.ts`): the recovery turn is a menu of endings,
+  # The role's own text (`roles/roles.ts`): the recovery turn is a menu of endings,
   # and offering one this role may not use invites the ending that got the
   # session here. A code-context iteration has its own (set where it starts):
   # the role's speaks of a plan that session never had to write.
@@ -1576,7 +1576,7 @@ recover_missing_sigil() {
 # Closes the usage step of a session that is about to be replaced, so its tail
 # lands in the ledger under its own session id before the next one starts.
 close_session_usage() {
-  "${RALPH_HOME}/usage.py" --step "$1" 2>&1 | tee -a "$log" | sed 's/^/usage: /'
+  "${RALPH_HOME}/usage/usage.py" --step "$1" 2>&1 | tee -a "$log" | sed 's/^/usage: /'
 }
 
 # Starts the next session of this iteration under a fresh id.
@@ -1591,7 +1591,7 @@ next_session() {
 # stop the iteration it is describing.
 claimed_issue() {
   timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" \
-    bun "${RALPH_HOME}/tracker.ts" claimed 2>/dev/null | head -n 1 || true
+    bun "${RALPH_HOME}/tracker/tracker.ts" claimed 2>/dev/null | head -n 1 || true
 }
 
 # --- Resuming an interrupted ticket from its ledger ----------------------------
@@ -1637,12 +1637,12 @@ phase_resume() {
     ticket="$RALPH_RESUME_ISSUE"
   elif ledger_on_disk; then
     ticket="$(timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" \
-      bun "${RALPH_HOME}/tracker.ts" claimed 2>/dev/null | head -n 2 || true)"
+      bun "${RALPH_HOME}/tracker/tracker.ts" claimed 2>/dev/null | head -n 2 || true)"
   fi
   # None, several, or an answer that is not one ticket: nothing to resume.
   [[ "$ticket" =~ ^[1-9][0-9]*$ ]] || return 0
   ITERATION_TICKET="$ticket"
-  out="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/phase-prompt.ts" resume \
+  out="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/prompts/phase-prompt.ts" resume \
     --ticket "$ticket" --iteration "$i" 2>> "$SUPERVISOR_LOG")" || out=""
   IFS=$'\t' read -r verdict phase after why <<< "$(printf '%s\n' "$out" | head -n 1)"
   if [ "$verdict" = resume ] && [[ "$phase" =~ ^(select|implement|verify|review|finish)$ ]] &&
@@ -1694,7 +1694,7 @@ phase_checkpoint() { # <finished> <next> [ticket]
 # would have, rather than halting.
 phase_retry() { # <phase> <next> [ticket]
   local phase="$1" next="$2" ticket="${3:-}" retry_prompt phase_ts phase_final phase_signals phase_errlog
-  if ! retry_prompt="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/phase-prompt.ts" retry \
+  if ! retry_prompt="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/prompts/phase-prompt.ts" retry \
          --phase "$phase" --next "$next" ${ticket:+--ticket "$ticket"} --iteration "$i" 2>> "$SUPERVISOR_LOG")" ||
      [ -z "$retry_prompt" ]; then
     say "${LOOP_DISPLAY}: could not build the prompt to retry ${phase}; resuming session ${RALPH_SESSION_ID} into ${next} instead."
@@ -1728,7 +1728,7 @@ phase_retry() { # <phase> <next> [ticket]
 # unreadable tracker never ends an iteration.
 ticket_closed() { # <ticket>
   local state
-  state="$(timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" bun "${RALPH_HOME}/tracker.ts" view "$1" --json 2>/dev/null |
+  state="$(timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" bun "${RALPH_HOME}/tracker/tracker.ts" view "$1" --json 2>/dev/null |
     bun -e 'try { const s = JSON.parse(await Bun.stdin.text()).state; if (typeof s === "string") console.log(s); } catch {}' 2>/dev/null || true)"
   [ "$state" = closed ]
 }
@@ -1738,7 +1738,7 @@ ticket_closed() { # <ticket>
 # Bounded and never fatal, like every supervisor read.
 release_closed_ticket() {
   [ -n "$PHASE_CLOSED_TICKET" ] || return 0
-  timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" bun "${RALPH_HOME}/claim-lease.ts" release "$PHASE_CLOSED_TICKET" \
+  timeout "${RALPH_RECOVERY_PROBE_TIMEOUT:-15}" bun "${RALPH_HOME}/claims/claim-lease.ts" release "$PHASE_CLOSED_TICKET" \
     >/dev/null 2>> "$SUPERVISOR_LOG" || true
 }
 
@@ -1762,7 +1762,7 @@ phase_boundary() {
   if [ -n "$PHASE_CLOSED_WRAPUP" ]; then
     # The closed ticket's ledger, whatever the new sigil names: a wrap-up that
     # strays to another number must not leave #<closed>'s ledger behind.
-    bun "${RALPH_HOME}/phase.ts" clear --ticket "$PHASE_CLOSED_TICKET" >/dev/null 2>> "$SUPERVISOR_LOG" || true
+    bun "${RALPH_HOME}/loop/phase.ts" clear --ticket "$PHASE_CLOSED_TICKET" >/dev/null 2>> "$SUPERVISOR_LOG" || true
     say "${LOOP_DISPLAY}: iteration ${i} wrap-up for closed #${PHASE_CLOSED_TICKET} ended at another phase boundary (${from} → ${next}) — ending the iteration; the closed ticket is not resumed."
     return 1
   fi
@@ -1794,7 +1794,7 @@ phase_boundary() {
       --detail "#${ticket} closed outside the loop at ${from} → ${next}; wrapping up session ${RALPH_SESSION_ID}"
     # Literal `$RALPH_HOME`, `$RALPH_LOOP_NAME` and `$RALPH_BASE_BRANCH`: the
     # session's shell has them, and the prompt reads the same in every loop.
-    wrapup_prompt="#${ticket} was closed outside this loop while you worked on it. Do not open or push a PR. Commit any uncommitted work on your branch without pushing it. In its own step, write a comment to a file under \`.ralph/logs/\`; the comment names your unpushed branch and says briefly how it compares with whatever closed the ticket. Then post it with \`bun \"\$RALPH_HOME/tracker.ts\" comment ${ticket} --body-file <file>\`. Remove your claim with \`bun \"\$RALPH_HOME/tracker.ts\" label remove ${ticket} \$RALPH_LOOP_NAME-wip\`. Run \`git switch --detach \"origin/\$RALPH_BASE_BRANCH\"\`. Write your journal entry. End with <ralph>DONE</ralph>."
+    wrapup_prompt="#${ticket} was closed outside this loop while you worked on it. Do not open or push a PR. Commit any uncommitted work on your branch without pushing it. In its own step, write a comment to a file under \`.ralph/logs/\`; the comment names your unpushed branch and says briefly how it compares with whatever closed the ticket. Then post it with \`bun \"\$RALPH_HOME/tracker/tracker.ts\" comment ${ticket} --body-file <file>\`. Remove your claim with \`bun \"\$RALPH_HOME/tracker/tracker.ts\" label remove ${ticket} \$RALPH_LOOP_NAME-wip\`. Run \`git switch --detach \"origin/\$RALPH_BASE_BRANCH\"\`. Write your journal entry. End with <ralph>DONE</ralph>."
     phase_ts="$(date +%Y%m%dT%H%M%S)"
     phase_final=".ralph/logs/iter-${phase_ts}-$$-closed${PHASE_YIELDS}.final.txt"
     phase_signals=".ralph/logs/signals-orchestrator-${phase_ts}-$$-closed${PHASE_YIELDS}.jsonl"
@@ -1808,7 +1808,7 @@ phase_boundary() {
     return 0
   fi
 
-  # The ledger and the resume prompt come from `phase.ts`; if it cannot run,
+  # The ledger and the resume prompt come from `loop/phase.ts`; if it cannot run,
   # the session still resumes on the plain prompt below, and only the ledger
   # line is lost. The line carries the branch and head the phase finished on,
   # which is what a later iteration checks before resuming from it.
@@ -1817,7 +1817,7 @@ phase_boundary() {
   PHASE_RETRY=""
   head="$(git rev-parse HEAD 2>/dev/null || true)"
   branch="$(git branch --show-current 2>/dev/null || true)"
-  resume_prompt="$(bun "${RALPH_HOME}/phase.ts" boundary --from "$from" --next "$next" \
+  resume_prompt="$(bun "${RALPH_HOME}/loop/phase.ts" boundary --from "$from" --next "$next" \
     ${ticket:+--ticket "$ticket"} --iteration "$i" ${retried:+--retry} \
     ${branch:+--branch "$branch"} ${head:+--head "$head"} 2>> "$SUPERVISOR_LOG")" || resume_prompt=""
   [ -n "$resume_prompt" ] ||
@@ -1887,7 +1887,7 @@ budget_handoff() {
   else
     issue=""
   fi
-  if ! handoff_prompt="$(printf '%s' "$ITERATION_ROLE_PROMPT" | bun "${RALPH_HOME}/ship-prompt.ts" budget \
+  if ! handoff_prompt="$(printf '%s' "$ITERATION_ROLE_PROMPT" | bun "${RALPH_HOME}/prompts/ship-prompt.ts" budget \
          --used "${used:-0}" --limit "${limit:-0}" --strike "$strike" --strikes "$RALPH_BUDGET_STRIKES" \
          ${issue:+--issue "$issue"} --handoff ".ralph/logs/handoff-pr-*.md or .ralph/logs/phase-*.md (the newest, if any)" \
          --iteration "$i" --role "$RALPH_LOOP_ROLE")"; then
@@ -1908,7 +1908,7 @@ budget_handoff() {
 }
 
 # The session ended `<ralph>AWAIT_HOST <n></ralph>`: wait, with no model, for
-# `host-lease.ts` to grant or refuse a quiet host, then resume THIS session with
+# `claims/host-lease.ts` to grant or refuse a quiet host, then resume THIS session with
 # the answer, and release the lease when that turn ends — whatever it ended with.
 # Once per iteration: a second request is refused without asking the store.
 # Returns 1 only when it could not resume the session at all.
@@ -1931,7 +1931,7 @@ await_host() {
     record --event host-lease-wait --stage iteration --iteration "$i" --max "$MAX" ${ITERATION_PHASE:+--phase "$ITERATION_PHASE"} \
       --detail "#${ticket}: waiting for a quiet host"
     waited_from=$SECONDS
-    bun "${RALPH_HOME}/host-lease.ts" acquire --ticket "$ticket" ${claimed:+--claimed "$claimed"} \
+    bun "${RALPH_HOME}/claims/host-lease.ts" acquire --ticket "$ticket" ${claimed:+--claimed "$claimed"} \
       --request .ralph/logs/host-lease-request.json > "$result" 2>> "$SUPERVISOR_LOG"
     ITERATION_WAITED=$((ITERATION_WAITED + SECONDS - waited_from))
     grep -q '"outcome"' "$result" 2>/dev/null ||
@@ -1941,7 +1941,7 @@ await_host() {
   say "${LOOP_DISPLAY}: host lease for #${ticket}: ${outcome}."
   record --event host-lease --stage iteration --iteration "$i" --max "$MAX" ${ITERATION_PHASE:+--phase "$ITERATION_PHASE"} \
     --detail "#${ticket}: ${outcome}"
-  host_prompt="$(bun "${RALPH_HOME}/host-lease.ts" prompt --result "$result" 2>> "$SUPERVISOR_LOG")" ||
+  host_prompt="$(bun "${RALPH_HOME}/claims/host-lease.ts" prompt --result "$result" 2>> "$SUPERVISOR_LOG")" ||
     host_prompt="Host lease for #${ticket}: ${outcome}. Do not run the fenced command unless it was granted; do not end with AWAIT_HOST again this iteration. End with one of the endings in §6, per the HARD RAIL."
 
   host_ts="$(date +%Y%m%dT%H%M%S)"
@@ -1950,7 +1950,7 @@ await_host() {
   host_errlog=".ralph/logs/iter-${host_ts}-$$-host${HOST_REQUESTS}.err"
   orchestrator_turn "$host_prompt" "$host_final" "$host_signals" "$host_errlog" \
     "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-  bun "${RALPH_HOME}/host-lease.ts" release 2>> "$SUPERVISOR_LOG" || true
+  bun "${RALPH_HOME}/claims/host-lease.ts" release 2>> "$SUPERVISOR_LOG" || true
   [ -s "$host_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} host-lease session stderr: ${host_errlog}"
   observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$host_errlog" --signals "$host_signals"
   final="$host_final"
@@ -1977,7 +1977,7 @@ await_pr() {
   refusal_rc=0
   refusal=""
   if [ "$AWAIT_PR_REFUSED" -lt "$RALPH_AWAIT_PR_REFUSALS" ]; then
-    refusal="$(timeout 60 bun "${RALPH_HOME}/await-pr-check.ts" "$pr" --mode "$mode" 2>> "$SUPERVISOR_LOG")" || refusal_rc=$?
+    refusal="$(timeout 60 bun "${RALPH_HOME}/ci/await-pr-check.ts" "$pr" --mode "$mode" 2>> "$SUPERVISOR_LOG")" || refusal_rc=$?
   fi
   if [ "$refusal_rc" -eq 3 ] && [ -n "$refusal" ]; then
     AWAIT_PR_REFUSED=$((AWAIT_PR_REFUSED + 1))
@@ -2020,7 +2020,7 @@ await_pr() {
     extensions=0
     while :; do
       waited_from=$SECONDS
-      bun "${RALPH_HOME}/pr-wait.ts" "$pr" --mode "$mode" ${head_sha:+--head "$head_sha"} \
+      bun "${RALPH_HOME}/ci/pr-wait.ts" "$pr" --mode "$mode" ${head_sha:+--head "$head_sha"} \
         "${RALPH_PR_WAIT_FLAGS[@]}" > "$result" 2>> "$SUPERVISOR_LOG"
       ITERATION_WAITED=$((ITERATION_WAITED + SECONDS - waited_from))
       grep -q '"outcome"' "$result" 2>/dev/null ||
@@ -2048,7 +2048,7 @@ await_pr() {
   say "${LOOP_DISPLAY}: PR #${pr} wait ended: ${outcome}."
 
   handoff=".ralph/logs/handoff-pr-${pr}.md"
-  if ! ship_prompt="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/ship-prompt.ts" ship \
+  if ! ship_prompt="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/prompts/ship-prompt.ts" ship \
          --wait "$result" --history "$wait_history" --round "$PR_WAIT_ROUND" \
          --max-rounds "$RALPH_PR_WAIT_ROUNDS" --handoff "$handoff" --iteration "$i" \
          --role "$RALPH_LOOP_ROLE")"; then
@@ -2086,7 +2086,7 @@ await_pr() {
 #
 # A role that holds at the gate (RALPH_ROLE_GATE_HOLDS, #771) does not count
 # its first refusal: it writes the refuted verdict to the record in
-# `gate-verdict-store.ts`, and its gate holds on that unchanged verdict —
+# `claims/gate-verdict-store.ts`, and its gate holds on that unchanged verdict —
 # escalating once past RALPH_GATE_HOLD_BUDGET_HOURS (default 48) — instead of
 # spawning on it again. The streak and its halt remain for every role that
 # does not hold, and as the fallback when the record cannot be written or the
@@ -2112,7 +2112,7 @@ GATE_CLAIMED=""
 # the one path that can still lose a race — the gate's unreadable-probe
 # fallback, where it probed read-only and the session claims — and any role
 # whose gate does not claim.
-# `claim-race.ts` asks whether T is now held by another loop, using the
+# `claims/claim-race.ts` asks whether T is now held by another loop, using the
 # frontier's own claim fence, and the answer is logged either way. Succeeds
 # when it was a lost race — and when GitHub could not be read, because a
 # disagreement that cannot be verified must not count towards a halt either.
@@ -2123,7 +2123,7 @@ lost_claim_race() {
   [ -n "$GATE_TICKET" ] || return 1
   [ -z "$GATE_CLAIMED" ] || return 1
   local line status
-  line="$(bun "${RALPH_HOME}/claim-race.ts" "$GATE_TICKET" 2>> "$SUPERVISOR_LOG")"
+  line="$(bun "${RALPH_HOME}/claims/claim-race.ts" "$GATE_TICKET" 2>> "$SUPERVISOR_LOG")"
   status=$?
   case "$status" in
     0) RACE_LINE="${line} — back to the gate; not counted as a disagreement"; return 0 ;;
@@ -2139,7 +2139,7 @@ lost_claim_race() {
 # The record of the verdict a holding role's gate holds on (#771). Its stderr
 # goes to the supervisor log; callers decide what its stdout and exit mean.
 gate_verdict() {
-  bun "${RALPH_HOME}/gate-verdict-store.ts" "$@" 2>> "$SUPERVISOR_LOG"
+  bun "${RALPH_HOME}/claims/gate-verdict-store.ts" "$@" 2>> "$SUPERVISOR_LOG"
 }
 
 # Both stop sigils face the same fork, so the mode switch lives here once
@@ -2219,8 +2219,8 @@ say "${LOOP_DISPLAY} run ${RALPH_RUN_ID} — usage ledger: .ralph/logs/usage-led
 record --event supervisor-start --stage starting
 # Promote pending learnings before the intake gate waits on an empty backlog.
 # A GitHub outage must not hold startup or prevent the loop taking other work.
-if [ -f "${RALPH_HOME}/findings.ts" ]; then
-  timeout --kill-after=5s 60s bun "${RALPH_HOME}/findings.ts" reconcile >>"$SUPERVISOR_LOG" 2>&1 \
+if [ -f "${RALPH_HOME}/review/findings.ts" ]; then
+  timeout --kill-after=5s 60s bun "${RALPH_HOME}/review/findings.ts" reconcile >>"$SUPERVISOR_LOG" 2>&1 \
     || say "${LOOP_DISPLAY}: pending finding promotion deferred; see the supervisor log."
 fi
 # A restart is an operator saying "try now": whatever the last run was backing
@@ -2240,7 +2240,7 @@ fi
 # /dev/null, and when it went quiet mid-iteration (#119) nothing said why.
 LEASE_HEARTBEAT_LOG=".ralph/logs/heartbeat-${RALPH_RUN_ID}.log"
 RALPH_LEASE_HEARTBEAT_SECONDS="$LEASE_HEARTBEAT_SECONDS" RALPH_LEASE_HEARTBEAT_LOG="$LEASE_HEARTBEAT_LOG" \
-  bun "${RALPH_HOME}/claim-lease.ts" heartbeat --watch >/dev/null 2>>"$LEASE_HEARTBEAT_LOG" &
+  bun "${RALPH_HOME}/claims/claim-lease.ts" heartbeat --watch >/dev/null 2>>"$LEASE_HEARTBEAT_LOG" &
 LEASE_HEARTBEAT_PID=$!
 # Said out loud, once, because a plugin's failure mode is silence: one that was
 # not working at startup produces, say, a board with no loop on it, and an
@@ -2249,13 +2249,13 @@ LEASE_HEARTBEAT_PID=$!
 # Every line prefixed: a plugin's own panel lines follow the health line.
 while IFS= read -r plugin_line; do
   [ -n "$plugin_line" ] && say "${LOOP_DISPLAY}: ${plugin_line}"
-done <<< "$(bun "${RALPH_HOME}/plugins.ts" status --line 2>/dev/null || echo 'Plugins: unavailable')"
-say "${LOOP_DISPLAY}: $(bun "${RALPH_HOME}/controls.ts" status --line 2>/dev/null || echo 'Controls: unavailable')"
+done <<< "$(bun "${RALPH_HOME}/plugins/plugins.ts" status --line 2>/dev/null || echo 'Plugins: unavailable')"
+say "${LOOP_DISPLAY}: $(bun "${RALPH_HOME}/loop/controls.ts" status --line 2>/dev/null || echo 'Controls: unavailable')"
 # Started after the first record, so a plugin has something to pulse about.
 # It ends with the supervisor: the trap kills it, and it checks the
 # supervisor's pid on every pulse for the kill that never runs one.
 if [ -n "$RALPH_PLUGINS" ]; then
-  bun "${RALPH_HOME}/plugins.ts" pulse --watch >/dev/null 2>&1 &
+  bun "${RALPH_HOME}/plugins/plugins.ts" pulse --watch >/dev/null 2>&1 &
   PLUGIN_PULSE_PID=$!
 fi
 # The lineup can now differ per loop and per run, so the log has to say which
@@ -2283,7 +2283,7 @@ if [ -n "$RALPH_WAIT_FOR_WORK" ]; then
 fi
 
 # --- The worktree a role must leave behind -----------------------------------
-# A role may declare a post-iteration invariant (`roles.ts`). `clean-detached`
+# A role may declare a post-iteration invariant (`roles/roles.ts`). `clean-detached`
 # is the read-only role's: nothing uncommitted, and HEAD detached at the base
 # branch. A triager reads issues and writes labels; anything it left in the
 # worktree is a prompt bug, and the next loop to read this checkout would
@@ -2338,7 +2338,7 @@ role_invariant() {
   record --event role-invariant --stage iteration --iteration "$i" --max "$MAX" \
     --detail "${RALPH_LOOP_ROLE} ${why}; saved ${patch}"
   pushed="the ${RALPH_LOOP_ROLE} loop ${RALPH_LOOP_NAME} ${why}. The checkout was restored to ${RALPH_BASE_REF}; the diff is ${RALPH_PROJECT}/${patch}."
-  bun "${RALPH_HOME}/push-notification.ts" push --kind role-invariant \
+  bun "${RALPH_HOME}/loop/push-notification.ts" push --kind role-invariant \
     --occurrence "role-invariant:${RALPH_RUN_ID}:${i}" \
     --subject "${RALPH_LOOP_NAME} broke its ${RALPH_ROLE_INVARIANT} invariant" \
     --body "$pushed" --priority high \
@@ -2350,11 +2350,11 @@ role_invariant() {
 # the log needs an API token. Without one an iteration re-ran its gates
 # locally, got green, and parked the ticket "red twice in CI; not reproducible
 # locally" — on 2026-09-27 three times, for one known flaky timeout and one
-# root-suite failure the session had never run. `bk-log.ts` reads the log.
+# root-suite failure the session had never run. `ci/bk-log.ts` reads the log.
 #
 # That token — RALPH_BUILDKITE_READ_TOKEN, a dedicated one with only
 # `read_builds` and `read_build_logs` — is the coder's one NAMED secret, and
-# the shape below is now the general one: the role (`roles.ts`) declares which
+# the shape below is now the general one: the role (`roles/roles.ts`) declares which
 # credentials the supervisor reads by name, what proves each one narrow, and
 # which process gets it.
 #
@@ -2367,7 +2367,7 @@ role_invariant() {
 # otherwise inject it straight back. A missing secret or a failed check is a
 # one-line warning, never a stop: the loop works without logs, it just explains
 # red CI worse. No value is ever echoed; the redactors strike every declared
-# name (`runner-signals.json`'s `never.except`, which `observe.test.ts` holds to
+# name (`runners/runner-signals.json`'s `never.except`, which `loop/observe.test.ts` holds to
 # the descriptors) as well as the `bkua_` shape. One gap to know about: a gate's
 # own output goes to the supervisor log WITHOUT passing the redactor, so a gate
 # must not print what it was given — the same rule every gate already follows
@@ -2422,6 +2422,7 @@ for role_secret in "$@"; do
   case " ${RALPH_ROLE_SECRETS_GATE} " in *" ${role_secret} "*) secret_gate=1 ;; *) secret_gate=0 ;; esac
   case " ${RALPH_ROLE_SECRETS_ITERATION} " in *" ${role_secret} "*) secret_iteration=1 ;; *) secret_iteration=0 ;; esac
   secret_unread=""
+  secret_refused=""
   if [ -z "$secret_value" ]; then
     # Through the one secret-source seam (#759), for every runner: Doppler,
     # or the environment for `none`, so a future manager is one more source
@@ -2434,7 +2435,15 @@ for role_secret in "$@"; do
       timeout 60 bun --no-env-file "${RALPH_HOME}/secrets/read.ts" "$secret_source" 2>"$RALPH_SECRET_READ_ERRORS")" || secret_status=$?
     case "$secret_status" in
       0) ;;
-      3) secret_value="" ;;
+      3)
+        secret_value=""
+        # Absent, but a token stored on this host may have been refused
+        # (#160: a loose mode, bad JSON): keep that reason for the warning.
+        # Only that line — Doppler may print an update notice here too. No
+        # match is the ordinary absent case: `|| true` keeps it a success
+        # under pipefail, so an inherited errexit cannot stop the supervisor.
+        secret_refused="$({ grep -m1 'stored on this host is refused' "$RALPH_SECRET_READ_ERRORS" 2>/dev/null || true; } | cut -c1-200)"
+        ;;
       4)
         secret_value=""
         secret_unread="$(tr '\n' ' ' < "$RALPH_SECRET_READ_ERRORS" 2>/dev/null | cut -c1-200)"
@@ -2465,6 +2474,8 @@ for role_secret in "$@"; do
     [ "$RALPH_NAMED_SECRETS_RUNNER" = "none" ] && secret_from=""
     say "${LOOP_DISPLAY}: warning — ${role_secret} could not be read${secret_from} (${secret_unread% }); it is read again before the next gate poll or iteration."
     RALPH_ROLE_SECRETS_UNREAD="${RALPH_ROLE_SECRETS_UNREAD:+${RALPH_ROLE_SECRETS_UNREAD} }${role_secret}"
+  elif [ -z "$secret_value" ] && [ -n "$secret_refused" ]; then
+    say "${LOOP_DISPLAY}: warning — no ${role_secret} (${secret_refused}); the ${RALPH_LOOP_ROLE} works without it."
   elif [ -z "$secret_value" ]; then
     say "${LOOP_DISPLAY}: warning — no ${role_secret} (${secret_source} is not in the secrets scope); the ${RALPH_LOOP_ROLE} works without it."
   elif [ -z "$secret_check" ]; then
@@ -2598,7 +2609,7 @@ export_gate_secrets() {
 # the window resets.
 run_intake_gate() { # <gate args...>
   local claim=()
-  if [ "$INTAKE_GATE" = "frontier-gate.ts" ] && [ "${USAGE_DRAINING:-0}" != 1 ]; then
+  if [ "$INTAKE_GATE" = "frontier/frontier-gate.ts" ] && [ "${USAGE_DRAINING:-0}" != 1 ]; then
     claim=(--claim)
   fi
   (
@@ -2621,7 +2632,7 @@ park_sweep() {
     export_gate_secrets
     # Bounded like the reconcile above: a read that hangs must not hold the
     # loop away from its gate.
-    exec timeout --kill-after=5s 180s bun "${RALPH_HOME}/park-probe.ts" sweep
+    exec timeout --kill-after=5s 180s bun "${RALPH_HOME}/claims/park-probe.ts" sweep
   ) 2>&1 | tee -a "$SUPERVISOR_LOG"
   local sweep_status="${PIPESTATUS[0]}"
   if [ "$sweep_status" -ne 0 ]; then
@@ -2648,7 +2659,7 @@ park_sweep() {
 # times; the stop below is unchanged and happens only once the gate has failed
 # that many times in a row.
 #
-# The delay has `backoff.ts`'s shape — base, doubling per try, held at a
+# The delay has `loop/backoff.ts`'s shape — base, doubling per try, held at a
 # ceiling — but deliberately not its machinery. That file's state is about an
 # ITERATION that did not move its shepherd PR: it keys on a PR fingerprint, and
 # `ralph.sh` deletes `.ralph/logs/backoff.json` at startup because a restart
@@ -2689,9 +2700,9 @@ gate_retry() { # <status> <last-line-of-gate-output>
   # The note is classified as error output by `buildObservation`, so the spawn
   # error itself reaches the record's KIND and not just its text: exit 2 alone
   # classifies as `unavailable`, "the harness is not installed", which is the
-  # wrong repair entirely. `runner-signals.json`'s `spawn-failure` patterns are
+  # wrong repair entirely. `runners/runner-signals.json`'s `spawn-failure` patterns are
   # what make the difference.
-  bun "${RALPH_HOME}/runner-failure.ts" observe --stage gate --exit "$status" \
+  bun "${RALPH_HOME}/runners/runner-failure.ts" observe --stage gate --exit "$status" \
     --note "the intake gate exited ${status} without a verdict (try ${GATE_TRIES} of ${GATE_RETRY_MAX})${said:+: ${said}}" \
     >/dev/null 2>&1 || true
   if [ "$GATE_TRIES" -ge "$GATE_RETRY_MAX" ]; then
@@ -2847,7 +2858,7 @@ preflight_wait() { # <kind> <seconds> <alert subject> <alert body>
   # ignore it. The loop keeps waiting — an outage can still lift.
   if [ -z "$PREFLIGHT_ALERTED" ] && [ "$PREFLIGHT_KIND_WAITED" -ge "$PREFLIGHT_ALERT" ]; then
     PREFLIGHT_ALERTED=1
-    bun "${RALPH_HOME}/push-notification.ts" push --kind preflight-stalled \
+    bun "${RALPH_HOME}/loop/push-notification.ts" push --kind preflight-stalled \
       --occurrence "preflight-stalled:${RALPH_RUN_ID}:${PREFLIGHT_WAIT_STARTED}" \
       --subject "$2" --body "$3" \
       --priority high >/dev/null 2>> "$SUPERVISOR_LOG" || true
@@ -2883,7 +2894,7 @@ while :; do
   # Removed before each ask, so a verdict from an earlier ask is never read as
   # this one's when the preflight fails to write the file.
   rm -f "$PREFLIGHT_JSON"
-  PREFLIGHT_OUTPUT="$(export_gate_secrets; RALPH_PREFLIGHT_JSON="$PREFLIGHT_JSON" bun "${RALPH_HOME}/preflight.ts" 2>&1)"
+  PREFLIGHT_OUTPUT="$(export_gate_secrets; RALPH_PREFLIGHT_JSON="$PREFLIGHT_JSON" bun "${RALPH_HOME}/loop/preflight.ts" 2>&1)"
   PREFLIGHT_STATUS=$?
   while IFS= read -r preflight_line; do
     [ -n "$preflight_line" ] && say "$preflight_line"
@@ -2991,7 +3002,7 @@ while [ "$i" -lt "$MAX" ]; do
   # back to the checkpoint with the state kept, so the wait resumes after a
   # pause. An unreadable state reads as 0 left — never a wait that cannot end.
   if [ -f "$USAGE_WAIT_STATE" ]; then
-    usage_left="$(bun "${RALPH_HOME}/usage-limit.ts" remaining --state "$USAGE_WAIT_STATE" 2>> "$SUPERVISOR_LOG" || true)"
+    usage_left="$(bun "${RALPH_HOME}/usage/usage-limit.ts" remaining --state "$USAGE_WAIT_STATE" 2>> "$SUPERVISOR_LOG" || true)"
     [[ "$usage_left" =~ ^[0-9]+$ ]] || usage_left=0
     if [ "$usage_left" -gt 0 ]; then
       usage_until="$(date -d "+${usage_left} seconds" +%H:%M 2>/dev/null || echo "?")"
@@ -3017,7 +3028,7 @@ while [ "$i" -lt "$MAX" ]; do
       continue
       ;;
     drain)
-      if [ "$INTAKE_GATE" != "frontier-gate.ts" ]; then
+      if [ "$INTAKE_GATE" != "frontier/frontier-gate.ts" ]; then
         usage_stop_park "this role has no held work to drain"
         continue
       fi
@@ -3051,7 +3062,7 @@ while [ "$i" -lt "$MAX" ]; do
   GATE_SKIP_BACKOFF=0
   if [ -f .ralph/logs/backoff.json ] && [ "$GATE_SKIP_BACKOFF_NOW" != 1 ]; then
     record --event backoff-wait --stage gate --detail "backing off a target the last iteration did not move"
-    bun "${RALPH_HOME}/backoff.ts" wait 2>&1 | tee -a "$SUPERVISOR_LOG"
+    bun "${RALPH_HOME}/loop/backoff.ts" wait 2>&1 | tee -a "$SUPERVISOR_LOG"
     BACKOFF_STATUS="${PIPESTATUS[0]}"
     # 4: an operator command is waiting. Back to the checkpoint; the backoff
     # file is still there, so the wait resumes if the command was not a stop.
@@ -3192,10 +3203,10 @@ while [ "$i" -lt "$MAX" ]; do
         hold_line="$(gate_verdict describe)"
         [ -n "$hold_line" ] || hold_line="${GATE_SAID#*: }"
         read -r hold_kind hold_ticket hold_first _ <<< "$(gate_verdict read)"
-        bun "${RALPH_HOME}/push-notification.ts" push --kind gate-hold-exhausted \
+        bun "${RALPH_HOME}/loop/push-notification.ts" push --kind gate-hold-exhausted \
           --occurrence "gate-hold-exhausted:${hold_kind}:${hold_ticket}:${hold_first}" \
           --subject "${RALPH_LOOP_NAME} has held on one gate verdict past its budget" \
-          --body "${hold_line}; the loop spawns no session on it. Clear with: bun ${RALPH_HOME}/gate-verdict-store.ts clear (in $(pwd))" \
+          --body "${hold_line}; the loop spawns no session on it. Clear with: bun ${RALPH_HOME}/claims/gate-verdict-store.ts clear (in $(pwd))" \
           --priority high >/dev/null 2>> "$SUPERVISOR_LOG" || true
         if gate_verdict notify; then
           say "${LOOP_DISPLAY}: the gate has held past its budget (${hold_line}); the operator is notified, and the loop keeps holding."
@@ -3366,7 +3377,7 @@ while [ "$i" -lt "$MAX" ]; do
   fi
   SHEPHERD_BEFORE=""
   if [ -n "$SHEPHERD_PR" ]; then
-    SHEPHERD_BEFORE="$(bun "${RALPH_HOME}/backoff.ts" fingerprint "$SHEPHERD_PR" 2>/dev/null || true)"
+    SHEPHERD_BEFORE="$(bun "${RALPH_HOME}/loop/backoff.ts" fingerprint "$SHEPHERD_PR" 2>/dev/null || true)"
   fi
 
   i=$((i + 1))
@@ -3376,11 +3387,11 @@ while [ "$i" -lt "$MAX" ]; do
   final=".ralph/logs/iter-${ts}-$$.final.txt"
   signals=".ralph/logs/signals-orchestrator-${ts}-$$.jsonl"
   export RALPH_SESSION_ID="$(uuidgen)"
-  # Every session this iteration runs, for `usage.py`'s iteration scope: a
+  # Every session this iteration runs, for `usage/usage.py`'s iteration scope: a
   # wait on a PR or a budget stop continues the iteration in a new session.
   export RALPH_ITERATION_SESSIONS="$RALPH_SESSION_ID"
   # Exported rather than passed, because the thing that needs it is not this
-  # script: `delegate.sh` and `inspect.sh` are started by the ITERATION, and
+  # script: `runners/delegate.sh` and `loop/inspect.sh` are started by the ITERATION, and
   # without this an executor failure is attributable to the run but not to the
   # attempt inside it — which is the difference between "this run has been
   # failing" and "this run started failing at iteration 7".
@@ -3392,7 +3403,7 @@ while [ "$i" -lt "$MAX" ]; do
   # Every iteration starts in `select`, unless it resumes an interrupted
   # ticket at a later phase (`phase_resume`); each boundary it yields at moves
   # it on. The record says which, and on a fallback why.
-  # A role with phases off (`roles.ts`) has no boundaries to yield at, so it
+  # A role with phases off (`roles/roles.ts`) has no boundaries to yield at, so it
   # never enters `phase_resume`, never writes a ledger, and reports no phase:
   # a triager's iteration is one pass over the tracker, and a ledger recording
   # `select` for it would describe a mechanism that never ran.
@@ -3491,7 +3502,7 @@ while [ "$i" -lt "$MAX" ]; do
   # 3. Stderr is NOT appended to "$log". The record points at the error
   #    capture instead, while sigil control reads the final-only channel.
   #
-  # Stdout is stream-json. `stream-render.py` is the only process allowed to
+  # Stdout is stream-json. `runners/stream-render.py` is the only process allowed to
   # turn those bytes into files: it redacts each event before persisting it,
   # renders thinking/text/tool activity live to the human log, and writes only
   # `result.result` to "$final". The split is control flow, not presentation:
@@ -3499,7 +3510,7 @@ while [ "$i" -lt "$MAX" ]; do
   #
   # The pid is in these names for the reason it is in `RALPH_RUN_ID`: `ts` is
   # whole seconds, and two supervisors started in the same second in one
-  # worktree — which `ralph.test.ts` drives deliberately — would otherwise
+  # worktree — which `ralph-identity.test.ts` drives deliberately — would otherwise
   # share this file and truncate each other's.
   #
   # The pipeline itself is `orchestrator_turn`, above, so every session of the
@@ -3575,7 +3586,7 @@ while [ "$i" -lt "$MAX" ]; do
   # Before the iteration is recorded as ended: the invariant is part of the
   # attempt, and a restore that happened after it would read as the next one's.
   role_invariant
-  "${RALPH_HOME}/usage.py" --step "iteration ${i} end" 2>&1 | tee -a "$log" | sed 's/^/usage: /'
+  "${RALPH_HOME}/usage/usage.py" --step "iteration ${i} end" 2>&1 | tee -a "$log" | sed 's/^/usage: /'
   record --event iteration-end --stage iteration --iteration "$i" --max "$MAX" --detail "$log"
   speed_record iteration-end ${ITERATION_TICKET:+--ticket "$ITERATION_TICKET"} \
     --outcome "$(last_sigil_name "$final")" --waited "$ITERATION_WAITED"
@@ -3628,7 +3639,7 @@ while [ "$i" -lt "$MAX" ]; do
   # Only asked when there is something to decide: frontier work with no
   # backoff pending would come back "no backoff" every time.
   if [ "$settled_as" = retry-later ] || [ -n "$SHEPHERD_PR" ] || [ -f .ralph/logs/backoff.json ]; then
-    bun "${RALPH_HOME}/backoff.ts" settle --sigil "$settled_as" \
+    bun "${RALPH_HOME}/loop/backoff.ts" settle --sigil "$settled_as" \
       ${SHEPHERD_PR:+--pr "$SHEPHERD_PR"} ${SHEPHERD_BEFORE:+--before "$SHEPHERD_BEFORE"} \
       --blocker-file .ralph/logs/retry-blocker.json \
       2>/dev/null | tee -a "$SUPERVISOR_LOG"
@@ -3640,7 +3651,7 @@ while [ "$i" -lt "$MAX" ]; do
   # DONE finishes the ticket's iteration, so its phases are over: the ledger
   # and the notes go, and a later claim of the same ticket starts from the top.
   if [ "$settled_as" = done ] && [ -n "$ITERATION_TICKET" ] && [ "$RALPH_ROLE_PHASES" = 1 ]; then
-    bun "${RALPH_HOME}/phase.ts" clear --ticket "$ITERATION_TICKET" >/dev/null 2>> "$SUPERVISOR_LOG" || true
+    bun "${RALPH_HOME}/loop/phase.ts" clear --ticket "$ITERATION_TICKET" >/dev/null 2>> "$SUPERVISOR_LOG" || true
   fi
   release_closed_ticket
 
@@ -3658,7 +3669,7 @@ while [ "$i" -lt "$MAX" ]; do
     say "       See ${log} and the journal entry for what failed."
     record --event needs-triage --stop failed --detail "$log" \
       --why "iteration ${i} could not reach the backlog; see ${log}"
-    say "       $(bun "${RALPH_HOME}/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
+    say "       $(bun "${RALPH_HOME}/runners/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
     exit 1
   fi
 
@@ -3743,7 +3754,7 @@ while [ "$i" -lt "$MAX" ]; do
     # The one place this is worth saying out loud: a missing sigil is the
     # supervisor admitting it does not know why the turn ended, and the
     # observation above is the only thing in the run that might.
-    say "       $(bun "${RALPH_HOME}/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
+    say "       $(bun "${RALPH_HOME}/runners/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
     exit 1
   fi
 done

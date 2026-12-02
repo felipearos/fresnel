@@ -79,18 +79,18 @@ import {
   type ClaimLease,
   type LeaseClock,
   type LeaseStatus,
-} from "../claim-lease";
-import { UNKNOWN_BLOCK, blockReasonOf, latestBlockReason, rescuableBlock, type BlockReason, type IssueComment } from "../block-reason";
-import { DEFAULT_UNBLOCK_DAYS, hasCurrentTriage, rescueBar, triageGaveUp, triageMarkerOf } from "../triage-marker";
+} from "../claims/claim-lease";
+import { UNKNOWN_BLOCK, blockReasonOf, latestBlockReason, rescuableBlock, type BlockReason, type IssueComment } from "../claims/block-reason";
+import { DEFAULT_UNBLOCK_DAYS, hasCurrentTriage, rescueBar, triageGaveUp, triageMarkerOf } from "../triage/triage-marker";
 import { isUntriagedReport } from "../triage/intake";
-import { configuredParkStorePath, listStore, type ListedPark } from "../park-store";
-import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../jav";
-import { projectRoot } from "../paths";
-import { loadProjectConfig, trackerKey } from "../project-config";
-import { sectionIfPresent } from "../sections";
-import { recordSpeedEvent } from "../speed";
-import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../roster";
-import { DEFAULT_ROLE, isRole, ROLES, roleDescriptor, type Role } from "../roles";
+import { configuredParkStorePath, listStore, type ListedPark } from "../claims/park-store";
+import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
+import { projectRoot } from "../loop/paths";
+import { loadProjectConfig, trackerKey } from "../loop/project-config";
+import { sectionIfPresent } from "../prompts/sections";
+import { recordSpeedEvent } from "../loop/speed";
+import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
+import { DEFAULT_ROLE, isRole, ROLES, roleDescriptor, type Role } from "../roles/roles";
 import {
   RATE_LIMITED_EXIT,
   frontierConcurrency,
@@ -106,7 +106,7 @@ import { classifyDependencyFailure, classifyGhFailure, createGithubTracker, read
 import { closedCensusPath, fileClosedCensusStore, type ClosedCensusStore } from "../tracker/closed-census";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
-import { withoutCode } from "../markdown-code";
+import { withoutCode } from "../prompts/markdown-code";
 
 // Moved to the tracker seam (felipearos/ralph#330); re-exported so existing
 // callers and tests keep their import path.
@@ -130,8 +130,8 @@ export const READY_LABEL = "ready-for-agent";
  * it over. Said here because a reader who greps for the producer the lane
  * implies finds a preflight existence check and concludes this is dead code.
  *
- * `roles.ts` names the label again rather than importing this constant, and
- * must: it imports nothing from the harness — `project-config.ts` validates
+ * `roles/roles.ts` names the label again rather than importing this constant, and
+ * must: it imports nothing from the harness — `loop/project-config.ts` validates
  * the roster against it and this file imports it, so the import would be a
  * cycle. `triage/validate.ts` has no such excuse and does import it.
  */
@@ -1231,7 +1231,7 @@ export function classify(
  * takes them until a triager labels them.
  *
  * A `ROUTING_EXEMPT_LABELS` ticket is not stranded and so is not here: routing
- * keeps it for every loop already (`jav.ts`), so offering it to the triager to
+ * keeps it for every loop already (`models/jav.ts`), so offering it to the triager to
  * be labelled would ask for a difficulty nobody is waiting on — and for the
  * ci-doctor's regression filings, which is what those labels mark, a difficulty
  * is not knowable in the first place.
@@ -2080,7 +2080,7 @@ export const stuckNumbers = (tickets: Map<number, Ticket>): number[] =>
     .sort((a, b) => a - b);
 
 /**
- * Read why each stuck ticket is stuck from its comments (`block-reason.ts`).
+ * Read why each stuck ticket is stuck from its comments (`claims/block-reason.ts`).
  * One `gh issue view` per stuck ticket, pooled: stuck tickets are few, and
  * only the `--json` report pays for it. A read that fails leaves that ticket
  * `unknown` rather than failing the frontier, whose buckets are still true.
@@ -3610,7 +3610,7 @@ export function roleUnits(
   // Difficulty routing is applied here rather than after the fact so that a
   // unit is the same thing in both buckets: everything the walk may claim. The
   // project's configured labels go in beside this loop's route because
-  // `routeByDifficulty`'s exemption is defined against them (`jav.ts`).
+  // `routeByDifficulty`'s exemption is defined against them (`models/jav.ts`).
   const route = options.route ?? null;
   // A routed caller MUST say what the project configures, because that is the
   // narrow half of the exemption: with an empty `configured` list every exempt
@@ -4539,7 +4539,7 @@ async function main(): Promise<void> {
       // with Jav off.
       // Read at most ONCE per pick, and only when something asks: the route and
       // the configured labels are two halves of one answer (`roleUnits` needs
-      // both, `jav.ts`), and two reads could pair a route from one revision of
+      // both, `models/jav.ts`), and two reads could pair a route from one revision of
       // the file with a configured set from another. Not pinned by a test — it
       // would take a seam for the reader to count reads here — so the memo is
       // the guarantee; keep them one read. Lazy, so a role that is not

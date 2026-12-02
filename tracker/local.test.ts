@@ -5,8 +5,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { fileScratchDir } from "../test-scratch";
-import { subprocessSuite } from "../test-timeouts";
+import { fileScratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { trackerContract, type Seed } from "./contract";
 import { createFakeTracker } from "./fake";
 import { createLocalTracker, seedLocalTracker, type LocalTrackerFile } from "./local";

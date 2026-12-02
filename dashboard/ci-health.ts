@@ -47,7 +47,7 @@ export const STORE_RELATIVE_PATH = join("ralph", "ci-health.json");
 const PROJECT_CONFIG_PATH = join(".ralph", "config.json");
 
 /**
- * Mirrors the directory `ralph.sh` and `merge-wait.ts` write wait results
+ * Mirrors the directory `ralph.sh` and `ci/merge-wait.ts` write wait results
  * into, and the filename they use: `pr-wait-<iteration key>-<round>.json`.
  * Fenced by `dashboard/contract-parity.test.ts`, because a pattern that stops
  * matching is a median that is silently always null.
@@ -58,8 +58,11 @@ const PROJECT_CONFIG_PATH = join(".ralph", "config.json");
 export const WAIT_LOG_DIR = join(".ralph", "logs");
 export const WAIT_RESULT = /^pr-wait-(.+)-(\d+)\.json$/;
 
-/** Outcomes that mean the waiter could not read the PR, so it measured nothing. */
-const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch"]);
+/**
+ * Outcomes that measured no CI time: the waiter could not read the PR, or
+ * ended before CI could finish (a conflict, a required check that never came).
+ */
+const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch", "conflicting", "missing-check"]);
 
 /* -------------------------------------------------------------- the path */
 
@@ -70,7 +73,7 @@ const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch"]);
  * `storePathFromGit` shells out to `git rev-parse --git-common-dir`, and
  * nothing the adapter reaches may start a second process
  * (`dashboard/read-only.test.ts` pins that, and the pin reads this file's
- * source, so the words above avoid the names it looks for). `project-id.ts`'s `projectIdFor` walks the same `.git` file but
+ * source, so the words above avoid the names it looks for). `loop/project-id.ts`'s `projectIdFor` walks the same `.git` file but
  * answers a different question — the main checkout's NAME, for the project
  * registry — where this wants its common directory. The two agree for every
  * ordinary checkout and every linked worktree, which is every project the
@@ -160,10 +163,12 @@ function waitsIn(worktree: string): Wait[] | null {
     // Two different non-waits, from two different writers. `ralph.sh:1314,1327`
     // files `rounds-exhausted` and `unreadable` itself, with no mode and no
     // elapsed time at all — those fall out on the fields above. But
-    // `merge-wait.ts` files an `unreadable` of its own WITH a real elapsed
+    // `ci/merge-wait.ts` files an `unreadable` of its own WITH a real elapsed
     // time, and that one has to be named: the script spent those seconds
     // failing to read `gh`, not waiting on a queue, and a median that counted
     // it would describe the loops' GitHub trouble as the queue's latency.
+    // `pr-wait.ts` likewise files `conflicting` and `missing-check` with a real
+    // elapsed time, spent before CI could finish: no CI time was measured.
     if (mode === null || seconds < 0 || UNMEASURED.has(text(raw.outcome) ?? "")) continue;
     // The worktree is part of the key: two loops' supervisors can mint the
     // same `<ts>-<pid>-<iteration>` and those are different iterations.
@@ -231,7 +236,7 @@ function retryCap(root: string): number {
   if (!isObject(parsed) || !isObject(parsed.ciDoctor)) return CI_RETRY_PER_DAY_DEFAULT;
   const retry = parsed.ciDoctor.retry;
   if (!isObject(retry)) return CI_RETRY_PER_DAY_DEFAULT;
-  // Clamped, because `project-config.ts` REFUSES a raised value: the key may be
+  // Clamped, because `loop/project-config.ts` REFUSES a raised value: the key may be
   // lowered but never raised past `RETRY_CEILINGS.perDay`. This module reads the
   // raw file rather than the validator, so without the clamp the panel would
   // show a cap the harness would not start with.

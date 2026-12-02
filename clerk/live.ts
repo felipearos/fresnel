@@ -16,7 +16,7 @@
  * The clerk files nowhere else: its Linear port went with the Linear path
  * (felipearos/ralph#466).
  */
-import { clerkJira, type ClerkRules } from "../project-config";
+import { clerkJira, type ClerkRules } from "../loop/project-config";
 import { AGENT_LABEL, fieldLines, filedIdentity, INTAKE_LABEL, PERSON_LABEL, TargetGone, type NewIssue, type ThreadReplies, type WritePort } from "./apply";
 import { JiraError, jqlString, type JiraClient, type JiraIssue } from "./jira";
 import type { SlackClient } from "./slack";

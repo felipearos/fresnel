@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The migration watchdog (#434) against the REAL `push-notification.ts`: the
+ * The migration watchdog (#434) against the REAL `loop/push-notification.ts`: the
  * two acceptance criteria `reconcile.test.ts` cannot prove with a faked push.
  *
  * Only `gh` is answered with canned stdout — no network, and no `--ticket` is
@@ -15,7 +15,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import type { Executor } from "./control-adapter";
 import { createReconcileAdapter, RECONCILE_SURFACE, watchMigrations } from "./reconcile";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("bun push-notification.ts");
 

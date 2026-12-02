@@ -18,6 +18,7 @@ import {
   intakeSessionRead,
   javRead,
   labelsRead,
+  connectorsRead,
   lineupCatalogRead,
   modelUpdatesRead,
   lineupRead,
@@ -120,6 +121,11 @@ describe("named reads", () => {
   it("reads the labels every minute", () => {
     expect(labelsRead("loggd")).toEqual({ url: "/api/p/loggd/labels", intervalMs: SLOW_POLL_MS });
     expect(labelsRead(null)).toEqual({ url: "/api/labels", intervalMs: SLOW_POLL_MS });
+  });
+
+  it("reads the Connectors every minute", () => {
+    expect(connectorsRead("loggd")).toEqual({ url: "/api/p/loggd/connectors", intervalMs: SLOW_POLL_MS });
+    expect(connectorsRead(null)).toEqual({ url: "/api/connectors", intervalMs: SLOW_POLL_MS });
   });
 
   it("reads the intake every minute, always under the project", () => {

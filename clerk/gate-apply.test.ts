@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { batchView } from "./batch";
 import { after, fakeJira, fakeSlack, INTAKE_WORKFLOW, SITE, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
 import type { MetricsEvent } from "./metrics";

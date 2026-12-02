@@ -17,7 +17,7 @@
  * runner (`bun`, `bunx`, `node`, `npx`, `npm`, `pnpm`, `yarn`) and asks this
  * file about each invocation before handing it to the real binary. The Codex
  * runner mounts it inside Bubblewrap; the other runners get it from
- * `delegate.sh`. What is judged is what the command would RUN, not how it is
+ * `runners/delegate.sh`. What is judged is what the command would RUN, not how it is
  * spelled: a package script is expanded from `package.json` (so `bun lint` is
  * judged as the `eslint src/ mobile/ packages/` it runs), and `bunx`, `npx`,
  * `pnpm exec` and `node node_modules/.bin/…` all reduce to the tool itself.

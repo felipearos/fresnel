@@ -110,10 +110,11 @@ const entryOf = async (router: Router, loop: string, match: { id?: string; actio
   (await history(router, loop)).entries.find((entry) => (match.id === undefined || entry.id === match.id) && (match.action === undefined || entry.action === match.action));
 
 describe("the demo's loop controls on legacy-portal", () => {
-  it("lists legacy-portal last and reads it as the bad day", async () => {
+  it("lists legacy-portal last of the running projects and reads it as the bad day", async () => {
     const { router } = fresh();
     const projects = await get<ProjectsView>(router, "/api/projects");
-    expect(projects.projects.map((project) => project.id).at(-1)).toBe("legacy-portal");
+    // Only `new-docs`, not set up yet (#104), comes after it.
+    expect(projects.projects.map((project) => project.id).slice(-2)).toEqual(["legacy-portal", "new-docs"]);
 
     const health = await get<ProjectsHealthView>(router, "/api/projects/health");
     const legacy = health.projects.find((project) => project.project === "legacy-portal")!;

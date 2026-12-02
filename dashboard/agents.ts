@@ -363,7 +363,7 @@ async function openPushedRosterPr(deps: AgentsDeps, config: AgentProjectConfig, 
 /* ------------------------------------------------------- readiness */
 
 /**
- * A new agent's readiness: the steps of `adding-an-agent.md` the dashboard can
+ * A new agent's readiness: the steps of `docs/adding-an-agent.md` the dashboard can
  * check for itself, so the four that were missed when `testo` failed to start
  * on 2026-09-28 are visible on its card before Start is pressed rather than in
  * a refusal afterwards.
@@ -565,7 +565,7 @@ async function lineupItem(deps: AgentsDeps, name: string, role: LoopRole): Promi
  * Step 8: has the loop a Jav route?
  *
  * Only when Jav is on for the project AND the role takes frontier work — a
- * triager or a ci-doctor is offered no route and `jav.ts` refuses one, so for
+ * triager or a ci-doctor is offered no route and `models/jav.ts` refuses one, so for
  * those the item is absent rather than failing over something that cannot be
  * done. `routes.default` counts: a coder without a route of its own falls back
  * to it, and a project with one is routed.
@@ -694,7 +694,7 @@ export async function locatePendingAgent(deps: AgentsDeps, name: string): Promis
  * It is not part of `GET /api/agents` because the page polls that every five
  * seconds while preflight runs `gh auth status`, a `gh label list` of its own
  * and `doppler secrets` — three network calls per agent per poll, plus a
- * `gh label create` for a missing label in `roles.ts`'s `CREATED_LABELS`. The card asks
+ * `gh label create` for a missing label in `roles/roles.ts`'s `CREATED_LABELS`. The card asks
  * for this one when an operator wants it.
  *
  * `denied` is a `fail` naming the check that denied it, `unavailable` is
@@ -1583,7 +1583,11 @@ export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentine
   if (!config.ok) return refused(`cannot read the project config: ${config.why}`);
   const base = await readBaseConfig(deps, config.value);
   if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
-  if ((kind === "verifier" ? base.value.verifier : base.value.sentinel) !== null) {
+  // A sentinel block switched off (`enabled: false`, what a disconnect
+  // writes) is not set up: connecting again switches it back on with the new
+  // connection. Nothing disconnects a verifier, so any verifier block is one.
+  const block = kind === "verifier" ? base.value.verifier : base.value.sentinel;
+  if (block !== null && (kind === "verifier" || block.enabled !== false)) {
     return refused(`the ${kind} is already set up on ${base.value.baseBranch}; change where it looks by hand`);
   }
   const open = await (kind === "verifier" ? deps.agents.verifierPr(base.value.repo) : deps.agents.sentinelPr(base.value.repo));
@@ -1594,19 +1598,67 @@ export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentine
   if (!edited.ok) return refused(edited.why);
   const stamp = now.toISOString().replace(/[-:.]/g, "");
   const rostered = (base.value.roster ?? []).some((entry) => entry.name === loop);
+  // A reconnect keeps the switched-off block's rules, mode included: a PR
+  // that called it "observe mode" over a kept `mode: "file"` would resume
+  // ticket filing under a description that says it cannot (#160).
+  const reconnect = kind === "sentinel" && block !== null;
+  const rules = reconnect
+    ? `. Switches it back on with the new connection and keeps its rules as they are, ` +
+      `so it starts in \`${block.mode ?? "observe"}\` mode${block.mode === "file" ? ", filing tickets for what it finds" : ""}.\n\n`
+    : ". Every rule is left at its default, so it starts in observe mode.\n\n";
   const pr: ConfigPr = {
     // A rules branch, so the sheet's open-PR lookup finds it and holds the next save until it merges.
     branch: kind === "verifier" ? deps.agents.verifierBranch(stamp) : deps.agents.sentinelBranch(stamp),
     title: `Ralph ${kind}: set up ${loop}`,
     body:
-      `Set up from the dashboard's ${kind === "verifier" ? "Verifier" : "Sentinel"} sheet. Adds the \`${kind}\` block to \`.ralph/config.json\`` +
+      `Set up from the dashboard's ${kind === "verifier" ? "Verifier" : "Sentinel"} sheet. ` +
+      (reconnect ? `Repoints the \`${kind}\` block in \`.ralph/config.json\`` : `Adds the \`${kind}\` block to \`.ralph/config.json\``) +
       (rostered ? "" : ` and \`${loop}\`'s roster entry with the ${kind} role`) +
-      ". Every rule is left at its default, so it starts in observe mode.\n\n" +
+      rules +
       `The ${kind} reads it once this merges into \`${base.value.baseBranch}\`.`,
   };
   const opened = await openConfigPr(deps, base.value, pr, edited.value);
   if (!opened.ok) return { outcome: "pr-failed", why: `the ${kind} setup PR was not opened: ${opened.why}` };
   rememberRulesPr(deps, kind, base.value.repo, opened.value);
+  return { outcome: "proposed", pr: opened.value };
+}
+
+/**
+ * Turn the Sentry connector off: one PR that sets `sentinel.enabled` to
+ * false, every other key kept. The block and the roster entry stay —
+ * removing a rostered sentinel's role would turn a running loop into another
+ * role — and a switched-off block reads as no sentinel, so the Connectors
+ * page shows Sentry as not chosen; connecting again switches it back on.
+ * Always a PR, refused when the base has no block or it is already off, and
+ * while a sentinel rules PR is open, as `connectAgent` is.
+ */
+export async function disconnectSentinel(deps: AgentsDeps): Promise<RulesSaveResult> {
+  const now = new Date();
+  const refused = (reason: string): RulesSaveResult => ({ outcome: "refused", why: reason });
+  const config = await readConfig(deps);
+  if (!config.ok) return refused(`cannot read the project config: ${config.why}`);
+  const base = await readBaseConfig(deps, config.value);
+  if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
+  if (base.value.sentinel === null) return refused(`there is no sentinel set up on ${base.value.baseBranch} to disconnect`);
+  if (base.value.sentinel.enabled === false) return refused(`the sentinel is already switched off on ${base.value.baseBranch}`);
+  const open = await deps.agents.sentinelPr(base.value.repo);
+  if (!open.ok) return refused(`cannot tell whether a sentinel rules PR is open: ${open.why}`);
+  rememberRulesPr(deps, "sentinel", base.value.repo, open.value);
+  if (open.value !== null) return refused(`a sentinel PR is already open: ${open.value.url}; merge or close it first`);
+  const edited = await deps.agents.disconnectSentinel(baseRef(base.value));
+  if (!edited.ok) return refused(edited.why);
+  const stamp = now.toISOString().replace(/[-:.]/g, "");
+  const pr: ConfigPr = {
+    branch: deps.agents.sentinelBranch(stamp),
+    title: "Ralph sentinel: disconnect Sentry",
+    body:
+      "Opened from the dashboard's Connectors page. Sets `sentinel.enabled` to `false` in `.ralph/config.json`, " +
+      "so the sentinel stops reading Sentry; the block and the roster entry stay, ready to connect again.\n\n" +
+      "The Connectors page removes the Sentry token stored on this host, if there is one, once this PR is opened.",
+  };
+  const opened = await openConfigPr(deps, base.value, pr, edited.value);
+  if (!opened.ok) return { outcome: "pr-failed", why: `the sentinel disconnect PR was not opened: ${opened.why}` };
+  rememberRulesPr(deps, "sentinel", base.value.repo, opened.value);
   return { outcome: "proposed", pr: opened.value };
 }
 
@@ -1976,7 +2028,7 @@ export async function rerunWorktreeSetup(deps: AgentsDeps, request: { name: stri
 }
 
 /**
- * A loop's own labels: exactly the triple `preflight.ts`'s `requiredLabels`
+ * A loop's own labels: exactly the triple `loop/preflight.ts`'s `requiredLabels`
  * gives every loop, spelled here because the dashboard imports no ralph
  * TypeScript. Never a prefix match over a role's set: a coder's includes the
  * shared `migration-applied`, which an agent named `migration` would match.

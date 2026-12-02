@@ -82,7 +82,7 @@ import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 
 import { currentLoop } from "../../frontier/next-tasks";
-import { leasePathFromGit, readLeaseStore } from "../../claim-lease";
+import { leasePathFromGit, readLeaseStore } from "../../claims/claim-lease";
 import {
   STAGES,
   STOP_KINDS,
@@ -90,10 +90,10 @@ import {
   writeJsonAtomically,
   type Stage,
   type StopKind,
-} from "../../loop-state";
-import { observeRun, presenceSummary } from "../../observe";
-import { projectRoot } from "../../paths";
-import type { PluginEvent } from "../../plugins";
+} from "../../loop/loop-state";
+import { observeRun, presenceSummary } from "../../loop/observe";
+import { projectRoot } from "../../loop/paths";
+import type { PluginEvent } from "../plugins";
 import { resolveOrcaConsumer } from "./binding";
 import { invokeOrca, type Called } from "./cli";
 export { invokeOrca, type Called } from "./cli";
@@ -288,10 +288,10 @@ export function writeAdapterState(path: string, state: AdapterState): void {
 export interface LifecycleEvent {
   name: string;
   /**
-   * The supervisor's own stage and stop kind, from `loop-state.ts`'s rosters
+   * The supervisor's own stage and stop kind, from `loop/loop-state.ts`'s rosters
    * rather than from a `string` here.
    *
-   * Both mirrors are fed by one `record()` call site, and `loop-state.ts`
+   * Both mirrors are fed by one `record()` call site, and `loop/loop-state.ts`
    * refuses a value outside its roster rather than writing one — so a mirror
    * that accepted `--stop notakind` would report a success (anything that is
    * not `failed` settles as `succeeded`) for an event the other mirror threw
@@ -835,7 +835,7 @@ function mirror(root: string, event: LifecycleEvent, identity: Identity): Adapte
     loop: identity.loop,
     // The owner, not only the loop: two supervisors of one loop, or the same
     // loop on another host, are otherwise indistinguishable on the board —
-    // and `loop-state.ts` has modelled owner as {loop, pid, host} since #700.
+    // and `loop/loop-state.ts` has modelled owner as {loop, pid, host} since #700.
     pid: identity.pid,
     host: identity.host,
     ralphRun: identity.run,
@@ -1075,7 +1075,7 @@ const parentPid = (): number | null =>
 /**
  * Mirror one event the host handed over, and write the record.
  *
- * The event's own fields are trusted only as far as `loop-state.ts` trusts
+ * The event's own fields are trusted only as far as `loop/loop-state.ts` trusts
  * them: an off-roster stage or stop kind is refused and kept as evidence, for
  * the reason `runRecord` gives. The pid is the supervisor the host named, or
  * none — never this process's parent, which is the host.
@@ -1268,7 +1268,7 @@ function runStatus(root: string, argv: string[]): void {
 export const enabled = (): boolean => (process.env.RALPH_ORCA_LIFECYCLE ?? "1") !== "0";
 
 function main(): void {
-  // Anchored like `ralph.sh` and `loop-state.ts`: the record belongs to the
+  // Anchored like `ralph.sh` and `loop/loop-state.ts`: the record belongs to the
   // worktree holding this file, not to wherever it was invoked from.
   const root = process.env.RALPH_STATE_ROOT ?? projectRoot();
   process.chdir(root);

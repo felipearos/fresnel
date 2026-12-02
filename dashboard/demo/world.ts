@@ -1,12 +1,14 @@
 /**
- * The demo world (#99): six fictional projects. `tiny-cli`, worked by one coder
+ * The demo world (#99): seven fictional projects. `tiny-cli`, worked by one coder
  * loop, `ralph`, simulated from a seed — and beside it four projects the crew
  * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by the
  * whole crew (#101), then the fleet at scale (`fleet.ts`, #102): `storefront`
- * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Last,
+ * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Then
  * `legacy-portal` (#103), the bad day the operator practises the loop controls
  * on: `bad-day.ts` replays it with the operator's commands applied, and
- * `bad-day-facts.ts` turns that replay into raw facts.
+ * `bad-day-facts.ts` turns that replay into raw facts. Last `new-docs`
+ * (#104), a project not set up yet, and any project the operator adds
+ * (`onboarding.ts`): each runs nothing until its setup.
  *
  * It answers with RAW FACTS in the shapes the live dashboard's CLIs produce —
  * a `RuntimeSnapshot` and each loop's control read — and never with views: the
@@ -17,8 +19,8 @@
  * Browser-safe on purpose: it imports only `../contracts`, erased types and
  * the demo's own browser-safe modules, and never reads a clock or
  * `Math.random`. The world is its seed, how much simulated time has passed,
- * and the operator's commands, each stamped with the simulated ms it was
- * issued at; every fact is replayed from those three, which is what makes one
+ * and the operator's commands and edits, each stamped with the simulated ms
+ * it was issued at; every fact is replayed from those, which is what makes one
  * big step and many small ones land on the same world.
  */
 import {
@@ -41,8 +43,9 @@ import type { ControlStatusRead } from "../control-adapter";
 import type { RawHistory } from "../records";
 import { BAD_DAY_ID, type DemoCommand } from "./bad-day";
 import { badDayFacts } from "./bad-day-facts";
-import { ACME_SHOP, crewFacts } from "./crew";
+import { ACME_SHOP, crewFacts, type CrewSpec, type RosterChange } from "./crew";
 import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
+import { NEW_DOCS, NEW_DOCS_ID, addedSpec, needsSetupFacts } from "./onboarding";
 import {
   HISTORY_LIMIT,
   HOST,
@@ -76,7 +79,20 @@ export interface DemoWorld {
   readonly elapsedMs: number;
   /** The operator's commands, in the order they were issued; only `legacy-portal` acts on them. */
   readonly commands: readonly DemoCommand[];
+  /** The operator's roster and onboarding edits (#104), in the order they were issued. */
+  readonly edits: readonly DemoEdit[];
 }
+
+/**
+ * One operator edit to the projects (#104), stamped with the simulated ms it
+ * was issued at. An edit naming a project it cannot apply to is ignored.
+ */
+export type DemoEdit =
+  | { kind: "add-agent"; at: number; project: string; name: string }
+  | { kind: "remove-agent"; at: number; project: string; name: string }
+  | { kind: "start-agent"; at: number; project: string; name: string }
+  | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
+  | { kind: "setup"; at: number; project: string };
 
 export interface DemoProjectFacts {
   project: ProjectView;
@@ -205,14 +221,14 @@ function filedAt(index: number, runs: readonly TicketRun[]): number | null {
   return trigger === undefined ? null : trigger.claimAt;
 }
 
-export function createWorld(seed: number, commands: readonly DemoCommand[] = []): DemoWorld {
-  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0, commands };
+export function createWorld(seed: number, commands: readonly DemoCommand[] = [], edits: readonly DemoEdit[] = []): DemoWorld {
+  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0, commands, edits };
 }
 
 /** The world `simMs` later. Pure; a negative or non-finite step is no step, since time never runs back. */
 export function advance(world: DemoWorld, simMs: number): DemoWorld {
   const step = Number.isFinite(simMs) && simMs > 0 ? simMs : 0;
-  return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands };
+  return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands, edits: world.edits };
 }
 
 export function elapsedOf(world: DemoWorld): number {
@@ -223,7 +239,121 @@ export function elapsedOf(world: DemoWorld): number {
 const CREW_SPECS = [ACME_SHOP, STOREFRONT, POCKET, LEDGER_API] as const;
 
 /** Every demo project's id, in rail order, without replaying any of them. */
-export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID];
+export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID, NEW_DOCS_ID];
+
+/** A project that starts unset (#104): `new-docs` or one the operator added, with when it was added and how. */
+interface Onboarded {
+  spec: CrewSpec;
+  source: ProjectView["source"];
+  /** Simulated ms the project was added at: 0 for the seeded `new-docs`. */
+  addedAt: number;
+}
+
+/** The edits whose time has come: an edit stamped past the world's age has not happened yet. */
+const pastEdits = (world: DemoWorld): DemoEdit[] => world.edits.filter((edit) => edit.at <= world.elapsedMs);
+
+/** The most projects an operator adds to one demo world: each set-up one is a crew every global poll replays. */
+export const DEMO_MAX_ADDED_PROJECTS = 5;
+
+/** The projects the operator added, in add order: an id already taken, or one past the cap, is ignored. */
+function addedProjects(world: DemoWorld): Onboarded[] {
+  const taken = new Set(DEMO_PROJECT_IDS);
+  const added: Onboarded[] = [];
+  for (const edit of pastEdits(world)) {
+    if (added.length >= DEMO_MAX_ADDED_PROJECTS) break;
+    if (edit.kind !== "add-project" || edit.project === "" || taken.has(edit.project)) continue;
+    taken.add(edit.project);
+    added.push({ spec: addedSpec(edit.project, edit.path, edit.repo), source: edit.repo === null ? "local" : "github", addedAt: edit.at });
+  }
+  return added;
+}
+
+/** Every onboarding project: `new-docs`, then the added ones. */
+const onboardedOf = (world: DemoWorld): Onboarded[] => [{ spec: NEW_DOCS, source: "local", addedAt: 0 }, ...addedProjects(world)];
+
+/** When the project's first setup since it was added took effect, or null while it still needs setup. */
+function setupAtOf(world: DemoWorld, project: Onboarded): number | null {
+  const setup = pastEdits(world).find((edit) => edit.kind === "setup" && edit.project === project.spec.id && edit.at >= project.addedAt);
+  return setup?.at ?? null;
+}
+
+/** Every project id in rail order: the seeded ones, then those the operator added. */
+export function projectIdsOf(world: DemoWorld): string[] {
+  return [...DEMO_PROJECT_IDS, ...addedProjects(world).map((project) => project.spec.id)];
+}
+
+/**
+ * Whether the project takes add-agent and remove-agent edits now: the crew
+ * projects always, an onboarding project once set up, `tiny-cli` and
+ * `legacy-portal` (and an unknown id) never.
+ */
+export function rosterEditable(world: DemoWorld, projectId: string): boolean {
+  if (CREW_SPECS.some((spec) => spec.id === projectId)) return true;
+  const project = onboardedOf(world).find((entry) => entry.spec.id === projectId);
+  return project !== undefined && setupAtOf(world, project) !== null;
+}
+
+/**
+ * The project's agent edits from `from` on, walked in log order as the Add
+ * agent dialog walks them: an add makes the agent pending (on no roster,
+ * claiming nothing), a start puts a pending agent on the roster from that
+ * moment, and a remove takes a pending agent out of pending or a rostered
+ * coder off the roster. A start of a name that is not pending is ignored.
+ */
+function agentEditsOf(edits: readonly DemoEdit[], projectId: string, from: number): { changes: RosterChange[]; pending: string[] } {
+  const changes: RosterChange[] = [];
+  const pending: string[] = [];
+  for (const edit of edits) {
+    if (edit.project !== projectId || edit.at < from || !("name" in edit)) continue;
+    const waiting = pending.indexOf(edit.name);
+    switch (edit.kind) {
+      case "add-agent":
+        if (waiting < 0) pending.push(edit.name);
+        break;
+      case "start-agent":
+        if (waiting < 0) break;
+        pending.splice(waiting, 1);
+        changes.push({ at: edit.at, name: edit.name, change: "add" });
+        break;
+      case "remove-agent":
+        if (waiting >= 0) pending.splice(waiting, 1);
+        else changes.push({ at: edit.at, name: edit.name, change: "remove" });
+        break;
+    }
+  }
+  return { changes, pending };
+}
+
+/** The project's started and removed agents as the crew engine's roster changes, from `from` on. */
+const rosterChangesOf = (world: DemoWorld, projectId: string, from = 0): RosterChange[] => agentEditsOf(world.edits, projectId, from).changes;
+
+/**
+ * The project's pending agents now (#104): added and not started, nor
+ * removed since, in add order. None on a project that takes no roster edits
+ * — `tiny-cli`, `legacy-portal`, one not set up, an unknown id — and, on an
+ * onboarded project, none added before its setup.
+ */
+export function pendingAgentsOf(world: DemoWorld, projectId: string): string[] {
+  if (CREW_SPECS.some((spec) => spec.id === projectId)) return agentEditsOf(pastEdits(world), projectId, 0).pending;
+  const project = onboardedOf(world).find((entry) => entry.spec.id === projectId);
+  const setupAt = project === undefined ? null : setupAtOf(world, project);
+  return setupAt === null ? [] : agentEditsOf(pastEdits(world), projectId, setupAt).pending;
+}
+
+/**
+ * An onboarding project's facts: the empty needs-setup read until its setup,
+ * then the crew engine simulating it from the setup time on, its added time
+ * kept as the project's.
+ */
+function onboardedFacts(world: DemoWorld, project: Onboarded, nowMs: number): DemoProjectFacts {
+  const elapsed = world.elapsedMs;
+  const setupAt = setupAtOf(world, project);
+  if (setupAt === null) return needsSetupFacts(project.spec, project.source, project.addedAt, elapsed, nowMs);
+  // Shifted onto the setup time: the stamper maps sim ms relative to elapsed, so stamps stay on the world's clock.
+  const changes = rosterChangesOf(world, project.spec.id, setupAt).map((change) => ({ ...change, at: change.at - setupAt }));
+  const facts = crewFacts(project.spec, world.seed, elapsed - setupAt, nowMs, changes);
+  return { ...facts, project: { ...facts.project, addedAt: stamperOf(elapsed, nowMs)(project.addedAt), source: project.source } };
+}
 
 /**
  * The projects as the dashboard's adapter would read them at real time
@@ -235,10 +365,14 @@ export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.ma
  * `storefront`, which at the age cap costs more than all the others together.
  */
 export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoProjectFacts[] {
-  const crew = CREW_SPECS.filter((spec) => only === undefined || spec.id === only).map((spec) => crewFacts(spec, world.seed, world.elapsedMs, nowMs));
-  const badDay = only === undefined || only === BAD_DAY_ID ? [legacyFacts(world, nowMs)] : [];
-  if (only !== undefined && only !== PROJECT_ID) return [...crew, ...badDay];
-  return [tinyFacts(world, nowMs), ...crew, ...badDay];
+  const wanted = (id: string): boolean => only === undefined || id === only;
+  const crew = CREW_SPECS.filter((spec) => wanted(spec.id)).map((spec) =>
+    crewFacts(spec, world.seed, world.elapsedMs, nowMs, rosterChangesOf(world, spec.id)),
+  );
+  const badDay = wanted(BAD_DAY_ID) ? [legacyFacts(world, nowMs)] : [];
+  const onboarded = onboardedOf(world).filter((project) => wanted(project.spec.id)).map((project) => onboardedFacts(world, project, nowMs));
+  const tiny = wanted(PROJECT_ID) ? [tinyFacts(world, nowMs)] : [];
+  return [...tiny, ...crew, ...badDay, ...onboarded];
 }
 
 /** `legacy-portal`'s facts: the bad day replayed with the operator's commands, its history and checkouts beside them. */

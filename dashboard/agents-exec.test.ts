@@ -54,7 +54,7 @@ const STEPS: { step: string; at: (invocation: Invocation) => boolean; why: strin
 const addWith = async (broken: (invocation: Invocation) => boolean, answer: Answer): Promise<{ result: AddAgentResult; ran: Invocation[] }> => {
   const recorder = createRecordingExecutor()
     .on(broken, answer)
-    .on((invocation) => invocation.args.includes("--json") && invocation.args.some((arg) => arg.endsWith("project-config.ts")), ok(JSON.stringify(CONFIG)))
+    .on((invocation) => invocation.args.includes("--json") && invocation.args.some((arg) => arg.endsWith("loop/project-config.ts")), ok(JSON.stringify(CONFIG)))
     .on((invocation) => invocation.args.includes("--add-loop"), ok(JSON.stringify({ ...CONFIG, loops: ["solo", "nova"] })))
     .on({ command: "git", args: ["worktree", "list"] }, ok(`worktree ${ROOT}\n`))
     .on({ command: "git", args: ["fetch"] }, ok(""))
@@ -179,7 +179,7 @@ describe("the sentinel's reads and its rules edit", () => {
     const { agents, recorder } = sentinelAdapter(ok("{\"edited\":true}\n"));
     expect(await agents.editSentinel(SENTINEL_RULE_DEFAULTS, "origin/main")).toEqual({ ok: true, value: "{\"edited\":true}\n" });
     const [call] = recorder.calls.map((entry) => entry.invocation);
-    expect(call?.args).toEqual(["/nonexistent/cli/project-config.ts", "--set-sentinel", "--at", "origin/main"]);
+    expect(call?.args).toEqual(["/nonexistent/cli/loop/project-config.ts", "--set-sentinel", "--at", "origin/main"]);
     expect(JSON.parse(call?.input ?? "")).toEqual(SENTINEL_RULE_DEFAULTS);
   });
 
@@ -188,7 +188,7 @@ describe("the sentinel's reads and its rules edit", () => {
     const connection = { reporter: { kind: "sentry", org: "o", project: "p" } };
     expect(await agents.connectAgent("sentinel", connection, "sent", "origin/main")).toEqual({ ok: true, value: "{\"connected\":true}\n" });
     const [call] = recorder.calls.map((entry) => entry.invocation);
-    expect(call?.args).toEqual(["/nonexistent/cli/project-config.ts", "--connect-sentinel", "--loop", "sent", "--at", "origin/main"]);
+    expect(call?.args).toEqual(["/nonexistent/cli/loop/project-config.ts", "--connect-sentinel", "--loop", "sent", "--at", "origin/main"]);
     expect(JSON.parse(call?.input ?? "")).toEqual(connection);
   });
 
@@ -284,7 +284,7 @@ describe("the Prompts section's reads", () => {
     expect(await agents.renderPrompt("triager", "tria")).toEqual({ ok: true, value: "# The prompt\n\n" });
     const [call] = recorder.calls.map((entry) => entry.invocation);
     expect(call?.command).toBe("bun");
-    expect(call?.args).toEqual(["/nonexistent/cli/models.ts", "--render-prompt", "--role", "triager"]);
+    expect(call?.args).toEqual(["/nonexistent/cli/models/models.ts", "--render-prompt", "--role", "triager"]);
     // A path that is no git checkout is its own config checkout.
     expect(call?.cwd).toBe(ROOT);
     expect(call?.env).toMatchObject({ HOME: "/nonexistent/home", RALPH_PROJECT: ROOT, RALPH_PROJECT_ID: "proj", RALPH_LOOP_NAME: "tria" });

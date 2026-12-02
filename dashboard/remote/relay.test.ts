@@ -5,7 +5,7 @@
  * by its `realtime.send` shim) or a sweep reaches the relay, and the relay
  * POSTs to the real local handler (`createHandler`) over a scratch checkout,
  * whose control, lifecycle, Stop now and records adapters are the real ones.
- * Only subprocesses are faked: `controls.ts status`, `loop-state.ts` and
+ * Only subprocesses are faked: `controls.ts status`, `loop/loop-state.ts` and
  * `start.sh` answer from a script.
  *
  * Every assertion is on what the machine would do: which local routes were
@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 import { coderRoster } from "../contracts";
 import type { Liveness, ProjectSetupView, RelayAccepted, RelayedCommandKind, RuntimeSnapshot } from "../contracts";
@@ -117,11 +117,11 @@ function machine(label: string) {
       starts.push(invocation);
       return { status: 0, stdout: "Started Ralph supervisor (pid 5151); waits 300s.\n", stderr: "" };
     }
-    if (invocation.args.some((arg) => arg.endsWith("loop-state.ts"))) {
+    if (invocation.args.some((arg) => arg.endsWith("loop/loop-state.ts"))) {
       const loop = { worktree: root, worktreeStatus: "live", loopStatus: "running", branch: "ralph/14-thing", state: null, stateProblem: null, supervisor: script.liveness() };
       return { status: 0, stdout: JSON.stringify({ self: root, loops: [loop], reconciliation: { orphaned: [], prunable: [] } }), stderr: "" };
     }
-    if (invocation.args.some((arg) => arg.endsWith("controls.ts"))) {
+    if (invocation.args.some((arg) => arg.endsWith("loop/controls.ts"))) {
       const record = script.record();
       return { status: 0, stdout: record === null ? "null" : JSON.stringify(record), stderr: "" };
     }

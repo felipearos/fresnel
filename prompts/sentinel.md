@@ -21,7 +21,7 @@ current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
   requests. The supervisor checks the worktree after every iteration of yours
   and restores it to clean and detached.
 - **Never call the tracker or the reporter yourself.** The only tracker call
-  you make is `bun "$RALPH_HOME/tracker.ts" view <n>`, to read a ticket. The
+  you make is `bun "$RALPH_HOME/tracker/tracker.ts" view <n>`, to read a ticket. The
   reporter token is the gate's alone: never try to read it or the reporter's
   API. What the gate stored is the evidence. Use no network client at all.
 - **Never run the project's secrets manager yourself** — neither its CLI nor a
@@ -109,7 +109,7 @@ harness or the project's config is broken: end with
 
 Write your own journal entry with the template in
 `"$RALPH_HOME/journal/README.md"`, to a draft under `.ralph/logs/`, and publish
-it with `bun "$RALPH_HOME/publish-journal.ts" --draft "$draft" --issue none`
+it with `bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue none`
 (a reporter issue is not a ticket). Name the reporter issue, the confidence
 you gave, the suspect pull requests, and quote the line `draft` printed. If
 the journal does not land, say so and continue to the sigil regardless.

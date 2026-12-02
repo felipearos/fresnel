@@ -11,7 +11,7 @@
  * implementations would let a plan pass a frontier simulation of a body GitHub
  * never receives.
  */
-import { sectionRange } from "../sections";
+import { sectionRange } from "../prompts/sections";
 import type { SectionHeading } from "./plan";
 
 /**

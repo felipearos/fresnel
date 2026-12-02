@@ -27,7 +27,7 @@ import { createRalphLifecycleAdapter } from "../lifecycle-adapter";
 import type { Onboarding } from "../onboarding";
 import { createRecordsAdapter } from "../records-adapter";
 import { createHandler, type ProjectScope } from "../server";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import {
   cadenceClassOf,
   createBridge,

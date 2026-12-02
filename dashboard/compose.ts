@@ -35,9 +35,11 @@ import { createJavAdapter } from "./jav-adapter";
 import { createRalphLifecycleAdapter, readBootTimeMs } from "./lifecycle-adapter";
 import type { InterruptFactory, LifecycleFactory } from "./lifecycle-routes";
 import { createOnboarding } from "./onboarding";
+import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
 import { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
+import { CONNECTORS_TIMEOUT_MS, createConnectorsAdapter } from "./connectors-adapter";
 import { createEvalsAdapter } from "./evals-adapter";
 import { createLearningsFileAdapter } from "./learnings-file-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
@@ -184,6 +186,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   });
   // The sleep CLI reads or writes one small file in the git common directory.
   const sleepExecutor = deps.executor(20_000);
+  // The connectors CLI waits on `gh`, `doppler` and Slack's status hook, 10s each and run together.
+  const connectorsExecutor = deps.executor(CONNECTORS_TIMEOUT_MS);
   // Filing a learning publishes through the journal lock and opens an issue:
   // it waits on the network like Unblock & resume's writes do.
   const learningsFileExecutor = deps.executor(240_000);
@@ -300,6 +304,15 @@ export function composeServer(deps: ServerDeps): ComposedServer {
         ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
         exec: sleepExecutor,
       }),
+      // Run in the checkout holding the project's config, so the Connectors
+      // named are the base branch's, with this host's credentials behind them.
+      connectors: createConnectorsAdapter({
+        cliDir: harness,
+        root: project.path,
+        project: project.id,
+        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+        exec: connectorsExecutor,
+      }),
       // The same harness checkout the snapshot reads the learnings from, so
       // the entry the button names is the one the publisher edits.
       learningsFile: createLearningsFileAdapter({
@@ -333,6 +346,15 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       exec: onboardingExecutor,
     }),
     registry,
+  });
+  // Automations are the machine's: one adapter over the harness's CLI, run
+  // from the harness checkout. A save or a Run now returns at once (the run
+  // itself is detached), so a control read's budget is enough.
+  const automationsExecutor = deps.executor(30_000);
+  const automations = createAutomationsAdapter({
+    cliDir: config.cliDir,
+    ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+    exec: automationsExecutor,
   });
   // One chat registry for the whole server: a chat id is only meaningful to
   // the process that minted it, and each chat is stamped with its project.
@@ -387,6 +409,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     chats,
     handback,
     onboarding,
+    automations,
     agents,
     registry,
     // The host settings live under the XDG config home of the user the server runs as.

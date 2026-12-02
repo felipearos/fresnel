@@ -383,7 +383,7 @@ function stopReasonOf(dashboard: Dashboard, loop: string): { kind: string; why: 
  *
  * Every field comes off the snapshot the page itself is drawn from, so the
  * chat cannot disagree with the card the operator clicked: the block record
- * is the frontier's `stuckReasons` (`block-reason.ts`, newest record wins),
+ * is the frontier's `stuckReasons` (`claims/block-reason.ts`, newest record wins),
  * and the journal is the loop panel's. A halt names no ticket, so it is
  * about the loop's own. A frontier that was not read leaves the block null,
  * and the seed says it found none rather than inventing one.

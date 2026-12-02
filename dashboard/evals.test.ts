@@ -166,7 +166,7 @@ describe("createEvalsAdapter", () => {
   it("runs the harness's experiments.ts in the project, the plan on stdin", async () => {
     const { evals, calls } = adapter({ start: { status: 0, stdout: "{\"version\":1,\"run\":{\"id\":\"eval-9\",\"dir\":\"/x\"}}", stderr: "" } });
     expect(await evals.start({ source: { kind: "pr", prs: [12] } })).toEqual({ ok: true, id: "eval-9" });
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/experiments.ts", ...EVALS_SURFACE.start], cwd: "/srv/app", input: "{\"source\":{\"kind\":\"pr\",\"prs\":[12]}}" });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/experiments.ts", ...EVALS_SURFACE.start], cwd: "/srv/app", input: "{\"source\":{\"kind\":\"pr\",\"prs\":[12]}}" });
     expect(calls[0]!.env.RALPH_PROJECT).toBe("/srv/app");
   });
   it("answers the harness's own refusal", async () => {
@@ -218,7 +218,7 @@ describe("handleEvalsRoute", () => {
     expect(JSON.parse(calls.at(-1)!.input!)).toEqual(clerkPlan);
     const stopped = await handleEvalsRoute(request("POST", "/api/evals/stop", { run: "eval-9" }), "/api/evals/stop", evals);
     expect(await stopped!.json()).toEqual({ stopped: true, why: null });
-    expect(calls.at(-1)!.args).toEqual(["/harness/experiments.ts", "stop", "eval-9", "--json"]);
+    expect(calls.at(-1)!.args).toEqual(["/harness/evals/experiments.ts", "stop", "eval-9", "--json"]);
     expect((await handleEvalsRoute(request("POST", "/api/evals/stop", { run: "../x" }), "/api/evals/stop", evals))!.status).toBe(400);
   });
 
@@ -227,7 +227,7 @@ describe("handleEvalsRoute", () => {
     const patch = await handleEvalsRoute(request("GET", "/api/evals/patch?run=eval-9&case=GH-34&arm=opus"), "/api/evals/patch", evals);
     expect(patch!.headers.get("content-type")).toBe("text/x-diff; charset=utf-8");
     expect(await patch!.text()).toBe("diff --git a/x b/x\n");
-    expect(calls[0]!.args).toEqual(["/harness/experiments.ts", "patch", "eval-9", "GH-34", "opus"]);
+    expect(calls[0]!.args).toEqual(["/harness/evals/experiments.ts", "patch", "eval-9", "GH-34", "opus"]);
     expect((await handleEvalsRoute(request("GET", "/api/evals/patch?run=..&case=GH-34&arm=opus"), "/api/evals/patch", evals))!.status).toBe(400);
   });
 
@@ -236,7 +236,7 @@ describe("handleEvalsRoute", () => {
     const { evals, calls } = adapter({ patches: { status: 0, stdout, stderr: "" } });
     const response = await handleEvalsRoute(request("GET", "/api/evals/patches"), "/api/evals/patches", evals);
     expect(await response!.json()).toEqual({ enabled: true, patches: [{ run: "eval-9", case: "GH-34", arm: "opus", text: "diff\n", truncated: true }], omitted: 0, problem: null });
-    expect(calls[0]!.args).toEqual(["/harness/experiments.ts", "patches", "--json"]);
+    expect(calls[0]!.args).toEqual(["/harness/evals/experiments.ts", "patches", "--json"]);
     expect((await handleEvalsRoute(request("POST", "/api/evals/patches"), "/api/evals/patches", evals))!.status).toBe(405);
     const failing = adapter({});
     const closed = (await (await handleEvalsRoute(request("GET", "/api/evals/patches"), "/api/evals/patches", failing.evals))!.json()) as { enabled: boolean; patches: object; problem: string | null };
@@ -353,7 +353,7 @@ describe("the test set (#856)", () => {
       expect(await evals.setCalibrate({ ...good, arms: ["opus", "codex"], axis: "correctness" })).toEqual({ ok: true, id: "acme-app-12", sha: "def456" });
       expect(calls[0]).toMatchObject({
         args: [
-          "/harness/evals-set.ts", "calibrate", "--case", "acme-app-12", "--arm", "opus", "--arm", "codex",
+          "/harness/evals/evals-set.ts", "calibrate", "--case", "acme-app-12", "--arm", "opus", "--arm", "codex",
           "--axis", "correctness", "--prefer", "codex", "--reason", "kept the migration", "--by", "dashboard",
         ],
         timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS,
@@ -402,14 +402,14 @@ describe("the test set (#856)", () => {
   it("runs evals-set.ts in the project with the default timeout for reads and a long one for writes", async () => {
     const { evals, calls } = setAdapter({ view: { status: 0, stdout: setPrint(false), stderr: "" }, retire: written("acme-app-12") });
     await evals.set();
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals-set.ts", "view"], cwd: "/srv/app" });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/evals-set.ts", "view"], cwd: "/srv/app" });
     expect(calls[0]!.env.RALPH_PROJECT).toBe("/srv/app");
     expect(calls[0]!.timeoutMs).toBeUndefined();
     expect(await evals.setRetire("acme-app-12")).toEqual({ ok: true, id: "acme-app-12", sha: "def456" });
-    expect(calls[1]).toMatchObject({ args: ["/harness/evals-set.ts", "retire", "acme-app-12"], timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS });
+    expect(calls[1]).toMatchObject({ args: ["/harness/evals/evals-set.ts", "retire", "acme-app-12"], timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS });
     const kept = setAdapter({ keep: written("acme-app-12") });
     expect(await kept.evals.setKeep("acme-app-12")).toEqual({ ok: true, id: "acme-app-12", sha: "def456" });
-    expect(kept.calls[0]).toMatchObject({ args: ["/harness/evals-set.ts", "keep", "acme-app-12"], timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS });
+    expect(kept.calls[0]).toMatchObject({ args: ["/harness/evals/evals-set.ts", "keep", "acme-app-12"], timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS });
     // The write and its lock wait fit inside server.ts's 255 s idleTimeout: a write that outlives the request still commits.
     expect(calls[1]!.env.RALPH_EVALS_SET_LOCK_WAIT).toBe("120");
     expect(EVALS_SET_WRITE_TIMEOUT_MS).toBeLessThan(255_000);
@@ -420,7 +420,7 @@ describe("the test set (#856)", () => {
     expect(await evals.setAdd({ repo: "acme/app", prs: [12, 14], reason: "a hard one; rm -rf", tags: ["auth", "ui"], notes: "n" }))
       .toEqual({ ok: true, id: "acme-app-12", sha: "def456" });
     expect(calls[0]!.args).toEqual([
-      "/harness/evals-set.ts", "add", "--repo", "acme/app", "--pr", "12", "--pr", "14", "--reason", "a hard one; rm -rf",
+      "/harness/evals/evals-set.ts", "add", "--repo", "acme/app", "--pr", "12", "--pr", "14", "--reason", "a hard one; rm -rf",
       "--tag", "auth", "--tag", "ui", "--notes", "n", "--by", "dashboard",
     ]);
     expect(calls[0]!.timeoutMs).toBe(EVALS_SET_WRITE_TIMEOUT_MS);
@@ -465,7 +465,7 @@ describe("the test set (#856)", () => {
     expect(((await set!.json()) as { cases: unknown[] }).cases).toHaveLength(1);
     const found = await route(evals, "GET", "/api/evals/set/case?id=acme-app-12");
     expect(await found!.json()).toEqual({ id: "acme-app-12", tags: ["auth"], reason: "a hard one", notes: "the answer is X" });
-    expect(calls.at(-1)!.args).toEqual(["/harness/evals-set.ts", "show", "acme-app-12"]);
+    expect(calls.at(-1)!.args).toEqual(["/harness/evals/evals-set.ts", "show", "acme-app-12"]);
     const missing = setAdapter({ show: { status: 1, stdout: "", stderr: "evals-set: no case acme-app-9 in acme\n" } });
     const absent = await route(missing.evals, "GET", "/api/evals/set/case?id=acme-app-9");
     expect(absent!.status).toBe(404);
@@ -605,7 +605,7 @@ describe("the test set's suggestions (#858)", () => {
     expect(body.suggestions.map((row) => row.pr)).toEqual([12]);
     expect(JSON.stringify(body)).not.toMatch(/diff --git|ticket body/);
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals-set.ts", "suggest"], cwd: "/srv/app", timeoutMs: EVALS_SUGGEST_TIMEOUT_MS });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/evals-set.ts", "suggest"], cwd: "/srv/app", timeoutMs: EVALS_SUGGEST_TIMEOUT_MS });
     expect(calls[0]!.env.RALPH_PROJECT).toBe("/srv/app");
     // It reads gh and the tracker, yet still fits inside server.ts's 255 s idleTimeout.
     expect(EVALS_SUGGEST_TIMEOUT_MS).toBeLessThan(255_000);
@@ -768,10 +768,10 @@ describe("the recommended-runs inbox (#872)", () => {
       dismiss: ok({ version: 1, removed: "rec-1a2b3c4d" }),
     });
     expect(await evals.inbox()).toEqual({ entries: [narrowed], problem: null });
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals-inbox.ts", "list"], cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" } });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/evals-inbox.ts", "list"], cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" } });
     const plan = { source: { kind: "pr", prs: [12] }, arms: ["opus"] };
     expect(await evals.inboxAdd({ plan })).toEqual({ ok: true, entry: narrowed });
-    expect(calls[1]).toMatchObject({ args: ["/harness/evals-inbox.ts", "add", "--reason", "Added from the Run screen"], input: JSON.stringify(plan) });
+    expect(calls[1]).toMatchObject({ args: ["/harness/evals/evals-inbox.ts", "add", "--reason", "Added from the Run screen"], input: JSON.stringify(plan) });
     await evals.inboxAdd({ plan, reason: "worth a look" });
     expect(calls[2]!.args.slice(1)).toEqual(["add", "--reason", "worth a look"]);
     expect(await evals.inboxStart("rec-1a2b3c4d")).toEqual({ ok: true, run: "eval-9", removed: "rec-1a2b3c4d" });
@@ -850,7 +850,7 @@ describe("the improver's propose (#873)", () => {
     expect(await evals.improvePropose({ run: "eval-9", goal: "quality" })).toEqual({ ok: true, started: true, run: "eval-9", goal: "quality" });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
-      command: "/usr/bin/bun", args: ["/harness/evals-improve.ts", "propose", "--run", "eval-9", "--goal", "quality", "--detach"],
+      command: "/usr/bin/bun", args: ["/harness/evals/evals-improve.ts", "propose", "--run", "eval-9", "--goal", "quality", "--detach"],
       cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" },
     });
   });
@@ -983,7 +983,7 @@ describe("the improver's proposals (#874)", () => {
     const response = await handleEvalsRoute(new Request("http://127.0.0.1/api/evals/proposals"), "/api/evals/proposals", evals);
     expect(response!.status).toBe(200);
     expect(await response!.json()).toEqual({ details: true, proposals: [narrowed], problems: [], problem: null });
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals-proposals.ts", "list", "--project", "/srv/app"], cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" } });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/evals-proposals.ts", "list", "--project", "/srv/app"], cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" } });
     const posted = await handleEvalsRoute(new Request("http://127.0.0.1/api/evals/proposals", { method: "POST", body: "{}" }), "/api/evals/proposals", evals);
     expect(posted!.status).toBe(405);
     expect(calls).toHaveLength(1);
@@ -1014,7 +1014,7 @@ describe("opening a passed proposal's PR (#875)", () => {
     expect(await evals.openProposalPr({ proposal: "prop-1a2b3c4d" })).toEqual(answer("opened"));
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
-      command: "/usr/bin/bun", args: ["/harness/evals-proposals.ts", "open-pr", "prop-1a2b3c4d", "--project", "/srv/app"],
+      command: "/usr/bin/bun", args: ["/harness/evals/evals-proposals.ts", "open-pr", "prop-1a2b3c4d", "--project", "/srv/app"],
       cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" }, timeoutMs: EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS,
     });
   });

@@ -21,9 +21,9 @@
  * so the adapter takes the transition whose target status has the configured
  * name, and reports a warning when the issue's current status offers none.
  */
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import { retryPolicy, withRateLimitRetry, type RateLimitSignal, type RetryBudget } from "../frontier/github-rate-limit";
-import type { TrackerStates } from "../project-config";
+import type { TrackerStates } from "../loop/project-config";
 import { adfToMarkdown, markdownToAdf } from "./adf";
 import {
   TrackerUnavailableError,

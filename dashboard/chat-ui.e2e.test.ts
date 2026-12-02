@@ -22,7 +22,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 
 import { findChromium } from "./e2e-chromium";
 import { bunPath } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("starts the design preview server and a headless chromium", 90_000);
 

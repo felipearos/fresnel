@@ -25,7 +25,7 @@ import { createRalphLifecycleAdapter } from "../lifecycle-adapter";
 import type { Onboarding } from "../onboarding";
 import { createRecordsAdapter } from "../records-adapter";
 import { createHandler, type ProjectScope } from "../server";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import {
   changedSince,
   collect,
@@ -385,7 +385,7 @@ describe("collect over the real handler", () => {
     let details = false;
     const m = machine({
       evalsExec: async ({ args }) => {
-        if (!args[0]!.endsWith("evals-proposals.ts")) return { status: 1, stdout: "", stderr: "not in this fixture" };
+        if (!args[0]!.endsWith("evals/evals-proposals.ts")) return { status: 1, stdout: "", stderr: "not in this fixture" };
         // A print that over-shares, as a harness bug would: the adapter copies only declared fields.
         const row = {
           id: "prop-1", run: "eval-1", goal: "quality", kind: "prompt-overlay", status: "passed",
@@ -460,11 +460,12 @@ describe("collect over the real handler", () => {
 });
 
 describe("a redactor that cannot vouch for its answer", () => {
-  /** A harness checkout whose `runner-failure.ts` is the given script. */
+  /** A harness checkout whose `runners/runner-failure.ts` is the given script. */
   const harnessWith = (script: string): string => {
     const dir = mkdtempSync(join(tmpdir(), "ralph-remote-redactor-"));
     scratch.push(dir);
-    writeFileSync(join(dir, "runner-failure.ts"), script);
+    mkdirSync(join(dir, "runners"));
+    writeFileSync(join(dir, "runners/runner-failure.ts"), script);
     return dir;
   };
   const passThrough = `const text = await new Response(Bun.stdin.stream()).text();`;

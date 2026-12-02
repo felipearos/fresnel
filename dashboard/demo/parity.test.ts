@@ -35,6 +35,7 @@ const ANSWERED = [
   "GET /api/projects",
   "GET /api/projects/health",
   "GET /api/sentinel",
+  "GET /api/connectors",
   "GET /api/loops/<loop>/checkout",
   "GET /api/host-settings",
   "POST /api/control",
@@ -42,10 +43,28 @@ const ANSWERED = [
   "POST /api/restart",
   "POST /api/stop-now",
   "POST /api/resume-work",
+  "POST /api/agents",
+  "POST /api/agents/delete",
+  "GET /api/agents/preflight",
+  "POST /api/agents/start",
+  "POST /api/projects",
+  "GET /api/projects/sources",
+  "GET /api/github/repos",
+  "POST /api/projects/pick-folder",
+  "GET /api/setup/defaults",
+  "POST /api/setup/validate",
+  "POST /api/setup/tracker/test",
+  "POST /api/setup/tracker/save",
+  "POST /api/setup/secrets/test",
+  "POST /api/setup",
+  "GET /api/automations",
 ];
 
 const REFUSED = [
-  "POST /api/agents/start",
+  "POST /api/automations",
+  "POST /api/automations/remove",
+  "POST /api/automations/enabled",
+  "POST /api/automations/run",
   "POST /api/notifications/read",
   "POST /api/evals/start",
   "POST /api/evals/stop",
@@ -64,8 +83,6 @@ const REFUSED = [
   "GET /api/stream",
   "GET /api/loops/<loop>/output",
   "GET /api/usage",
-  "POST /api/setup",
-  "POST /api/agents",
   "GET /api/lineup",
   "GET /api/roots",
   "GET /api/jav",
@@ -85,12 +102,10 @@ const REFUSED = [
   "GET /api/intake/session",
   "POST /api/intake/login",
   "POST /api/intake/logout",
-  "GET /api/setup/defaults",
   "GET /api/lineup/catalog",
   "GET /api/evals/set/case",
   "GET /api/lineup/updates",
   "GET /api/agents/guide",
-  "GET /api/agents/preflight",
   "GET /api/agents/progress",
   "GET /api/agents/verifier",
   "POST /api/agents/verifier",
@@ -103,11 +118,6 @@ const REFUSED = [
   "POST /api/settings/worktrees",
   "GET /api/settings/worktrees/check",
   "POST /api/settings/worktrees/cleanup",
-  "POST /api/setup/validate",
-  "POST /api/setup/tracker/test",
-  "POST /api/setup/tracker/save",
-  "POST /api/setup/secrets/test",
-  "POST /api/agents/delete",
   "POST /api/agents/merge",
   "POST /api/agents/labels",
   "POST /api/agents/roster-pr",
@@ -122,6 +132,9 @@ const REFUSED = [
   "POST /api/sleep",
   "GET /api/claude-accounts",
   "POST /api/claude-accounts",
+  "POST /api/connectors/test",
+  "POST /api/connectors/save",
+  "POST /api/connectors/remove",
   "POST /api/learnings/file",
   "GET /api/labels",
   "POST /api/chat",
@@ -133,18 +146,17 @@ const REFUSED = [
   "POST /api/chat/<id>/stop-and-fix",
   "POST /api/chat/<id>/handback",
   "GET /api/commands/<id>",
-  "POST /api/projects",
   "POST /api/projects/remove",
-  "POST /api/projects/pick-folder",
-  "GET /api/github/repos",
-  "GET /api/projects/sources",
   "POST /api/host-settings",
 ];
+
+/** The query an answered read about one agent needs: it names the agent, as the shell always does. */
+const AGENT_QUERY: Record<string, string> = { "/api/agents/preflight": `?name=${LOOP}` };
 
 /** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
 function urlFor(row: RouteRow): string {
   const concrete = row.path.replace("<loop>", LOOP).replace("<id>", "demo-1");
-  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : "";
+  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : (AGENT_QUERY[row.path] ?? "");
   return row.scope === "global" ? `${BASE}${concrete}${query}` : `${BASE}/api/p/${PROJECT}${concrete.slice("/api".length)}${query}`;
 }
 

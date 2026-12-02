@@ -68,7 +68,7 @@ import { createGateRunner, type GateRunView } from "./gate-run";
 export { samePath } from "./lifecycle-adapter";
 
 /**
- * `gh label list`'s limit: `preflight.ts`'s own `LABEL_LIMIT`, restated
+ * `gh label list`'s limit: `loop/preflight.ts`'s own `LABEL_LIMIT`, restated
  * because the seam forbids importing it. The Labels page warns when a read
  * comes back this full, since a label past it would read as missing.
  */
@@ -77,7 +77,7 @@ export const LABEL_LIST_LIMIT = 200;
 /** The agent command surface — a closed list, asserted by a test. */
 export const AGENT_SURFACE = {
   config: {
-    script: "project-config.ts",
+    script: "loop/project-config.ts",
     json: "--json",
     at: "--at",
     add: "--add-loop",
@@ -88,6 +88,7 @@ export const AGENT_SURFACE = {
     setProject: "--set-project",
     connectVerifier: "--connect-verifier",
     connectSentinel: "--connect-sentinel",
+    disconnectSentinel: "--disconnect-sentinel",
     loop: "--loop",
   },
   git: {
@@ -174,7 +175,7 @@ export const AGENT_SURFACE = {
    * vocabulary grows does not leave new agents half-labelled.
    */
   preflight: {
-    script: "preflight.ts",
+    script: "loop/preflight.ts",
     labels: "--labels",
     loop: "--loop",
     role: "--role",
@@ -192,7 +193,7 @@ export const AGENT_SURFACE = {
    * otherwise. A read-only JSON projection, like the lineup editor's.
    */
   models: {
-    script: "models.ts",
+    script: "models/models.ts",
     json: "--json",
     role: "--role",
     render: "--render-prompt",
@@ -207,7 +208,7 @@ export const AGENT_SURFACE = {
   },
   /** Jav's own projection of one project's block: `enabled` and `routes`. */
   jav: {
-    script: "jav.ts",
+    script: "models/jav.ts",
     json: "--json",
   },
   /** Step 9 of the guide, checked by its presence in the agent's worktree. */
@@ -216,7 +217,7 @@ export const AGENT_SURFACE = {
    * The guide itself, in the harness checkout beside the CLI: the dashboard
    * serves this file's bytes rather than a copy of its steps.
    */
-  guide: "adding-an-agent.md",
+  guide: "docs/adding-an-agent.md",
   /** The same read-only liveness read restart and Resume work refuse over. */
   supervisors: COMMAND_SURFACE.loopState,
   loopName: ".ralph/loop-name",
@@ -425,6 +426,12 @@ export interface AgentsAdapter {
    * it never repoints.
    */
   connectAgent(kind: "verifier" | "sentinel", connection: unknown, loop: string, ref: string): Promise<Read<string>>;
+  /**
+   * The config file at `ref` with `sentinel.enabled` set to false, every
+   * other key kept, validated. `project-config` refuses a file with no block
+   * or one already off.
+   */
+  disconnectSentinel(ref: string): Promise<Read<string>>;
   /** A new sentinel rules PR's branch, unique per proposal, for the same reason as `verifierBranch`. */
   sentinelBranch(stamp: string): string;
   /** The open sentinel rules PR among the repository's open PRs, or null when there is none. */
@@ -1231,7 +1238,7 @@ export function parsePreflightJson(result: ExecResult): Read<PreflightVerdict> {
   const denied: string[] = [];
   if (Array.isArray(value.checks)) {
     for (const check of value.checks) {
-      // `preflight.ts`'s own shape: `{ name, outcome: { status } }`, where
+      // `loop/preflight.ts`'s own shape: `{ name, outcome: { status } }`, where
       // `status` is `ok | denied | unavailable | warn` (`CheckResult`,
       // `Outcome`). The nesting is the contract — a reader that looked for a
       // flat `state` would find none and quietly name no check at all.
@@ -1467,6 +1474,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     },
     editSentinel: async (rules, ref) => parseRosterEdit(await run(sentinelEditInvocation(rules, ref))),
     connectAgent: async (kind, connection, loop, ref) => parseRosterEdit(await run(connectInvocation(kind, connection, loop, ref))),
+    disconnectSentinel: async (ref) => parseRosterEdit(await run(bun([surface.config.disconnectSentinel, surface.config.at, ref]))),
     sentinelBranch: (stamp) => `${sentinelPrefix}${stamp}`,
     sentinelPr: async (repo) => {
       const listed = parsePrs(await run(gh([...surface.gh.openPrList, "--repo", repo])));

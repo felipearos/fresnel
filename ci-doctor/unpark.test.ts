@@ -9,8 +9,8 @@
  *  AC 3 — a third unpark of one ticket is refused, and so is a second unpark
  *         for the same diagnosis.
  *
- * (AC 4 is `block-reason.ts`'s `ci-flake` kind and is pinned in
- * `block-reason.test.ts`.)
+ * (AC 4 is `claims/block-reason.ts`'s `ci-flake` kind and is pinned in
+ * `claims/block-reason.test.ts`.)
  *
  * The store here is REAL — a temp directory and the real `withStore` — because
  * the thing worth testing is that two runs agree about one file under a lock.
@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 // `provenance()` builds its regex from the project roster at call time, and
-// `test-ralph-env.setup.ts` strips every inherited `RALPH_*`. Set before the
+// `test-support/test-ralph-env.setup.ts` strips every inherited `RALPH_*`. Set before the
 // module is imported, as `ci-doctor/gate-poll.test.ts` does.
 process.env.RALPH_PROJECT = join(__dirname, "..", "fixtures", "loggd");
 

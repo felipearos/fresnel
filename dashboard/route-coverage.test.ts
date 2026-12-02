@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import * as agentsRoutes from "./agents-routes";
+import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import * as chatRoutes from "./chat-routes";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
@@ -25,6 +26,7 @@ import * as lifecycleRoutes from "./lifecycle-routes";
 import * as onboardingRoutes from "./onboarding-routes";
 import * as projectSleepRoutes from "./project-sleep-routes";
 import * as claudeAccountsRoutes from "./claude-accounts-routes";
+import * as connectorsRoutes from "./connectors-routes";
 import * as recordsRoutes from "./records-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
 import * as routes from "./routes";
@@ -105,6 +107,7 @@ function machine() {
     intake: stub(),
     sleep: stub(),
     claudeAccounts: stub(),
+    connectors: stub(),
     learningsFile: stub(),
     evals: stub(),
     health: async () => ({}) as never,
@@ -131,6 +134,7 @@ function machine() {
     agents: () => stub({ agents: stub(), exec: async () => ({ status: 1, stdout: "", stderr: "not in this test" }) }),
     registry: stub(),
     hostSettingsEnv: { XDG_CONFIG_HOME: CONFIG_HOME },
+    automations: stub(),
   });
 }
 
@@ -195,6 +199,7 @@ describe("every table row is answered by the local server", () => {
  */
 const MODULES = {
   agentsRoutes,
+  automationsRoutes,
   chatRoutes,
   controlRoutes,
   doctorRoutes,
@@ -205,6 +210,7 @@ const MODULES = {
   onboardingRoutes,
   projectSleepRoutes,
   claudeAccountsRoutes,
+  connectorsRoutes,
   recordsRoutes,
   routes,
 };

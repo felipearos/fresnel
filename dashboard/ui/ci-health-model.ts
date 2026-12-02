@@ -305,7 +305,7 @@ export const anyWaits = (waits: CiWaitsView): boolean =>
 
 /**
  * A median CI wait as a tone. The threshold is the supervisor's own CI wait
- * cap (`pr-wait.ts`'s 1500 s, 25 minutes): an iteration whose typical wait is
+ * cap (`ci/pr-wait.ts`'s 1500 s, 25 minutes): an iteration whose typical wait is
  * at the cap is an iteration that typically times out, which is the operator's
  * problem rather than CI's.
  */

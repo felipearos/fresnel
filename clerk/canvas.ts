@@ -19,7 +19,7 @@
  * `CLERK_ROW_CAP_CEILING`, 32, checked by the config validator) plus the
  * header row always fits.
  */
-import type { ClerkStatus } from "../project-config";
+import type { ClerkStatus } from "../loop/project-config";
 import { READY_FOR_AGENT_LABEL, type AppLabels } from "../triage/intake";
 import { DECISION_LABEL, DIFFICULTY_LABEL_PREFIX, DUPLICATE_COMMENT, MOVED_LABEL, plain, type ShadowRecord } from "./apply";
 import type { JiraIssue } from "./jira";

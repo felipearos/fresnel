@@ -38,10 +38,12 @@ const COMMAND_MODULE = new Set(["command-model.ts", "command.tsx"]);
  */
 const IS_REMOTE_ALLOWED: Record<string, { count: number; why: string }> = {
   "command.tsx": { count: 2, why: "the command module: it is the one place a write is locked for the remote" },
-  "use-reads.ts": { count: 9, why: "read-side: picks the bridge-status target, skips reads the remote does not serve (the project sleep, the Claude accounts, the model-updates report and the Settings suggestions among them), waits on the hosted versions instead of the stream (#731), and builds a hovered page's preload targets the same way (#739)" },
+  "use-reads.ts": { count: 10, why: "read-side: picks the bridge-status target, skips reads the remote does not serve (the project sleep, the Claude accounts, the automations, the model-updates report and the Settings suggestions among them), waits on the hosted versions instead of the stream (#731), and builds a hovered page's preload targets the same way (#739)" },
   "app.tsx": { count: 1, why: "page shell: the BridgeBanner" },
   "agents-menu.tsx": { count: 1, why: "page shell: which Agents menu rows open a sheet, since the remote server serves no rules routes" },
   "labels.tsx": { count: 1, why: "read-side: the labels read is one the remote does not relay" },
+  "automations.tsx": { count: 1, why: "page-shell: the automations live on the machine, so the remote page draws local-only in their place" },
+  "connectors.tsx": { count: 1, why: "read-side: the Connectors read is one the remote does not relay" },
   "lineup.tsx": { count: 2, why: "read-side: the harness catalog read and its refresh button" },
   "settings.tsx": { count: 1, why: "read-side: the gate run read (and its poll) is local-only, so the remote page never asks for it" },
   "agent-switch.tsx": { count: 1, why: "read-side: a card's Off line reads the local-only rules route, as the Sentinel and Verifier sheets do" },

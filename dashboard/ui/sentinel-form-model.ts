@@ -2,7 +2,7 @@
  * The sentinel rules form's state and rules, kept apart from the React so
  * they can be tested without a DOM.
  *
- * `formProblems` is a hand-kept copy of the rule part of `project-config.ts`'s
+ * `formProblems` is a hand-kept copy of the rule part of `loop/project-config.ts`'s
  * `sentinelProblems`, message for message: the page may not import the
  * harness, and a form that accepts what the proposal route then refuses (or
  * says it differently) is two rules. `sentinel-form-parity.test.ts` runs both

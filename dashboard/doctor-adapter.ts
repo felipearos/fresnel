@@ -2,7 +2,7 @@
  * The plugin doctor, from the page's side of the process boundary.
  *
  * The page never talks to a plugin's backend, and never runs a plugin: it
- * runs the harness's `plugin-doctor.ts`, which runs each enabled plugin's own
+ * runs the harness's `plugins/plugin-doctor.ts`, which runs each enabled plugin's own
  * `doctor` command and holds it to that plugin's allowlist. So this module
  * names one script and its flags, and knows nothing about what any plugin
  * checks or repairs — the checks, their words and their repairs all arrive in
@@ -37,7 +37,7 @@ import { guarded, type ExecResult, type Executor } from "./control-adapter";
 
 /** The doctor's command surface: one script, and the one repair it carries out itself. */
 export const DOCTOR_SURFACE = {
-  script: "plugin-doctor.ts",
+  script: "plugins/plugin-doctor.ts",
   flags: { plugin: "--plugin", repair: "--repair", fixAll: "--fix-all" },
   /** Cleared, never set: the project's config decides, not an inherited run. */
   clearedEnv: ["RALPH_PLUGINS"],

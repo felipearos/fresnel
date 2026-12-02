@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { hasPendingCommand, readInbox, writeInboxCommand } from "../control-inbox";
-import { commandFromInbox } from "../controls";
-import { subprocessSuite } from "../test-timeouts";
+import { hasPendingCommand, readInbox, writeInboxCommand } from "../loop/control-inbox";
+import { commandFromInbox } from "../loop/controls";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { CONTROL_PENDING_LINE, verdictLine, waitingLine } from "./gate";
 
 subprocessSuite("runs clerk/gate.ts through bun");

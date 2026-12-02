@@ -2,7 +2,7 @@
 /**
  * The ci-doctor's intake gate — block until CI has one case worth a model turn.
  *
- * Same contract as `frontier-gate.ts`, and for the same reason: a supervisor
+ * Same contract as `frontier/frontier-gate.ts`, and for the same reason: a supervisor
  * that spawns an iteration to be told there is nothing wrong with CI burns a
  * whole fresh-context turn and then stops. The doctor's version of that is
  * worse, because healthy CI is the NORMAL state — most polls of a working
@@ -15,7 +15,7 @@
  *    confirmed flake has no issue yet — so two doctors on one store would
  *    otherwise be handed the same flake. The lease is taken here, before the
  *    handover, and renewed by the supervisor's heartbeat for as long as the
- *    iteration runs (`role-leases.ts`).
+ *    iteration runs (`roles/role-leases.ts`).
  * 2. A **GitHub budget** (`gh-budget.ts`). Twelve calls per idle hour, spent
  *    through three fifteen-minute cadences, persisted in the store so a
  *    restarted doctor does not get a fresh allowance.
@@ -62,13 +62,13 @@ import {
   resolveOrg,
   retryTokenFrom,
   tokenFrom,
-} from "../bk-log";
+} from "../ci/bk-log";
 import { classifyRateLimit } from "../frontier/github-rate-limit";
-import { runGhForLogs } from "../gh-actions-log";
-import type { Gh as SyncGh } from "../pr-wait";
-import { roleDescriptor } from "../roles";
-import { hasPendingControl } from "../control-inbox";
-import { projectRoot } from "../paths";
+import { runGhForLogs } from "../ci/gh-actions-log";
+import type { Gh as SyncGh } from "../ci/pr-wait";
+import { roleDescriptor } from "../roles/roles";
+import { hasPendingControl } from "../loop/control-inbox";
+import { projectRoot } from "../loop/paths";
 import {
   CI_READ_GH_CALLS,
   leaseInUse,
@@ -76,10 +76,10 @@ import {
   readStore as readHostLeaseStore,
   requiredChecksFrom,
   storePathFromGit as hostLeaseStorePath,
-} from "../host-lease";
-import { loadProjectConfig } from "../project-config";
-import { push } from "../push-notification";
-import { loopsWithRole } from "../roster";
+} from "../claims/host-lease";
+import { loadProjectConfig } from "../loop/project-config";
+import { push } from "../loop/push-notification";
+import { loopsWithRole } from "../models/roster";
 import { actionsSource, isActionsProject } from "./actions-source";
 import { retryOnce, type RetryDeps, type RetryResult } from "./retry";
 import { GitFacts, NO_ACTIONS_CHECKS, defaultScanOptions, gitIn, scan } from "./scan";
@@ -92,19 +92,19 @@ import {
   sleepInSlices,
   supervisorGone,
   supervisorPidFrom,
-} from "../frontier-gate";
+} from "../frontier/frontier-gate";
 /**
- * Deliberately `frontier-gate.ts`'s `shepherdable` rather than a second
+ * Deliberately `frontier/frontier-gate.ts`'s `shepherdable` rather than a second
  * implementation: a doctor that read pull-request ownership differently from
  * the coders' gate would shepherd a coder's PR, or abandon its own.
  */
-import { shepherdable } from "../frontier-gate";
-import { blockReasonOf, latestBlockReason, type BlockKind, type BlockReason, type IssueComment } from "../block-reason";
+import { shepherdable } from "../frontier/frontier-gate";
+import { blockReasonOf, latestBlockReason, type BlockKind, type BlockReason, type IssueComment } from "../claims/block-reason";
 
 /** The doctor's own pull requests and claims, on a cadence of their own. */
 export const OWN: Cadence = { key: "own", everySeconds: 900 };
 
-/** A pull request, as the shepherd probe needs it (`frontier-gate.ts`'s shape). */
+/** A pull request, as the shepherd probe needs it (`frontier/frontier-gate.ts`'s shape). */
 export interface PullRequest {
   number: number;
   isDraft: boolean;
@@ -231,7 +231,7 @@ export function actionable(ticket: ParkedTicket, store: CiHealthStore): { case: 
  *
  * A probe that could not be read is a WAIT rather than a handover — an
  * iteration could not have done the work either — with two exceptions that
- * mirror `frontier-gate.ts`: an unreadable pull-request list never vetoes a
+ * mirror `frontier/frontier-gate.ts`: an unreadable pull-request list never vetoes a
  * lower priority's positive answer, and neither does an unreadable parked
  * search. An unreadable REGISTRY does veto, because priority 3 outranks
  * everything local and cannot be evaluated without it.
@@ -379,7 +379,7 @@ export interface Incident {
  *
  * The occurrence key is `ci-incident:<signature>:<first build>`, and the
  * record that dedupes it lives in the STORE rather than in the push state:
- * `push-notification.ts` dedupes per run, in the worktree, so a doctor
+ * `loop/push-notification.ts` dedupes per run, in the worktree, so a doctor
  * restarted mid-incident would page again — and the criterion here is one
  * notification per signature, full stop.
  */
@@ -450,7 +450,7 @@ export interface PullRequestWithChecks extends PullRequest {
 /**
  * The test id a block record names, read from the WHOLE record and not from
  * its first line: `prompt.md` §6 has the coder open with `blocked: …` and
- * quote the failing line from `bk-log.ts` underneath it, which is where the
+ * quote the failing line from `ci/bk-log.ts` underneath it, which is where the
  * test id actually is. `BlockReason.reason` is the first line alone, so
  * matching against that found nothing on every real record.
  */
@@ -477,7 +477,7 @@ const QUOTED_FAILURE = /(?:FAIL|✕|×)\s+\S+\.(?:test|spec)\.[jt]sx?/m;
 
 /**
  * What a block record says the ticket is parked on, which is broader than
- * `block-reason.ts`'s kind: that module classifies from the record's FIRST
+ * `claims/block-reason.ts`'s kind: that module classifies from the record's FIRST
  * LINE alone (`block-reason.ts:152`), so the canonical CI block — `blocked: PR
  * #1681 red twice in CI` with the failing test quoted beneath — comes back
  * `other` even though it is the very ticket `actionable` below picks up. A
@@ -970,7 +970,7 @@ export function waitingLine(
 export function pollSeconds(config: unknown, argv: string | undefined): number {
   const configured = (config as { ciDoctor?: { pollSeconds?: unknown } } | null)?.ciDoctor?.pollSeconds;
   if (typeof configured === "number" && Number.isFinite(configured) && configured >= 1) return Math.floor(configured);
-  // `project-config.ts` validates the block (#158), so a config this harness
+  // `loop/project-config.ts` validates the block (#158), so a config this harness
   // loaded has a whole `pollSeconds` of at least 1; this reads it leniently
   // because `main` hands it in as `unknown`.
   if (argv !== undefined && /^\d+$/.test(argv) && Number(argv) >= 1) return Number(argv);
@@ -978,7 +978,7 @@ export function pollSeconds(config: unknown, argv: string | undefined): number {
 }
 
 /**
- * From the role descriptor, not a literal: `roles.ts` is where a role says how
+ * From the role descriptor, not a literal: `roles/roles.ts` is where a role says how
  * long its gate waits, and a second copy of the number here would be the one
  * that silently won.
  */
@@ -1024,7 +1024,7 @@ function projectCi(root: string, env: NodeJS.ProcessEnv): { required: string[]; 
   let config: unknown = null;
   let repo: string | null = env.RALPH_PROJECT_REPO?.trim() || null;
   let baseBranch = env.RALPH_BASE_BRANCH?.trim() || "";
-  // `host-lease.ts`'s own reader, not a second copy of the split: the two
+  // `claims/host-lease.ts`'s own reader, not a second copy of the split: the two
   // copies disagreed by a `.trim()`, and `readCi` matches a check name exactly.
   let required: string[] = requiredChecksFrom(env);
   try {
@@ -1223,7 +1223,7 @@ function deps(root: string, loop: string): PollDeps {
 }
 
 async function main(): Promise<void> {
-  // Anchored like `frontier-gate.ts`, and for its reason: unanchored, every
+  // Anchored like `frontier/frontier-gate.ts`, and for its reason: unanchored, every
   // `gh` and `git` probe answers for whatever directory this was invoked from.
   process.chdir(projectRoot());
   const root = process.cwd();

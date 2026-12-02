@@ -126,7 +126,7 @@ export const readRecord = (deps: Pick<LifecycleDeps, "control">): Promise<Contro
 
 /**
  * The supervisor's liveness: `loop-state status --json`, whose per-worktree
- * answer is `supervisorPidMatches` — the process-table check `controls.ts`
+ * answer is `supervisorPidMatches` — the process-table check `loop/controls.ts`
  * `ownerLiveness` makes. The unblocker chat's Fix gate (`chat-fix.ts`) reads
  * this one rather than a second.
  */

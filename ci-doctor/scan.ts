@@ -6,7 +6,7 @@
  * `GET /organizations/<org>/pipelines/<p>/builds?finished_from=<cursor>&per_page=100`,
  * which returns main, the merge queue (`mergify/merge-queue/*`) and PR builds
  * alike. It then opens the log of each newly failed job exactly once, keyed by
- * job id, with `bk-log.ts`'s pure `failedJobs`, `cleanLog` and `digestLog`. A
+ * job id, with `ci/bk-log.ts`'s pure `failedJobs`, `cleanLog` and `digestLog`. A
  * job id already in the store is never fetched again. A retried job
  * (`retried: true`) is recorded as a retry, not a failure: evidence of a red
  * colour for "same tree, both colours", never a count.
@@ -24,7 +24,7 @@
  *
  *   bun ci-doctor/scan.ts [--json]
  *
- * Token, organization and pipeline as `bk-log.ts`: `RALPH_BUILDKITE_READ_TOKEN`,
+ * Token, organization and pipeline as `ci/bk-log.ts`: `RALPH_BUILDKITE_READ_TOKEN`,
  * `RALPH_BUILDKITE_ORG` / `RALPH_BUILDKITE_PIPELINE` or the project's
  * `buildkite/<slug>` required check. Exit: 0 scanned, 1 no token or no
  * pipeline, 2 Buildkite unreadable (the store is untouched), 64 usage.
@@ -44,12 +44,12 @@ import {
   type Build,
   type Failure as DigestFailure,
   type Job,
-} from "../bk-log";
-import { runGhForLogs } from "../gh-actions-log";
-import { requiredChecksFrom } from "../host-lease";
-import { projectRoot } from "../paths";
-import type { Gh } from "../pr-wait";
-import { loadProjectConfig } from "../project-config";
+} from "../ci/bk-log";
+import { runGhForLogs } from "../ci/gh-actions-log";
+import { requiredChecksFrom } from "../claims/host-lease";
+import { projectRoot } from "../loop/paths";
+import type { Gh } from "../ci/pr-wait";
+import { loadProjectConfig } from "../loop/project-config";
 import { DEFAULT_CLASSIFY, QUEUE_BRANCH, classify, mergeCases, type ClassifyOptions } from "./classify";
 import { actionsSource, isActionsProject } from "./actions-source";
 import { rekeyJestIdentities } from "./rekey";
@@ -511,7 +511,7 @@ export function applyBatch(store: CiHealthStore, batch: Batch, now: number, opti
  * "Red" is not read off `build.state` here. A build counts when it has at
  * least one failure ROW and every distinct test id among those rows has a
  * `flake:<test id>` case in a known state. That is the same evidence
- * `bk-log.ts` shows an iteration, so the metric and the digest cannot disagree
+ * `ci/bk-log.ts` shows an iteration, so the metric and the digest cannot disagree
  * about what a build failed on — and it is this module's OWN notion of red,
  * `isRed` above, which counts a build with failure rows whatever state it
  * finished in. The case that distinction decides: a build whose flaky job was

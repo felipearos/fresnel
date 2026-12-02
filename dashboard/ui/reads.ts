@@ -25,6 +25,7 @@ import type {
   IntakeView,
   JavView,
   LabelsView,
+  ConnectorsView,
   NotificationFeed,
   NotificationsView,
   ProjectPromptsView,
@@ -32,6 +33,7 @@ import type {
   SettingsSuggestionsView,
   ProjectSetupView,
   ProjectSleepView,
+  AutomationsView,
   ClaudeAccountsView,
   ProjectsHealthView,
   ProjectsView,
@@ -174,6 +176,14 @@ export function claudeAccountsRead(project: string, remote: boolean): ReadTarget
   return remote ? null : slow(apiPath(project, "/api/claude-accounts"));
 }
 
+/**
+ * The machine's automations and their recent runs; local only, like the
+ * route, and at the top level, since one automation may reach every project.
+ */
+export function automationsRead(remote: boolean): ReadTarget<AutomationsView> | null {
+  return remote ? null : polled("/api/automations");
+}
+
 export function usageRead(project: string | null): ReadTarget<ProjectUsageReport> {
   return polled(scoped(project, "/api/usage"));
 }
@@ -208,6 +218,10 @@ export function agentsRead(project: string | null): ReadTarget<AgentsView> {
 
 export function labelsRead(project: string | null): ReadTarget<LabelsView> {
   return slow(scoped(project, "/api/labels"));
+}
+
+export function connectorsRead(project: string | null): ReadTarget<ConnectorsView> {
+  return slow(scoped(project, "/api/connectors"));
 }
 
 export function intakeRead(project: string): ReadTarget<IntakeView> {

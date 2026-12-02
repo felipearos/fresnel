@@ -10,8 +10,8 @@
  * Exit codes: 0 usable · 1 refused · 2 the vendor could not be reached · 64 usage.
  * The token itself is never printed: these messages land in the loop's log.
  */
-import { loadProjectConfig, verifierRules, type VerifierRules } from "../project-config";
-import { projectRoot } from "../paths";
+import { loadProjectConfig, verifierRules, type VerifierRules } from "../loop/project-config";
+import { projectRoot } from "../loop/paths";
 
 /** The fetch shape the checks call, so a test hands in a fake vendor. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;

@@ -1,6 +1,6 @@
 /**
  * What the ci-health store already knows about a red build's failing tests,
- * rendered as the `known:` lines `bk-log.ts` prints beside each failure.
+ * rendered as the `known:` lines `ci/bk-log.ts` prints beside each failure.
  *
  * This is the read side of the doctor's memory, and the first thing in the
  * ci-doctor tree a CODER uses: `prompt.md` §5.4 asks a loop to decide whether
@@ -18,7 +18,7 @@
  */
 import { identify, subjectOf, weigh, type Case, type CaseState, type CiHealthStore } from "./store";
 
-/** One failing test as `bk-log.ts` has it: a title, the digest's file list, and its own file. */
+/** One failing test as `ci/bk-log.ts` has it: a title, the digest's file list, and its own file. */
 export interface FailureRef {
   title: string;
   /** The digest's failing files — `identify` needs them for a jest-style title. */

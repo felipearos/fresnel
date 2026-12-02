@@ -1,6 +1,6 @@
 # Local Buildkite agent
 
-Software Factory's CI runs on Buildkite (pipeline
+Fresnel's CI runs on Buildkite (pipeline
 [`felipe-aros/software-factory`](https://buildkite.com/felipe-aros/software-factory),
 steps in [`.buildkite/pipeline.yml`](../../.buildkite/pipeline.yml)) on an agent
 on the host of the live loops. The required check is
@@ -26,6 +26,10 @@ systemctl --user enable --now software-factory-buildkite-agent
 journalctl --user -u software-factory-buildkite-agent -f
 ```
 
+To change the service, copy the new unit over the installed one (it may be a
+copy, not the link above), then `systemctl --user daemon-reload` and restart
+the service between builds: a restart cancels the job running on it.
+
 Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
 
 ## Buildkite settings that matter
@@ -37,3 +41,26 @@ Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
 - Skip and cancel superseded builds on every branch, `main` included: the
   merge queue (`.mergify.yml`) already tested each batch, so `main` only
   needs its newest commit checked.
+- Steps (Pipeline Settings → Steps) are a single upload step. It runs
+  `.buildkite/upload.sh` when the branch has it, and otherwise uploads the
+  branch's `pipeline.yml`, or main's for a branch cut before that existed:
+
+  ```yaml
+  steps:
+    - label: ":pipeline: Upload"
+      command: |
+        if [ -x .buildkite/upload.sh ]; then
+          .buildkite/upload.sh
+        elif [ -f .buildkite/pipeline.yml ]; then
+          buildkite-agent pipeline upload
+        else
+          git fetch -q origin main
+          git show FETCH_HEAD:.buildkite/pipeline.yml | buildkite-agent pipeline upload
+        fi
+      agents:
+        queue: software-factory
+      retry:
+        automatic:
+          - exit_status: "*"
+            limit: 2
+  ```

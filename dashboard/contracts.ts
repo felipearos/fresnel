@@ -74,7 +74,7 @@ export interface RolePanels {
    * wait and the queue wait. A ci-doctor's CI *health* panel is a different
    * thing and has `ciHealth` below, with a source of its own — two booleans
    * that can never disagree only make an edit to the wrong one a silent
-   * behaviour change, which is the argument `roles.ts` makes about
+   * behaviour change, which is the argument `roles/roles.ts` makes about
    * `requiresDifficultyLabels`.
    */
   pr: boolean;
@@ -141,7 +141,7 @@ export const ROLE_SUMMARIES: Record<LoopRole, string> = {
 };
 
 /**
- * The roles whose invariant is `clean-detached` (`roles.ts` `RoleInvariant`,
+ * The roles whose invariant is `clean-detached` (`roles/roles.ts` `RoleInvariant`,
  * `readOnlyCheckout`): they leave the checkout clean with HEAD detached.
  * Unblock & resume checks a halted loop's worktree against it before
  * restarting (`chat-handback.ts`). A mirror, like the role list, and asserted
@@ -152,11 +152,11 @@ export const readOnlyCheckoutRoles: readonly LoopRole[] = ["triager", "clerk", "
 /**
  * The roles that take frontier work, so a Jav route can be made for them —
  * mirroring `roleDescriptor(role).javRouted` in `ralph/roles.ts`, the field
- * `jav.ts` (`:111-117`) and the frontier both gate on. Read off that rather
- * than off `role === "coder"` for the reason `jav.ts` gives: a role added
+ * `models/jav.ts` (`:111-117`) and the frontier both gate on. Read off that rather
+ * than off `role === "coder"` for the reason `models/jav.ts` gives: a role added
  * later with `javRouted: true` must not need a second edit here to be routed.
  * A new agent's Jav readiness item applies to these roles alone; for any other
- * it describes a route `jav.ts` would refuse. Asserted against the descriptors
+ * it describes a route `models/jav.ts` would refuse. Asserted against the descriptors
  * in `adapter.test.ts`.
  */
 export const javRoutedRoles: readonly LoopRole[] = ["coder"];
@@ -645,6 +645,12 @@ export interface GithubClaimView {
 export interface RuntimeClaims {
   leases: LeaseView[] | null;
   github: GithubClaimView[] | null;
+  /**
+   * The labels are a kept list: the latest read of the issue list failed, so
+   * the source reports unavailable while the last good labels still show.
+   * Absent when that read worked.
+   */
+  githubFailing?: true;
 }
 
 export const CLAIM_STATUSES = ["active", "expired", "unknown"] as const;
@@ -700,13 +706,13 @@ export interface Ownership {
 /* -------------------------------------------------------------- frontier */
 
 /**
- * Why a stuck ticket is stuck, as `block-reason.ts` reads its comments:
+ * Why a stuck ticket is stuck, as `claims/block-reason.ts` reads its comments:
  * `migration` waits only on a person applying a migration; `ci-flake` is a
  * coder parking a pull request on a flaky test, which the panel shows as the
  * ci-doctor's rather than as human triage; `other` is any other recorded
  * reason; `unknown` is no record, or none could be read.
  *
- * A hand-kept copy of `block-reason.ts`'s own list, because this module is the
+ * A hand-kept copy of `claims/block-reason.ts`'s own list, because this module is the
  * dashboard's standalone contract surface and imports nothing from the
  * harness. The two must move together: `adapter.ts` validates an incoming
  * `kind` against this list with `oneOf`, which THROWS on a value it does not
@@ -718,7 +724,7 @@ export const BLOCK_KINDS = ["migration", "ci-flake", "other", "unknown"] as cons
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
 /**
- * As `block-reason.ts`'s `JOURNAL_BLOCK_KINDS`: what a journal `**Outcome:**`
+ * As `claims/block-reason.ts`'s `JOURNAL_BLOCK_KINDS`: what a journal `**Outcome:**`
  * line can name, which is narrower than what a block comment can. A list, not
  * only a type, because `adapter.ts` validates it at runtime — and pinned
  * against the harness's copy by `dashboard/contract-parity.test.ts`.
@@ -742,14 +748,14 @@ export interface StuckReason extends FrontierTicket {
 
 /**
  * What a parked ticket can wait on, in order. A hand-kept copy of
- * `park-store.ts`'s `CONDITION_KINDS`: `adapter.ts` validates an incoming
+ * `claims/park-store.ts`'s `CONDITION_KINDS`: `adapter.ts` validates an incoming
  * `kind` against it with `oneOf`, which throws on one it does not hold, so
  * `dashboard/contract-parity.test.ts` pins the two together.
  */
 export const PARK_CONDITION_KINDS = ["reference", "check", "step", "label-removed"] as const;
 export type ParkConditionKind = (typeof PARK_CONDITION_KINDS)[number];
 
-/** A mirror of `park-store.ts`'s `Condition`: the wake condition a park waits on. */
+/** A mirror of `claims/park-store.ts`'s `Condition`: the wake condition a park waits on. */
 export type ParkCondition =
   | { kind: "reference"; ref: string }
   | { kind: "check"; name: string; on: "pr" | "main" }
@@ -1367,7 +1373,7 @@ export const CI_KNOWN_FLAKE_STATES = [
 ] as const satisfies readonly CiCaseState[];
 
 /**
- * `ciDoctor.retry.perDay`'s default, mirrored from `project-config.ts`'s
+ * `ciDoctor.retry.perDay`'s default, mirrored from `loop/project-config.ts`'s
  * `RETRY_CEILINGS.perDay` — which is also its ceiling, since the key may be
  * lowered but never raised. A mirror because this file imports no ralph
  * module; `dashboard/contract-parity.test.ts` fences the two.
@@ -1554,8 +1560,8 @@ export interface CiMetricsView {
  * queue, over a trailing window (#163).
  *
  * Computed from the wait results under each coder worktree's `.ralph/logs`
- * (`ralph.sh` redirects `pr-wait.ts`'s stdout into one per round;
- * `merge-wait.ts` files its own in the same shape), summed per iteration and
+ * (`ralph.sh` redirects `ci/pr-wait.ts`'s stdout into one per round;
+ * `ci/merge-wait.ts` files its own in the same shape), summed per iteration and
  * per mode, then medianed across iterations. Nothing here calls an API and
  * nothing runs a process.
  *
@@ -2356,6 +2362,127 @@ export interface ProjectSleepView {
 /** The longest reason the page may send with a sleep; the marker is a one-line note, not a log. */
 export const PROJECT_SLEEP_WHY_MAX = 500;
 
+/* -------------------------------------------------------------- automations */
+
+/**
+ * What a loop-action automation does to each loop it reaches. `start` runs the
+ * loop's `start.sh` (idempotent); `stop`, `pause` and `resume` are inbox
+ * commands the loop applies at its next boundary; `sleep` and `wake` set or
+ * clear the project's sleep marker. Copied from the harness's
+ * `automations.ts` (`AUTOMATION_LOOP_OPS`); `contract-parity.test.ts` pins it.
+ */
+export const AUTOMATION_LOOP_OPS = ["start", "stop", "pause", "resume", "sleep", "wake"] as const;
+export type AutomationLoopOpView = (typeof AUTOMATION_LOOP_OPS)[number];
+
+/** The agent CLI a prompt automation runs on. */
+export const AUTOMATION_RUNNERS = ["claude", "codex"] as const;
+export type AutomationRunnerView = (typeof AUTOMATION_RUNNERS)[number];
+
+/**
+ * How a run ended. `skipped` is a precheck that said no; `missed` is a slot
+ * the timer reached only after its grace had passed (the host was off).
+ */
+export const AUTOMATION_RUN_STATUSES = ["running", "done", "failed", "skipped", "missed"] as const;
+export type AutomationRunStatusView = (typeof AUTOMATION_RUN_STATUSES)[number];
+
+/** What started a run: its schedule, or the operator's Run now. */
+export const AUTOMATION_TRIGGERS = ["schedule", "manual"] as const;
+export type AutomationTriggerView = (typeof AUTOMATION_TRIGGERS)[number];
+
+/** One automation's action: a loop control, or an agent prompt in a fresh worktree. */
+export type AutomationActionView =
+  | {
+      kind: "loop";
+      op: AutomationLoopOpView;
+      /** Loop names to reach; empty means every loop of the project. Ignored by sleep and wake. */
+      loops: string[];
+    }
+  | {
+      kind: "prompt";
+      prompt: string;
+      runner: AutomationRunnerView;
+      /** Branch the run's worktree starts from; null means the project's default branch. */
+      base: string | null;
+      /** Keep the run's worktree afterwards even when the agent left it clean. */
+      keepWorkspace: boolean;
+    };
+
+/** A shell check run before the action; a non-zero exit skips the run. */
+export interface AutomationPrecheckView {
+  command: string;
+  timeoutSeconds: number;
+}
+
+/**
+ * What the page sends to `POST /api/automations` and the CLI's `save` reads on
+ * stdin. A null `id` creates; an id updates that automation. A null `project`
+ * means every registered project.
+ */
+export interface AutomationSpecView {
+  id: string | null;
+  name: string;
+  project: string | null;
+  action: AutomationActionView;
+  /** Five-field cron (`m h dom mon dow`), read in `timezone`. */
+  schedule: string;
+  timezone: string;
+  /** How late a slot may still run after the host was off; later is `missed`. */
+  graceMinutes: number;
+  precheck: AutomationPrecheckView | null;
+  enabled: boolean;
+}
+
+/** One run of one automation, as the CLI's `list --json` prints it. */
+export interface AutomationRunView {
+  id: string;
+  automationId: string;
+  automationName: string;
+  /** Per-automation sequence number, from 1. */
+  number: number;
+  trigger: AutomationTriggerView;
+  status: AutomationRunStatusView;
+  /** The slot it ran for (ISO); a manual run's is when it was asked for. */
+  scheduledFor: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  /** One line: what it did, or why it failed or was skipped. */
+  summary: string;
+  /** Worktrees a prompt run made, and whether each is still on disk. */
+  workspaces: { project: string; path: string; removed: boolean }[];
+  /** The run's full log on the host. */
+  logPath: string;
+}
+
+/** One automation with what the scheduler knows about it. */
+export interface AutomationView extends Omit<AutomationSpecView, "id"> {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  /** The next slot it will run for (ISO), or null while paused or unschedulable. */
+  nextRunAt: string | null;
+  lastRun: AutomationRunView | null;
+}
+
+/** `GET /api/automations`: every automation, the recent runs, and the timer that fires them. */
+export interface AutomationsView {
+  automations: AutomationView[];
+  /** Newest first, at most `AUTOMATION_RUNS_LISTED`. */
+  runs: AutomationRunView[];
+  timer: {
+    /** The systemd user timer that runs `automations.ts tick` is installed and active. */
+    active: boolean;
+    lastTickAt: string | null;
+    /** How to install it when it is not. */
+    installCommand: string;
+  };
+  problem: string | null;
+}
+
+export const AUTOMATION_RUNS_LISTED = 200;
+export const AUTOMATION_NAME_MAX = 120;
+export const AUTOMATION_PROMPT_MAX = 20_000;
+export const AUTOMATION_PRECHECK_TIMEOUT_MAX = 600;
+
 /* --------------------------------------------------------- claude accounts */
 
 /** What a loop does when its account's usage limit is spent (`claudeAccounts.onLimit`). */
@@ -2454,6 +2581,67 @@ export interface ClaudeAccountsAnswer {
   message: string;
   view: ClaudeAccountsView;
 }
+
+/* ----------------------------------------------------------------- connectors */
+
+/**
+ * Whether one Connector is set up (#159). `unknown` is "we could not tell",
+ * never "it is not there": the two lead the operator to different fixes.
+ */
+export const CONNECTOR_STATES = ["connected", "not-connected", "unknown"] as const;
+export type ConnectorState = (typeof CONNECTOR_STATES)[number];
+
+/** One Connector, as `connectors.ts --json` reports it; re-declared, never imported. */
+export interface ConnectorView {
+  id: string;
+  slot: string;
+  name: string;
+  /** Built into the harness (GitHub issues, Local, GitHub Deployments, dotenv): nothing outside to connect. */
+  builtin: boolean;
+  state: ConnectorState;
+  /** Who it is connected as (an account or login), when the read could tell. */
+  as: string | null;
+  detail: string;
+  /** Which role's token connects it, where more than one could (Sentry: `sentinel` or `verifier`). */
+  via?: string;
+}
+
+export interface ConnectorSlotView {
+  id: string;
+  title: string;
+  connectors: ConnectorView[];
+}
+
+/** `GET /api/connectors`: the project's Connectors, Slot by Slot. A failed read is no slots and a problem. */
+export interface ConnectorsView {
+  project: string;
+  slots: ConnectorSlotView[];
+  problems: string[];
+}
+
+/**
+ * The Connectors whose token the host connector store keeps (#160), a copy
+ * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
+ * import the harness, so `contract-parity.test.ts` pins the two together.
+ */
+export const STORABLE_CONNECTOR_IDS = ["sentry"] as const;
+export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
+
+/** What the page posts to test or save a Connector's token; it reaches the CLI on stdin, never argv. */
+export interface ConnectorTokenRequest {
+  token: string;
+  org?: string;
+  project?: string;
+}
+
+/** `POST /api/connectors/test`: whether the vendor took the token, and as whom. */
+export type ConnectorTestResult = { ok: true; as: string; message: string } | { ok: false; message: string };
+
+/** `POST /api/connectors/save`: the token tested and stored on this host, or why not. */
+export type ConnectorSaveResult = { saved: true; as: string; configured: boolean; message: string } | { ok: false; message: string };
+
+/** `POST /api/connectors/remove`: whether a stored token was there to remove. */
+export type ConnectorRemoveResult = { removed: boolean } | { ok: false; message: string };
 
 /* ------------------------------------------------- notifications and history */
 
@@ -2786,7 +2974,7 @@ export interface SetupValidation {
 /**
  * `POST /api/p/:project/setup/tracker/test` and `/setup/tracker/save`: what
  * the Tracker connector sends (felipearos/ralph#338). The token travels in
- * this body and from the server only to `tracker.ts`, on stdin; it is never
+ * this body and from the server only to `tracker/tracker.ts`, on stdin; it is never
  * logged, put in argv, or echoed back.
  */
 export type TrackerConnectRequest =
@@ -2934,7 +3122,7 @@ export const READINESS_STATES = ["pass", "fail", "unknown"] as const;
 export type ReadinessState = (typeof READINESS_STATES)[number];
 
 /**
- * The steps of `adding-an-agent.md` a new agent's card can check for itself,
+ * The steps of `docs/adding-an-agent.md` a new agent's card can check for itself,
  * in the order the card shows them — the guide's own order (its `## Checklist`
  * rows 3 to 11). `roster-pr` is step 3, `worktree` step 5, `labels` step 6,
  * `lineup` step 7, `jav` step 8, `node-modules` step 9 and `preflight` step 11.
@@ -3002,7 +3190,7 @@ export interface PendingAgentView {
    * `GET /api/agents` every five seconds (`dashboard/ui/agents.tsx`), while
    * `preflight.ts --json` runs `gh auth status`, a `gh label list` of its own
    * and `doppler secrets` — three network calls per agent per poll, plus a
-   * `gh label create` for a missing label in `roles.ts`'s `CREATED_LABELS` —
+   * `gh label create` for a missing label in `roles/roles.ts`'s `CREATED_LABELS` —
    * against a project that has already met this GitHub burst limit. It has a route of
    * its own that the card asks for.
    */
@@ -3029,12 +3217,12 @@ export interface AgentsView {
  * `GET /api/agents/guide`: the "adding a new agent" guide, and what its Loggd
  * examples stand for on this project.
  *
- * The markdown travels verbatim and is parsed in the page, so `adding-an-agent.md`
+ * The markdown travels verbatim and is parsed in the page, so `docs/adding-an-agent.md`
  * stays the single source of the steps and of both its tables — the dashboard
  * holds no second copy of either (`dashboard/guide-model.test.ts` pins that).
  */
 export interface GuideView {
-  /** `adding-an-agent.md`, verbatim, or the empty string when `problem` says why not. */
+  /** `docs/adding-an-agent.md`, verbatim, or the empty string when `problem` says why not. */
   markdown: string;
   /** What the guide's examples are rewritten to; null when the config could not be read. */
   values: GuideValues | null;
@@ -3306,7 +3494,7 @@ export type RulesSaveResult =
 
 /**
  * A verifier's rules as the settings form edits them: a hand-kept copy of
- * `project-config.ts`'s `VERIFIER_MODES` and the rule part of its
+ * `loop/project-config.ts`'s `VERIFIER_MODES` and the rule part of its
  * `VERIFIER_DEFAULTS` (`contract-parity.test.ts` fences the two). The
  * production URL, deploy source and Sentry project are not rules here: the
  * form never changes where a verifier looks, only how it judges.
@@ -3373,7 +3561,7 @@ export type ProposeVerifierResult = RulesSaveResult;
 
 /**
  * A sentinel's rules as the settings form edits them: a hand-kept copy of
- * `project-config.ts`'s `SENTINEL_MODES`, `SENTINEL_RULE_KEYS` and
+ * `loop/project-config.ts`'s `SENTINEL_MODES`, `SENTINEL_RULE_KEYS` and
  * `SENTINEL_DEFAULTS` (`contract-parity.test.ts` fences them). The reporter
  * and language are not rules here, as for the verifier: the form never
  * changes where a sentinel looks, only how high its bar is.
@@ -3661,14 +3849,14 @@ export const SNAPSHOT_SCHEMA = 2;
  * The `ralph.snapshot.project` the `_/` keys (`_/projects`, `_/health`) are
  * stored under. They span every project and the column is NOT NULL, so the
  * bridge writes them under a reserved placeholder and the remote app reads them back with
- * it. A project id starts alphanumeric (`project-id.ts`), so `_` never names a
+ * it. A project id starts alphanumeric (`loop/project-id.ts`), so `_` never names a
  * real one.
  */
 export const GLOBAL_SNAPSHOT_PROJECT = "_";
 
 /* ------------------------------------------------------------------ evals */
 
-/** The five axes a judge scores an arm on (#801), as `eval-panel.ts` names them. */
+/** The five axes a judge scores an arm on (#801), as `evals/eval-panel.ts` names them. */
 export const EVAL_AXES = ["correctness", "scope", "tests", "maintainability", "review"] as const;
 export type EvalAxis = (typeof EVAL_AXES)[number];
 
@@ -3753,7 +3941,7 @@ export interface EvalArmResolutionView { stages: EvalResolvedStageView[]; overla
 /** How far identical arms drift apart, objective and judge apart (#859); null below two arms. */
 export interface EvalNoiseSpreadView { objective: number | null; judge: number | null }
 
-/** Mirror of `eval-noise-floor.ts`'s NoiseStatus (#859): whether the latest noise floor still describes the set. */
+/** Mirror of `evals/eval-noise-floor.ts`'s NoiseStatus (#859): whether the latest noise floor still describes the set. */
 export interface EvalNoiseStatusView {
   state: "fresh" | "stale" | "missing";
   floor: { version: string; measuredAt: string; runId: string; spread: EvalNoiseSpreadView } | null;
@@ -3765,22 +3953,22 @@ export interface EvalNoiseStatusView {
 /** One axis of an arm's gap against the floor; a missing or stale floor never says "beyond". */
 export interface EvalAxisGapView { gap: number | null; verdict: "within" | "beyond" | "stale" | "no-floor" | null }
 export interface EvalArmGapView { arm: string; vs: string; objective: EvalAxisGapView; judge: EvalAxisGapView }
-/** Mirror of `eval-noise-floor.ts`'s NoiseReport: a set run's gaps against the latest floor (#859). */
+/** Mirror of `evals/eval-noise-floor.ts`'s NoiseReport: a set run's gaps against the latest floor (#859). */
 export interface EvalNoiseReportView extends EvalNoiseStatusView { gaps: EvalArmGapView[] }
 
-/** Mirror of `eval-guardrails.ts`'s GuardrailCondition (#871): one condition a goal needs, and why it held or not. */
+/** Mirror of `evals/eval-guardrails.ts`'s GuardrailCondition (#871): one condition a goal needs, and why it held or not. */
 export interface EvalGuardrailConditionView { id: string; pass: boolean; reason: string }
-/** Mirror of `eval-guardrails.ts`'s GoalVerdict: a goal passes only when every one of its conditions does. */
+/** Mirror of `evals/eval-guardrails.ts`'s GoalVerdict: a goal passes only when every one of its conditions does. */
 export interface EvalGoalVerdictView { goal: "quality" | "cost"; pass: boolean; conditions: EvalGuardrailConditionView[] }
-/** Mirror of `eval-guardrails.ts`'s GuardrailVerdict: whether the proposal arm earns a PR against the baseline arm, per goal. */
+/** Mirror of `evals/eval-guardrails.ts`'s GuardrailVerdict: whether the proposal arm earns a PR against the baseline arm, per goal. */
 export interface EvalGuardrailVerdictView { baseline: string; proposal: string; goals: EvalGoalVerdictView[] }
 
-/** Mirror of `eval-judge-accuracy.ts`'s Tally (#877): verdicts the panel agreed with, of those counted; accuracy null at none. */
+/** Mirror of `evals/eval-judge-accuracy.ts`'s Tally (#877): verdicts the panel agreed with, of those counted; accuracy null at none. */
 export interface EvalAccuracyTallyView { agree: number; total: number; accuracy: number | null }
 /** Mirror of the judge accuracy a run carries: overall, per axis, and the verdicts on contested axes left out. */
 export interface EvalJudgeAccuracyView { overall: EvalAccuracyTallyView; axes: Record<EvalAxis, EvalAccuracyTallyView>; contested: number }
 
-/** One run as the Evals tab lists it: a summary, never a diff (`eval-runs.ts`). */
+/** One run as the Evals tab lists it: a summary, never a diff (`evals/eval-runs.ts`). */
 export interface EvalRunView {
   id: string;
   dir: string;
@@ -3915,7 +4103,7 @@ export interface EvalSetRowView {
 
 /**
  * An operator's calibration verdict on a case (#876): a mirror of
- * `evals-set.ts`'s `CalibrationVerdict`. Which of two arms was better on one
+ * `evals/evals-set.ts`'s `CalibrationVerdict`. Which of two arms was better on one
  * axis, and why; only relayed with details on, since the reason is the
  * operator's own words about the case.
  */
@@ -3930,7 +4118,7 @@ export interface EvalCalibrationVerdictView {
 
 /**
  * A case the panel contested on its newest set run (#876): where an
- * operator's verdict is worth asking for. A mirror of `evals-set.ts`'s
+ * operator's verdict is worth asking for. A mirror of `evals/evals-set.ts`'s
  * `CalibrationSuggestion`; it carries the axes and arms and a verdict count,
  * never a reason, so it is relayed on every project.
  */
@@ -4061,18 +4249,18 @@ export type EvalOpenPrResult =
   | { ok: false; why: string };
 
 /**
- * Mirror of `eval-proposals.ts`'s ProposalStatus (#874): where an improver
+ * Mirror of `evals/eval-proposals.ts`'s ProposalStatus (#874): where an improver
  * proposal stands, following its runs. A test-set proposal (#878) is
  * `suggested` until an operator acts on it in the set, then `confirmed`.
  */
 export type EvalProposalStatus = "proposed" | "subset-run" | "full-run" | "passed" | "failed" | "suggested" | "confirmed";
 
-/** Mirror of `eval-proposals.ts`'s proposal kinds (#874, #878): the run-config kinds, the prompt kinds and the test-set kinds. */
+/** Mirror of `evals/eval-proposals.ts`'s proposal kinds (#874, #878): the run-config kinds, the prompt kinds and the test-set kinds. */
 export type EvalProposalKind =
   | "prompt-overlay" | "lineup" | "judge-prompt" | "analyst-prompt" | "case" | "check" | "retire-suggestion";
 
 /**
- * Mirror of `eval-proposals.ts`'s ProposalSuggestion (#878): what the Test set
+ * Mirror of `evals/eval-proposals.ts`'s ProposalSuggestion (#878): what the Test set
  * screen's Confirm sends to the existing set command (add, check, retire).
  */
 export type EvalProposalSuggestionView =

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bunPath } from "../fixtures";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import { safeToEmpty } from "./build";
 
 subprocessSuite("bundles the demo shell with bun", 120_000);
@@ -31,7 +31,7 @@ describe("bun dashboard/demo/build.ts", () => {
   it("writes index.html, flagged as the demo, and the same document as 404.html for deep links", () => {
     const html = readFileSync(join(out, "index.html"), "utf8");
     expect(html).toContain(DEMO_META);
-    expect(html).toContain("<title>Software Factory demo</title>");
+    expect(html).toContain("<title>Fresnel demo</title>");
     expect(readFileSync(join(out, "404.html"), "utf8")).toBe(html);
   });
 

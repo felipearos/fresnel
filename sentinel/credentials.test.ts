@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { SentinelRules } from "../project-config";
+import type { SentinelRules } from "../loop/project-config";
 import { seedOf } from "../reporter/contract";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { checkToken, SENTRY_TOKEN_ENV } from "./credentials";

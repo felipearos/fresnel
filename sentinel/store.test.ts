@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { Candidate, Evidence } from "../reporter/types";
-import { scratchDir } from "../test-scratch";
+import { scratchDir } from "../test-support/test-scratch";
 import {
   confirmComment,
   doubled,

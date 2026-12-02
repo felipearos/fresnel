@@ -4,7 +4,7 @@
  *   - `GET /api/agents` — the project's agents its roster does not list yet,
  *     each `pending-merge` or `ready`, with its roster PR and its readiness
  *     items. Read-only.
- *   - `GET /api/agents/guide` — `adding-an-agent.md` and the project's values
+ *   - `GET /api/agents/guide` — `docs/adding-an-agent.md` and the project's values
  *     for its examples, which the Add-agent panel renders. Read-only.
  *   - `GET /api/agents/preflight?name=<name>` — one pending agent's preflight
  *     verdict, as a readiness item. Read-only, and off the agents poll.
@@ -129,6 +129,7 @@ import {
   removeProject,
   sentinelPanel,
   connectAgent,
+  disconnectSentinel,
   rerunWorktreeSetup,
   startAgent,
   type AgentsDeps,
@@ -143,7 +144,7 @@ import type { GateRunner } from "./gate-run";
 import type { LifecycleFactory } from "./lifecycle-routes";
 
 export const AGENTS_PATH = "/api/agents";
-/** The guide the Add-agent panel renders, as `adding-an-agent.md`'s own bytes. */
+/** The guide the Add-agent panel renders, as `docs/adding-an-agent.md`'s own bytes. */
 export const AGENTS_GUIDE_PATH = "/api/agents/guide";
 /**
  * One pending agent's preflight verdict. Its own route, and asked for rather
@@ -466,6 +467,11 @@ export async function handleAgentRoute(
         if (!isObject(raw.connect)) throw invalid(`'connect' must be a JSON object: where the ${kind} looks`);
         if (typeof raw.loop !== "string" || !LOOP_NAME_SHAPE.test(raw.loop.trim())) throw invalid(`'loop' is required: the ${kind} loop's name`);
         return json((await connectAgent(deps, kind, raw.connect, raw.loop.trim())) satisfies RulesSaveResult);
+      }
+      // `{ disconnect: true }` switches the sentinel off (`enabled: false`), also as a PR.
+      if (kind === "sentinel" && isObject(raw) && raw.disconnect !== undefined) {
+        if (raw.disconnect !== true) throw invalid("'disconnect' must be true: it switches the sentinel off");
+        return json((await disconnectSentinel(deps)) satisfies RulesSaveResult);
       }
       // Only the shape: which keys and values are rules is `project-config`'s
       // answer, returned as a refusal in its own words.

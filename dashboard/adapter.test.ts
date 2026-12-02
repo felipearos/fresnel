@@ -55,7 +55,7 @@ import {
   javRoutedRoles,
   readOnlyCheckoutRoles,
 } from "./contracts";
-import { ROLES, readOnlyCheckout, roleDescriptor } from "../roles";
+import { ROLES, readOnlyCheckout, roleDescriptor } from "../roles/roles";
 import { HUMAN_REASONS as HARNESS_HUMAN_REASONS, TRIAGE_BUCKETS as FRONTIER_TRIAGE_BUCKETS } from "../frontier/next-tasks";
 import { cleanupFixtures, scratchRoot, writeProjectConfig } from "./fixtures";
 
@@ -307,12 +307,12 @@ describe("the adapter over the runtime", () => {
     });
     expect(COMMAND_SURFACE.loopState).toEqual({
       contract: "loop-state",
-      script: "loop-state.ts",
+      script: "loop/loop-state.ts",
       args: ["status", "--json"],
     });
     expect(COMMAND_SURFACE.observe).toEqual({
       contract: "observe",
-      script: "observe.ts",
+      script: "loop/observe.ts",
       args: ["--json"],
     });
   });
@@ -351,7 +351,10 @@ describe("the frontier read", () => {
     const first = await adapter.read();
     const second = await adapter.read();
     expect(second.frontier).toEqual(first.frontier);
-    // Only the adapter's own claim read ran again.
+    // The claim read is cached too (for less time), so it is dropped by
+    // hand: only it runs again.
+    adapter.invalidate();
+    await adapter.read();
     expect(world.callsTo("frontier")).toHaveLength(1);
     expect(world.callsTo("github")).toHaveLength(2);
     // Past the TTL, the next snapshot asks for the backlog again, in the background.
@@ -1064,13 +1067,13 @@ describe("the contract guard", () => {
 
   it("mirrors the harness's role list, so a new role cannot reach the dashboard as drift", () => {
     // `contracts.ts` imports no ralph module by design, so its copy of the
-    // role list is a mirror. Adding a role to `roles.ts` and not here would
+    // role list is a mirror. Adding a role to `roles/roles.ts` and not here would
     // make every loop in it read as a contract error.
     expect([...LOOP_ROLES]).toEqual([...ROLES]);
   });
 
   it("mirrors each role's panel rules from its descriptor", () => {
-    // The dashboard cannot import `roles.ts`, so the panel rules are a mirror
+    // The dashboard cannot import `roles/roles.ts`, so the panel rules are a mirror
     // like the role list. A role that stops taking the host lease, or starts
     // running in phases, has to move both.
     for (const role of ROLES) {
@@ -1097,7 +1100,7 @@ describe("the contract guard", () => {
 
   it("mirrors which roles a Jav route can be made for", () => {
     // A new agent's Jav readiness item applies to these roles alone. Derived
-    // from the role's own `javRouted`, as `jav.ts` and the frontier are, so
+    // from the role's own `javRouted`, as `models/jav.ts` and the frontier are, so
     // the three cannot come to disagree about what Jav routes.
     expect([...javRoutedRoles]).toEqual(ROLES.filter((role) => roleDescriptor(role).javRouted));
   });

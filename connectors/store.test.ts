@@ -1,0 +1,251 @@
+// @vitest-environment node
+/**
+ * The host connector store (#160): a token written 0600 in a 0700 directory,
+ * a loose or malformed file refused without quoting the token, and the CLI's
+ * test/save/remove proving the token against Sentry first — and never
+ * printing it.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import type { SentinelRules } from "../loop/project-config";
+import { seedOf } from "../reporter/contract";
+import { sentryEmulator } from "../reporter/sentry-emulator";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
+import {
+  connectorForSecret,
+  readStoredToken,
+  removeStoredToken,
+  runStore,
+  storedTokenPath,
+  writeStoredToken,
+  type StoreDeps,
+  type StoreRun,
+} from "./store";
+
+subprocessSuite("bun connectors/store.ts");
+
+const TOKEN = "sntrys_planted_secret_token_0123456789";
+
+const scratchEnv = () => ({ XDG_CONFIG_HOME: scratchDir("connector-store-") });
+
+const OWN: SentinelRules = {
+  reporter: { kind: "sentry", org: "acme", project: "web", environment: "production" },
+  enabled: true,
+  lookbackHours: 24,
+  minEvents: 10,
+  minUsers: 3,
+  maxPerDay: 5,
+  mode: "observe",
+  language: "en",
+};
+
+function deps(env: Record<string, string>, stdin: unknown, overrides: Partial<StoreDeps> = {}): StoreDeps {
+  return {
+    env,
+    stdin: typeof stdin === "string" ? stdin : JSON.stringify(stdin),
+    fetcher: sentryEmulator(seedOf([])),
+    loadRules: () => OWN,
+    ...overrides,
+  };
+}
+
+const output = (run: StoreRun) => `${run.stdout}${run.stderr}`;
+
+describe("connectors/store library", () => {
+  it("maps the sentinel's secret to the sentry connector", () => {
+    expect(connectorForSecret("RALPH_SENTINEL_SENTRY_TOKEN")).toBe("sentry");
+    expect(connectorForSecret("SOMETHING_ELSE")).toBeNull();
+  });
+
+  it("lives under the XDG config home, per project, and refuses a climbing id", () => {
+    expect(storedTokenPath("acme-app", "sentry", { XDG_CONFIG_HOME: "/cfg" })).toBe("/cfg/ralph/connectors/acme-app/sentry.json");
+    expect(() => storedTokenPath("../etc", "sentry", {})).toThrow(/not a project id/);
+    expect(() => storedTokenPath("a..b", "sentry", {})).toThrow(/not a project id/);
+  });
+
+  it("writes 0600 in a 0700 directory and reads back", () => {
+    const env = scratchEnv();
+    const path = writeStoredToken("acme-app", "sentry", TOKEN, env);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+    expect(readStoredToken("acme-app", "sentry", env)).toEqual({ kind: "ok", token: TOKEN });
+  });
+
+  it("reports a missing file as not connected", () => {
+    expect(readStoredToken("acme-app", "sentry", scratchEnv())).toEqual({ kind: "not-connected" });
+  });
+
+  it("refuses a file other users can read, without quoting the token", () => {
+    const env = scratchEnv();
+    const path = writeStoredToken("acme-app", "sentry", TOKEN, env);
+    chmodSync(path, 0o644);
+    const reading = readStoredToken("acme-app", "sentry", env);
+    expect(reading.kind).toBe("invalid");
+    const why = reading.kind === "invalid" ? reading.why : "";
+    expect(why).toContain(`chmod 600 ${path}`);
+    expect(why).toContain("644");
+    expect(why).not.toContain(TOKEN);
+  });
+
+  it("refuses a file that is not JSON or has no token, without quoting it", () => {
+    const env = scratchEnv();
+    const path = storedTokenPath("acme-app", "sentry", env);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, `{"token": ${TOKEN}`, { mode: 0o600 });
+    const broken = readStoredToken("acme-app", "sentry", env);
+    expect(broken.kind).toBe("invalid");
+    expect(JSON.stringify(broken)).not.toContain(TOKEN);
+    writeFileSync(path, JSON.stringify({ token: "  " }), { mode: 0o600 });
+    expect(readStoredToken("acme-app", "sentry", env)).toMatchObject({ kind: "invalid" });
+  });
+
+  it("removes a stored token, and says false when there was none", () => {
+    const env = scratchEnv();
+    writeStoredToken("acme-app", "sentry", TOKEN, env);
+    expect(removeStoredToken("acme-app", "sentry", env)).toBe(true);
+    expect(removeStoredToken("acme-app", "sentry", env)).toBe(false);
+    expect(readStoredToken("acme-app", "sentry", env)).toEqual({ kind: "not-connected" });
+  });
+});
+
+describe("connectors/store CLI core", () => {
+  it("tests a read-only token against the project's own sentinel block", async () => {
+    const run = await runStore(["test", "sentry", "--project", "acme-app"], deps(scratchEnv(), { token: TOKEN }));
+    expect(run.code).toBe(0);
+    const line = JSON.parse(run.stdout);
+    expect(line).toMatchObject({ ok: true, as: "acme/web" });
+    expect(line.message).toContain("Sentry token ok");
+    expect(output(run)).not.toContain(TOKEN);
+  });
+
+  it("tests against an org and project named on stdin", async () => {
+    const seen: string[] = [];
+    const run = await runStore(
+      ["test", "sentry", "--project", "acme-app"],
+      deps(scratchEnv(), { token: TOKEN, org: "acme", project: "web" }, { fetcher: sentryEmulator(seedOf([]), seen), loadRules: () => null }),
+    );
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, as: "acme/web" });
+    expect(seen.some((url) => url.includes("/acme/"))).toBe(true);
+  });
+
+  it("refuses a bad slug, a lone org, and no target at all", async () => {
+    const env = scratchEnv();
+    const bad = await runStore(["test", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN, org: "Acme Org", project: "web" }));
+    expect(bad.code).toBe(1);
+    expect(JSON.parse(bad.stdout).ok).toBe(false);
+    const lone = await runStore(["test", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN, org: "acme" }));
+    expect(lone.code).toBe(1);
+    const none = await runStore(["test", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN }, { loadRules: () => null }));
+    expect(none.code).toBe(1);
+    expect(JSON.parse(none.stdout).message).toContain("sentinel");
+    const unreadable = await runStore(
+      ["test", "sentry", "--project", "acme-app"],
+      deps(env, { token: TOKEN }, { loadRules: () => { throw new Error("broken config"); } }),
+    );
+    expect(unreadable.code).toBe(1);
+    expect(JSON.parse(unreadable.stdout).message).toContain("broken config");
+  });
+
+  it("refuses an org and project other than the ones the project's sentinel already reads", async () => {
+    const env = scratchEnv();
+    const other = await runStore(["save", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN, org: "acme-old", project: "api" }));
+    expect(other.code).toBe(1);
+    expect(JSON.parse(other.stdout).message).toContain("already reads acme/web");
+    expect(other.stdout).not.toContain(TOKEN);
+    expect(readStoredToken("acme-app", "sentry", env).kind).toBe("not-connected");
+  });
+
+  it("refuses a write-capable token on test and save, and writes nothing", async () => {
+    const env = scratchEnv();
+    const fetcher = sentryEmulator(seedOf([], { scopes: ["project:read", "event:read", "project:write"] }));
+    for (const verb of ["test", "save"]) {
+      const run = await runStore([verb, "sentry", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+      expect(run.code).toBe(1);
+      const line = JSON.parse(run.stdout);
+      expect(line.ok).toBe(false);
+      expect(line.message).toContain("project:write");
+      expect(output(run)).not.toContain(TOKEN);
+    }
+    expect(existsSync(storedTokenPath("acme-app", "sentry", env))).toBe(false);
+  });
+
+  it("saves a proved token 0600 and says whether the project already reads Sentry", async () => {
+    const env = scratchEnv();
+    const run = await runStore(["save", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN }));
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({ saved: true, as: "acme/web", configured: true });
+    expect(output(run)).not.toContain(TOKEN);
+    expect(readStoredToken("acme-app", "sentry", env)).toEqual({ kind: "ok", token: TOKEN });
+
+    const fresh = await runStore(
+      ["save", "sentry", "--project", "acme-app"],
+      deps(env, { token: TOKEN, org: "acme", project: "web" }, { loadRules: () => { throw new Error("unreadable"); } }),
+    );
+    expect(JSON.parse(fresh.stdout)).toMatchObject({ saved: true, configured: false });
+  });
+
+  it("saves an unproved token when Sentry is unreachable, and says so", async () => {
+    const env = scratchEnv();
+    const fetcher = sentryEmulator({ ...seedOf([]), outage: `no network near ${TOKEN}` });
+    const run = await runStore(["save", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+    expect(run.code).toBe(0);
+    const line = JSON.parse(run.stdout);
+    expect(line.saved).toBe(true);
+    expect(line.message).toContain("unproved");
+    expect(output(run)).not.toContain(TOKEN);
+    expect(readStoredToken("acme-app", "sentry", env).kind).toBe("ok");
+  });
+
+  it("answers usage with 64, and bad stdin without echoing it", async () => {
+    const env = scratchEnv();
+    for (const argv of [["list", "sentry", "--project", "p"], ["test", "slack", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
+      const run = await runStore(argv, deps(env, { token: TOKEN }));
+      expect(run.code).toBe(64);
+      expect(run.stderr).toContain("usage:");
+    }
+    const garbled = await runStore(["save", "sentry", "--project", "p"], deps(env, `{"token": ${TOKEN}`));
+    expect(garbled.code).toBe(64);
+    expect(output(garbled)).not.toContain(TOKEN);
+  });
+});
+
+const HARNESS = resolve(__dirname, "..");
+const CLI = join(HARNESS, "connectors", "store.ts");
+
+/** bun by its absolute path, as the dashboard runs it. */
+function bunPath(): string {
+  try {
+    return execFileSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).trim() || process.execPath;
+  } catch {
+    return process.execPath;
+  }
+}
+
+describe("connectors/store.ts end to end", () => {
+  it("saves from stdin (unproved: Sentry unreachable), then removes", () => {
+    const xdg = scratchDir("connector-store-cli-");
+    const env: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: xdg, RALPH_SENTINEL_SENTRY_API: "http://127.0.0.1:1/api/0" };
+    // The scratch dir is the project: no config there, so `configured` is false.
+    delete env.RALPH_PROJECT;
+    const bun = bunPath();
+    const save = spawnSync(bun, [CLI, "save", "sentry", "--project", "acme-app"], {
+      env,
+      cwd: xdg,
+      input: JSON.stringify({ token: TOKEN, org: "acme", project: "web" }),
+      encoding: "utf8",
+    });
+    expect(save.status).toBe(0);
+    expect(`${save.stdout}${save.stderr}`).not.toContain(TOKEN);
+    expect(JSON.parse(save.stdout)).toMatchObject({ saved: true, as: "acme/web", configured: false });
+    expect(readStoredToken("acme-app", "sentry", { XDG_CONFIG_HOME: xdg })).toEqual({ kind: "ok", token: TOKEN });
+
+    const remove = spawnSync(bun, [CLI, "remove", "sentry", "--project", "acme-app"], { env, cwd: xdg, encoding: "utf8" });
+    expect(remove.status).toBe(0);
+    expect(JSON.parse(remove.stdout)).toEqual({ removed: true });
+  });
+});
