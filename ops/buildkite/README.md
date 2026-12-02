@@ -37,3 +37,26 @@ Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
 - Skip and cancel superseded builds on every branch, `main` included: the
   merge queue (`.mergify.yml`) already tested each batch, so `main` only
   needs its newest commit checked.
+- Steps (Pipeline Settings → Steps) are a single upload step. It runs
+  `.buildkite/upload.sh` when the branch has it, and otherwise uploads the
+  branch's `pipeline.yml`, or main's for a branch cut before that existed:
+
+  ```yaml
+  steps:
+    - label: ":pipeline: Upload"
+      command: |
+        if [ -x .buildkite/upload.sh ]; then
+          .buildkite/upload.sh
+        elif [ -f .buildkite/pipeline.yml ]; then
+          buildkite-agent pipeline upload
+        else
+          git fetch -q origin main
+          git show FETCH_HEAD:.buildkite/pipeline.yml | buildkite-agent pipeline upload
+        fi
+      agents:
+        queue: software-factory
+      retry:
+        automatic:
+          - exit_status: "*"
+            limit: 2
+  ```
