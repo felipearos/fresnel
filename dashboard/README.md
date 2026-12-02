@@ -2255,8 +2255,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   refused, so the editor takes typed model ids.
   Triage is not a write: live, the triage panel only reads and an untriaged
   issue is labelled on the tracker, so the demo has no route to answer; its
-  triager turns untriaged issues into ready tickets by itself (#150 decides
-  whether the backlog gains a triage write).
+  triager turns untriaged issues into ready tickets by itself. The choice
+  between a live triage write and dropping that story is the operator's, and
+  #150 (ready for a person) holds it.
   Every other route is refused with `501 NotInDemo`. `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once

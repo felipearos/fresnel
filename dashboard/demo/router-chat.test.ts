@@ -4,8 +4,9 @@
  * the long-poll is exercised by landing a turn, or aborting, while it waits,
  * never by its timer.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent, ChatEventsPage, ChatView, StartedChat } from "../contracts";
+import { DEMO_CHAT_POLL_MS } from "./chat";
 import { createDemoRouter, type DemoStore } from "./router";
 
 const BASE = "http://demo.local";
@@ -144,12 +145,19 @@ describe("the demo's chat", () => {
     const router = routerOf();
     const { id } = await start(router, "tiny-cli", "ralph");
     let settled = false;
-    const waiting = events(router, "tiny-cli", id, 0).then((page) => {
-      settled = true;
-      return page;
-    });
-    // Let the read reach its wait: it must not have answered an empty page.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Wait until the read has armed its long-poll cap, the one timer a held
+    // read starts: only then does "not settled" mean held rather than slow.
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    let waiting: Promise<ChatEventsPage>;
+    try {
+      waiting = events(router, "tiny-cli", id, 0).then((page) => {
+        settled = true;
+        return page;
+      });
+      await vi.waitFor(() => expect(timers).toHaveBeenCalledWith(expect.any(Function), DEMO_CHAT_POLL_MS));
+    } finally {
+      timers.mockRestore();
+    }
     expect(settled).toBe(false);
     await turn(router, "tiny-cli", id, "status?");
     const page = await waiting;
