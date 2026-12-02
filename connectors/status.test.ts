@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, parseSlackStatus, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, NOT_CHOSEN_PREFIX, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -469,5 +469,24 @@ describe("connectorStatuses", () => {
   it("connects Qodo when the prompt fragment runs qodo-review.ts", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }));
     expect(find(report, "qodo")).toMatchObject({ state: "connected", as: null });
+  });
+
+  it("reads Qodo switched off in the config as not chosen, before the fragment", async () => {
+    const report = await connectorStatuses(
+      { root: ROOT },
+      deps({ config: config({ qodo: { enabled: false } }), fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }),
+    );
+    expect(find(report, "qodo")).toEqual(
+      expect.objectContaining({
+        state: "not-connected",
+        as: null,
+        detail: `${NOT_CHOSEN_PREFIX}the project's config turns Qodo's review wait off (qodo.enabled is false)`,
+      }),
+    );
+  });
+
+  it("says a fragment without the Qodo step does not mention qodo-review.ts", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "No review step here." }));
+    expect(find(report, "qodo").detail).toContain(QODO_NO_STEP);
   });
 });

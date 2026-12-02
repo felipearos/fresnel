@@ -2633,6 +2633,14 @@ export interface ConnectorsView {
 export const NOT_CHOSEN_PREFIX = "not chosen: ";
 
 /**
+ * The fixed part of Qodo's not-chosen detail when the prompt fragment has no
+ * Qodo step (`QODO_NO_STEP` in `connectors/status.ts`, pinned equal by
+ * `contract-parity.test.ts`): connecting it needs a prompt edit, where a
+ * switched-off Qodo needs only a config PR.
+ */
+export const QODO_NO_STEP = "does not mention qodo-review.ts";
+
+/**
  * The Connectors whose token the host connector store keeps (#160), a copy
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.

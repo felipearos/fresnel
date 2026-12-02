@@ -514,7 +514,19 @@ async function dopplerCheck(reads: Reads): Promise<Judgement> {
   return { state: "connected", as: workplace, detail: `the project's secrets come from Doppler (${secrets.project}/${secrets.config}) and it is signed in` };
 }
 
+/**
+ * The fixed part of Qodo's not-chosen detail when the prompt fragment has no
+ * Qodo step: the dashboard tells it from "switched off" (connecting needs a
+ * prompt edit, not a config PR), through its copy in `dashboard/contracts.ts`.
+ */
+export const QODO_NO_STEP = "does not mention qodo-review.ts";
+
 async function qodoCheck(reads: Reads): Promise<Judgement> {
+  // Optional chaining: a config built by hand (not through the read, which
+  // always defaults the block) reads as on, the behaviour it had before.
+  if (reads.config.qodo?.enabled === false) {
+    return notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)");
+  }
   const fragment = reads.config.promptFragment;
   let text: string;
   try {
@@ -524,7 +536,7 @@ async function qodoCheck(reads: Reads): Promise<Judgement> {
   }
   return text.includes("qodo-review.ts")
     ? { state: "connected", as: null, detail: `the prompt fragment ${fragment} has the loop answer Qodo's review` }
-    : notChosen(`the prompt fragment ${fragment} does not mention qodo-review.ts`);
+    : notChosen(`the prompt fragment ${fragment} ${QODO_NO_STEP}`);
 }
 
 async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
