@@ -55,6 +55,12 @@ const FORBIDDEN = [
 const UTC_DAY_OPT_OUT = /\btime-format: utc-day (?:key|shift|validation)\b/;
 const UTC_DAY_CUT = FORBIDDEN[FORBIDDEN.length - 1]!;
 
+// The marker a sixteen-character cut of something that is not a time (a hash,
+// an id) carries on its own line: syntax cannot tell `sha.slice(0, 16)` from a
+// hand-cut ISO stamp. It excuses that cut alone, never a locale call.
+const NOT_A_TIME_OPT_OUT = /\btime-format: not-a-time\b/;
+const MINUTE_CUT = FORBIDDEN[FORBIDDEN.length - 2]!;
+
 // Files allowed to import the Chile clock, relative to dashboard/ui: the
 // intake page alone, whose reporters work on Chile's clock. Any other page
 // that borrowed it would show Chile time under a global Time zone setting
@@ -98,7 +104,11 @@ function hits(source: string, patterns: RegExp[], keep: (pattern: RegExp, origin
 }
 
 function offences(source: string): Hit[] {
-  return hits(source, FORBIDDEN, (pattern, line) => pattern !== UTC_DAY_CUT || !UTC_DAY_OPT_OUT.test(line));
+  return hits(source, FORBIDDEN, (pattern, line) => {
+    if (pattern === UTC_DAY_CUT) return !UTC_DAY_OPT_OUT.test(line);
+    if (pattern === MINUTE_CUT) return !NOT_A_TIME_OPT_OUT.test(line);
+    return true;
+  });
 }
 
 function chileImports(source: string): Hit[] {
@@ -133,6 +143,9 @@ describe("time-format guard", () => {
     expect(offences("const s = at.slice(0,16);")).toHaveLength(1);
     expect(offences("const sha = commit.slice(0, 7);")).toEqual([]);
     expect(offences('// at.slice(0, 16).replace("T", " ")')).toEqual([]);
+    expect(offences("const h = sha.slice(0, 16); // time-format: not-a-time — a hash")).toEqual([]);
+    expect(offences("const d = at.slice(0, 10); // time-format: not-a-time")).toHaveLength(1);
+    expect(offences("new Date(x).toLocaleString(); // time-format: not-a-time")).toHaveLength(1);
   });
 
   it("flags a call split over lines, on the line where it starts", () => {

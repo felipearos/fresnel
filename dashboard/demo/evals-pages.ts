@@ -520,7 +520,7 @@ function runView(context: DemoPageContext, run: RunSpec): EvalRunView {
   const totals = cases.length === 0 ? [] : totalsOf(run, cases);
   const resolvedArms: Record<string, EvalArmResolutionView> = {};
   for (const arm of run.arms) {
-    resolvedArms[arm.name] = { stages: arm.stages, overlayHash: arm.overlay === null ? null : shaOf(context, `overlay:${arm.overlay}`).slice(0, 16) };
+    resolvedArms[arm.name] = { stages: arm.stages, overlayHash: arm.overlay === null ? null : shaOf(context, `overlay:${arm.overlay}`).slice(0, 16) }; // time-format: not-a-time — a hash
   }
   return {
     id: run.id,
