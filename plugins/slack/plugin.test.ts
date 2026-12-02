@@ -1,11 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { readStoredFile, storedTokenPath, writeStored } from "../../connectors/store";
+import { readStoredFile, removeStoredToken, storedTokenPath, writeStored } from "../../connectors/store";
+import type { SecretRead, SecretsRunner } from "../../secrets/source";
 import { parseSlackStatus } from "../../connectors/status";
-import { DEFAULT_TEMPLATE, loadSettings, notify, prNumberOf, readSettings, render, settingsPath, statusLine } from "./plugin";
+import { DEFAULT_TEMPLATE, LOAD_DEPS, loadSettings, notify, prNumberOf, readSettings, render, settingsPath, statusLine, type LoadDeps } from "./plugin";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -128,31 +129,101 @@ describe("the Slack plugin", () => {
     expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "not-connected" });
   });
 
-  it("still posts from the pre-store file when the migration cannot write or rename", async () => {
+  it("still posts when the migration cannot write, then migrates from the .migrated copy, made 0600", async () => {
     const { root, env } = setup({ token: "xoxb-old", channel: "C0OLD" });
     const old = settingsPath("acme-pwa", env);
+    chmodSync(old, 0o644);
     const { posts, fetcher } = slack();
-    const failingWrite = {
+    const failingWrite: LoadDeps = {
+      ...LOAD_DEPS,
       writeStored: () => {
         throw new Error("EACCES: read-only store");
       },
-      rename: () => {},
     };
     expect(await notify(root, ALERT, env, fetcher, failingWrite)).toEqual({ ok: true });
     expect(posts.map((post) => post.auth)).toEqual(["Bearer xoxb-old"]);
     expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "not-connected" });
-    expect(existsSync(old)).toBe(true);
-    expect(statusLine("acme-pwa", env, failingWrite)).toBe("slack: posting pr-opened to C0OLD");
+    // Renamed first, and tightened: the copy holds a token.
+    expect(existsSync(old)).toBe(false);
+    expect(statSync(`${old}.migrated`).mode & 0o777).toBe(0o600);
+    // The status hook reads the copy in place.
+    expect(statusLine("acme-pwa", env)).toBe("slack: posting pr-opened to C0OLD");
+    expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "not-connected" });
 
-    const failingRename = {
-      writeStored,
+    // The next notify migrates from the copy.
+    expect(await notify(root, ALERT, env, fetcher)).toEqual({ ok: true });
+    expect(posts.map((post) => post.auth)).toEqual(["Bearer xoxb-old", "Bearer xoxb-old"]);
+    expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "ok", record: { token: "xoxb-old", channel: "C0OLD" } });
+    expect(existsSync(`${old}.migrated`)).toBe(true);
+  });
+
+  it("posts from the old file in place when it cannot be renamed, and writes nothing", async () => {
+    const { root, env } = setup({ token: "xoxb-old", channel: "C0OLD" });
+    const old = settingsPath("acme-pwa", env);
+    const { posts, fetcher } = slack();
+    const failingRename: LoadDeps = {
+      ...LOAD_DEPS,
       rename: () => {
-        throw new Error("EXDEV");
+        throw Object.assign(new Error("EXDEV: cross-device link"), { code: "EXDEV" });
       },
     };
     expect(await notify(root, ALERT, env, fetcher, failingRename)).toEqual({ ok: true });
-    expect(posts.map((post) => post.auth)).toEqual(["Bearer xoxb-old", "Bearer xoxb-old"]);
+    expect(posts.map((post) => post.auth)).toEqual(["Bearer xoxb-old"]);
     expect(existsSync(old)).toBe(true);
+    expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "not-connected" });
+  });
+
+  it("reads the store another loop wrote when it lost the rename, and no settings when a Disconnect removed the file", async () => {
+    const { root, env } = setup({ token: "xoxb-old", channel: "C0OLD" });
+    const old = settingsPath("acme-pwa", env);
+    const enoent = () => Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" });
+    const { posts, fetcher } = slack();
+    const otherLoop: LoadDeps = {
+      ...LOAD_DEPS,
+      rename: (from, to) => {
+        // The other loop renames and writes the store first.
+        renameSync(from, to);
+        writeStored("acme-pwa", "slack", { token: "xoxb-other", channel: "C0OTHER" }, env);
+        throw enoent();
+      },
+    };
+    expect(await notify(root, ALERT, env, fetcher, otherLoop)).toEqual({ ok: true });
+    expect(posts.map((post) => [post.auth, post.body.channel])).toEqual([["Bearer xoxb-other", "C0OTHER"]]);
+
+    removeStoredToken("acme-pwa", "slack", env);
+    writeFileSync(old, JSON.stringify({ token: "xoxb-old", channel: "C0OLD" }));
+    const disconnect: LoadDeps = {
+      ...LOAD_DEPS,
+      rename: () => {
+        removeStoredToken("acme-pwa", "slack", env);
+        throw enoent();
+      },
+    };
+    expect(await notify(root, ALERT, env, fetcher, disconnect)).toEqual({
+      ok: false,
+      why: "no Slack settings stored for acme-pwa (connect Slack from the dashboard's Connectors page)",
+    });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("removes the store it just wrote when a Disconnect ran between the rename and the write", async () => {
+    const { root, env } = setup({ token: "xoxb-old", channel: "C0OLD" });
+    const old = settingsPath("acme-pwa", env);
+    const { posts, fetcher } = slack();
+    const disconnectMidway: LoadDeps = {
+      ...LOAD_DEPS,
+      writeStored: (projectId, connector, record, writeEnv) => {
+        // The Disconnect found no store yet and removed the copy.
+        removeStoredToken("acme-pwa", "slack", env);
+        return writeStored(projectId, connector, record, writeEnv);
+      },
+    };
+    const answer = await notify(root, ALERT, env, fetcher, disconnectMidway);
+    expect(answer).toEqual({ ok: false, why: "no Slack settings stored for acme-pwa (connect Slack from the dashboard's Connectors page)" });
+    expect(posts).toEqual([]);
+    expect(readStoredFile("acme-pwa", "slack", env)).toEqual({ kind: "not-connected" });
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(`${old}.migrated`)).toBe(false);
   });
 
   it("takes the bot token from RALPH_SLACK_BOT_TOKEN over the stored one, and the rest from the settings", async () => {
@@ -164,6 +235,44 @@ describe("the Slack plugin", () => {
     expect(await notify(root, ALERT, { ...env, RALPH_SLACK_BOT_TOKEN: " " }, fetcher)).toEqual({ ok: true });
     expect(posts[1]!.auth).toBe("Bearer xoxb-stored");
     expect(statusLine("acme-pwa", { ...env, RALPH_SLACK_BOT_TOKEN: "xoxb-doppler" })).toBe("slack: posting pr-opened to C0STORE");
+  });
+
+  it("reads the bot token through the secrets runner when the environment has none, keeping the stored one otherwise", async () => {
+    const { root, env } = setup(null, { token: "xoxb-stored", channel: "C0STORE" });
+    const asked: SecretsRunner[] = [];
+    const source = (answer: SecretRead | Error) => (runner: SecretsRunner) => {
+      asked.push(runner);
+      return {
+        kind: "fake",
+        read: async (name: string) => {
+          expect(name).toBe("RALPH_SLACK_BOT_TOKEN");
+          if (answer instanceof Error) throw answer;
+          return answer;
+        },
+      };
+    };
+    const { posts, fetcher } = slack();
+    const doppler = { ...env, RALPH_SECRETS_RUNNER: "doppler" };
+    expect(await notify(root, ALERT, doppler, fetcher, LOAD_DEPS, source({ kind: "value", value: "xoxb-manager" }))).toEqual({ ok: true });
+    expect(posts.at(-1)!.auth).toBe("Bearer xoxb-manager");
+    // The named-secrets runner wins over the loop's.
+    const dotenv = { ...env, RALPH_SECRETS_RUNNER: "none", RALPH_NAMED_SECRETS_RUNNER: "dotenv" };
+    await notify(root, ALERT, dotenv, fetcher, LOAD_DEPS, source({ kind: "value", value: "xoxb-dotenv" }));
+    expect(posts.at(-1)!.auth).toBe("Bearer xoxb-dotenv");
+    expect(asked).toEqual(["doppler", "dotenv"]);
+
+    for (const answer of [{ kind: "absent" } as const, { kind: "unread", why: "doppler did not answer" } as const, new Error("spawn failed")]) {
+      expect(await notify(root, ALERT, doppler, fetcher, LOAD_DEPS, source(answer))).toEqual({ ok: true });
+      expect(posts.at(-1)!.auth).toBe("Bearer xoxb-stored");
+    }
+
+    // The environment's token wins without asking; no runner, nothing asked.
+    asked.length = 0;
+    await notify(root, ALERT, { ...doppler, RALPH_SLACK_BOT_TOKEN: "xoxb-env" }, fetcher, LOAD_DEPS, source({ kind: "value", value: "xoxb-manager" }));
+    expect(posts.at(-1)!.auth).toBe("Bearer xoxb-env");
+    await notify(root, ALERT, { ...env, RALPH_SECRETS_RUNNER: "none" }, fetcher, LOAD_DEPS, source({ kind: "value", value: "xoxb-manager" }));
+    expect(posts.at(-1)!.auth).toBe("Bearer xoxb-stored");
+    expect(asked).toEqual([]);
   });
 
   it("cannot post with only RALPH_SLACK_BOT_TOKEN and no settings", async () => {

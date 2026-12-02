@@ -28,21 +28,30 @@
  *
  * Before the store the same object lived at `~/.config/ralph/slack/<project
  * id>.json` (`RALPH_SLACK_CONFIG_DIR` moves it). A project with only that file
- * is migrated on first read: the settings are written into the store and the
- * old file renamed `.json.migrated`, so a later disconnect cannot leave it
- * behind to reconnect silently. A migration that fails still posts from the
- * old file: a project configured before the store keeps notifying with no
- * manual step.
+ * is migrated on first read: the old file is renamed `.json.migrated` first
+ * (so of two loops migrating at once, one wins the rename and the other reads
+ * the store it writes), the copy is made 0600, and its settings are written
+ * into the store. A Disconnect removes the store, the old file and the copy,
+ * so one that lands mid-migration is seen (the copy gone after the write) and
+ * the store just written is removed again. A write that fails still posts
+ * from the parsed settings, and the next read migrates from the copy: a
+ * project configured before the store keeps notifying with no manual step.
  *
- * A bot token handed in by the secrets manager (`RALPH_SLACK_BOT_TOKEN`)
- * takes precedence over the stored one; the channel, kinds and template still
- * come from the settings, so without them the plugin cannot post.
+ * The bot token handed in by the secrets manager (`RALPH_SLACK_BOT_TOKEN`)
+ * takes precedence over the stored one: from the plugin's environment when it
+ * is there, else, for `notify`, read through the loop's secrets runner
+ * (Doppler or a dotenv file; `secrets/source.ts`), since plugins are not run
+ * under `doppler run`. A secret that is absent or cannot be read keeps the
+ * stored token. The channel, kinds and template still come from the
+ * settings, so without them the plugin cannot post. The `status` hook never
+ * asks the manager: it only says whether the settings are there.
  *
  * `plugin.ts status` prints the plugin's own panel line, for `status.sh`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { legacySlackSettingsPath, readStoredFile, storedTokenPath, writeStored } from "../../connectors/store";
+import { secretSourceFor, type SecretSource, type SecretsRunner } from "../../secrets/source";
 import { currentProjectId } from "../../loop/project-id";
 import { projectRoot } from "../../loop/paths";
 import { keyedProjectTracker } from "../../tracker/project";
@@ -95,11 +104,39 @@ export function readSettings(path: string): Settings | string {
 
 /** What the migration writes with; a test injects a failing one. */
 export interface LoadDeps {
+  /** False: read the pre-store file, or its `.migrated` copy, in place and change nothing. */
+  migrate: boolean;
   writeStored: typeof writeStored;
   rename: (from: string, to: string) => void;
+  chmod: (path: string, mode: number) => void;
+  remove: (path: string) => void;
 }
 
-const LOAD_DEPS: LoadDeps = { writeStored, rename: renameSync };
+export const LOAD_DEPS: LoadDeps = { migrate: true, writeStored, rename: renameSync, chmod: chmodSync, remove: (path) => rmSync(path, { force: true }) };
+
+const noSettings = (projectId: string): string =>
+  `no Slack settings stored for ${projectId} (connect Slack from the dashboard's Connectors page)`;
+
+/** The store's answer: the settings, why they are refused, or null when it holds no record. Never throws. */
+function fromStore(projectId: string, env: Env): Settings | string | null {
+  try {
+    const storePath = storedTokenPath(projectId, "slack", env);
+    const stored = readStoredFile(projectId, "slack", env);
+    if (stored.kind === "invalid") return `the stored Slack settings are refused: ${stored.why}`;
+    if (stored.kind === "ok") return validate(stored.record, storePath);
+    return null;
+  } catch (error) {
+    return `the stored Slack settings could not be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/** A pre-store file's settings, parsed and checked, with the raw object a migration writes from. */
+function parseSettings(path: string): { settings: Settings; raw: Record<string, unknown> } | string {
+  const parsed = parseFile(path);
+  if (typeof parsed === "string") return parsed;
+  const settings = validate(parsed.raw, path);
+  return typeof settings === "string" ? settings : { settings, raw: parsed.raw as Record<string, unknown> };
+}
 
 /**
  * The settings this project posts with, or why there are none: the connector
@@ -117,35 +154,67 @@ export function loadSettings(projectId: string, env: Env = process.env, deps: Lo
 }
 
 function storedOrMigrated(projectId: string, env: Env, deps: LoadDeps): Settings | string {
-  let storePath: string;
-  try {
-    storePath = storedTokenPath(projectId, "slack", env);
-    const stored = readStoredFile(projectId, "slack", env);
-    if (stored.kind === "invalid") return `the stored Slack settings are refused: ${stored.why}`;
-    if (stored.kind === "ok") return validate(stored.record, storePath);
-  } catch (error) {
-    return `the stored Slack settings could not be read: ${error instanceof Error ? error.message : String(error)}`;
-  }
+  const stored = fromStore(projectId, env);
+  if (stored !== null) return stored;
 
   const old = settingsPath(projectId, env);
-  if (!existsSync(old)) return `no Slack settings stored for ${projectId} (connect Slack from the dashboard's Connectors page)`;
-  const parsed = parseFile(old);
+  const migrated = `${old}.migrated`;
+  if (!deps.migrate) {
+    // The read-only path: whichever copy is there, read where it lies.
+    if (existsSync(old)) return readSettings(old);
+    if (existsSync(migrated)) return readSettings(migrated);
+    return noSettings(projectId);
+  }
+
+  if (existsSync(old)) {
+    // The rename first: it is the claim. Of two loops migrating at once only
+    // one renames; a Disconnect that removed the file wins the same way.
+    try {
+      deps.rename(old, migrated);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return fromStore(projectId, env) ?? noSettings(projectId);
+      // Cannot rename (a read-only directory): post from the old file as it
+      // is, and try the migration again next time.
+      return readSettings(old);
+    }
+  } else if (!existsSync(migrated)) {
+    return noSettings(projectId);
+  }
+  // Here the `.migrated` copy holds the settings: just renamed, or left by
+  // an earlier migration whose store write failed.
+  const parsed = parseSettings(migrated);
   if (typeof parsed === "string") return parsed;
-  const settings = validate(parsed.raw, old);
-  if (typeof settings === "string") return settings;
+  try {
+    // It holds a token: never looser than the store it stands in for.
+    deps.chmod(migrated, 0o600);
+  } catch {
+    // Best effort; a later Disconnect removes it all the same.
+  }
 
   // As spelled: the token, the channel, and the kinds and template only when the file names them.
-  const spelt = parsed.raw as Record<string, unknown>;
+  const spelt = parsed.raw;
   const record: Record<string, unknown> = { token: spelt.token, channel: spelt.channel };
   if (spelt.kinds !== undefined) record.kinds = spelt.kinds;
   if (spelt.template !== undefined) record.template = spelt.template;
+  let written: string;
   try {
-    deps.writeStored(projectId, "slack", record, env);
-    deps.rename(old, `${old}.migrated`);
+    written = deps.writeStored(projectId, "slack", record, env);
   } catch {
-    // The old file still holds the settings: post from it, and try the migration again next time.
+    // The copy still holds the settings: post from them, and migrate from it next time.
+    return parsed.settings;
   }
-  return settings;
+  if (!existsSync(migrated)) {
+    // A Disconnect ran between the rename and the write: it removed the
+    // copy, and the store it found empty is the one just written. Undo it,
+    // so the disconnect holds.
+    try {
+      deps.remove(written);
+    } catch {
+      // Nothing more to do: the next Disconnect removes it.
+    }
+    return noSettings(projectId);
+  }
+  return parsed.settings;
 }
 
 /**
@@ -154,11 +223,35 @@ function storedOrMigrated(projectId: string, env: Env, deps: LoadDeps): Settings
  * (house rule 3); the loop's own first `notify` does the migration.
  */
 export const READ_ONLY_DEPS: LoadDeps = {
+  migrate: false,
   writeStored: () => {
     throw new Error("the status read migrates nothing");
   },
-  rename: () => {},
+  rename: () => {
+    throw new Error("the status read migrates nothing");
+  },
+  chmod: () => {},
+  remove: () => {},
 };
+
+/** How `notify` reaches the secrets manager; a test injects a fake. */
+export type ManagedSource = (runner: SecretsRunner, env: Env) => SecretSource;
+
+/**
+ * The bot token from the loop's secrets runner, or null to keep the stored
+ * one: no runner that can be asked, an absent or unread secret, or a read
+ * that throws. The value goes nowhere but the returned settings.
+ */
+async function managedToken(env: Env, source: ManagedSource): Promise<string | null> {
+  const runner = env.RALPH_NAMED_SECRETS_RUNNER || env.RALPH_SECRETS_RUNNER;
+  if (runner !== "doppler" && runner !== "dotenv") return null;
+  try {
+    const read = await source(runner, env).read("RALPH_SLACK_BOT_TOKEN");
+    return read.kind === "value" && read.value.trim() !== "" ? read.value.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The `status` hook's line, in the shape `connectors/status.ts` `parseSlackStatus` reads. */
 export function statusLine(projectId: string, env: Env = process.env, deps: LoadDeps = READ_ONLY_DEPS): string {
@@ -218,9 +311,17 @@ export async function notify(
   env = process.env,
   fetcher: typeof fetch = fetch,
   deps: LoadDeps = LOAD_DEPS,
+  source: ManagedSource = secretSourceFor,
 ): Promise<Answer> {
-  const settings = loadSettings(currentProjectId(root, env), env, deps);
-  if (typeof settings === "string") return { ok: false, why: settings };
+  const loaded = loadSettings(currentProjectId(root, env), env, deps);
+  if (typeof loaded === "string") return { ok: false, why: loaded };
+  let settings = loaded;
+  // Plugins do not run under `doppler run`: when the environment did not
+  // hand the token in, ask the manager the loop reads its secrets from.
+  if ((env.RALPH_SLACK_BOT_TOKEN?.trim() ?? "") === "") {
+    const token = await managedToken(env, source);
+    if (token !== null) settings = { ...settings, token };
+  }
   const kind = String(alert.kind ?? "");
   if (!settings.kinds.includes(kind)) return { ok: true };
   const url = String(alert.body ?? "").trim();

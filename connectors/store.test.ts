@@ -314,6 +314,47 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     expect(JSON.parse(bare.stdout)).toMatchObject({ ok: true, as: "Buildkite" });
   });
 
+  it("carries a stored retry token over a save that leaves it blank, and bounds every Buildkite call", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+    const { calls, fetcher } = vendors({ scopes: { [RETRY]: ["write_builds"] } });
+    const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN, retryToken: " " }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(output(run)).not.toContain(RETRY);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN, retryToken: RETRY } });
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of calls) expect(call.init.signal).toBeInstanceOf(AbortSignal);
+
+    // A carried-over token a vendor echoes back is redacted like one from stdin.
+    const echo = async (_url: string, init: RequestInit): Promise<Response> => {
+      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+      if (bearer === RETRY) return Response.json({ message: `token ${RETRY} is revoked` }, { status: 401 });
+      return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+    };
+    const revoked = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: echo }));
+    expect(revoked.code).toBe(1);
+    expect(output(revoked)).not.toContain(RETRY);
+
+    // An unreadable store file carries nothing over: the read token alone is saved.
+    chmodSync(storedTokenPath("acme-app", "buildkite", env), 0o644);
+    const loose = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+    expect(loose.code).toBe(0);
+    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+  });
+
+  it("keeps a signal the caller gave on a bounded Buildkite call", async () => {
+    const env = scratchEnv();
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const fetcher = async (url: string, init: RequestInit): Promise<Response> => {
+      seen.push(init.signal);
+      return vendors().fetcher(url, init);
+    };
+    const run = await runStore(["test", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+    expect(run.code).toBe(0);
+    expect(seen.length).toBeGreaterThanOrEqual(1);
+    for (const signal of seen) expect(signal?.aborted).toBe(false);
+  });
+
   it("refuses a Buildkite read token with a write scope, and a retry token wider than write_builds", async () => {
     const env = scratchEnv();
     const write = await runStore(
@@ -388,6 +429,32 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
       deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: vendors({ slack: { ok: true } }).fetcher, loadConfig: () => ({ ...CONFIG, plugins: [] }) }),
     );
     expect(JSON.parse(unlisted.stdout)).toMatchObject({ ok: true, as: "#C0ACME123" });
+  });
+
+  it("carries Slack's kinds and template from the pre-store file, else its migrated copy, when the store has none", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    const legacy = legacySlackSettingsPath("acme-app", env);
+    writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: "xoxb-old", channel: "C0OLD0000", kinds: ["gate-failure"], template: "{url}" }), { mode: 0o600 });
+    const { fetcher } = vendors();
+    const fromMigrated = await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(fromMigrated.code).toBe(0);
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({
+      kind: "ok",
+      record: { token: TOKEN, channel: "C0ACME123", kinds: ["gate-failure"], template: "{url}" },
+    });
+
+    removeStoredToken("acme-app", "slack", env);
+    writeFileSync(legacy, JSON.stringify({ token: "xoxb-old", channel: "C0OLD0000", kinds: ["pr-opened", "pr-merged"] }), { mode: 0o600 });
+    writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: "xoxb-older", channel: "C0OLD0000", template: "{title}" }), { mode: 0o600 });
+    await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: TOKEN, channel: "C0ACME123", kinds: ["pr-opened", "pr-merged"] } });
+
+    // An old file that does not parse is skipped, not a refusal.
+    removeStoredToken("acme-app", "slack", env);
+    writeFileSync(legacy, "not json", { mode: 0o600 });
+    const broken = await runStore(["save", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher }));
+    expect(broken.code).toBe(0);
+    expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "ok", record: { token: TOKEN, channel: "C0ACME123" } });
   });
 
   it("removes any storable connector", async () => {

@@ -227,6 +227,16 @@ const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
 
 export const SLACK_AUTH_TEST_URL = "https://slack.com/api/auth.test";
 const SLACK_TIMEOUT_MS = 15_000;
+/** Each Buildkite call's bound: well inside the 30 s the dashboard gives the whole CLI run before it kills it. */
+export const BUILDKITE_TIMEOUT_MS = 12_000;
+
+/** `fetcher` with every call bounded to `ms`, keeping a signal the caller gave. */
+function boundedFetcher(fetcher: Fetch, ms: number): Fetch {
+  return (url, init) => {
+    const timeout = AbortSignal.timeout(ms);
+    return fetcher(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+  };
+}
 
 const CHECK_PREFIX = "sentinel-credentials: ";
 const VERIFIER_PREFIX = "verifier-credentials: ";
@@ -424,10 +434,28 @@ async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): P
   return { as: rules.deploy.project, message, configured: true, record: { token: input.token } };
 }
 
-async function checkBuildkite(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+async function checkBuildkite(projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
   const { Buildkite, checkRetryToken, checkToken: checkBuildkiteToken, pipelineFromChecks } = await import("../ci/bk-log");
-  const fetcher = deps.fetcher ?? fetch;
-  const retryToken = input.retryToken?.trim() ?? "";
+  const fetcher = boundedFetcher(deps.fetcher ?? fetch, BUILDKITE_TIMEOUT_MS);
+  let retryToken = input.retryToken?.trim() ?? "";
+  let carried = false;
+  if (retryToken === "") {
+    // The connect form leaves the retry token blank to keep it: a save of
+    // the read token alone must not drop the CI doctor's retries. Carried
+    // over is still checked, so a revoked one is refused rather than kept.
+    try {
+      const existing = readStoredFile(projectId, "buildkite", deps.env);
+      const stored = existing.kind === "ok" ? existing.record.retryToken : undefined;
+      if (typeof stored === "string" && stored.trim() !== "") {
+        retryToken = stored.trim();
+        carried = true;
+      }
+    } catch {
+      // Unreadable: nothing to carry over; the save still writes the read token.
+    }
+  }
+  // `runStore` redacts what stdin carried; a carried-over token is redacted here.
+  const hideCarried = (text: string): string => (carried ? text.split(retryToken).join("<redacted>") : text);
   let which = "read";
   const messages: string[] = [];
   try {
@@ -437,13 +465,13 @@ async function checkBuildkite(_projectId: string, input: Input, deps: StoreDeps)
     if (retryToken !== "") {
       which = "retry";
       const retry = await checkRetryToken(new Buildkite(retryToken, fetcher));
-      if (retry.code !== 0) return refused(`the retry token: ${retry.message}`);
-      messages.push(retry.message);
+      if (retry.code !== 0) return refused(hideCarried(`the retry token: ${retry.message}`));
+      messages.push(hideCarried(retry.message));
     }
   } catch (error) {
     // `HelperError`: Buildkite unreachable or refusing the token. Unproved is
     // refused here: unlike Sentry's, a Buildkite token's scopes are the check.
-    return refused(`the ${which} token could not be checked: ${firstLine(error)}`);
+    return refused(hideCarried(`the ${which} token could not be checked: ${firstLine(error)}`));
   }
   let pipeline: string | null = null;
   try {
@@ -477,17 +505,21 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
   const team = typeof body.team === "string" && body.team.trim() !== "" ? body.team.trim() : null;
 
   // The plugin's other settings (which events, how they read) are not on the
-  // connect form: a save keeps whatever the store already holds.
+  // connect form: a save keeps whatever the store already holds, else what
+  // the pre-store settings file (or its `.migrated` copy) held.
   const record: Record<string, unknown> = { token: input.token, channel };
+  let carried: Record<string, unknown> | null = null;
   try {
     const existing = readStoredFile(projectId, "slack", deps.env);
-    if (existing.kind === "ok") {
-      const { kinds, template } = existing.record;
-      if (Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string")) record.kinds = kinds;
-      if (typeof template === "string") record.template = template;
-    }
+    if (existing.kind === "ok") carried = existing.record;
+    else if (existing.kind === "not-connected") carried = legacySlackRecord(projectId, deps.env);
   } catch {
     // An unreadable old file only loses the carried-over settings; the save still writes.
+  }
+  if (carried !== null) {
+    const { kinds, template } = carried;
+    if (Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string")) record.kinds = kinds;
+    if (typeof template === "string") record.template = template;
   }
   let configured = false;
   try {
@@ -501,6 +533,21 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
     configured,
     record,
   };
+}
+
+/** The pre-store Slack settings, else their `.migrated` copy, as a JSON object; null when neither parses. */
+function legacySlackRecord(projectId: string, env: Env): Record<string, unknown> | null {
+  const old = legacySlackSettingsPath(projectId, env);
+  for (const path of [old, `${old}.migrated`]) {
+    if (!existsSync(path)) continue;
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      // Unparseable: nothing to carry over from it.
+    }
+  }
+  return null;
 }
 
 if (import.meta.main) {

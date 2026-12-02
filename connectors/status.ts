@@ -9,7 +9,7 @@
  * to different fixes. A secret's value is read only to learn that it exists;
  * it never reaches the report, a log or an error.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotId } from "./catalog";
@@ -17,7 +17,7 @@ import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } f
 import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
-import { connectorForSecret, readStoredSecret, type StoredTokenReading } from "./store";
+import { connectorForSecret, legacySlackSettingsPath, readStoredSecret, storedTokenPath, type StoredTokenReading } from "./store";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
@@ -50,6 +50,9 @@ export function parseSlackStatus(stdout: string): SlackStatus {
   // any other error (unreadable, not JSON) is "could not tell". The error
   // itself is dropped, since a parser's message can quote the bot token.
   const unread = /^no Slack settings at (.+?\.json): (.*)$/.exec(why);
+  // A store file the plugin refused (loose mode, not JSON) or could not
+  // read is there all the same: "could not tell", never "not connected".
+  if (/^the stored Slack settings (are refused|could not be read)/.test(why)) return { kind: "unread", why };
   if (unread !== null) {
     return /ENOENT/.test(unread[2]!)
       ? { kind: "missing", why: `no Slack settings at ${unread[1]}` }
@@ -78,7 +81,10 @@ export interface ConnectorStatus {
    * Linear or Jira the config does not choose whose valid credential is
    * stored on this host all the same (a setup PR still open, or a tracker
    * taken back out): the dashboard holds a switch to the other tracker on
-   * it, and can still disconnect it.
+   * it, and can still disconnect it. Vercel, Buildkite and Slack carry it, in
+   * any state, when this project's store file for them exists (for Slack,
+   * also its pre-store settings file or that file's `.migrated` copy), so a
+   * token stored while the config no longer reads it can still be removed.
    */
   stored?: boolean;
 }
@@ -94,6 +100,9 @@ export interface ConnectorsInput {
   root: string;
 }
 
+/** The connectors whose card offers Disconnect from the presence of their store file alone. */
+export type StoredFileConnector = "vercel" | "buildkite" | "slack";
+
 export interface ConnectorsDeps {
   /** Throws when the config cannot be read or is invalid. */
   loadConfig(root: string): ProjectConfig;
@@ -101,6 +110,8 @@ export interface ConnectorsDeps {
   readCredential(projectId: string): CredentialReading;
   /** The host connector store's secret standing in for env name `name` (#160, #162); may throw. */
   readStoredSecret(projectId: string, name: string): StoredTokenReading;
+  /** Whether this project's store holds a file for `connector` (Slack: or its pre-store file); a failed check is false. */
+  storedFileExists(projectId: string, connector: StoredFileConnector): boolean;
   /**
    * The Slack plugin's own `status` line for this project. The core reaches a
    * plugin only as a subprocess (`plugin-boundary.test.ts`), so this runs it
@@ -122,6 +133,16 @@ export const defaultDeps: ConnectorsDeps = {
   projectId: (root) => currentProjectId(root),
   readCredential: (projectId) => readCredential(projectId),
   readStoredSecret: (projectId, name) => readStoredSecret(projectId, name),
+  storedFileExists: (projectId, connector) => {
+    try {
+      if (existsSync(storedTokenPath(projectId, connector))) return true;
+      if (connector !== "slack") return false;
+      const legacy = legacySlackSettingsPath(projectId);
+      return existsSync(legacy) || existsSync(`${legacy}.migrated`);
+    } catch {
+      return false;
+    }
+  },
   slackStatus: async (root, projectId) => {
     // The same call `plugins.ts status` makes for a plugin's panel line.
     const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Slack's status hook");
@@ -291,6 +312,16 @@ class Reads {
     if (answer.kind === "value") return { kind: "present" };
     if (answer.kind === "absent") return { kind: "absent", renamed };
     return { kind: "unread", why: answer.why };
+  }
+
+  /** Whether this project's store file for `connector` exists; never throws, a failed check is not stored. */
+  storedFile(connector: StoredFileConnector): boolean {
+    if (this.projectId === "") return false;
+    try {
+      return this.deps.storedFileExists(this.projectId, connector) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** The `gh` login: one call shared by every Connector that names it. */
@@ -522,11 +553,8 @@ async function dopplerCheck(reads: Reads): Promise<Judgement> {
 export const QODO_NO_STEP = "does not mention qodo-review.ts";
 
 async function qodoCheck(reads: Reads): Promise<Judgement> {
-  // Optional chaining: a config built by hand (not through the read, which
-  // always defaults the block) reads as on, the behaviour it had before.
-  if (reads.config.qodo?.enabled === false) {
-    return notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)");
-  }
+  // The fragment first: without the step, switching Qodo on in the config
+  // would connect nothing, so the card must say a prompt edit is needed.
   const fragment = reads.config.promptFragment;
   let text: string;
   try {
@@ -534,10 +562,18 @@ async function qodoCheck(reads: Reads): Promise<Judgement> {
   } catch (error) {
     return { state: "unknown", as: null, detail: `the prompt fragment ${fragment} could not be read: ${messageOf(error)}` };
   }
-  return text.includes("qodo-review.ts")
-    ? { state: "connected", as: null, detail: `the prompt fragment ${fragment} has the loop answer Qodo's review` }
-    : notChosen(`the prompt fragment ${fragment} ${QODO_NO_STEP}`);
+  if (!text.includes("qodo-review.ts")) return notChosen(`the prompt fragment ${fragment} ${QODO_NO_STEP}`);
+  // Optional chaining: a config built by hand (not through the read, which
+  // always defaults the block) reads as on, the behaviour it had before.
+  if (reads.config.qodo?.enabled === false) {
+    return notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)");
+  }
+  return { state: "connected", as: null, detail: `the prompt fragment ${fragment} has the loop answer Qodo's review` };
 }
+
+/** `judged`, marked `stored` when this project's store file for `connector` exists, whatever its state. */
+const markStored = (reads: Reads, connector: StoredFileConnector, judged: Judgement): Judgement =>
+  reads.storedFile(connector) ? { ...judged, stored: true } : judged;
 
 async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
   const config = reads.config;
@@ -561,21 +597,21 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
     }
     case "vercel-token": {
       const verifier = activeRole(verifierRules(config));
-      if (verifier === null || verifier.deploy.source !== "vercel") return notChosen("the verifier does not read Vercel deploys");
-      return byToken(
+      if (verifier === null || verifier.deploy.source !== "vercel") return markStored(reads, "vercel", notChosen("the verifier does not read Vercel deploys"));
+      return markStored(reads, "vercel", await byToken(
         reads,
         VERCEL_TOKEN_ENV,
         verifier.deploy.project,
         "the verifier reads Vercel deploys and its token is stored",
         `the verifier reads Vercel deploys but its token (${VERCEL_TOKEN_ENV}) is missing`,
-      );
+      ));
     }
     case "buildkite-token":
-      return buildkiteCheck(reads);
+      return markStored(reads, "buildkite", await buildkiteCheck(reads));
     case "github-actions-workflows":
       return githubActionsCheck(reads);
     case "slack-settings":
-      return slackCheck(reads);
+      return markStored(reads, "slack", await slackCheck(reads));
     case "dotenv-file":
       return dotenvCheck(reads);
     case "doppler-login":
