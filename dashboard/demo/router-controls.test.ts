@@ -113,8 +113,8 @@ describe("the demo's loop controls on legacy-portal", () => {
   it("lists legacy-portal last of the running projects and reads it as the bad day", async () => {
     const { router } = fresh();
     const projects = await get<ProjectsView>(router, "/api/projects");
-    // Only `new-docs`, not set up yet (#104), comes after it.
-    expect(projects.projects.map((project) => project.id).slice(-2)).toEqual(["legacy-portal", "new-docs"]);
+    // After it come only the projects laid out beside the clock and `new-docs`, not set up yet (#104).
+    expect(projects.projects.map((project) => project.id).slice(-5)).toEqual(["legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
 
     const health = await get<ProjectsHealthView>(router, "/api/projects/health");
     const legacy = health.projects.find((project) => project.project === "legacy-portal")!;
