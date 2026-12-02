@@ -23,7 +23,10 @@
  * Delete agent on a crew project (or one set up in the demo), Add project,
  * and the setup form with its tracker connector. Each appends a `DemoEdit`
  * to a second log kept beside the commands, and what the live flow does
- * through a PR (the roster PR, the setup PR) reads as merged at once.
+ * through a PR (the roster PR, the setup PR) reads as merged at once. An
+ * added agent waits in `GET /api/agents`'s `pending`, as the Add agent dialog
+ * expects, until its preflight is asked and `POST /api/agents/start` puts it
+ * on the roster.
  *
  * Browser-safe on purpose: it imports no Node or Bun module, directly or
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
@@ -35,6 +38,7 @@ import {
   ControlRouteError,
   dispatchFieldProblem,
   invalid,
+  LOOP_NAME_SHAPE,
   json,
   optionalText,
   parseAgentName,
@@ -50,6 +54,7 @@ import {
   LOOP_ROLES,
   type AddAgentResult,
   type AddProjectResult,
+  type AgentPreflightView,
   type AgentsView,
   type CheckoutReport,
   type ControlOutcome,
@@ -60,6 +65,9 @@ import {
   type GithubReposView,
   type NotificationsView,
   type OnboardingRefusal,
+  type PendingAgentView,
+  type ReadinessItem,
+  type ReadinessItemKey,
   type ProjectSetupView,
   type ProjectSleepView,
   type ProjectHealthView,
@@ -95,6 +103,7 @@ import {
   DEMO_SEED,
   DEMO_SPEED,
   factsOf,
+  pendingAgentsOf,
   projectIdsOf,
   rosterEditable,
   type DemoEdit,
@@ -150,6 +159,8 @@ export const DEMO_ANSWERED: readonly string[] = [
   "POST /api/resume-work",
   "POST /api/agents",
   "POST /api/agents/delete",
+  "GET /api/agents/preflight",
+  "POST /api/agents/start",
   "POST /api/projects",
   "GET /api/projects/sources",
   "GET /api/github/repos",
@@ -218,6 +229,7 @@ function editOf(value: unknown): DemoEdit | null {
   switch (kind) {
     case "add-agent":
     case "remove-agent":
+    case "start-agent":
       return isText(name) ? { kind, at, project, name } : null;
     case "add-project":
       return isText(path) && (repo === null || isText(repo)) ? { kind, at, project, path, repo } : null;
@@ -316,10 +328,11 @@ const UNREGISTERED_CHECKOUTS = [`${DEMO_HOME}/acme-blog`, `${DEMO_HOME}/acme-api
 /** The live setup branch (`SETUP_BRANCH` in `onboarding-adapter.ts`, which is not browser-safe). */
 const SETUP_BRANCH = "ralph-setup";
 
-/** The project-scoped rows `editRow` answers: the roster edits and the setup form. */
+/** The project-scoped rows `editRow` answers: the roster edits, a new agent's preflight and the setup form. */
 const PROJECT_EDIT_ROWS = new Set([
   "POST /api/agents",
   "POST /api/agents/delete",
+  "GET /api/agents/preflight",
   "GET /api/setup/defaults",
   "POST /api/setup/validate",
   "POST /api/setup/tracker/test",
@@ -385,6 +398,48 @@ const rosterPrOf = (project: string, branch: string, n: number): RosterPrView =>
 
 /** The worktree a crew loop runs in, as `crew.ts` names it. */
 const demoWorktree = (project: string, loop: string): string => `${DEMO_HOME}/worktrees/${project}/${loop}-loop`;
+
+/**
+ * The roster PR an add-agent edit reports, from the edit's place in the log:
+ * the add answer and every later `pending` entry name the same PR.
+ */
+const addRosterPrOf = (project: string, name: string, index: number): RosterPrView =>
+  rosterPrOf(project, `ralph-roster/add-${name}`, 901 + index);
+
+/** Where in the log the newest add of `name` to `project` sits: the add a pending agent came from. */
+function lastAddOf(edits: readonly DemoEdit[], project: string, name: string): number {
+  for (let index = edits.length - 1; index >= 0; index -= 1) {
+    const edit = edits[index]!;
+    if (edit.kind === "add-agent" && edit.project === project && edit.name === name) return index;
+  }
+  return -1;
+}
+
+/** A passing readiness item, labelled and weighed as the live `dashboard/agents.ts` does. */
+const READINESS: Record<Exclude<ReadinessItemKey, "jav">, { label: string; effect: ReadinessItem["effect"]; reason: string }> = {
+  "roster-pr": { label: "roster PR merged", effect: "blocks", reason: "the base branch lists it in 'loops'" },
+  worktree: { label: "worktree at the base branch", effect: "start-fixes", reason: "its HEAD is the base branch, freshly checked out" },
+  labels: { label: "claim labels exist", effect: "blocks", reason: "the project has all the labels a coder needs" },
+  lineup: { label: "models.json has a loop block", effect: "advisory", reason: "models.json holds a block of its own" },
+  "node-modules": { label: "node_modules present", effect: "advisory", reason: "node_modules is in its worktree" },
+  preflight: { label: "preflight verdict", effect: "blocks", reason: "preflight is ready: every local requirement is met" },
+};
+
+const passing = (key: Exclude<ReadinessItemKey, "jav">): ReadinessItem => ({ key, state: "pass", ...READINESS[key] });
+
+/**
+ * A pending demo agent's card: a coder whose roster PR merged at once, every
+ * item that applies to a coder passing. Jav is off in the demo, and preflight
+ * has its own route, as live.
+ */
+const pendingViewOf = (project: string, name: string, index: number): PendingAgentView => ({
+  name,
+  worktree: demoWorktree(project, name),
+  status: "ready",
+  pr: addRosterPrOf(project, name, index),
+  role: "coder",
+  readiness: (["roster-pr", "worktree", "labels", "lineup", "node-modules"] as const).map(passing),
+});
 
 /** The repository a demo project's setup pre-fills: example-org and the folder's name. */
 const repoOf = (facts: DemoProjectFacts): string => `example-org/${projectIdOfPath(facts.project.path)}`;
@@ -831,6 +886,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     saveOrigin(store, start);
   };
 
+  /** The project's pending agents now, each named with the add edit that made it pending. */
+  const pendingOf = (id: string, nowMs: number): PendingAgentView[] =>
+    pendingAgentsOf(worldAt(simAt(nowMs)), id).map((name) =>
+      pendingViewOf(id, name, lastAddOf(start.edits, id, name)),
+    );
+
   const unknownProject = (id: string): Response => json({ error: "UnknownProject", message: `no project '${id}' in the demo` }, 404);
 
   /**
@@ -861,6 +922,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (!rosterEditable(world, id)) return refuse(CREW_FIXED);
     if (role !== "coder") return refuse(CODERS_ONLY);
     if (facts.snapshot.roster.some((entry) => entry.name === name)) return refuse(`'${name}' is already on ${id}'s roster`);
+    if (pendingAgentsOf(world, id).includes(name)) return refuse(`'${name}' is already added to ${id} and waits for Start`);
     if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
     appendEdit({ kind: "add-agent", at, project: id, name });
     const after = projectIn(worldAt(at), id, nowMs) ?? facts;
@@ -869,10 +931,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       worktree: worktreeOf(after, name) || demoWorktree(id, name),
       outcome: "added",
       status: "ready",
-      pr: rosterPrOf(id, `ralph-roster/add-${name}`, 900 + start.edits.length),
+      pr: addRosterPrOf(id, name, start.edits.length - 1),
       labels: null,
       setup: null,
-      why: `${name} joined ${id}'s roster; in the demo its roster PR merges at once, and it starts claiming work`,
+      why: `${name} is added to ${id}; in the demo its roster PR merges at once, and it claims work once you start it`,
     } satisfies AddAgentResult);
   };
 
@@ -904,6 +966,20 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       json({ name, worktree: null, outcome: "refused", pr: null, closedPr: null, branchLeft: null, deletedLabels: [], why } satisfies DeleteAgentResult);
     if (facts.setup.status !== "ready") return refuse(SET_UP_FIRST);
     if (!rosterEditable(world, id)) return refuse(CREW_FIXED);
+    if (entry === undefined && pendingAgentsOf(world, id).includes(name)) {
+      if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
+      appendEdit({ kind: "remove-agent", at, project: id, name });
+      return json({
+        name,
+        worktree: demoWorktree(id, name),
+        outcome: "deleted",
+        pr: rosterPrOf(id, `ralph-roster/remove-${name}`, 900 + start.edits.length),
+        closedPr: null,
+        branchLeft: false,
+        deletedLabels: [],
+        why: `${name} was never started; in the demo its worktree is gone and its roster PR taking it out merges at once`,
+      } satisfies DeleteAgentResult);
+    }
     if (entry === undefined) return refuse(`no agent '${name}' on ${id}'s roster`);
     if (entry.role !== "coder") return refuse(`${name} is the project's ${entry.role}: the demo removes coder agents only.`);
     if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
@@ -919,6 +995,64 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       deletedLabels: [],
       why: `${name} left ${id}'s roster; in the demo its roster PR merges at once, and the ticket it held is back on the backlog`,
     } satisfies DeleteAgentResult);
+  };
+
+  /**
+   * `GET /api/agents/preflight?name=`: a pending or rostered agent's verdict,
+   * a pass; any other name answers the live 404.
+   */
+  const preflightRow = (id: string, request: Request, nowMs: number): Response => {
+    const name = new URL(request.url).searchParams.get("name");
+    try {
+      if (name === null || name === "") throw invalid("'name' is required: name the agent");
+      if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+      const world = worldAt(simAt(nowMs));
+      const facts = projectIn(world, id, nowMs);
+      const known = facts !== undefined && (facts.snapshot.roster.some((entry) => entry.name === name) || pendingAgentsOf(world, id).includes(name));
+      if (!known) {
+        throw new ControlRouteError(404, "UnknownAgent", `no new agent '${name}' in ${id}; a roster loop's preflight runs from its own page`);
+      }
+      return json({ name, item: passing("preflight") } satisfies AgentPreflightView);
+    } catch (error) {
+      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+      throw error;
+    }
+  };
+
+  /**
+   * `POST /api/agents/start`: a pending agent joins the roster at this
+   * instant, from when it claims work; one already on it is `already-running`.
+   */
+  const startAgentRow = async (id: string, request: Request, nowMs: number): Promise<Response> => {
+    let name: string;
+    try {
+      name = parseAgentName(await readBody(request)).name;
+    } catch (error) {
+      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+      throw error;
+    }
+    reload(nowMs);
+    const at = editAt(nowMs);
+    const world = worldAt(at);
+    const facts = projectIn(world, id, nowMs);
+    if (facts === undefined) return unknownProject(id);
+    const answer = (outcome: StartResult["outcome"], why: string, pid: number | null = null): Response =>
+      json({
+        loop: name,
+        action: "start",
+        worktree: worktreeOf(facts, name) || demoWorktree(id, name),
+        outcome,
+        pid,
+        why,
+        at: new Date(nowMs).toISOString(),
+      } satisfies StartResult);
+    if (facts.setup.status !== "ready") return answer("refused", SET_UP_FIRST);
+    if (!rosterEditable(world, id)) return answer("refused", CREW_FIXED);
+    if (facts.snapshot.roster.some((entry) => entry.name === name)) return answer("already-running", `${name} is already on ${id}'s roster and running`);
+    if (!pendingAgentsOf(world, id).includes(name)) return answer("refused", `no new agent '${name}' in ${id}: add it first`);
+    if (start.edits.length >= DEMO_MAX_EDITS) return answer("refused", EDITS_FULL);
+    appendEdit({ kind: "start-agent", at, project: id, name });
+    return answer("started", `${name} is on ${id}'s roster and starts claiming work`, DEMO_PID);
   };
 
   /** `POST /api/setup`: a project needing setup is set up, its setup PR reported merged, and its loops start. */
@@ -961,6 +1095,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     const key = `${row.method} ${row.path}`;
     if (key === "POST /api/agents") return addAgentRow(id, request, nowMs);
     if (key === "POST /api/agents/delete") return deleteAgentRow(id, request, nowMs);
+    if (key === "GET /api/agents/preflight") return preflightRow(id, request, nowMs);
     try {
       switch (key) {
         case "GET /api/setup/defaults":
@@ -1060,6 +1195,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   /** One project-scoped row, answered from that project's facts. */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> => {
+    if (row.kind === "command" && row.command === "agent-start") return startAgentRow(facts.project.id, request, nowMs);
     if (row.kind === "command") return commandRow(facts, row.command, row.parse, request, nowMs);
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     const search = new URL(request.url).searchParams;
@@ -1088,11 +1224,11 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       case "/api/setup":
         return json(facts.setup satisfies ProjectSetupView);
       case "/api/agents":
-        // The roster as the world holds it, every agent set up: nothing is pending in the demo.
+        // The roster as the world holds it, and the agents added but not yet started.
         return json({
           project: facts.project.id,
           baseBranch: facts.setup.baseBranch,
-          pending: [],
+          pending: pendingOf(facts.project.id, nowMs),
           roster: facts.snapshot.roster.map(({ name, role }) => ({ name, role })),
           problem: null,
         } satisfies AgentsView);

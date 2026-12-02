@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import type { Phase } from "../contracts";
-import { DEMO_PROJECT_IDS, DEMO_SEED, advance, createWorld, elapsedOf, factsOf, projectIdsOf, rosterEditable, type DemoEdit, type DemoWorld } from "./world";
+import { DEMO_PROJECT_IDS, DEMO_SEED, advance, createWorld, elapsedOf, factsOf, pendingAgentsOf, projectIdsOf, rosterEditable, type DemoEdit, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
@@ -189,16 +189,62 @@ describe("the demo world's operator edits (#104)", () => {
     expect(facts.project.source).toBe("github");
   });
 
-  it("changes a crew project's roster with add-agent and remove-agent edits", () => {
+  it("changes a crew project's roster with add-agent, start-agent and remove-agent edits", () => {
     const edits: DemoEdit[] = [
       { kind: "add-agent", at: 1 * MINUTE, project: "pocket", name: "cy" },
       { kind: "remove-agent", at: 2 * MINUTE, project: "pocket", name: "bo" },
+      { kind: "start-agent", at: 3 * MINUTE, project: "pocket", name: "cy" },
     ];
     const world = advance(createWorld(DEMO_SEED, [], edits), 10 * MINUTE);
     const names = one(world, "pocket").snapshot.roster.map((loop) => loop.name);
     expect(names).toContain("cy");
     expect(names).not.toContain("bo");
+    expect(pendingAgentsOf(world, "pocket")).toEqual([]);
     expect(rosterEditable(world, "pocket")).toBe(true);
+  });
+
+  it("keeps an added agent pending, off the roster, until its start", () => {
+    const edits: DemoEdit[] = [
+      { kind: "add-agent", at: 1 * MINUTE, project: "pocket", name: "cy" },
+      { kind: "add-agent", at: 2 * MINUTE, project: "pocket", name: "dee" },
+      { kind: "start-agent", at: 2 * MINUTE, project: "pocket", name: "nobody" },
+      { kind: "start-agent", at: 20 * MINUTE, project: "pocket", name: "cy" },
+    ];
+    const added = advance(createWorld(DEMO_SEED, [], edits), 10 * MINUTE);
+    expect(pendingAgentsOf(added, "pocket")).toEqual(["cy", "dee"]);
+    const names = one(added, "pocket").snapshot.roster.map((loop) => loop.name);
+    expect(names).not.toContain("cy");
+    expect(names).not.toContain("nobody");
+    expect(one(added, "pocket").snapshot.loops.map((loop) => loop.identity)).not.toContain("cy");
+
+    const started = advance(added, 15 * MINUTE);
+    expect(pendingAgentsOf(started, "pocket")).toEqual(["dee"]);
+    expect(one(started, "pocket").snapshot.roster.map((loop) => loop.name)).toContain("cy");
+  });
+
+  it("takes a pending agent out of pending on remove, with no roster change", () => {
+    const edits: DemoEdit[] = [
+      { kind: "add-agent", at: 1 * MINUTE, project: "pocket", name: "cy" },
+      { kind: "remove-agent", at: 2 * MINUTE, project: "pocket", name: "cy" },
+      { kind: "start-agent", at: 3 * MINUTE, project: "pocket", name: "cy" },
+    ];
+    const plain = advance(createWorld(DEMO_SEED), 10 * MINUTE);
+    const edited = advance(createWorld(DEMO_SEED, [], edits), 10 * MINUTE);
+    expect(pendingAgentsOf(edited, "pocket")).toEqual([]);
+    expect(one(edited, "pocket").snapshot.roster).toEqual(one(plain, "pocket").snapshot.roster);
+  });
+
+  it("counts an onboarded project's agent edits from its setup on", () => {
+    const edits: DemoEdit[] = [
+      { kind: "add-agent", at: 1 * MINUTE, project: "new-docs", name: "early" },
+      { kind: "setup", at: 2 * MINUTE, project: "new-docs" },
+      { kind: "add-agent", at: 3 * MINUTE, project: "new-docs", name: "cy" },
+      { kind: "start-agent", at: 4 * MINUTE, project: "new-docs", name: "early" },
+    ];
+    const world = advance(createWorld(DEMO_SEED, [], edits), 10 * MINUTE);
+    expect(pendingAgentsOf(world, "new-docs")).toEqual(["cy"]);
+    expect(one(world, "new-docs").snapshot.roster.map((loop) => loop.name)).not.toContain("early");
+    expect(pendingAgentsOf(advance(createWorld(DEMO_SEED, [], edits.slice(0, 1)), 10 * MINUTE), "new-docs")).toEqual([]);
   });
 
   it("ignores roster edits on tiny-cli and legacy-portal", () => {

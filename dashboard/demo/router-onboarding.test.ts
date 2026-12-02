@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import type {
   AddAgentResult,
   AddProjectResult,
+  AgentPreflightView,
   AgentsView,
   DeleteAgentResult,
   FrontierRead,
@@ -21,6 +22,7 @@ import type {
   SetupDefaultsView,
   SetupSubmitResult,
   SetupValidation,
+  StartResult,
   TrackerConnectReport,
 } from "../contracts";
 import { createDemoRouter, type DemoStore } from "./router";
@@ -112,13 +114,65 @@ function fresh() {
 }
 
 describe("the demo's roster edits", () => {
-  it("adds a coder that joins the roster and later claims a ticket", async () => {
+  it("adds a coder as pending, and once started it joins the roster and later claims a ticket", async () => {
     const { time, router } = fresh();
     const added = await send<AddAgentResult>(router, "/api/p/pocket/agents", { name: "zoe" });
     expect(added).toMatchObject({ name: "zoe", outcome: "added", status: "ready", labels: null });
     expect(added.pr?.state).toBe("merged");
-    expect(await rosterOf(router, "pocket")).toContain("zoe");
+
+    const view = await get<AgentsView>(router, "/api/p/pocket/agents");
+    expect(view.roster.map((entry) => entry.name)).not.toContain("zoe");
+    expect(view.pending).toHaveLength(1);
+    const card = view.pending[0]!;
+    expect(card).toMatchObject({ name: "zoe", status: "ready", role: "coder", worktree: added.worktree, pr: added.pr });
+    expect(card.readiness.map((item) => item.key)).toEqual(["roster-pr", "worktree", "labels", "lineup", "node-modules"]);
+    expect(card.readiness.every((item) => item.state === "pass" && item.reason !== "")).toBe(true);
+    time.step(SIM_HOUR);
+    // Pending, it runs nowhere: no loop of the project's is zoe, so nothing is claimed by it.
+    expect((await get<{ loops: { loop: string }[] }>(router, "/api/p/pocket/dashboard")).loops.map((loop) => loop.loop)).not.toContain("zoe");
+
+    const preflight = await get<AgentPreflightView>(router, "/api/p/pocket/agents/preflight?name=zoe");
+    expect(preflight).toMatchObject({ name: "zoe", item: { key: "preflight", state: "pass", effect: "blocks" } });
+
+    const started = await send<StartResult>(router, "/api/p/pocket/agents/start", { name: "zoe" });
+    expect(started).toMatchObject({ loop: "zoe", action: "start", outcome: "started", worktree: added.worktree });
+    expect(started.pid).not.toBeNull();
+    expect(started.at).toBe(new Date(time.now()).toISOString());
+    const after = await get<AgentsView>(router, "/api/p/pocket/agents");
+    expect(after.pending).toEqual([]);
+    expect(after.roster.map((entry) => entry.name)).toContain("zoe");
     await until(time, 2 * SIM_HOUR, async () => (await issueOf(router, "pocket", "zoe")) !== null);
+
+    expect((await send<StartResult>(router, "/api/p/pocket/agents/start", { name: "zoe" })).outcome).toBe("already-running");
+    expect((await get<AgentPreflightView>(router, "/api/p/pocket/agents/preflight?name=zoe")).item.state).toBe("pass");
+  });
+
+  it("refuses a pending name twice, and Delete takes a pending agent out of pending", async () => {
+    const { router } = fresh();
+    await send<AddAgentResult>(router, "/api/p/pocket/agents", { name: "zoe" });
+    const again = await send<AddAgentResult>(router, "/api/p/pocket/agents", { name: "zoe" });
+    expect(again.outcome).toBe("refused");
+    expect(again.why).not.toBe("");
+    const deleted = await send<DeleteAgentResult>(router, "/api/p/pocket/agents/delete", { name: "zoe", confirm: true });
+    expect(deleted).toMatchObject({ name: "zoe", outcome: "deleted" });
+    const view = await get<AgentsView>(router, "/api/p/pocket/agents");
+    expect(view.pending).toEqual([]);
+    expect(view.roster.map((entry) => entry.name)).not.toContain("zoe");
+    expect((await send<StartResult>(router, "/api/p/pocket/agents/start", { name: "zoe" })).outcome).toBe("refused");
+  });
+
+  it("refuses a start or a preflight it cannot answer, as the live routes do", async () => {
+    const { router, store } = fresh();
+    for (const project of ["tiny-cli", "legacy-portal", "new-docs"]) {
+      const answer = await send<StartResult>(router, `/api/p/${project}/agents/start`, { name: "zoe" });
+      expect(answer.outcome, project).toBe("refused");
+      expect(answer.why).not.toBe("");
+    }
+    expect((await send<StartResult>(router, "/api/p/pocket/agents/start", { name: "nobody" })).outcome).toBe("refused");
+    expect((await post<{ error: string }>(router, "/api/p/pocket/agents/start", { name: "Not A Name" })).status).toBe(400);
+    expect((await router(new Request(`${BASE}/api/p/pocket/agents/preflight?name=nobody`))).status).toBe(404);
+    expect((await router(new Request(`${BASE}/api/p/pocket/agents/preflight`))).status).toBe(400);
+    expect(JSON.parse(store.value!).edits).toEqual([]);
   });
 
   it("removes a coder, and the ticket it held goes back on the ready list", async () => {
@@ -195,12 +249,15 @@ describe("the demo's onboarding", () => {
   it("keeps every edit across a reload", async () => {
     const { time, store, router } = fresh();
     await send<AddAgentResult>(router, "/api/p/pocket/agents", { name: "zoe" });
+    await send<StartResult>(router, "/api/p/pocket/agents/start", { name: "zoe" });
+    await send<AddAgentResult>(router, "/api/p/pocket/agents", { name: "yan" });
     await send<AddProjectResult>(router, "/api/projects", { source: "local", path: "/home/demo/acme-blog" }, 201);
     const defaults = await get<SetupDefaultsView>(router, "/api/p/new-docs/setup/defaults");
     await send<SetupSubmitResult>(router, "/api/p/new-docs/setup", { config: defaults.config });
 
     const reloaded = createDemoRouter({ now: time.now, store });
     expect(await rosterOf(reloaded, "pocket")).toContain("zoe");
+    expect((await get<AgentsView>(reloaded, "/api/p/pocket/agents")).pending.map((agent) => agent.name)).toEqual(["yan"]);
     expect((await get<ProjectsView>(reloaded, "/api/projects")).projects.map((project) => project.id)).toContain("acme-blog");
     expect((await get<ProjectSetupView>(reloaded, "/api/p/new-docs/setup")).status).toBe("ready");
   });

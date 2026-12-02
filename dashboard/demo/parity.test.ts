@@ -43,6 +43,8 @@ const ANSWERED = [
   "POST /api/resume-work",
   "POST /api/agents",
   "POST /api/agents/delete",
+  "GET /api/agents/preflight",
+  "POST /api/agents/start",
   "POST /api/projects",
   "GET /api/projects/sources",
   "GET /api/github/repos",
@@ -56,7 +58,6 @@ const ANSWERED = [
 ];
 
 const REFUSED = [
-  "POST /api/agents/start",
   "POST /api/notifications/read",
   "POST /api/evals/start",
   "POST /api/evals/stop",
@@ -98,7 +99,6 @@ const REFUSED = [
   "GET /api/evals/set/case",
   "GET /api/lineup/updates",
   "GET /api/agents/guide",
-  "GET /api/agents/preflight",
   "GET /api/agents/progress",
   "GET /api/agents/verifier",
   "POST /api/agents/verifier",
@@ -139,10 +139,13 @@ const REFUSED = [
   "POST /api/projects/remove",
 ];
 
+/** The query an answered read about one agent needs: it names the agent, as the shell always does. */
+const AGENT_QUERY: Record<string, string> = { "/api/agents/preflight": `?name=${LOOP}` };
+
 /** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
 function urlFor(row: RouteRow): string {
   const concrete = row.path.replace("<loop>", LOOP).replace("<id>", "demo-1");
-  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : "";
+  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : (AGENT_QUERY[row.path] ?? "");
   return row.scope === "global" ? `${BASE}${concrete}${query}` : `${BASE}/api/p/${PROJECT}${concrete.slice("/api".length)}${query}`;
 }
 

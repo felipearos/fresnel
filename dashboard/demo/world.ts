@@ -90,6 +90,7 @@ export interface DemoWorld {
 export type DemoEdit =
   | { kind: "add-agent"; at: number; project: string; name: string }
   | { kind: "remove-agent"; at: number; project: string; name: string }
+  | { kind: "start-agent"; at: number; project: string; name: string }
   | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
   | { kind: "setup"; at: number; project: string };
 
@@ -288,13 +289,51 @@ export function rosterEditable(world: DemoWorld, projectId: string): boolean {
   return project !== undefined && setupAtOf(world, project) !== null;
 }
 
-/** The project's add-agent and remove-agent edits as the crew engine's roster changes, from `from` on. */
-function rosterChangesOf(world: DemoWorld, projectId: string, from = 0): RosterChange[] {
-  return world.edits.flatMap((edit): RosterChange[] =>
-    (edit.kind === "add-agent" || edit.kind === "remove-agent") && edit.project === projectId && edit.at >= from
-      ? [{ at: edit.at, name: edit.name, change: edit.kind === "add-agent" ? "add" : "remove" }]
-      : [],
-  );
+/**
+ * The project's agent edits from `from` on, walked in log order as the Add
+ * agent dialog walks them: an add makes the agent pending (on no roster,
+ * claiming nothing), a start puts a pending agent on the roster from that
+ * moment, and a remove takes a pending agent out of pending or a rostered
+ * coder off the roster. A start of a name that is not pending is ignored.
+ */
+function agentEditsOf(edits: readonly DemoEdit[], projectId: string, from: number): { changes: RosterChange[]; pending: string[] } {
+  const changes: RosterChange[] = [];
+  const pending: string[] = [];
+  for (const edit of edits) {
+    if (edit.project !== projectId || edit.at < from || !("name" in edit)) continue;
+    const waiting = pending.indexOf(edit.name);
+    switch (edit.kind) {
+      case "add-agent":
+        if (waiting < 0) pending.push(edit.name);
+        break;
+      case "start-agent":
+        if (waiting < 0) break;
+        pending.splice(waiting, 1);
+        changes.push({ at: edit.at, name: edit.name, change: "add" });
+        break;
+      case "remove-agent":
+        if (waiting >= 0) pending.splice(waiting, 1);
+        else changes.push({ at: edit.at, name: edit.name, change: "remove" });
+        break;
+    }
+  }
+  return { changes, pending };
+}
+
+/** The project's started and removed agents as the crew engine's roster changes, from `from` on. */
+const rosterChangesOf = (world: DemoWorld, projectId: string, from = 0): RosterChange[] => agentEditsOf(world.edits, projectId, from).changes;
+
+/**
+ * The project's pending agents now (#104): added and not started, nor
+ * removed since, in add order. None on a project that takes no roster edits
+ * — `tiny-cli`, `legacy-portal`, one not set up, an unknown id — and, on an
+ * onboarded project, none added before its setup.
+ */
+export function pendingAgentsOf(world: DemoWorld, projectId: string): string[] {
+  if (CREW_SPECS.some((spec) => spec.id === projectId)) return agentEditsOf(pastEdits(world), projectId, 0).pending;
+  const project = onboardedOf(world).find((entry) => entry.spec.id === projectId);
+  const setupAt = project === undefined ? null : setupAtOf(world, project);
+  return setupAt === null ? [] : agentEditsOf(pastEdits(world), projectId, setupAt).pending;
 }
 
 /**
