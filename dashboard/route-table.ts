@@ -459,6 +459,13 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   localOnly("global", "POST", "/api/projects/pick-folder"),
   localOnly("global", "GET", "/api/github/repos"),
   localOnly("global", "GET", "/api/projects/sources"),
+  // Automations are the machine's, not a project's: one may reach every
+  // project. Local-only, since a run starts and stops loops and agents on it.
+  localOnly("global", "GET", "/api/automations"),
+  localOnly("global", "POST", "/api/automations"),
+  localOnly("global", "POST", "/api/automations/remove"),
+  localOnly("global", "POST", "/api/automations/enabled"),
+  localOnly("global", "POST", "/api/automations/run"),
 ];
 
 /* ------------------------------------------------------------ bridge lists */

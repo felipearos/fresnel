@@ -55,9 +55,14 @@ const ANSWERED = [
   "POST /api/setup/tracker/save",
   "POST /api/setup/secrets/test",
   "POST /api/setup",
+  "GET /api/automations",
 ];
 
 const REFUSED = [
+  "POST /api/automations",
+  "POST /api/automations/remove",
+  "POST /api/automations/enabled",
+  "POST /api/automations/run",
   "POST /api/notifications/read",
   "POST /api/evals/start",
   "POST /api/evals/stop",
