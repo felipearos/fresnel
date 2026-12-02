@@ -308,7 +308,7 @@ interface Simulation {
   /** Every claim, in claim order, less those a coder's removal dropped. */
   tickets: Ticket[];
   /** The coders on the roster at `elapsed`, in roster order: the spec's, then those added since. */
-  coders: { name: string; position: number }[];
+  coders: { name: string; position: number; joinedAt: number }[];
   sightings: Sighting[];
   incidents: Incident[];
   /** Each ticket's main red, by its `seq`: the one it caused. */
@@ -416,8 +416,10 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
     draws: ReturnType<typeof ticketDraws>;
     /** Its newest claim, which a removal drops if it is still in flight. */
     last: Ticket | null;
+    /** When it joined: 0 for the spec's own coders, the start's time for one added since. */
+    joinedAt: number;
   }
-  const coderOf = (name: string, position: number, freeAt: number): Coder => ({ name, position, freeAt, taken: 0, draws: ticketDraws(spec, seed, position, 0), last: null });
+  const coderOf = (name: string, position: number, freeAt: number): Coder => ({ name, position, freeAt, taken: 0, draws: ticketDraws(spec, seed, position, 0), last: null, joinedAt: freeAt });
   // Only the coders on the roster: a removed one leaves this list and claims nothing more.
   let coders: Coder[] = spec.coders.map((name, position) => coderOf(name, position, 0));
   let nextSighting = 0;
@@ -563,7 +565,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
   return {
     units,
     tickets: kept,
-    coders: coders.map(({ name, position }) => ({ name, position })),
+    coders: coders.map(({ name, position, joinedAt }) => ({ name, position, joinedAt })),
     sightings,
     incidents,
     incidentOf,
@@ -840,7 +842,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     branch: string | null;
   }
   const coderStates: CoderState[] = [];
-  const coderLoops: RuntimeLoop[] = sim.coders.map(({ name, position }) => {
+  const coderLoops: RuntimeLoop[] = sim.coders.map(({ name, position, joinedAt }) => {
     const own = ticketsOf(position);
     const lastTicket = own.at(-1);
     const active = lastTicket !== undefined && lastTicket.mergeAt > elapsed ? lastTicket : null;
@@ -883,7 +885,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     const lastEvent =
       active === null
         ? lastTicket === undefined
-          ? { name: "loop.started", at: stamp(0) }
+          ? { name: "loop.started", at: stamp(joinedAt) }
           : { name: "pr.merged", at: stamp(lastTicket.mergeAt), detail: `PR #${lastTicket.pr}` }
         : phase === "finish"
           ? { name: "pr.opened", at: stamp(active.prOpenAt), detail: `PR #${active.pr}` }

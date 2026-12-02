@@ -21,12 +21,12 @@
  *
  * The roster and onboarding writes are answered too (#104): Add agent and
  * Delete agent on a crew project (or one set up in the demo), Add project,
- * and the setup form with its tracker connector. Each appends a `DemoEdit`
+ * and the setup form with its tracker and secrets connectors. Each appends a `DemoEdit`
  * to a second log kept beside the commands, and what the live flow does
  * through a PR (the roster PR, the setup PR) reads as merged at once. An
  * added agent waits in `GET /api/agents`'s `pending`, as the Add agent dialog
- * expects, until its preflight is asked and `POST /api/agents/start` puts it
- * on the roster.
+ * expects, until `POST /api/agents/start` puts it on the roster (the
+ * dialog asks preflight first; the demo's always passes).
  *
  * Browser-safe on purpose: it imports no Node or Bun module, directly or
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
@@ -218,6 +218,9 @@ function commandsOf(value: unknown): DemoCommand[] {
 
 /** The most edits a world takes, for the same reason as `DEMO_MAX_COMMANDS`: every read replays them. */
 export const DEMO_MAX_EDITS = 500;
+
+/** The most coders (on the roster or waiting for Start) one demo project takes: replay cost grows with them. */
+export const DEMO_MAX_CODERS = 10;
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -802,7 +805,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    */
   const reload = (nowMs: number): void => {
     const latest = loadOrigin(store, nowMs);
-    const behind = latest !== null && (latest.commands.length < start.commands.length || latest.edits.length < start.edits.length);
+    // Behind on one log and ahead on none: this tab's unsaved writes still stand.
+    // Ahead on either, the store holds another tab's write, and it wins, so two
+    // tabs never keep diverging copies (one behind on commands, the other on edits).
+    const behind =
+      latest !== null &&
+      (latest.commands.length < start.commands.length || latest.edits.length < start.edits.length) &&
+      latest.commands.length <= start.commands.length &&
+      latest.edits.length <= start.edits.length;
     if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || !behind)) {
       start = latest;
     }
@@ -923,6 +933,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (role !== "coder") return refuse(CODERS_ONLY);
     if (facts.snapshot.roster.some((entry) => entry.name === name)) return refuse(`'${name}' is already on ${id}'s roster`);
     if (pendingAgentsOf(world, id).includes(name)) return refuse(`'${name}' is already added to ${id} and waits for Start`);
+    // Every poll replays the project, at a cost that grows with its coders: keep a project's crew a size a browser replays quickly.
+    const coders = facts.snapshot.roster.filter((entry) => entry.role === "coder").length + pendingAgentsOf(world, id).length;
+    if (coders >= DEMO_MAX_CODERS) return refuse(`${id} has ${DEMO_MAX_CODERS} coders already, the most a demo project takes; remove one first`);
     if (start.edits.length >= DEMO_MAX_EDITS) return refuse(EDITS_FULL);
     appendEdit({ kind: "add-agent", at, project: id, name });
     const after = projectIn(worldAt(at), id, nowMs) ?? facts;

@@ -1999,7 +1999,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for six projects — `tiny-cli`
+  into raw facts in the live CLIs' shapes, for seven projects — `tiny-cli`
   with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
   each (one or more coders sharing one open backlog, and whichever of
   pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
@@ -2007,13 +2007,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   verifier watches: `acme-shop` (#101) with one coder and the whole crew,
   and the fleet at scale in `fleet.ts` (#102) — `storefront` (GitHub, five
   coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira) —
-  and last `legacy-portal` (#103), the bad day the operator practises the
+  then `legacy-portal` (#103), the bad day the operator practises the
   loop controls on (main red, rex held at a decision gate, rosa failed
   holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
   engine, replaying the day with the operator's command log applied, and
   `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
   History (from the replayed log) and its checkout. After it comes
-  `new-docs` (#104, `onboarding.ts`), a project not set up yet: it runs no
+  `new-docs` (#104, `demo/onboarding.ts`), a project not set up yet: it runs no
   loops and reads `needs-setup`, its health the live not-set-up answer,
   until its setup, and from then on the crew engine runs it from a small
   `CrewSpec`, simulated from the setup time; a project the operator adds

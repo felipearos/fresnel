@@ -483,7 +483,8 @@ describe("the crew engine", () => {
     // A moment when bo holds a ticket, in the world without the remove.
     let leaves = 10 * HOUR;
     const heldBy = (elapsed: number) => crewFacts(MULTI, DEMO_SEED, elapsed, NOW).snapshot.claims!.leases!.find((lease) => lease.loop === "bo");
-    while (heldBy(leaves) === undefined) leaves += 5 * MINUTE;
+    while (heldBy(leaves) === undefined && leaves < 40 * HOUR) leaves += 5 * MINUTE;
+    expect(heldBy(leaves), "bo never held a ticket within 40 simulated hours").toBeDefined();
     const issue = heldBy(leaves)!.issue;
     const plain = crewFacts(MULTI, DEMO_SEED, leaves, NOW);
     const droppedPr = (plain.snapshot.frontier!.prs ?? []).find((entry) => entry.issue === issue && entry.state !== "merged")?.pr ?? null;

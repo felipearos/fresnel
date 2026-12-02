@@ -1,12 +1,12 @@
 /**
- * The demo world (#99): six fictional projects. `tiny-cli`, worked by one coder
+ * The demo world (#99): seven fictional projects. `tiny-cli`, worked by one coder
  * loop, `ralph`, simulated from a seed — and beside it four projects the crew
  * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by the
  * whole crew (#101), then the fleet at scale (`fleet.ts`, #102): `storefront`
- * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Last,
+ * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Then
  * `legacy-portal` (#103), the bad day the operator practises the loop controls
  * on: `bad-day.ts` replays it with the operator's commands applied, and
- * `bad-day-facts.ts` turns that replay into raw facts. After it `new-docs`
+ * `bad-day-facts.ts` turns that replay into raw facts. Last `new-docs`
  * (#104), a project not set up yet, and any project the operator adds
  * (`onboarding.ts`): each runs nothing until its setup.
  *

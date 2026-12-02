@@ -175,6 +175,17 @@ describe("the demo's roster edits", () => {
     expect(JSON.parse(store.value!).edits).toEqual([]);
   });
 
+  it("refuses an eleventh coder on one project: every poll replays them all", async () => {
+    const { router } = fresh();
+    // pocket starts with two coders; eight more, started or waiting, fill it.
+    for (const name of ["kai", "lea", "max", "nia", "oto", "pia", "quin", "rae"]) {
+      expect((await send<AddAgentResult>(router, "/api/p/pocket/agents", { name })).outcome, name).toBe("added");
+    }
+    const full = await send<AddAgentResult>(router, "/api/p/pocket/agents", { name: "sol" });
+    expect(full.outcome).toBe("refused");
+    expect(full.why).toContain("10 coders");
+  });
+
   it("removes a coder, and the ticket it held goes back on the ready list", async () => {
     const { time, router } = fresh();
     await until(time, 2 * SIM_HOUR, async () => (await issueOf(router, "pocket", "ada")) !== null);

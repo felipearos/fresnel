@@ -41,7 +41,7 @@ function demo() {
 const FLEET: readonly CrewSpec[] = [STOREFRONT, POCKET, LEDGER_API];
 
 describe("the demo fleet at scale", () => {
-  it("lists all six projects, each new one with its roster's agents", async () => {
+  it("lists all seven projects, each new one with its roster's agents", async () => {
     const { json } = demo();
     const projects = await json<{ projects: { id: string }[] }>("/api/projects");
     expect(projects.projects.map((project) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "new-docs"]);
