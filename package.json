@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "bun x vitest run",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p dashboard/ui",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p dashboard/ui && tsc --noEmit -p dashboard/site",
     "lint": "bun x oxlint@1.83.0 --deny-warnings --ignore-pattern node_modules .",
     "next": "bun frontier/next.ts",
     "dashboard": "bun dashboard/server.ts",
@@ -20,6 +20,8 @@
     "dashboard:remote-preview": "bun dashboard/remote/preview.ts",
     "dashboard:demo": "bun dashboard/demo/serve.ts",
     "demo:build": "bun dashboard/demo/build.ts",
+    "site:dev": "bun x vite --config dashboard/site/vite.config.ts",
+    "site:build": "bun x vite build --config dashboard/site/vite.config.ts",
     "lineup": "bun lineup/server.ts",
     "findings:reconcile": "bun review/findings.ts reconcile",
     "experiment": "bun evals/experiments.ts"
