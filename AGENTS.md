@@ -57,6 +57,9 @@ loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
 - `claude-account.ts` — which registered Claude account (`CLAUDE_CONFIG_DIR`)
   a loop runs on, per project or loop (`claudeAccounts`), and whether a spent
   limit waits, moves to the next account or stops the loop.
+- `runner-limit.ts` — the per-host mark of a runner account's usage limit
+  (`RALPH_RUNNER_LIMIT_FILE`) that makes `delegate.sh` degrade to exit 2 for
+  an hour (#78); `usage-limit.ts` is the orchestrator's own Claude limit.
 - `gate-verdict-store.ts` — the per-loop record of the verdict a holding
   gate (coder, triager) waits on after an iteration refuted it (#771).
 - `ci-log.ts` — reads a red check's log: routes to `bk-log.ts` (Buildkite) or

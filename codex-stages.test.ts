@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -35,6 +35,7 @@ function fixture() {
     RALPH_RUNNER_EXECUTOR: 'codex', RALPH_MODEL_EXECUTOR: 'gpt-5.6-luna',
     RALPH_MODEL_EXECUTOR_EFFORT: 'xhigh',
     RALPH_RUNNER_MAPPER: 'claude', RALPH_MODEL_MAPPER: 'opus',
+    RALPH_RUNNER_LIMIT_FILE: join(root, 'runner-limits.json'),
     APPLICATION_SECRET: 'must-not-inherit',
   });
   for (const args of [['init', '-q'], ['add', 'source.txt'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'fixture'], ['update-ref', 'refs/remotes/origin/main', 'HEAD']]) {
@@ -84,7 +85,7 @@ print(json.dumps({'type':'result','result':'Reviewed the change; no findings.','
 `);
   const run = (script: string, args: string[]) => spawnSync('bash', [join(__dirname, script), ...args],
     { cwd: project, env, encoding: 'utf8', timeout: 20_000 });
-  return { root, project, run };
+  return { root, project, run, codexHome: codex };
 }
 
 describe('isolated Codex and mixed-runner stages', () => {
@@ -133,6 +134,40 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':1,'cached_inpu
     expect(runs['bun lint']!.status).toBe(126);
     expect(runs['bun run test src/a.test.ts']!.stdout, runs['bun run test src/a.test.ts']!.stderr).toContain('vitest ran: run src/a.test.ts');
   }, 60_000);
+
+  it('marks the Codex account when Codex itself reports its usage limit, then degrades without running it', () => {
+    // #78, the loggd incident replayed: Codex refused the call with a usage
+    // limit lasting weeks, and every later slice started a run that was
+    // refused again. The call that hits it still exits 4; the next one exits 2
+    // at the preflight and never execs the stub.
+    const f = fixture();
+    const limits = join(f.root, 'runner-limits.json');
+    const marker = join(f.project, 'codex-ran');
+    writeFileSync(join(f.root, 'bin', 'codex'), `#!/usr/bin/env python3
+import json, sys
+if sys.argv[1:3] == ['login','status']: sys.exit(0)
+open(${JSON.stringify(marker)}, 'a').write('exec\\n')
+sys.stdin.read()
+print(json.dumps({'type':'error','message':"You've hit your usage limit. Try again later."}))
+sys.exit(1)
+`);
+    const before = Date.now();
+    const limited = f.run('delegate.sh', ['brief.md']);
+    expect(limited.status, limited.stderr + limited.stdout).toBe(4);
+    expect(existsSync(marker)).toBe(true);
+    const store = JSON.parse(readFileSync(limits, 'utf8')) as Record<string, { runner: string; account: string; until: string }>;
+    const key = `codex:${realpathSync(f.codexHome)}`;
+    expect(Object.keys(store)).toEqual([key]);
+    expect(store[key]).toMatchObject({ runner: 'codex', account: realpathSync(f.codexHome) });
+    expect(Date.parse(store[key]!.until)).toBeGreaterThanOrEqual(before + 55 * 60_000);
+    expect(Date.parse(store[key]!.until)).toBeLessThanOrEqual(before + 65 * 60_000);
+
+    rmSync(marker);
+    const degraded = f.run('delegate.sh', ['brief.md']);
+    expect(degraded.status, degraded.stderr + degraded.stdout).toBe(2);
+    expect(degraded.stderr).toContain('delegate: codex usage limit until');
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
 
   it('runs configured Claude inspection externally when orchestration uses Codex', () => {
     const f = fixture();
