@@ -1763,6 +1763,15 @@ describe("onboarding writes only onto what it creates", () => {
     }
   });
 
+  it("asks op only who it is signed in as and which vaults it sees, never for an item or a value", () => {
+    const argvs = argvsOf(ONBOARDING_SURFACE.onepassword);
+    expect(argvs.map((argv) => argv[0]).sort()).toEqual(["vault", "whoami"]);
+    for (const argv of argvs) {
+      for (const verb of ["read", "item", "inject", "run", "signin", "signout", "--reveal"]) expect(argv).not.toContain(verb);
+      expect(argv.join(" ")).not.toContain("account add");
+    }
+  });
+
   it("runs no subprocess outside the executor it is handed", () => {
     expect(source("onboarding.ts")).not.toMatch(/child_process|execFile|spawn|process\.kill/);
     expect(source("onboarding-routes.ts")).not.toMatch(/child_process|execFile|spawn|node:fs/);

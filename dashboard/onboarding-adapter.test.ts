@@ -15,6 +15,8 @@ import {
   envFilesIn,
   parseDopplerMe,
   parseDopplerNames,
+  parseOpVaults,
+  parseOpWhoami,
   parsePrChecks,
   parseSetupRecap,
 } from "./onboarding-adapter";
@@ -252,6 +254,12 @@ describe("the setup form's extra reads", () => {
       tracker: { kind: "github" },
       secrets: { runner: "dotenv", file: ".env.local" },
     });
+    expect(parseSetupRecap(JSON.stringify({ secrets: { runner: "1password", vault: "Widget", item: "prd", withhold: [] } }))).toEqual({
+      loops: [],
+      requiredChecks: [],
+      tracker: { kind: "github" },
+      secrets: { runner: "1password", vault: "Widget", item: "prd" },
+    });
     expect(parseSetupRecap("[")).toBeNull();
   });
 
@@ -266,5 +274,16 @@ describe("the setup form's extra reads", () => {
     ]);
     expect(parseDopplerNames(JSON.stringify([{ name: "dev" }, { name: "prd" }]), "name")).toEqual(["dev", "prd"]);
     expect(parseDopplerNames("{}", "name")).toBeNull();
+  });
+
+  it("reads who op is signed in as and the vault names it lists", () => {
+    expect(parseOpWhoami(JSON.stringify({ email: "operator@example.org", url: "example.1password.com" }))).toBe("operator@example.org · example.1password.com");
+    expect(parseOpWhoami(JSON.stringify({ email: " operator@example.org " }))).toBe("operator@example.org");
+    expect(parseOpWhoami(JSON.stringify({ email: "", url: "example.1password.com" }))).toBeNull();
+    expect(parseOpWhoami("[ERROR] account is not signed in")).toBeNull();
+    expect(parseOpVaults(JSON.stringify([{ id: "a1", name: "Widget" }, { id: "b2", name: "Shared" }, { id: "c3" }]))).toEqual(["Widget", "Shared"]);
+    expect(parseOpVaults(JSON.stringify([]))).toEqual([]);
+    expect(parseOpVaults("{}")).toBeNull();
+    expect(parseOpVaults("not json")).toBeNull();
   });
 });

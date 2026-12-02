@@ -82,6 +82,8 @@ import {
   ONBOARDING_SURFACE,
   parseDopplerMe,
   parseDopplerNames,
+  parseOpVaults,
+  parseOpWhoami,
   parsePrChecks,
   parsePrList,
   parseSetupRecap,
@@ -781,15 +783,17 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
   };
 
   /**
-   * Ask the host's Doppler CLI who it is signed in as and what it can see.
+   * Ask the host's Doppler or 1Password CLI who it is signed in as and what
+   * it can see.
    * Like the tracker test, a refusal is a report the form shows, not an
    * error: Doppler missing or signed out is something the operator fixes on
    * the host, and the message says how.
    */
   const testSecrets = async (_project: ProjectView, request: unknown): Promise<SecretsConnectReport> => {
-    if (!isRecord(request) || request.runner !== "doppler") {
-      throw new OnboardingError(422, "InvalidSecrets", "the secrets runner to connect must be doppler");
+    if (!isRecord(request) || (request.runner !== "doppler" && request.runner !== "1password")) {
+      throw new OnboardingError(422, "InvalidSecrets", "the secrets runner to connect must be doppler or 1password");
     }
+    if (request.runner === "1password") return testOnePassword();
     const wanted = typeof request.project === "string" && request.project.trim() !== "" ? request.project.trim() : null;
     const me = await adapter.doppler(SURFACE.doppler.me);
     if (me.status === null) {
@@ -823,6 +827,34 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     if (configNames === undefined) return listed;
     if (configNames === null) return { ...listed, configsError: `doppler configs --project ${wanted}: ${failureOf(configs!, "doppler configs")}` };
     return { ...listed, configs: configNames };
+  };
+
+  /**
+   * `op whoami` and `op vault list`, nothing more: the test names the
+   * signed-in account and its vaults, and never asks for an item or a value.
+   */
+  const testOnePassword = async (): Promise<SecretsConnectReport> => {
+    const me = await adapter.onepassword(SURFACE.onepassword.whoami);
+    if (me.status === null) {
+      return {
+        ok: false,
+        reason: "missing",
+        message: `op could not be run on this host (not installed, or it did not answer): ${failureOf(me, "op whoami")}. Install the 1Password CLI and run op signin, then connect again.`,
+      };
+    }
+    const account = succeeded(me) ? parseOpWhoami(me.stdout) : null;
+    if (account === null) {
+      // op says "account is not signed in" (or a session expired) when
+      // nobody ran `op signin`; anything else is not fixed by signing in.
+      const why = failureOf(me, "op whoami");
+      return /not (currently )?signed in|signin|sign in|session expired|unauthori[sz]ed|authenticat/i.test(why)
+        ? { ok: false, reason: "signed-out", message: `1Password is not signed in on this host: run op signin, then connect again. (${why})` }
+        : { ok: false, reason: "unreachable", message: `op whoami: ${why}` };
+    }
+    const vaults = await adapter.onepassword(SURFACE.onepassword.vaults);
+    const names = succeeded(vaults) ? parseOpVaults(vaults.stdout) : null;
+    if (names === null) return { ok: false, reason: "unreachable", message: `op vault list: ${failureOf(vaults, "op vault list")}` };
+    return { ok: true, runner: "1password", account, vaults: names };
   };
 
   return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, removeTracker, testSecrets };

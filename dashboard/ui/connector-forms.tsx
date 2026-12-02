@@ -437,8 +437,11 @@ export function DotenvPicker({ file, onFile, envFiles }: { file: string; onFile:
   );
 }
 
+/** What a Doppler test answers: it asks with `runner: "doppler"`, so never 1Password's report. */
+type DopplerReport = Exclude<SecretsConnectReport, { ok: true; runner: "1password" }>;
+
 export function DopplerConnect({ value, onChange }: { value: DopplerScope; onChange: (patch: Partial<DopplerScope>) => void }) {
-  const [report, setReport] = useState<SecretsConnectReport | null>(null);
+  const [report, setReport] = useState<DopplerReport | null>(null);
   const [busy, setBusy] = useState<"connect" | "configs" | null>(null);
   const [failure, setFailure] = useState<CommandError | null>(null);
   // Why the picked project's configs could not be read; the sign-in itself stands.
@@ -446,9 +449,9 @@ export function DopplerConnect({ value, onChange }: { value: DopplerScope; onCha
   // Each project pick's turn: an answer for an earlier pick is dropped once a later one was made.
   const picks = useRef(0);
 
-  const ask = async (project?: string): Promise<SecretsConnectReport | null> => {
+  const ask = async (project?: string): Promise<DopplerReport | null> => {
     setFailure(null);
-    const answer = await send<SecretsConnectReport>("/api/setup/secrets/test", { runner: "doppler", ...(project ? { project } : {}) });
+    const answer = await send<DopplerReport>("/api/setup/secrets/test", { runner: "doppler", ...(project ? { project } : {}) });
     if (!answer.ok) {
       setFailure(answer.error);
       return null;

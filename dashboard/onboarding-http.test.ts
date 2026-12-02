@@ -151,6 +151,23 @@ function machine(
     ].join("\n"),
   );
   chmodSync(join(bin, "doppler"), 0o755);
+  // A fake 1Password CLI, signed in until `op-signed-out` exists; it answers
+  // whoami and vault list and nothing else.
+  const opOut = join(root, "op-signed-out");
+  writeFileSync(
+    join(bin, "op"),
+    [
+      "#!/usr/bin/env bash",
+      `if [ -e ${JSON.stringify(opOut)} ]; then echo "[ERROR] 2026/12/02 10:00:00 account is not signed in" >&2; exit 1; fi`,
+      'case "$1 $2" in',
+      "  'whoami --format') echo '{\"email\":\"operator@example.org\",\"url\":\"example.1password.com\"}' ;;",
+      "  'vault list') echo '[{\"id\":\"v1\",\"name\":\"Widget\"},{\"id\":\"v2\",\"name\":\"Shared\"}]' ;;",
+      '  *) echo "unexpected op $*" >&2; exit 1 ;;',
+      "esac",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "op"), 0o755);
   writeFileSync(
     repos,
     JSON.stringify([
@@ -311,8 +328,9 @@ function machine(
 
   /** Sign the fake Doppler CLI out, or back in. */
   const dopplerSignedIn = (signedIn: boolean): void => (signedIn ? rmSync(dopplerOut, { force: true }) : writeFileSync(dopplerOut, ""));
+  const opSignedIn = (signedIn: boolean): void => (signedIn ? rmSync(opOut, { force: true }) : writeFileSync(opOut, ""));
 
-  return { root, home, origin, registry, request, ghCalls, localClone, mergeSetup, started, failNextPrCreate, ghOutage, dopplerSignedIn };
+  return { root, home, origin, registry, request, ghCalls, localClone, mergeSetup, started, failNextPrCreate, ghOutage, dopplerSignedIn, opSignedIn };
 }
 
 describe("adding a local project", () => {
@@ -588,6 +606,19 @@ describe("setting a project up", () => {
     expect(out.body.message).toContain("doppler login");
     const wrong = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "vault" });
     expect(wrong.status).toBe(422);
+    expect(wrong.body.message).toContain("must be doppler or 1password");
+  });
+
+  it("asks the host's op who it is signed in as and which vaults it sees, and says how to sign in when it is not", async () => {
+    const m = machine("setup-1password");
+    await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
+    const listed = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "1password" });
+    expect(listed.body).toEqual({ ok: true, runner: "1password", account: "operator@example.org · example.1password.com", vaults: ["Widget", "Shared"] });
+    m.opSignedIn(false);
+    const out = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "1password" });
+    expect(out.body).toMatchObject({ ok: false, reason: "signed-out" });
+    expect(out.body.message).toContain("run op signin");
+    expect(out.body.message).toContain("account is not signed in");
   });
 
   it("shows every problem project-config finds, at once", async () => {
