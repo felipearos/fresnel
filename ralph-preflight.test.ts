@@ -749,3 +749,149 @@ describe('the dotenv secrets runner', () => {
     expect(run.argv.some((l) => l.startsWith('claude '))).toBe(true);
   });
 });
+
+/**
+ * The 1password secrets runner at the supervisor (#166). A project whose
+ * variables live in one 1Password item names its vault and item, and
+ * `ralph.sh` runs every child under the real `secrets/onepassword-run.sh`,
+ * which reads the item through the host's `op` (a fake here). These pin what
+ * the swap must keep — the item's fields reach the session, a withheld one
+ * does not, no value lands in a log, no `doppler` is ever called — and what
+ * it adds: a locked or signed-out `op`, at start or mid-run, is a wait and
+ * never a stop, since it clears when the operator unlocks the app.
+ */
+describe('the 1password secrets runner', () => {
+  const INJECTED = 'withheld-value-0123456789';
+  const APP_URL = 'https://app.example.test';
+
+  /**
+   * A worktree configured for the 1password runner, and the item the fake
+   * `op` answers with, written OUTSIDE the worktree. The field names are the
+   * ones the fake `claude` already reports set or unset (the dotenv suite's),
+   * never their values. No envCheck, as in the dotenv suite: the fixture's
+   * check asks for the Doppler fixture's database variables.
+   */
+  const onePasswordWorktree = (withhold: string[]): { work: ReturnType<typeof scratchWorktree>; item: string } => {
+    const work = scratchWorktree();
+    const item = join(work.root, '..', 'op-item.json');
+    writeFileSync(
+      item,
+      JSON.stringify({
+        id: 'abc123',
+        title: 'acme-loop',
+        fields: [
+          { id: 'f1', label: 'DOTENV_APP_URL', type: 'STRING', value: APP_URL },
+          { id: 'f2', label: 'INJECTED_API_TOKEN', type: 'CONCEALED', value: INJECTED },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(work.root, '.ralph', 'config.json'),
+      JSON.stringify({
+        ...FIXTURE_CONFIG,
+        secrets: { runner: '1password', vault: 'acme-vault', item: 'acme-loop', withhold },
+        envCheck: [],
+      }),
+    );
+    return { work, item };
+  };
+
+  /** Every `doppler` call the fake recorded: `run …` or `secrets …`. */
+  const dopplerCalls = (argv: string[]): string[] => argv.filter((l) => l.startsWith('run ') || l.startsWith('secrets '));
+
+  /** Every `op item get` the fake recorded. */
+  const itemReads = (argv: string[]): string[] => argv.filter((l) => l.startsWith('op item get '));
+
+  /** Every file under the scratch worktree's `.ralph/logs`, with its text. */
+  const logTexts = (work: ReturnType<typeof scratchWorktree>): Array<[string, string]> => {
+    const logs = join(work.root, '.ralph', 'logs');
+    return readdirSync(logs, { recursive: true })
+      .map((name) => join(logs, String(name)))
+      .filter((path) => statSync(path).isFile())
+      .map((path) => [path, readFileSync(path, 'utf8')]);
+  };
+
+  it('hands the session the item fields, strips a withheld one, and logs neither value', () => {
+    // Control first: without the withhold, the item's token DOES reach the
+    // orchestrator, so the assertion below cannot pass merely because the
+    // wrapper never injected anything.
+    const control = onePasswordWorktree([...FIXTURE_CONFIG.secrets.withhold]);
+    const shown = runSupervisor(control.work, ['1'], { FAKE_OP_ITEM: control.item });
+    expect(shown.status).toBe(0);
+    expect(shown.argv).toContain('claude injected=set');
+    expect(shown.argv).toContain('claude dotenv-app-url=set');
+
+    const { work, item } = onePasswordWorktree([...FIXTURE_CONFIG.secrets.withhold, 'INJECTED_API_TOKEN']);
+    const run = runSupervisor(work, ['1'], { FAKE_OP_ITEM: item });
+    expect(run.status).toBe(0);
+    expect(run.argv).toContain('claude dotenv-app-url=set');
+    expect(run.argv).toContain('claude injected=');
+    expect(run.argv).not.toContain('claude injected=set');
+    // The children ran under the real wrapper, which read the named item.
+    expect(run.argv.some((l) => l.includes('ralph/secrets/onepassword.ts export acme-vault acme-loop'))).toBe(true);
+    expect(itemReads(run.argv)).toContain('op item get acme-loop --vault acme-vault --format json --reveal');
+    // A 1password project never asks Doppler for anything.
+    expect(dopplerCalls(run.argv)).toEqual([]);
+
+    // Neither value reaches the supervisor's output or any of the run's logs,
+    // asserted against logs that exist, so an empty directory cannot pass it.
+    const texts = logTexts(work);
+    expect(texts.some(([path]) => path.includes('supervisor-'))).toBe(true);
+    for (const value of [INJECTED, APP_URL]) {
+      expect(run.stdout).not.toContain(value);
+      expect(run.stderr).not.toContain(value);
+      for (const [path, text] of texts) expect(text, path).not.toContain(value);
+    }
+  });
+
+  it('waits on an op locked at start, then runs the turn once, never stopping', () => {
+    // The app still locked after a reboot: the first reads fail as a
+    // signed-out `op` does. The startup check must wait on them rather than
+    // stop on "development environment verification failed".
+    const { work, item } = onePasswordWorktree([...FIXTURE_CONFIG.secrets.withhold]);
+    const run = runSupervisor(work, ['1'], {
+      FAKE_OP_ITEM: item,
+      FAKE_OP_LOCKED_READS: '2',
+      RALPH_PREFLIGHT_RETRY_SECONDS: '1',
+    });
+
+    expect(run.status, run.stdout).toBe(0);
+    expect(run.stdout).not.toContain('development environment verification failed');
+    const waits = run.stdout.split('\n').filter((l) => l.includes('the secrets scope could not be read'));
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toContain('You are not currently signed in');
+    expect(run.stdout).toContain('the secrets scope reads again after');
+    expect(run.argv.filter((l) => l.includes('loop-state.ts record --event secrets-scope-wait'))).toHaveLength(1);
+    expect(run.argv.filter((l) => l.includes('loop-state.ts record') && l.includes('--stop failed'))).toHaveLength(0);
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
+    expect(dopplerCalls(run.argv)).toEqual([]);
+  });
+
+  it('waits on an op that locks again at the per-turn probe, then runs the turn', () => {
+    // Startup reads the item twice (its own scope wait and the environment
+    // verification); the turn's probe then fails twice and reads on the third.
+    const { work, item } = onePasswordWorktree([...FIXTURE_CONFIG.secrets.withhold]);
+    const run = runSupervisor(work, ['1'], {
+      FAKE_OP_ITEM: item,
+      FAKE_OP_LOCKED_AFTER: '2',
+      FAKE_OP_LOCKED_READS: '2',
+      RALPH_PREFLIGHT_RETRY_SECONDS: '1',
+    });
+
+    expect(run.status, run.stdout).toBe(0);
+    const waits = run.stdout.split('\n').filter((l) => l.includes('the secrets scope could not be read'));
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toContain('You are not currently signed in');
+    expect(waits[0]).toContain('the turn waits and tries again every 1s.');
+    // Wall-clock: two 1s retries take at least 2s, more on a loaded host.
+    const resumed = /the secrets scope reads again after (\d+)s — running the turn\./.exec(run.stdout);
+    expect(resumed, run.stdout).not.toBeNull();
+    expect(Number(resumed![1])).toBeGreaterThanOrEqual(2);
+    const records = run.argv.filter((l) => l.includes('loop-state.ts record --event secrets-scope-wait'));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toContain('--stage iteration');
+    expect(run.argv.filter((l) => l.includes('loop-state.ts record') && l.includes('--stop failed'))).toHaveLength(0);
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
+    expect(dopplerCalls(run.argv)).toEqual([]);
+  });
+});

@@ -239,6 +239,12 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // and it parses the file through `dotenv.ts` beside it.
     'secrets/dotenv.ts',
     'secrets/dotenv-run.sh',
+    // The 1password runner's source and its command wrapper (#166), real for
+    // the same reason: the wrapper is what `ralph.sh` runs every child under
+    // for a 1password project, and it reads the item through `onepassword.ts`
+    // beside it, which asks the fake `op` below.
+    'secrets/onepassword.ts',
+    'secrets/onepassword-run.sh',
     // The record a holding role's gate holds on (#771), run for real: what it
     // writes and clears is what the hold tests read back.
     'claims/gate-verdict-store.ts',
@@ -355,6 +361,32 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '  export NEXT_PUBLIC_SUPABASE_URL="${NEXT_PUBLIC_SUPABASE_URL-https://ovboxcgaezdrluuepdmg.supabase.co}"',
     '  exec "$@"; fi',
     'exit 0',
+  ]);
+  // The 1Password CLI (#166), recorded as `op <argv>` so a test can tell its
+  // calls from doppler's. `op item get <item> --vault <vault> --format json
+  // --reveal` answers with the JSON file FAKE_OP_ITEM names, and with `op`'s
+  // own not-found error when none is named. FAKE_OP_LOCKED_READS=<n> fails n
+  // of those reads the way a 1Password app still locked after a reboot does,
+  // after FAKE_OP_LOCKED_AFTER=<k> passing ones (default 0, so the first n),
+  // counted in a file: k=0 is a lock at start, k past the startup reads is a
+  // lock that came back mid-run. `op read` (a named secret, #759) finds no field.
+  const opReadsFile = join(root, 'op.reads');
+  writeExecutable(join(bin, 'op'), [
+    '#!/bin/sh',
+    `printf 'op %s\\n' "$*" >> ${JSON.stringify(argvFile)}`,
+    'if [ "$1 $2" = "item get" ]; then',
+    '  if [ -n "${FAKE_OP_LOCKED_READS:-}" ]; then',
+    `    reads=$(( $(cat ${JSON.stringify(opReadsFile)} 2>/dev/null || echo 0) + 1 ))`,
+    `    printf '%s' "$reads" > ${JSON.stringify(opReadsFile)}`,
+    '    if [ "$reads" -gt "${FAKE_OP_LOCKED_AFTER:-0}" ] && [ "$reads" -le $(( ${FAKE_OP_LOCKED_AFTER:-0} + FAKE_OP_LOCKED_READS )) ]; then',
+    '      echo "[ERROR] 2026/12/02 10:00:00 You are not currently signed in. Please run \\`op signin --help\\` for instructions" >&2; exit 1',
+    '    fi',
+    '  fi',
+    '  [ -n "${FAKE_OP_ITEM:-}" ] || { echo "[ERROR] 2026/12/02 10:00:00 \\"$3\\" isn\'t an item in the \\"$5\\" vault" >&2; exit 1; }',
+    '  cat "$FAKE_OP_ITEM"; exit 0',
+    'fi',
+    'echo "[ERROR] 2026/12/02 10:00:00 could not read secret \'$3\': isn\'t a field" >&2',
+    'exit 1',
   ]);
   // FAKE_SIGIL_ALTERNATE makes the iteration report blocked, then working, then
   // blocked… — the only shape that can tell a streak counter that resets from
