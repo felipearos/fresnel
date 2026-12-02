@@ -360,7 +360,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
         )}
 
         <div className="space-y-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Arms</p>
+          <p className="text-xs font-medium text-muted-foreground">Arms</p>
           {form.arms.map((arm, index) => (
             <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[10rem_12rem_1fr_auto]">
               <Field label="Name" problem={armIssues[index]?.name}>
@@ -394,7 +394,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
         <Collapsible open={judgingOpen || judgeProblem} onOpenChange={setJudgingOpen}>
           <CollapsibleTrigger className="group flex items-center gap-1.5 text-xs">
             <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-            <span className="font-medium uppercase tracking-wide text-muted-foreground">Judging &amp; limits</span>
+            <span className="font-medium text-muted-foreground">Judging &amp; limits</span>
             <span className="text-muted-foreground">{judgingSummary(form)}</span>
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 pt-3">

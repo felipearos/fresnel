@@ -27,7 +27,7 @@ function dayText(date: string): string {
   return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-const heading = "text-xs font-medium tracking-wide text-muted-foreground uppercase";
+const heading = "text-xs font-medium text-muted-foreground";
 
 function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: string[]; metric: SpendMetric }) {
   const valuesOf = (day: SpendDay) => (metric === "cost" ? day.cost : day.tokens);

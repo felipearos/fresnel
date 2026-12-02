@@ -257,7 +257,7 @@ function Readiness({ lines, action }: { lines: ReadinessLine[]; action?: (line: 
               <span className="mt-px block break-words text-muted-foreground">{line.reason}</span>
             </span>
             {fix ?? (
-              <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[line.tone])}>
+              <span className={cn("text-xs font-semibold", TONE_TEXT[line.tone])}>
                 {line.effect === "start-fixes" && line.state === "fail" ? "on start" : line.state}
               </span>
             )}
@@ -285,7 +285,7 @@ function GroupedReadiness({ lines, action }: { lines: ReadinessLine[]; action?: 
       {(["blocks", "advisory", "startFixes"] as const).map((key) =>
         groups[key].length === 0 ? null : (
           <section key={key} className="space-y-1.5" aria-label={GROUP_TITLES[key].title}>
-            <p className="flex items-baseline justify-between gap-2 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+            <p className="flex items-baseline justify-between gap-2 text-xs font-semibold text-muted-foreground">
               <span>{GROUP_TITLES[key].title}</span>
               <span className="font-normal tracking-normal normal-case">{GROUP_TITLES[key].hint}</span>
             </p>
@@ -485,7 +485,7 @@ function RosterPrCard({
           </p>
         </div>
         {(card.pr !== null || merged) && (
-          <span className={cn("border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase", BADGE_TONE[card.tone])}>
+          <span className={cn("border px-2 py-0.5 text-xs font-semibold", BADGE_TONE[card.tone])}>
             {PR_BADGE[state]}
           </span>
         )}
@@ -579,7 +579,7 @@ function CreateChecklist({
               {step.detail !== "" && <span className="mt-px block break-words text-muted-foreground">{step.detail}</span>}
             </span>
             {(step.state === "failed" ? fix?.(step.key) : null) ?? (
-              <span className={cn("text-[10px] font-semibold tracking-wide uppercase", TONE_TEXT[tone])}>{step.state}</span>
+              <span className={cn("text-xs font-semibold", TONE_TEXT[tone])}>{step.state}</span>
             )}
           </li>
         );
@@ -906,7 +906,7 @@ function AddAgentFlow({
                   <RolePicker role={role} counts={counts} onPick={setRole} />
                 </div>
                 <div className="border px-3 py-2.5 text-xs">
-                  <p className="mb-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">Create agent will make</p>
+                  <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Create agent will make</p>
                   <ul className="space-y-1 text-muted-foreground">
                     <li className="flex gap-2">
                       <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
@@ -1294,7 +1294,7 @@ function PendingAgentCard({
       </div>
       {cancelling ? (
         <div className="space-y-2 border px-3 py-2.5 text-xs">
-          <p className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+          <p className="text-xs font-semibold text-muted-foreground">
             {retiring ? "Retire" : "Cancel"} {agent.name} will
           </p>
           <ul className="space-y-0.5 text-muted-foreground">

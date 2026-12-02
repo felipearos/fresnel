@@ -159,7 +159,7 @@ function Kpi({ label, value, note, className }: { label: string; value: number; 
   return (
     <Card size="sm" className="gap-1">
       <CardHeader>
-        <CardDescription className="font-mono text-[10px] tracking-widest uppercase">{label}</CardDescription>
+        <CardDescription className="font-mono text-xs">{label}</CardDescription>
         <CardTitle className={cn("text-2xl tabular-nums", className)}>
           {value}
           {note && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{note}</span>}
@@ -351,7 +351,7 @@ export function Inbox({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: 
           <section key={group} className="space-y-1">
             <h3
               className={cn(
-                "flex items-center gap-2 font-mono text-[10px] tracking-widest text-muted-foreground uppercase",
+                "flex items-center gap-2 font-mono text-xs text-muted-foreground",
                 group === "needs-you" && count > 0 && "text-destructive",
               )}
             >
@@ -417,7 +417,7 @@ function TicketBar({ project }: { project: ProjectSummary }) {
           count === 0 ? null : <span key={label} className={color} style={{ width: `${(count / total) * 100}%` }} />,
         )}
       </div>
-      <p className="font-mono text-[10px] tracking-widest text-muted-foreground uppercase tabular-nums">
+      <p className="font-mono text-xs text-muted-foreground tabular-nums">
         {parts
           .filter(([, count]) => count > 0)
           .map(([label, count]) => `${count} ${label}`)
@@ -533,9 +533,9 @@ export function Matrix({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs:
   const header = (
     <TableHeader>
       <TableRow>
-        <TableHead className="font-mono text-[10px] tracking-widest uppercase">Project</TableHead>
+        <TableHead className="font-mono text-xs">Project</TableHead>
         {roles.map((role) => (
-          <TableHead key={role} className="font-mono text-[10px] tracking-widest uppercase">
+          <TableHead key={role} className="font-mono text-xs">
             {ROLE_TITLE[role]}
           </TableHead>
         ))}
@@ -655,9 +655,9 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
       <Table className="table-fixed">
         <TableHeader>
           <TableRow>
-            <TableHead className="w-44 font-mono text-[10px] tracking-widest uppercase">Project</TableHead>
+            <TableHead className="w-44 font-mono text-xs">Project</TableHead>
             {STAGE_COLUMNS.map((column) => (
-              <TableHead key={column} className="font-mono text-[10px] tracking-widest uppercase">
+              <TableHead key={column} className="font-mono text-xs">
                 {COLUMN_TITLE[column]}
               </TableHead>
             ))}
@@ -690,7 +690,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
           })}
         </TableBody>
       </Table>
-      <p className="font-mono text-[10px] tracking-widest text-muted-foreground uppercase">
+      <p className="font-mono text-xs text-muted-foreground">
         the agent on a ticket rides its chip · a dashed chip is held back · ● is the PR&apos;s checks · the agents under a
         project are on no ticket
       </p>
@@ -798,7 +798,7 @@ export function Timeline({
           </div>
         </div>
       )}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] tracking-widest text-muted-foreground uppercase">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
         {legend.map(([label, look]) => (
           <span key={label} className="inline-flex items-center gap-1.5">
             <span className={cn("block size-2.5", look)} />

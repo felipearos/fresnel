@@ -238,7 +238,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
         onSwitch={flip}
       />
 
-      <div className="border-t pt-4 text-xs font-medium tracking-wide text-muted-foreground uppercase">Rules · saved with the button below</div>
+      <div className="border-t pt-4 text-xs font-medium text-muted-foreground">Rules · saved with the button below</div>
 
       <ModeCards
         id="sentinel-mode"
@@ -299,7 +299,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
                 error={problems.minEvents}
                 onChange={(minEvents) => edit({ ...draft, minEvents })}
               />
-              <span className="pt-8 text-xs font-semibold text-muted-foreground uppercase">or</span>
+              <span className="pt-8 text-xs font-semibold text-muted-foreground">or</span>
               <UnitField
                 id="sentinel-min-users"
                 label="Or at least"

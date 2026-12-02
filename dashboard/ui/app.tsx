@@ -230,7 +230,7 @@ function Toned({ word }: { word: string }) {
 }
 
 const Label = ({ children }: { children: React.ReactNode }) => (
-  <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{children}</div>
+  <div className="text-xs font-medium text-muted-foreground">{children}</div>
 );
 
 /** A quiet key/value pair for the facts grid. */

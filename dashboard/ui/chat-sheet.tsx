@@ -181,7 +181,7 @@ function EmptyChat({ outline, disabled, onAsk }: { outline: SeedOutlineItem[]; d
       <p className="text-sm text-muted-foreground">Read-only: nothing you say here reaches the loop until you unblock it.</p>
       {outline.length > 0 && (
         <div className="space-y-1.5 rounded-lg border p-3 text-xs" data-chat-outline="">
-          <p className="font-medium tracking-wide text-muted-foreground uppercase">Sent with your first message</p>
+          <p className="font-medium text-muted-foreground">Sent with your first message</p>
           <ul className="space-y-1">
             {outline.map((item) => (
               <li key={item.section} className="flex items-start gap-1.5">

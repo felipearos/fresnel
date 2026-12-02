@@ -19,7 +19,7 @@ import { useSentinelPanel } from "./use-reads";
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
   <div className="space-y-2">
-    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <p className="text-xs font-medium text-muted-foreground">
       {title} · <span className="tabular-nums">{count}</span>
     </p>
     {count === 0 ? <Quiet>None.</Quiet> : children}

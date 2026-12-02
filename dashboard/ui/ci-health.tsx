@@ -43,7 +43,7 @@ const TONE_TEXT = {
 /** A section heading, in the weight the other panels use for one. */
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <div className="space-y-2">
-    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
+    <p className="text-xs font-medium text-muted-foreground">{title}</p>
     {children}
   </div>
 );
@@ -70,7 +70,7 @@ function Strip({ tiles }: { tiles: CiStripTile[] }) {
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       {tiles.map((tile) => (
         <div key={tile.key} className={cn("min-w-0 rounded-lg border p-3", TONE_FRAME[tile.tone])}>
-          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{tile.label}</p>
+          <p className="text-xs font-medium text-muted-foreground">{tile.label}</p>
           <p className="mt-1 flex items-baseline gap-1.5">
             <span
               className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[tile.tone])}
@@ -153,7 +153,7 @@ function Cases({ cases, more, repoUrl }: { cases: CiCaseView[]; more: number; re
                     {stateWord(entry.state)}
                   </Badge>
                   {entry.heldBy !== null && (
-                    <Badge variant="outline" className="ml-2 text-[10px] uppercase">
+                    <Badge variant="outline" className="ml-2 text-xs">
                       {entry.heldBy}
                     </Badge>
                   )}
@@ -200,7 +200,7 @@ function Parked({ entry, repoUrl }: { entry: CiParkedView; repoUrl: string | nul
         </span>
       )}
       {entry.heldBy !== null && (
-        <Badge variant="outline" className="text-[10px] uppercase">
+        <Badge variant="outline" className="text-xs">
           {entry.heldBy}
         </Badge>
       )}

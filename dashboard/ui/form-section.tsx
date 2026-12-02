@@ -43,7 +43,7 @@ export function FormSection({
       )}
     >
       <div>
-        <h3 id={heading} className="flex items-center gap-2 text-sm font-semibold tracking-wide uppercase">
+        <h3 id={heading} className="flex items-center gap-2 text-sm font-semibold">
           <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           {title}
           {help !== undefined && <HelpTip label={`About ${title}`}>{help}</HelpTip>}
