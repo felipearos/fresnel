@@ -268,6 +268,9 @@ describe("the showcase project's suggestions, inbox and proposals", () => {
   it("ranks suggestions on every signal the ranker has", () => {
     const view = demoEvalSuggestions(showcase);
     expect(view.suggestions.length).toBeGreaterThanOrEqual(20);
+    // A row's link opens the pull request in the repository the row names, a second repository's included.
+    for (const row of view.suggestions) expect(row.url).toBe(`https://github.com/${row.repo}/pull/${row.pr}`);
+    expect(new Set(view.suggestions.map((row) => row.repo)).size).toBeGreaterThan(1);
     expect(seen(view.suggestions.flatMap((row) => row.reasons.map((reason) => reason.signal)))).toEqual(seen(["blocked", "parked", "reverted", "reviewRounds", "doctor", "slow", "finishedByPerson"]));
     const scores = view.suggestions.map((row) => row.score);
     expect(scores).toEqual([...scores].sort((x, y) => y - x));

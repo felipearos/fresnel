@@ -18,6 +18,7 @@
  * of Node or Bun.
  */
 import { ControlRouteError, invalid, json, LOOP_NAME_SHAPE, readBody } from "../command-requests";
+import { DOCTOR_ACTIONS } from "../contracts";
 import { PROJECTIONS } from "../route-table";
 import { demoDoctor } from "./doctor";
 import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalSet, demoEvalSetCase, demoEvalSuggestions } from "./evals-pages";
@@ -143,6 +144,11 @@ async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequ
     case "GET /api/evals/patches":
       return json(demoEvalPatches(context));
     case "GET /api/evals/patch": {
+      // As the live route: each of the three names is one path segment, or the request is malformed.
+      for (const name of ["run", "case", "arm"]) {
+        const value = search.get(name);
+        if (value === null || value === "" || value.includes("/")) throw invalid(`'${name}' is required: one path segment`);
+      }
       // The relayed route's own projection over the patches view: a diff as text, or its 404.
       const projected = PROJECTIONS["eval-patch"](demoEvalPatches(context), { loop: "", search });
       if (!projected.found) return json({ error: projected.why ?? "no such patch" }, 404);
@@ -174,8 +180,12 @@ async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequ
       const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
       const loop = fields.loop;
       if (typeof loop !== "string" || loop === "") throw invalid("'loop' is required: name the loop whose plugins to diagnose");
+      const action = fields.action ?? "diagnose";
+      if (typeof action !== "string" || !(DOCTOR_ACTIONS as readonly string[]).includes(action)) {
+        throw invalid(`unknown doctor action '${String(action)}'; expected one of ${DOCTOR_ACTIONS.join(", ")}`);
+      }
       // A repair or Fix all would have to change the project: refused, as every write on these pages is.
-      if (fields.action !== undefined && fields.action !== "diagnose") break;
+      if (action !== "diagnose") break;
       if (!context.roster.some((entry) => entry.name === loop)) return json({ error: `no loop '${loop}'` }, 404);
       return json(demoDoctor(context, loop));
     }

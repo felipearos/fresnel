@@ -1097,8 +1097,10 @@ const follows = (loop: string, project: ClaudeAccountsTargetView): ClaudeAccount
 
 /**
  * `GET /api/claude-accounts`: the host's Claude accounts and which one each
- * loop runs on. The registry and the logins are the host's, so the accounts
- * are the same people on every project; what differs is the project's rule.
+ * loop runs on. The same few people appear on every project, but how many
+ * accounts are registered differs from project to project, the empty registry
+ * included: a real host has one registry, and the demo trades that for
+ * showing each state of the page.
  */
 export function demoClaudeAccounts(context: DemoPageContext): ClaudeAccountsView {
   const home = homeOf(context);

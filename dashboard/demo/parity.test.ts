@@ -247,6 +247,8 @@ describe("the demo covers the route table", () => {
     expect(diagnosis.plugins.some((plugin) => plugin.problem !== null)).toBe(true);
     expect((await doctor({ loop: "ada", action: "fix-all", plugin: "slack" })).status).toBe(501);
     expect((await doctor({ loop: "nobody" })).status).toBe(404);
+    expect((await doctor({ loop: "ada", action: "reboot" })).status).toBe(400);
+    expect((await shared(new Request(`${SHOWCASE}/evals/patch?run=${encodeURIComponent(patch.run)}`))).status).toBe(400);
     const quiet = await shared(new Request(`${BASE}/api/p/tiny-cli/doctor`, { method: "POST", body: JSON.stringify({ loop: LOOP }) }));
     expect(((await quiet.json()) as { plugins: unknown[] }).plugins).toEqual([]);
     expect((await shared(new Request(`${SHOWCASE}/chat`, { method: "POST", body: JSON.stringify({ loop: "nobody" }) }))).status).toBe(404);

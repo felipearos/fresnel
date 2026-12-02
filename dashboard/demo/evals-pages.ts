@@ -1111,11 +1111,13 @@ export function demoEvalSuggestions(context: DemoPageContext): EvalSuggestionsVi
     // The showcase walks every signal, alone and together; the first row carries all of them, one row none.
     const count = showcase ? (index === 0 ? SIGNALS.length : index === 25 ? 0 : 1 + (index % 4)) : 1 + drawOf(context, `suggestion-count:${index}`, 2);
     const reasons = Array.from({ length: count }, (_, n) => at(SIGNALS, index + n * (showcase ? 1 : 3)));
+    // Some of the showcase's merged work landed in a second repository; the row's link goes where the row says.
+    const repo = showcase && index % 8 === 5 ? `${ownerOf(context)}/acme-shared-ui` : context.repo;
     return {
-      repo: showcase && index % 8 === 5 ? `${ownerOf(context)}/acme-shared-ui` : context.repo,
+      repo,
       pr,
       title: at(SUGGESTION_TITLES, offset + index),
-      url: `https://github.com/${context.repo}/pull/${pr}`,
+      url: `https://github.com/${repo}/pull/${pr}`,
       mergedAt: agoOf(context, (1 + index * 2) * DAY + (index % 7) * HOUR + 20 * MINUTE),
       tickets: index % 5 === 3 ? [] : index % 5 === 1 ? [pr - 12, pr - 11] : [pr - 7],
       score: round2(reasons.reduce((sum, [, weight]) => sum + weight, 0) + (index % 3) * 0.25),
