@@ -105,6 +105,8 @@ interface RulesFake {
   configChanges?: "commit" | "pr";
   /** Both blocks there but switched off (`enabled: false`), as a disconnect leaves the sentinel's. */
   switchedOff?: boolean;
+  /** The switched-off sentinel's kept mode, when it is not the base one. */
+  offMode?: "observe" | "file";
   /** Why the push to the base branch is refused; it lands when unset. */
   baseRefused?: string;
   /** The open rules PR the fallback finds. */
@@ -122,6 +124,7 @@ const BASE_VERIFIER = { productionUrl: "https://p.example.com", deploy: { source
 /** An adapter whose every step answers in place, recording the commits made and the pushes tried. */
 function rulesDeps(fake: RulesFake = {}) {
   const calls: string[] = [];
+  const bodies: string[] = [];
   const config = {
     repo: "o/r",
     baseBranch: "main",
@@ -130,7 +133,7 @@ function rulesDeps(fake: RulesFake = {}) {
     ...(fake.unconnected === true
       ? {}
       : fake.switchedOff === true
-        ? { sentinel: { ...BASE_SENTINEL, enabled: false }, verifier: { ...BASE_VERIFIER, enabled: false } }
+        ? { sentinel: { ...BASE_SENTINEL, ...(fake.offMode === undefined ? {} : { mode: fake.offMode }), enabled: false }, verifier: { ...BASE_VERIFIER, enabled: false } }
         : { sentinel: BASE_SENTINEL, verifier: BASE_VERIFIER }),
     ...(fake.configChanges === undefined ? {} : { configChanges: fake.configChanges }),
   };
@@ -171,12 +174,13 @@ function rulesDeps(fake: RulesFake = {}) {
       if (branch === "main" && fake.baseRefused !== undefined) return Promise.resolve({ ok: false, why: fake.baseRefused });
       return done("");
     },
-    createPr: () => {
+    createPr: (pr: { body: string }) => {
       calls.push("pr");
+      bodies.push(pr.body);
       return fake.prFails === true ? Promise.resolve({ ok: false, why: "HTTP 502" }) : done("https://github.com/o/r/pull/9\n");
     },
   } as unknown as AgentsDeps["agents"];
-  return { deps: { agents } as AgentsDeps, calls };
+  return { deps: { agents } as AgentsDeps, calls, bodies };
 }
 
 const FILE = { ...SENTINEL_RULE_DEFAULTS, mode: "file" };
@@ -393,5 +397,17 @@ describe("connecting a new verifier or sentinel", () => {
       why: "the verifier is already set up on main; change where it looks by hand",
     });
     expect(verifier.calls.some((call) => call.startsWith("connect"))).toBe(false);
+  });
+
+  it("says a reconnect keeps the switched-off sentinel's rules, never that it starts in observe mode", async () => {
+    // A kept `mode: "file"` resumes ticket filing on merge: the PR must say so (#160).
+    const filing = rulesDeps({ switchedOff: true, offMode: "file" });
+    expect(await connectAgent(filing.deps, "sentinel", { reporter: {} }, "sent")).toMatchObject({ outcome: "proposed" });
+    expect(filing.bodies[0]).toContain("keeps its rules as they are, so it starts in `file` mode, filing tickets");
+    expect(filing.bodies[0]).not.toContain("left at its default");
+    // A new block still gets the default-rules wording.
+    const fresh = rulesDeps({ unconnected: true });
+    await connectAgent(fresh.deps, "sentinel", { reporter: {} }, "sent");
+    expect(fresh.bodies[0]).toContain("Every rule is left at its default, so it starts in observe mode.");
   });
 });

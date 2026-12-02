@@ -1598,14 +1598,23 @@ export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentine
   if (!edited.ok) return refused(edited.why);
   const stamp = now.toISOString().replace(/[-:.]/g, "");
   const rostered = (base.value.roster ?? []).some((entry) => entry.name === loop);
+  // A reconnect keeps the switched-off block's rules, mode included: a PR
+  // that called it "observe mode" over a kept `mode: "file"` would resume
+  // ticket filing under a description that says it cannot (#160).
+  const reconnect = kind === "sentinel" && block !== null;
+  const rules = reconnect
+    ? `. Switches it back on with the new connection and keeps its rules as they are, ` +
+      `so it starts in \`${block.mode ?? "observe"}\` mode${block.mode === "file" ? ", filing tickets for what it finds" : ""}.\n\n`
+    : ". Every rule is left at its default, so it starts in observe mode.\n\n";
   const pr: ConfigPr = {
     // A rules branch, so the sheet's open-PR lookup finds it and holds the next save until it merges.
     branch: kind === "verifier" ? deps.agents.verifierBranch(stamp) : deps.agents.sentinelBranch(stamp),
     title: `Ralph ${kind}: set up ${loop}`,
     body:
-      `Set up from the dashboard's ${kind === "verifier" ? "Verifier" : "Sentinel"} sheet. Adds the \`${kind}\` block to \`.ralph/config.json\`` +
+      `Set up from the dashboard's ${kind === "verifier" ? "Verifier" : "Sentinel"} sheet. ` +
+      (reconnect ? `Repoints the \`${kind}\` block in \`.ralph/config.json\`` : `Adds the \`${kind}\` block to \`.ralph/config.json\``) +
       (rostered ? "" : ` and \`${loop}\`'s roster entry with the ${kind} role`) +
-      ". Every rule is left at its default, so it starts in observe mode.\n\n" +
+      rules +
       `The ${kind} reads it once this merges into \`${base.value.baseBranch}\`.`,
   };
   const opened = await openConfigPr(deps, base.value, pr, edited.value);

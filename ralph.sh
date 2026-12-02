@@ -2439,8 +2439,10 @@ for role_secret in "$@"; do
         secret_value=""
         # Absent, but a token stored on this host may have been refused
         # (#160: a loose mode, bad JSON): keep that reason for the warning.
-        # Only that line — Doppler may print an update notice here too.
-        secret_refused="$(grep -m1 'stored on this host is refused' "$RALPH_SECRET_READ_ERRORS" 2>/dev/null | cut -c1-200)"
+        # Only that line — Doppler may print an update notice here too. No
+        # match is the ordinary absent case: `|| true` keeps it a success
+        # under pipefail, so an inherited errexit cannot stop the supervisor.
+        secret_refused="$({ grep -m1 'stored on this host is refused' "$RALPH_SECRET_READ_ERRORS" 2>/dev/null || true; } | cut -c1-200)"
         ;;
       4)
         secret_value=""
