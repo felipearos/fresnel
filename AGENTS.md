@@ -63,6 +63,8 @@ of the live loops, so it must also pass on a loaded machine.
 - `loop-state.ts`, `observe.ts`, `timeline.ts`, `runner-failure.ts` — durable
   state, observation and diagnostics, read by the dashboard over a process
   boundary.
+- `journal-cache.ts` — the observer's on-disk journal cache, keyed on the
+  resolved commit, so one read per commit serves every worktree's observer.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted

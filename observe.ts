@@ -2,7 +2,7 @@
 /** A read-only, operator-facing projection of one Ralph worktree. */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { journalBlockKind } from "./block-reason";
 import { leasePathFromGit, type ClaimLease } from "./claim-lease";
@@ -18,6 +18,7 @@ import {
   type TimelineEvent,
 } from "./timeline";
 import { journalLocation } from "./journal-home";
+import { journalCachePath, withJournalCache, type JournalRead } from "./journal-cache";
 import { JOURNAL_SIGNATURE, subjectLoop } from "./journal-entry";
 import { RALPH_HOME, projectRoot } from "./paths";
 import { loadProjectConfig } from "./project-config";
@@ -268,17 +269,20 @@ export function harnessJournalReader(
         maxBuffer: 16 * 1024 * 1024,
         env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
       });
-    const entries: JournalEntry[] = [];
-    try {
-      const names = git(["ls-tree", "--name-only", ref, `${dir.replace(/\/+$/, "")}/`])
+    // Everything this reader returns is read at one resolved commit: that
+    // commit keys the on-disk cache the other worktrees' observers share.
+    const readCommit = (commit: string): JournalRead => {
+      const entries: JournalEntry[] = [];
+      const names = git(["ls-tree", "--name-only", commit, `${dir.replace(/\/+$/, "")}/`])
         .split("\n")
         .filter((path) => /\/\d{8}T\d{6}Z-[^/]*\.md$/.test(path))
         .sort()
         .slice(-200);
-      if (names.length === 0) return entries;
+      // No journal yet is a complete answer at this commit, and cached as one.
+      if (names.length === 0) return { entries, complete: true };
       let output: string;
       try {
-        output = git(["cat-file", "--batch"], names.map((path) => `${ref}:${path}\n`).join(""));
+        output = git(["cat-file", "--batch"], names.map((path) => `${commit}:${path}\n`).join(""));
       } catch (error) {
         // A bounded batch may end midway through a later object. Keep its
         // complete prefix, as sequential reads kept entries before a failure.
@@ -306,26 +310,38 @@ export function harnessJournalReader(
       }
       const unsigned = entries.filter((entry) => !JOURNAL_SIGNATURE.test(entry.body));
       const key = (name: string) => `${repo}\0${ref}\0${dir}\0${name}`;
+      // A failed publisher lookup is retried on the next read, so it is not cached.
+      let complete = true;
       if (unsigned.some((entry) => !PUBLISHERS.has(key(entry.name)))) {
         try {
-          const publishers = journalPublishers(git, ref, dir, names.length);
+          const publishers = journalPublishers(git, commit, dir, names.length);
           // Remember every unsigned entry, the unattributable ones too: an
           // entry is never edited, so the commit that added it never changes,
           // and a redraw does not pay for the log again.
           for (const entry of unsigned) PUBLISHERS.set(key(entry.name), publishers.get(entry.name) ?? null);
         } catch {
           // Attribution is best effort: the entries themselves were read.
+          complete = false;
         }
       }
       for (const entry of unsigned) {
         const publisher = PUBLISHERS.get(key(entry.name));
         if (publisher) entry.loop = publisher;
       }
+      // A batch that stopped short (a missing object, a lazy fetch that
+      // failed) may read whole on the next try, so only a full one is cached.
+      return { entries, complete: complete && entries.length === names.length };
+    };
+    try {
+      // One cheap spawn: where the cache lives, and the commit the ref names.
+      const [commonDir = "", commit = ""] = git(["rev-parse", "--git-common-dir", `${ref}^{commit}`]).split("\n");
+      if (commonDir === "" || !/^[0-9a-f]{7,64}$/.test(commit)) throw new Error(`cannot resolve ${ref} in ${repo}`);
+      return withJournalCache(journalCachePath(resolve(repo, commonDir), ref, dir), commit, () => readCommit(commit));
     } catch (error) {
       // No harness repo, no origin/main, or no journal yet: current work remains visible.
       if (options.strict) throw error;
+      return [];
     }
-    return entries;
   };
 }
 

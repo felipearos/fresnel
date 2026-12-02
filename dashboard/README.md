@@ -267,8 +267,10 @@ as the open issues arrive, with the existing concurrency limit.
 Each observer reconciles only its selected worktree from the Git registry and
 reuses that worktree's timeline for presence, avoiding peer-log reads. Published
 journal history uses one listing and one `git cat-file --batch` call for up to
-200 entries. Reads stay bounded; an output-limit failure preserves complete
-entries captured before the limit.
+200 entries, once per journal commit across every observer: the first to see a
+commit caches what it read (`journal-cache.ts`), and the others pay one
+`git rev-parse` to find that cache. Reads stay bounded; an output-limit failure
+preserves complete entries captured before the limit.
 
 ## Projects
 
