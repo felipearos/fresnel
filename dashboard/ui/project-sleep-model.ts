@@ -146,15 +146,26 @@ export function whyHint(why: string): string | null {
  * One toggle's answer: ok only when the CLI ran and the project is now in the
  * state asked for. A view carrying a `problem` is a 200 the page must still
  * show as a failure, since the marker may not have been written.
+ *
+ * `wantedUntil` is the wake time a timed sleep sent. A sleep already standing
+ * is kept as it is, so an answer with another wake time (or none) means the
+ * one asked for was not set: changing it takes a wake first.
  */
 export function settleToggle(
   wanted: boolean,
   result: Result<ProjectSleepView | null, CommandError>,
+  wantedUntil: string | null = null,
 ): { ok: true } | { ok: false; message: string } {
   if (!result.ok) return { ok: false, message: noticeText(result.error) };
   const view = result.value;
   if (view === null) return { ok: false, message: noticeText(EMPTY_ANSWER) };
   if (view.problem !== null) return { ok: false, message: view.problem };
   if (view.asleep !== wanted) return { ok: false, message: `The project is still ${view.asleep ? "asleep" : "awake"}.` };
+  if (wantedUntil !== null && (view.until === null || Date.parse(view.until) !== Date.parse(wantedUntil))) {
+    return {
+      ok: false,
+      message: `The project was already asleep, ${view.until === null ? "with no wake time" : "with another wake time"}, and that sleep was kept. Wake it first to set a new wake time.`,
+    };
+  }
   return { ok: true };
 }

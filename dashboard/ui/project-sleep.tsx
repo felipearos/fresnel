@@ -127,7 +127,7 @@ export function ProjectSleepDialog({
     // Read again whatever the answer: a failed write may still have landed.
     refresh();
     onSettled?.();
-    const settled = settleToggle(true, result);
+    const settled = settleToggle(true, result, wake.until === null ? null : wake.until.toISOString());
     if (settled.ok) {
       sleptToast(project);
       close();

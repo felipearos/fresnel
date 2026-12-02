@@ -138,4 +138,16 @@ describe("one toggle's answer", () => {
     expect(settleToggle(true, { ok: true, value: null })).toMatchObject({ ok: false });
     expect(settleToggle(true, { ok: true, value: { ...AWAKE, problem: "no bun" } })).toEqual({ ok: false, message: "no bun" });
   });
+
+  it("fails a timed sleep when the standing sleep kept another wake time, or none", () => {
+    const until = "2026-12-07T11:00:00.000Z";
+    expect(settleToggle(true, { ok: true, value: { ...ASLEEP, until: "2026-12-07T11:00:00Z" } }, until)).toEqual({ ok: true });
+    expect(settleToggle(true, { ok: true, value: ASLEEP }, until)).toEqual({
+      ok: false,
+      message: "The project was already asleep, with no wake time, and that sleep was kept. Wake it first to set a new wake time.",
+    });
+    expect(settleToggle(true, { ok: true, value: { ...ASLEEP, until: "2026-12-08T11:00:00.000Z" } }, until)).toMatchObject({ ok: false });
+    // An untimed sleep over a timed one stays the idempotent no-op it was.
+    expect(settleToggle(true, { ok: true, value: { ...ASLEEP, until } })).toEqual({ ok: true });
+  });
 });
