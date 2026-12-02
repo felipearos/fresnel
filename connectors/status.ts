@@ -16,7 +16,7 @@ import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotI
 import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
-import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { connectorForSecret, legacySlackSettingsPath, readStoredSecret, storedTokenPath, type StoredTokenReading } from "./store";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
@@ -455,6 +455,25 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
   return { state: "not-connected", as: null, detail: `Sentry is configured but no token is stored (${users.map((user) => user.token).join(", ")})` };
 }
 
+async function posthogCheck(reads: Reads): Promise<Judgement> {
+  // Only the sentinel reads PostHog (#163), and only while it is switched on.
+  const sentinel = activeRole(sentinelRules(reads.config));
+  if (sentinel === null || sentinel.reporter.kind !== "posthog") return notChosen("the sentinel does not read PostHog");
+  const reporter = sentinel.reporter;
+  const as = `project ${reporter.project}${reporter.host !== null ? ` on ${reporter.host}` : ""}`;
+  const presence = await reads.secret(POSTHOG_TOKEN_ENV);
+  if (presence.kind === "present") {
+    return {
+      state: "connected",
+      as,
+      detail: `the sentinel reads PostHog and its token is stored${presence.onHost === true ? " on this host" : ""}`,
+      via: "sentinel",
+    };
+  }
+  if (presence.kind === "unread") return { state: "unknown", as: null, detail: `${POSTHOG_TOKEN_ENV} could not be read: ${presence.why}` };
+  return { state: "not-connected", as: null, detail: `PostHog is configured but no token is stored (${POSTHOG_TOKEN_ENV})` };
+}
+
 async function buildkiteCheck(reads: Reads): Promise<Judgement> {
   // The pipeline `bk-log.ts` reads logs from: exactly one required
   // `buildkite/<slug>` check, or none it can name.
@@ -590,6 +609,8 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
       return credentialCheck(reads, "jira");
     case "sentry-token":
       return sentryCheck(reads);
+    case "posthog-token":
+      return posthogCheck(reads);
     case "github-deployments": {
       const verifier = activeRole(verifierRules(config));
       if (verifier === null || verifier.deploy.source !== "github-deployments") return notChosen("the verifier does not read GitHub Deployments");

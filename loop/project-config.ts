@@ -2251,8 +2251,8 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
 /** A PostHog project id: digits only. */
 const POSTHOG_PROJECT_ID = /^[0-9]+$/;
 
-/** A reporter host: an http(s) URL with nothing past the root path. */
-function isReporterHost(value: unknown): boolean {
+/** A reporter host: an http(s) URL with nothing past the root path. The host store checks a typed one by the same rule. */
+export function isReporterHost(value: unknown): boolean {
   if (typeof value !== "string") return false;
   let url: URL;
   try {

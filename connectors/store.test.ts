@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectConfig, SentinelRules } from "../loop/project-config";
 import { seedOf } from "../reporter/contract";
+import { posthogEmulator } from "../reporter/posthog-emulator";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -101,6 +102,7 @@ function vendors(options: { scopes?: Record<string, string[]>; slack?: Record<st
 describe("connectors/store library", () => {
   it("maps every role secret to its connector and field", () => {
     expect(connectorForSecret("RALPH_SENTINEL_SENTRY_TOKEN")).toEqual({ connector: "sentry", field: "token" });
+    expect(connectorForSecret("RALPH_SENTINEL_POSTHOG_TOKEN")).toEqual({ connector: "posthog", field: "token" });
     expect(connectorForSecret("RALPH_VERIFIER_VERCEL_TOKEN")).toEqual({ connector: "vercel", field: "token" });
     expect(connectorForSecret("RALPH_BUILDKITE_READ_TOKEN")).toEqual({ connector: "buildkite", field: "token" });
     expect(connectorForSecret("RALPH_BUILDKITE_RETRY_TOKEN")).toEqual({ connector: "buildkite", field: "retryToken" });
@@ -279,6 +281,88 @@ describe("connectors/store CLI core", () => {
     expect(line.message).toContain("unproved");
     expect(output(run)).not.toContain(TOKEN);
     expect(readStoredToken("acme-app", "sentry", env).kind).toBe("ok");
+  });
+
+  describe("PostHog (#163)", () => {
+    const OWN_POSTHOG: SentinelRules = { ...OWN, reporter: { kind: "posthog", org: "", project: "4242", host: "https://eu.posthog.com", environment: null } };
+    const posthog = (env: Record<string, string>, stdin: unknown, overrides: Partial<StoreDeps> = {}) =>
+      deps(env, stdin, { fetcher: posthogEmulator(seedOf([])), loadRules: () => OWN_POSTHOG, ...overrides });
+
+    it("tests a read-only key against the project's own posthog sentinel block", async () => {
+      const seen: string[] = [];
+      const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN }, { fetcher: posthogEmulator(seedOf([]), seen) }));
+      expect(run.code).toBe(0);
+      const line = JSON.parse(run.stdout);
+      expect(line).toMatchObject({ ok: true, as: "project 4242 on https://eu.posthog.com" });
+      expect(line.message).toContain("PostHog token ok");
+      expect(seen.every((url) => url.startsWith("https://eu.posthog.com/"))).toBe(true);
+      expect(output(run)).not.toContain(TOKEN);
+    });
+
+    it("tests against a project named on stdin when the sentinel reads Sentry or nothing", async () => {
+      for (const own of [null, OWN]) {
+        const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN, project: "4242" }, { loadRules: () => own }));
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, as: "project 4242" });
+      }
+    });
+
+    it("saves a proved key 0600, never printing it, and says the project already reads it", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }));
+      expect(run.code).toBe(0);
+      expect(JSON.parse(run.stdout)).toMatchObject({ saved: true, as: "project 4242 on https://eu.posthog.com", configured: true });
+      expect(output(run)).not.toContain(TOKEN);
+      const path = storedTokenPath("acme-app", "posthog", env);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(readStoredToken("acme-app", "posthog", env)).toEqual({ kind: "ok", token: TOKEN });
+      expect(readStoredSecret("acme-app", "RALPH_SENTINEL_POSTHOG_TOKEN", env)).toEqual({ kind: "ok", token: TOKEN });
+
+      const fresh = await runStore(["save", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN, project: "4242" }, { loadRules: () => null }));
+      expect(JSON.parse(fresh.stdout)).toMatchObject({ saved: true, configured: false });
+
+      expect(JSON.parse((await runStore(["remove", "posthog", "--project", "acme-app"], posthog(env, ""))).stdout)).toEqual({ removed: true });
+      expect(readStoredToken("acme-app", "posthog", env)).toEqual({ kind: "not-connected" });
+    });
+
+    it("refuses an all-access key on test and save, naming the scope, and writes nothing", async () => {
+      const env = scratchEnv();
+      const fetcher = posthogEmulator(seedOf([], { scopes: ["*"] }));
+      for (const verb of ["test", "save"]) {
+        const run = await runStore([verb, "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }, { fetcher }));
+        expect(run.code).toBe(1);
+        const line = JSON.parse(run.stdout);
+        expect(line.ok).toBe(false);
+        expect(line.message).toContain("*");
+        expect(output(run)).not.toContain(TOKEN);
+      }
+      expect(existsSync(storedTokenPath("acme-app", "posthog", env))).toBe(false);
+    });
+
+    it("refuses a non-digit project, a bad host, a mismatch with the configured project, and no target", async () => {
+      const env = scratchEnv();
+      const word = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN, project: "acme-web" }, { loadRules: () => null }));
+      expect(word.code).toBe(1);
+      expect(JSON.parse(word.stdout).message).toContain("digits");
+      const path = await runStore(
+        ["test", "posthog", "--project", "acme-app"],
+        posthog(env, { token: TOKEN, project: "4242", host: "https://eu.posthog.com/api" }, { loadRules: () => null }),
+      );
+      expect(path.code).toBe(1);
+      expect(JSON.parse(path.stdout).message).toContain("'host'");
+      for (const stdin of [{ token: TOKEN, project: "77" }, { token: TOKEN, project: "4242" }]) {
+        const other = await runStore(["save", "posthog", "--project", "acme-app"], posthog(env, stdin));
+        expect(other.code).toBe(1);
+        expect(JSON.parse(other.stdout).message).toContain("already reads PostHog project 4242 on https://eu.posthog.com");
+        expect(output(other)).not.toContain(TOKEN);
+      }
+      expect(readStoredToken("acme-app", "posthog", env).kind).toBe("not-connected");
+      for (const own of [null, OWN]) {
+        const none = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }, { loadRules: () => own }));
+        expect(none.code).toBe(1);
+        expect(JSON.parse(none.stdout).message).toContain("no PostHog project");
+      }
+    });
   });
 
   it("answers usage with 64, and bad stdin without echoing it", async () => {

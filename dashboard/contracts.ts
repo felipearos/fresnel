@@ -2648,7 +2648,7 @@ export const QODO_NO_STEP = "does not mention qodo-review.ts";
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
-export const STORABLE_CONNECTOR_IDS = ["sentry", "vercel", "buildkite", "slack"] as const;
+export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "buildkite", "slack"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /**
