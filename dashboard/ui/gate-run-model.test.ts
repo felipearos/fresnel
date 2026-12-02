@@ -33,6 +33,9 @@ function run(overrides: Partial<GateRunView> = {}): GateRunView {
 
 const IDLE = { disabled: false, why: null, pending: false };
 
+// A stub formatter: the page passes its global-zone `tf.stamp`; the model only routes through it.
+const STAMP = (iso: string): string => `at ${iso}`;
+
 describe("gateRunStatus", () => {
   it("words and colours a timeout as its own outcome, not as a failure", () => {
     expect(gateRunStatus("timeout")).toEqual({ label: "Timed out", tone: "warn" });
@@ -57,15 +60,14 @@ describe("formatGateDuration", () => {
 
 describe("gateRunResult", () => {
   it("shows a finished run on its own gate only", () => {
-    expect(gateRunResult(run(), "lint")).toBeNull();
-    expect(gateRunResult(null, "test")).toBeNull();
-    // 15:00 UTC is 12:00 in Santiago (UTC-3 in November).
-    expect(gateRunResult(run(), "test")).toEqual({
+    expect(gateRunResult(run(), "lint", STAMP)).toBeNull();
+    expect(gateRunResult(null, "test", STAMP)).toBeNull();
+    expect(gateRunResult(run(), "test", STAMP)).toEqual({
       label: "Passed",
       tone: "good",
       exit: "exit 0",
       duration: "12.3 s",
-      started: "04-11-2026 12:00",
+      started: "at 2026-11-04T15:00:00.000Z",
       failed: false,
       error: null,
       output: "ok\n",
@@ -73,18 +75,22 @@ describe("gateRunResult", () => {
     });
   });
 
+  it("routes the start through the page's formatter and shows a dash for an unreadable one", () => {
+    expect(gateRunResult(run({ startedAt: "not a date" }), "test", STAMP)?.started).toBe("-");
+  });
+
   it("has no exit code or duration while running", () => {
-    const result = gateRunResult(run({ state: "running", durationMs: null, exitCode: null }), "test");
+    const result = gateRunResult(run({ state: "running", durationMs: null, exitCode: null }), "test", STAMP);
     expect(result).toMatchObject({ label: "Running", exit: null, duration: null });
   });
 
   it("says a timed-out run was stopped at its limit", () => {
-    const result = gateRunResult(run({ state: "timeout", exitCode: null, durationMs: 600_010 }), "test");
+    const result = gateRunResult(run({ state: "timeout", exitCode: null, durationMs: 600_010 }), "test", STAMP);
     expect(result).toMatchObject({ label: "Timed out", tone: "warn", exit: "stopped after 10 min" });
   });
 
   it("carries a spawn error and a failed run's missing exit code", () => {
-    const result = gateRunResult(run({ state: "failed", exitCode: null, error: "spawn ENOENT" }), "test");
+    const result = gateRunResult(run({ state: "failed", exitCode: null, error: "spawn ENOENT" }), "test", STAMP);
     expect(result).toMatchObject({ label: "Failed", exit: "no exit code", error: "spawn ENOENT" });
   });
 });
@@ -153,7 +159,7 @@ describe("gateRunFailed", () => {
 describe("a stopped run", () => {
   it("says it was stopped from the page, and is no failure", () => {
     const stopped = run({ state: "stopped", exitCode: null, durationMs: 4_000 });
-    expect(gateRunResult(stopped, "test")).toMatchObject({ label: "Stopped", exit: "stopped from the page", failed: false });
+    expect(gateRunResult(stopped, "test", STAMP)).toMatchObject({ label: "Stopped", exit: "stopped from the page", failed: false });
     expect(gateRunFailed(stopped)).toBe(false);
   });
 });
@@ -175,10 +181,10 @@ describe("Run all", () => {
     });
 
   it("gives every gate of the run its own step, and the output to the gate it is on", () => {
-    expect(gateRunResult(all(), "lint")).toMatchObject({ label: "Passed", exit: "exit 0", duration: "2.0 s", output: "" });
-    expect(gateRunResult(all(), "test")).toMatchObject({ label: "Running", exit: null, output: expect.stringContaining("--- test") });
-    expect(gateRunResult(all(), "build")).toMatchObject({ label: "Queued", exit: null, duration: null, started: null });
-    expect(gateRunResult(all(), "deploy")).toBeNull();
+    expect(gateRunResult(all(), "lint", STAMP)).toMatchObject({ label: "Passed", exit: "exit 0", duration: "2.0 s", output: "" });
+    expect(gateRunResult(all(), "test", STAMP)).toMatchObject({ label: "Running", exit: null, output: expect.stringContaining("--- test") });
+    expect(gateRunResult(all(), "build", STAMP)).toMatchObject({ label: "Queued", exit: null, duration: null, started: null });
+    expect(gateRunResult(all(), "deploy", STAMP)).toBeNull();
   });
 
   it("lets a gate the run will reach read its step rather than wait", () => {
@@ -199,8 +205,8 @@ describe("Run all", () => {
       ],
     });
     expect(gateRunAllSummary(failed)).toBe("Run all: 1 of 3 passed, failed at test");
-    expect(gateRunResult(failed, "build")).toMatchObject({ label: "Skipped", failed: false });
-    expect(gateRunResult(failed, "test")).toMatchObject({ failed: true });
+    expect(gateRunResult(failed, "build", STAMP)).toMatchObject({ label: "Skipped", failed: false });
+    expect(gateRunResult(failed, "test", STAMP)).toMatchObject({ failed: true });
   });
 });
 

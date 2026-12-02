@@ -587,7 +587,7 @@ function pullStateAt(ticket: Ticket, at: number): PullState | null {
   return "testing";
 }
 
-const utcDay = (iso: string): string => iso.slice(0, 10);
+const utcDay = (iso: string): string => iso.slice(0, 10); // time-format: utc-day key — simulated data keyed by UTC day, never shown
 /** When the verifier finishes a merge's check-in at `hours` after its deploy: the minute of work the loop shows, then its result. */
 
 /**

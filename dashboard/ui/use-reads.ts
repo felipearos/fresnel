@@ -60,6 +60,7 @@ import type {
 import type { HarnessCatalogView, LineupRead, ModelUpdatesView } from "../../lineup/contracts";
 import { isIntakeSurface, isRemote } from "./api";
 import { browserTimeZone, effectiveTimeZone } from "./host-settings-model";
+import { timeFormat, type TimeFormat } from "./time-format";
 import { bindLiveStream, type LiveReads, type LiveSource, type LiveStatus, type LiveStream } from "./live-stream";
 import { bindLoopControl, createControlsFallback } from "./loop-control";
 import { pageReads } from "./page-reads";
@@ -476,6 +477,16 @@ export function useTimeZone(): string {
   const { read } = useHostSettings();
   const stored = read.state === "loading" ? undefined : read.data?.timeZone;
   return effectiveTimeZone(stored, browserTimeZone());
+}
+
+/**
+ * The page's time formatter (#135), bound to the effective zone above: every
+ * absolute stamp a page shows goes through it, so all pages agree on the zone.
+ * Memoised on the zone, so the `Intl` formats are built once, not per render.
+ */
+export function useTimeFormat(): TimeFormat {
+  const zone = useTimeZone();
+  return useMemo(() => timeFormat(zone), [zone]);
 }
 
 export const useProjectsHealth = (selected: string): Polled<ProjectsHealthView> => usePolled(projectsHealthRead(selected));

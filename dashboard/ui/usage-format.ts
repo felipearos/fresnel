@@ -1,9 +1,16 @@
+// Built once: Intl.NumberFormat rather than Number#toLocaleString, so the
+// time-format guard can ban toLocaleString outright (syntax cannot tell a
+// Date receiver from a number).
+const usd3 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const usd2 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const usdWhole = new Intl.NumberFormat();
+
 export function usd(value: number): string {
   if (value === 0) return "$0.000";
   if (value > 0 && value < 0.0005) return "<$0.001";
-  if (value < 1) return `$${value.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`;
-  if (value < 10_000) return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `$${Math.round(value).toLocaleString()}`;
+  if (value < 1) return `$${usd3.format(value)}`;
+  if (value < 10_000) return `$${usd2.format(value)}`;
+  return `$${usdWhole.format(Math.round(value))}`;
 }
 
 const TOKEN_UNITS = [

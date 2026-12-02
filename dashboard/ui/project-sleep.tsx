@@ -21,7 +21,7 @@ import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
 import { asleepLine, settleToggle, SLEEP_EXPLANATION, sleepBody, sleepState, WAKE_BODY, whyHint } from "./project-sleep-model";
 import { toast } from "./toast";
-import { useProjectSleep } from "./use-reads";
+import { useProjectSleep, useTimeFormat } from "./use-reads";
 
 /** A project's sleep as the rail and the floor know it: asleep since when and why, null awake, undefined unread. */
 export type KnownSleep = { since: string; why: string | null } | null | undefined;
@@ -146,9 +146,10 @@ export async function wakeProject(project: string, refresh: () => void): Promise
 }
 
 export function ProjectSleepToggle({ project }: { project: string }) {
+  const tf = useTimeFormat();
   const { read, refresh } = useProjectSleep(project);
   const sleeps = useProjectSleeps();
-  const state = sleepState(read);
+  const state = sleepState(read, tf.stamp);
   const { disabled, why } = useCommandAvailability("/api/sleep");
   const [confirming, setConfirming] = useState(false);
   const [waking, setWaking] = useState(false);
@@ -213,8 +214,9 @@ export function ProjectSleepMenuItems({
   onSleep: () => void;
   onWake: (refresh: () => void) => void;
 }) {
+  const tf = useTimeFormat();
   const { read, refresh } = useProjectSleep(project);
-  const state = sleepState(read);
+  const state = sleepState(read, tf.stamp);
   const { disabled, why } = useCommandAvailability("/api/sleep");
   // The remote page reads nothing here and offers nothing: the route is local only.
   if (disabled) return null;
@@ -249,6 +251,7 @@ export function ProjectSleepMenuItems({
  * known, nor on the remote page, whose sleep route is local only.
  */
 export function ProjectSleepButton({ project }: { project: string }) {
+  const tf = useTimeFormat();
   const sleeps = useProjectSleeps();
   const known = sleeps.of(project);
   const { disabled } = useCommandAvailability("/api/sleep");
@@ -258,7 +261,7 @@ export function ProjectSleepButton({ project }: { project: string }) {
   if (known !== null) {
     return (
       <span className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 text-xs text-status-info" title={asleepLine(known)}>
+        <span className="inline-flex items-center gap-1 text-xs text-status-info" title={asleepLine(known, tf.stamp)}>
           <Moon aria-hidden className="size-3" />
           Asleep
         </span>
@@ -291,7 +294,8 @@ export function ProjectSleepButton({ project }: { project: string }) {
 
 /** The strip under the top bar while the project sleeps; nothing otherwise. */
 export function ProjectSleepBanner({ project }: { project: string }) {
-  const state = sleepState(useProjectSleep(project).read);
+  const tf = useTimeFormat();
+  const state = sleepState(useProjectSleep(project).read, tf.stamp);
   if (state.kind !== "asleep") return null;
   return (
     <div

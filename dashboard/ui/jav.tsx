@@ -36,7 +36,7 @@ import {
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import { DirtyNote, SaveBanner } from "./rules-ui";
 import type { CommandError } from "./command-model";
-import { useJav } from "./use-reads";
+import { useJav, useTimeFormat } from "./use-reads";
 
 type SaveState =
   | { kind: "idle" }
@@ -59,6 +59,7 @@ export function JavSettings({
   intake?: { untriaged: number | null; triagers: readonly string[] };
   onDirtyChange?: (dirty: number) => void;
 } = {}) {
+  const tf = useTimeFormat();
   // The read goes through the store (#614); the save goes through the command module (#621).
   const jav = useJav();
   const read = jav.read.state === "loading" ? null : jav.read.data;
@@ -145,7 +146,7 @@ export function JavSettings({
   return (
     <div className="space-y-6">
       {save.kind === "saved" && !dirty && (
-        <SaveBanner notice={{ tone: "good", text: `Saved at ${save.at.toLocaleTimeString()}. Loops use it from their next ticket.` }} />
+        <SaveBanner notice={{ tone: "good", text: `Saved at ${tf.timeSeconds(save.at)}. Loops use it from their next ticket.` }} />
       )}
       {read.problems.length > 0 && !dirty && !pending && (
         <Alert variant="destructive" className="bg-transparent">

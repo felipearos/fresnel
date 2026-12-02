@@ -86,6 +86,7 @@ import { api } from "./api";
 import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText } from "./command-model";
 import { RELAY_QUEUED } from "./remote-model";
+import { useTimeFormat } from "./use-reads";
 import {
   type Tone,
   TONE_TEXT,
@@ -165,6 +166,7 @@ function Gates({
   onArm: (phase: Phase) => void;
   onDisarm: (phase: Phase) => void;
 }) {
+  const tf = useTimeFormat();
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Ask me before">
       <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -181,7 +183,7 @@ function Gates({
             type="button"
             aria-pressed={gate !== undefined}
             disabled={busy}
-            title={gate ? (gate.why ?? `asking since ${new Date(gate.since).toLocaleString()}`) : `Ask before ${phase}`}
+            title={gate ? (gate.why ?? `asking since ${tf.stamp(gate.since)}`) : `Ask before ${phase}`}
             onClick={() => (gate ? onDisarm(phase) : onArm(phase))}
             className={cn(
               "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
@@ -201,8 +203,9 @@ function Gates({
 
 /** An instant's age for a notice's title row. */
 function Age({ iso }: { iso: string }) {
+  const tf = useTimeFormat();
   return (
-    <span className="text-muted-foreground tabular-nums" title={new Date(iso).toLocaleString()}>
+    <span className="text-muted-foreground tabular-nums" title={tf.stamp(iso)}>
       {ageOf(iso, Date.now())}
     </span>
   );
@@ -720,6 +723,7 @@ export function Controls({
   children: React.ReactNode;
 }) {
   const [state, dispatch] = useReducer(controlsReducer, initial, initialControls);
+  const tf = useTimeFormat();
   const { pending, confirm, why, checkout, recovery, last, lastBody, queued } = state;
   // Every Controls route is a relayed one, so `/api/control`'s lock is theirs.
   const command = useCommand("/api/control");
@@ -1230,7 +1234,7 @@ export function Controls({
                   </span>
                   {claim.title && <span className="min-w-0 truncate">{claim.title}</span>}
                   <span className="text-xs text-muted-foreground">
-                    {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim)}
+                    {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim, tf)}
                   </span>
                 </span>
                 <Button
@@ -1513,6 +1517,7 @@ function CommandNotice({
  */
 function ChannelNotices({ status, present }: { status: ControlView; present: boolean }) {
   const { channel, stop } = status;
+  const tf = useTimeFormat();
   return (
     <>
       {present && channel.state === "degraded" && (
@@ -1523,7 +1528,7 @@ function ChannelNotices({ status, present }: { status: ControlView; present: boo
           meta={
             <>
               {channel.since && <Age iso={channel.since} />}
-              {channel.retryAt && <Chip>retrying {new Date(channel.retryAt).toLocaleTimeString()}</Chip>}
+              {channel.retryAt && <Chip>retrying {tf.timeSeconds(channel.retryAt)}</Chip>}
             </>
           }
           hint="Commands sent now are deferred until the channel recovers."

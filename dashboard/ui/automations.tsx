@@ -97,7 +97,7 @@ import {
 import { Quiet } from "./label";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot } from "./shell-parts";
-import { useAutomations, useProjects } from "./use-reads";
+import { useAutomations, useProjects, useTimeFormat } from "./use-reads";
 
 const SAVE = "/api/automations";
 const REMOVE = "/api/automations/remove";
@@ -435,13 +435,8 @@ function RunStatsCards({ runs, nowMs }: { runs: AutomationRunView[]; nowMs: numb
   );
 }
 
-const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const dateOf = (iso: string): string => {
-  const at = Date.parse(iso);
-  return Number.isNaN(at) ? iso : DATE.format(at);
-};
-
 function RunsTable({ runs }: { runs: AutomationRunView[] }) {
+  const tf = useTimeFormat();
   if (runs.length === 0) return <Quiet>No runs yet.</Quiet>;
   return (
     <Table>
@@ -461,7 +456,7 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
                 Run #{run.number}
                 {run.trigger === "manual" && <span className="ml-1.5 text-xs font-normal text-muted-foreground">manual</span>}
               </div>
-              <div className="text-xs text-muted-foreground">{dateOf(run.startedAt ?? run.scheduledFor)}</div>
+              <div className="text-xs text-muted-foreground">{tf.dayTime(run.startedAt ?? run.scheduledFor)}</div>
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>

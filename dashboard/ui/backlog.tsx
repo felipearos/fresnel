@@ -37,6 +37,7 @@ import { issueHref, issueRef } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
 import { PanelLink } from "./panel-link";
 import { Tip } from "./tip";
+import { useTimeFormat } from "./use-reads";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import {
@@ -232,9 +233,8 @@ const Quiet = ({ children }: { children: React.ReactNode }) => (
 
 /** The backlog below is the last census that read; its reason shows on hover. */
 function StaleNote({ frontier }: { frontier: FrontierRead }) {
-  const note = staleNote(frontier, (iso) =>
-    new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-  );
+  const tf = useTimeFormat();
+  const note = staleNote(frontier, (iso) => tf.time(iso));
   if (note === null) return null;
   return (
     <Tip content={frontier.problem ?? "no reason was reported"}>
@@ -1192,6 +1192,7 @@ export function Backlog({
   const ids = useId();
   const anchor = (target: string) => `${ids}-${target}`;
   const [jump, setJump] = useState<string | null>(null);
+  const tf = useTimeFormat();
   clock.jump = jump === null ? null : anchor(jump);
   useEffect(() => {
     if (jump === null) return;
@@ -1256,7 +1257,7 @@ export function Backlog({
           </div>
           <div className="flex items-center gap-3">
             {frontier && (
-              <Tip content={new Date(frontier.readAt).toLocaleString()}>
+              <Tip content={tf.stamp(frontier.readAt)}>
                 <p className="text-xs text-muted-foreground">read {relative(frontier.readAt, nowMs)}</p>
               </Tip>
             )}

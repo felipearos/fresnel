@@ -64,7 +64,7 @@ import {
   type SpentAlert,
 } from "./claude-accounts-model";
 import { Dot, TONE_TEXT } from "./shell-parts";
-import { useClaudeAccounts } from "./use-reads";
+import { useClaudeAccounts, useTimeFormat } from "./use-reads";
 
 const PATH = "/api/claude-accounts";
 /** How long a "Saved" line and its Undo stay on a row. */
@@ -288,6 +288,7 @@ function AssignmentRow({
   now: number;
   refresh: () => void;
 }) {
+  const tf = useTimeFormat();
   const accounts = view.accounts;
   const initial = formFromTarget(state, loop, own, accounts);
   const [form, setForm] = useState<RowForm>(initial);
@@ -339,8 +340,8 @@ function AssignmentRow({
     setSaid(answer !== null && answer.ok ? { ok: true, text: "Undone" } : answer);
   };
   const picked = isPicked(form);
-  // A short local time: the full one is the line's title, and the Accounts tab says how long is left.
-  const current = state === null ? null : choiceLine(state.choice, (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  // A short time in the global zone: the full one is the line's title, and the Accounts tab says how long is left.
+  const current = state === null ? null : choiceLine(state.choice, (iso) => tf.time(iso));
   const disabled = command.disabled || command.pending;
   const options = accountOptions(accounts, loop, { project: view.project, self: state, detected: view.detected, now });
   return (
@@ -495,6 +496,7 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
 }
 
 function AccountRow({ project, account, view, now, refresh }: { project: string; account: ClaudeAccountView; view: ClaudeAccountsView; now: number; refresh: () => void }) {
+  const tf = useTimeFormat();
   const command = useAccountsCommand(project, refresh);
   const [said, setSaid] = useState<Said>(null);
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -587,7 +589,7 @@ function AccountRow({ project, account, view, now, refresh }: { project: string;
                 Out of usage · resets in {timeLeft(account.limitedUntil!, now)}
               </span>
               <div className="text-muted-foreground">
-                {new Date(account.limitedUntil!).toLocaleString()}
+                {tf.stamp(account.limitedUntil!)}
                 {waiting.length > 0 && ` · ${waiting.join(", ")} waiting`}
               </div>
             </div>

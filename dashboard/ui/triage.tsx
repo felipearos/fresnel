@@ -11,9 +11,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
 import { bucketTone, triagePanel, triageWaiting, type TriagerRow } from "./triage-model";
+import { useTimeFormat } from "./use-reads";
 
 /** The units one triager has decided, newest first. */
 function Units({ row, repoUrl }: { row: TriagerRow; repoUrl: string | null }) {
+  const tf = useTimeFormat();
   if (row.units.length === 0) return <Quiet>No units applied yet.</Quiet>;
   return (
     <ul className="divide-y">
@@ -26,9 +28,9 @@ function Units({ row, repoUrl }: { row: TriagerRow; repoUrl: string | null }) {
           {unit.at && (
             <span
               className="ml-auto text-xs tabular-nums text-muted-foreground"
-              title={new Date(unit.at).toLocaleString()}
+              title={tf.stamp(unit.at)}
             >
-              {new Date(unit.at).toLocaleDateString()}
+              {tf.date(unit.at)}
             </span>
           )}
         </li>

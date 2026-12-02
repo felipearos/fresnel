@@ -20,6 +20,7 @@ import {
   type AutomationSpecView,
   type AutomationView,
 } from "../contracts";
+import { browserTimeZone } from "./host-settings-model";
 
 /** A run's colour, in the shell's tone names (`shell-parts.tsx`'s `Tone`, which a node test cannot import). */
 export type RunTone = "good" | "warn" | "bad" | "info" | "neutral";
@@ -316,7 +317,7 @@ export function runStats(runs: readonly AutomationRunView[], nowMs: number): Run
 /* ------------------------------------------------------------ the dialog */
 
 /** The browser's own timezone: the operator's wall clock, not one deployment's. */
-export const DEFAULT_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+export const DEFAULT_TIMEZONE = browserTimeZone();
 
 export const GRACE_OPTIONS = [
   { minutes: 15, label: "15 minutes" },

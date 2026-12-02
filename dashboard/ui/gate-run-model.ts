@@ -5,7 +5,6 @@
  * state the server can answer is tested without React.
  */
 import type { GateRunStepState, GateRunStepView, GateRunView } from "../contracts";
-import { chileDateTime } from "./chile-time";
 
 /** The shell's tone words; kept as a local union so this module stays free of React. */
 export type GateRunTone = "good" | "warn" | "bad" | "info";
@@ -79,7 +78,7 @@ const settledStep = (state: GateRunStepState): boolean => state !== "running" &&
  * gate's. A Run all is every listed gate's: each row reads its own step, and
  * the output (one tail for the whole run) shows on the row the run is on.
  */
-export function gateRunResult(run: GateRunView | null, gate: string): GateRunResult | null {
+export function gateRunResult(run: GateRunView | null, gate: string, format: (iso: string) => string): GateRunResult | null {
   if (run === null) return null;
   const step: GateRunStepView | undefined = run.sequence?.find((entry) => entry.gate === gate);
   if (step === undefined && run.gate !== gate) return null;
@@ -92,7 +91,7 @@ export function gateRunResult(run: GateRunView | null, gate: string): GateRunRes
     ...gateRunStatus(state),
     exit: settled ? exitWords(state, exitCode, run.limitMs) : null,
     duration: !settled || durationMs === null ? null : formatGateDuration(durationMs),
-    started: state === "queued" || state === "skipped" ? null : chileDateTime(run.startedAt),
+    started: state === "queued" || state === "skipped" ? null : startedOn(run.startedAt, format),
     failed: state === "failed" || state === "timeout",
     error: own ? run.error : null,
     output: own ? run.output : "",
@@ -132,6 +131,11 @@ export function gateRunAvailability(
 /** The page re-reads only while a run is in flight; a settled one never changes again. */
 export function keepPolling(run: GateRunView | null): boolean {
   return run !== null && run.state === "running";
+}
+
+/** The start stamp in the page's formatter (the global zone); a missing or unreadable one is a dash. */
+function startedOn(startedAt: string | null, format: (iso: string) => string): string {
+  return startedAt === null || !Number.isFinite(Date.parse(startedAt)) ? "-" : format(startedAt);
 }
 
 /** A run in flight's clock, `m:ss` since it started, ticking on the page. */
