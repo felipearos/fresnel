@@ -55,7 +55,6 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -286,7 +285,18 @@ function StageText({
   );
 }
 
-function Iteration({ entry }: { entry: DashboardLoop["iteration"] }) {
+/** `placeholder` draws an empty bar under a missing iteration, so a card without one keeps its neighbours' height. */
+function Iteration({ entry, placeholder = false }: { entry: DashboardLoop["iteration"]; placeholder?: boolean }) {
+  if (!entry && placeholder) {
+    return (
+      <div className="space-y-2">
+        <div className="text-sm">
+          <Absent />
+        </div>
+        <Progress value={0} className="h-1.5" />
+      </div>
+    );
+  }
   if (!entry) return <Absent />;
   if (entry.max === null) return <span className="tabular-nums">{entry.index}</span>;
   return (
@@ -320,6 +330,41 @@ function StopReason({ reason, action = null }: { reason: NonNullable<DashboardLo
         <p>{reason.why}</p>
         <p className="text-xs tabular-nums">{new Date(reason.at).toLocaleString()}</p>
         {action}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * A card's stop reason, two lines in the slot the live reading holds: a
+ * stopped loop's "last seen" says nothing useful, and stacking the full
+ * reason under it made that card taller than its row. The full text is on
+ * hover and on the loop page.
+ */
+function CardStopReason({ reason, action = null }: { reason: NonNullable<DashboardLoop["stopReason"]>; action?: React.ReactNode }) {
+  const Icon = STOP_ICON[reason.kind];
+  const tone = toneOf(reason.kind);
+  const at = new Date(reason.at);
+  return (
+    <Alert
+      variant={reason.kind === "failed" ? "destructive" : "default"}
+      className="px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]"
+      title={`${reason.why}\n${at.toLocaleString()}`}
+    >
+      <Icon className={TONE_TEXT[tone]} />
+      <AlertTitle className="line-clamp-none">
+        <div className="flex min-w-0 items-center gap-2">
+          <Badge variant="outline" className={cn("capitalize", TONE_TEXT[tone])}>
+            {reason.kind}
+          </Badge>
+          <span className="truncate text-xs font-normal text-muted-foreground tabular-nums">
+            {at.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+          </span>
+          {action && <span className="ml-auto shrink-0">{action}</span>}
+        </div>
+      </AlertTitle>
+      <AlertDescription className="text-foreground">
+        <span className="block w-full truncate">{reason.why}</span>
       </AlertDescription>
     </Alert>
   );
@@ -639,15 +684,15 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
       to="/p/$project/loops/$name"
       params={{ project, name: entry.loop }}
       onClick={scrollTopOnPlainClick}
-      className="group block rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      className="group block h-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <div
         className={cn(
-          "rounded-xl border border-border bg-card transition-colors group-hover:border-foreground/30",
+          "h-full rounded-xl border border-border bg-card transition-colors group-hover:border-foreground/30",
           !entry.present && "opacity-70",
         )}
       >
-        <Card className="relative z-10 gap-5 border-0 bg-transparent py-5 shadow-none">
+        <Card className="relative z-10 h-full gap-5 border-0 bg-transparent py-5 shadow-none">
           <CardHeader className="grid-cols-[auto_1fr_auto] px-5">
             <Blobatar
               name={entry.loop}
@@ -678,10 +723,26 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                   <div className="mb-1.5">
                     <Label>Iteration</Label>
                   </div>
-                  <Iteration entry={entry.iteration} />
+                  <Iteration entry={entry.iteration} placeholder />
                 </div>
 
-                {entry.presence && <Reading presence={entry.presence} compact showPhase={panels.phases} />}
+                {/* Every card keeps the same rows in the same order so a row of cards lines up: a
+                    stopped loop's reason takes the live reading's slot rather than stacking below. */}
+                {entry.stopReason ? (
+                  <CardStopReason
+                    reason={entry.stopReason}
+                    action={
+                      offerTalk && (
+                        // The read-only note rides on hover: as a line of its own it made this card taller than its row.
+                        <span title={chatWith.status === "none" ? `Investigate with ${entry.loop}: read-only until you choose Fix` : undefined}>
+                          <TalkButton label="Investigate" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
+                        </span>
+                      )
+                    }
+                  />
+                ) : (
+                  entry.presence && <Reading presence={entry.presence} compact showPhase={panels.phases} />
+                )}
 
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3">
                   <Fact label="Stage">
@@ -698,11 +759,13 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                   </Fact>
                 </div>
 
-                {entry.claims.length > 0 && (
-                  <div>
-                    <div className="mb-1.5">
-                      <Label>Claims</Label>
-                    </div>
+                <div>
+                  <div className="mb-1.5">
+                    <Label>Claims</Label>
+                  </div>
+                  {entry.claims.length === 0 ? (
+                    <Absent>none</Absent>
+                  ) : (
                     <div className="flex flex-wrap gap-1.5">
                       {currentClaims.map((claim) => (
                         <Badge
@@ -724,40 +787,20 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                         </Badge>
                       )}
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 {entry.runnerFailure.current && (
                   <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} compact />
                 )}
                 {entry.stateProblem && <StateProblem problem={entry.stateProblem} />}
-                {entry.stopReason && (
-                  <StopReason
-                    reason={entry.stopReason}
-                    action={
-                      offerTalk && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <TalkButton label={`Investigate with ${entry.loop}`} status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
-                          {chatWith.status === "none" && <span className="text-xs text-muted-foreground">read-only until you choose Fix</span>}
-                        </div>
-                      )
-                    }
-                  />
-                )}
                 {entry.retry && <RetryState retry={entry.retry} />}
                 {/* A loop stopped with no reason recorded has no box to put Talk in. */}
                 {offerTalk && !entry.stopReason && <TalkButton label="Ask why it stopped" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />}
               </>
             )}
           </CardContent>
-
-          {entry.worktree && (
-            <CardFooter className="border-t px-5 [.border-t]:pt-4">
-              <span className="truncate font-mono text-xs text-muted-foreground" title={entry.worktree}>
-                {entry.worktree}
-              </span>
-            </CardFooter>
-          )}
+          {/* No worktree path footer: it read the same on every card; the loop page's Identity shows it. */}
         </Card>
       </div>
     </RouterLink>
@@ -954,7 +997,7 @@ function Overview({
           {data && <FollowingPanel data={data} repoUrls={repoUrls} />}
           <SentinelPanel repoUrls={repoUrls} />
           <Separator />
-          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3" aria-live="polite">
+          <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3" aria-live="polite">
             {data
               ? data.loops.map((entry) => <AgentCard key={entry.loop} entry={entry} navigate={navigate} onSent={refresh} />)
               : [0, 1, 2].map((index) => <LoadingCard key={index} />)}
