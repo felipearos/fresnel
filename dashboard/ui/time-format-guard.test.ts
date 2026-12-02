@@ -48,8 +48,11 @@ const FORBIDDEN = [
 ];
 
 // The marker comment a legitimate UTC day cut carries on its own line. Read
-// from the original line, since comments are stripped before matching.
-const UTC_DAY_OPT_OUT = "time-format: utc-day";
+// from the original line, since comments are stripped before matching. It is
+// valid only for a value no one reads as a date: a day key, a calendar shift
+// on UTC midnight, or a YYYY-MM-DD validation, so it must name which. Never
+// for rendered text: a date a person reads goes through the shared formatter.
+const UTC_DAY_OPT_OUT = /\btime-format: utc-day (?:key|shift|validation)\b/;
 const UTC_DAY_CUT = FORBIDDEN[FORBIDDEN.length - 1]!;
 
 // Files allowed to import the Chile clock, relative to dashboard/ui: the
@@ -58,8 +61,9 @@ const UTC_DAY_CUT = FORBIDDEN[FORBIDDEN.length - 1]!;
 // that says otherwise (the Settings page did, #135).
 const CHILE_CLOCK_USERS = new Set(["intake.tsx", "intake-model.ts", "intake-trail.ts"]);
 
-// An import, re-export or dynamic import whose path ends in chile-time.
-const CHILE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`][^"'`]*\bchile-time(?:\.tsx?)?["'`]/g;
+// An import, re-export or dynamic import whose path ends in chile-time, with
+// or without an extension (".js" is how ESM spells a ".ts" source).
+const CHILE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`][^"'`]*\bchile-time(?:\.[cm]?[jt]sx?)?["'`]/g;
 
 /**
  * Blanks comments, keeping line numbers. Over-stripping (a `//` or `/*` inside
@@ -94,7 +98,7 @@ function hits(source: string, patterns: RegExp[], keep: (pattern: RegExp, origin
 }
 
 function offences(source: string): Hit[] {
-  return hits(source, FORBIDDEN, (pattern, line) => pattern !== UTC_DAY_CUT || !line.includes(UTC_DAY_OPT_OUT));
+  return hits(source, FORBIDDEN, (pattern, line) => pattern !== UTC_DAY_CUT || !UTC_DAY_OPT_OUT.test(line));
 }
 
 function chileImports(source: string): Hit[] {
@@ -144,9 +148,14 @@ describe("time-format guard", () => {
   it("flags the UTC day cut unless its line opts out", () => {
     expect(offences("const day = at.slice(0, 10);")).toEqual([{ line: 1, text: "const day = at.slice(0, 10);" }]);
     expect(offences("const day = at.slice( 0 ,10 );")).toHaveLength(1);
-    expect(offences("const day = at.slice(0, 10); // time-format: utc-day — the ledger's day key")).toEqual([]);
+    expect(offences("const day = at.slice(0, 10); // time-format: utc-day key — the ledger's day key")).toEqual([]);
+    expect(offences("const ok = d.toISOString().slice(0, 10) === s; // time-format: utc-day validation")).toEqual([]);
+    expect(offences("return d.toISOString().slice(0, 10); // time-format: utc-day shift")).toEqual([]);
+    // A marker that names no use, or a display use, excuses nothing.
+    expect(offences("const day = at.slice(0, 10); // time-format: utc-day")).toHaveLength(1);
+    expect(offences("<td>{run.startedAt.slice(0, 10)}</td> {/* time-format: utc-day display */}")).toHaveLength(1);
     // The marker excuses only the day cut, not another offence on its line.
-    expect(offences("const s = d.toLocaleString(); // time-format: utc-day")).toHaveLength(1);
+    expect(offences("const s = d.toLocaleString(); // time-format: utc-day key")).toHaveLength(1);
     expect(offences("const sha = commit.slice(0, 7);")).toEqual([]);
   });
 
@@ -158,6 +167,8 @@ describe("time-format guard", () => {
     expect(chileImports('export { CHILE_TIME_LABEL } from "./chile-time";')).toHaveLength(1);
     expect(chileImports('const m = await import("./chile-time");')).toHaveLength(1);
     expect(chileImports('import "./chile-time";')).toHaveLength(1);
+    expect(chileImports('import { chileDateTime } from "./chile-time.js";')).toHaveLength(1);
+    expect(chileImports("import { chileDate } from '../ui/chile-time.tsx';")).toHaveLength(1);
     expect(chileImports('import { timeFormat } from "./time-format";')).toEqual([]);
     expect(chileImports('// import { chileDate } from "./chile-time";')).toEqual([]);
     expect(chileImports('const a = 1;\nimport { x }\n  from\n  "./chile-time";')).toEqual([{ line: 3, text: "from" }]);
