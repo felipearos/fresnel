@@ -285,8 +285,11 @@ export function sourceLabel(source: ClaudeAccountsSource, loop: boolean): string
 
 export type Tone = "good" | "warn" | "bad" | "neutral";
 
-/** What a row runs on now, and how worrying that is. */
-export function choiceLine(choice: ClaudeAccountChoiceView, format: (iso: string) => string = (iso) => new Date(iso).toLocaleString()): { text: string; tone: Tone } {
+/**
+ * What a row runs on now, and how worrying that is. `format` is the page's
+ * zone-bound formatter (#135), so the "until" time follows the global zone.
+ */
+export function choiceLine(choice: ClaudeAccountChoiceView, format: (iso: string) => string): { text: string; tone: Tone } {
   const until = /reset(?:s)? at (\S+)|until (\S+)/.exec(choice.detail);
   const when = until === null ? null : (until[1] ?? until[2] ?? null);
   const at = when !== null && !Number.isNaN(Date.parse(when)) ? ` until ${format(when)}` : "";

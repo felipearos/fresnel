@@ -29,6 +29,7 @@ import { ProviderMark, Segmented, Tile } from "./usage-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
+import { useTimeFormat } from "./use-reads";
 
 export { compactTokens, usd } from "./usage-format";
 
@@ -48,8 +49,6 @@ const ago = (iso: string, nowMs: number): string => {
   const ms = nowMs - Date.parse(iso);
   return ms < 60_000 ? "just now" : `${span(ms)} ago`;
 };
-
-const fullTime = (iso: string): string => new Date(iso).toLocaleString();
 
 function codexTokens(models: ModelSpendView[]): TokenTotals {
   const totals: TokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -119,6 +118,7 @@ const WINDOW_WORD: Record<Tone, string> = {
 };
 
 function Meter({ label, window, nowMs }: { label: string; window: UsageWindowView | null; nowMs: number }) {
+  const tf = useTimeFormat();
   if (window === null) {
     return (
       <div className="space-y-2">
@@ -156,7 +156,7 @@ function Meter({ label, window, nowMs }: { label: string; window: UsageWindowVie
           {WINDOW_WORD[tone]}
         </span>
         {window.resetsAt !== null && resetMs !== null && (
-          <span className="text-muted-foreground" title={fullTime(window.resetsAt)}>
+          <span className="text-muted-foreground" title={tf.stamp(window.resetsAt)}>
             {resetMs > 0 ? `resets in ${span(resetMs)}` : `reset ${span(-resetMs)} ago`}
           </span>
         )}
@@ -184,6 +184,7 @@ function PlanCard({
   /** Whose logs the reading was looked for in. */
   across?: "loop" | "project";
 }) {
+  const tf = useTimeFormat();
   if (plan === null) {
     return (
       <Card className="gap-3 py-5 shadow-none">
@@ -207,7 +208,7 @@ function PlanCard({
           </Badge>
         </div>
         <CardDescription>
-          <span title={fullTime(plan.at)}>Reported {ago(plan.at, nowMs)}</span> by <span className="font-mono">{plan.loop}</span>
+          <span title={tf.stamp(plan.at)}>Reported {ago(plan.at, nowMs)}</span> by <span className="font-mono">{plan.loop}</span>
           {plan.project !== undefined && (
             <>
               {" "}
@@ -260,6 +261,7 @@ function TaskTable({
   showLoop: boolean;
   nowMs: number;
 }) {
+  const tf = useTimeFormat();
   const [all, setAll] = useState(false);
   if (tasks.length === 0) return <p className="text-sm text-muted-foreground">No task has reported a cost yet.</p>;
   const shown = all ? tasks : tasks.slice(0, TASKS_SHOWN);
@@ -332,7 +334,7 @@ function TaskTable({
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{task.iterations}</TableCell>
-                <TableCell className="pr-5 text-right text-xs text-muted-foreground" title={fullTime(task.lastAt)}>
+                <TableCell className="pr-5 text-right text-xs text-muted-foreground" title={tf.stamp(task.lastAt)}>
                   {ago(task.lastAt, nowMs)}
                 </TableCell>
               </TableRow>
@@ -549,6 +551,7 @@ const asPlanWindow = (window: UsageBarWindow, nowMs: number): UsageWindowView =>
 });
 
 function UsageBarWindowRow({ window, nowMs, stale }: { window: UsageBarWindow; nowMs: number; stale: boolean }) {
+  const tf = useTimeFormat();
   // A carried-forward reading is greyed, as UsageBar greys stale bars.
   const tone = stale ? "neutral" : windowTone(asPlanWindow(window, nowMs));
   const percent = Math.min(100, Math.max(0, window.usedPercent));
@@ -573,7 +576,7 @@ function UsageBarWindowRow({ window, nowMs, stale }: { window: UsageBarWindow; n
           {pace.left !== "" && <span>{pace.left}</span>}
         </div>
         <div className="flex flex-col items-end text-right">
-          {reset !== "" && <span title={window.resetsAt === null ? undefined : fullTime(window.resetsAt)}>{reset}</span>}
+          {reset !== "" && <span title={window.resetsAt === null ? undefined : tf.stamp(window.resetsAt)}>{reset}</span>}
           {pace.right !== "" && <span>{pace.right}</span>}
         </div>
       </div>
@@ -582,6 +585,7 @@ function UsageBarWindowRow({ window, nowMs, stale }: { window: UsageBarWindow; n
 }
 
 function UsageBarCard({ provider, nowMs }: { provider: UsageBarProviderView; nowMs: number }) {
+  const tf = useTimeFormat();
   const brand = providerBrand(provider.provider);
   // The card's headline is its tightest window, toned like that window's bar.
   const worst = provider.windows.reduce<UsageBarWindow | null>(
@@ -605,7 +609,7 @@ function UsageBarCard({ provider, nowMs }: { provider: UsageBarProviderView; now
           <CardDescription className="truncate">
             {provider.account}
             {provider.account !== null && provider.updatedAt !== null && " · "}
-            {provider.updatedAt !== null && <span title={fullTime(provider.updatedAt)}>updated {ago(provider.updatedAt, nowMs)}</span>}
+            {provider.updatedAt !== null && <span title={tf.stamp(provider.updatedAt)}>updated {ago(provider.updatedAt, nowMs)}</span>}
           </CardDescription>
         )}
         {worst !== null && worstTone !== null && (
@@ -642,6 +646,7 @@ function UsageBarCard({ provider, nowMs }: { provider: UsageBarProviderView; now
  * reads the same on every project's page.
  */
 function UsageBarSection({ view, nowMs }: { view: UsageBarView; nowMs: number }) {
+  const tf = useTimeFormat();
   return (
     <section className="space-y-3" aria-labelledby="usagebar-heading">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -653,7 +658,7 @@ function UsageBarSection({ view, nowMs }: { view: UsageBarView; nowMs: number })
           {view.state === "read" ? (
             <>
               Every provider enabled in UsageBar, read from <span className="font-mono">codexbar</span>{" "}
-              <span title={fullTime(view.readAt)}>{ago(view.readAt, nowMs)}</span>.
+              <span title={tf.stamp(view.readAt)}>{ago(view.readAt, nowMs)}</span>.
             </>
           ) : view.state === "reading" ? (
             <>

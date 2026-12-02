@@ -8,7 +8,9 @@
  */
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
 import { EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
+import { browserTimeZone } from "./host-settings-model";
 import type { Read } from "./query-reads";
+import { timeFormat } from "./time-format";
 
 /** What the confirmation says before a sleep: the one thing an operator must know first. */
 export const SLEEP_EXPLANATION =
@@ -25,7 +27,9 @@ export type SleepState =
 /** How an instant reads in the banner; injected so a test does not depend on the host's locale. */
 export type FormatInstant = (iso: string) => string;
 
-const localTime: FormatInstant = (iso) => new Date(iso).toLocaleString();
+// The fallback when no page formatter is passed: the browser's own zone,
+// through the one formatter (#135). Pages pass their global-zone `tf.stamp`.
+const localTime: FormatInstant = (iso) => timeFormat(browserTimeZone()).stamp(iso);
 
 /** "Asleep since <time> — <why>", the why left out when none was given. */
 export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant = localTime): string {
