@@ -495,6 +495,9 @@ function createProjectHandler({
   const forget = (): void => {
     kept = null;
     generation += 1;
+    // The adapter keeps the open-issue list for a TTL; a write may have just
+    // moved a label, so it must be read afresh, not served stale.
+    adapter.invalidate?.();
   };
   // Where and when each adapter read began. The adapter hands an overlapping
   // caller the read already on the wire, so a caller's own start says nothing:

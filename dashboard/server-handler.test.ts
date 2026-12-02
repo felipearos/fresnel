@@ -139,6 +139,8 @@ interface ScriptedOptions {
   snapshotStream?: ServerDeps["snapshotStream"];
   /** Called on every full adapter read, before it runs. */
   onAdapterRead?: () => void;
+  /** Called whenever the handler drops the adapter's cached reads. */
+  onAdapterInvalidate?: () => void;
 }
 
 /**
@@ -153,7 +155,7 @@ interface ScriptedOptions {
  */
 function scriptedServer(
   label: string,
-  { script = {}, env = {}, projects, snapshotStream, onAdapterRead, runtimeReuseMs }: ScriptedOptions = {},
+  { script = {}, env = {}, projects, snapshotStream, onAdapterRead, onAdapterInvalidate, runtimeReuseMs }: ScriptedOptions = {},
 ): ScriptedServer {
   const root = scratchRoot(label);
   const configHome = join(root, "config");
@@ -225,13 +227,17 @@ function scriptedServer(
         journalHome: JOURNAL_HOME,
         env: { HOME: join(root, "home"), RALPH_JOURNAL_DIR: "", RALPH_TRIAGE_MAX_WRITES: "", ...adapterConfig.env },
       });
-      if (onAdapterRead === undefined) return adapter;
+      if (onAdapterRead === undefined && onAdapterInvalidate === undefined) return adapter;
       // Counted per call, not per CLI run: the adapter shares one run between overlapping callers.
       return {
         ...adapter,
         read: () => {
-          onAdapterRead();
+          onAdapterRead?.();
           return adapter.read();
+        },
+        invalidate: () => {
+          onAdapterInvalidate?.();
+          adapter.invalidate();
         },
       };
     },
@@ -342,6 +348,20 @@ describe("the dashboard over HTTP", () => {
       expect((await server.fetch(`/api/loops/nope`)).status).toBe(404);
       expect((await server.fetch(`/api/nope`)).status).toBe(404);
       expect((await server.fetch(`/api/loops`, { method: "POST" })).status).toBe(405);
+    } finally {
+      server.stop();
+    }
+  });
+
+  it("drops the adapter's cached issue list around every write, so a moved label shows at once", async () => {
+    const invalidate = vi.fn();
+    const server = scriptedServer("http-write-invalidates", { onAdapterInvalidate: invalidate });
+    try {
+      expect((await server.fetch(`/api/loops`)).status).toBe(200);
+      expect(invalidate).not.toHaveBeenCalled();
+      // Before the write and again after it, whatever the route answers.
+      expect((await server.fetch(`/api/loops`, { method: "POST" })).status).toBe(405);
+      expect(invalidate).toHaveBeenCalledTimes(2);
     } finally {
       server.stop();
     }

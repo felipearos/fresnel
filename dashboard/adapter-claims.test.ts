@@ -6,10 +6,12 @@
  * shape from either throws. Nothing here spawns: every read is answered by
  * the world's script, so the suite tests the adapter, not the CLIs.
  */
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
   COMMAND_SURFACE,
+  ISSUES_MAX_STALE_MS,
+  ISSUES_TTL_MS,
   RalphContractError,
   narrowGithubClaims,
   narrowLeases,
@@ -113,6 +115,97 @@ describe("reading claims through the runtime", () => {
     // their drift would cost only the chips, never the snapshot.
     const world = adapterWorld("claims-gh-drift").answer("github", ok({ issues: [] }));
     await expect(world.adapter().read()).rejects.toBeInstanceOf(RalphContractError);
+  });
+});
+
+describe("caching the open-issue list behind the claims", () => {
+  const TTL = 20_000;
+  const before = ok([issue(5, ["ralph-wip"], "Before")]);
+  const after = ok([issue(6, ["rafa-wip"], "After")]);
+  const beforeClaims = [{ issue: 5, title: "Before", loop: "ralph" }];
+  const afterClaims = [{ issue: 6, title: "After", loop: "rafa" }];
+
+  it("defaults to a short TTL and a few minutes of staleness", () => {
+    expect(ISSUES_TTL_MS).toBe(20_000);
+    expect(ISSUES_MAX_STALE_MS).toBe(5 * 60_000);
+  });
+
+  it("reads the list once for two reads within the TTL", async () => {
+    const world = adapterWorld("claims-cache-ttl").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    world.answer("github", after);
+    world.clock.t += TTL - 1;
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(1);
+  });
+
+  it("past the TTL serves the cached claims at once and refreshes them in one background read", async () => {
+    const world = adapterWorld("claims-cache-swr").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.clock.t += TTL;
+    world.answer("github", after);
+    // The refresh is held: a read that waited on it would never return.
+    const held = world.gate("github");
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    await held.until(1);
+    // A later read while the refresh is on the wire joins it, not a second list read.
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(held.arrived).toHaveLength(1);
+    held.release();
+    await vi.waitFor(async () => expect((await adapter.read()).claims?.github).toEqual(afterClaims));
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("overlapping first reads share one list read", async () => {
+    const world = adapterWorld("claims-cache-overlap").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    const held = world.gate("github");
+    const reads = [adapter.read(), adapter.read()];
+    await held.until(1);
+    held.release();
+    for (const snapshot of await Promise.all(reads)) expect(snapshot.claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(1);
+  });
+
+  it("keeps the previous claims through a failed refresh, and waits a TTL before asking again", async () => {
+    const world = adapterWorld("claims-cache-outage").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.clock.t += TTL;
+    world.answer("github", fail(4, "gh: not logged in"));
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    await vi.waitFor(() => expect(world.callsTo("github")).toHaveLength(2));
+    // The failed refresh counts as an attempt: no respawn on the next poll.
+    world.clock.t += 1;
+    await vi.waitFor(async () => expect((await adapter.read()).claims?.github).toEqual(beforeClaims));
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("reads the list afresh after invalidate", async () => {
+    const world = adapterWorld("claims-cache-invalidate").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.answer("github", after);
+    adapter.invalidate();
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("caches a Linear project's tracker list the same way, apart from gh", async () => {
+    const world = adapterWorld("claims-cache-linear", { config: { tracker: { kind: "linear" } } })
+      .answer("trackerIssues", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    world.answer("trackerIssues", after);
+    world.clock.t += TTL - 1;
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("trackerIssues")).toHaveLength(1);
+    expect(world.callsTo("github")).toEqual([]);
+    adapter.invalidate();
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("trackerIssues")).toHaveLength(2);
   });
 });
 

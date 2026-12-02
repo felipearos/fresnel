@@ -32,6 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { readCiHealth } from "./ci-health";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
+import { createIssueListCache } from "./issue-list-cache";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
 import {
   ACTOR_STAGES,
@@ -187,6 +188,12 @@ export const COMMAND_SURFACE = {
 /** How long one frontier read is served before the tracker is asked again. */
 export const FRONTIER_TTL_MS = 60_000;
 
+/** How long the open-issue list is served before it is asked again: it cost ~0.8 s of every 5 s poll. */
+export const ISSUES_TTL_MS = 20_000;
+
+/** The oldest open-issue list served, stale or through an outage, before claims show unavailable. */
+export const ISSUES_MAX_STALE_MS = 5 * 60_000;
+
 /**
  * `frontier/github-rate-limit.ts:retryPolicy`'s budget. Set to 0 for the
  * dashboard's read, so a throttled census fails at once with its reason.
@@ -299,6 +306,12 @@ export interface RalphAdapterConfig {
    */
   frontierTtlMs?: number;
   /**
+   * How long the open-issue list behind the claims is served from memory, in
+   * milliseconds. Past it the last list is still served while one background
+   * read refreshes it (up to `ISSUES_MAX_STALE_MS`). Defaults to `ISSUES_TTL_MS`.
+   */
+  issuesTtlMs?: number;
+  /**
    * Runs the frontier, Following and PR-status reads. Tests inject a recording
    * executor; production defaults to the process executor, so wiring is unchanged.
    */
@@ -312,6 +325,12 @@ export interface RalphAdapterConfig {
 
 export interface RalphAdapter {
   read(): Promise<RuntimeSnapshot>;
+  /**
+   * An operator write (claim, release, block, …) may change labels, so the
+   * next read must not show the old label for a whole TTL. Optional: an
+   * adapter that caches nothing has nothing to drop.
+   */
+  invalidate?(): void;
 }
 
 /**
@@ -1687,7 +1706,7 @@ function pushUnique(target: string[], value: string): void {
  * Each adapter observes one project, so its frontier cache and its `gh` reads
  * are that project's: two projects never share or evict each other's census.
  */
-export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & LocalReader {
+export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & LocalReader & { invalidate(): void } {
   const cliDir = resolve(config.cliDir);
   const roots = config.roots.map((root) => resolve(root));
   const bunPath = config.bunPath ?? defaultBunPath();
@@ -1884,6 +1903,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const presenceFor = (worktree: string): Promise<PresenceView | null> =>
     reader.read(observeSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.observerRoot]: worktree } });
 
+  // One per adapter, raw values keyed by tracker kind and root: the list is
+  // narrowed per call against the roster, and a project that switches tracker
+  // never serves the other kind's list.
+  const issueLists = createIssueListCache<unknown>({
+    ttlMs: config.issuesTtlMs ?? ISSUES_TTL_MS,
+    maxStaleMs: ISSUES_MAX_STALE_MS,
+    now,
+  });
+
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
     const [leases, github] = await Promise.all([
@@ -1891,13 +1919,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       (async () => {
         // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
         const kind = trackerKindOf(await projectConfigFor(root).catch(() => null));
-        const issues =
+        const issues = await issueLists.get(`${kind}:${root}`, () =>
           kind !== "github"
-            ? await reader.read(trackerIssuesSurface, {
+            ? reader.read(trackerIssuesSurface, {
                 cwd: cliDir,
                 env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
               })
-            : await reader.read(githubSurface, { cwd: root, env: baseEnv });
+            : reader.read(githubSurface, { cwd: root, env: baseEnv }),
+        );
         // Narrowed against the roster here, outside the read: its drift throws.
         return issues === null ? null : narrowGithubClaims(issues, roster);
       })(),
@@ -2552,6 +2581,9 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     readLocal(): Promise<LocalSnapshot> {
       pendingLocal ??= readLocal().finally(() => { pendingLocal = null; });
       return pendingLocal;
+    },
+    invalidate(): void {
+      issueLists.invalidate();
     },
   };
 }

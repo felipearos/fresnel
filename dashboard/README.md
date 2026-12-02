@@ -264,7 +264,11 @@ change stream's recompute always reads fresh, and the preview turns reuse off
 its separate 60-second cache; past it the last census is served at once while
 one background census refreshes it, so only a root with nothing cached waits
 on the ~11 s read (#114). The refreshed census reaches a page on the change
-stream at that stream's next recompute (a file event or its 30 s fallback). Within each frontier refresh, the open-issue,
+stream at that stream's next recompute (a file event or its 30 s fallback).
+The open-issue list behind the claims (`issue-list-cache.ts`) is served for
+20 s, then stale while one background read refreshes it; through an outage the
+last list is kept for up to 5 min, and every operator write drops it so a
+moved label shows at once. Within each frontier refresh, the open-issue,
 closed-issue, and open-PR censuses overlap; native blocker reads start as soon
 as the open issues arrive, with the existing concurrency limit.
 
