@@ -730,7 +730,10 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                     reason={entry.stopReason}
                     action={
                       offerTalk && (
-                        <TalkButton label="Investigate" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
+                        // The read-only note rides on hover: as a line of its own it made this card taller than its row.
+                        <span title={chatWith.status === "none" ? `Investigate with ${entry.loop}: read-only until you choose Fix` : undefined}>
+                          <TalkButton label="Investigate" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
+                        </span>
                       )
                     }
                   />
