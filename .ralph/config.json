@@ -10,7 +10,7 @@
   "refuseFiles": [],
   "envCheck": [],
   "requiredChecks": [
-    "test"
+    "buildkite/software-factory"
   ],
   "gates": {
     "test": "bun run test",

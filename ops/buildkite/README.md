@@ -1,0 +1,38 @@
+# Local Buildkite agent
+
+Software Factory's CI runs on Buildkite (pipeline
+[`felipe-aros/software-factory`](https://buildkite.com/felipe-aros/software-factory),
+steps in [`.buildkite/pipeline.yml`](../../.buildkite/pipeline.yml)) on an agent
+on the host of the live loops. The required check is
+`buildkite/software-factory`. `.github/workflows/ci.yml` runs the same commands,
+by hand only, for when this host is down.
+
+## Install
+
+```sh
+# The binary is static; any release >= 3.103 works. One way: copy it out of
+# the official image.
+c=$(docker create buildkite/agent:3)
+docker cp "$c:/usr/local/bin/buildkite-agent" ~/.local/bin/buildkite-agent; docker rm "$c"
+
+# An agent token of the cluster the pipeline is in.
+mkdir -p ~/.config/software-factory-buildkite
+( umask 077; printf 'BUILDKITE_AGENT_TOKEN=%s\n' "<token>" \
+    > ~/.config/software-factory-buildkite/env )
+
+ln -sf "$PWD/ops/buildkite/software-factory-buildkite-agent.service" ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now software-factory-buildkite-agent
+journalctl --user -u software-factory-buildkite-agent -f
+```
+
+Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
+
+## Buildkite settings that matter
+
+- The cluster has a queue named `software-factory`; without it the agent
+  cannot register.
+- GitHub settings: **Build pull requests from third-party forked repositories
+  is OFF.** The repository is public and jobs run with the operator's home.
+- Skip and cancel superseded builds on every branch but `main`: each merge
+  keeps its own result.
