@@ -236,4 +236,43 @@ describe("createIssueListCache", () => {
     await expect(cache.get("k", degraded)).resolves.toEqual(["good"]);
     expect(degraded).toHaveBeenCalledTimes(1);
   });
+
+  it("says a kept value is failing after a degraded refresh, and stops once a load works", async () => {
+    const { clock, cache } = setup();
+    await cache.get("k", async () => ["good"]);
+    expect(cache.failing("k")).toBe(false);
+    clock.t += TTL;
+    await cache.get("k", async () => null);
+    await settle();
+    expect(cache.failing("k")).toBe(true);
+    expect(cache.failing("other")).toBe(false);
+    clock.t += TTL;
+    await cache.get("k", async () => ["better"]);
+    await settle();
+    expect(cache.failing("k")).toBe(false);
+  });
+
+  it("invalidate(key) reloads that key only", async () => {
+    const { cache } = setup();
+    await cache.get("a", async () => ["a1"]);
+    await cache.get("b", async () => ["b1"]);
+    cache.invalidate("a");
+    const loadA = vi.fn(async () => ["a2"]);
+    const loadB = vi.fn(async () => ["b2"]);
+    await expect(cache.get("a", loadA)).resolves.toEqual(["a2"]);
+    await expect(cache.get("b", loadB)).resolves.toEqual(["b1"]);
+    expect(loadA).toHaveBeenCalledTimes(1);
+    expect(loadB).not.toHaveBeenCalled();
+  });
+
+  it("invalidate(key) does not store a load of that key already on the wire", async () => {
+    const { cache } = setup();
+    const d = deferred<string[] | null>();
+    const early = cache.get("k", () => d.promise);
+    cache.invalidate("k");
+    await expect(cache.get("k", async () => ["late"])).resolves.toEqual(["late"]);
+    d.resolve(["early"]);
+    await expect(early).resolves.toEqual(["early"]);
+    await expect(cache.get("k", async () => ["never"])).resolves.toEqual(["late"]);
+  });
 });

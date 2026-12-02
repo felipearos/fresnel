@@ -1912,26 +1912,55 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     now,
   });
 
+  // Each root's leases as last read, so a claim a loop took on its own (no
+  // operator write to invalidate the list) is seen as soon as its lease is.
+  const leaseMarks = new Map<string, string>();
+  const leaseMark = (leases: readonly LeaseView[]): string =>
+    leases.map((lease) => `${lease.issue}#${lease.loop}#${lease.run}#${lease.claimedAt}`).sort().join(",");
+
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
-    const [leases, github] = await Promise.all([
+    const listFor = async (): Promise<{ key: string; issues: unknown }> => {
+      // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
+      const kind = trackerKindOf(await projectConfigFor(root).catch(() => null));
+      const key = `${kind}:${root}`;
+      const issues = await issueLists.get(key, async () => {
+        const value = await (kind !== "github"
+          ? reader.read(trackerIssuesSurface, {
+              cwd: cliDir,
+              env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
+            })
+          : reader.read(githubSurface, { cwd: root, env: baseEnv }));
+        // Checked before the cache keeps it: a malformed list is a rejected
+        // load, never a kept value that replaces a good one. The roster only
+        // filters, so an empty one checks every entry.
+        if (value !== null) narrowGithubClaims(value, []);
+        return value;
+      });
+      return { key, issues };
+    };
+    const [leases, first] = await Promise.all([
       reader.read(leasesSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } }),
-      (async () => {
-        // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
-        const kind = trackerKindOf(await projectConfigFor(root).catch(() => null));
-        const issues = await issueLists.get(`${kind}:${root}`, () =>
-          kind !== "github"
-            ? reader.read(trackerIssuesSurface, {
-                cwd: cliDir,
-                env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
-              })
-            : reader.read(githubSurface, { cwd: root, env: baseEnv }),
-        );
-        // Narrowed against the roster here, outside the read: its drift throws.
-        return issues === null ? null : narrowGithubClaims(issues, roster);
-      })(),
+      listFor(),
     ]);
-    return { leases, github };
+    let list = first;
+    if (leases !== null) {
+      const mark = leaseMark(leases);
+      const previous = leaseMarks.get(root);
+      leaseMarks.set(root, mark);
+      if (previous !== undefined && previous !== mark) {
+        // A lease appeared or moved since the last read: its label was most
+        // likely written with it, and a cached list would show the claim as
+        // "leased · no label" for a whole TTL. Read the labels afresh.
+        issueLists.invalidate(list.key);
+        list = await listFor();
+      }
+    }
+    // Narrowed against the roster here, outside the read: its drift throws.
+    const github = list.issues === null ? null : narrowGithubClaims(list.issues, roster);
+    // A kept list after a failed refresh is served, but the failure is still
+    // reported, as it was before the cache.
+    return issueLists.failing(list.key) ? { leases, github, githubFailing: true } : { leases, github };
   };
 
   const frontierTtl = config.frontierTtlMs ?? FRONTIER_TTL_MS;
@@ -2056,6 +2085,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return {
       leases: merge(all.map((claims) => claims.leases)),
       github: merge(all.map((claims) => claims.github)),
+      ...(all.some((claims) => claims.githubFailing === true) ? { githubFailing: true } : {}),
     };
   };
 

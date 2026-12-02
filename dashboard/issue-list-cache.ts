@@ -6,8 +6,9 @@
  * younger than `ttlMs` is served from memory, and an older one (up to
  * `maxStaleMs`) is served at once while a single background load refreshes it.
  * A degraded read (null: the CLI could not run) keeps the last good list
- * rather than blanking the labels during an outage; a rejected read (contract
- * drift) is never hidden: it reaches a caller.
+ * rather than blanking the labels during an outage, and `failing` says so, so
+ * the caller can still report the problem; a rejected read (contract drift) is
+ * never hidden: it reaches a caller.
  *
  * Pure: no timers, no processes, an injected clock. It deliberately does not
  * share `createTtlCache` in `cli-read.ts`, whose semantics differ.
@@ -24,8 +25,16 @@ export interface IssueListCacheOptions {
 export interface IssueListCache<T> {
   /** `load` resolves the list, or null when the CLI could not run (degraded); a rejection is drift. */
   get(key: string, load: () => Promise<T | null>): Promise<T | null>;
-  /** An operator write changed labels: the next get of every key reads afresh. */
-  invalidate(): void;
+  /**
+   * Labels may have moved: the next get reads afresh, for one key or (with
+   * none) every key. A load already on the wire is neither shared nor stored.
+   */
+  invalidate(key?: string): void;
+  /**
+   * Whether the value `get` last served for this key is a kept list whose
+   * latest refresh came back degraded: served, but the problem still stands.
+   */
+  failing(key: string): boolean;
 }
 
 interface Entry<T> {
@@ -35,11 +44,13 @@ interface Entry<T> {
   /** When the last attempt settled, success or null. */
   checkedAt: number;
   /** The generation it was confirmed in; an older one is only a null fallback. */
-  generation: number;
+  generation: string;
+  /** The latest attempt came back degraded and this is the kept list. */
+  failing: boolean;
 }
 
 interface Pending<T> {
-  generation: number;
+  generation: string;
   promise: Promise<T | null>;
 }
 
@@ -47,13 +58,16 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
   const entries = new Map<string, Entry<T>>();
   const inFlight = new Map<string, Pending<T>>();
   // Bumped by invalidate(): a load started before it must not be stored, and
-  // a value confirmed before it must not be served as fresh or stale.
-  let generation = 0;
+  // a value confirmed before it must not be served as fresh or stale. A key's
+  // own counter moves for invalidate(key), the shared one for invalidate().
+  let shared = 0;
+  const keyGenerations = new Map<string, number>();
+  const generationOf = (key: string): string => `${shared}:${keyGenerations.get(key) ?? 0}`;
 
   const withinMaxStale = (entry: Entry<T>, at: number): boolean => at - entry.okAt <= options.maxStaleMs;
 
   const start = (key: string, load: () => Promise<T | null>): Pending<T> => {
-    const startedIn = generation;
+    const startedIn = generationOf(key);
     const release = () => {
       if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
     };
@@ -63,9 +77,9 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
       (value) => {
         release();
         const at = options.now();
-        const current = startedIn === generation;
+        const current = startedIn === generationOf(key);
         if (value !== null) {
-          if (current) entries.set(key, { value, okAt: at, checkedAt: at, generation: startedIn });
+          if (current) entries.set(key, { value, okAt: at, checkedAt: at, generation: startedIn, failing: false });
           return value;
         }
         const previous = entries.get(key);
@@ -75,6 +89,7 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
           if (current) {
             previous.checkedAt = at;
             previous.generation = startedIn;
+            previous.failing = true;
           }
           return previous.value;
         }
@@ -85,7 +100,7 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
         release();
         // Drift: drop the value so the next get loads in the foreground and
         // its caller sees the error, rather than serving stale forever.
-        if (startedIn === generation) entries.delete(key);
+        if (startedIn === generationOf(key)) entries.delete(key);
         throw error;
       },
     );
@@ -94,21 +109,21 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
     return pending;
   };
 
-  const shared = (key: string): Pending<T> | undefined => {
+  const joinable = (key: string): Pending<T> | undefined => {
     const pending = inFlight.get(key);
-    return pending !== undefined && pending.generation === generation ? pending : undefined;
+    return pending !== undefined && pending.generation === generationOf(key) ? pending : undefined;
   };
 
   return {
     get(key, load) {
       const at = options.now();
       const entry = entries.get(key);
-      if (entry !== undefined && entry.generation === generation) {
+      if (entry !== undefined && entry.generation === generationOf(key)) {
         // Capped by maxStaleMs too: a degraded attempt moves `checkedAt` but
         // not `okAt`, and must not stretch an outage's list one TTL past it.
         if (at - entry.checkedAt < options.ttlMs && withinMaxStale(entry, at)) return Promise.resolve(entry.value);
         if (withinMaxStale(entry, at)) {
-          if (shared(key) === undefined) {
+          if (joinable(key) === undefined) {
             // Nobody awaits a background load, so its rejection is handled
             // here; the error handler above already dropped the value.
             start(key, load).promise.catch(() => undefined);
@@ -116,10 +131,15 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
           return Promise.resolve(entry.value);
         }
       }
-      return (shared(key) ?? start(key, load)).promise;
+      return (joinable(key) ?? start(key, load)).promise;
     },
-    invalidate() {
-      generation += 1;
+    invalidate(key) {
+      if (key === undefined) shared += 1;
+      else keyGenerations.set(key, (keyGenerations.get(key) ?? 0) + 1);
+    },
+    failing(key) {
+      const entry = entries.get(key);
+      return entry !== undefined && entry.generation === generationOf(key) && entry.failing;
     },
   };
 }

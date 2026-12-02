@@ -268,8 +268,14 @@ on the ~11 s read (#114). The refreshed census reaches a page on the change
 stream at that stream's next recompute (a file event or its 30 s fallback).
 The open-issue list behind the claims (`issue-list-cache.ts`) is served for
 20 s, then stale while one background read refreshes it; through an outage the
-last list is kept for up to 5 min, and every operator write drops it so a
-moved label shows at once. Within each frontier refresh, the open-issue,
+last list is kept for up to 5 min while the claims' `github` source still reads
+`unavailable`, every operator write drops it, and so does a lease that moved
+since the last read, so a loop's own claim shows its label at once. A
+malformed list is refused before it is kept. A request after a write never
+joins a snapshot read that began before it. That takes the issue list off a
+warm read's critical path but not below 200 ms: the per-loop reads
+(`observe.ts`, `usage.py`, `runner-failure.ts`, `loop-state.ts` per worktree)
+still run on every warm read, 306–516 ms on loggd on 2026-12-02, and are #125's. Within each frontier refresh, the open-issue,
 closed-issue, and open-PR censuses overlap; native blocker reads start as soon
 as the open issues arrive, with the existing concurrency limit.
 
@@ -1823,7 +1829,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   run through `cli-read.ts` over the injected executor.
 - `issue-list-cache.ts` — the open-issue list's cache: served for a TTL, then
   stale while one background read refreshes it, the last good list kept
-  through an outage, and dropped by `invalidate()` on every operator write.
+  through an outage (`failing(key)` says so), and dropped by `invalidate()` on
+  every operator write, or `invalidate(key)` for one root whose leases moved.
   Pure: no process, no timer, an injected clock.
 - `control-adapter.ts` — the write-side sibling. It writes one command file,
   atomically, into the loop's `.ralph/control/inbox/` (the format is

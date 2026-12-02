@@ -334,4 +334,13 @@ describe("the machine-wide ownership map", () => {
     expect(blind.ownership).toEqual({ issues: [], contested: [], sources: { leases: "unavailable", github: "unavailable" } });
     expect(blind.loops.every((entry) => entry.claims.length === 0)).toBe(true);
   });
+
+  it("reports kept labels from a failed refresh as unavailable, and still shows them", () => {
+    const kept = aggregateDashboard(
+      runtime({ leases: [], github: [{ issue: 7, title: "Kept", loop: "ralph" }], githubFailing: true }),
+      clock,
+    ).ownership;
+    expect(kept.sources).toEqual({ leases: "ok", github: "unavailable" });
+    expect(kept.issues.map((entry) => entry.issue)).toEqual([7]);
+  });
 });

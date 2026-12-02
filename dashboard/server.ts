@@ -504,9 +504,17 @@ function createProjectHandler({
   // a read that began before a write, joined after it, must still carry the
   // write's old generation and its real start, or it would be kept as fresh.
   const origins = new WeakMap<Promise<Runtime>, { startedMs: number; generation: number }>();
-  const readFresh = (): Promise<Runtime> => {
+  const readFresh = (rejoin = true): Promise<Runtime> => {
     const pending = adapter.read();
     let origin = origins.get(pending);
+    if (rejoin && origin !== undefined && origin.generation !== generation) {
+      // The read on the wire began before a write: its claims may show the
+      // labels the write just moved. Wait it out and read once more, rather
+      // than hand a post-write caller the pre-write answer. Once only, so an
+      // adapter that keeps handing back the same promise cannot spin.
+      const again = (): Promise<Runtime> => readFresh(false);
+      return pending.then(again, again);
+    }
     if (origin === undefined) {
       origin = { startedMs: performance.now(), generation };
       origins.set(pending, origin);
