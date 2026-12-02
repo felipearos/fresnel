@@ -99,6 +99,7 @@ import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand }
 import {
   advance,
   createWorld,
+  DEMO_MAX_ADDED_PROJECTS,
   DEMO_PROJECT_IDS,
   DEMO_SEED,
   DEMO_SPEED,
@@ -326,6 +327,9 @@ const CODERS_ONLY = "The demo adds coder agents only.";
 const SET_UP_FIRST = "Set the project up first.";
 /** The demo host's home: where its projects sit and where a GitHub clone lands. */
 const DEMO_HOME = "/home/demo";
+
+/** `~` and `~/…` against the demo's home, as the live server's `expandHome` reads what the dialog sends. */
+const expandDemoHome = (path: string): string => (path === "~" ? DEMO_HOME : path.startsWith("~/") ? `${DEMO_HOME}/${path.slice(2)}` : path);
 /** Folders on the demo host that hold a checkout no project registers yet: what Add project offers. */
 const UNREGISTERED_CHECKOUTS = [`${DEMO_HOME}/acme-blog`, `${DEMO_HOME}/acme-api`];
 /** The live setup branch (`SETUP_BRANCH` in `onboarding-adapter.ts`, which is not browser-safe). */
@@ -1149,12 +1153,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     let path: string;
     let repo: string | null = null;
     if (body.source === "local") {
-      const typed = requiredText(body, "path");
+      const typed = expandDemoHome(requiredText(body, "path"));
       if (!typed.startsWith("/")) throw new Refusal(422, "RelativePath", `a project path must be absolute; got '${typed}'`);
       path = trimmedPath(typed);
     } else if (body.source === "github") {
       repo = requiredText(body, "repo");
-      const parent = body.parent === undefined || body.parent === null ? DEMO_HOME : requiredText(body, "parent");
+      const parent = body.parent === undefined || body.parent === null ? DEMO_HOME : expandDemoHome(requiredText(body, "parent"));
       if (!GITHUB_REPO.test(repo)) throw new Refusal(422, "InvalidRepo", `'${repo}' is not 'owner/name'`);
       if (!parent.startsWith("/")) throw new Refusal(422, "RelativePath", `the folder to clone into must be absolute; got '${parent}'`);
       path = `${trimmedPath(parent) === "/" ? "" : trimmedPath(parent)}/${repo.split("/")[1]!}`;
@@ -1168,6 +1172,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (projectIdsOf(world).includes(id)) {
       const taken = projectIn(world, id, nowMs)?.project.path ?? path;
       throw new Refusal(409, "AlreadyRegistered", `project '${id}' at ${taken} is already registered`);
+    }
+    if (projectIdsOf(world).length - DEMO_PROJECT_IDS.length >= DEMO_MAX_ADDED_PROJECTS) {
+      throw new Refusal(409, "DemoProjectsFull", `this demo has ${DEMO_MAX_ADDED_PROJECTS} added projects already, the most it takes`);
     }
     if (start.edits.length >= DEMO_MAX_EDITS) throw new Refusal(409, "DemoLogFull", EDITS_FULL);
     appendEdit({ kind: "add-project", at, project: id, path, repo });

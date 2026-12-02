@@ -520,6 +520,36 @@ describe("the crew engine", () => {
     expect(merged).toBeDefined();
   });
 
+  it("keeps every build's number when a removed coder's PR build had already run", () => {
+    // A moment when ralph's in-flight PR has already shown a red build, in the world without the remove.
+    const redShown = (elapsed: number) => {
+      const facts = crewFacts(ACME_SHOP, DEMO_SEED, elapsed, NOW);
+      const held = facts.snapshot.claims!.leases!.find((lease) => lease.loop === "ralph")?.issue;
+      const pr = (facts.snapshot.frontier!.prs ?? []).find((entry) => entry.issue === held && entry.state !== "merged")?.pr;
+      return pr !== undefined && ((facts.ciStore as { builds: { pr: number | null; state: string }[] }).builds).some((build) => build.pr === pr && build.state === "failed");
+    };
+    let leaves = 1 * HOUR;
+    while (!redShown(leaves) && leaves < 80 * HOUR) leaves += 5 * MINUTE;
+    expect(redShown(leaves), "ralph never had a red PR build shown within 80 simulated hours").toBe(true);
+    type Build = { number: number; startedAt: string };
+    // Number to simulated start, which does not drift with the clock the way the stamp does.
+    const numbers = (facts: DemoProjectFacts, elapsed: number) =>
+      new Map(((facts.ciStore as { builds: Build[] }).builds).map((build) => [build.number, Date.parse(build.startedAt) - NOW + elapsed]));
+    const changes: RosterChange[] = [
+      { at: leaves, name: "ralph", change: "remove" },
+      { at: leaves, name: "zed", change: "add" },
+    ];
+    // What the page showed just before the remove, and what it shows long after: a number still names the same build.
+    const shownBefore = numbers(crewFacts(ACME_SHOP, DEMO_SEED, leaves, NOW), leaves);
+    const later = leaves + 12 * HOUR;
+    const shownAfter = numbers(crewFacts(ACME_SHOP, DEMO_SEED, later, NOW, changes), later);
+    expect(shownAfter.size).toBeGreaterThan(0);
+    for (const [number, start] of shownAfter) {
+      if (shownBefore.has(number)) expect(start, `build ${number}`).toBe(shownBefore.get(number));
+      else expect(start, `build ${number} is new, so it started after the remove`).toBeGreaterThanOrEqual(leaves);
+    }
+  });
+
   it("adds a removed name back as a new coder, and reads the same facts for the same edits", () => {
     const changes: RosterChange[] = [
       { at: 5 * HOUR, name: "cy", change: "remove" },

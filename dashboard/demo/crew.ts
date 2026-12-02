@@ -307,6 +307,8 @@ interface Simulation {
   units: TriageUnit[];
   /** Every claim, in claim order, less those a coder's removal dropped. */
   tickets: Ticket[];
+  /** The claims a coder's removal dropped, with when: their PR builds that had started keep their build numbers. */
+  dropped: { ticket: Ticket; at: number }[];
   /** The coders on the roster at `elapsed`, in roster order: the spec's, then those added since. */
   coders: { name: string; position: number; joinedAt: number }[];
   sightings: Sighting[];
@@ -430,7 +432,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
   let added = 0;
   // The claim count, not `tickets.length`: a dropped claim's PR number is spent, never handed out again.
   let claims = 0;
-  const dropped = new Set<Ticket>();
+  const dropped = new Map<Ticket, number>();
 
   for (;;) {
     const sentinelAt = nextSighting < sightings.length ? sightings[nextSighting]!.observedAt + FILE_MS : Infinity;
@@ -469,7 +471,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
         const held = current.last;
         if (held !== null && held.mergeAt > at) {
           // The ticket in flight goes as if never claimed: its issue is ready again now, for another coder.
-          dropped.add(held);
+          dropped.set(held, at);
           if (held.red && spec.medic !== null) {
             const span = medicBusy.findIndex((entry) => entry.startAt === held.mediStartAt && entry.endAt === held.mediEndAt);
             if (span !== -1) medicBusy.splice(span, 1);
@@ -565,6 +567,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
   return {
     units,
     tickets: kept,
+    dropped: [...dropped].map(([ticket, at]) => ({ ticket, at })),
     coders: coders.map(({ name, position, joinedAt }) => ({ name, position, joinedAt })),
     sightings,
     incidents,
@@ -625,6 +628,8 @@ interface BuildSpec {
   incident: Incident | null;
   /** The incident this main build fixes, so the case can name its build. */
   fixes: Incident | null;
+  /** A dropped claim's build: it holds its number, so later builds keep theirs, but is never shown. */
+  cancelled?: true;
 }
 
 /** The raw ci-health store (version 1) the project's ci-doctor keeps, as `foldCiHealth` reads it. */
@@ -642,6 +647,12 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
       specs.push({ startedAt: ticket.prOpenAt, finishedAt: ticket.greenAt, passed: true, branch, pr: ticket.pr, test: null, incident: null, fixes: null });
     }
   }
+  // A dropped claim's PR builds that started before the drop keep their numbers; they are counted, never listed.
+  for (const { ticket, at } of sim.dropped) {
+    const branch = branchOf(ticket);
+    if (ticket.prOpenAt <= at) specs.push({ startedAt: ticket.prOpenAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true });
+    if (ticket.red && ticket.mediEndAt <= at) specs.push({ startedAt: ticket.mediEndAt, finishedAt: Infinity, passed: false, branch, pr: ticket.pr, test: null, incident: null, fixes: null, cancelled: true });
+  }
   for (const ticket of sim.tickets) {
     if (ticket.mergeAt > elapsed) continue;
     const caused = sim.incidentOf.get(ticket.seq) ?? null;
@@ -657,7 +668,7 @@ function ciStoreOf(project: CrewSpec, doctor: string, sim: Simulation, elapsed: 
   const started = specs.filter((spec) => spec.startedAt <= elapsed).sort((left, right) => left.startedAt - right.startedAt);
   const numbered = started.map((spec, position) => ({ ...spec, number: project.firstBuild + position }));
   const fixBuild = new Map<Incident, number>(numbered.filter((spec) => spec.fixes !== null).map((spec) => [spec.fixes!, spec.number]));
-  const finished = numbered.filter((spec) => spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
+  const finished = numbered.filter((spec) => spec.cancelled !== true && spec.finishedAt <= elapsed).sort((left, right) => left.finishedAt - right.finishedAt || left.number - right.number);
 
   const builds = finished
     .filter((spec) => spec.finishedAt > elapsed - 3 * DAY_MS)

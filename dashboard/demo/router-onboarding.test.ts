@@ -26,6 +26,7 @@ import type {
   TrackerConnectReport,
 } from "../contracts";
 import { createDemoRouter, type DemoStore } from "./router";
+import { DEMO_MAX_ADDED_PROJECTS } from "./world";
 
 const BASE = "http://demo.local";
 /** A fixed real instant the demo's clock starts from. */
@@ -226,6 +227,28 @@ describe("the demo's onboarding", () => {
     expect(again).toMatchObject({ status: 409, body: { error: "AlreadyRegistered" } });
     const github = await send<AddProjectResult>(router, "/api/projects", { source: "github", repo: "example-org/acme-api" }, 201);
     expect(github.project).toMatchObject({ id: "acme-api", path: "/home/demo/acme-api", source: "github" });
+  });
+
+  it("reads ~ in a local path and a clone parent as the demo's home, as the live server does", async () => {
+    const { router } = fresh();
+    const local = await send<AddProjectResult>(router, "/api/projects", { source: "local", path: "~/acme-blog" }, 201);
+    expect(local.project).toMatchObject({ id: "acme-blog", path: "/home/demo/acme-blog" });
+    const cloned = await send<AddProjectResult>(router, "/api/projects", { source: "github", repo: "example-org/acme-api", parent: "~" }, 201);
+    expect(cloned.project).toMatchObject({ id: "acme-api", path: "/home/demo/acme-api" });
+    const nested = await send<AddProjectResult>(router, "/api/projects", { source: "github", repo: "example-org/acme-mobile", parent: "~/src" }, 201);
+    expect(nested.project).toMatchObject({ id: "acme-mobile", path: "/home/demo/src/acme-mobile" });
+  });
+
+  it("refuses an added project past the demo's cap, and records nothing for it", async () => {
+    const { router, store } = fresh();
+    for (let index = 1; index <= DEMO_MAX_ADDED_PROJECTS; index++) {
+      await send<AddProjectResult>(router, "/api/projects", { source: "local", path: `/home/demo/acme-${index}` }, 201);
+    }
+    const edits = JSON.parse(store.value!).edits.length;
+    const full = await post<OnboardingRefusal>(router, "/api/projects", { source: "local", path: "/home/demo/acme-extra" });
+    expect(full).toMatchObject({ status: 409, body: { error: "DemoProjectsFull" } });
+    expect(JSON.parse(store.value!).edits.length).toBe(edits);
+    expect((await get<ProjectsView>(router, "/api/projects")).projects.map((project) => project.id)).not.toContain("acme-extra");
   });
 
   it("walks new-docs through the setup form until its coder claims a ticket", async () => {

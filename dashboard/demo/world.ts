@@ -252,11 +252,15 @@ interface Onboarded {
 /** The edits whose time has come: an edit stamped past the world's age has not happened yet. */
 const pastEdits = (world: DemoWorld): DemoEdit[] => world.edits.filter((edit) => edit.at <= world.elapsedMs);
 
-/** The projects the operator added, in add order: an id already taken is ignored. */
+/** The most projects an operator adds to one demo world: each set-up one is a crew every global poll replays. */
+export const DEMO_MAX_ADDED_PROJECTS = 5;
+
+/** The projects the operator added, in add order: an id already taken, or one past the cap, is ignored. */
 function addedProjects(world: DemoWorld): Onboarded[] {
   const taken = new Set(DEMO_PROJECT_IDS);
   const added: Onboarded[] = [];
   for (const edit of pastEdits(world)) {
+    if (added.length >= DEMO_MAX_ADDED_PROJECTS) break;
     if (edit.kind !== "add-project" || edit.project === "" || taken.has(edit.project)) continue;
     taken.add(edit.project);
     added.push({ spec: addedSpec(edit.project, edit.path, edit.repo), source: edit.repo === null ? "local" : "github", addedAt: edit.at });

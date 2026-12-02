@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import type { Phase } from "../contracts";
-import { DEMO_PROJECT_IDS, DEMO_SEED, advance, createWorld, elapsedOf, factsOf, pendingAgentsOf, projectIdsOf, rosterEditable, type DemoEdit, type DemoWorld } from "./world";
+import { DEMO_MAX_ADDED_PROJECTS, DEMO_PROJECT_IDS, DEMO_SEED, advance, createWorld, elapsedOf, factsOf, pendingAgentsOf, projectIdsOf, rosterEditable, type DemoEdit, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
@@ -187,6 +187,19 @@ describe("the demo world's operator edits (#104)", () => {
     expect(facts.snapshot.roster.length).toBeGreaterThan(0);
     expect(facts.project.addedAt).toBe(new Date(NOW - (elapsedOf(running) - 2 * MINUTE)).toISOString());
     expect(facts.project.source).toBe("github");
+  });
+
+  it("ignores an add-project edit past the cap, so a hand-edited store cannot grow every poll's replay", () => {
+    const edits: DemoEdit[] = Array.from({ length: DEMO_MAX_ADDED_PROJECTS + 2 }, (_, index) => ({
+      kind: "add-project" as const,
+      at: (index + 1) * MINUTE,
+      project: `acme-${index}`,
+      path: `/home/demo/acme-${index}`,
+      repo: null,
+    }));
+    const world = advance(createWorld(DEMO_SEED, [], edits), 60 * MINUTE);
+    const added = projectIdsOf(world).slice(DEMO_PROJECT_IDS.length);
+    expect(added).toEqual(edits.slice(0, DEMO_MAX_ADDED_PROJECTS).map((edit) => edit.project));
   });
 
   it("changes a crew project's roster with add-agent, start-agent and remove-agent edits", () => {
