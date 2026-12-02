@@ -17,6 +17,8 @@ export interface RoutePages {
   States: () => ReactNode;
   /** The All projects floor, at the unscoped `/factory`. */
   Floor: () => ReactNode;
+  /** The host's own settings (#134), at the unscoped `/settings`: one per machine, so under no project. */
+  HostSettings: () => ReactNode;
   /** What `/` and an unscoped old bookmark draw while the landing redirect moves into the remembered project. */
   Landing: () => ReactNode;
   /** The intake surface at `/p/$project/intake`, drawn without the project chrome. */
@@ -126,6 +128,15 @@ export function buildRouteTree(pages: RoutePages) {
   // project's splat, so `/p/x/intake` lands here and not on Agents.
   const intake = createRoute({ getParentRoute: () => root, path: "/p/$project/intake", component: pages.Intake, loader: (context) => preloadPage(context) });
   const floor = createRoute({ getParentRoute: () => root, path: "/factory", component: pages.Floor, loader: (context) => preloadPage(context) });
+  // The host's settings belong to no project, like the floor. Its literal
+  // segment out-ranks the unscoped splat, so `/settings` is this page now, no
+  // longer an old bookmark moved into the remembered project's settings.
+  const hostSettings = createRoute({
+    getParentRoute: () => root,
+    path: "/settings",
+    component: pages.HostSettings,
+    loader: (context) => preloadPage(context),
+  });
   // Unscoped addresses: `/` waits for the landing redirect into the remembered
   // project, and so does an unscoped old bookmark (`/usage`), via the splat.
   const landing = createRoute({ getParentRoute: () => root, path: "/", component: pages.Landing, loader: (context) => preloadPage(context) });
@@ -149,7 +160,7 @@ export function buildRouteTree(pages: RoutePages) {
     projectFloor,
     projectRest,
   ]);
-  return root.addChildren([projectPages, intake, floor, landing, unscoped]);
+  return root.addChildren([projectPages, intake, floor, hostSettings, landing, unscoped]);
 }
 
 /** A router over the tree; `history` defaults to the browser's. */
@@ -189,6 +200,7 @@ export type Screen =
   | { page: "settings" }
   | { page: "states" }
   | { page: "factory" }
+  | { page: "host-settings" }
   | { page: "landing" }
   | { page: "intake" };
 
@@ -206,6 +218,7 @@ export function screenOf(match: { routeId: string; params: Record<string, unknow
   if (!match) return { page: "landing" };
   const { routeId } = match;
   if (routeId === "/factory") return { page: "factory" };
+  if (routeId === "/settings") return { page: "host-settings" };
   if (!routeId.startsWith(PROJECT_ROUTE_PREFIX)) return { page: "landing" };
   const page = routeId.slice(PROJECT_ROUTE_PREFIX.length);
   if (page === "loops/$name") {

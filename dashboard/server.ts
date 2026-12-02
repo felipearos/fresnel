@@ -81,6 +81,7 @@ import type {
   SpendWindows,
   UsageBarView,
   UsageReport,
+  Env,
 } from "./contracts";
 import { createProcessExecutor, type ControlStatusRead } from "./control-adapter";
 import type { ChatSessions } from "./chat";
@@ -117,6 +118,7 @@ import {
   type LifecycleFactory,
 } from "./lifecycle-routes";
 import type { Onboarding } from "./onboarding";
+import { handleHostSettingsRoute } from "./host-settings-routes";
 import { explainUnlessReady, handleProjectsRoute, handleSetupRoute, refuseUnlessReady } from "./onboarding-routes";
 import { handleRecordsRoute, type RecordsFactory } from "./records-routes";
 import {
@@ -369,6 +371,13 @@ export interface HandlerOptions {
    * when `agents` is too: removal first reads the project's supervisors.
    */
   registry?: ProjectRegistryWrite;
+  /**
+   * The environment the host settings file (`GET`/`POST /api/host-settings`)
+   * is found through: its XDG config home. The settings are the machine's,
+   * so they are served at the top level with no project registered. Absent,
+   * the route is not served; the composition passes `process.env`.
+   */
+  hostSettingsEnv?: Env;
   /**
    * The change stream's timings, file watch and log (#724). Tests shorten
    * the timings and fake the watch; the composition routes the log to the
@@ -849,6 +858,7 @@ export function createHandler({
   hosts = new Set<string>(),
   agents,
   registry,
+  hostSettingsEnv,
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
   const scopes =
@@ -1025,6 +1035,16 @@ export function createHandler({
     }
     const url = new URL(request.url);
     const { pathname } = url;
+    // The host's settings need no project: answered before the registry is
+    // read, so a malformed projects.json does not take them down with it.
+    if (hostSettingsEnv !== undefined) {
+      try {
+        const routed = await handleHostSettingsRoute(request, pathname, { env: hostSettingsEnv });
+        if (routed !== null) return routed;
+      } catch (error) {
+        return failure(error);
+      }
+    }
     let registered: readonly ProjectScope[];
     try {
       registered = await scopes();

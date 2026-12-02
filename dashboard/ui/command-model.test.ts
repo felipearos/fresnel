@@ -277,10 +277,11 @@ describe("the route table", () => {
     expect(COMMAND_ROUTES["/api/settings/worktrees/cleanup"].remote).toBe("local-only");
     expect(availability("/api/settings/worktrees/cleanup", { remote: true, bridge: bridge() })).toEqual({ disabled: true, why: "Local dashboard only" });
     expect(COMMAND_ROUTES["/api/intake/logout"].remote).toBe("open");
+    expect(COMMAND_ROUTES["/api/host-settings"].remote).toBe("local-only");
   });
 
   it("addresses the project-list routes at the top level, even with a project", () => {
-    for (const path of ["/api/projects", "/api/projects/remove", "/api/projects/pick-folder"] as const) {
+    for (const path of ["/api/projects", "/api/projects/remove", "/api/projects/pick-folder", "/api/host-settings"] as const) {
       expect(COMMAND_ROUTES[path].scope).toBe("root");
       expect(commandUrl(path, { project: "loggd" })).toBe(path);
     }

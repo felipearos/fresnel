@@ -188,6 +188,7 @@ function machine(over: { usage?: () => Promise<unknown>; clock?: () => number; e
     agents: (registered) => ({
       agents: createAgentsAdapter({ cliDir: HARNESS, root: registered.path, project: registered.id, workspaces: f.root, bunPath: "bun", exec: failing }),
     }),
+    hostSettingsEnv: { XDG_CONFIG_HOME: join(f.root, "xdg") },
   });
   const fetchLocal = (url: string) => handler(new Request(url));
   return {
@@ -213,6 +214,7 @@ describe("collect over the real handler", () => {
       [
         "_ _/projects",
         "_ _/health",
+        "_ _/host-settings",
         "fixture dashboard",
         "fixture controls",
         "fixture control/ralph",
@@ -242,6 +244,7 @@ describe("collect over the real handler", () => {
     const paths: Record<string, string> = {
       "_/projects": "/api/projects",
       "_/health": "/api/projects/health",
+      "_/host-settings": "/api/host-settings",
       dashboard: "/api/p/fixture/dashboard",
       controls: "/api/p/fixture/controls",
       "control/ralph": "/api/p/fixture/loops/ralph/control",
@@ -494,6 +497,7 @@ describe("SNAPSHOT_ROUTES", () => {
     expect(SNAPSHOT_ROUTES).toEqual([
       { scope: "global", key: "_/projects", path: "/api/projects" },
       { scope: "global", key: "_/health", path: "/api/projects/health" },
+      { scope: "global", key: "_/host-settings", path: "/api/host-settings" },
       { scope: "project", key: "dashboard", path: "/api/dashboard" },
       { scope: "project", key: "controls", path: "/api/controls" },
       { scope: "loop", key: "control/<loop>", path: "/api/loops/<loop>/control" },

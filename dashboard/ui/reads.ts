@@ -19,6 +19,7 @@ import type {
   ProjectSourcesView,
   GuideView,
   HistoryView,
+  HostSettingsView,
   IntakeMetricsView,
   IntakeSessionView,
   IntakeView,
@@ -136,6 +137,16 @@ export function versionsUrl(project: string): string {
 
 export function projectsRead(): ReadTarget<ProjectsView> {
   return polled("/api/projects");
+}
+
+/**
+ * The host's settings (#134): one answer per machine, so a bare path like
+ * `projectsRead`, never scoped to a project. Slow: an operator changes it
+ * rarely, and the Settings page calls the hook's `refresh` right after its
+ * POST so the new zone shows at once.
+ */
+export function hostSettingsRead(): ReadTarget<HostSettingsView> {
+  return slow("/api/host-settings");
 }
 
 export function projectsHealthRead(selected: string): ReadTarget<ProjectsHealthView> {

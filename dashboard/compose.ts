@@ -412,6 +412,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     automations,
     agents,
     registry,
+    // The host settings live under the XDG config home of the user the server runs as.
+    hostSettingsEnv: process.env,
     hosts: new Set(config.hosts),
     // A failed watch or snapshot read goes to the server's journal; a test's own log wins.
     snapshotStream: { log: (line: string) => log.err(line), ...deps.snapshotStream },
