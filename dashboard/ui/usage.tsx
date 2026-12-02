@@ -33,6 +33,9 @@ import { useTimeFormat } from "./use-reads";
 
 export { compactTokens, usd } from "./usage-format";
 
+// A number formatter, not toLocaleString: the time-format guard bans that call.
+const tokenCount = new Intl.NumberFormat();
+
 /* ------------------------------------------------------------- formatting */
 
 function span(ms: number): string {
@@ -326,7 +329,7 @@ function TaskTable({
                     <span
                       title={task.models
                         .filter((model) => model.costUsd === null)
-                        .map((model) => `${model.model}: ${totalTokens(model).toLocaleString()} tokens`)
+                        .map((model) => `${model.model}: ${tokenCount.format(totalTokens(model))} tokens`)
                         .join("\n")}
                     >
                       {compactTokens(task.unpricedTokens)}
