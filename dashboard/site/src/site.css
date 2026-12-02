@@ -1,0 +1,168 @@
+@import "./linear.css";
+
+/* Self-hosted, OFL 1.1: sources and licence text in public/fonts/LICENSE.txt. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+}
+
+/* Page-level type and texture on top of the Linear tokens. */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+body {
+  font-feature-settings: "cv01", "ss03";
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, oklch(0.567 0.159 275.2 / 0.14), transparent 70%),
+    var(--background);
+}
+
+.text-gradient {
+  background: linear-gradient(180deg, oklch(0.98 0 0) 30%, oklch(0.98 0 0 / 0.55));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.shot-frame {
+  mask-image: linear-gradient(to bottom, black 65%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rise { animation: rise 700ms var(--ease-out) both; }
+  .rise-2 { animation-delay: 80ms; }
+  .rise-3 { animation-delay: 160ms; }
+  .rise-4 { animation-delay: 260ms; }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(12px); filter: blur(4px); }
+    to { opacity: 1; transform: none; filter: none; }
+  }
+}
+
+/* Status inks for the vignettes and charts, readable on the dark canvas. */
+:root {
+  --ok: oklch(0.8 0.15 160);
+  --bad: oklch(0.74 0.17 22);
+  --warn: oklch(0.83 0.13 82);
+  --accent-ink: oklch(0.82 0.09 275.2);
+}
+@theme inline {
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-accent-ink: var(--accent-ink);
+}
+
+html { scroll-behavior: smooth; }
+
+:where(a, button, [tabindex]):focus-visible {
+  outline: 2px solid oklch(0.72 0.14 275.2);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Vignettes: without motion, only the "after" state shows. */
+.vg-a { opacity: 0; }
+
+/* The hero shot: a hairline of light that crosses its top edge. */
+.sweep {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  overflow: hidden;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.sweep::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  left: 30%;
+  background: linear-gradient(90deg, transparent, oklch(0.8 0.12 275.2 / 0.9), transparent);
+}
+
+.flow-node { color: var(--muted-foreground); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vg-a { animation: vg-a 9s var(--ease-in-out) var(--vg-delay, 0s) infinite; }
+  .vg-b { animation: vg-b 9s var(--ease-in-out) var(--vg-delay, 0s) infinite; }
+  @keyframes vg-a {
+    0%, 38% { opacity: 1; transform: none; }
+    42%, 96% { opacity: 0; transform: translateY(-3px); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes vg-b {
+    0%, 42% { opacity: 0; transform: translateY(3px); }
+    46%, 92% { opacity: 1; transform: none; }
+    96%, 100% { opacity: 0; transform: none; }
+  }
+  .vg-spin { animation: spin 1.2s linear infinite; }
+
+  /* Hero: the shot tilts in once, then the hairline keeps sweeping. */
+  .tilt { perspective: 2200px; }
+  .tilt > * {
+    transform-origin: 50% 0%;
+    animation: tilt-in 1600ms cubic-bezier(0.16, 1, 0.3, 1) 300ms both;
+  }
+  @keyframes tilt-in {
+    from { opacity: 0; transform: rotateX(16deg) translateY(36px) scale(0.97); }
+    to { opacity: 1; transform: none; }
+  }
+  .sweep::before { animation: sweep 7s var(--ease-in-out) 1.6s infinite both; }
+  @keyframes sweep {
+    0% { transform: translateX(-200%); opacity: 0; }
+    15% { opacity: 1; }
+    60% { opacity: 1; }
+    75%, 100% { transform: translateX(200%); opacity: 0; }
+  }
+
+  /* Ticket flow: a pulse walks issue -> merged. */
+  .flow-node { animation: flow-node 7.5s var(--ease-in-out) calc(var(--flow-i) * 1.25s + 1s) infinite; }
+  .flow-link::after { animation: flow-link 7.5s linear calc(var(--flow-i) * 1.25s + 1.35s) infinite; }
+  @keyframes flow-node {
+    0%, 22%, 100% { color: var(--muted-foreground); border-color: var(--border); background-color: transparent; }
+    4%, 14% {
+      color: var(--foreground);
+      border-color: oklch(0.567 0.159 275.2 / 0.7);
+      background-color: oklch(0.567 0.159 275.2 / 0.16);
+    }
+  }
+  @keyframes flow-link {
+    0% { transform: translateX(-100%); opacity: 1; }
+    12% { transform: translateX(100%); opacity: 1; }
+    12.1%, 100% { transform: translateX(100%); opacity: 0; }
+  }
+
+  /* Charts grow in when their card scrolls into view. */
+  .bar, .hbar { transition: transform 900ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--bar-i, 0) * 70ms); }
+  .bar { transform-origin: 50% 100%; }
+  .hbar { transform-origin: 0 50%; }
+  [data-reveal]:not([data-in]) .bar { transform: scaleY(0); }
+  [data-reveal]:not([data-in]) .hbar { transform: scaleX(0); }
+}
+
+.flow-link { position: relative; overflow: hidden; }
+.flow-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, oklch(0.75 0.14 275.2), transparent);
+  opacity: 0;
+}
