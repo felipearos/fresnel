@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { IssueLink, PullLink } from "./label";
 import { issueHref, issueRef } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
+import { PanelLink } from "./panel-link";
 import { Tip } from "./tip";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
@@ -144,9 +145,9 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
   }
   return (
     <Tip content={title}>
-      <a href={`${repoUrl}/pull/${pull.pr}`} target="_blank" rel="noreferrer" className={cn(className, "hover:brightness-125")}>
+      <PanelLink href={`${repoUrl}/pull/${pull.pr}`} tab={{ kind: "pull", number: pull.pr }} where="GitHub" className={cn(className, "hover:brightness-125")}>
         {body}
-      </a>
+      </PanelLink>
     </Tip>
   );
 }
