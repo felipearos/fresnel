@@ -1987,6 +1987,34 @@ describe("the sentinel", () => {
     expect(response.status).toBe(400);
   });
 
+  it("disconnects Sentry as one PR that switches the sentinel off, keeping its block and roster entry", async () => {
+    const m = sentinelMachine();
+    const before = m.git(m.origin, "rev-parse", "refs/heads/main").trim();
+    const result = (await (await post(m, "/api/p/proj/agents/sentinel", { disconnect: true })).json()) as ProposeSentinelResult;
+    expect(result).toMatchObject({ outcome: "proposed", pr: { branch: expect.stringMatching(/^ralph-roster\/sentinel-rules-/) } });
+    expect(m.git(m.origin, "rev-parse", "refs/heads/main").trim()).toBe(before);
+    const branch = result.outcome === "proposed" ? result.pr.branch : "";
+    const config = configAt(m, `refs/heads/${branch}`) as { loops: unknown[]; sentinel: unknown };
+    expect(config.sentinel).toEqual({ ...SENTINEL, enabled: false });
+    expect(config.loops).toContainEqual({ name: "sent", role: "sentinel" });
+    const created = m.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create");
+    expect(created).toHaveLength(1);
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect Sentry");
+
+    // With no sentinel on the base branch there is nothing to disconnect.
+    const none = (await (await post(machine(), "/api/p/proj/agents/sentinel", { disconnect: true })).json()) as ProposeSentinelResult;
+    expect(none).toEqual({ outcome: "refused", why: "there is no sentinel set up on main to disconnect" });
+    // Already off: refused too.
+    const off = sentinelMachine({ sentinel: { ...SENTINEL, enabled: false } });
+    const again = (await (await post(off, "/api/p/proj/agents/sentinel", { disconnect: true })).json()) as ProposeSentinelResult;
+    expect(again).toEqual({ outcome: "refused", why: "the sentinel is already switched off on main" });
+  });
+
+  it("answers 400 to a disconnect that is not true", async () => {
+    const response = await post(sentinelMachine(), "/api/p/proj/agents/sentinel", { disconnect: "yes" });
+    expect(response.status).toBe(400);
+  });
+
   it("names a single change in the commit subject, and refuses a save that changes nothing", async () => {
     const m = sentinelMachine();
     const full = { lookbackHours: 48, minEvents: 10, minUsers: 2, maxPerDay: 5, mode: "observe" };

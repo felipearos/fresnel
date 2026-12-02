@@ -7,7 +7,7 @@
  * its header says what these suites guard and how.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HARNESS, writeExecutable, FIXTURE_CONFIG, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
@@ -523,6 +523,33 @@ describe('loop identity', () => {
       'gate sentry-token=unset',
     ]);
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
+    expect(run.stdout + run.stderr).not.toContain(SENTINEL_TOKEN);
+  });
+
+  it("names why a Sentry token stored on this host was refused, rather than calling it out of scope", () => {
+    const work = scratchWorktree();
+    writeFileSync(join(work.root, '.ralph', 'config.json'), JSON.stringify(SENTINEL_CONFIG));
+    // The host connector store (#160) and what it loads, run for real.
+    for (const file of ['connectors/store.ts', 'sentinel/credentials.ts', 'reporter/sentry.ts', 'reporter/evidence.ts', 'reporter/types.ts']) {
+      mkdirSync(join(work.home, file, '..'), { recursive: true });
+      cpSync(join(HARNESS, file), join(work.home, file));
+    }
+    // Readable by every user: the store refuses it, and the loop must say so.
+    const stored = join(process.env.XDG_CONFIG_HOME!, 'ralph', 'connectors', 'acme-web', 'sentry.json');
+    mkdirSync(join(stored, '..'), { recursive: true });
+    writeFileSync(stored, JSON.stringify({ token: SENTINEL_TOKEN }));
+    chmodSync(stored, 0o644);
+    const run = runSupervisor(work, ['1'], {
+      RALPH_LOOP_NAME: 'senti',
+      RALPH_PROJECT_ID: 'acme-web',
+      RALPH_WAIT_FOR_WORK: '30',
+      FAKE_GATE_OUTPUT: 'sentinel-gate: work available — sentry issue WEB-1',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('no RALPH_SENTINEL_SENTRY_TOKEN (the sentry token stored on this host is refused: mode 644 lets other users read it');
+    expect(run.stdout).not.toContain('RALPH_SENTINEL_SENTRY_TOKEN is not in the secrets scope');
+    expect(run.argv.filter((l) => l.startsWith('gate sentry-token=')).every((l) => l === 'gate sentry-token=unset')).toBe(true);
     expect(run.stdout + run.stderr).not.toContain(SENTINEL_TOKEN);
   });
 

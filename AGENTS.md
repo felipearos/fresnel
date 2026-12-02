@@ -105,6 +105,10 @@ folder by what it does; tests sit beside their sources.
   fills; `GLOSSARY.md`, ADR 0001) and `connectors/connectors.ts`, the
   read-only CLI that says whether each is connected on this host and as whom,
   never a token's value. The dashboard's Connectors page reads it (#159).
+  `connectors/store.ts` is the host connector store (#160): a Connector's
+  token kept in `~/.config/ralph/connectors/<project>/` (mode 0600), tested,
+  saved and removed by the Add connector modal; `secrets/read.ts` hands it to
+  the loops when the secrets manager has no entry.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted

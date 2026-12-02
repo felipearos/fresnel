@@ -2422,6 +2422,7 @@ for role_secret in "$@"; do
   case " ${RALPH_ROLE_SECRETS_GATE} " in *" ${role_secret} "*) secret_gate=1 ;; *) secret_gate=0 ;; esac
   case " ${RALPH_ROLE_SECRETS_ITERATION} " in *" ${role_secret} "*) secret_iteration=1 ;; *) secret_iteration=0 ;; esac
   secret_unread=""
+  secret_refused=""
   if [ -z "$secret_value" ]; then
     # Through the one secret-source seam (#759), for every runner: Doppler,
     # or the environment for `none`, so a future manager is one more source
@@ -2434,7 +2435,13 @@ for role_secret in "$@"; do
       timeout 60 bun --no-env-file "${RALPH_HOME}/secrets/read.ts" "$secret_source" 2>"$RALPH_SECRET_READ_ERRORS")" || secret_status=$?
     case "$secret_status" in
       0) ;;
-      3) secret_value="" ;;
+      3)
+        secret_value=""
+        # Absent, but a token stored on this host may have been refused
+        # (#160: a loose mode, bad JSON): keep that reason for the warning.
+        # Only that line — Doppler may print an update notice here too.
+        secret_refused="$(grep -m1 'stored on this host is refused' "$RALPH_SECRET_READ_ERRORS" 2>/dev/null | cut -c1-200)"
+        ;;
       4)
         secret_value=""
         secret_unread="$(tr '\n' ' ' < "$RALPH_SECRET_READ_ERRORS" 2>/dev/null | cut -c1-200)"
@@ -2465,6 +2472,8 @@ for role_secret in "$@"; do
     [ "$RALPH_NAMED_SECRETS_RUNNER" = "none" ] && secret_from=""
     say "${LOOP_DISPLAY}: warning — ${role_secret} could not be read${secret_from} (${secret_unread% }); it is read again before the next gate poll or iteration."
     RALPH_ROLE_SECRETS_UNREAD="${RALPH_ROLE_SECRETS_UNREAD:+${RALPH_ROLE_SECRETS_UNREAD} }${role_secret}"
+  elif [ -z "$secret_value" ] && [ -n "$secret_refused" ]; then
+    say "${LOOP_DISPLAY}: warning — no ${role_secret} (${secret_refused}); the ${RALPH_LOOP_ROLE} works without it."
   elif [ -z "$secret_value" ]; then
     say "${LOOP_DISPLAY}: warning — no ${role_secret} (${secret_source} is not in the secrets scope); the ${RALPH_LOOP_ROLE} works without it."
   elif [ -z "$secret_check" ]; then
