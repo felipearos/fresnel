@@ -27,6 +27,7 @@ import {
   afterTokenSave,
   buildkiteRequest,
   disconnectable,
+  switchesSentinelOff,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_NO_WORKFLOW,
   QODO_NEEDS_STEP,
@@ -244,6 +245,10 @@ describe("the PostHog form (#163)", () => {
     const orphan = { id: "posthog", builtin: false, state: "not-connected" as const, detail: "not chosen: the sentinel does not read PostHog" };
     expect(disconnectable({ ...orphan, stored: true })).toBe(true);
     expect(disconnectable(orphan)).toBe(false);
+    // Its Disconnect removes the key alone: switching the sentinel off would hit the reporter it reads now.
+    expect(switchesSentinelOff(orphan)).toBe(false);
+    expect(switchesSentinelOff({ state: "connected", detail: "the sentinel reads PostHog and its token is stored" })).toBe(true);
+    expect(switchesSentinelOff({ state: "unknown", detail: "the key was refused" })).toBe(true);
   });
 });
 

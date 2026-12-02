@@ -128,6 +128,15 @@ export function cardAction(connector: { id: string; builtin: boolean; state: Con
 export const chosen = (connector: { state: ConnectorState; detail: string }): boolean =>
   connector.state === "connected" || !connector.detail.startsWith(NOT_CHOSEN_PREFIX);
 
+/**
+ * Whether a reporter card's Disconnect switches the sentinel off first: only
+ * when the sentinel reads this reporter. A PostHog key stored after the
+ * sentinel moved to Sentry (or was switched off) is removed alone, or its
+ * Disconnect would switch off the Sentry reporter the sentinel now reads,
+ * or be refused with no sentinel on and never remove the key (#163).
+ */
+export const switchesSentinelOff = (connector: { state: ConnectorState; detail: string }): boolean => chosen(connector);
+
 export function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string; stored?: boolean }): boolean {
   if (connector.builtin) return false;
   // A token stored on this host but read by nothing (not chosen, or refused) keeps its Disconnect, or it could never be removed.

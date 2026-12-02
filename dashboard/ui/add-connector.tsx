@@ -58,6 +58,7 @@ import {
   QODO_ON_BODY,
   qodoDisconnectNotice,
   SLACK_OFF_BODY,
+  switchesSentinelOff,
   SLACK_ON_BODY,
   slackDisconnectNotice,
   slackSettingsFree,
@@ -820,10 +821,17 @@ const CONFIRM: Record<string, string> = {
   qodo: "Open the PR turning Qodo's review wait off?",
 };
 
+/** A reporter key the sentinel no longer reads is only removed: its confirm says so, not that the sentinel goes off. */
+const confirmText = (card: AppCard): string =>
+  (card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)
+    ? `Remove the stored ${card.name} key from this host? The sentinel does not read it.`
+    : (CONFIRM[card.id] ?? `Disconnect ${card.name}?`);
+
 /**
  * A connected card's Disconnect, confirmed inline. Sentry and PostHog: the sentinel
  * switched off and, only once that PR is opened, the stored token removed; a
- * refused switch-off keeps the token, so an enabled sentinel never loses it.
+ * refused switch-off keeps the token, so an enabled sentinel never loses it;
+ * a PostHog key the sentinel no longer reads is removed alone, no PR.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
  * Linear or Jira tracker is the credential removed. Doppler and Qodo: the
@@ -859,7 +867,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
     onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
-  const token = async (connector: "vercel" | "buildkite") => {
+  const token = async (connector: "vercel" | "buildkite" | "sentry" | "posthog") => {
     const removed = await remove.send<ConnectorRemoveResult>({ connector });
     onNotice(tokenRemoveNotice(removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
@@ -878,7 +886,8 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     onNotice(qodoDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
   const run = async () => {
-    if (card.id === "sentry" || card.id === "posthog") await reporter(card.id);
+    if ((card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)) await token(card.id);
+    else if (card.id === "sentry" || card.id === "posthog") await reporter(card.id);
     else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
     else if (card.id === "vercel" || card.id === "buildkite") await token(card.id);
@@ -897,7 +906,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   }
   return (
     <span className="flex items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">{CONFIRM[card.id] ?? `Disconnect ${card.name}?`}</span>
+      <span className="text-xs text-muted-foreground">{confirmText(card)}</span>
       <Button size="sm" variant="destructive" disabled={remove.pending} onClick={run}>
         {remove.pending ? "Disconnecting…" : "Disconnect"}
       </Button>
