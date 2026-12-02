@@ -2202,6 +2202,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   a host's root: its asset links are absolute, as the shell's are. The build
   empties its folder first, so it refuses one that is neither empty nor an
   earlier demo build, and the demo's own folder or any folder holding it.
+  The public copy is the Vercel project `fresnel-demo`
+  (<https://fresnel-demo.vercel.app>): build into a folder, add a `vercel.json`
+  that rewrites every path to `/index.html`, and `vercel deploy --prod` from it.
   `world.test.ts` pins the simulation through the
   aggregate, `router.test.ts` drives the router with an injected clock and
   store, `router-controls.test.ts` POSTs every loop control to
