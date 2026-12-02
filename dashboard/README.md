@@ -162,6 +162,7 @@ it sends back. It is live since 2026-11-10:
 | Web app | Vercel project `ralph-dashboard` (team `felipearosrs-projects`), <https://ralph-dashboard-chi.vercel.app>, region `gru1` |
 | Store | Supabase project `ralph-dashboard` (org `felipe-personal`), `sa-east-1` |
 | Bridge | `ralph-bridge.service` on the host (see "Running as services") |
+| Caching | `vercel.json`'s `headers` give every content-hashed build artifact (the entry and each screen's chunk, #119) `Cache-Control: public, max-age=31536000, immutable`, as the local server does; the document is not cached |
 | Secrets | Doppler project `software-factory` (Personal workspace): config `bridge` (the bridge's six values), `web` (`RALPH_WEB_DATABASE_URL`, copied into Vercel), `admin` (`RALPH_SUPABASE_OWNER_URL`, for schema changes only) |
 
 **What must stay true.** Each of these was checked at go-live; recheck after
@@ -2164,9 +2165,24 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project to the per-loop route for the rest of the session.
 - `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards and on
   the backlog's stuck-ticket rows (targeting the loop whose `<loop>-blocked`
-  label the ticket wears), and the chat sheet: source header, Ask/Fix pill,
+  label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
+  loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
+- `ui/chat-sheet.tsx` — the chat sheet: source header, Ask/Fix pill,
   Stop & fix, the transcript, and Unblock & resume's draft → edit → confirm.
+  A separate chunk, since its Markdown rendering is a few hundred KB the
+  page does not need until a chat opens; only `ui/chat.tsx` imports it.
   Its rules are `ui/chat-model.ts`'s, tested without a browser.
+- `ui/lazy.tsx` — `lazyNamed` and `lazyDialog`, which load a module's
+  exported component on demand as its own chunk (#119): settings, evals, the
+  lineup editor, setup, agents, add-project, the states gallery and the intake
+  are fetched the first time they render, behind a `Skeleton`, so the first
+  load carries only the overview and loop pages. `lazyDialog` waits for the
+  dialog's first open. A static import of one of those modules from the shell
+  pulls it back into the entry; `remote/vercel-config.test.ts` builds the
+  shell and fails if one does. A chunk that will not load (its hashed name
+  gone after a redeploy under an open tab) reloads the page once, then shows
+  a Reload notice in place instead of taking the route down; the rule is
+  `ui/lazy-model.ts`'s.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
   out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery

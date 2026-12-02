@@ -77,7 +77,7 @@ import {
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { IssueLink } from "./label";
-import { LineupEditor } from "./lineup";
+import { lazyNamed } from "./lazy";
 import { keepLineupRestart, useLineupDraftCount, useLineupRestart } from "./lineup-drafts";
 import { HelpTip } from "./help-tip";
 import { expiry } from "./records";
@@ -96,6 +96,10 @@ import {
   RoleBadge,
   ageOf,
 } from "./shell-parts";
+
+// The lineup editor is its own chunk, fetched when first shown (#119):
+// a static import of `./lineup` would pull it into the entry.
+const LineupEditor = lazyNamed(() => import("./lineup"), "LineupEditor");
 
 /* -------------------------------------------------------------- controls */
 

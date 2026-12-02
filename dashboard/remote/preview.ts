@@ -242,7 +242,9 @@ const server = Bun.serve({
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     const asset = shell.assets.get(pathname);
-    if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type } });
+    // As `vercel.json`'s headers: the build's artifacts are content-hashed, so
+    // the entry and every chunk loaded on demand (#119) are cached for good.
+    if (asset !== undefined) return new Response(asset.body, { headers: { "content-type": asset.type, "cache-control": "public, max-age=31536000, immutable" } });
     return json({ error: "not found" }, 404);
   },
 });

@@ -49,7 +49,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
-import { StatesGallery } from "./states";
 import {
   Card,
   CardAction,
@@ -84,8 +83,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
-import { AgentsAdmin, CreateAgentCheckout, WorktreeActions } from "./agents";
-import { ProjectSettings } from "./settings";
 import { LabelsPage } from "./labels";
 import { Backlog } from "./backlog";
 import { Factory } from "./factory";
@@ -96,7 +93,6 @@ import { CiHealthPage } from "./ci-health";
 import { FollowingPanel } from "./following";
 import { SentinelPanel } from "./sentinel-panel";
 import { LearningsPanel } from "./learnings";
-import { EvalsPage } from "./evals";
 import { ConfigOffNote } from "./agent-switch";
 import { AgentsMenu } from "./agents-menu";
 import { IssueLink, LabelText } from "./label";
@@ -132,15 +128,13 @@ import {
 import { landingProject, pagePath, parseLocation } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
 import { isPlainClick, usePreloadHref } from "./in-app-link";
-import { IntakeNotFound, IntakePage } from "./intake";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
 import { ModelUpdatesPanel } from "./model-updates";
 import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, useProjectSleeps, type ProjectSleeps } from "./project-sleep";
 import { sleepState } from "./project-sleep-model";
 import { railView } from "./project-rail-model";
-import { AddProjectDialog, FirstProjectSources } from "./add-project";
-import { SetupPanel } from "./setup";
+import { lazyDialog, lazyNamed } from "./lazy";
 import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
@@ -164,6 +158,21 @@ import {
   ageOf,
 } from "./shell-parts";
 import { Controls, LoopHeader, OUTCOME_TONE } from "./controls";
+
+// The heavier screens load on demand, each its own chunk, so the first load
+// carries only the overview and loop pages (#119). Import them only lazily:
+// a static import of any of these modules pulls it back into the entry.
+const StatesGallery = lazyNamed(() => import("./states"), "StatesGallery");
+const AgentsAdmin = lazyNamed(() => import("./agents"), "AgentsAdmin");
+const CreateAgentCheckout = lazyNamed(() => import("./agents"), "CreateAgentCheckout", null);
+const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", null);
+const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
+const EvalsPage = lazyNamed(() => import("./evals"), "EvalsPage");
+const IntakeNotFound = lazyNamed(() => import("./intake"), "IntakeNotFound", null);
+const IntakePage = lazyNamed(() => import("./intake"), "IntakePage");
+const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
+const FirstProjectSources = lazyNamed(() => import("./add-project"), "FirstProjectSources", <Skeleton className="h-24 w-full" />);
+const SetupPanel = lazyNamed(() => import("./setup"), "SetupPanel");
 
 /* ------------------------------------------------------------------ tone */
 

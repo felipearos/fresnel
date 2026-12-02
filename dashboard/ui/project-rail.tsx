@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
-import { AddProjectDialog } from "./add-project";
+import { lazyDialog } from "./lazy";
 import { useCommandAvailability } from "./command";
 import type { AgentState } from "./factory-model";
 import { pagePath, type HealthTone } from "./project-model";
@@ -34,6 +34,10 @@ import type { RailTile, RailView } from "./project-rail-model";
 import { ProjectSleepDialog, ProjectSleepMenuItems, useProjectSleeps, wakeProject } from "./project-sleep";
 import { usePreloadHref } from "./in-app-link";
 import { typingOrBusy } from "./key-guard";
+
+// Fetched the first time it opens, its own chunk (#119): the rail sits on every
+// page, and a static import of `./add-project` would pull it into the entry.
+const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
 
 /** A page of a project, as the sidebar lists it: what a tile's menu offers. */
 export interface RailPage {
