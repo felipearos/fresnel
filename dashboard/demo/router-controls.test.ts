@@ -232,6 +232,34 @@ describe("the demo's loop controls on legacy-portal", () => {
     expect(await entryOf(router, "rex", { id: approved.key })).toMatchObject({ action: "approve", outcome: "applied" });
   });
 
+  it("redoes rex's review from its finish gate, and the gate asks again once review ends", async () => {
+    const { time, router } = fresh();
+    const run = (await view(router, "rex")).run;
+    expect((await view(router, "rex")).hold).toMatchObject({ kind: "approval", phase: "finish", after: "review" });
+    const redone = await control(router, { loop: "rex", action: "retry-phase", run });
+    expect(redone.outcome).toBe("applied");
+    expect((await view(router, "rex")).hold).toBeNull();
+    expect(await loopOf(router, "rex")).toMatchObject({ issue: 301, phase: "review" });
+
+    await until(time, SIM_HOUR, async () => (await view(router, "rex")).hold?.kind === "approval");
+    expect(await loopOf(router, "rex")).toMatchObject({ issue: 301 });
+    expect(await entryOf(router, "rex", { id: redone.key })).toMatchObject({ action: "retry-phase", outcome: "applied" });
+  });
+
+  it("pauses remy at the end of its ticket when no scope is sent, as the page's Pause does", async () => {
+    const { time, router } = fresh();
+    const run = (await view(router, "remy")).run;
+    const ticket = (await loopOf(router, "remy")).issue;
+    expect(ticket).not.toBeNull();
+    const paused = await control(router, { loop: "remy", action: "pause", run });
+    expect(paused).toMatchObject({ outcome: "applied", recorded: false });
+
+    await until(time, 2 * SIM_HOUR, async () => (await view(router, "remy")).status === "held");
+    // The iteration ended first: the ticket merged and the loop holds nothing.
+    expect((await loopOf(router, "remy")).issue).toBeNull();
+    expect((await frontier(router)).prs?.some((pull) => pull.issue === ticket && pull.state === "merged")).toBe(true);
+  });
+
   it("denies rex: it stops blocked", async () => {
     const { router } = fresh();
     const denied = await control(router, { loop: "rex", action: "deny", why: "wait for green" });
@@ -262,12 +290,52 @@ describe("the demo's loop controls on legacy-portal", () => {
     expect(await entryOf(router, "remy", { id: abandoned.key })).toMatchObject({ action: "abandon", outcome: "applied" });
   });
 
-  it("restarts remy", async () => {
-    const { router } = fresh();
+  it("restarts remy: stop-pending until its ticket ends, then running again on the next", async () => {
+    const { time, router } = fresh();
+    const ticket = (await loopOf(router, "remy")).issue;
     const restarted = await send<RestartResult>(router, `${P}/restart`, { loop: "remy", stopKind: "blocked", why: "new lineup", confirm: true });
     expect(restarted).toMatchObject({ loop: "remy", action: "restart-to-apply", outcome: "started", halt: null, start: { outcome: "started", pid: 4242 } });
+    expect((await view(router, "remy")).status).toBe("stop-pending");
+    // A second restart while the first's stop is still on its way is halted.
+    const halted = await send<RestartResult>(router, `${P}/restart`, { loop: "remy", stopKind: "blocked", why: "two", confirm: true });
+    expect(halted).toMatchObject({ outcome: "halted", halt: "stop-refused", start: null });
+
+    await until(time, 2 * SIM_HOUR, async () => (await view(router, "remy")).stop === null);
     expect((await loopOf(router, "remy")).supervisor).toBe("alive");
+    expect((await frontier(router)).prs?.some((pull) => pull.issue === ticket && pull.state === "merged")).toBe(true);
     expect(await entryOf(router, "remy", { id: restarted.key })).toMatchObject({ action: "restart", outcome: "started" });
+
+  });
+
+  it("answers a re-sent id as a replay, applying and logging it once", async () => {
+    const { store, router } = fresh();
+    const first = await control(router, { loop: "remy", action: "pause", id: "pause-once" });
+    const again = await control(router, { loop: "remy", action: "pause", id: "pause-once" });
+    expect(first).toMatchObject({ key: "pause-once", outcome: "applied" });
+    expect(again).toMatchObject({ key: "pause-once", outcome: "replayed" });
+    expect(JSON.parse(store.value!).commands).toHaveLength(1);
+  });
+
+  it("names no stop on a refused stop, even beside the loop's own older one", async () => {
+    const { router } = fresh();
+    const refused = await control(router, { loop: "rosa", action: "stop", stopKind: "blocked", why: "x", confirm: true });
+    expect(refused).toMatchObject({ outcome: "refused", stop: null });
+  });
+
+  it("shares one world between two tabs: a command or a reset in one shows in the other", async () => {
+    const { time, store, router: tabA } = fresh();
+    const tabB = createDemoRouter({ now: time.now, store });
+    await send<StopNowResult>(tabA, `${P}/stop-now`, { loop: "remy", why: "from A", confirm: true });
+    await control(tabB, { loop: "rex", action: "approve" });
+    expect(JSON.parse(store.value!).commands.map((command: { loop: string }) => command.loop)).toEqual(["remy", "rex"]);
+    expect((await loopOf(tabB, "remy")).supervisor).toBe("dead");
+
+    time.step(SECOND);
+    expect((await post(tabB, DEMO_RESET_PATH, {})).status).toBe(200);
+    await control(tabA, { loop: "remy", action: "pause" });
+    const kept = JSON.parse(store.value!) as { origin: number; commands: { loop: string; action: string }[] };
+    expect(kept.origin).toBe(time.now());
+    expect(kept.commands.map((command) => command.action)).toEqual(["pause"]);
   });
 
   it("arms and disarms a gate on remy", async () => {

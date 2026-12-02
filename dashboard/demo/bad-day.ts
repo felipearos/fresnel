@@ -154,6 +154,8 @@ export interface LoopState {
   pending: {
     pause?: { scope: "iteration" | "phase"; key: string; at: number };
     stop?: { scope: "iteration" | "phase"; kind: StopKind; why: string; key: string; at: number };
+    /** A restart: the pending stop lands, then the loop starts again at once. */
+    restart?: boolean;
   };
   /** Whether the one retry of the current failure has been used. */
   retried: boolean;
@@ -445,8 +447,11 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
   };
   const landStop = (loop: LoopState, now: number): void => {
     const pending = loop.pending.stop;
+    const restart = loop.pending.restart === true;
     loop.supervisor = "dead";
-    loop.hold = null;
+    // A pause stays on the record across a stop, as the live control record
+    // keeps it: only resume, approve, deny and retry-phase clear a hold.
+    if (loop.hold?.kind !== "pause") loop.hold = null;
     loop.pending = {};
     loop.retried = false;
     const ticket = loop.ticket;
@@ -464,6 +469,13 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
       };
     }
     note(loop, "stopped", now, loop.stop?.kind ?? "stopped");
+    if (restart) {
+      // The restart's start follows its confirmed stop at once, as live restart does.
+      loop.supervisor = "alive";
+      loop.stop = null;
+      note(loop, "started", now, "restart");
+      if (loop.hold === null) carryOn(loop, now, "phase-start");
+    }
   };
   const hold = (loop: LoopState, value: LoopHold, now: number): void => {
     loop.hold = value;
@@ -637,7 +649,7 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
         if (!alive) return refused("the loop is not running");
         if (ticket !== null && ticket.nextPhase === null && loop.hold === null) ticket.remaining = Math.max(0, ticket.phaseEndsAt - now);
         loop.supervisor = "dead";
-        loop.hold = null;
+        if (loop.hold?.kind !== "pause") loop.hold = null;
         loop.pending = {};
         loop.retried = false;
         loop.stop = {
@@ -658,15 +670,24 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
         loop.supervisor = "alive";
         loop.stop = null;
         note(loop, "started", now, "resume work");
-        carryOn(loop, now, "remaining");
+        // Still paused: it comes back held, and Resume carries it on from there.
+        if (loop.hold === null) carryOn(loop, now, "remaining");
         return { outcome: "started", why: ticket === null ? "started: claims the next ticket" : `resumed #${ticket.issue} where it left off`, recorded: true };
       }
       case "start":
       case "restart": {
         if (alive) {
-          return command.action === "restart"
-            ? { outcome: "started", why: "restarted at the iteration boundary with the current lineup", recorded: true }
-            : { outcome: "already-running", why: "the loop is already running", recorded: true };
+          if (command.action === "start") return { outcome: "already-running", why: "the loop is already running", recorded: true };
+          if (loop.pending.stop !== undefined) return refused("a stop is already on its way");
+          const why = command.why ?? "restart to apply the current lineup";
+          loop.pending.stop = { scope: "iteration", kind: "blocked", why, key: command.key, at: now };
+          loop.pending.restart = true;
+          loop.stop = { kind: "blocked", why, at: now, confirmation: "pending", key: command.key, iteration: loop.iteration, issue: ticket?.issue ?? null };
+          if (loop.hold !== null || ticket === null) {
+            landStop(loop, now);
+            return { outcome: "started", why: "restarted with the current lineup", recorded: true };
+          }
+          return { outcome: "started", why: "stops at the iteration boundary, then starts with the current lineup", recorded: false };
         }
         if (loop.stop?.kind === "interrupted") {
           return refused(ticket === null ? "the loop was interrupted: use Resume work" : `the loop was interrupted holding #${ticket.issue}: use Resume work, or give #${ticket.issue} back`);
@@ -675,7 +696,8 @@ export function replayBadDay(seed: number, elapsed: number, commands: readonly D
         loop.stop = null;
         loop.retried = false;
         note(loop, "started", now, command.action);
-        carryOn(loop, now, "phase-start");
+        if (loop.hold === null) carryOn(loop, now, "phase-start");
+        else if (ticket !== null && ticket.nextPhase === null) ticket.remaining = ticket.durations[ticket.phase];
         return { outcome: "started", why: ticket === null ? "started: claims the next ticket" : `started: continues #${ticket.issue} from the start of ${ticket.nextPhase ?? ticket.phase}`, recorded: true };
       }
       case "retry": {

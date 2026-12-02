@@ -325,7 +325,11 @@ function resultOf(kind: string, issued: IssuedCommand, settled: Settled, facts: 
         recorded: settled.recorded,
         why: settled.why,
         at,
-        stop: (issued.action === "stop" || issued.action === "deny") && recorded !== null ? { kind: recorded.kind, confirmation: recorded.confirmation } : null,
+        // Only the stop this command recorded: a refused stop or deny must not carry an older one.
+        stop:
+          (issued.action === "stop" || issued.action === "deny") && recorded !== null && recorded.key === settled.key
+            ? { kind: recorded.kind, confirmation: recorded.confirmation }
+            : null,
       } satisfies ControlResult;
     case "start":
       return {
@@ -489,6 +493,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (facts.project.id !== BAD_DAY_ID) {
       return json(resultOf(kind, issued, { key, outcome: "refused", why: CONTROLS_ELSEWHERE, recorded: false }, facts, nowMs));
     }
+    // A re-sent key is a replay, as live dispatch answers it: the first answer
+    // stands, nothing is applied twice, and the log does not grow.
+    if (start.commands.some((command) => command.key === key)) {
+      const first = answerOf(replayBadDay(start.seed, simAt(nowMs), start.commands), key);
+      const why = first === null ? "already sent; not applied yet" : first.why;
+      const outcome = kind === "control" ? "replayed" : (first?.outcome ?? "refused");
+      return json(resultOf(kind, issued, { key, outcome, why, recorded: true }, facts, nowMs));
+    }
     if (start.commands.length >= DEMO_MAX_COMMANDS) {
       return json(resultOf(kind, issued, { key, outcome: "refused", why: LOG_FULL, recorded: false }, facts, nowMs));
     }
@@ -585,6 +597,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     const { pathname, searchParams: search } = url;
     // One clock read per request, so every view in one answer describes the same instant.
     const nowMs = now();
+    // Another tab may have reset the world or sent a command since: the store
+    // is the visitor's world, so read it again. A store that holds fewer
+    // commands than this tab is one that could not save them (full or
+    // blocked), and the commands in memory still stand.
+    const latest = loadOrigin(store, nowMs);
+    if (latest !== null && (latest.origin !== start.origin || latest.seed !== start.seed || latest.commands.length >= start.commands.length)) {
+      start = latest;
+    }
 
     if (pathname === DEMO_RESET_PATH && request.method === "POST") {
       clearStore(store);

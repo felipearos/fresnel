@@ -14,12 +14,12 @@
  * `projectHealth`) build those from these facts, so the demo shows exactly
  * what the real page would.
  *
- * Browser-safe on purpose: it imports only `../contracts` (plus erased types),
- * and never reads a clock or `Math.random`. The world is its seed and how much
- * simulated time has passed; every fact is replayed from those two, which is
- * what makes one big step and many small ones land on the same world. The
- * operator's commands are part of the world too, each stamped with the
- * simulated ms it was issued at, so a replay applies them at the same instant.
+ * Browser-safe on purpose: it imports only `../contracts`, erased types and
+ * the demo's own browser-safe modules, and never reads a clock or
+ * `Math.random`. The world is its seed, how much simulated time has passed,
+ * and the operator's commands, each stamped with the simulated ms it was
+ * issued at; every fact is replayed from those three, which is what makes one
+ * big step and many small ones land on the same world.
  */
 import {
   PHASES,
@@ -213,11 +213,6 @@ export function createWorld(seed: number, commands: readonly DemoCommand[] = [])
 export function advance(world: DemoWorld, simMs: number): DemoWorld {
   const step = Number.isFinite(simMs) && simMs > 0 ? simMs : 0;
   return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands };
-}
-
-/** The world with `command` issued now: stamped with the world's simulated ms and appended. */
-export function issueCommand(world: DemoWorld, command: Omit<DemoCommand, "at">): DemoWorld {
-  return { ...world, commands: [...world.commands, { ...command, at: world.elapsedMs }] };
 }
 
 export function elapsedOf(world: DemoWorld): number {

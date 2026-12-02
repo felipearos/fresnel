@@ -2020,8 +2020,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `GET /api/loops/<loop>/checkout`: a control body is judged by the live
   parser, and on `legacy-portal` it joins the command log at the current
   simulated instant and is answered from the replay in the route's own
-  result shape; on any other project it is answered `refused` ("loop
-  controls act on legacy-portal") and recorded nowhere. Every other route
+  result shape; on any other project it is answered `refused`, saying
+  controls act on legacy-portal, and recorded nowhere. Every other route
   is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
@@ -2032,7 +2032,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   world's origin is kept in `localStorage` `software-factory.demo`, with the
   operator's commands beside it (500 at most, since every read replays
   them: past that a command is refused until **Reset demo**; a malformed
-  entry is dropped); blocked storage, an origin in
+  entry is dropped; every request reads the store again, so tabs share one
+  world and a reset in one shows in the others); blocked storage, an origin in
   the future or one older than a day starts a fresh world with no commands,
   since every read replays from the origin, and so does **Reset demo**.
   `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on

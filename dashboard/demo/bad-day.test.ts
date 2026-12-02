@@ -138,6 +138,23 @@ describe("the bad-day engine", () => {
     expect(resumed.merged[0]).toMatchObject({ issue: 306, loop: "remy" });
   });
 
+  it("keeps a pause across Stop now: Resume work brings remy back held, and Resume carries it on", () => {
+    const pause = command(MINUTE, "remy", "pause", { scope: "phase" });
+    const paused = replayBadDay(SEED, HOUR, [pause]);
+    const heldAt = loopOf(paused, "remy").hold?.since;
+    expect(heldAt).toBeDefined();
+    const stopNow = command(HOUR, "remy", "stop-now");
+    const back = command(HOUR, "remy", "resume-work");
+    const after = replayBadDay(SEED, 2 * HOUR, [pause, stopNow, back]);
+    const remy = loopOf(after, "remy");
+    expect(remy.supervisor).toBe("alive");
+    expect(remy.hold?.kind).toBe("pause");
+    expect(remy.ticket?.issue).toBe(loopOf(paused, "remy").ticket?.issue);
+    const resume = command(2 * HOUR, "remy", "resume");
+    const going = replayBadDay(SEED, 4 * HOUR, [pause, stopNow, back, resume]);
+    expect(going.merged.some((ticket) => ticket.loop === "remy")).toBe(true);
+  });
+
   it("gives rosa's #302 back to the front of the queue, where a running loop claims it", () => {
     const release = command(MINUTE, "rosa", "release", { issue: 302 });
     const now = replayBadDay(SEED, MINUTE, [release]);
