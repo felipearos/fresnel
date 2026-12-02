@@ -2634,8 +2634,13 @@ the tracker credential under `~/.config/ralph/trackers/`, the secrets runner
 settings, and the `gh` and `doppler` sign-ins. `unknown` means a read failed,
 never that the Connector is absent. A project with no secrets runner reads its
 token-backed Connectors as `unknown`: their tokens ride in the loops' own
-launch environment, which the dashboard cannot see. The page is read-only: nothing on it
-connects or disconnects a Connector yet. The catalog is
+launch environment, which the dashboard cannot see. Its **Add connector**
+modal (#160) searches the catalog by name and Slot and shows how many are
+added; for Sentry it tests a token, stores it in the host connector store
+(`POST /api/connectors/test`, `/save`) and, when the project's config does not
+read Sentry yet, opens the sentinel setup PR. A connected Sentry card's
+Disconnect removes the stored token (`/api/connectors/remove`) and opens the PR
+switching the sentinel off. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 
