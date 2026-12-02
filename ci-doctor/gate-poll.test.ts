@@ -255,7 +255,7 @@ describe("an infrastructure case", () => {
     // The regression this pins: `mergeCases` rebuilt every case from the
     // scan's proposal and dropped `notified` with it, and swept the
     // check-derived cases away outright — so the store record that beats
-    // `push-notification.ts`'s per-RUN dedupe never survived one poll.
+    // `loop/push-notification.ts`'s per-RUN dedupe never survived one poll.
     const path = storeFile();
     const prs = [1, 2, 3].map((number) => ({
       number,
@@ -575,7 +575,7 @@ describe("the retry, wired into the poll (#161)", () => {
     });
 
     it("wires the GitHub Actions retry, with no Buildkite token, when no required check is a buildkite/<slug> one (#52)", () => {
-      // Such a project's CI is Actions (`ci-log.ts`'s projectProvider): there
+      // Such a project's CI is Actions (`ci/ci-log.ts`'s projectProvider): there
       // is no pipeline to address, but a failed job re-runs through gh's own
       // auth, under the same ciDoctor.retry limits.
       expect(

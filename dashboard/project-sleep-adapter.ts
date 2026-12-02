@@ -2,7 +2,7 @@
  * A project's sleep, from the page's side of the process boundary.
  *
  * The page never writes the sleep marker itself: it runs the harness's
- * `project-sleep.ts`, which owns the marker's file and format in the repo's
+ * `loop/project-sleep.ts`, which owns the marker's file and format in the repo's
  * git common directory, so the loops that read it and the page that sets it
  * cannot disagree about where it lives. This module names that one script and
  * its three verbs, and narrows what it prints.
@@ -23,9 +23,9 @@ import { guarded, type ExecResult, type Executor } from "./executor";
 
 /** The sleep's command surface: one script, three verbs, each asked for JSON. */
 export const PROJECT_SLEEP_SURFACE = {
-  status: { script: "project-sleep.ts", args: ["status", "--json"] },
-  sleep: { script: "project-sleep.ts", args: ["sleep", "--json"] },
-  wake: { script: "project-sleep.ts", args: ["wake", "--json"] },
+  status: { script: "loop/project-sleep.ts", args: ["status", "--json"] },
+  sleep: { script: "loop/project-sleep.ts", args: ["sleep", "--json"] },
+  wake: { script: "loop/project-sleep.ts", args: ["wake", "--json"] },
 } as const;
 
 /** The flags a sleep may carry; `by` is always the page, so the marker says who set it. */
@@ -38,7 +38,7 @@ export interface ProjectSleepAdapter {
 }
 
 export interface ProjectSleepAdapterConfig {
-  /** The harness checkout `project-sleep.ts` is run from. */
+  /** The harness checkout `loop/project-sleep.ts` is run from. */
   cliDir: string;
   /** The project's registered checkout: the CLI's cwd and its state root. */
   root: string;

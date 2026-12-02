@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { bunPath } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs the usage worker under bun");
 

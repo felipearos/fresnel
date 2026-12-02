@@ -5,8 +5,8 @@
  * The editor's whole reason to be extractable is that it speaks to the Ralph
  * runtime across JSON, never by importing it. This test is the regression guard
  * against that slipping: the editor's imports are an allow-list, no `ralph/*.ts`
- * module is imported, and the adapter names only the `models.ts` flags, the
- * harness catalogue and `model-updates.ts`.
+ * module is imported, and the adapter names only the `models/models.ts` flags, the
+ * harness catalogue and `models/model-updates.ts`.
  *
  * It also pins that the one write path is the validated one: the server runs the
  * real file-write only through the adapter, whose `save` validates before it
@@ -32,7 +32,7 @@ const ALLOWED: Record<string, string[]> = {
     "node:fs",
     "node:os",
     "node:path",
-    "../lineup-editor",
+    "./lineup-editor",
     "./contracts",
   ],
   "server.ts": ["./adapter", "./assets", "./config", "./contracts"],
@@ -52,11 +52,11 @@ describe("the editor imports no ralph TypeScript", () => {
       expect(source(file)).not.toMatch(/from\s+["'][^"']*ralph\//);
     }
     // The adapter's only cross-module import is the edit/serialize layer from
-    // issue #9 (`../lineup-editor`): it owns `--validate` and the atomic write
+    // issue #9 (`./lineup-editor`): it owns `--validate` and the atomic write
     // for a candidate. The adapter still chooses every read/preview/save
     // invocation and the environment it runs under, and owns the JSON contract
     // each command's output is narrowed against.
-    expect(source("adapter.ts")).toContain('from "../lineup-editor"');
+    expect(source("adapter.ts")).toContain('from "./lineup-editor"');
   });
 
   it("gives the handlers and their config no ralph/*.ts import at all", () => {
@@ -79,16 +79,16 @@ describe("the adapter's command surface", () => {
     // The catalogue is the one command that is not the resolver: it asks the
     // harnesses what they can run, and it is the only other script named.
     expect(text.match(/script: "([^"]+)"/g)).toEqual([
-      'script: "models.ts"',
-      'script: "models.ts"',
-      'script: "models.ts"',
-      'script: "models.ts"',
-      'script: "harness-catalog.ts"',
+      'script: "models/models.ts"',
+      'script: "models/models.ts"',
+      'script: "models/models.ts"',
+      'script: "models/models.ts"',
+      'script: "models/harness-catalog.ts"',
       // Which blocks run an older Claude model, and the operator's answer for
       // one (#851). The answer writes `models.json`, but in the CLI, behind
       // its own guard: the adapter still writes only through the validator.
-      'script: "model-updates.ts"',
-      'script: "model-updates.ts"',
+      'script: "models/model-updates.ts"',
+      'script: "models/model-updates.ts"',
     ]);
     // Every subprocess goes through the single `exec` helper: a second spawn
     // site is how a command the guard does not know reaches the runtime.

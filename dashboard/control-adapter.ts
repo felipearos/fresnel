@@ -5,7 +5,7 @@
  * module is its sibling for the other direction — handing an operator's
  * command to a loop — and the only code on this side of the process boundary
  * that names the inbox path, the command file's JSON shape, the
- * `controls.ts` read-back, or the JSON shapes of the durable records
+ * `loop/controls.ts` read-back, or the JSON shapes of the durable records
  * dispatch consults.
  *
  * A command is delivered as one file in the loop's own worktree,
@@ -22,7 +22,7 @@
  *
  * Nothing here imports a ralph TypeScript module. The records are read as
  * files and narrowed field by field; the CLI is spawned by absolute script
- * path. `controls.ts` prints `null` when the loop has no control record
+ * path. `loop/controls.ts` prints `null` when the loop has no control record
  * yet, and that is a value this module returns rather than an error.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -77,9 +77,9 @@ export const RECOVERY_ACTIONS = ["retry", "abandon", "release"] as const satisfi
  */
 export const CONTROL_SURFACE = {
   inbox: { dir: ".ralph/control", path: ".ralph/control/inbox" },
-  controlStatus: { script: "controls.ts", args: ["status", "--json"] },
+  controlStatus: { script: "loop/controls.ts", args: ["status", "--json"] },
   recoveryPoll: {
-    script: "controls.ts",
+    script: "loop/controls.ts",
     args: ["poll", "--only", RECOVERY_ACTIONS.join(",")],
     lock: { command: "flock", path: ".ralph/logs/supervisor.lock" },
     busy: 75,
@@ -87,7 +87,7 @@ export const CONTROL_SURFACE = {
     env: { plugins: "RALPH_PLUGINS", run: "RALPH_RUN_ID", loop: "RALPH_LOOP_NAME" },
   },
   interruptRecord: {
-    script: "controls.ts",
+    script: "loop/controls.ts",
     args: ["interrupted"],
     flags: { key: "--key", why: "--why" },
     lock: { command: "flock", path: ".ralph/logs/supervisor.lock" },
@@ -422,7 +422,7 @@ export type ControlStatusRead =
   | { kind: "record"; record: ControlStatusView }
   | { kind: "unreadable"; why: string };
 
-/** How `controls.ts` words a deferral it has given up on. */
+/** How `loop/controls.ts` words a deferral it has given up on. */
 const GIVEN_UP = /has been given up after (\d+) attempts/;
 
 /** Parse the result of `controls status --json`, read-only. */

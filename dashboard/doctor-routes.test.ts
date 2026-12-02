@@ -4,7 +4,7 @@
  *
  * First against a recording executor, to pin the HTTP contract and exactly
  * what crosses the process boundary: one harness script, never a plugin's
- * backend. Then against the real `plugin-doctor.ts` and the real plugins, for
+ * backend. Then against the real `plugins/plugin-doctor.ts` and the real plugins, for
  * the two ends an operator sees — no panel with the plugin off, and a plugin
  * that can only be turned off being turned off.
  */
@@ -20,7 +20,7 @@ import { DOCTOR_SURFACE, createDoctorAdapter, parseDoctorOutput } from "./doctor
 import type { DoctorFactory } from "./doctor-routes";
 import { createRecordingExecutor, type RecordedCall } from "./recording-executor";
 import { createHandler } from "./server";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs the real plugin-doctor.ts and plugins as subprocesses");
 
@@ -139,7 +139,7 @@ describe("POST /api/doctor", () => {
     ]);
     expect(view.history).toHaveLength(1);
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.invocation).toMatchObject({ command: "/bin/bun", args: [join(HARNESS, "plugin-doctor.ts")], cwd: root });
+    expect(calls[0]?.invocation).toMatchObject({ command: "/bin/bun", args: [join(HARNESS, "plugins/plugin-doctor.ts")], cwd: root });
     expect(calls[0]?.invocation.env.RALPH_STATE_ROOT).toBe(root);
     // A page is not a run: the project's config says which plugins are on.
     expect(calls[0]?.invocation.env).not.toHaveProperty("RALPH_PLUGINS");
@@ -208,10 +208,11 @@ describe("reading the doctor's answer", () => {
 
 describe("the page's side of the doctor names no plugin backend", () => {
   it("runs one harness script and names no verb of any plugin", () => {
-    expect(DOCTOR_SURFACE.script).toBe("plugin-doctor.ts");
+    expect(DOCTOR_SURFACE.script).toBe("plugins/plugin-doctor.ts");
     for (const file of ["doctor-adapter.ts", "doctor-routes.ts", "ui/doctor.tsx", "ui/doctor-model.ts"]) {
       const text = readFileSync(join(HERE, file), "utf8");
-      expect(text, file).not.toMatch(/\borca\b|orchestration|RALPH_ORCA_|plugins\/[a-z]/i);
+      // `plugins/plugin-doctor.ts` is the harness script itself; any other `plugins/x` is a plugin's own folder.
+      expect(text, file).not.toMatch(/\borca\b|orchestration|RALPH_ORCA_|plugins\/(?!plugin-doctor\.ts)[a-z]/i);
       expect(text, file).not.toMatch(/\b(serve|open|status)\s+--json\b/);
     }
   });

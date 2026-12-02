@@ -28,7 +28,7 @@ import {
 } from "./fixtures";
 import { HARNESS_FILE } from "./learnings";
 import { createRecordingExecutor, fallThrough, type Answer, type RecordingExecutor } from "./recording-executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives the ralph adapter, which spawns bun CLIs and git");
 
@@ -41,7 +41,7 @@ const isScript = (script: string) => (i: Invocation): boolean => (i.args[0] ?? "
 const isGitIn = (home: string, sub: readonly string[]) => (i: Invocation): boolean =>
   i.command === "git" && ["-C", home, ...sub].every((arg, index) => i.args[index] === arg);
 const isGhIssues = (i: Invocation): boolean => i.command === "gh" && i.args[0] === "issue" && i.args[1] === "list";
-const isUsage = (i: Invocation): boolean => i.command === PYTHON && (i.args[0] ?? "").endsWith("usage.py");
+const isUsage = (i: Invocation): boolean => i.command === PYTHON && (i.args[0] ?? "").endsWith("usage/usage.py");
 
 const down: ExecResult = { status: 1, stdout: "", stderr: "broken\n" };
 const nope: ExecResult = { status: 0, stdout: "nope", stderr: "" };
@@ -87,7 +87,7 @@ const adapterFor = (
 describe("loop state is loud", () => {
   it("rejects the snapshot when the loop-state CLI cannot run", async () => {
     const { f } = withLoop("rt-loop-state");
-    const rec = scripted([[isScript("loop-state.ts"), down]]);
+    const rec = scripted([[isScript("loop/loop-state.ts"), down]]);
     await expect(adapterFor(f, rec).read()).rejects.toThrow(/loop-state\.ts.*unavailable: broken/);
   });
 });
@@ -112,7 +112,7 @@ describe("claims degrade when unavailable", () => {
 describe("presence degrades when unavailable", () => {
   it("leaves the loop's presence unknown when observe exits non-zero", async () => {
     const { f } = withLoop("rt-presence");
-    const rec = scripted([[isScript("observe.ts"), down]]);
+    const rec = scripted([[isScript("loop/observe.ts"), down]]);
     const loop = (await adapterFor(f, rec).read()).loops[0];
     expect(loop?.identity).toBe("ralph");
     expect(loop?.presence).toBeNull();
@@ -122,7 +122,7 @@ describe("presence degrades when unavailable", () => {
 describe("runner failures", () => {
   it("reads a blank stdout with status 0 as a CLI that did not run", async () => {
     const { f } = withLoop("rt-runner-blank");
-    const rec = scripted([[isScript("runner-failure.ts"), { status: 0, stdout: "  \n", stderr: "cannot read\n" }]]);
+    const rec = scripted([[isScript("runners/runner-failure.ts"), { status: 0, stdout: "  \n", stderr: "cannot read\n" }]]);
     const loop = (await adapterFor(f, rec).read()).loops[0];
     expect(loop?.identity).toBe("ralph");
     expect(loop?.runnerFailures).toBeNull();
@@ -131,7 +131,7 @@ describe("runner failures", () => {
 
   it("rejects the snapshot when it prints non-JSON", async () => {
     const { f } = withLoop("rt-runner-drift");
-    const rec = scripted([[isScript("runner-failure.ts"), nope]]);
+    const rec = scripted([[isScript("runners/runner-failure.ts"), nope]]);
     await expect(adapterFor(f, rec).read()).rejects.toThrow(/runner-failure contract drift/);
   });
 });
@@ -144,7 +144,7 @@ describe("usage", () => {
     expect(loop?.usage).toBeNull();
     const usage = rec.calls.find((call) => isUsage(call.invocation))!.invocation;
     expect(usage.command).toBe(PYTHON);
-    expect(usage.args).toEqual([join(CLI_DIR, "usage.py"), "--json", "--no-record"]);
+    expect(usage.args).toEqual([join(CLI_DIR, "usage/usage.py"), "--json", "--no-record"]);
     expect(usage.cwd).toBe(ralph);
   });
 
@@ -287,7 +287,7 @@ describe("the real CLIs behind the scripted suites", () => {
 describe("the roster through the real project-config", () => {
   it("reads every loop's name and role from a roster that spells roles, through the real project-config --json", () => {
     const root = scratchProject("adapter-roles", ["ralph", { name: "tria", role: "triager" }, { name: "doc", role: "ci-doctor" }]);
-    const run = spawnSync(bunPath(), [join(CLI_DIR, "project-config.ts"), "--json"], {
+    const run = spawnSync(bunPath(), [join(CLI_DIR, "loop/project-config.ts"), "--json"], {
       encoding: "utf8",
       env: { ...process.env, RALPH_PROJECT: root },
     });

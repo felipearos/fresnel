@@ -19,7 +19,7 @@ const HARNESS = "/opt/ralph";
 const ROOT = "/home/dev/acme";
 const CONFIG_CHECKOUT = "/home/dev/acme-loop";
 const PROJECT = "acme";
-const SCRIPT = join(HARNESS, "connectors.ts");
+const SCRIPT = join(HARNESS, "connectors", "connectors.ts");
 
 const REPORT = {
   project: "example-org/acme",

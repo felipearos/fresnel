@@ -20,7 +20,7 @@
  *   - Jav under `/api/jav*`, which writes only the project's block in the
  *     harness's `jav.json`;
  *   - the project's sleep at `/api/sleep` in `project-sleep-routes.ts`, which
- *     sets or clears its one marker through the harness's `project-sleep.ts`;
+ *     sets or clears its one marker through the harness's `loop/project-sleep.ts`;
  *   - filing one learning as a ticket at `/api/learnings/file` in
  *     `learnings-file-routes.ts`, through the harness's `findings.ts file`;
  *   - adding a project (`POST /api/projects`, `GET /api/github/repos`) and
@@ -139,7 +139,7 @@ import { hostAllowed, isShellPath, isTopLevelPage, PROJECTS_HEALTH_PATH, sameSit
 import { accountPlan, mergeDaily, sumSpend } from "./usage";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
-import { RALPH_HOME, projectRoot } from "../paths";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
 
 interface BunServer {
   hostname: string;
@@ -431,7 +431,7 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket through the harness's CLI. */
   learningsFile?: LearningsFileAdapter;
-  /** The project's eval runs, through the harness's `experiments.ts`. */
+  /** The project's eval runs, through the harness's `evals/experiments.ts`. */
   evals?: EvalsAdapter;
   /** The Settings page's gate runs, one runner for every project of the server. */
   gates?: GateRunner;
@@ -505,15 +505,26 @@ function createProjectHandler({
   const forget = (): void => {
     kept = null;
     generation += 1;
+    // The adapter keeps the open-issue list for a TTL; a write may have just
+    // moved a label, so it must be read afresh, not served stale.
+    adapter.invalidate?.();
   };
   // Where and when each adapter read began. The adapter hands an overlapping
   // caller the read already on the wire, so a caller's own start says nothing:
   // a read that began before a write, joined after it, must still carry the
   // write's old generation and its real start, or it would be kept as fresh.
   const origins = new WeakMap<Promise<Runtime>, { startedMs: number; generation: number }>();
-  const readFresh = (): Promise<Runtime> => {
+  const readFresh = (rejoin = true): Promise<Runtime> => {
     const pending = adapter.read();
     let origin = origins.get(pending);
+    if (rejoin && origin !== undefined && origin.generation !== generation) {
+      // The read on the wire began before a write: its claims may show the
+      // labels the write just moved. Wait it out and read once more, rather
+      // than hand a post-write caller the pre-write answer. Once only, so an
+      // adapter that keeps handing back the same promise cannot spin.
+      const again = (): Promise<Runtime> => readFresh(false);
+      return pending.then(again, again);
+    }
     if (origin === undefined) {
       origin = { startedMs: performance.now(), generation };
       origins.set(pending, origin);

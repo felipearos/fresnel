@@ -13,7 +13,7 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { commonStatePath } from "../claim-lease";
+import { commonStatePath } from "../claims/claim-lease";
 import type { TrackerClosedIssue } from "./types";
 
 /** Raw text in and out; `load` is null when nothing is stored, and may throw. */

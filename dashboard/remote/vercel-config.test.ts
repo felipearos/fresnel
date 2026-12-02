@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isShellPath, SHELL_PAGES } from "../routes";
 import { realGitPath } from "../fixtures";
 import { shellBuildConfig } from "../vite-config";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("runs git and the ignoreCommand in a scratch repo, and a Vite build of the shell");
 

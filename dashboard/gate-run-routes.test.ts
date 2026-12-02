@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import type { AgentsDeps } from "./agents";
 import { parseAgentConfig } from "./agents-adapter";
 import {

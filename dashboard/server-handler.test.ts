@@ -23,7 +23,7 @@
  * Two things still spawn, neither of them a fake on PATH: the pane's redactor
  * (`redact.ts` under the absolute bun running this suite, an exec-free
  * factory whose streams an `Executor` cannot carry) and the lineup editor's
- * `models.ts` reads, behind the `lineup` dep rather than the executor.
+ * `models/models.ts` reads, behind the `lineup` dep rather than the executor.
  *
  * Several projects are a registry file under the scratch config home, each
  * project a directory under the root, and an answer keyed by the root or
@@ -39,7 +39,7 @@ import type { JsonObject } from "../lineup/contracts";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
 import { block, cleanupFixtures as cleanupLineupFixtures, rootWith } from "../lineup/fixtures";
-import { RALPH_HOME, projectRoot } from "../paths";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { createRalphAdapter } from "./adapter";
 import {
   BUN,
@@ -58,13 +58,14 @@ import {
   type WorldScript,
 } from "./adapter-script";
 import { composeServer, processFactories, type ServerDeps } from "./compose";
+import type { RuntimeSnapshot } from "./contracts";
 import { configFromEnv } from "./config";
 import { CONTROL_SURFACE, type Invocation } from "./control-adapter";
 import { bunPath, cleanupFixtures, scratchRoot, writeLoopState, leaseRecord } from "./fixtures";
 import { createProjectRegistry, projectsFile } from "./projects";
 import { reconcileConfigFromEnv } from "./reconcile";
 import type { Answer, Matcher, RecordingExecutor } from "./recording-executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { RUNTIME_REUSE_MS } from "./server";
 import { POLL_MS } from "./ui/reads";
 
@@ -139,6 +140,10 @@ interface ScriptedOptions {
   snapshotStream?: ServerDeps["snapshotStream"];
   /** Called on every full adapter read, before it runs. */
   onAdapterRead?: () => void;
+  /** Called whenever the handler drops the adapter's cached reads. */
+  onAdapterInvalidate?: () => void;
+  /** Replaces the adapter's read, given the real one, to hold or count it. */
+  wrapAdapterRead?: (read: () => Promise<RuntimeSnapshot>) => () => Promise<RuntimeSnapshot>;
 }
 
 /**
@@ -153,7 +158,7 @@ interface ScriptedOptions {
  */
 function scriptedServer(
   label: string,
-  { script = {}, env = {}, projects, snapshotStream, onAdapterRead, runtimeReuseMs }: ScriptedOptions = {},
+  { script = {}, env = {}, projects, snapshotStream, onAdapterRead, onAdapterInvalidate, wrapAdapterRead, runtimeReuseMs }: ScriptedOptions = {},
 ): ScriptedServer {
   const root = scratchRoot(label);
   const configHome = join(root, "config");
@@ -225,13 +230,18 @@ function scriptedServer(
         journalHome: JOURNAL_HOME,
         env: { HOME: join(root, "home"), RALPH_JOURNAL_DIR: "", RALPH_TRIAGE_MAX_WRITES: "", ...adapterConfig.env },
       });
-      if (onAdapterRead === undefined) return adapter;
+      if (wrapAdapterRead !== undefined) return { ...adapter, read: wrapAdapterRead(() => adapter.read()) };
+      if (onAdapterRead === undefined && onAdapterInvalidate === undefined) return adapter;
       // Counted per call, not per CLI run: the adapter shares one run between overlapping callers.
       return {
         ...adapter,
         read: () => {
-          onAdapterRead();
+          onAdapterRead?.();
           return adapter.read();
+        },
+        invalidate: () => {
+          onAdapterInvalidate?.();
+          adapter.invalidate();
         },
       };
     },
@@ -347,6 +357,20 @@ describe("the dashboard over HTTP", () => {
     }
   });
 
+  it("drops the adapter's cached issue list around every write, so a moved label shows at once", async () => {
+    const invalidate = vi.fn();
+    const server = scriptedServer("http-write-invalidates", { onAdapterInvalidate: invalidate });
+    try {
+      expect((await server.fetch(`/api/loops`)).status).toBe(200);
+      expect(invalidate).not.toHaveBeenCalled();
+      // Before the write and again after it, whatever the route answers.
+      expect((await server.fetch(`/api/loops`, { method: "POST" })).status).toBe(405);
+      expect(invalidate).toHaveBeenCalledTimes(2);
+    } finally {
+      server.stop();
+    }
+  });
+
   it("streams a loop's iteration log, redacted, and refuses writes to it", async () => {
     const server = scriptedServer("http-output");
     const ralph = server.worktree("wt-ralph");
@@ -411,7 +435,7 @@ describe("the dashboard over HTTP", () => {
         body: JSON.stringify({ loop: "rafa", config: candidate }),
       });
       expect(saved.status).toBe(200);
-      const written = JSON.parse(readFileSync(join(lineupRoot, "models.json"), "utf8")) as JsonObject;
+      const written = JSON.parse(readFileSync(join(lineupRoot, "models", "models.json"), "utf8")) as JsonObject;
       // Under this project's key: the page edits its own project's lineup only.
       const { projects } = (await (await server.fetch(`/api/projects`)).json()) as { projects: { id: string }[] };
       const id = projects[0]!.id;
@@ -426,7 +450,7 @@ describe("the dashboard over HTTP", () => {
         body: JSON.stringify({ loop: "rafa", config: bad }),
       });
       expect(refused.status).toBe(400);
-      expect(JSON.parse(readFileSync(join(lineupRoot, "models.json"), "utf8"))).toEqual(written);
+      expect(JSON.parse(readFileSync(join(lineupRoot, "models", "models.json"), "utf8"))).toEqual(written);
     } finally {
       server.stop();
       cleanupLineupFixtures();
@@ -638,7 +662,7 @@ describe("the dashboard over HTTP", () => {
       "loopState",
       loopStateWith([loopReport(ralph, { loop: "ralph", run: "run-ralph", session: "sess-1" }), loopReport(rafa, { loop: "rafa" })]),
     );
-    // `usage.py` for ralph's session: one assistant turn of 100 in, 50 out.
+    // `usage/usage.py` for ralph's session: one assistant turn of 100 in, 50 out.
     const tokens = { input: 100, output: 50, cache_5m: 0, cache_1h: 0, cache_read: 0, input_total: 100 };
     server.answer("usage", (i) =>
       ok({
@@ -1135,6 +1159,57 @@ describe("projects over HTTP", () => {
         const afterWrite = reads();
         expect((await server.fetch(`/api/p/alpha/controls`)).status).toBe(200);
         expect(reads()).toBe(afterWrite + 1);
+      } finally {
+        server.stop();
+      }
+    });
+
+    it("a read after a write does not join one that began before it", async () => {
+      // Shared like the real adapter's read, and the first one held open.
+      let release!: () => void;
+      const opened = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let calls = 0;
+      let started = 0;
+      let pending: Promise<RuntimeSnapshot> | null = null;
+      const server = scriptedServer("http-reuse-rejoin", {
+        projects: ["alpha"],
+        runtimeReuseMs: 0,
+        wrapAdapterRead: (read) => () => {
+          calls += 1;
+          if (pending !== null) return pending;
+          started += 1;
+          const first = started === 1;
+          pending = read()
+            .then(async (runtime) => {
+              if (first) await opened;
+              return runtime;
+            })
+            .finally(() => {
+              pending = null;
+            });
+          return pending;
+        },
+      });
+      const alpha = server.project("alpha");
+      server.answer(loopStateIn(alpha), loopStateWith([loopReport(server.worktree("alpha/ralph-loop"), { loop: "ralph" })]));
+      try {
+        const before = server.fetch(`/api/p/alpha/loops`);
+        await vi.waitFor(() => expect(started).toBe(1));
+        const write = await server.fetch(`/api/p/alpha/control`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "pause" }),
+        });
+        expect(write.status).toBe(400);
+        const after = server.fetch(`/api/p/alpha/loops`);
+        // The post-write request has reached the adapter before the old read ends.
+        await vi.waitFor(() => expect(calls).toBe(2));
+        release();
+        expect((await before).status).toBe(200);
+        expect((await after).status).toBe(200);
+        expect(started).toBe(2);
       } finally {
         server.stop();
       }

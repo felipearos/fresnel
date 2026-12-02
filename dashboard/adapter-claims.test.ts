@@ -6,10 +6,13 @@
  * shape from either throws. Nothing here spawns: every read is answered by
  * the world's script, so the suite tests the adapter, not the CLIs.
  */
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
   COMMAND_SURFACE,
+  ISSUES_MAX_STALE_MS,
+  ISSUES_TTL_MS,
+  LEASE_LABEL_WAIT_MS,
   RalphContractError,
   narrowGithubClaims,
   narrowLeases,
@@ -79,7 +82,7 @@ describe("reading claims through the runtime", () => {
     expect(COMMAND_SURFACE.github.args).toContain("open");
     expect(COMMAND_SURFACE.claims).toEqual({
       contract: "claim-lease",
-      script: "claim-lease.ts",
+      script: "claims/claim-lease.ts",
       args: ["status", "--json"],
     });
   });
@@ -113,6 +116,276 @@ describe("reading claims through the runtime", () => {
     // their drift would cost only the chips, never the snapshot.
     const world = adapterWorld("claims-gh-drift").answer("github", ok({ issues: [] }));
     await expect(world.adapter().read()).rejects.toBeInstanceOf(RalphContractError);
+  });
+});
+
+describe("caching the open-issue list behind the claims", () => {
+  const TTL = 20_000;
+  const before = ok([issue(5, ["ralph-wip"], "Before")]);
+  const after = ok([issue(6, ["rafa-wip"], "After")]);
+  const beforeClaims = [{ issue: 5, title: "Before", loop: "ralph" }];
+  const afterClaims = [{ issue: 6, title: "After", loop: "rafa" }];
+
+  it("defaults to a short TTL and a few minutes of staleness", () => {
+    expect(ISSUES_TTL_MS).toBe(20_000);
+    expect(ISSUES_MAX_STALE_MS).toBe(5 * 60_000);
+  });
+
+  it("reads the list once for two reads within the TTL", async () => {
+    const world = adapterWorld("claims-cache-ttl").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    world.answer("github", after);
+    world.clock.t += TTL - 1;
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(1);
+  });
+
+  it("past the TTL serves the cached claims at once and refreshes them in one background read", async () => {
+    const world = adapterWorld("claims-cache-swr").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.clock.t += TTL;
+    world.answer("github", after);
+    // The refresh is held: a read that waited on it would never return.
+    const held = world.gate("github");
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    await held.until(1);
+    // A later read while the refresh is on the wire joins it, not a second list read.
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(held.arrived).toHaveLength(1);
+    held.release();
+    await vi.waitFor(async () => expect((await adapter.read()).claims?.github).toEqual(afterClaims));
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("overlapping first reads share one list read", async () => {
+    const world = adapterWorld("claims-cache-overlap").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    const held = world.gate("github");
+    const reads = [adapter.read(), adapter.read()];
+    await held.until(1);
+    held.release();
+    for (const snapshot of await Promise.all(reads)) expect(snapshot.claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(1);
+  });
+
+  it("keeps the previous claims through a failed refresh, and waits a TTL before asking again", async () => {
+    const world = adapterWorld("claims-cache-outage").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.clock.t += TTL;
+    world.answer("github", fail(4, "gh: not logged in"));
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    await vi.waitFor(() => expect(world.callsTo("github")).toHaveLength(2));
+    // The failed refresh counts as an attempt: no respawn on the next poll.
+    world.clock.t += 1;
+    await vi.waitFor(async () => expect((await adapter.read()).claims?.github).toEqual(beforeClaims));
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("reports a failed refresh on the same read that keeps the previous claims", async () => {
+    const world = adapterWorld("claims-cache-outage-reported").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    expect((await adapter.read()).claims?.githubFailing).toBeUndefined();
+    world.clock.t += TTL;
+    world.answer("github", fail(4, "gh: not logged in"));
+    await adapter.read();
+    await vi.waitFor(() => expect(world.callsTo("github")).toHaveLength(2));
+    await vi.waitFor(async () => {
+      const claims = (await adapter.read()).claims;
+      expect(claims?.github).toEqual(beforeClaims);
+      expect(claims?.githubFailing).toBe(true);
+    });
+    // A refresh that works again clears it.
+    world.clock.t += TTL;
+    world.answer("github", after);
+    await vi.waitFor(async () => {
+      const claims = (await adapter.read()).claims;
+      expect(claims?.github).toEqual(afterClaims);
+      expect(claims?.githubFailing).toBeUndefined();
+    });
+  });
+
+  it("rejects a malformed list before the cache keeps it, and asks again on the next read", async () => {
+    const world = adapterWorld("claims-cache-malformed").answer("github", ok([{ number: "five", labels: [] }]));
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await expect(adapter.read()).rejects.toBeInstanceOf(RalphContractError);
+    world.answer("github", before);
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("a malformed refresh drops nothing good into the cache and is retried", async () => {
+    const world = adapterWorld("claims-cache-malformed-refresh").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.clock.t += TTL;
+    world.answer("github", ok([{ number: 5, title: "Before", labels: "ralph-wip" }]));
+    // Served stale while the background refresh fails on its shape.
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    await vi.waitFor(() => expect(world.callsTo("github")).toHaveLength(2));
+    world.answer("github", after);
+    await vi.waitFor(async () => expect((await adapter.read()).claims?.github).toEqual(afterClaims));
+  });
+
+  it("reads the labels afresh within the TTL when a loop takes a lease on its own", async () => {
+    const world = adapterWorld("claims-cache-lease-moved")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    // Unchanged leases: served from the cache.
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(1);
+    // rafa claims #6 with no operator write: lease and label together.
+    world
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]))
+      .answer("github", after);
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("keeps reading afresh until a new lease's label lands, written after the lease", async () => {
+    const world = adapterWorld("claims-cache-lease-before-label")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    // rafa's lease is stored; its label is not written yet.
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    world.clock.t += 1;
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(2);
+    // The label lands: the next poll, well within the TTL, reads it.
+    world.answer("github", after);
+    world.clock.t += 1;
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("github")).toHaveLength(3);
+    // Settled: back to the cache.
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(3);
+  });
+
+  it("stops reading afresh for a label that never lands after LEASE_LABEL_WAIT_MS", async () => {
+    const world = adapterWorld("claims-cache-lease-label-never")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    await adapter.read();
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(3);
+    world.clock.t += LEASE_LABEL_WAIT_MS;
+    await adapter.read();
+    const settled = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
+  it("stops reading afresh once a lease is gone before its label lands", async () => {
+    const world = adapterWorld("claims-cache-lease-gone-before-label")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    // A TTL far past the test: every fresh read below is the label wait's doing.
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    // rafa's lease is stored with no label yet: the moved lease set reads afresh.
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(2);
+    // Still waiting on the label: the next poll keeps forcing a read.
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(3);
+    // rafa lets the lease go before its label ever lands: the lease set moved again.
+    world.answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]));
+    world.clock.t += 1;
+    await adapter.read();
+    const settled = world.callsTo("github").length;
+    // Nothing is left to wait for: back to the cache, well before LEASE_LABEL_WAIT_MS.
+    world.clock.t += 1;
+    await adapter.read();
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
+  it("keeps waiting on the lease still unlabeled when another waiting lease is gone", async () => {
+    const world = adapterWorld("claims-cache-lease-partly-gone")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    // Two new leases, neither labelled yet.
+    world.answer(
+      "claims",
+      store([
+        leaseRecord({ issue: 5, loop: "ralph" }),
+        leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" }),
+        leaseRecord({ issue: 7, loop: "remi", run: "run-remi" }),
+      ]),
+    );
+    await adapter.read();
+    // remi lets #7 go before its label lands; rafa's #6 is still waiting.
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    world.clock.t += 1;
+    await adapter.read();
+    // The remaining wait still forces a read on the next poll.
+    const beforePoll = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(beforePoll + 1);
+    // rafa's label lands: with remi's gone lease pruned, nothing is left to wait for.
+    world.answer("github", after);
+    world.clock.t += 1;
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    const settled = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
+  it("reads the list afresh after invalidate", async () => {
+    const world = adapterWorld("claims-cache-invalidate").answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    world.answer("github", after);
+    adapter.invalidate();
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("caches a Linear project's tracker list the same way, apart from gh", async () => {
+    const world = adapterWorld("claims-cache-linear", { config: { tracker: { kind: "linear" } } })
+      .answer("trackerIssues", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    world.answer("trackerIssues", after);
+    world.clock.t += TTL - 1;
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("trackerIssues")).toHaveLength(1);
+    expect(world.callsTo("github")).toEqual([]);
+    adapter.invalidate();
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("trackerIssues")).toHaveLength(2);
   });
 });
 

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { subprocessSuite } from "./test-timeouts";
+import { subprocessSuite } from "./test-support/test-timeouts";
 import { writeProjectConfig, type RosterFixture } from "./dashboard/fixtures";
 
 subprocessSuite("runs start.sh with real flock, sleep and pgrep, and fake systemd-run and systemctl");
@@ -45,14 +45,14 @@ function scratchStarter(roster?: RosterFixture): { root: string; home: string; a
   mkdirSync(home, { recursive: true });
   const bin = join(root, "bin");
   mkdirSync(bin);
-  for (const file of ["start.sh", "project.sh"]) cpSync(join(HARNESS, file), join(home, file));
+  for (const file of ["start.sh", "loop/project.sh"]) cpSync(join(HARNESS, file), join(home, file));
   chmodSync(join(home, "start.sh"), 0o755);
   // Only for the role case: the poll interval is read by a real
-  // `project-config.ts`, so the scratch harness needs that module and the
+  // `loop/project-config.ts`, so the scratch harness needs that module and the
   // three it imports. Without them the read fails and 300 stays the default,
   // which is what every other test here asserts.
   if (roster !== undefined) {
-    for (const file of ["project-config.ts", "paths.ts", "project-id.ts", "roles.ts"]) {
+    for (const file of ["loop/project-config.ts", "loop/paths.ts", "loop/project-id.ts", "roles/roles.ts"]) {
       cpSync(join(HARNESS, file), join(home, file));
     }
     writeProjectConfig(root, roster);
@@ -138,7 +138,7 @@ describe("the daily Ralph starter", () => {
   it("waits the interval this loop's ROLE declares when the operator names none", () => {
     // A triager's gate answers "what has nobody looked at", which nothing but a
     // human filing an issue or a coder finishing one can change, so it polls at
-    // half the rate (`roles.ts`'s `pollSeconds`). Read here rather than in
+    // half the rate (`roles/roles.ts`'s `pollSeconds`). Read here rather than in
     // `ralph.sh`, where an empty interval means UNGATED.
     const work = scratchStarter(["codo", { name: "tria", role: "triager" }]);
     writeFileSync(join(work.root, ".ralph", "loop-name"), "tria\n");

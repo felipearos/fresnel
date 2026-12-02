@@ -17,7 +17,7 @@
  *   2. comment — `### Operator decision`, the summary and the transcript's
  *      path, when the chat is about a ticket.
  *   3. label — `<loop>-blocked` removed, when the ticket carries it.
- *   4. journal — an entry through `publish-journal.ts`.
+ *   4. journal — an entry through `records/publish-journal.ts`.
  *   5. restart — `resume-work` after a Stop now, else `start`, through the
  *      lifecycle module the Start and Resume work buttons use.
  *
@@ -129,7 +129,7 @@ export type WorktreeVerdict = { ok: true; why: string } | { ok: false; why: stri
  * - **Every role:** nothing uncommitted, tracked or not — except under
  *   `.ralph/`, the loop's own state, where the chat's transcript and the
  *   journal draft themselves are written.
- * - **`clean-detached` roles** (`roles.ts` `RoleInvariant`, the triager):
+ * - **`clean-detached` roles** (`roles/roles.ts` `RoleInvariant`, the triager):
  *   HEAD detached, as `ralph.sh`'s `role_invariant` leaves it.
  * - **A coder:** HEAD on one of its own branches (`<loop>/…`, the prompt's
  *   naming), or detached between tickets — never on another loop's branch or

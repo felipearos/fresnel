@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { branchClaimMaxAgeMs, parseLoopBranch, readBranchClaims } from "./branch-claims";
 
 subprocessSuite("git");

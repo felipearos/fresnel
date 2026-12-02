@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { createAgentsAdapter } from "./agents-adapter";
 import type { LoopRole } from "./contracts";
 import { createProcessExecutor } from "./control-adapter";
@@ -44,7 +44,7 @@ const adapterAt = (root: string) =>
 /** `models.ts --render-prompt --role <role>` run directly, with the env the adapter builds. */
 function direct(root: string, role: LoopRole, loop: string) {
   const env = { ...process.env, RALPH_PROJECT: root, RALPH_PROJECT_ID: PROJECT_ID, RALPH_LOOP_NAME: loop };
-  return spawnSync(BUN, [join(CLI_DIR, "models.ts"), "--render-prompt", "--role", role], { cwd: root, encoding: "utf8", env });
+  return spawnSync(BUN, [join(CLI_DIR, "models/models.ts"), "--render-prompt", "--role", role], { cwd: root, encoding: "utf8", env });
 }
 
 describe("renderPrompt over the loggd fixture", () => {

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import type { AgentsDeps } from "./agents";
 import { parseWorktreeList, type CheckoutsSnapshot, type Read } from "./agents-adapter";
 import type { Liveness } from "./contracts";

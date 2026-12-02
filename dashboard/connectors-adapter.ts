@@ -16,7 +16,7 @@ import { ADAPTER_ENV, configCheckout, defaultBunPath, isRecord } from "./adapter
 import { CONNECTOR_STATES, type ConnectorSlotView, type ConnectorState, type ConnectorsView, type ConnectorView, type Env } from "./contracts";
 import { guarded, type ExecResult, type Executor } from "./executor";
 
-export const CONNECTORS_SCRIPT = "connectors.ts";
+export const CONNECTORS_SCRIPT = "connectors/connectors.ts";
 
 /** The one argv the page runs; the read-only suite pins it. */
 export const CONNECTORS_SURFACE = {

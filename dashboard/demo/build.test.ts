@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bunPath } from "../fixtures";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import { safeToEmpty } from "./build";
 
 subprocessSuite("bundles the demo shell with bun", 120_000);

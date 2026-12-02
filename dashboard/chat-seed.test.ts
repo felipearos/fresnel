@@ -23,7 +23,7 @@ import { buildSeed, journalEntryFor, SEED_LINE_CHARS, seedOutline, type ChatEvid
 import type { JournalEntryView } from "./contracts";
 import { bunPath } from "./fixtures";
 import { createRedactor } from "./iteration-output";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("redacts the evidence seed through real child processes");
 
@@ -98,7 +98,7 @@ describe("the seed, as text", () => {
         "",
         "This is a FORK of the session that hit the block (5e6fce5f-e1c4-4b7e-9d1a-000000000000, traced through iter-20261007T132001.log → supervisor-run.log). The loop's own session is untouched, and nothing said here reaches the loop unless the operator hands it back.",
         "",
-        "Mode: Ask, read-only. Allowed: Read, Grep and Glob inside this worktree and /opt/ralph (secrets such as `.env` are denied), `gh issue view`, `gh pr view`, `gh pr checks`, `git log`, `git diff`, `git show`, `bun /opt/ralph/bk-log.ts`, `bun /opt/ralph/tracker.ts view <n>` (the ticket on a Linear or Jira project). Everything else is refused, every edit included: do not try to change the worktree, push, or comment. Shell readers (`cat`, `grep`, `sed` and the like) are refused too; read files with Read and search them with Grep.",
+        "Mode: Ask, read-only. Allowed: Read, Grep and Glob inside this worktree and /opt/ralph (secrets such as `.env` are denied), `gh issue view`, `gh pr view`, `gh pr checks`, `git log`, `git diff`, `git show`, `bun /opt/ralph/ci/bk-log.ts`, `bun /opt/ralph/tracker/tracker.ts view <n>` (the ticket on a Linear or Jira project). Everything else is refused, every edit included: do not try to change the worktree, push, or comment. Shell readers (`cat`, `grep`, `sed` and the like) are refused too; read files with Read and search them with Grep.",
         "",
         "Loop: rafa · worktree: /work/rafa · ticket: #2013",
         "",

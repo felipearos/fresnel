@@ -13,14 +13,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotId } from "./catalog";
-import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } from "../project-config";
-import { currentProjectId } from "../project-id";
+import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } from "../loop/project-config";
+import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
-import { pluginsDir } from "../plugins";
+import { pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
-import { pipelineFromChecks } from "../bk-log";
+import { pipelineFromChecks } from "../ci/bk-log";
 import { dopplerSource, runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
 
 /** The token a Buildkite check's log is read with (`bk-log.ts`). */

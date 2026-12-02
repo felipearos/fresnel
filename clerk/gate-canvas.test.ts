@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
 import { SHADOW_CANVAS_TITLE, closedIntakeJql, noCache, openIntakeJql, poll, runOnce, type Denial, type PollDeps } from "./gate";
 import { jiraClient } from "./jira";

@@ -11,7 +11,7 @@
  * iteration.
  *
  * "Known" is read the way a coder reads it, off the same `known:` verdicts
- * `bk-log.ts` prints (`ci-doctor/known.ts`'s `knownNotes` over the ci-health
+ * `ci/bk-log.ts` prints (`ci-doctor/known.ts`'s `knownNotes` over the ci-health
  * store), and it is deliberately narrow:
  *
  * - a failing test is known when its verdict says **confirmed flake** — a
@@ -19,7 +19,7 @@
  *   branch ("likely the diff") is not, whatever else it says;
  * - a failed job with no test failure in it (an agent that would not boot, a
  *   setup step) is known only when an open infra incident in the store has
- *   evidence on THIS build or this head commit. `bk-log.ts` prints every open
+ *   evidence on THIS build or this head commit. `ci/bk-log.ts` prints every open
  *   incident under `known infra:` whatever the build, which is right for a
  *   reader and wrong for a decision: a false "known" here costs the operator
  *   the medic on that head commit, because the retry is once and then the
@@ -44,7 +44,7 @@ import {
   tokenFrom,
   type Build,
   type Digest,
-} from "../bk-log";
+} from "../ci/bk-log";
 import { knownNotes, type FailureRef } from "../ci-doctor/known";
 import type { HeadTarget } from "../ci-doctor/retry";
 import { FINISHED_BUILD_STATES, identify, readStore, type CiHealthStore } from "../ci-doctor/store";

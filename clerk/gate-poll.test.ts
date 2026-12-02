@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { BOT, INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack, type FakeSlack, APP_LABELS } from "./fakes";
 import { backoffSeconds, noCache, poll, runOnce, type Cached, type Denial, type PollDeps } from "./gate";
 import { jiraClient } from "./jira";

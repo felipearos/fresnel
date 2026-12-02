@@ -4,7 +4,7 @@
  * which the rules form cannot set. Every rule is left at its default, so a
  * connected agent starts in observe mode.
  *
- * The checks here are the plain-words face of `project-config.ts`'s
+ * The checks here are the plain-words face of `loop/project-config.ts`'s
  * `verifierProblems` / `sentinelProblems` for these keys; the server judges
  * again and its refusal is shown verbatim, so a form that is looser than the
  * harness still never writes a bad block.

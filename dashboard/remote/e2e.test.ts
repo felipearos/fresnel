@@ -44,7 +44,7 @@ import { createRalphLifecycleAdapter } from "../lifecycle-adapter";
 import type { Onboarding } from "../onboarding";
 import { createRecordsAdapter } from "../records-adapter";
 import { createHandler, type ProjectScope } from "../server";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 import { createRemoteHandler, type Sql } from "./handler";
 import { createTestStore, type SentWake, type TestStore, type WireEndpoint } from "./test-store";
 
@@ -166,11 +166,11 @@ async function startMachine() {
   const liveness = (): Liveness => "alive";
   const exec: Executor = async (invocation): Promise<ExecResult> => {
     if (invocation.command.endsWith("start.sh")) return { status: 0, stdout: "Started Ralph supervisor (pid 5151); waits 300s.\n", stderr: "" };
-    if (invocation.args.some((arg) => arg.endsWith("loop-state.ts"))) {
+    if (invocation.args.some((arg) => arg.endsWith("loop/loop-state.ts"))) {
       const loop = { worktree, worktreeStatus: "live", loopStatus: "running", branch: "ralph/14-thing", state: null, stateProblem: null, supervisor: liveness() };
       return { status: 0, stdout: JSON.stringify({ self: worktree, loops: [loop], reconciliation: { orphaned: [], prunable: [] } }), stderr: "" };
     }
-    if (invocation.args.some((arg) => arg.endsWith("controls.ts"))) {
+    if (invocation.args.some((arg) => arg.endsWith("loop/controls.ts"))) {
       // The loop's poller, at its boundary: every inbox command applied.
       const applied = inbox().map((command) => ({
         key: command.id,

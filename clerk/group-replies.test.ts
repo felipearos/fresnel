@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, type ClerkMode, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkMode, type ClerkRules } from "../loop/project-config";
 import { applyDecisions, chileTime, followUpReply, groupedReply, RECEIVED_REPLY, type Progress } from "./apply";
 import { INTAKE_WORKFLOW, SITE, WORKSPACE, after, fakeJira, fakeSlack, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
 import { noCache, poll, type PollDeps } from "./gate";

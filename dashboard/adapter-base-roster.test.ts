@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { fixtureGitEnv } from "../test-git-env";
+import { fixtureGitEnv } from "../test-support/test-git-env";
 import { commonGitDir, configCheckout, createRalphAdapter, hasRemoteRef, readBaseBranch } from "./adapter";
 import { createAgentsAdapter } from "./agents-adapter";
 import { coderRoster } from "./contracts";

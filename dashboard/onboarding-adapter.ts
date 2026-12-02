@@ -138,7 +138,7 @@ export const ONBOARDING_SURFACE = {
       body,
     ],
   },
-  projectConfig: { script: "project-config.ts", args: ["--json"], env: "RALPH_PROJECT" },
+  projectConfig: { script: "loop/project-config.ts", args: ["--json"], env: "RALPH_PROJECT" },
   /**
    * The Add project dialog's Browse button: a browser page cannot learn a
    * folder's absolute path, so the server opens the host's own dialog, which
@@ -173,7 +173,7 @@ export const ONBOARDING_SURFACE = {
    * included, goes on stdin; argv carries no secret.
    */
   tracker: {
-    script: "tracker.ts",
+    script: "tracker/tracker.ts",
     connectTest: ["connect-test"],
     connectSave: (projectId: string): string[] => ["connect-save", "--project", projectId],
   },

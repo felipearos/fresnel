@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { VerifierRules } from "../project-config";
-import { subprocessSuite } from "../test-timeouts";
+import type { VerifierRules } from "../loop/project-config";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { parseAcceptance, run, type CheckinDeps } from "./checkin";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { DeployedPr, SentryIssue } from "./verdict";

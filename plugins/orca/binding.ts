@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { writeJsonAtomically } from "../../loop-state";
+import { writeJsonAtomically } from "../../loop/loop-state";
 import type { Called } from "./cli";
 
 export interface AdapterBindingIdentity {

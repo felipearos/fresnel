@@ -7,7 +7,7 @@
  * Accounts while none is registered, since nothing can be assigned before.
  *
  * Every change goes through `POST /api/claude-accounts`, which runs the
- * harness's `claude-account.ts`; the agents pick a change up before their
+ * harness's `runners/claude-account.ts`; the agents pick a change up before their
  * next iteration, with no commit and no restart.
  *
  * Local only, like the route: the accounts live on this machine.

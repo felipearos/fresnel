@@ -89,7 +89,7 @@ issue number. A case with no issue is a case you have not started.
 
 ## Model routing
 
-The lineup lives in `$RALPH_HOME/models.json`, and `ralph.sh` renders it into
+The lineup lives in `$RALPH_HOME/models/models.json`, and `ralph.sh` renders it into
 the lines below before handing you this prompt. **Use the models named here** —
 they are this run's configuration, not a suggestion. Never substitute your own
 choice, and never change your own model.
@@ -97,7 +97,7 @@ choice, and never change your own model.
 - You are the **orchestrating** agent: **{{RALPH_MODEL_ORCHESTRATOR}}**, effort
   **{{RALPH_MODEL_ORCHESTRATOR_EFFORT}}** — already applied to this session by
   `ralph.sh`. Nothing for you to set.
-- **Code generation is delegated**, not done by you. `"$RALPH_HOME/delegate.sh"`
+- **Code generation is delegated**, not done by you. `"$RALPH_HOME/runners/delegate.sh"`
   runs **{{RALPH_MODEL_EXECUTOR}}** against a brief you write; it owns the
   implementation, you own the brief, the diff review and every gate. The script
   resolves that model itself — never pass a model to it. See §3.2.
@@ -108,7 +108,7 @@ choice, and never change your own model.
   {{RALPH_HOWTO_REVIEW_SPEC}}; correctness:
   {{RALPH_HOWTO_REVIEW_CORRECTNESS}}.
 
-Where a stage is `"$RALPH_HOME/inspect.sh"`, write the brief to a file under
+Where a stage is `"$RALPH_HOME/loop/inspect.sh"`, write the brief to a file under
 `.ralph/logs/` and pass the path; what the script prints is the stage's report,
 and you own what it concludes. Exit **2** means the runner is unavailable and
 exit **4** that it errored or timed out — in either case follow the next route
@@ -117,7 +117,7 @@ wait for it and read its output rather than starting it again or falling back.
 A partial review is not a review. If every listed route fails, report the stage
 blocked (§6) rather than dropping it.
 
-Switching a stage's model is an edit to `$RALPH_HOME/models.json` between runs,
+Switching a stage's model is an edit to `$RALPH_HOME/models/models.json` between runs,
 or a `RALPH_MODEL_<STAGE>` / `RALPH_RUNNER_<STAGE>` variable on the start line —
 never something you decide mid-iteration. If a stage's model is plainly wrong
 for the case, say so in the journal rather than routing around it.
@@ -129,7 +129,7 @@ footer. Never write those numbers from memory. Generate the footer immediately
 before posting and paste its output verbatim as the last block of the body:
 
 ```bash
-"$RALPH_HOME/usage.py" --step "<what this step was>" --md
+"$RALPH_HOME/usage/usage.py" --step "<what this step was>" --md
 ```
 
 Post a footer on at least: the case issue's first comment (§2), any filing you
@@ -198,7 +198,7 @@ to `finish`. There are no boundaries inside `finish`.
    loop's entries and not just this one's:
 
    ```bash
-   bun "$RALPH_HOME/journal-read.ts" recent --count 8
+   bun "$RALPH_HOME/records/journal-read.ts" recent --count 8
    ```
 
    A `**Case:**` line in another doctor's entry may be this case, already
@@ -250,7 +250,7 @@ So take the subject out of the middle, re-prefix the kind (`flake:<subject>`,
 `regression:<subject>`), and confirm the key you built is one the store
 actually holds before you pass it to anything. Each case
 carries its kind, its state, its evidence rows (build, branch, commit, kind,
-line) and its 72-hour cost. `"$RALPH_HOME/ci-log.ts" --branch <branch>` or
+line) and its 72-hour cost. `"$RALPH_HOME/ci/ci-log.ts" --branch <branch>` or
 `--pr <n>` reads any build's or run's log (it routes to `bk-log.ts` for
 Buildkite, `gh-actions-log.ts` for GitHub Actions), and on Buildkite prints
 the store's own `known:` verdict under each failing test; never query the CI
@@ -642,7 +642,7 @@ slice at a time:
    test files to run rather than a directory. A slice that cannot be split may
    declare `Budget: 1800s` in the brief, capped by
    `RALPH_DELEGATE_MAX_TIMEOUT`.
-3. **Delegate:** `"$RALPH_HOME/delegate.sh" .ralph/logs/brief-<n>-<slice>.md`.
+3. **Delegate:** `"$RALPH_HOME/runners/delegate.sh" .ralph/logs/brief-<n>-<slice>.md`.
    Wait for it in the foreground with your tool call's own time limit set to at
    least the printed wait; never wrap it in `timeout` and never kill it. Exit 2
    means the executor is unavailable — write that slice yourself and note it in
@@ -653,7 +653,7 @@ slice at a time:
    `git diff`, not the summary: scope creep, invented APIs, a weakened
    assertion, a gate claimed but not run. A confident report over a broken diff
    is the failure mode to expect.
-5. **Iterate** with `"$RALPH_HOME/delegate.sh" --continue <new-brief>`. After
+5. **Iterate** with `"$RALPH_HOME/runners/delegate.sh" --continue <new-brief>`. After
    two rounds that still do not satisfy the brief, write it yourself.
 
 Take over directly, without delegating, when the whole difficulty is the
@@ -706,7 +706,7 @@ In this order:
 1. **Review locally, on the three axes, before the pull request**, each as its own
    stage the way §Model routing says. The spec axis reads the case issue,
    fetched by you and never your summary of it: run
-   `bun "$RALPH_HOME/issue-spec.ts" fetch <n>`, which writes
+   `bun "$RALPH_HOME/review/issue-spec.ts" fetch <n>`, which writes
    `.ralph/logs/spec-<n>.md`, and put `Spec: .ralph/logs/spec-<n>.md` in the
    spec brief. Fetch again for a re-review. A report that opens `SPEC MISSING`
    is a failed stage, not a pass. The correctness axis hunts the bugs the fix
@@ -751,7 +751,7 @@ In this order:
    with the pull request unmerged.
 
    A red REQUIRED check comes back with the failing checks. Read the log before
-   you re-run or reproduce anything (`"$RALPH_HOME/ci-log.ts" --pr <pr>`), and
+   you re-run or reproduce anything (`"$RALPH_HOME/ci/ci-log.ts" --pr <pr>`), and
    read it as the doctor: the `known:` line under a failing test is your own
    store's verdict, and a failure on your own fix's test is the fix not working
    rather than a flake to re-run. Real failures: fix, push, update the note,
@@ -769,10 +769,10 @@ In this order:
    Only `merged` means merged, and every other outcome of that wait is read
    here:
    - **merged** — push `pr-merged`
-     (`"$RALPH_HOME/push-notification.ts" push --kind pr-merged`), then step 7.
+     (`"$RALPH_HOME/loop/push-notification.ts" push --kind pr-merged`), then step 7.
    - **dequeued** — the queue's build failed, or the pull request never
      entered the queue; its comment on the pull request says which. Read that
-     build's log (`"$RALPH_HOME/ci-log.ts" --branch <queue-branch>`), fix on
+     build's log (`"$RALPH_HOME/ci/ci-log.ts" --branch <queue-branch>`), fix on
      your own branch, push, and hand the CI wait back. A failure outside the
      repository is `RETRY_LATER` below instead, and a head whose checks were
      never green is step 4's problem.
@@ -841,7 +841,7 @@ Two things are this role's own, and the entry is not complete without them:
 - the **evidence table**, the same one the issue and the pull request carry, so
   the next doctor never re-derives it.
 
-End with the plain-text token summary (`"$RALPH_HOME/usage.py" --step journal`).
+End with the plain-text token summary (`"$RALPH_HOME/usage/usage.py" --step journal`).
 The publisher writes the subject itself: `chore(<loop>): journal <project>
 #<n>`, your loop's name and the project's display name lowercased — so a doctor
 named `doc` here gets `chore(doc): journal <project> #<n>`. Do not pass a
@@ -854,7 +854,7 @@ mkdir -p .ralph/logs
 cat > "$draft" <<'ENTRY'
 <your entry, per the template>
 ENTRY
-bun "$RALPH_HOME/publish-journal.ts" --draft "$draft" --issue <n>
+bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue <n>
 ```
 
 `<n>` is the case issue, or `none` if the case never got one. On any failure the
@@ -866,7 +866,7 @@ draft, comment on the issue with what you tried and why it is stuck, and push
 the block before clearing the claim:
 
 ```bash
-bun "$RALPH_HOME/push-notification.ts" push --kind ticket-blocked \
+bun "$RALPH_HOME/loop/push-notification.ts" push --kind ticket-blocked \
   --occurrence "ticket-blocked:<n>:${RALPH_SESSION_ID}" \
   --subject "Case #<n> blocked" --body "<why it is stuck>" \
   --priority high --ticket <n>

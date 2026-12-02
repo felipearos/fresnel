@@ -28,12 +28,12 @@ import {
   loopNames,
   previewRows,
 } from "./static/lineup-view.js";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("starts the lineup server under bun");
 
 const REPO_ROOT = join(__dirname, "..");
-const CLI = join(REPO_ROOT, "models.ts");
+const CLI = join(REPO_ROOT, "models/models.ts");
 const SERVER = join(REPO_ROOT, "lineup", "server.ts");
 
 const children: ChildProcess[] = [];
@@ -181,7 +181,7 @@ describe("the lineup editor over HTTP", () => {
 
   it("previews a candidate without writing it", async () => {
     const root = rootWith();
-    const before = readFileSync(join(root, "models.json"), "utf8");
+    const before = readFileSync(join(root, "models", "models.json"), "utf8");
     const server = await serverFor(root);
     try {
       const candidate = config();
@@ -200,7 +200,7 @@ describe("the lineup editor over HTTP", () => {
       expect(body.schema.runnersFor.orchestrator).toEqual(["claude", "codex"]);
       expect(body.schema.aliases).toContain("sonnet");
       expect(body.schema.modelId.pattern).toBeTypeOf("string");
-      expect(readFileSync(join(root, "models.json"), "utf8")).toBe(before);
+      expect(readFileSync(join(root, "models", "models.json"), "utf8")).toBe(before);
     } finally {
       server.stop();
     }
@@ -240,14 +240,14 @@ describe("the lineup editor over HTTP", () => {
 
   it("saves a valid candidate and refuses an invalid one without writing", async () => {
     const root = rootWith();
-    const before = readFileSync(join(root, "models.json"), "utf8");
+    const before = readFileSync(join(root, "models", "models.json"), "utf8");
     const server = await serverFor(root);
     try {
       const valid = config();
       ((valid.default as JsonObject).executor as JsonObject).model = "claude-haiku-4-5";
       const saved = await post(server.base, "/api/lineup/save", { loop: "ralph", config: valid });
       expect(saved.status).toBe(200);
-      const written = readFileSync(join(root, "models.json"), "utf8");
+      const written = readFileSync(join(root, "models", "models.json"), "utf8");
       expect(written).not.toBe(before);
       expect(JSON.parse(written)).toMatchObject({
         $comment: config().$comment,
@@ -267,7 +267,7 @@ describe("the lineup editor over HTTP", () => {
       // The complete list, not the first failure.
       expect(body.problems).toHaveLength(2);
       expect(body.problems.join("\n")).toMatch(/cannot run 'orchestrator'/);
-      expect(readFileSync(join(root, "models.json"), "utf8")).toBe(written);
+      expect(readFileSync(join(root, "models", "models.json"), "utf8")).toBe(written);
     } finally {
       server.stop();
     }
@@ -299,14 +299,14 @@ describe("the lineup editor over HTTP", () => {
 
   it("surfaces the resolver's restore guidance through HTTP", async () => {
     const root = rootWith();
-    rmSync(join(root, "models.json"));
+    rmSync(join(root, "models", "models.json"));
     const server = await serverFor(root);
     try {
       const response = await fetch(`${server.base}/api/lineup`);
       expect(response.status).toBe(400);
       const body = (await response.json()) as { error: string; message: string };
       expect(body.error).toBe("LineupRefusedError");
-      expect(body.message).toContain(`Restore it from git: git -C ${root} checkout -- models.json`);
+      expect(body.message).toContain(`Restore it from git: git -C ${root}/models checkout -- models.json`);
     } finally {
       server.stop();
     }
@@ -320,7 +320,7 @@ describe("the lineup editor over HTTP", () => {
       expect(response.status).toBe(400);
       const body = (await response.json()) as { error: string; message: string };
       expect(body.error).toBe("LineupRefusedError");
-      expect(body.message).toContain(`${join(root, "models.json")} is not valid JSON`);
+      expect(body.message).toContain(`${join(root, "models", "models.json")} is not valid JSON`);
     } finally {
       server.stop();
     }
@@ -423,7 +423,7 @@ describe("the page's client against the real server", () => {
 
   it("shows every problem and refuses to save an invalid candidate", async () => {
     const root = rootWith();
-    const before = readFileSync(join(root, "models.json"), "utf8");
+    const before = readFileSync(join(root, "models", "models.json"), "utf8");
     const server = await serverFor(root);
     try {
       const client = createLineupClient(fetch, server.base);
@@ -442,7 +442,7 @@ describe("the page's client against the real server", () => {
       expect(second.problems).toHaveLength(2);
       const saved = await client.save({ config: second.config });
       expect(saved).toMatchObject({ valid: false, problems: second.problems });
-      expect(readFileSync(join(root, "models.json"), "utf8")).toBe(before);
+      expect(readFileSync(join(root, "models", "models.json"), "utf8")).toBe(before);
     } finally {
       server.stop();
     }

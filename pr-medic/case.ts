@@ -61,9 +61,9 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
-import { projectRoot } from "../paths";
-import { PR_MEDIC_DEFAULTS, loadProjectConfig } from "../project-config";
-import { leasePathFromGit } from "../claim-lease";
+import { projectRoot } from "../loop/paths";
+import { PR_MEDIC_DEFAULTS, loadProjectConfig } from "../loop/project-config";
+import { leasePathFromGit } from "../claims/claim-lease";
 import { handbackComment, releaseAdoptedLease, said as saidOn, ticketOf } from "./adoption";
 import { agentOwner, checksOf, conflicting, labelsOf, medicPushes, type OperatorPr } from "./gate";
 

@@ -7,7 +7,7 @@
  * the real `agents.ts` gate decides whether a start may happen, and the real
  * records adapter reads the feed the bound is counted from. Only the processes
  * are faked, by an injected executor that answers each invocation and, for a
- * push, APPENDS the feed line the real `push-notification.ts` would, so a
+ * push, APPENDS the feed line the real `loop/push-notification.ts` would, so a
  * later pass counts attempts out of a file rather than out of this suite's
  * memory.
  */
@@ -21,7 +21,7 @@ import type { AgentsDeps } from "./agents";
 import type { Liveness, StopKind } from "./contracts";
 import { createRalphControlAdapter, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 import { createRalphLifecycleAdapter, readBootTimeMs } from "./lifecycle-adapter";
-import { classifyLoop } from "../loop-state";
+import { classifyLoop } from "../loop/loop-state";
 import type { LifecycleDeps } from "./lifecycle";
 import { createRecordsAdapter } from "./records-adapter";
 import { notificationFeed, type RawFile } from "./records";
@@ -71,7 +71,7 @@ interface Script {
   start?: ExecResult;
   /** A stop on the control record, as `controls status --json` holds it. */
   stop_record?: { kind: StopKind; confirmation: "confirmed" | "pending" | "unreachable" } | null;
-  /** Make `push-notification.ts` fail, so no attempt record is written. */
+  /** Make `loop/push-notification.ts` fail, so no attempt record is written. */
   pushFails?: boolean;
   /** The event that wrote the stop, which `decide()` reads a retry off. */
   lastEvent?: { name: string; detail?: string };
@@ -163,9 +163,9 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
   const answer = (invocation: Invocation): ExecResult => {
     const script0 = invocation.args[0] ?? "";
     if (invocation.command === startScript) return script.start!;
-    if (script0.endsWith("loop-state.ts")) return { status: 0, stdout: stateJson(), stderr: "" };
-    if (script0.endsWith("project-config.ts")) return projectConfig();
-    if (script0.endsWith("controls.ts")) {
+    if (script0.endsWith("loop/loop-state.ts")) return { status: 0, stdout: stateJson(), stderr: "" };
+    if (script0.endsWith("loop/project-config.ts")) return projectConfig();
+    if (script0.endsWith("loop/controls.ts")) {
       const stopped = script.stop_record ?? null;
       return {
         status: 0,
@@ -193,7 +193,7 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
         stderr: "",
       };
     }
-    if (script0.endsWith("push-notification.ts")) {
+    if (script0.endsWith("loop/push-notification.ts")) {
       if (script.pushFails === true) return { status: 1, stdout: "", stderr: "no room on device\n" };
       // Exactly what `push()` appends: the `raised` line of the feed, under
       // the `<run>:<occurrence>` id it dedupes on.
@@ -350,7 +350,7 @@ describe("what is restarted, and what is left alone", () => {
 
   it("leaves the stale a real classifyLoop would report, because it reads liveness and not the word", async () => {
     // The fixture's own heartbeat and the real classifier, so "stale is not a
-    // death" is asserted against `loop-state.ts` rather than against a status
+    // death" is asserted against `loop/loop-state.ts` rather than against a status
     // word this suite hand-wrote.
     const heartbeat = Date.parse("2026-10-20T12:00:00.000Z") - 6 * 3_600_000;
     expect(
@@ -369,7 +369,7 @@ describe("what is restarted, and what is left alone", () => {
         },
         worktreeExists: true,
         supervisor: "unknown",
-        // `loop-state.ts` keeps its own defaults private; the hour is the one
+        // `loop/loop-state.ts` keeps its own defaults private; the hour is the one
         // this case is about, and six hours is past it either way.
       }, { nowMs: Date.parse("2026-10-20T12:00:00.000Z"), loopStaleAfterMs: 3_600_000, worktreeStaleAfterMs: 7 * 24 * 3_600_000 }),
     ).toBe("stale");
@@ -506,7 +506,7 @@ describe("the restart is the Start button's own path", () => {
     // And the gate ran before it: `prepareStart` reads the roster first. Both
     // indices are asserted present, or a missing gate read would be -1 and
     // "less than" would pass vacuously.
-    const gateAt = h.calls.findIndex((c) => (c.args[0] ?? "").endsWith("project-config.ts"));
+    const gateAt = h.calls.findIndex((c) => (c.args[0] ?? "").endsWith("loop/project-config.ts"));
     const startAt = h.calls.findIndex((c) => c.command.endsWith("start.sh"));
     expect(gateAt).toBeGreaterThanOrEqual(0);
     expect(startAt).toBeGreaterThanOrEqual(0);
@@ -664,7 +664,7 @@ describe("the bound", () => {
     // Nothing was ever started, and the capped pass re-read no roster at all:
     // a gate that keeps refusing stops costing git reads every interval.
     expect(startCalls(h)).toEqual([]);
-    const reads = (): number => h.calls.filter((call) => (call.args[0] ?? "").endsWith("project-config.ts")).length;
+    const reads = (): number => h.calls.filter((call) => (call.args[0] ?? "").endsWith("loop/project-config.ts")).length;
     const before = reads();
     h.advance(GAP_MS);
     await reconcile(h.deps);
@@ -1455,7 +1455,7 @@ describe("a loop that stopped itself on a transient fault is retried", () => {
       expect(pass.attempts, liveness).toEqual([]);
       expect(pass.skipped[0]?.why, liveness).toContain(`supervisor ${liveness}, so the retry waits`);
       expect(startCalls(h), liveness).toEqual([]);
-      expect(h.calls.filter((call) => (call.args[0] ?? "").endsWith("push-notification.ts")), liveness).toEqual([]);
+      expect(h.calls.filter((call) => (call.args[0] ?? "").endsWith("loop/push-notification.ts")), liveness).toEqual([]);
     }
   });
 
@@ -1633,7 +1633,7 @@ describe("a retry's push carries its attempt, the schedule's length and its caus
     const withRetry = await pushArgs({ ...input, retry: { attempt: 2, of: 7, cause: "secrets-env" } });
     expect(withRetry).toEqual([...without, "--retry-attempt", "2", "--retry-of", "7", "--retry-cause", "secrets-env"]);
     expect(without).toEqual([
-      "/h/push-notification.ts",
+      "/h/loop/push-notification.ts",
       "push",
       "--kind",
       "loop-retried",

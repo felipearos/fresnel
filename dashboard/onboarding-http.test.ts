@@ -23,7 +23,7 @@ import { createOnboarding } from "./onboarding";
 import { createOnboardingAdapter } from "./onboarding-adapter";
 import { createProjectRegistry } from "./projects";
 import { createHandler, type ProjectScope } from "./server";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("sets projects up through git and the project-config CLI");
 

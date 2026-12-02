@@ -18,7 +18,7 @@
  *   - the Tracker connector (#338): `POST /api/setup/tracker/test` asks what a
  *     Linear or Jira token can see, and `POST /api/setup/tracker/save` stores
  *     it on this host for the project's loops after testing it again. Both
- *     hand the token to `tracker.ts` on stdin and to nothing else.
+ *     hand the token to `tracker/tracker.ts` on stdin and to nothing else.
  *   - the Secrets connector: `POST /api/setup/secrets/test` asks the host's
  *     Doppler CLI what it is signed in to and which projects and configs it
  *     sees. Doppler keeps its own sign-in, so no token crosses this route.

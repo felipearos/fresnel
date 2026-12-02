@@ -78,7 +78,7 @@ function harness(label: string, over: { supervisor?: "alive" | "dead" | "unknown
     // A loop never commanded before: the control record reads back as null.
     rules: [
       {
-        match: (invocation) => invocation.args.some((arg) => arg.endsWith("controls.ts")),
+        match: (invocation) => invocation.args.some((arg) => arg.endsWith("loop/controls.ts")),
         answer: { status: 0, stdout: "null", stderr: "" },
       },
     ],
@@ -149,8 +149,8 @@ describe("POST /api/control delegates to dispatch", () => {
     expect(typeof body.at).toBe("string");
 
     // The control status read and the send both run at the loop's checkout.
-    const status = h.calls.find((call) => call.args.some((arg) => arg.endsWith("controls.ts")));
-    expect(status?.args).toEqual(["/harness/controls.ts", "status", "--json"]);
+    const status = h.calls.find((call) => call.args.some((arg) => arg.endsWith("loop/controls.ts")));
+    expect(status?.args).toEqual(["/harness/loop/controls.ts", "status", "--json"]);
     expect(status?.cwd).toBe(h.root);
     expect(sends(h)).toHaveLength(1);
     const send = sends(h)[0]!;

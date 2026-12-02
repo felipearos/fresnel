@@ -3,7 +3,7 @@ import { APP_LABELS } from "../clerk/fakes";
 
 import { FakeThrottle, createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
 import { TrackerUnavailableError } from "../tracker/types";
-import { hasCurrentTriage, latestTriageMarker } from "../triage-marker";
+import { hasCurrentTriage, latestTriageMarker } from "./triage-marker";
 import { applyKeyedPlan, type KeyedApplyDeps } from "./keyed";
 import type { TriageOp, TriagePlan } from "./plan";
 

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { validateJav } from "../jav";
-import { subprocessSuite } from "../test-timeouts";
+import { validateJav } from "../models/jav";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import type { JavView } from "./contracts";
 import { strandedLabels } from "./ui/jav-model";
 import { createJavAdapter, JavError, narrowJavConfig, narrowJavView, type JavAdapter } from "./jav-adapter";
@@ -85,49 +85,49 @@ describe("the adapter over an injected executor", () => {
     createJavAdapter({ cliDir: "/h", bunPath: "/bin/bun", project, exec: exec.exec });
 
   it("reads through `bun jav.ts --json` with the project in the environment", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/jav.ts", "--json"] }, { status: 0, stdout: JSON.stringify(view), stderr: "" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/models/jav.ts", "--json"] }, { status: 0, stdout: JSON.stringify(view), stderr: "" });
     expect(await javOf(recorder).read()).toEqual(view);
     expect(recorder.calls).toHaveLength(1);
     const { invocation } = recorder.calls[0]!;
-    expect(invocation).toMatchObject({ command: "/bin/bun", args: ["/h/jav.ts", "--json"], cwd: "/h", timeoutMs: 20_000 });
+    expect(invocation).toMatchObject({ command: "/bin/bun", args: ["/h/models/jav.ts", "--json"], cwd: "/h", timeoutMs: 20_000 });
     expect(invocation.env).toMatchObject({ RALPH_PROJECT: "/w/loggd", RALPH_PROJECT_ID: "loggd" });
   });
 
   it("throws a JavError naming the failure when the read fails", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/jav.ts"] }, { status: 1, stdout: "", stderr: " no roster \n" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/models/jav.ts"] }, { status: 1, stdout: "", stderr: " no roster \n" });
     const error = await javOf(recorder).read().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(JavError);
     expect((error as Error).message).toBe("jav.ts --json failed: no roster");
   });
 
   it("throws a JavError quoting stdout when the read is not JSON", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/jav.ts"] }, { status: 0, stdout: "oops\n", stderr: "" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/models/jav.ts"] }, { status: 0, stdout: "oops\n", stderr: "" });
     const error = await javOf(recorder).read().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(JavError);
     expect((error as Error).message).toBe("jav.ts --json did not print JSON: oops");
   });
 
   it("throws the narrow's JavError when the read is the wrong shape", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/jav.ts"] }, { status: 0, stdout: "{}", stderr: "" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/models/jav.ts"] }, { status: 0, stdout: "{}", stderr: "" });
     const error = await javOf(recorder).read().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(JavError);
     expect((error as Error).message).toMatch(/^jav\.ts --json printed an unexpected shape/);
   });
 
   it("saves with the candidate on stdin, and reads back its result", async () => {
-    const recorder = createRecordingExecutor().on({ args: ["/h/jav.ts", "--save"] }, { status: 0, stdout: JSON.stringify({ valid: false, problems: ["x"] }), stderr: "" });
+    const recorder = createRecordingExecutor().on({ args: ["/h/models/jav.ts", "--save"] }, { status: 0, stdout: JSON.stringify({ valid: false, problems: ["x"] }), stderr: "" });
     const config = { enabled: true, labels: [], routes: {} };
     expect(await javOf(recorder).save(config)).toEqual({ valid: false, problems: ["x"] });
     const { invocation } = recorder.calls[0]!;
-    expect(invocation).toMatchObject({ command: "/bin/bun", args: ["/h/jav.ts", "--save"], cwd: "/h", timeoutMs: 20_000 });
+    expect(invocation).toMatchObject({ command: "/bin/bun", args: ["/h/models/jav.ts", "--save"], cwd: "/h", timeoutMs: 20_000 });
     expect(JSON.parse(invocation.input ?? "")).toEqual(config);
     expect(invocation.env).toMatchObject({ RALPH_PROJECT: "/w/loggd", RALPH_PROJECT_ID: "loggd" });
   });
 
   it("throws a JavError when the save fails or does not print JSON", async () => {
-    const failed = createRecordingExecutor().on({ args: ["/h/jav.ts", "--save"] }, { status: 2, stdout: "", stderr: "boom\n" });
+    const failed = createRecordingExecutor().on({ args: ["/h/models/jav.ts", "--save"] }, { status: 2, stdout: "", stderr: "boom\n" });
     await expect(javOf(failed).save({})).rejects.toThrow(new JavError("jav.ts --save failed: boom"));
-    const garbled = createRecordingExecutor().on({ args: ["/h/jav.ts", "--save"] }, { status: 0, stdout: "nope", stderr: "" });
+    const garbled = createRecordingExecutor().on({ args: ["/h/models/jav.ts", "--save"] }, { status: 0, stdout: "nope", stderr: "" });
     await expect(javOf(garbled).save({})).rejects.toThrow(new JavError("jav.ts --save did not print JSON: nope"));
   });
 });
@@ -197,7 +197,7 @@ describe("the adapter against the real jav.ts", () => {
 
 /**
  * The page's warning and the save's refusal read the same rule. They are two
- * implementations — the page cannot import `jav.ts`'s validator, which reads the
+ * implementations — the page cannot import `models/jav.ts`'s validator, which reads the
  * file — so the config where they could diverge is pinned here.
  */
 describe("the stranded-label warning and the validator", () => {

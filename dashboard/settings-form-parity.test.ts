@@ -13,7 +13,7 @@ import {
   WORKTREE_SETUP_EDIT_KEYS,
   WORKTREE_SETUP_MAX_SECONDS,
   parseProjectConfig,
-} from "../project-config";
+} from "../loop/project-config";
 import { gateNameProblems } from "./agents";
 import { SETUP_DEFAULT_TIMEOUT_SECONDS } from "./agents-adapter";
 import { PROJECT_EDIT_KEYS as ROUTE_EDIT_KEYS } from "./agents-routes";

@@ -3,14 +3,14 @@
  * Stop now and Resume work, end to end, against the real implementations of
  * every fact they depend on.
  *
- * As `lifecycle-channel.test.ts` does, the real `start.sh` and `project.sh`
+ * As `lifecycle-channel.test.ts` does, the real `start.sh` and `loop/project.sh`
  * are copied into a scratch harness beside a fake `nohup` and a fake
  * `ralph.sh`. The fake supervisor writes its durable records and then holds a
  * "turn" open — a child process it waits on — the way a model holding a turn
  * keeps the next iteration boundary out of reach. Stop now then runs through
  * the real signal adapter (its `/proc` checks and the process-group signal),
  * the real `flock`, and the real `controls.ts interrupted`; Resume work runs
- * the real `start.sh` again, and the real `loop-state.ts` reads liveness.
+ * the real `start.sh` again, and the real `loop/loop-state.ts` reads liveness.
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -24,7 +24,7 @@ import { createInterruptAdapter, SIGNAL_SURFACE } from "./interrupt-adapter";
 import { stopNow, type InterruptDeps } from "./interrupt";
 import { createRalphLifecycleAdapter } from "./lifecycle-adapter";
 import { resumeWork, start, type LifecycleDeps } from "./lifecycle";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("interrupts real loop processes through the adapter");
 
@@ -70,7 +70,7 @@ function scratchLoop(label: string, options: { straggler?: boolean } = {}): Loop
   const common = join(scratch, "gitcommon");
   for (const dir of [root, home, bin, common, join(root, ".ralph", "logs")]) mkdirSync(dir, { recursive: true });
   writeProjectConfig(root);
-  for (const file of ["start.sh", "project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
+  for (const file of ["start.sh", "loop/project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
   chmodSync(join(home, "start.sh"), 0o755);
   const events = join(root, "events.log");
   writeFileSync(events, "");

@@ -18,15 +18,15 @@ of declared surfaces — `COMMAND_SURFACE` (`adapter.ts`), `JAV_SURFACE`
 (`jav-adapter.ts`) and `INTAKE_SURFACE` (`intake-adapter.ts`) — pinned argv by
 argv in `read-only.test.ts`, so a new surface fails the test by name. The
 runtime reads are `loop-state status --json`, `observe --json`, `claim-lease
-status --json`, `gh issue list --state open --json …` (or `tracker.ts list
+status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts list
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
-…`, `project-config --json`, `usage.py --json --no-record`, `timeline.ts
---json`, `runner-failure.ts status --json`, `frontier/next-tasks.ts --dry-run
+…`, `project-config --json`, `usage/usage.py --json --no-record`, `timeline.ts
+--json`, `runners/runner-failure.ts status --json`, `frontier/next-tasks.ts --dry-run
 --json`, `verifier/following.ts --json`, `sentinel/issues.ts --json`, and `git ls-tree` / `git cat-file
 --batch` / `git show` / `git remote get-url origin` against the harness's
-`origin/main`. Jav reads `jav.ts --json`, and its page has one write, `jav.ts
+`origin/main`. Jav reads `models/jav.ts --json`, and its page has one write, `jav.ts
 --save`, the only declared entry outside the read set; the intake page has two
-reads, `clerk-intake.ts --json` and `clerk-intake.ts --metrics --json`. None of
+reads, `clerk/clerk-intake.ts --json` and `clerk/clerk-intake.ts --metrics --json`. None of
 those three adapters imports `node:child_process`: they run through the
 executor (`executor.ts`), the one module on the read path that spawns. Beside them
 the observation routes run `controls status --json` and tail the loops' own
@@ -70,7 +70,7 @@ signal is recorded in the checkout's `.ralph/control/signals.jsonl` before
 anything is sent. No other module sends a signal.
 
 It starts one other kind of process on the host, for the Claude accounts'
-**Log in…**: `claude-account.ts login` opens a terminal window on the host's
+**Log in…**: `runners/claude-account.ts login` opens a terminal window on the host's
 desktop running `CLAUDE_CONFIG_DIR=<dir> claude`, for the operator to type
 `/login` in. The window opens on the host, so a page reached over the tailnet
 can open it too; the login itself still happens at the host's screen. It needs
@@ -259,12 +259,26 @@ in-flight runtime snapshot, and each project's handler reuses its last
 successful snapshot for `RUNTIME_REUSE_MS` (4 s, below the page's 5 s poll) from
 when that read started, so `/api/controls` after `/api/loops` runs no second
 `loop-state status` (#66). A write (any non-GET) drops the kept snapshot, the
-change stream's recompute always reads fresh, and the preview turns reuse off
+change stream's recompute always reads fresh (bar the open-issue list's cache
+below), and the preview turns reuse off
 (`runtimeReuseMs: 0`). GitHub claim reads overlap local loop reads, and the frontier retains
 its separate 60-second cache; past it the last census is served at once while
 one background census refreshes it, so only a root with nothing cached waits
 on the ~11 s read (#114). The refreshed census reaches a page on the change
-stream at that stream's next recompute (a file event or its 30 s fallback). Within each frontier refresh, the open-issue,
+stream at that stream's next recompute (a file event or its 30 s fallback).
+The open-issue list behind the claims (`issue-list-cache.ts`) is served for
+20 s, then stale while one background read refreshes it; through an outage the
+last list is kept for up to 5 min while the claims' `github` source still reads
+`unavailable`, every operator write drops it, and so does a lease that moved
+since the last read, so a loop's own claim shows its label at once. A lease
+is stored before its label, so while a new lease's label has not shown yet
+every poll reads the list afresh, for up to `LEASE_LABEL_WAIT_MS` (60 s) or
+until that lease is gone. A
+malformed list is refused before it is kept. A request after a write never
+joins a snapshot read that began before it. That takes the issue list off a
+warm read's critical path but not below 200 ms: the per-loop reads
+(`observe.ts`, `usage.py`, `runner-failure.ts`, `loop-state.ts` per worktree)
+still run on every warm read, 306–516 ms on loggd on 2026-12-02, and are #125's. Within each frontier refresh, the open-issue,
 closed-issue, and open-PR censuses overlap; native blocker reads start as soon
 as the open issues arrive, with the existing concurrency limit.
 
@@ -272,7 +286,7 @@ Each observer reconciles only its selected worktree from the Git registry and
 reuses that worktree's timeline for presence, avoiding peer-log reads. Published
 journal history uses one listing and one `git cat-file --batch` call for up to
 200 entries, once per journal commit across every observer: the first to see a
-commit caches what it read (`journal-cache.ts`), and the others pay one
+commit caches what it read (`records/journal-cache.ts`), and the others pay one
 `git rev-parse` to find that cache. Reads stay bounded; an output-limit failure
 preserves complete entries captured before the limit.
 
@@ -429,8 +443,8 @@ filter change goes back to the first page, the minute's refresh does not.
 - **Where the data comes from.** On every canvas rebuild, the clerk gate
   writes the tickets it read to `<git-common-dir>/ralph/clerk/<loop>.intake.json`.
   A live read covers only the open tickets and the last week's closed ones,
-  so the file keeps what earlier rebuilds saw. `clerk-intake.ts --json`
-  prints that file, and `--metrics --json` prints the `clerk-metrics.ts`
+  so the file keeps what earlier rebuilds saw. `clerk/clerk-intake.ts --json`
+  prints that file, and `--metrics --json` prints the `clerk/clerk-metrics.ts`
   rows. `intake-adapter.ts` runs both through the CLI read (`cli-read.ts`)
   over its injected executor, caches each for 30 s, and the bridge pushes
   them as the `intake` and `intake-metrics` snapshot keys. A read that fails
@@ -535,14 +549,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ action: "assign", target: "*" | <loop>, use, onLimit }`,
   `{ action: "assign-env", target }`, `{ action: "unassign", target }` →
   `{ ok, message, view }`; 400 on a malformed body. Each runs one verb of
-  `claude-account.ts`; the assignments are the host override loops read
+  `runners/claude-account.ts`; the assignments are the host override loops read
   before their next iteration, and `login` opens a terminal on the host
   running `CLAUDE_CONFIG_DIR=<dir> claude` for the operator to type `/login`
   (refused, with the line to run by hand, without a display or a terminal).
   Local only.
 - `GET /api/connectors` — `ConnectorsView`: the project's Connectors Slot
   by Slot, each `connected`, `not-connected` or `unknown` and as whom, read
-  by running `connectors.ts --json` in the checkout holding the project's
+  by running `connectors/connectors.ts --json` in the checkout holding the project's
   config (#159). Local only, since it reads this host's credentials and
   sign-ins; a failed or malformed run is a view with no slots and a problem,
   never an error status. GET only.
@@ -559,7 +573,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   it never fetches, so the base branch is as last fetched — every running loop
   fetches each iteration, and a Start fetches first.
 - `GET /api/labels` — `{ project, repo, labels, problems }`: every label the
-  roster's loops need, from `preflight.ts --labels --loop <name> --role
+  roster's loops need, from `loop/preflight.ts --labels --loop <name> --role
   <role>` per loop plus `ready-for-agent` and `priority:urgent` for each coder
   (its frontier reads them; its preflight does not require them), each with
   the loops that need it (`usedBy`) and whether the repository has it
@@ -600,7 +614,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `plan`), read from the checkout holding the config; `missing` when the file
   is absent, `problem` when it cannot be read or resolves outside the
   checkout. One render per distinct roster role, as the first roster loop
-  holding it, through `models.ts --render-prompt --role <role>`: exactly what
+  holding it, through `models/models.ts --render-prompt --role <role>`: exactly what
   the harness hands a session of that role. A missing fragment or a failed
   render is drawn, never a failed request. GET only. Relayed as the `prompts`
   snapshot, at the `config` cadence, so a hot relayed project spawns one
@@ -891,7 +905,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `GET /api/loops/:name` — one loop's panel, or 404. The panel's `presence`
   carries the observer's full reading: issue history, per-stage agents, recent
   timeline activity, and the derived step, phase and warning that
-  `observe.ts` paints in its own frame.
+  `loop/observe.ts` paints in its own frame.
 - `GET /api/usage` — reported cost and plan usage across the project's loops,
   tailed from the loops' own logs (`usage.ts`). Read-only; which worktree is
   which loop comes from the local read, so it runs no `gh`. `plan` is the
@@ -916,7 +930,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ path, exists, project, own, config, problems, loops, reserved }`, where
   `config` is the project's block (else the `default` block, else off) and
   `loops` its roster. Save takes `{ config }`, the project's block, and
-  `jav.ts --save` validates it against the project's roster before writing it
+  `models/jav.ts --save` validates it against the project's roster before writing it
   under the project's key, leaving every other block as it was. A refused
   candidate gets a 400 `{ error: "JavInvalid", message, valid, problems }`
   with every problem, and the file is left untouched. The
@@ -971,12 +985,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `GET /api/loops/:name/output` — the loop's live output, held open as
   server-sent events (`iteration-output.ts`), or 404 for a name off the
   roster. The source is the newest `.ralph/logs/iter-<ts>.log` in the loop's
-  worktree, the formatted output `stream-render.py` writes, so the pane
+  worktree, the formatted output `runners/stream-render.py` writes, so the pane
   follows the loop into each new iteration and, with no loop running, shows
   the last one's tail. Each `data:` line is one JSON event: `reset` (`log`,
   `reason`) clears the pane, `append` (`text`) adds whole lines, and
   `withheld` (`reason`) ends the output. Every line passes through the
-  harness's own `runner-failure.ts redact` filter, the `runner-signals.json`
+  harness's own `runners/runner-failure.ts redact` filter, the `runners/runner-signals.json`
   redaction notifications use; if the filter cannot redact (it reports on
   stderr, or exits early) the output is withheld, never shown raw, and the
   stream closes with a one-minute `retry:` so an open page recovers on its
@@ -1068,10 +1082,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
     `dontAsk` refuses any path outside them.
   - `--allowedTools` is only the `gh issue view`, `gh pr view`,
     `gh pr checks`, `git log`, `git diff`, `git show` and
-    `bun $RALPH_HOME/bk-log.ts` prefixes.
+    `bun $RALPH_HOME/ci/bk-log.ts` prefixes.
   - `--disallowedTools Edit,Write,NotebookEdit`.
   - `--settings` denies every `Read(...)` path in
-    `claude-executor-settings.json` (read at run time; a turn is withheld if
+    `runners/claude-executor-settings.json` (read at run time; a turn is withheld if
     the file cannot be read), plus `.env*`, `~/.aws` and the other
     `CHAT_READ_DENY` paths. It also sets `blockReadsOutsideWorkingDirectories`
     and denies the shell commands that print file contents (`SHELL_READERS`:
@@ -1086,12 +1100,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
     loaded over it.
 
   A turn in **Fix mode** (#254) runs instead with the loop's claude
-  executor's own rails, as `delegate.sh` gives them, and never more
+  executor's own rails, as `runners/delegate.sh` gives them, and never more
   (`CHAT_COMMAND.fix`, `fixSettings`, `executorEnv` in `chat.ts`):
   - `--dangerously-skip-permissions --strict-mcp-config --setting-sources
     project`, the executor's flags. No `--tools`, `--allowedTools` or
     `--add-dir`: the executor gets none.
-  - `--settings` denies everything `claude-executor-settings.json` denies
+  - `--settings` denies everything `runners/claude-executor-settings.json` denies
     (read at run time; a turn is withheld if it cannot be), so commits,
     pushes, `gh`, `curl`, migrations and the Agent tool are refused. It also
     keeps Ask's `CHAT_READ_DENY`, `SHELL_READERS` and
@@ -1141,7 +1155,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
     It cannot deny the worktree root, because bwrap writes its mask files
     there and a read-only cwd fails every command, so writes in the worktree
     root are refused by `dontAsk` and `ASK_WRITE_FLAGS`. The network allowlist
-    is empty. The ticket's three `gh` reads and `bk-log.ts` are
+    is empty. The ticket's three `gh` reads and `ci/bk-log.ts` are
     `excludedCommands`: they run outside the sandbox, still only when the
     allowlist approves them, because `gh` needs its token file
     (`~/.config/gh`), which the sandbox rightly hides from everything else.
@@ -1166,7 +1180,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   dashboard with no lifecycle adapters (`FixUnavailable`). Liveness is
   `chat-fix.ts`'s `fixGate`, the `loop-state status` read the lifecycle
   routes make (`lifecycle.ts readLiveness`). Its per-worktree answer is
-  `supervisorPidMatches`, the check `controls.ts ownerLiveness` makes, so
+  `supervisorPidMatches`, the check `loop/controls.ts ownerLiveness` makes, so
   there is not a second liveness read. 400 without the `confirm`. A turn
   already in flight keeps the rails it started with. Answers the chat's view.
 - `POST /api/chat/:id/stop-and-fix` — `{ "confirm": true, "why"? }` sends the
@@ -1206,7 +1220,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
     1. `worktree` — the checkout against its role's invariant, **before
        anything external**: nothing uncommitted outside `.ralph/` (the loop's
        own state, where the transcript and draft live) for every role; HEAD
-       detached for a `clean-detached` role (`roles.ts`, the triager); HEAD on
+       detached for a `clean-detached` role (`roles/roles.ts`, the triager); HEAD on
        one of the loop's own `<loop>/…` branches, or detached, for a coder.
        Refused with the dirty paths in `dirty`. Skipped while the supervisor
        is alive: the checkout is then the running loop's own, and no Fix turn
@@ -1218,7 +1232,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
     3. `label` — `<loop>-blocked` removed, when `gh issue view` shows it.
     4. `journal` — an entry (`**Outcome: unblocked by the operator.**`)
        drafted as `.ralph/logs/journal-draft-<stamp>-<n|none>-chat-<id>.md`
-       and published by `publish-journal.ts`, with `RALPH_JOURNAL_HOME` set
+       and published by `records/publish-journal.ts`, with `RALPH_JOURNAL_HOME` set
        to the harness explicitly (`chat-handback-adapter.ts`).
     5. `restart` — `resume-work` when the record's stop is a Stop now, else
        `start`, through `lifecycle.ts`.
@@ -1259,7 +1273,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   other's says what the step did or why it stopped. The UI (#256,
   `ui/chat.tsx` over `ui/chat-model.ts`) draws `mode`, `stop`, `handback` and
   `withheld` as status lines and badges the turn after each `fix-turn`. Every byte has crossed the
-  same `runner-failure.ts redact` filter the live pane uses, and fails closed
+  same `runners/runner-failure.ts redact` filter the live pane uses, and fails closed
   the same way: stderr from the filter, the filter exiting, or a line count
   that does not match withholds the chat and stops the turn. The count is made
   complete by sending an end marker through the filter, so it waits on the
@@ -1279,10 +1293,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   registry serves every project, so each chat is stamped with the project that
   started it and another project's scoped path cannot read it.
 - `GET /api/loops/:name/notifications` — one loop's notification feed, read
-  from its checkout's `.ralph/logs/notifications.jsonl` (`push-notification.ts`
+  from its checkout's `.ralph/logs/notifications.jsonl` (`loop/push-notification.ts`
   writes it): `{ loop, notifications, unread, readThrough, problem }`, newest
   first, at most 100. Each alert carries `kind`, `subject` and `body` (redacted
-  by the loop through `runner-signals.json` before it was written, the same
+  by the loop through `runners/runner-signals.json` before it was written, the same
   text a plugin and a ticket comment get), `priority`, `ticket`, `iteration`,
   `at`, `read`, and `deliveries`: one per plugin it was offered to, then the
   ticket comment when the ticket was eligible, each `delivered`, `failed`
@@ -1344,7 +1358,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `migration` (the code is done and a person must apply a migration),
   `other`, or `unknown` (no block record on the ticket, or its comments could
   not be read), with the loop's `reason`, the `pr` and the `migration` file
-  it names. `block-reason.ts` reads them from the ticket's comments, one
+  it names. `claims/block-reason.ts` reads them from the ticket's comments, one
   `gh issue view` per stuck ticket. Each entry also carries `park` (#776/#777):
   the wake condition a loop parked the ticket on, its `summary`, `budgetUntil`
   and whether it has `expired` or been escalated, or `null` when no park names
@@ -1442,8 +1456,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `waits` is the median minutes one coder iteration spent waiting on CI and on
   the merge queue, over 24 hours and 7 days. It is read from the wait results
   under **every** configured root's `.ralph/logs` — `ralph.sh` redirects
-  `pr-wait.ts`'s stdout into one `pr-wait-<iteration>-<round>.json` per round,
-  and `merge-wait.ts` files its own in the same shape so an in-session queue
+  `ci/pr-wait.ts`'s stdout into one `pr-wait-<iteration>-<round>.json` per round,
+  and `ci/merge-wait.ts` files its own in the same shape so an in-session queue
   wait is countable too — summed per iteration and per mode, then medianed
   across iterations. Filesystem reads only; no API call and no process. Three
   things it depends on, each fenced by a test: the `.jsonl` history beside the
@@ -1477,7 +1491,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   takes one. **`stop`, `abandon` and `release` require `"confirm": true`**; the
   server rejects them otherwise. When the loop's supervisor reads as `dead`,
   `retry`, `abandon` and `release` are applied at once: dispatch runs the
-  loop's own `controls.ts poll` as an operator (not `--supervised`), as
+  loop's own `loop/controls.ts poll` as an operator (not `--supervised`), as
   the run on record, with `RALPH_PLUGINS=` and `--only
   retry,abandon,release`, so the answer is the recorded one, nothing reaches
   a plugin, and any other command waiting in the inbox is left for the next
@@ -1506,7 +1520,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 
   `action` is `diagnose` (the default), `repair` (with `plugin`, `check` and
   `repair`) or `fix-all` (with `plugin`). It runs the harness's
-  `plugin-doctor.ts` in the loop's checkout, with `RALPH_PLUGINS` removed so the
+  `plugins/plugin-doctor.ts` in the loop's checkout, with `RALPH_PLUGINS` removed so the
   project's config says which plugins are on, and answers `{ loop, plugins,
   steps, stopped, history, problem }`: each enabled plugin's checks (status,
   detail and the repairs a failed one offers), the repair steps just taken,
@@ -1719,7 +1733,7 @@ source that could not run degrades to `unavailable`; a drifted shape is a 500.
 Each loop panel also carries its token usage and recent journal entries, read
 through the same adapter:
 
-- `usage` — `{ session, runId, iteration, run, context }` from `usage.py --json`,
+- `usage` — `{ session, runId, iteration, run, context }` from `usage/usage.py --json`,
   token counts as raw integers (`input`, `output`, `cache5m`, `cache1h`,
   `cacheRead`, `inputTotal`). It is `null` — unknown, never zero — when the loop
   has no durable record, no recorded session (the `session <uuid>` detail of
@@ -1764,12 +1778,12 @@ Each loop panel also carries its recent timeline activity and its runner-failure
 reason, both read for the loop's recorded run:
 
 - `timeline` — up to ten `{ stage, label, at, iteration, run }` activities from
-  `timeline.ts --json --run <run>` (with `RALPH_TIMELINE_ROOT` set to the
+  `loop/timeline.ts --json --run <run>` (with `RALPH_TIMELINE_ROOT` set to the
   worktree), newest first. Labels arrive ANSI-free from the CLI; the GUI does no
   text parsing. It is `null` (unknown) when the timeline could not be read, no
   iteration event file matched the run (`exists: false`), or the loop has no
   recorded run. `[]` is a timeline with nothing in it yet.
-- `runnerFailure` — `{ state, reason }` from `runner-failure.ts status --json
+- `runnerFailure` — `{ state, reason }` from `runners/runner-failure.ts status --json
   --run <run>` (with `RALPH_PROJECT` set to the worktree). `failed` carries the
   newest settled observation for the run and loop as `reason`: `kind`, `stage`,
   `summary`, `evidence`, `runner`, `model`, `exitCode`, `issue`, `visibility`,
@@ -1795,12 +1809,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `adapter.ts` — **the only read-only code that names ralph commands, flags,
   environment variables or JSON shapes**, save the live pane's
   `iteration-output.ts`, which names only the iteration log and the redactor, the Fix panel's
-  `doctor-adapter.ts`, which names only `plugin-doctor.ts` and its flags, and
+  `doctor-adapter.ts`, which names only `plugins/plugin-doctor.ts` and its flags, and
   `records-adapter.ts`, which names only the files the feed and the history
   are read from (and writes only the feed's read mark), and
-  `connectors-adapter.ts`, which names only `connectors.ts --json` (#159). It invokes `loop-state status --json`
+  `connectors-adapter.ts`, which names only `connectors/connectors.ts --json` (#159). It invokes `loop-state status --json`
   once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
-  worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage.py --json
+  worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage/usage.py --json
   --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and
   `RALPH_SESSION_ID`). That usage read, and the per-loop `timeline.ts --json`
   and `runner-failure.ts status --json` reads, are each kept per worktree while
@@ -1829,16 +1843,23 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   cannot be read is a `roster` contract error, never a guessed roster.
   Per root it also reads the lease store through `claim-lease status --json`
   (with `RALPH_STATE_ROOT`) and claim labels through one `gh issue list` run in
-  the root checkout, resolving `<loop>-wip` to a loop name so nothing above it
-  knows the label convention. It spawns nothing itself: every command above is
-  a declared surface run through `cli-read.ts` over the injected executor.
+  the root checkout (`tracker.ts list` on a Linear or Jira project), resolving
+  `<loop>-wip` to a loop name so nothing above it knows the label convention.
+  That list is kept by `issue-list-cache.ts` (#117), so a warm read does not
+  run it. It spawns nothing itself: every command above is a declared surface
+  run through `cli-read.ts` over the injected executor.
+- `issue-list-cache.ts` — the open-issue list's cache: served for a TTL, then
+  stale while one background read refreshes it, the last good list kept
+  through an outage (`failing(key)` says so), and dropped by `invalidate()` on
+  every operator write, or `invalidate(key)` for one root whose leases moved.
+  Pure: no process, no timer, an injected clock.
 - `control-adapter.ts` — the write-side sibling. It writes one command file,
   atomically, into the loop's `.ralph/control/inbox/` (the format is
   `../control-inbox.ts`'s; the directory ignores itself so it is never
   committed), and names no plugin — the controls work with no plugin
   enabled. It reads the loop's durable identity from `.ralph/logs/state.json`,
   and narrows `controls status --json`. For the recovery poll it runs
-  `controls.ts poll --only
+  `loop/controls.ts poll --only
   retry,abandon,release` under `flock -n` on `.ralph/logs/supervisor.lock`.
   It names ralph's control surface and no caller above it does. It
   re-exports the executor port from `executor.ts` (below), including
@@ -1872,7 +1893,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `dispatch.ts` — a **pure layer over the control adapter** (which owns the executor): address the
   command to the loop's observed run, refuse a replaced run rather than
   redirect it, deliver, and read the recorded outcome back. It reimplements no
-  idempotency or ownership logic; the loop's own `controls.ts poll` decides
+  idempotency or ownership logic; the loop's own `loop/controls.ts poll` decides
   and records what happened, at the next iteration boundary — or, for `retry`,
   `abandon` and `release` to a loop whose supervisor is dead, at once, in a
   poll dispatch runs for it (one at a time per loop). The
@@ -2448,7 +2469,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   supervisors' liveness and the Reconciliation page's own lists.
 - `settings-prompts.ts` — the Settings Prompts section over the adapter's
   reads: the config's fragment paths, each file's text, and one
-  `models.ts --render-prompt` per roster role, run concurrently.
+  `models/models.ts --render-prompt` per roster role, run concurrently.
 - `gate-run.ts` — the Settings page's gate runner: one run per key (a
   project's checkout), spawned detached so a timeout kills the whole process
   group, with only the output's tail kept. The server holds one runner for
@@ -2485,7 +2506,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   checkout is reported in `checkout`, and it never sends a process signal.
 
 - `doctor-adapter.ts` and `doctor-routes.ts` — the Fix panel: one invocation of
-  the harness's `plugin-doctor.ts` for a loop's checkout, its answer narrowed
+  the harness's `plugins/plugin-doctor.ts` for a loop's checkout, its answer narrowed
   (an unreadable one is a `problem`, never a failed page), and the route that
   validates the request and serializes it. The adapter owns its exec behind
   `guarded()` and exposes one `run`, so an executor that rejects is a failed
@@ -2499,7 +2520,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   into the control directory; it runs no process. `records.ts` is a pure
   projection of what it read (`records.test.ts`), and the routes resolve a
   loop to its checkout and serialize. `records-routes.test.ts` drives them
-  over records written by the real `push-notification.ts`, `control-inbox.ts`
+  over records written by the real `loop/push-notification.ts`, `loop/control-inbox.ts`
   and Stop now adapter.
 
 #### The loop reconciler: restarting a loop whose supervisor died
@@ -2522,7 +2543,7 @@ runs immediately, which is what covers both of those, and then every
   started here.
 - **A signal is an ending, not a death.** A shutdown, a reboot or an
   operator's `kill <pid>` reaches `ralph.sh` as SIGTERM (Ctrl-C as SIGINT, a
-  closed terminal as SIGHUP), and its trap (`signal-stop.sh`) records a
+  closed terminal as SIGHUP), and its trap (`loop/signal-stop.sh`) records a
   confirmed `interrupted` stop — "stopped by SIGTERM (a shutdown, a reboot or
   a kill)" — the way Stop now does, and Start or Resume work picks it up.
   The trap also records which signal it caught and that it recorded the stop
@@ -2550,7 +2571,7 @@ runs immediately, which is what covers both of those, and then every
   `start.sh`'s duplicate prevention. A `prepareStart` refusal is an attempt
   like any other: recorded with its reason and counted.
 - **Every attempt is recorded where the page already reads.**
-  `push-notification.ts push --kind loop-restarted`, with `RALPH_STATE_ROOT`,
+  `loop/push-notification.ts push --kind loop-restarted`, with `RALPH_STATE_ROOT`,
   `RALPH_LOOP_NAME` and `RALPH_RUN_ID` (the DEAD run) set, and the attempt's
   timestamp in the occurrence key — the record dedupes on
   `<run>:<occurrence>`, and a loop that dies before writing a new `state.json`
@@ -2629,7 +2650,7 @@ killed with `kill -9`.
   interrupted stop. `interrupt.test.ts` asserts the order over a scripted
   target, `interrupt-adapter.test.ts` the checks and the signal against real
   processes, and `interrupt-channel.test.ts` the whole of it — with Resume work
-  — against the real `start.sh`, `flock` and `controls.ts`.
+  — against the real `start.sh`, `flock` and `loop/controls.ts`.
 - `lifecycle-routes.ts` — the start/restart/Stop now/Resume work endpoints and
   the checkout report: validate the request (loop, the server-enforced restart
   and Stop now confirmations), resolve the loop to its checkout, call `start`,
@@ -2643,8 +2664,8 @@ killed with `kill -9`.
 `lifecycle-http.test.ts` drives start and restart against the real Bun server
 on an ephemeral loopback port.
 `lifecycle-channel.test.ts` drives the real `start.sh` (with a fake
-`nohup`/`ralph.sh`, as `start.test.ts` does), the real `controls.ts` and
-the real `loop-state.ts`.
+`nohup`/`ralph.sh`, as `start.test.ts` does), the real `loop/controls.ts` and
+the real `loop/loop-state.ts`.
 
 The roster is the project's `loops` in its `.ralph/config.json`, read through
 `project-config --json`; a loop added there appears without a second edit.
@@ -2682,7 +2703,7 @@ enabled plugins. An apply time that cannot be read is logged and retried next
 tick. The watchdog follows the reconciler's off switch:
 `RALPH_DASHBOARD_RECONCILE_MS=0` stops both. `migration-watchdog.test.ts`
 proves the restart dedupe and the plugin delivery with the real
-`push-notification.ts`.
+`loop/push-notification.ts`.
 
 ## Tests
 
@@ -2708,11 +2729,11 @@ call. `cli-read.test.ts` drives
 the CLI read module's policies and cache that way on a fake clock;
 `adapter-cli-reads.test.ts` drives the frontier, Following and PR-status reads
 through `createRalphAdapter` with a recording executor beside the real CLI
-fixture; `jav.test.ts` and `intake-adapter.test.ts` drive the Jav read and
+fixture; `models/jav.test.ts` and `intake-adapter.test.ts` drive the Jav read and
 save and the intake reads, degrades and TTL with one;
 `process-executor.test.ts` runs the real process executor against
 `sh` (timeout, missing binary, stdin closed). Usage is
-read by the real `usage.py` from a scratch `HOME` transcript, and the journal
+read by the real `usage/usage.py` from a scratch `HOME` transcript, and the journal
 from a real scratch git repository standing in for the harness. The HTTP routes are
 driven in-process: `server-handler.test.ts` hands each `Request` to
 `composeServer` with its Executor factory returning one recorder over

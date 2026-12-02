@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import { TrackerIssueNotFoundError, type Tracker, type TrackerKind } from "./types";
 
 /** One issue as a test arranges it. Numbers are what the tracker numbers them, whatever its key. */

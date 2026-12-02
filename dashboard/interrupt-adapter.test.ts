@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { SIGNAL_SURFACE, createInterruptAdapter } from "./interrupt-adapter";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("interrupts real bash and sleep processes");
 

@@ -1,8 +1,8 @@
 /**
  * The intake page's runtime adapter (felipearos/ralph#459): runs
- * `clerk-intake.ts` for one project through the CLI read (`cli-read.ts`) over
+ * `clerk/clerk-intake.ts` for one project through the CLI read (`cli-read.ts`) over
  * an injected `Executor`, and narrows what it prints, never importing the
- * clerk — the same process boundary `jav-adapter.ts` keeps with `jav.ts`. The
+ * clerk — the same process boundary `jav-adapter.ts` keeps with `models/jav.ts`. The
  * project travels as `RALPH_PROJECT`, its checkout.
  *
  * Two read-only argv shapes and nothing else. Each read is kept for
@@ -29,8 +29,8 @@ import {
 import { createProcessExecutor, type Executor } from "./executor";
 
 export const INTAKE_SURFACE = {
-  tickets: { script: "clerk-intake.ts", args: ["--json"] },
-  metrics: { script: "clerk-intake.ts", args: ["--metrics", "--json"] },
+  tickets: { script: "clerk/clerk-intake.ts", args: ["--json"] },
+  metrics: { script: "clerk/clerk-intake.ts", args: ["--metrics", "--json"] },
 } as const;
 
 export const INTAKE_CACHE_MS = 30_000;

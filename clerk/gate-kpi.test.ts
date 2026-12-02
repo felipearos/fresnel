@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, KPI_REPORT_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, KPI_REPORT_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { SITE, fakeJira, fakeSlack, type FakeSlack, APP_LABELS } from "./fakes";
 import { noCache, poll, type Denial, type PollDeps } from "./gate";
 import { jiraClient } from "./jira";

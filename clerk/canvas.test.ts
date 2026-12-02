@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { CLERK_JIRA_DEFAULTS, CLERK_ROW_CAP_CEILING } from "../project-config";
+import { CLERK_JIRA_DEFAULTS, CLERK_ROW_CAP_CEILING } from "../loop/project-config";
 import { DUPLICATE_COMMENT, shadowKey, type ShadowRecord } from "./apply";
 import { INTAKE_COLUMNS, appOf, cell, intakeHeader, intakeRows, renderCanvas, renderIntakeCanvas, shadowRows, type CanvasInput, type CanvasRow } from "./canvas";
 import type { JiraIssue } from "./jira";

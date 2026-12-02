@@ -22,11 +22,11 @@
  *     before posting, so a re-run never posts a second one. For `to-person`,
  *     which writes no label, that comment IS the record.
  */
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import { TrackerUnavailableError, type Tracker, type TrackerIssueDetail, type TrackerKind } from "../tracker/types";
-import { formatTriageMarker, hasCurrentTriage, triageBodyHash } from "../triage-marker";
+import { formatTriageMarker, hasCurrentTriage, triageBodyHash } from "./triage-marker";
 import { carriesOpMarker, opMarker } from "./body";
-import { sectionIfPresent, sectionRange } from "../sections";
+import { sectionIfPresent, sectionRange } from "../prompts/sections";
 import {
   AGENT_PROPOSED_LABEL,
   KEYED_INTAKE_OUTCOMES,

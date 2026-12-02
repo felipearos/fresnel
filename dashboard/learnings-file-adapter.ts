@@ -23,7 +23,7 @@ import { guarded, type ExecResult, type Executor } from "./executor";
 
 /** The one write: one verb, one entry, one scope. */
 export const LEARNINGS_FILE_SURFACE = {
-  file: { script: "findings.ts", args: ["file"] },
+  file: { script: "review/findings.ts", args: ["file"] },
 } as const;
 
 export const LEARNINGS_FILE_FLAGS = { scope: "--scope" } as const;
@@ -35,7 +35,7 @@ export interface LearningsFileAdapter {
 }
 
 export interface LearningsFileAdapterConfig {
-  /** The harness checkout `findings.ts` is run from, and the one whose learnings it edits. */
+  /** The harness checkout `review/findings.ts` is run from, and the one whose learnings it edits. */
   cliDir: string;
   /** The project's registered checkout: the CLI's cwd. */
   root: string;

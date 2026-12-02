@@ -34,7 +34,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 
-import { RALPH_HOME, projectRoot } from "../paths";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
 
 const PAYLOAD = "frontier/next-tasks.ts";
 const LOCAL_FLAG = "--local";

@@ -28,7 +28,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { CHAT_COMMAND, chatTmpDir, ChatSessions, createChatRunner, modeArgs, type ChatEvent, type ChatLoop } from "./chat";
 import { bunPath } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives Ask-mode turns through real child processes");
 

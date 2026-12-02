@@ -16,7 +16,7 @@
  *
  * This is a write path, kept apart from the observation reads like the control
  * and lifecycle adapters. It runs no subprocess: a project's id is read from
- * the checkout's `.git` directly, by the harness's `project-id.ts` — the same
+ * the checkout's `.git` directly, by the harness's `loop/project-id.ts` — the same
  * rule a loop keys its lineup and Jav routing by.
  */
 import {
@@ -36,7 +36,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { PROJECT_ID, projectIdFor } from "../project-id";
+import { PROJECT_ID, projectIdFor } from "../loop/project-id";
 import { PROJECT_SOURCES, type Env, type ProjectSource, type ProjectView } from "./contracts";
 
 /** One registry entry, exactly as `projects.json` stores it. */

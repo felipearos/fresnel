@@ -28,9 +28,9 @@
  */
 import { readFileSync } from "node:fs";
 
-import { projectRoot } from "../paths";
-import { freshestConfig } from "../live-rules";
-import { sentinelRules, type SentinelRules } from "../project-config";
+import { projectRoot } from "../loop/paths";
+import { freshestConfig } from "../loop/live-rules";
+import { sentinelRules, type SentinelRules } from "../loop/project-config";
 import { parseCase } from "./gate";
 import { readStore, recordDraft, storePathFromGit, TITLE_MAX_CHARS, withStore, type IssueRecord } from "./store";
 

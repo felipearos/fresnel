@@ -24,9 +24,9 @@
  * team has a number that would collide with this team's, so it is left out
  * rather than mis-resolved.
  */
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import { retryPolicy, withRateLimitRetry, type RateLimitSignal, type RetryBudget } from "../frontier/github-rate-limit";
-import type { TrackerStates } from "../project-config";
+import type { TrackerStates } from "../loop/project-config";
 import {
   TrackerUnavailableError,
   wipLabelsOn,

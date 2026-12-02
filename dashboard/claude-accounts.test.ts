@@ -3,7 +3,7 @@
  * The host's Claude accounts, from the page's side: the adapter against a
  * recording executor (what crosses the process boundary, and how the CLI's
  * view is narrowed), then the route through the real handler. Nothing here
- * spawns: `claude-account.ts` is the harness's, faked by the executor.
+ * spawns: `runners/claude-account.ts` is the harness's, faked by the executor.
  */
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ import { createHandler, type ProjectScope } from "./server";
 
 const HARNESS = "/opt/ralph";
 const ROOT = "/home/dev/acme";
-const SCRIPT = join(HARNESS, "claude-account.ts");
+const SCRIPT = join(HARNESS, "runners/claude-account.ts");
 
 const VIEW = {
   version: 1,

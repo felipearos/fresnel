@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { RosterEntry, TrackerConfig } from "../project-config";
+import type { RosterEntry, TrackerConfig } from "../loop/project-config";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER, listMerged, qualify, ticketOf, type MergedPr, type QualifyContext } from "./merged";
 

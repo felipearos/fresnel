@@ -28,7 +28,7 @@ describe("the page is plain static assets", () => {
 
   it("talks only to the editor's own HTTP API", () => {
     for (const source of [page, view]) {
-      for (const detail of ["models.ts", "--json", "--schema", "--validate", "RALPH_LOOP_NAME", "child_process"]) {
+      for (const detail of ["models/models.ts", "--json", "--schema", "--validate", "RALPH_LOOP_NAME", "child_process"]) {
         expect(source).not.toContain(detail);
       }
     }

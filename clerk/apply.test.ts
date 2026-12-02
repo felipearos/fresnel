@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import {
   applyDecisions,
   emptyShadow,

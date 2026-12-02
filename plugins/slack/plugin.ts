@@ -5,7 +5,7 @@
  * Run by the plugin host (`ralph/plugins.ts`) as `plugin.ts <hook>` with the
  * payload on stdin, and answers with one JSON line. Only `notify` does
  * anything: an alert of a kind the settings name — `pr-opened` unless they say
- * otherwise — becomes one message in the channel. `push-notification.ts`
+ * otherwise — becomes one message in the channel. `loop/push-notification.ts`
  * records each occurrence once, so a PR is announced once however many
  * sessions touch it. `on-event` and `inbox` answer ok and do nothing.
  *
@@ -30,8 +30,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { currentProjectId } from "../../project-id";
-import { projectRoot } from "../../paths";
+import { currentProjectId } from "../../loop/project-id";
+import { projectRoot } from "../../loop/paths";
 import { keyedProjectTracker } from "../../tracker/project";
 
 interface Answer {
@@ -70,7 +70,7 @@ export function readSettings(path: string): Settings | string {
   return { token: spelt.token.trim(), channel: spelt.channel.trim(), kinds, template };
 }
 
-/** The PR number out of a PR link: `push-notification.ts`'s `pr-opened` body is the link. */
+/** The PR number out of a PR link: `loop/push-notification.ts`'s `pr-opened` body is the link. */
 export function prNumberOf(url: string): string | null {
   return /\/pull\/(\d+)\b/.exec(url)?.[1] ?? null;
 }

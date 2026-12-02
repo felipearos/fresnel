@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { connectorStatuses, parseSlackStatus, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
-import type { ProjectConfig } from "../project-config";
+import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
 const ROOT = "/srv/acme-app";

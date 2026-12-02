@@ -27,7 +27,7 @@
  * it in-process; building, watching and serving happen only when this file
  * is run, never when it is imported.
  */
-import { noIssueYet } from "../learnings";
+import { noIssueYet } from "../records/learnings";
 import { githubAnchor } from "./learnings";
 import { watch } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -95,7 +95,7 @@ import { handleRecordsRoute, isRecordsPath } from "./records-routes";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
-import { RALPH_HOME } from "../paths";
+import { RALPH_HOME } from "../loop/paths";
 import { ControlRouteError, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
 import { matchRoute, type RouteRow } from "./route-table";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";

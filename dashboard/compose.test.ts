@@ -18,7 +18,7 @@ import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import type { Invocation } from "./control-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
 import { createRecordingExecutor, type RecordingExecutor } from "./recording-executor";
-import { scratchDir } from "../test-scratch";
+import { scratchDir } from "../test-support/test-scratch";
 
 type Exec = ReturnType<ServerDeps["executor"]>;
 type Factories = ServerDeps["factories"];
@@ -80,10 +80,16 @@ const snapshotAt = (worktree: string): RuntimeSnapshot => ({
   reconciliation: { orphaned: [], prunable: [] },
 });
 
-/** The harness script an invocation runs (`bun <cliDir>/<script> …`), or its command. */
+/** The two harness checkouts the composed surfaces are handed: the config's `cliDir` and `harness`. */
+const CLI_DIR = "/nonexistent/cli";
+const HARNESS = "/nonexistent/harness";
+
+/** The harness script an invocation runs (`bun <cliDir>/<script> …`), relative to its checkout, or its command. */
 const scriptOf = (invocation: Invocation): string => {
   const first = invocation.args[0] ?? "";
-  return first.endsWith(".ts") || first.endsWith(".sh") ? basename(first) : invocation.command;
+  if (!first.endsWith(".ts") && !first.endsWith(".sh")) return invocation.command;
+  const home = [CLI_DIR, HARNESS].find((dir) => first.startsWith(`${dir}/`));
+  return home === undefined ? basename(first) : first.slice(home.length + 1);
 };
 
 /** A project config every surface that reads one accepts. */
@@ -100,7 +106,7 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
   const timeoutOf = new Map<Exec, number | undefined>();
   const executor = vi.fn((timeoutMs?: number): Exec => {
     const recorder = createRecordingExecutor()
-      .on((invocation) => scriptOf(invocation) === "project-config.ts", { status: 0, stdout: PROJECT_CONFIG, stderr: "" })
+      .on((invocation) => scriptOf(invocation) === "loop/project-config.ts", { status: 0, stdout: PROJECT_CONFIG, stderr: "" })
       .on({ command: "git" }, { status: 0, stdout: "", stderr: "" });
     recorders.push(recorder);
     timeoutOf.set(recorder.exec, timeoutMs);
@@ -160,13 +166,13 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
       port: 0,
       roots: [],
       rootsOverride: false,
-      cliDir: "/nonexistent/cli",
+      cliDir: CLI_DIR,
       bunPath: "/nonexistent/bun",
       hosts: [],
     },
     registry,
     shell: { html: "<html></html>", assets: new Map() },
-    harness: "/nonexistent/harness",
+    harness: HARNESS,
     reconciling: { intervalMs: 0, attempts: 3, retryScheduleMinutes: [1], migrationAlertSeconds: 3600 },
     lineup,
     executor,
@@ -247,13 +253,13 @@ describe("composeServer", () => {
       await composed.fetch(get(`/api/p/${id}/sleep`));
     }
     // Jav reads its project's block by id and its roster by root.
-    expect(callsOf("jav.ts").map(({ env }) => [env?.RALPH_PROJECT_ID, env?.RALPH_PROJECT])).toEqual([
+    expect(callsOf("models/jav.ts").map(({ env }) => [env?.RALPH_PROJECT_ID, env?.RALPH_PROJECT])).toEqual([
       ["a", a],
       ["b", b],
     ]);
-    expect(callsOf("clerk-intake.ts").map(({ env }) => env?.RALPH_PROJECT)).toEqual([a, b]);
+    expect(callsOf("clerk/clerk-intake.ts").map(({ env }) => env?.RALPH_PROJECT)).toEqual([a, b]);
     // The sleep runs the harness's CLI in each project's own checkout.
-    const sleeps = callsOf("project-sleep.ts");
+    const sleeps = callsOf("loop/project-sleep.ts");
     expect(sleeps.map(({ cwd }) => cwd)).toEqual([a, b]);
     expect(new Set(sleeps.map(({ args }) => args[0])).size).toBe(1);
   });
@@ -295,13 +301,13 @@ describe("composeServer", () => {
     // project's PRs through the reconciler.
     await composed.reconcile();
     await composed.watchMigrations();
-    expect(ranOn("loop-state.ts").length).toBeGreaterThan(0);
-    for (const timeout of ranOn("loop-state.ts")) expect(timeout).toBeUndefined();
+    expect(ranOn("loop/loop-state.ts").length).toBeGreaterThan(0);
+    for (const timeout of ranOn("loop/loop-state.ts")) expect(timeout).toBeUndefined();
     const listed = ranOn("gh", (invocation) => invocation.args.includes("migration-applied"));
     expect(listed).toEqual([undefined]);
     await composed.fetch(get("/api/p/a/controls"));
-    expect(ranOn("controls.ts").length).toBeGreaterThan(0);
-    for (const timeout of ranOn("controls.ts")) expect(timeout).toBeUndefined();
+    expect(ranOn("loop/controls.ts").length).toBeGreaterThan(0);
+    for (const timeout of ranOn("loop/controls.ts")) expect(timeout).toBeUndefined();
     // The project read, in the passes and the request scopes alike, gets the default one too.
     expect(ralphAdapters.length).toBeGreaterThan(0);
     for (const adapter of ralphAdapters) {
@@ -310,34 +316,34 @@ describe("composeServer", () => {
     }
     // One default executor shared by control, lifecycle and the reconciler.
     const holding = (script: string) => recorders.filter((recorder) => recorder.calls.some(({ invocation }) => scriptOf(invocation) === script));
-    expect(holding("loop-state.ts")).toEqual(holding("controls.ts"));
+    expect(holding("loop/loop-state.ts")).toEqual(holding("loop/controls.ts"));
     // The reconciler's migration list, not onboarding's own `gh` probes.
     const reconciler = recorders.filter((recorder) =>
       recorder.calls.some(({ invocation }) => invocation.command === "gh" && invocation.args.includes("migration-applied")),
     );
-    expect(reconciler).toEqual(holding("loop-state.ts"));
-    expect(holding("loop-state.ts")).toHaveLength(1);
+    expect(reconciler).toEqual(holding("loop/loop-state.ts"));
+    expect(holding("loop/loop-state.ts")).toHaveLength(1);
 
     // Agents: the guide reads the project config over the network-bound executor.
     await composed.fetch(get("/api/p/a/agents/guide"));
-    expect(ranOn("project-config.ts", (invocation) => invocation.cwd !== undefined && invocation.cwd.startsWith(a))).toEqual([120_000]);
+    expect(ranOn("loop/project-config.ts", (invocation) => invocation.cwd !== undefined && invocation.cwd.startsWith(a))).toEqual([120_000]);
 
     // The doctor runs when its route resolves a loop.
     await composed.fetch(post("/api/p/a/doctor", { loop: "ralph" }));
-    expect(ranOn("plugin-doctor.ts").length).toBeGreaterThan(0);
-    for (const timeout of ranOn("plugin-doctor.ts")) expect(timeout).toBe(240_000);
+    expect(ranOn("plugins/plugin-doctor.ts").length).toBeGreaterThan(0);
+    for (const timeout of ranOn("plugins/plugin-doctor.ts")) expect(timeout).toBe(240_000);
 
     // The sleep reads on its own short executor; Jav and intake on theirs.
     await composed.fetch(get("/api/p/a/sleep"));
     await composed.fetch(get("/api/p/a/jav"));
     await composed.fetch(get("/api/p/a/intake"));
-    expect(ranOn("project-sleep.ts")).toEqual([20_000]);
-    expect(ranOn("jav.ts")).toEqual([20_000]);
-    expect(ranOn("clerk-intake.ts")).toEqual([20_000]);
+    expect(ranOn("loop/project-sleep.ts")).toEqual([20_000]);
+    expect(ranOn("models/jav.ts")).toEqual([20_000]);
+    expect(ranOn("clerk/clerk-intake.ts")).toEqual([20_000]);
 
     // Filing a learning publishes and opens an issue, so it waits as long as a handback.
     await composed.fetch(post("/api/p/a/learnings/file", { slug: "a-learning", scope: "harness" }));
-    expect(ranOn("findings.ts")).toEqual([240_000]);
+    expect(ranOn("review/findings.ts")).toEqual([240_000]);
 
     // The handback runs when a chat's Unblock & resume is confirmed. What the
     // adapters then answer is not this test's subject; whose executor is.
@@ -345,7 +351,7 @@ describe("composeServer", () => {
     expect(started.status).toBe(201);
     const { id } = (await started.json()) as { id: string };
     await composed.fetch(post(`/api/p/a/chat/${id}/handback`, { summary: "go on", confirm: true }));
-    expect(ranOn("publish-journal.ts")).toEqual([240_000]);
+    expect(ranOn("records/publish-journal.ts")).toEqual([240_000]);
 
     // composeServer asks for the 240s executor once per surface; this fake
     // answers each ask with a new one (`main()` shares one, which is fine:

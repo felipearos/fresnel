@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { AGENT_SURFACE, createAgentsAdapter } from "./agents-adapter";
 import type { WorktreeSetupStepConfig } from "./contracts";
 import { createRecordingExecutor } from "./recording-executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs worktree setup steps under bash -c");
 

@@ -3,7 +3,7 @@
  * The case lease, pinned — including the two-doctor race the acceptance
  * criterion names.
  *
- * The race is expressed the way `claim-race.test.ts` expresses it: not with
+ * The race is expressed the way `claims/claim-race.test.ts` expresses it: not with
  * two processes, but by running two takes against ONE real store file through
  * the real lock, and asserting exactly one of them comes away with the case.
  */
@@ -154,7 +154,7 @@ describe("takeCaseLease", () => {
     const result = await takeCaseLease(path, KEY, RALPH, { nowMs: T0, alive: living });
     expect(result.taken).toBe(true);
     expect(readStore(path).leases[KEY]?.loop).toBe("ralph");
-    // Pruning is `role-leases.ts`'s on the heartbeat; the gate touches one key.
+    // Pruning is `roles/role-leases.ts`'s on the heartbeat; the gate touches one key.
     expect(readStore(path).leases["flake:other"]).toEqual(leaseFor(RAFA, T0 + 60_000));
   });
 

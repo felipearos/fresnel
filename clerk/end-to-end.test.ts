@@ -6,11 +6,11 @@
  * decides: one clerk loop, empty `gates` and `requiredChecks`, a `clerk` block
  * in `shadow`, and CLERK_* guidance. What has to hold before such a loop is
  * pointed at a real channel is the supervisor's startup order for it: the REAL
- * `preflight.ts` passes for that project, and the REAL gate it declares then
+ * `loop/preflight.ts` passes for that project, and the REAL gate it declares then
  * waits rather than spawning.
  *
  * Run as subprocesses against fake `gh`, `doppler` and `git` binaries on
- * PATH, as `preflight.test.ts` runs them: the seams here are processes. Nothing
+ * PATH, as `loop/preflight.test.ts` runs them: the seams here are processes. Nothing
  * touches GitHub, Doppler, Slack or Jira.
  */
 import { spawnSync } from "node:child_process";
@@ -19,11 +19,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { requiredLabels } from "../preflight";
-import { clerkRules, loadProjectConfig } from "../project-config";
-import { subprocessSuite } from "../test-timeouts";
+import { requiredLabels } from "../loop/preflight";
+import { clerkRules, loadProjectConfig } from "../loop/project-config";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { readPlan } from "./batch";
-import { checkClerkIntakeBoard } from "../preflight";
+import { checkClerkIntakeBoard } from "../loop/preflight";
 import { INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack } from "./fakes";
 import { noCache, poll, type PollDeps } from "./gate";
 import { jiraClient } from "./jira";
@@ -98,7 +98,7 @@ describe("a clerk loop on the clerk fixture", () => {
 
     // What the supervisor exports once `clerk/slack.ts --check-token` has
     // proved the token: its NAME, never its value, which goes to the gate alone.
-    const preflight = spawnSync(BUN, [join(HOME, "preflight.ts"), "--json"], {
+    const preflight = spawnSync(BUN, [join(HOME, "loop/preflight.ts"), "--json"], {
       cwd: project,
       encoding: "utf8",
       // No Jira credential in its environment, so the intake board check

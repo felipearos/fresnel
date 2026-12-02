@@ -19,7 +19,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { withoutCode } from "../markdown-code";
+import { withoutCode } from "../prompts/markdown-code";
 
 /** At most one refresh this often: a PR's state does not need to be fresher than the canvas. */
 export const PULLS_REFRESH_MS = 15 * 60_000;

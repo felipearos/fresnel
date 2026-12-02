@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { Fetch } from "./credentials";
-import { scratchDir } from "../test-scratch";
+import { scratchDir } from "../test-support/test-scratch";
 import { checkToken } from "./credentials";
 
 const FIXTURE = join(__dirname, "..", "fixtures", "loggd", ".ralph", "config.json");

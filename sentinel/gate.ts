@@ -3,7 +3,7 @@
  * The sentinel's intake gate: block until an error-reporter issue needs a
  * ticket drafted for it, then hand it over (felipearos/ralph#681, spec #678).
  *
- * Same contract as `frontier-gate.ts`, `verifier/gate.ts` and `clerk/gate.ts`,
+ * Same contract as `frontier/frontier-gate.ts`, `verifier/gate.ts` and `clerk/gate.ts`,
  * and for their reason: a model turn spent learning that nothing broke is a
  * turn the gate could have answered with no model at all. So the gate asks,
  * and the supervisor spawns an iteration only on its `work available — …`
@@ -52,15 +52,15 @@ import {
   sleepInSlices,
   supervisorGone,
   supervisorPidFrom,
-} from "../frontier-gate";
-import { hasPendingControl } from "../control-inbox";
-import { projectRoot } from "../paths";
-import { createLiveRules, freshestConfig, withLiveRules } from "../live-rules";
-import { loadProjectConfig, sentinelRules, type ProjectConfig, type SentinelRules } from "../project-config";
-import { currentProjectId } from "../project-id";
-import { push, type PushInput } from "../push-notification";
+} from "../frontier/frontier-gate";
+import { hasPendingControl } from "../loop/control-inbox";
+import { projectRoot } from "../loop/paths";
+import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
+import { loadProjectConfig, sentinelRules, type ProjectConfig, type SentinelRules } from "../loop/project-config";
+import { currentProjectId } from "../loop/project-id";
+import { push, type PushInput } from "../loop/push-notification";
 import { createSentryReporter } from "../reporter/sentry";
-import { roleDescriptor } from "../roles";
+import { roleDescriptor } from "../roles/roles";
 import type { Candidate, Reporter } from "../reporter/types";
 import { createTracker, type Tracker } from "../tracker/index";
 import { boundedGh } from "../verifier/gate";
@@ -701,7 +701,7 @@ export function waitingLine(
   return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
 }
 
-/** From the role descriptor, as every role's is: `roles.ts` says how long a role's gate waits. */
+/** From the role descriptor, as every role's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("sentinel").pollSeconds;
 
 export function pollSeconds(argv: string | undefined): number {
@@ -717,7 +717,7 @@ export function pollSeconds(argv: string | undefined): number {
  * here and only here, and goes nowhere but the reporter.
  *
  * `config` is the one to wire from: the freshest the gate has (#788), read
- * from origin by `live-rules.ts`; the worktree's when none is given. The
+ * from origin by `loop/live-rules.ts`; the worktree's when none is given. The
  * gate wires again from a new config when its sentinel rules change, so a
  * new reporter project takes effect on the next poll as the mode does.
  */

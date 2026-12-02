@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SITE, fakeJira, type FakeJira } from "../clerk/fakes";
 import { jiraClient } from "../clerk/jira";
 import { filedMarker } from "../clerk/live";
-import type { TriageJira } from "../project-config";
+import type { TriageJira } from "../loop/project-config";
 import { createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
-import { formatTriageMarker, triageBodyHash } from "../triage-marker";
+import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import { opMarker } from "./body";
 import { HANDOFF_LOCK_STALE_MS, acquireHandoffLock, handoffPass, type HandoffPassDeps } from "./gate";
 

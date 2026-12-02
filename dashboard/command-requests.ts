@@ -29,7 +29,7 @@ import {
 } from "./contracts";
 
 /**
- * The actions this dispatch layer owns: `controls.ts`'s whole command
+ * The actions this dispatch layer owns: `loop/controls.ts`'s whole command
  * roster. `start` and `restart-to-apply` are the lifecycle's, not the
  * channel's, and are not sent from here. A name outside this list is a request
  * error, not a silent no-op. It is the contracts' `CONTROL_COMMANDS`, the
@@ -620,7 +620,7 @@ export function parseEvalSetCalibrate(raw: unknown): { case: string; arms: [stri
 
 /** At most this many characters of an inbox reason: a sentence or two. */
 const EVAL_INBOX_REASON_MAX_CHARS = 500;
-/** An inbox entry's id as `eval-inbox.ts` makes it (`rec-1a2b3c4d`), bounded. */
+/** An inbox entry's id as `evals/eval-inbox.ts` makes it (`rec-1a2b3c4d`), bounded. */
 export const EVAL_INBOX_ID_SHAPE = /^[a-z0-9-]{1,64}$/;
 
 /**
@@ -658,9 +658,9 @@ export function parseEvalInboxEntry(raw: unknown): { entry: string } {
   return { entry };
 }
 
-/** An eval run's id, one kebab path segment (`eval-…`, `backtest-…`, `nightly-…`), bounded; the CLI holds it to `segment` in `backtest-run.ts`, not imported. */
+/** An eval run's id, one kebab path segment (`eval-…`, `backtest-…`, `nightly-…`), bounded; the CLI holds it to `segment` in `backtest/backtest-run.ts`, not imported. */
 export const EVAL_RUN_ID_SHAPE = /^[a-z0-9][a-z0-9-]{0,79}$/;
-/** The goals the improver (#873) proposes toward, mirrored from `eval-improver.ts`'s GOALS, not imported. */
+/** The goals the improver (#873) proposes toward, mirrored from `evals/eval-improver.ts`'s GOALS, not imported. */
 export const EVAL_IMPROVE_GOALS = ["quality", "cost"] as const;
 
 /**
@@ -780,7 +780,7 @@ export const COMMAND_PARSERS: Record<RelayedCommandKind, (body: unknown) => unkn
   "settings-propose": parseProjectEdit,
 };
 
-/** An improver proposal's id as `evals-improve.ts` makes it (`prop-1a2b3c4d`); it becomes a CLI argument, so nothing else passes. */
+/** An improver proposal's id as `evals/evals-improve.ts` makes it (`prop-1a2b3c4d`); it becomes a CLI argument, so nothing else passes. */
 export const EVAL_PROPOSAL_ID_SHAPE = /^prop-[0-9a-f]{8}$/;
 
 /**

@@ -3,12 +3,12 @@
 set -euo pipefail
 RALPH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 # shellcheck source=project.sh
-. "${RALPH_HOME}/project.sh"
+. "${RALPH_HOME}/loop/project.sh"
 
 # The poll interval, from the loop's ROLE when the operator names none. A
 # triager's gate answers "what has nobody looked at", which cannot change as
 # fast as a coder's frontier, so polling both at 300s spends GitHub reads on an
-# answer that has not moved (`roles.ts`'s `pollSeconds`).
+# answer that has not moved (`roles/roles.ts`'s `pollSeconds`).
 #
 # Asked here rather than in `ralph.sh` because an empty RALPH_WAIT_FOR_WORK
 # there means UNGATED — a default applied inside it would silently turn a
@@ -29,7 +29,7 @@ if [ -z "$START_LOOP_NAME" ] && [ -r .ralph/loop-name ]; then
 fi
 WAIT_SECONDS="${RALPH_WAIT_FOR_WORK:-}"
 if [ -z "$WAIT_SECONDS" ]; then
-  WAIT_SECONDS="$(bun "${RALPH_HOME}/project-config.ts" --poll-seconds-of ${START_LOOP_NAME:+"$START_LOOP_NAME"} 2>/dev/null || true)"
+  WAIT_SECONDS="$(bun "${RALPH_HOME}/loop/project-config.ts" --poll-seconds-of ${START_LOOP_NAME:+"$START_LOOP_NAME"} 2>/dev/null || true)"
   [[ "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || WAIT_SECONDS=300
 fi
 MAX_ITERATIONS="${RALPH_MAX_ITERATIONS:-50}"
@@ -62,7 +62,7 @@ fi
 # (the lock is the wrapper's) leaves its supervisor running, on either launch
 # path. Starting a second one beside it would run two loops on one worktree,
 # and on the systemd path the stale-unit stop below would kill the live one.
-# Modelled on `supervisorPidMatches` in `loop-state.ts`, with one difference:
+# Modelled on `supervisorPidMatches` in `loop/loop-state.ts`, with one difference:
 # where that answers `unknown` for an unreadable /proc, this has to decide, and
 # it refuses the start when the pid still answers kill -0 (only our own
 # processes do), since a second supervisor is worse than a start not taken.

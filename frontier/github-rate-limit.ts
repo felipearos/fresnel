@@ -146,7 +146,7 @@ const wholeOr = (raw: string | undefined, fallback: number, min: number, max: nu
  * `RALPH_FRONTIER_RATE_LIMIT_BASE_SECONDS` (5). The budget is bounded so an
  * iteration never sits for long inside one tool call: past it the typed error
  * hands the wait to the supervisor, which waits with no model running.
- * `review-threads.ts` reads the same two settings for the merge gate, capped
+ * `review/review-threads.ts` reads the same two settings for the merge gate, capped
  * below the model's Bash timeout.
  */
 export function retryPolicy(env: Record<string, string | undefined> = process.env): RetryPolicy {

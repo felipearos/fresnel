@@ -9,7 +9,7 @@
  * against the semantics every adapter must give it; `contract.ts` holds the
  * same fake to the same suite as the real adapters.
  */
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import type { RateLimitSignal } from "../frontier/github-rate-limit";
 import {
   TrackerIssueNotFoundError,

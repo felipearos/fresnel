@@ -23,7 +23,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { HelperError } from "../bk-log";
+import { HelperError } from "../ci/bk-log";
 
 import { classify } from "./classify";
 import { readStore, withStore, type BuildRecord, type Case, type CiHealthStore, type Failure } from "./store";

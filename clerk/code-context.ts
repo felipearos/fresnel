@@ -41,8 +41,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { LOOP_NAME_RELATIVE_PATH, projectRoot } from "../paths";
-import { clerkRules, loadProjectConfig, type ClerkRules, type CodeContextApp, type CodeContextRepo, type CodeContextRules } from "../project-config";
+import { LOOP_NAME_RELATIVE_PATH, projectRoot } from "../loop/paths";
+import { clerkRules, loadProjectConfig, type ClerkRules, type CodeContextApp, type CodeContextRepo, type CodeContextRules } from "../loop/project-config";
 import { isPlaceholderKey, type NewIssue } from "./apply";
 import { GIVE_UP_DAYS, retryDelayMs } from "./attachments";
 import { isTooLarge, maxBytesOf, type AttachableFile } from "./files";

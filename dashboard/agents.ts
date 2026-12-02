@@ -363,7 +363,7 @@ async function openPushedRosterPr(deps: AgentsDeps, config: AgentProjectConfig, 
 /* ------------------------------------------------------- readiness */
 
 /**
- * A new agent's readiness: the steps of `adding-an-agent.md` the dashboard can
+ * A new agent's readiness: the steps of `docs/adding-an-agent.md` the dashboard can
  * check for itself, so the four that were missed when `testo` failed to start
  * on 2026-09-28 are visible on its card before Start is pressed rather than in
  * a refusal afterwards.
@@ -565,7 +565,7 @@ async function lineupItem(deps: AgentsDeps, name: string, role: LoopRole): Promi
  * Step 8: has the loop a Jav route?
  *
  * Only when Jav is on for the project AND the role takes frontier work — a
- * triager or a ci-doctor is offered no route and `jav.ts` refuses one, so for
+ * triager or a ci-doctor is offered no route and `models/jav.ts` refuses one, so for
  * those the item is absent rather than failing over something that cannot be
  * done. `routes.default` counts: a coder without a route of its own falls back
  * to it, and a project with one is routed.
@@ -694,7 +694,7 @@ export async function locatePendingAgent(deps: AgentsDeps, name: string): Promis
  * It is not part of `GET /api/agents` because the page polls that every five
  * seconds while preflight runs `gh auth status`, a `gh label list` of its own
  * and `doppler secrets` — three network calls per agent per poll, plus a
- * `gh label create` for a missing label in `roles.ts`'s `CREATED_LABELS`. The card asks
+ * `gh label create` for a missing label in `roles/roles.ts`'s `CREATED_LABELS`. The card asks
  * for this one when an operator wants it.
  *
  * `denied` is a `fail` naming the check that denied it, `unavailable` is
@@ -1976,7 +1976,7 @@ export async function rerunWorktreeSetup(deps: AgentsDeps, request: { name: stri
 }
 
 /**
- * A loop's own labels: exactly the triple `preflight.ts`'s `requiredLabels`
+ * A loop's own labels: exactly the triple `loop/preflight.ts`'s `requiredLabels`
  * gives every loop, spelled here because the dashboard imports no ralph
  * TypeScript. Never a prefix match over a role's set: a coder's includes the
  * shared `migration-applied`, which an agent named `migration` would match.
