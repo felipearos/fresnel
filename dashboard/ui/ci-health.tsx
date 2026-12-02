@@ -32,6 +32,7 @@ import {
   type CiTrendView,
 } from "./ci-health-model";
 import { IssueLink, PullLink, Quiet } from "./label";
+import { useTimeFormat } from "./use-reads";
 
 const TONE_TEXT = {
   good: "text-status-good",
@@ -49,11 +50,14 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
 );
 
 /** A timestamp as a local date-time, with the raw instant in the title. */
-const When = ({ at }: { at: string }) => (
-  <span title={at} className="tabular-nums">
-    {new Date(at).toLocaleString()}
-  </span>
-);
+function When({ at }: { at: string }) {
+  const tf = useTimeFormat();
+  return (
+    <span title={at} className="tabular-nums">
+      {tf.stamp(at)}
+    </span>
+  );
+}
 
 /**
  * Only the tones that ask for attention tint the frame — the same classes the
@@ -426,6 +430,7 @@ const PanelCard = ({
  */
 export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: Record<string, string | null> }) {
   const panel = ciHealthPanel(data);
+  const tf = useTimeFormat();
   if (panel === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
@@ -447,7 +452,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
             operator should not have to assume it. */}
         {panel.readAt !== null && (
           <span className="text-xs text-muted-foreground" title={panel.readAt}>
-            read {new Date(panel.readAt).toLocaleTimeString()}
+            read {tf.timeSeconds(panel.readAt)}
           </span>
         )}
       </div>

@@ -129,6 +129,7 @@ import {
   useProjects,
   useProjectsHealth,
   useProjectSleep,
+  useTimeFormat,
   useUsage,
 } from "./use-reads";
 import { landingProject, pagePath, parseLocation } from "./project-model";
@@ -328,13 +329,14 @@ const STOP_ICON: Record<StopKind, React.ComponentType<{ className?: string }>> =
 /** A loop's stop reason; `action` is what to do about it (the card's Talk), drawn inside it, beside the problem. */
 function StopReason({ reason, action = null }: { reason: NonNullable<DashboardLoop["stopReason"]>; action?: React.ReactNode }) {
   const Icon = STOP_ICON[reason.kind];
+  const tf = useTimeFormat();
   return (
     <Alert variant={reason.kind === "failed" ? "destructive" : "default"} className="bg-transparent">
       <Icon className={cn(reason.kind !== "failed" && TONE_TEXT[toneOf(reason.kind)])} />
       <AlertTitle className="capitalize">{reason.kind}</AlertTitle>
       <AlertDescription>
         <p>{reason.why}</p>
-        <p className="text-xs tabular-nums">{new Date(reason.at).toLocaleString()}</p>
+        <p className="text-xs tabular-nums">{tf.stamp(reason.at)}</p>
         {action}
       </AlertDescription>
     </Alert>
@@ -350,12 +352,12 @@ function StopReason({ reason, action = null }: { reason: NonNullable<DashboardLo
 function CardStopReason({ reason, action = null }: { reason: NonNullable<DashboardLoop["stopReason"]>; action?: React.ReactNode }) {
   const Icon = STOP_ICON[reason.kind];
   const tone = toneOf(reason.kind);
-  const at = new Date(reason.at);
+  const tf = useTimeFormat();
   return (
     <Alert
       variant={reason.kind === "failed" ? "destructive" : "default"}
       className="px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]"
-      title={`${reason.why}\n${at.toLocaleString()}`}
+      title={`${reason.why}\n${tf.stamp(reason.at)}`}
     >
       <Icon className={TONE_TEXT[tone]} />
       <AlertTitle className="line-clamp-none">
@@ -364,7 +366,7 @@ function CardStopReason({ reason, action = null }: { reason: NonNullable<Dashboa
             {reason.kind}
           </Badge>
           <span className="truncate text-xs font-normal text-muted-foreground tabular-nums">
-            {at.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+            {tf.dayTime(reason.at)}
           </span>
           {action && <span className="ml-auto shrink-0">{action}</span>}
         </div>
@@ -379,6 +381,7 @@ function CardStopReason({ reason, action = null }: { reason: NonNullable<Dashboa
 /** The reconciler's retry schedule for an errored loop, shown beside any stop reason. */
 function RetryState({ retry }: { retry: NonNullable<DashboardLoop["retry"]> }) {
   const line = retryLine(retry);
+  const tf = useTimeFormat();
   if (line === null) return null;
   return (
     <Alert className="bg-transparent">
@@ -389,7 +392,7 @@ function RetryState({ retry }: { retry: NonNullable<DashboardLoop["retry"]> }) {
         <p className="text-xs tabular-nums">
           {line.next.kind === "spent"
             ? "retries spent — press Start once the cause is fixed"
-            : `next attempt ${new Date(line.next.at).toLocaleString()}`}
+            : `next attempt ${tf.stamp(line.next.at)}`}
         </p>
       </AlertDescription>
     </Alert>
@@ -450,8 +453,9 @@ function WorkflowRail({ phase }: { phase: PresenceView["phase"] }) {
 
 /** An instant as its age, with the absolute time as the hover title. */
 function When({ iso, nowMs }: { iso: string; nowMs: number }) {
+  const tf = useTimeFormat();
   return (
-    <span className="tabular-nums" title={new Date(iso).toLocaleString()}>
+    <span className="tabular-nums" title={tf.stamp(iso)}>
       {ageOf(iso, nowMs)}
     </span>
   );
@@ -610,6 +614,7 @@ type Feed<T> = Read<T>;
  */
 function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStamp | null }) {
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
+  const tf = useTimeFormat();
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
       {setup !== null && feed.state !== "ready" ? (
@@ -626,7 +631,7 @@ function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStam
         <>
           <Dot tone={stamp.stale ? "warn" : "good"} pulse={!stamp.stale} />
           <span className={stamp.stale ? TONE_TEXT.warn : undefined} data-stale={stamp.stale || undefined}>
-            Updated {stamp.at.toLocaleTimeString()}
+            Updated {tf.timeSeconds(stamp.at)}
             {stamp.stale && " · stale"}
           </span>
         </>
