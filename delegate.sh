@@ -481,10 +481,11 @@ if [ "$rc" -eq 124 ]; then
 fi
 # Before `observe`, which may consume the signals file: a runner-sourced
 # usage-limit signal marks this account for an hour so the next delegations
-# degrade at the preflight instead of each failing the same way (#78). Run on a
-# clean exit too, in case a runner reports the limit and still exits 0; it only
-# writes when the signal is there. Bookkeeping only — it never changes the exit
-# code, so its stderr goes through (unlike the preflight's quiet `check`).
+# degrade at the preflight instead of each failing the same way (#78). Only on a
+# failed run: a run that finished may have printed a mere warning ("close to
+# your usage limit"), and that must not shut its account out for an hour.
+# Bookkeeping only — it never changes the exit code, so its stderr goes through
+# (unlike the preflight's quiet `check`).
 mark_limit() {
   limit_until="$(bun "${RALPH_HOME}/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
   if [ -n "${limit_until:-}" ]; then
@@ -515,6 +516,5 @@ done
 # The clean path, and not a formality: an executor that was denied every tool
 # it reached for exits 0 with an empty diff, and the denial is the only thing
 # that explains it. `observe` writes nothing when there is nothing to say.
-mark_limit
 observe --exit 0 --log "$log" --signals "$signals"
 exit 0

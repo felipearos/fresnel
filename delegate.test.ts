@@ -488,7 +488,8 @@ describe('a runner usage limit', () => {
     expect(until).toBeLessThanOrEqual(before + 65 * 60_000);
   });
 
-  it('marks the runner even when it reports the limit and still exits 0', () => {
+  it('writes no mark for a run that finished, whatever it said', () => {
+    // A warning on a clean run is not a refusal: only a failed run marks.
     const file = limitFile();
     const run = delegate(
       fakeOpencode([JSON.stringify({ type: 'error', error: { message: 'You have hit your usage limit.' } })]),
@@ -496,7 +497,7 @@ describe('a runner usage limit', () => {
     );
 
     expect(run.status).toBe(0);
-    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)).toEqual(['opencode']);
+    expect(existsSync(file)).toBe(false);
   });
 
   it('writes no mark when only the assistant or a tool mentions a usage limit', () => {
