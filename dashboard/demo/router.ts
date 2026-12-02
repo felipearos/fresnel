@@ -1167,6 +1167,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     const id = facts.project.id;
     const elapsed = simAt(nowMs);
     // Back onto the world's clock, the inverse of the stamp the page read the alert at.
+    // Inverted at the click, not at the page's last read, which the demo cannot
+    // know: at speed N the mark lands (N-1)x the click's delay past the alert
+    // the page sent, so an alert raised in that gap may read as read. Known,
+    // and small at the feed's poll interval.
     const simThrough = elapsed - (nowMs - Date.parse(through));
     const standing = readMarksOf(start.edits, id).get(loop);
     if (standing !== undefined && standing >= simThrough) {

@@ -196,6 +196,10 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
         const done = (): void => {
           clearTimeout(timer);
           request.signal.removeEventListener("abort", done);
+          // Off the list too: an idle chat re-polls every cap, and a read that
+          // timed out or aborted must not stay held until the next turn.
+          const at = chat.waiters.indexOf(done);
+          if (at >= 0) chat.waiters.splice(at, 1);
           resolve();
         };
         const timer = setTimeout(done, DEMO_CHAT_POLL_MS);
