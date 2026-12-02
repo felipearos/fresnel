@@ -1984,6 +1984,14 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
     }
   }
 
+  // The verifier's deploy source: unchanged when the base already reads that Netlify site.
+  if ("verifierDeploy" in edit) {
+    const current = base.value.verifierDeploy;
+    if (current != null && current.source === "netlify" && current.site === edit.verifierDeploy.site) {
+      return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the verifier reading Netlify site ${edit.verifierDeploy.site}`);
+    }
+  }
+
   // The config key the PR changes: Slack lives in `plugins`, the deploy source in `verifier.deploy`.
   const key =
     "tracker" in edit ? "tracker" : "secrets" in edit ? "secrets" : "slack" in edit ? "plugins" : "qodo" in edit ? "qodo" : "verifier.deploy";

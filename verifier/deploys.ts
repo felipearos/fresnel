@@ -125,7 +125,14 @@ interface NetlifyDeploy {
   sha: string;
 }
 
-/** When a Netlify deploy went live: `published_at`, or `created_at` for one never stamped. NaN = neither parses. */
+/**
+ * Where a Netlify deploy sits in the list's order, for the page walk only:
+ * `published_at`, or `created_at` for one never published. Never when it
+ * went live — an unpublished deploy is not live at all, and `created_at` is
+ * when its build started. The walk only needs to know it has reached deploys
+ * older than the merge, and an unpublished one is ordered by its creation.
+ * NaN = neither parses.
+ */
 function netlifyTime(item: unknown): number {
   if (typeof item !== "object" || item === null) return NaN;
   const d = item as { published_at?: unknown; created_at?: unknown };
@@ -138,14 +145,26 @@ function parseNetlifyDeploys(body: unknown[]): NetlifyDeploy[] {
   const out: NetlifyDeploy[] = [];
   for (const item of body) {
     if (typeof item !== "object" || item === null) continue;
-    const d = item as { id?: unknown; commit_ref?: unknown; context?: unknown; ssl_url?: unknown; deploy_ssl_url?: unknown; url?: unknown };
+    const d = item as {
+      id?: unknown;
+      commit_ref?: unknown;
+      context?: unknown;
+      published_at?: unknown;
+      ssl_url?: unknown;
+      deploy_ssl_url?: unknown;
+      url?: unknown;
+    };
     // The query asks for production already; checked again so an ignored filter cannot land a preview.
     if (d.context !== undefined && d.context !== null && d.context !== "production") continue;
     // A deploy with no commit (a CLI or drag-and-drop deploy) cannot be placed in history.
     if (typeof d.id !== "string" || typeof d.commit_ref !== "string" || d.commit_ref === "") continue;
-    const at = netlifyTime(item);
+    // Only a published deploy is live: with auto-publishing locked, a `ready`
+    // production deploy waits unpublished (`published_at: null`) until someone
+    // publishes it, and `created_at` is when its build started, not when it went live.
+    const at = typeof d.published_at === "string" ? Date.parse(d.published_at) : NaN;
     if (!Number.isFinite(at)) continue;
-    out.push({ id: d.id, url: nonEmpty(d.ssl_url) ?? nonEmpty(d.deploy_ssl_url) ?? nonEmpty(d.url), deployedAt: at, sha: d.commit_ref });
+    // `deploy_ssl_url` links this deploy; `ssl_url` is the site's main URL, whatever is live now.
+    out.push({ id: d.id, url: nonEmpty(d.deploy_ssl_url) ?? nonEmpty(d.ssl_url) ?? nonEmpty(d.url), deployedAt: at, sha: d.commit_ref });
   }
   return out;
 }
@@ -209,7 +228,7 @@ export function netlifyLandedDeploy(
       if (has === null) return { kind: "unavailable", why: `could not tell whether Netlify deploy ${d.id} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
       if (has) return { kind: "landed", id: d.id, url: d.url, deployedAt: new Date(d.deployedAt).toISOString() };
     }
-    return { kind: "pending", why: `no ready production deploy of Netlify site ${site} since ${mergedAt} contains ${mergeCommit.slice(0, 12)}` };
+    return { kind: "pending", why: `no production deploy of Netlify site ${site} published since ${mergedAt} contains ${mergeCommit.slice(0, 12)}` };
   };
 }
 

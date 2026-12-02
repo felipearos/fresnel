@@ -3267,7 +3267,9 @@ export const SENTINEL_CONNECT_KEYS: readonly string[] = ["reporter"];
  * keys replace its own and `enabled` turns `true`, its rules kept.
  * Otherwise only a missing block: a block that exists is refused, so this edit can
  * point a verifier or sentinel at a production for the first time but never
- * repoint one — that stays a hand edit, as `editVerifier` keeps it. A key
+ * repoint one — that stays a hand edit, as `editVerifier` keeps it, with one
+ * exception elsewhere: the Netlify card's setup PR repoints `verifier.deploy`
+ * through `editConnectors`' `verifierDeploy` (`--set-connector`). A key
  * outside the connection is refused rather than written, and the whole file
  * is validated, so a bad URL or slug throws with the read's message.
  */

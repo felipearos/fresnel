@@ -1931,6 +1931,24 @@ describe("the connectors config (#161)", () => {
     expect(created[0]![created[0]!.indexOf("--body") + 1]).toContain("Changes only `verifier.deploy` in `.ralph/config.json`");
   });
 
+  it("refuses a Netlify site main's verifier already reads, pushing nothing (#164)", async () => {
+    const VERIFIER = {
+      productionUrl: "https://acme.example.org",
+      deploy: { source: "netlify", site: "acme-web" },
+      sentry: { org: "acme", project: "acme-web" },
+    };
+    const m = machine([...CONFIG.loops, { name: "veri", role: "verifier" }], { verifier: VERIFIER });
+    expect((await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "acme-web" } })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the verifier reading Netlify site acme-web",
+    });
+    expect(pushes(m)).toEqual([]);
+    expect(prCreates(m)).toEqual([]);
+    // Another site is a change.
+    const other = (await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "example-docs" } })).json()) as ProposeProjectResult;
+    expect(other).toMatchObject({ outcome: "proposed" });
+  });
+
   it("refuses a Netlify deploy source for a project with no verifier, pushing nothing (#164)", async () => {
     const m = machine();
     const result = (await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "acme-web" } })).json()) as ProposeProjectResult;

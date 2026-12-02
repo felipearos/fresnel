@@ -460,9 +460,19 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
       const fallback = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
       expect(JSON.parse(fallback.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: true });
       expect(calls.map((call) => call.url)).toEqual(Array(2).fill("https://api.netlify.com/api/v1/sites/acme-web"));
-      // Another site than the config's is proved, and reported as not configured yet.
-      const other = await runStore(["test", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "example-docs" }, { fetcher: netlify(["example-docs"]).fetcher, loadConfig: () => onNetlify("acme-web") }));
-      expect(JSON.parse(other.stdout)).toMatchObject({ ok: true, as: "example-docs" });
+    });
+
+    it("refuses a site other than the one the verifier already reads, keeping the stored token", async () => {
+      const env = scratchEnv();
+      writeStoredToken("acme-app", "netlify", "the-live-token-for-acme-web", env);
+      const { calls, fetcher } = netlify(["acme-web", "example-docs"]);
+      for (const verb of ["test", "save"]) {
+        const other = await runStore([verb, "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "example-docs" }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+        expect(other.code).toBe(1);
+        expect(JSON.parse(other.stdout).message).toBe("the verifier reads Netlify site acme-web; change verifier.deploy.site by hand, or type acme-web");
+      }
+      expect(calls).toHaveLength(0);
+      expect(readStoredSecret("acme-app", NETLIFY_TOKEN_ENV, env)).toEqual({ kind: "ok", token: "the-live-token-for-acme-web" });
     });
 
     it("refuses with no site named and none in the config, and with no verifier", async () => {

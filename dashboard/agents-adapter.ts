@@ -355,6 +355,12 @@ export interface AgentProjectConfig {
    */
   plugins?: string[];
   qodoEnabled?: boolean;
+  /**
+   * The `verifier` block's `deploy`, as the config spells it, or null when
+   * there is none. Optional as for `tracker`: only the Netlify card's
+   * Connectors edit (#164) reads it, to refuse one that changes nothing.
+   */
+  verifierDeploy?: Record<string, unknown> | null;
 }
 
 /**
@@ -937,6 +943,7 @@ export function parseAgentConfig(result: ExecResult): Read<AgentProjectConfig> {
       plugins: narrowStrings(value.plugins),
       // Absent means on (project-config resolves it so), so only an explicit `enabled: false` reads off.
       qodoEnabled: !(isRecord(value.qodo) && value.qodo.enabled === false),
+      verifierDeploy: isRecord(value.verifier) && isRecord(value.verifier.deploy) ? value.verifier.deploy : null,
     },
   };
 }

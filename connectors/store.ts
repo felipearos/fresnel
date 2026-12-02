@@ -592,6 +592,12 @@ async function checkNetlify(_projectId: string, input: Input, deps: StoreDeps): 
   const own = rules.deploy.source === "netlify" ? rules.deploy.site : null;
   const site = input.site?.trim() || own;
   if (!site) return refused("name the Netlify site (its id or *.netlify.app name)");
+  // A verifier already reading Netlify reads it where its config says: a
+  // token proved against another site would overwrite the one the loops
+  // check against that site, long before any PR repointing it merged.
+  if (own !== null && own !== "" && own !== site) {
+    return refused(`the verifier reads Netlify site ${own}; change verifier.deploy.site by hand, or type ${own}`);
+  }
   const { netlifySiteCheck } = await import("../verifier/credentials");
   const check = await netlifySiteCheck(site, input.token, deps.fetcher ?? fetch);
   const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;

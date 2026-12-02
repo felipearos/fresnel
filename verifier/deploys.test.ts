@@ -152,16 +152,33 @@ describe("netlifyLandedDeploy", () => {
     expect(headers[0]).toMatchObject({ Authorization: "Bearer tok", Accept: "application/json" });
   });
 
-  it("chooses the earliest containing deploy, falling back to created_at and deploy_ssl_url", async () => {
+  it("chooses the earliest containing deploy by when it was published, linking the deploy itself over the site", async () => {
     const { fetcher } = netlifyPages([
       [
         netlifyDeploy("late", "later2", T + 30 * MIN),
         netlifyDeploy("unrelated", "other", T + 2 * MIN),
-        netlifyDeploy("early", "later1", T + 11 * MIN, { published_at: null, ssl_url: null, deploy_ssl_url: "https://early.example.org" }),
+        // Built long before it was published: `created_at` is not when it went live.
+        netlifyDeploy("early", "later1", T + 11 * MIN, { created_at: new Date(T - 60 * MIN).toISOString(), deploy_ssl_url: "https://early--acme-web.netlify.app" }),
+        netlifyDeploy("bare", "later2", T + 40 * MIN, { ssl_url: null, url: "http://acme-web.netlify.app" }),
       ],
     ]);
     const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history(["later1", "later2"]))("merge", MERGED_AT);
-    expect(result).toEqual({ kind: "landed", id: "early", url: "https://early.example.org", deployedAt: new Date(T + 10 * MIN).toISOString() });
+    expect(result).toEqual({ kind: "landed", id: "early", url: "https://early--acme-web.netlify.app", deployedAt: new Date(T + 11 * MIN).toISOString() });
+    // Neither link: the site's main URL, then its plain one.
+    const site = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[netlifyDeploy("s1", "merge", T + MIN)]]).fetcher, history([]))("merge", MERGED_AT);
+    expect(site).toMatchObject({ url: "https://s1--acme-web.netlify.app" });
+    const plain = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[netlifyDeploy("p1", "merge", T + MIN, { ssl_url: null, url: "http://p1.example.org" })]]).fetcher, history([]))("merge", MERGED_AT);
+    expect(plain).toMatchObject({ url: "http://p1.example.org" });
+  });
+
+  it("is pending while the only deploy carrying the merge is unpublished, and lands on a later published one", async () => {
+    // Auto-publishing locked: a ready production deploy waits with no published_at, and is not live.
+    const unpublished = netlifyDeploy("locked", "merge", T + 5 * MIN, { published_at: null });
+    const waiting = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[unpublished]]).fetcher, history([]))("merge", MERGED_AT);
+    expect(waiting).toEqual({ kind: "pending", why: expect.stringContaining("published since") });
+    const published = netlifyDeploy("live", "later", T + 20 * MIN);
+    const landed = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[published, unpublished]]).fetcher, history(["later"]))("merge", MERGED_AT);
+    expect(landed).toMatchObject({ kind: "landed", id: "live", deployedAt: new Date(T + 20 * MIN).toISOString() });
   });
 
   it("skips a deploy with no commit_ref, a non-production context and one before the merge; then it is pending", async () => {

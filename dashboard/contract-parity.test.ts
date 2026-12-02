@@ -429,6 +429,12 @@ describe("the dashboard's copy of Qodo's no-step detail", () => {
   it("is the words connectors/status.ts uses when the prompt fragment has no Qodo step", () => {
     // A drift would read a missing prompt step as a switched-off Qodo, offering a config PR that connects nothing.
     expect(CONTRACT_QODO_NO_STEP).toBe(HARNESS_QODO_NO_STEP);
+  });
+});
+
+describe("the dashboard's copy of the no-verifier detail", () => {
+  it("is the words connectors/status.ts uses when the project has no verifier", () => {
+    // A drift would offer Netlify's Add to a project with no verifier, storing a token nothing reads.
     expect(CONTRACT_NO_VERIFIER).toBe(HARNESS_NO_VERIFIER);
   });
 });
