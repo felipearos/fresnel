@@ -175,7 +175,6 @@ describe("the demo clock", () => {
       { speed: 1.5, paused: false, anchorReal: T0, anchorSim: 0 },
       { speed: 20, paused: "no", anchorReal: T0, anchorSim: 0 },
       { speed: 20, paused: false, anchorReal: T0 - 1, anchorSim: 0 },
-      { speed: 20, paused: false, anchorReal: T0 + 60 * MINUTE, anchorSim: 0 },
       { speed: 20, paused: false, anchorReal: T0, anchorSim: -1 },
       { speed: 20, paused: false, anchorReal: T0, anchorSim: null },
     ];
@@ -241,6 +240,43 @@ describe("the demo clock", () => {
     const expected = { speed: 2, paused: true, elapsedMs: 10 * MINUTE + 2 * MINUTE };
     expect(await getClock(tabA)).toEqual(expected);
     expect(await getClock(tabB)).toEqual(expected);
+  });
+
+  it("holds a stored anchor past now at now, keeping a pause rather than dropping it", async () => {
+    // Another tab saved after this request read the clock, or the system clock was set back.
+    const time = clock(T0 + 6 * MINUTE);
+    const stored = { speed: 20, paused: true, anchorReal: T0 + 60 * MINUTE, anchorSim: 7 * MINUTE };
+    const store = memoryStore(JSON.stringify({ seed: 1, origin: T0, commands: [], edits: [], clock: stored }));
+    const router = createDemoRouter({ now: time.now, store });
+    expect(await getClock(router)).toEqual({ speed: 20, paused: true, elapsedMs: 7 * MINUTE });
+    time.set(T0 + 9 * MINUTE);
+    expect(await getClock(router)).toEqual({ speed: 20, paused: true, elapsedMs: 7 * MINUTE });
+  });
+
+  it("marks an alert read while paused, however long after the poll the click comes", async () => {
+    type Feed = { loop: string; unread: number; notifications: { at: string }[] };
+    const feeds = async (router: Router): Promise<Feed[]> =>
+      (JSON.parse((await read(router, "/api/p/pocket/notifications")).body) as { loops: Feed[] }).loops;
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    // Run until some loop has an unread alert, then pause.
+    let feed: Feed | undefined;
+    for (let step = 1; step <= 480 && feed === undefined; step += 1) {
+      time.set(T0 + step * 30 * SECOND);
+      feed = (await feeds(router)).find((entry) => entry.unread > 0);
+    }
+    expect(feed, "an alert within four real hours").toBeDefined();
+    await setClock(router, { paused: true });
+    // The page polls, and the visitor clicks Mark read a while later.
+    time.set(time.now() + 20 * SECOND);
+    const polled = (await feeds(router)).find((entry) => entry.loop === feed!.loop)!;
+    time.set(time.now() + 45 * SECOND);
+    const answer = await read(router, "/api/p/pocket/notifications/read", {
+      method: "POST",
+      body: JSON.stringify({ loop: polled.loop, through: polled.notifications[0]!.at }),
+    });
+    expect(answer.status).toBe(200);
+    expect((await feeds(router)).find((entry) => entry.loop === polled.loop)!.unread).toBe(0);
   });
 
   it("resets to the default clock, running", async () => {

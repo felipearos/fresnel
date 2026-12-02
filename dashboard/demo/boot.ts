@@ -13,6 +13,7 @@
  *   `DEMO_CLOCK_PATH`) and resets the world.
  */
 import { createDemoRouter, DEMO_CLOCK_PATH, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { DEMO_SPEED } from "./world";
 
 /** Where the visitor's world is kept between visits. */
 const STORAGE_KEY = "software-factory.demo";
@@ -161,6 +162,9 @@ body { padding-bottom: var(--demo-banner-height); }
 .demo-banner select:disabled { opacity: 0.6; cursor: default; }
 `;
 
+/** How often the banner reads the clock again, for a change made in another tab. */
+const CLOCK_REFRESH_MS = 5_000;
+
 /** The speeds the banner offers; the router takes any whole number from 1 to 60. */
 const SPEEDS = [1, 2, 5, 10, 20, 30, 60];
 
@@ -171,7 +175,7 @@ interface ClockState {
 }
 
 /** The clock from a route answer, or null if it is not one (a failed or odd answer). */
-async function clockFrom(response: Response): Promise<ClockState | null> {
+async function clockOfAnswer(response: Response): Promise<ClockState | null> {
   if (response.status !== 200) return null;
   const body: unknown = await response.json();
   if (typeof body !== "object" || body === null) return null;
@@ -183,12 +187,17 @@ async function clockFrom(response: Response): Promise<ClockState | null> {
 /**
  * The clock controls: a speed select and a pause button. Each change goes
  * through the router's own route and the controls then show its answer; a
- * failed one puts them back to the last known clock. Nothing else refreshes:
- * the shell polls, and the next poll reads the world at the new pace.
+ * failed one puts them back to the last known clock. The world itself needs
+ * no refresh (the shell polls), but the controls do: another tab may change
+ * the clock, and a world past the simulated cap starts afresh at the default,
+ * so they read the clock again every few seconds and when the tab is shown.
  */
 function clockControls(): HTMLElement[] {
   const clockUrl = new URL(DEMO_CLOCK_PATH, window.location.href).href;
-  let known: ClockState | null = null;
+  // The router's default until the first read answers, so the controls never show a clock nobody set.
+  let known: ClockState = { speed: DEMO_SPEED, paused: false };
+  /** Changes in flight: a background read never overwrites the controls under one. */
+  let sending = 0;
 
   const label = document.createElement("label");
   label.textContent = "Speed";
@@ -202,8 +211,7 @@ function clockControls(): HTMLElement[] {
   pause.setAttribute("aria-pressed", "false");
 
   /** Shows a clock; a stored speed off the list gets its own option, so the select tells the truth. */
-  const show = (clock: ClockState | null): void => {
-    if (!clock) return;
+  const show = (clock: ClockState): void => {
     const value = String(clock.speed);
     if (![...select.options].some((option) => option.value === value)) {
       const extra = new Option(`${clock.speed}x`, value);
@@ -218,14 +226,29 @@ function clockControls(): HTMLElement[] {
   /** One call to the route; never throws, and always gives the control back. */
   const send = async (control: HTMLSelectElement | HTMLButtonElement, init?: RequestInit): Promise<void> => {
     control.disabled = true;
+    sending += 1;
     try {
-      const clock = await clockFrom(await answer(new Request(clockUrl, init)));
+      const clock = await clockOfAnswer(await answer(new Request(clockUrl, init)));
       if (clock) known = clock;
     } catch {
       // Unanswered: the controls go back to the last clock the router gave.
     } finally {
+      sending -= 1;
       control.disabled = false;
       show(known);
+    }
+  };
+
+  /** A background read: never disables a control, and yields to a change in flight. */
+  const refresh = async (): Promise<void> => {
+    if (sending > 0) return;
+    try {
+      const clock = await clockOfAnswer(await answer(new Request(clockUrl)));
+      if (clock === null || sending > 0) return;
+      known = clock;
+      show(known);
+    } catch {
+      // The next read tries again; the controls keep the last clock the router gave.
     }
   };
 
@@ -240,11 +263,16 @@ function clockControls(): HTMLElement[] {
     void send(select, post({ speed }));
   });
   pause.addEventListener("click", () => {
-    // Before the first read answers, a click pauses: the world starts running.
-    void send(pause, post({ paused: !(known?.paused ?? false) }));
+    void send(pause, post({ paused: !known.paused }));
   });
 
+  show(known);
   void send(select);
+  // Cheap: the clock route reads the store and replays nothing.
+  window.setInterval(() => void refresh(), CLOCK_REFRESH_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refresh();
+  });
   return [label, pause];
 }
 

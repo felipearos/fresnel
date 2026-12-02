@@ -324,9 +324,13 @@ function clockOf(value: unknown, origin: number, nowMs: number, defaultSpeed: nu
   const { speed, paused, anchorReal, anchorSim } = value as Record<string, unknown>;
   if (!isSpeed(speed) && speed !== defaultSpeed) return null;
   if (typeof paused !== "boolean") return null;
-  if (typeof anchorReal !== "number" || !Number.isFinite(anchorReal) || anchorReal < origin || anchorReal > nowMs) return null;
+  if (typeof anchorReal !== "number" || !Number.isFinite(anchorReal) || anchorReal < origin) return null;
   if (typeof anchorSim !== "number" || !Number.isFinite(anchorSim) || anchorSim < 0) return null;
-  return { speed: speed as number, paused, anchorReal, anchorSim };
+  // An anchor past `nowMs` is a change another tab saved after this request
+  // read its clock, or a system clock since set back: held at `nowMs`, as
+  // `simOn` holds a running clock, rather than thrown away for the default
+  // (which would un-pause the world and drop it back to the origin's pace).
+  return { speed: speed as number, paused, anchorReal: Math.min(anchorReal, nowMs), anchorSim };
 }
 
 /**
@@ -1168,7 +1172,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const clockRoute = async (request: Request, nowMs: number): Promise<Response> => {
     if (request.method === "GET") return json(clockView(nowMs));
     if (request.method !== "POST") {
-      return new Response(JSON.stringify({ error: "MethodNotAllowed", message: `${request.method} is not allowed here` }), {
+      return new Response(JSON.stringify({ error: "method not allowed" }), {
         status: 405,
         headers: { "content-type": "application/json; charset=utf-8", allow: "GET, POST" },
       });
@@ -1182,8 +1186,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       throw error;
     }
     if (!isObject(body)) return refuse("the request body must be a JSON object");
-    const unknown = Object.keys(body).filter((key) => key !== "speed" && key !== "paused");
-    if (unknown.length > 0) return refuse(`unknown field '${unknown[0]}': send 'speed' and/or 'paused'`);
+    const extra = Object.keys(body).filter((key) => key !== "speed" && key !== "paused");
+    if (extra.length > 0) return refuse(`unknown field '${extra[0]}': send 'speed' and/or 'paused'`);
     const { speed: nextSpeed, paused } = body as { speed?: unknown; paused?: unknown };
     if (nextSpeed === undefined && paused === undefined) return refuse("send 'speed', 'paused', or both");
     if (nextSpeed !== undefined && !isSpeed(nextSpeed)) return refuse(`'speed' must be a whole number from ${DEMO_MIN_SPEED} to ${DEMO_MAX_SPEED}`);
@@ -1316,7 +1320,13 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     // know: at speed N the mark lands (N-1)x the click's delay past the alert
     // the page sent, so an alert raised in that gap may read as read. Known,
     // and small at the feed's poll interval.
-    const simThrough = elapsed - (nowMs - Date.parse(through));
+    // Paused (#100), the world has not moved since the pause, so only the real
+    // time before it maps back: subtracting the click's whole delay would put
+    // the mark before the alert it names, and the alert would stay unread.
+    const throughMs = Date.parse(through);
+    const simThrough = start.clock.paused
+      ? elapsed - Math.max(0, start.clock.anchorReal - throughMs)
+      : elapsed - (nowMs - throughMs);
     const standing = readMarksOf(start.edits, id).get(loop);
     if (standing !== undefined && standing >= simThrough) {
       return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
