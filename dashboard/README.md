@@ -1781,7 +1781,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
   worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage.py --json
   --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and
-  `RALPH_SESSION_ID`). Once per root it resolves the journal dir
+  `RALPH_SESSION_ID`). That usage read, and the per-loop `timeline.ts --json`
+  and `runner-failure.ts status --json` reads, are each kept per worktree while
+  the files that CLI reads are unchanged (a stat stamp of the transcript and
+  its subagents, the usage ledger and state, the `iter-*.events.jsonl`, the
+  runner-failure ledger and `signals-*.jsonl`, plus the run and session), and
+  rerun when one moves; a read that came back unknown is not kept (#118).
+  Once per root it resolves the journal dir
   (`RALPH_JOURNAL_DIR`, else `project-config --json`) and reads the newest
   entries from the harness checkout's `origin/main` with `git ls-tree` and one
   `git cat-file --batch`; it never fetches. It narrows and validates the JSON,

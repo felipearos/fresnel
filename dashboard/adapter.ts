@@ -26,8 +26,8 @@
  * executor, so parsing, failure classification and the degrade policy are
  * decided there once rather than at each call site.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { readCiHealth } from "./ci-health";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
@@ -1637,6 +1637,27 @@ function statStamp(path: string): string {
   }
 }
 
+/** A loop's own log directory, relative to its worktree: what the per-loop CLIs read. */
+const LOOP_LOGS = join(".ralph", "logs");
+/** The iteration event files `timeline.ts` reads. */
+const TIMELINE_EVENTS = /^iter-.*\.events\.jsonl$/;
+/** The per-iteration signals files `runner-failure.ts` reads. */
+const RUNNER_SIGNALS = /^signals-.*\.jsonl$/;
+
+/**
+ * The sorted `name=stamp` of every entry in `dir` that `keep` accepts, or
+ * `unreadable` (or `missing`, when given) when the directory cannot be read.
+ */
+function entriesStamp(dir: string, keep: (name: string) => boolean, missing = "unreadable"): string {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter(keep).sort();
+  } catch {
+    return missing;
+  }
+  return names.map((name) => `${name}=${statStamp(join(dir, name))}`).join(",");
+}
+
 /**
  * Whether `origin/<base>` exists in a git dir, as a loose ref or in
  * `packed-refs`, where a fresh clone keeps its remote refs.
@@ -2010,6 +2031,93 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   };
 
   /**
+   * The per-loop reads (usage, timeline, runner failures), each kept while the
+   * files its CLI reads are unchanged, keyed on the resolved worktree.
+   *
+   * Every snapshot (every few seconds) spawns these three per loop — 42
+   * processes per loggd read — yet their inputs are the loop's own log files
+   * and transcript, which sit still between iterations. A stamp of exactly
+   * those files is a few `stat`s and one `readdir`; it is taken BEFORE the
+   * spawn, so a file that moves during the read makes the next snapshot read
+   * again. The promise is stored so concurrent snapshots share one read. A
+   * read that came back null (unavailable) or failed is not kept: the next
+   * snapshot asks again. Correctness wins over the cache: if in doubt, rerun.
+   */
+  const usageCache = new Map<string, { stamp: string; value: Promise<UsageView | null> }>();
+  const timelineCache = new Map<string, { stamp: string; value: Promise<TimelineView | null> }>();
+  const runnerFailureCache = new Map<string, { stamp: string; value: Promise<RunnerFailuresView | null> }>();
+  const cachedPerLoop = <T>(
+    cache: Map<string, { stamp: string; value: Promise<T | null> }>,
+    worktree: string,
+    stamp: string,
+    read: () => Promise<T | null>,
+  ): Promise<T | null> => {
+    const key = resolve(worktree);
+    const cached = cache.get(key);
+    if (cached !== undefined && cached.stamp === stamp) return cached.value;
+    const value = read();
+    const entry = { stamp, value };
+    cache.set(key, entry);
+    const forget = (): void => {
+      if (cache.get(key) === entry) cache.delete(key);
+    };
+    value.then((result) => {
+      if (result === null) forget();
+    }, forget);
+    return value;
+  };
+
+  /**
+   * The stamp of what `usage.py` reads for one run and session: the Claude
+   * transcript (and its subagents) where `transcript_path` finds it, the
+   * ledger, the session's state file and a Codex orchestrator log. The
+   * transcript dir is resolved the way `usage.py` does — the cwd, then each
+   * parent, slugged under `~/.claude/projects/`, first that exists wins.
+   */
+  let uncachedReads = 0;
+  const usageStamp = (worktree: string, run: string, session: string): string => {
+    // Without HOME, `usage.py` falls back to the password database, which a
+    // stat cannot follow: such a read is never reused.
+    const home = baseEnv.HOME;
+    if (home === undefined || home === "") return `uncached:${(uncachedReads += 1)}`;
+    const logs = join(worktree, LOOP_LOGS);
+    const projects = join(home, ".claude", "projects");
+    let dir: string;
+    try {
+      // usage.py runs with the worktree as cwd, and Python's cwd is the real path.
+      dir = realpathSync(worktree);
+    } catch {
+      dir = resolve(worktree);
+    }
+    let proj: string | null = null;
+    for (;;) {
+      const candidate = join(projects, dir.replace(/[/._]/g, "-"));
+      try {
+        if (statSync(candidate).isDirectory()) {
+          proj = candidate;
+          break;
+        }
+      } catch {
+        // Not this one; try the parent.
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    const codexDir = baseEnv.RALPH_LOG_DIR ?? logs;
+    return [
+      run,
+      session,
+      proj ?? "no-transcript-dir",
+      proj === null ? "-" : statStamp(join(proj, `${session}.jsonl`)),
+      proj === null ? "-" : entriesStamp(join(proj, session, "subagents"), (name) => name.endsWith(".jsonl"), "none"),
+      statStamp(join(worktree, RECORD_PATHS.ledger)),
+      statStamp(join(logs, `usage-state-${session}.json`)),
+      statStamp(join(codexDir, `codex-orchestrator-${session}.jsonl`)),
+    ].join("|");
+  };
+
+  /**
    * The loop's usage for its recorded run and session, or null.
    *
    * Run in the worktree because `usage.py` finds the transcript by the
@@ -2020,15 +2128,17 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     if (state === null) return null;
     const session = recordedSession(state);
     if (session === null) return null;
-    const usage = await reader.read(usageSurface, {
-      cwd: worktree,
-      env: {
-        ...baseEnv,
-        [ADAPTER_ENV.project]: worktree,
-        [ADAPTER_ENV.runId]: state.run,
-        [ADAPTER_ENV.session]: session,
-      },
-    });
+    const usage = await cachedPerLoop(usageCache, worktree, usageStamp(worktree, state.run, session), () =>
+      reader.read(usageSurface, {
+        cwd: worktree,
+        env: {
+          ...baseEnv,
+          [ADAPTER_ENV.project]: worktree,
+          [ADAPTER_ENV.runId]: state.run,
+          [ADAPTER_ENV.session]: session,
+        },
+      }),
+    );
     if (usage === null) return null;
     return existsSync(join(worktree, RECORD_PATHS.ledger)) ? usage : { ...usage, run: null };
   };
@@ -2122,11 +2232,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    */
   const timelineFor = async (worktree: string, state: LoopStateView | null): Promise<TimelineView | null> => {
     if (state === null) return null;
-    return reader.read(timelineSurface, {
-      cwd: cliDir,
-      env: { ...baseEnv, [ADAPTER_ENV.timelineRoot]: worktree },
-      args: [RUN_FLAG, state.run],
-    });
+    const logs = join(worktree, LOOP_LOGS);
+    const stamp = [state.run, entriesStamp(logs, (name) => TIMELINE_EVENTS.test(name))].join("|");
+    return cachedPerLoop(timelineCache, worktree, stamp, () =>
+      reader.read(timelineSurface, {
+        cwd: cliDir,
+        env: { ...baseEnv, [ADAPTER_ENV.timelineRoot]: worktree },
+        args: [RUN_FLAG, state.run],
+      }),
+    );
   };
 
   /**
@@ -2143,7 +2257,19 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     if (state === null) return null;
     const env: Env = { ...baseEnv, [ADAPTER_ENV.project]: worktree };
     delete env[ADAPTER_ENV.failureLog];
-    return reader.read(runnerFailureSurface, { cwd: cliDir, env, args: [RUN_FLAG, state.run] });
+    // `runner-failure.ts status` also reports in-flight failures off a
+    // wall-clock window over the signals, but `narrowRunnerFailures` keeps
+    // only `settled`, a pure function of the ledger: no time term is needed.
+    // The signals files are stamped anyway — if in doubt, rerun.
+    const logs = join(worktree, LOOP_LOGS);
+    const stamp = [
+      state.run,
+      statStamp(join(logs, "runner-failures.jsonl")),
+      entriesStamp(logs, (name) => RUNNER_SIGNALS.test(name)),
+    ].join("|");
+    return cachedPerLoop(runnerFailureCache, worktree, stamp, () =>
+      reader.read(runnerFailureSurface, { cwd: cliDir, env, args: [RUN_FLAG, state.run] }),
+    );
   };
 
   /**
