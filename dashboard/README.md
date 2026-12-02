@@ -2158,8 +2158,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project to the per-loop route for the rest of the session.
 - `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards and on
   the backlog's stuck-ticket rows (targeting the loop whose `<loop>-blocked`
-  label the ticket wears), and the chat sheet: source header, Ask/Fix pill,
+  label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
+  loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
+- `ui/chat-sheet.tsx` — the chat sheet: source header, Ask/Fix pill,
   Stop & fix, the transcript, and Unblock & resume's draft → edit → confirm.
+  A separate chunk, since its Markdown rendering is a few hundred KB the
+  page does not need until a chat opens; only `ui/chat.tsx` imports it.
   Its rules are `ui/chat-model.ts`'s, tested without a browser.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
