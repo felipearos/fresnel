@@ -13,7 +13,9 @@
  * stays in this component and the requests that carry it.
  *
  * `DopplerConnect` connects through the host's own `doppler` sign-in, its
- * project and config picked from what that sign-in sees; `DotenvPicker`
+ * project and config picked from what that sign-in sees; `OnePasswordConnect`
+ * through the host's own `op` sign-in, its vault picked from the vaults that
+ * sign-in lists and its item typed, never a token; `DotenvPicker`
  * offers the dotenv files found at the project's root with whether git
  * ignores each. The view logic is in `onboarding-model.ts`.
  */
@@ -38,6 +40,12 @@ type EnvFile = NonNullable<SetupDefaultsView["envFiles"]>[number];
 export interface DopplerScope {
   project: string;
   config: string;
+}
+
+/** The 1Password vault and item whose fields the loops run under. */
+export interface OnePasswordScope {
+  vault: string;
+  item: string;
 }
 
 /**
@@ -569,6 +577,105 @@ export function DopplerConnect({ value, onChange }: { value: DopplerScope; onCha
       </div>
 
       {configsFailure !== null && <p className="text-xs text-destructive">Couldn't read this project's configs: {configsFailure}</p>}
+      {failure !== null && (
+        <Alert variant="destructive">
+          <AlertTitle>The connector could not finish</AlertTitle>
+          <AlertDescription className="whitespace-pre-wrap break-words">
+            <div>
+              <CommandNotice error={failure} />
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
+    </div>
+  );
+}
+
+/** What a 1Password test answers: it asks with `runner: "1password"`, so never Doppler's report. */
+type OnePasswordReport = Exclude<SecretsConnectReport, { ok: true; runner: "doppler" }>;
+
+export function OnePasswordConnect({ value, onChange }: { value: OnePasswordScope; onChange: (patch: Partial<OnePasswordScope>) => void }) {
+  const [report, setReport] = useState<OnePasswordReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<CommandError | null>(null);
+
+  const connect = async () => {
+    setFailure(null);
+    setBusy(true);
+    const answer = await send<OnePasswordReport>("/api/setup/secrets/test", { runner: "1password" });
+    setBusy(false);
+    if (!answer.ok) {
+      setFailure(answer.error);
+      return;
+    }
+    if (answer.value === null) {
+      setFailure(EMPTY_ANSWER);
+      return;
+    }
+    const listed = answer.value;
+    setReport(listed);
+    if (listed.ok && value.vault.trim() === "" && listed.vaults.length === 1) onChange({ vault: listed.vaults[0]! });
+  };
+
+  const ok = report !== null && report.ok ? report : null;
+  // A vault already in the config stays pickable though this sign-in does not list it.
+  const vaults = ok === null ? [] : value.vault !== "" && !ok.vaults.includes(value.vault) ? [value.vault, ...ok.vaults] : ok.vaults;
+  return (
+    <div className="grid gap-3">
+      {ok === null ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" disabled={busy} onClick={() => void connect()}>
+            {busy && <Loader2 className="animate-spin" />}
+            Connect 1Password
+          </Button>
+          <span className="text-xs text-muted-foreground">Uses this machine's op sign-in; no token is entered here.</span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 border px-3 py-2 text-sm">
+          <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
+          <span>
+            1Password{ok.account === "" ? "" : <> · <span className="font-medium">{ok.account}</span></>}
+          </span>
+          <span className="text-xs text-muted-foreground">· signed in on this machine</span>
+        </div>
+      )}
+
+      {report !== null && !report.ok && (
+        <Alert variant="destructive">
+          <AlertTitle>
+            {report.reason === "missing" ? "1Password CLI isn't installed here" : report.reason === "signed-out" ? "1Password isn't signed in" : "1Password did not answer"}
+          </AlertTitle>
+          <AlertDescription>{report.message}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="setup-secretsVault">Vault</Label>
+          {vaults.length > 0 ? (
+            <Select value={value.vault} onValueChange={(vault) => onChange({ vault })}>
+              <SelectTrigger id="setup-secretsVault" className="w-full">
+                <SelectValue placeholder="Pick a vault…" />
+              </SelectTrigger>
+              <SelectContent>
+                {vaults.map((vault) => (
+                  <SelectItem key={vault} value={vault}>
+                    {vault}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Input id="setup-secretsVault" className="font-mono" value={value.vault} onChange={(event) => onChange({ vault: event.target.value })} />
+          )}
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="setup-secretsItem">Item</Label>
+          <Input id="setup-secretsItem" className="font-mono" value={value.item} onChange={(event) => onChange({ item: event.target.value })} />
+          <p className="text-xs text-muted-foreground">The item whose fields are the loops' variables, one field per name.</p>
+        </div>
+      </div>
+
       {failure !== null && (
         <Alert variant="destructive">
           <AlertTitle>The connector could not finish</AlertTitle>
