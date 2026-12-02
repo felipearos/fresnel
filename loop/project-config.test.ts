@@ -59,6 +59,17 @@ const roots: string[] = [];
 afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
 describe("validating .ralph/config.json", () => {
+  it("takes an optional qodo block, on when absent, and refuses a malformed one", () => {
+    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: false } })).toEqual([]);
+    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: true } })).toEqual([]);
+    expect(parseProjectConfig(JSON.stringify(LOGGD)).qodo).toEqual({ enabled: true });
+    expect(parseProjectConfig(JSON.stringify({ ...LOGGD, qodo: { enabled: false } })).qodo).toEqual({ enabled: false });
+    expect(validateProjectConfig({ ...LOGGD, qodo: false })).toEqual(["'qodo' must be an object like { \"enabled\": false }"]);
+    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: "no" } })).toEqual(["'qodo.enabled' must be true or false"]);
+    expect(validateProjectConfig({ ...LOGGD, qodo: {} })).toEqual(["'qodo.enabled' must be true or false"]);
+    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: false, wait: 5 } })).toEqual(["unknown key 'qodo.wait'"]);
+  });
+
   it("accepts loggd's config as written", () => {
     expect(validateProjectConfig(LOGGD)).toEqual([]);
   });
@@ -770,7 +781,7 @@ describe("the exports ralph.sh evals", () => {
     writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify(LOGGD));
     const ok = spawnSync(bun, [cli, "--json"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
     expect(ok.status).toBe(0);
-    expect(JSON.parse(ok.stdout)).toEqual({ ...LOGGD, learnings: { file: "learnings/loggd.md" }, roster: LOGGD.loops.map((name) => ({ name, role: "coder" })), tracker: { kind: "github" }, merge: "loop", worktreeSetup: [] });
+    expect(JSON.parse(ok.stdout)).toEqual({ ...LOGGD, learnings: { file: "learnings/loggd.md" }, roster: LOGGD.loops.map((name) => ({ name, role: "coder" })), tracker: { kind: "github" }, merge: "loop", worktreeSetup: [], qodo: { enabled: true } });
 
     writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify({ ...LOGGD, loops: ["nova", "vera"] }));
     const own = spawnSync(bun, [cli, "--json"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
@@ -1284,9 +1295,46 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(edited.secrets).toEqual({ runner: "doppler", project: "acme-web", config: "prd", withhold: LOGGD.secrets.withhold });
   });
 
+  it("editConnectors adds slack to plugins, creating the list and never twice", () => {
+    const added = JSON.parse(editConnectors(loggdText, { slack: true }));
+    expect(added).toEqual({ ...LOGGD, plugins: ["slack"] });
+    const withOthers = `${JSON.stringify({ ...LOGGD, plugins: ["acme-notes"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(withOthers, { slack: true })).plugins).toEqual(["acme-notes", "slack"]);
+    const already = `${JSON.stringify({ ...LOGGD, plugins: ["slack", "acme-notes"] }, null, 2)}\n`;
+    expect(editConnectors(already, { slack: true })).toBe(already);
+  });
+
+  it("editConnectors removes slack from plugins, keeping a list the file already had", () => {
+    const withOthers = `${JSON.stringify({ ...LOGGD, plugins: ["acme-notes", "slack"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(withOthers, { slack: false })).plugins).toEqual(["acme-notes"]);
+    // The file had the key: an emptied list stays as [].
+    const only = `${JSON.stringify({ ...LOGGD, plugins: ["slack"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(only, { slack: false })).plugins).toEqual([]);
+    // No list to begin with: none appears.
+    expect(JSON.parse(editConnectors(loggdText, { slack: false }))).toEqual(LOGGD);
+  });
+
+  it("editConnectors switches Qodo's review wait off with a block and on by removing it", () => {
+    const off = editConnectors(loggdText, { qodo: false });
+    expect(JSON.parse(off)).toEqual({ ...LOGGD, qodo: { enabled: false } });
+    expect(parseProjectConfig(off).qodo).toEqual({ enabled: false });
+    const on = editConnectors(off, { qodo: true });
+    expect(JSON.parse(on)).toEqual(LOGGD);
+    expect(parseProjectConfig(on).qodo).toEqual({ enabled: true });
+    // Combined with another key, validated as a whole.
+    const both = JSON.parse(editConnectors(loggdText, { slack: true, qodo: false, secrets: { runner: "none" } }));
+    expect(both).toMatchObject({ plugins: ["slack"], qodo: { enabled: false }, secrets: { runner: "none" } });
+  });
+
+  it("editConnectors refuses a slack or qodo value that is not a boolean", () => {
+    expect(() => editConnectors(loggdText, { slack: "yes" })).toThrow(`'slack' must be true or false; got "yes"`);
+    expect(() => editConnectors(loggdText, { qodo: null })).toThrow("'qodo' must be true or false; got null");
+    expect(() => editConnectors(loggdText, { qodo: { enabled: false } })).toThrow("'qodo' must be true or false");
+  });
+
   it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
-    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets; refused 'displayName'");
-    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets; got {}");
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, qodo; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or qodo; got {}");
     expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
     expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
       "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
@@ -1306,7 +1354,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
     expect(refused.status).toBe(1);
     expect(refused.stdout).toBe("");
-    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets; refused 'owner'");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, qodo; refused 'owner'");
 
     expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });

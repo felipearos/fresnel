@@ -839,7 +839,7 @@ describe("the checks that read the worktree", () => {
 
   it("names the project files its config points at when they are missing", async () => {
     const dir = scratch();
-    const config = { ...LOGGD_CONFIG, secrets: { runner: "none" as const, withhold: [] }, loops: ["ralph"], roster: [{ name: "ralph", role: "coder" as const }], learnings: { file: "learnings/loggd.md" }, tracker: { kind: "github" as const }, merge: "loop" as const, worktreeSetup: [] };
+    const config = { ...LOGGD_CONFIG, secrets: { runner: "none" as const, withhold: [] }, loops: ["ralph"], roster: [{ name: "ralph", role: "coder" as const }], learnings: { file: "learnings/loggd.md" }, tracker: { kind: "github" as const }, merge: "loop" as const, worktreeSetup: [], qodo: { enabled: true } };
     const missing = await inDirectory(dir, {}, () =>
       checkFrontierPrerequisites(config as Parameters<typeof checkFrontierPrerequisites>[0]),
     );

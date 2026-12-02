@@ -28,6 +28,14 @@
   "requiredChecks": [
     "buildkite/loggd"
   ],
+  "hostLease": {
+    "buildkite": {
+      "org": "felipe-aros",
+      "queues": [
+        "loggd"
+      ]
+    }
+  },
   "gates": {
     "test": "bun run test",
     "typecheck": "bun run typecheck",

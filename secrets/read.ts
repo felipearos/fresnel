@@ -35,11 +35,12 @@ export const EXIT_USAGE = 2;
 type Env = Record<string, string | undefined>;
 
 export interface ReadDeps {
-  /** The connector whose stored token stands in for `name`, or null; may throw. */
-  connectorFor: (name: string) => Promise<StorableConnector | null>;
+  /** The connector and field whose stored secret stands in for `name`, or null; may throw. */
+  connectorFor: (name: string) => Promise<{ connector: StorableConnector; field: string } | null>;
   /** The project the store is read for; may throw. */
   projectId: (env: Env) => Promise<string>;
-  readStored: (projectId: string, connector: StorableConnector, env: Env) => Promise<StoredTokenReading>;
+  /** The stored secret for env name `name` (the field that stands in for it, #162). */
+  readStored: (projectId: string, name: string, env: Env) => Promise<StoredTokenReading>;
 }
 
 // Loaded only once a read came back absent, and inside the fallback's
@@ -53,7 +54,7 @@ export const defaultReadDeps: ReadDeps = {
     const [{ currentProjectId }, { projectRoot }] = await Promise.all([import("../loop/project-id"), import("../loop/paths")]);
     return currentProjectId(projectRoot(process.cwd(), env), env);
   },
-  readStored: async (projectId, connector, env) => (await import("../connectors/store")).readStoredToken(projectId, connector, env),
+  readStored: async (projectId, name, env) => (await import("../connectors/store")).readStoredSecret(projectId, name, env),
 };
 
 export async function main(
@@ -81,12 +82,12 @@ export async function main(
     out.stderr(`${read.why.replace(/\n/g, " ")}\n`);
     return EXIT_UNREAD;
   }
-  let connector: StorableConnector | null;
+  let target: { connector: StorableConnector; field: string } | null;
   let stored: StoredTokenReading;
   try {
-    connector = await deps.connectorFor(name);
-    if (connector === null) return EXIT_ABSENT;
-    stored = await deps.readStored(await deps.projectId(env), connector, env);
+    target = await deps.connectorFor(name);
+    if (target === null) return EXIT_ABSENT;
+    stored = await deps.readStored(await deps.projectId(env), name, env);
   } catch {
     // No store module, no project id, or no store to read: the secret is
     // absent, as before #160.
@@ -97,7 +98,7 @@ export async function main(
     return 0;
   }
   if (stored.kind === "invalid") {
-    out.stderr(`the ${connector} token stored on this host is refused: ${stored.why.replace(/\n/g, " ")}\n`);
+    out.stderr(`the ${target.connector} token stored on this host is refused: ${stored.why.replace(/\n/g, " ")}\n`);
   }
   return EXIT_ABSENT;
 }

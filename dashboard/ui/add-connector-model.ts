@@ -13,6 +13,7 @@
 import {
   NOT_CHOSEN_PREFIX,
   NOTHING_TO_CHANGE,
+  QODO_NO_STEP,
   STORABLE_CONNECTOR_IDS,
   type ConnectorRemoveResult,
   type ConnectorSaveResult,
@@ -39,6 +40,8 @@ export interface AppCard {
   slot: string;
   slotTitle: string;
   state: ConnectorState;
+  /** The status read's plain words, which the GitHub Actions panel shows while gh is signed out. */
+  detail: string;
   action: CardAction;
   /** Why an `unavailable` card cannot be added, shown on its disabled Add. */
   reason: string;
@@ -49,6 +52,11 @@ export interface AppCard {
    * it), and a connected or chosen Linear, Jira or Doppler, which a config
    * PR takes back out. A chosen one that is not connected (its credential
    * missing, Doppler signed out) keeps its Add too, to store the credential.
+   * Vercel and Buildkite when connected or their token is stored on this
+   * host though not read (the stored token removed), Slack when connected,
+   * chosen or stored (a config PR switches it off, and its settings go only
+   * once the base branch has it off), and a connected GitHub Actions (which
+   * only says to log gh out) or Qodo (a config PR turns its wait off).
    */
   disconnectable: boolean;
 }
@@ -73,11 +81,43 @@ const storable = (id: string): boolean => (STORABLE_CONNECTOR_IDS as readonly st
 
 export const isConfigConnector = (id: string): id is ConfigConnectorId => (CONFIG_CONNECTOR_IDS as readonly string[]).includes(id);
 
-export function cardAction(connector: { id: string; builtin: boolean; state: ConnectorState }): CardAction {
+/**
+ * The Connectors added without a pasted token or a config block: GitHub
+ * Actions rides on this host's `gh` login, and Qodo is a switch in the
+ * project config. Their Add opens a panel that says so.
+ */
+export const PANEL_CONNECTOR_IDS = ["github-actions", "qodo"] as const;
+
+const panel = (id: string): boolean => (PANEL_CONNECTOR_IDS as readonly string[]).includes(id);
+
+export const VERCEL_NOT_CHOSEN = "Set the verifier to read Vercel deploys on the Agents page first";
+export const BUILDKITE_NOT_CHOSEN = "No required check runs on Buildkite: add the buildkite/<pipeline> check to the project's requiredChecks first";
+export const GITHUB_ACTIONS_NO_WORKFLOW = "The project has no workflow under .github/workflows";
+export const QODO_NEEDS_STEP = "Add the Qodo step (review/qodo-review.ts) to the project's prompt fragment first";
+
+/**
+ * Why this card's Add cannot do its job yet, or null. A Vercel token is
+ * tested against the verifier's Vercel project, so without one there is
+ * nothing to test it on; a Buildkite token with no required check on a
+ * Buildkite pipeline would be read by nothing; GitHub Actions with no workflow has nothing to read;
+ * Qodo without its prompt step would be waited on by nothing, and that needs
+ * a prompt edit, not a config switch.
+ */
+export function addHold(connector: { id: string; state: ConnectorState; detail: string }): string | null {
+  if (connector.state === "connected") return null;
+  const notChosen = connector.detail.startsWith(NOT_CHOSEN_PREFIX);
+  if (connector.id === "vercel" && notChosen) return VERCEL_NOT_CHOSEN;
+  if (connector.id === "buildkite" && notChosen) return BUILDKITE_NOT_CHOSEN;
+  if (connector.id === "github-actions" && notChosen) return GITHUB_ACTIONS_NO_WORKFLOW;
+  if (connector.id === "qodo" && connector.detail.includes(QODO_NO_STEP)) return QODO_NEEDS_STEP;
+  return null;
+}
+
+export function cardAction(connector: { id: string; builtin: boolean; state: ConnectorState; detail?: string }): CardAction {
   if (connector.state === "connected") return "added";
   if (connector.builtin) return "builtin";
-  if (storable(connector.id) || isConfigConnector(connector.id)) return "add";
-  return "unavailable";
+  if (!storable(connector.id) && !isConfigConnector(connector.id) && !panel(connector.id)) return "unavailable";
+  return addHold({ ...connector, detail: connector.detail ?? "" }) === null ? "add" : "unavailable";
 }
 
 /**
@@ -88,8 +128,14 @@ export function cardAction(connector: { id: string; builtin: boolean; state: Con
 export const chosen = (connector: { state: ConnectorState; detail: string }): boolean =>
   connector.state === "connected" || !connector.detail.startsWith(NOT_CHOSEN_PREFIX);
 
-function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string; stored?: boolean }): boolean {
+export function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string; stored?: boolean }): boolean {
   if (connector.builtin) return false;
+  // A token stored on this host but read by nothing (not chosen, or refused) keeps its Disconnect, or it could never be removed.
+  const stored = connector.state === "connected" || connector.stored === true;
+  // A chosen Slack whose settings are missing is still listed under plugins: the PR switching it off is the way back.
+  if (connector.id === "slack") return chosen(connector) || stored;
+  if (connector.id === "vercel" || connector.id === "buildkite") return stored;
+  if (panel(connector.id)) return connector.state === "connected";
   // A chosen Linear, Jira or Doppler whose credential is gone is still read by the loops' config: taking it out is the way back.
   // A Linear or Jira the config no longer names whose credential is still stored keeps its Disconnect too, or the token could never be removed.
   if (isConfigConnector(connector.id)) return chosen(connector) || connector.stored === true;
@@ -126,8 +172,9 @@ export function appCards(view: ConnectorsView): AppCard[] {
         slot: slot.id,
         slotTitle: slot.title,
         state: connector.state,
+        detail: connector.detail,
         action: hold !== null && action === "add" ? "unavailable" : action,
-        reason: hold ?? NOT_ADDABLE,
+        reason: hold ?? addHold(connector) ?? NOT_ADDABLE,
         disconnectable: disconnectable(connector),
       };
     }),
@@ -380,3 +427,153 @@ export function dopplerDisconnectNotice(result: ProposeProjectResult | null, fai
       return { tone: "warn", text: `The branch may be pushed, but the PR taking Doppler out was not opened: ${result.why}` };
   }
 }
+
+/* ------------------------------- Vercel, Buildkite, Slack, GitHub Actions, Qodo (#162) */
+
+/** A Vercel or Buildkite form's one required field, in plain words. */
+export function tokenProblems(form: { token: string }, name: string): { token?: string } {
+  return form.token.trim() === "" ? { token: `Paste a ${name} token.` } : {};
+}
+
+/** What `/api/connectors/test` and `/api/connectors/save` take for Vercel; null while the token is blank. */
+export function vercelRequest(token: string): { connector: "vercel"; token: string } | null {
+  const trimmed = token.trim();
+  return trimmed === "" ? null : { connector: "vercel", token: trimmed };
+}
+
+export interface BuildkiteForm {
+  token: string;
+  retryToken: string;
+}
+
+export const EMPTY_BUILDKITE: BuildkiteForm = { token: "", retryToken: "" };
+
+/**
+ * Buildkite's test and save body; null while the read token is blank. A blank
+ * retry token is left out rather than sent empty: only a ci-doctor loop uses
+ * one, and the server would refuse an empty secret.
+ */
+export function buildkiteRequest(form: BuildkiteForm): { connector: "buildkite"; token: string; retryToken?: string } | null {
+  const token = form.token.trim();
+  if (token === "") return null;
+  const retryToken = form.retryToken.trim();
+  return retryToken === "" ? { connector: "buildkite", token } : { connector: "buildkite", token, retryToken };
+}
+
+export interface SlackForm {
+  token: string;
+  channel: string;
+}
+
+export const EMPTY_SLACK: SlackForm = { token: "", channel: "" };
+
+export type SlackField = keyof SlackForm;
+
+/** A Slack channel id: the API takes ids, and a `#name` would post nowhere. */
+const SLACK_CHANNEL = /^[CGD][A-Z0-9]{6,}$/;
+
+export function slackProblems(form: SlackForm): Partial<Record<SlackField, string>> {
+  const out: Partial<Record<SlackField, string>> = {};
+  if (form.token.trim() === "") out.token = "Paste the Slack bot token (xoxb-…).";
+  if (!SLACK_CHANNEL.test(form.channel.trim())) out.channel = "Use the channel id (C…), not its name.";
+  return out;
+}
+
+/** Slack's test and save body; null while a field has a problem. */
+export function slackRequest(form: SlackForm): { connector: "slack"; token: string; channel: string } | null {
+  if (Object.keys(slackProblems(form)).length > 0) return null;
+  return { connector: "slack", token: form.token.trim(), channel: form.channel.trim() };
+}
+
+/**
+ * What follows a Vercel, Buildkite or Slack save: a refusal to show, the
+ * token stored and nothing more to do, or (Slack only, when the config does
+ * not list it under plugins yet) the config PR still to open.
+ */
+export function afterTokenSave(name: string, result: ConnectorSaveResult): AfterSave {
+  if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
+  if (result.configured) return { kind: "done", notice: { tone: "good", text: `Token stored on this host: ${name} reads as ${result.as}.` } };
+  return { kind: "open-pr" };
+}
+
+/** The connector route's bodies switching Slack or Qodo on or off in the project config. */
+export const SLACK_ON_BODY = { slack: true } as const;
+export const SLACK_OFF_BODY = { slack: false } as const;
+export const QODO_ON_BODY = { qodo: true } as const;
+export const QODO_OFF_BODY = { qodo: false } as const;
+
+export const TOKEN_REMOVED = "Removed the stored token.";
+export const TOKEN_NOT_STORED = "No token is stored on this host: it comes from the secrets manager; remove it there.";
+
+/** What a Vercel or Buildkite disconnect says: the stored token removed, none stored here, or why not. */
+export function tokenRemoveNotice(removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
+  if (removal === null || !("removed" in removal)) {
+    const why = removal !== null && "message" in removal ? removal.message : (failure ?? "the server answered nothing");
+    return { tone: "bad", text: `The stored token was not removed: ${why}` };
+  }
+  return removal.removed ? { tone: "good", text: TOKEN_REMOVED } : { tone: "warn", text: TOKEN_NOT_STORED };
+}
+
+/**
+ * Whether Slack's stored settings may go now: only when the base branch
+ * already has Slack off (the PR switching it off was refused as nothing to
+ * change). While that PR is open, or merged but the loops not restarted, a
+ * running loop still notifies through them, so an opened or reused PR keeps
+ * them, the way `trackerCredentialFree` keeps a tracker's credential. This
+ * judges from the PR alone: the store's remove re-checks the project's
+ * checkout and refuses while it still lists slack in `plugins` (base branch
+ * not yet pulled there), which `slackDisconnectNotice` shows as a bad notice.
+ */
+export const slackSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
+
+/**
+ * What a Slack disconnect says: the PR switching it off, which keeps the
+ * stored settings until it merges, or, when the base branch already has it
+ * off, what became of the settings; else why nothing changed.
+ */
+export function slackDisconnectNotice(result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
+  const kept = "so the stored settings are kept.";
+  const stays = "The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.";
+  if (result === null) return { tone: "bad", text: `The PR switching Slack off could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
+  switch (result.outcome) {
+    case "proposed":
+      return { tone: "warn", text: `Opened the PR switching Slack off. ${stays}`, url: result.pr.url };
+    case "reused":
+      return { tone: "warn", text: `The PR switching Slack off is already open. ${stays}`, url: result.pr.url };
+    case "pr-failed":
+      return { tone: "warn", text: `The branch may be pushed, but the PR switching Slack off was not opened (${result.why}), ${kept}` };
+    case "refused": {
+      if (!slackSettingsFree(result)) return { tone: "bad", text: `The PR switching Slack off was refused (${result.why}), ${kept}` };
+      const lead = "Slack is already off in the project config.";
+      if (removal === null || !("removed" in removal)) {
+        const why = removal !== null && "message" in removal ? removal.message : (failure ?? "the server answered nothing");
+        return { tone: "bad", text: `${lead} The stored settings were not removed: ${why}` };
+      }
+      return { tone: "good", text: `${lead} ${removal.removed ? "Removed the stored settings." : "No settings were stored on this host."}` };
+    }
+  }
+}
+
+/** What a Qodo disconnect says: the PR alone, there is no token. */
+export function qodoDisconnectNotice(result: ProposeProjectResult | null, failure: string | null = null): SaveNotice {
+  if (result === null) return { tone: "bad", text: `The PR turning Qodo's review wait off could not be opened: ${failure ?? "the server answered nothing"}` };
+  const after = "the loops stop waiting for Qodo once it merges and they restart.";
+  switch (result.outcome) {
+    case "proposed":
+      return { tone: "warn", text: `Opened the PR turning Qodo's review wait off: ${after}`, url: result.pr.url };
+    case "reused":
+      return { tone: "warn", text: `The PR turning Qodo's review wait off is already open: ${after}`, url: result.pr.url };
+    case "refused":
+      if (result.why.startsWith(NOTHING_TO_CHANGE)) return { tone: "good", text: "Qodo's review wait is already off in the project config." };
+      return { tone: "bad", text: `The PR turning Qodo's review wait off was refused: ${result.why}` };
+    case "pr-failed":
+      return { tone: "warn", text: `The branch may be pushed, but the PR turning Qodo's review wait off was not opened: ${result.why}` };
+  }
+}
+
+/**
+ * GitHub Actions reads through this host's `gh` login and stores nothing
+ * here, so its Disconnect sends no request: it only says where to log out.
+ */
+export const GITHUB_ACTIONS_LOGOUT = "GitHub Actions stores nothing here: disconnect it with gh auth logout on this host";
+export const GITHUB_ACTIONS_DISCONNECT_NOTICE: SaveNotice = { tone: "warn", text: GITHUB_ACTIONS_LOGOUT };

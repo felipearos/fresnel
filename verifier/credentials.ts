@@ -85,7 +85,7 @@ function sentryCheck(rules: VerifierRules, token: string, fetcher: Fetch): Promi
   );
 }
 
-function vercelCheck(rules: VerifierRules, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
+export function vercelCheck(rules: VerifierRules, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
   if (rules.deploy.source !== "vercel") {
     return Promise.resolve({
       code: 1,

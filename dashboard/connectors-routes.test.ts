@@ -248,6 +248,27 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     }
   });
 
+  it("passes Buildkite's retry token and Slack's channel on stdin, trimmed, and drops them when blank (#162)", async () => {
+    const RETRY = "bkua_acme_retry_secret";
+    const { recorder, handler } = serve(ok({ saved: true, as: "acme-org", configured: true, message: "saved" }));
+    await handler(post("save", { connector: "buildkite", token: TOKEN, retryToken: ` ${RETRY} ` }));
+    expect(JSON.parse(recorder.calls[0]!.invocation.input!)).toEqual({ token: TOKEN, retryToken: RETRY });
+    expect(recorder.calls[0]!.invocation.args.join(" ")).not.toContain(RETRY);
+    await handler(post("test", { connector: "slack", token: TOKEN, channel: " C0ACME123 " }));
+    expect(JSON.parse(recorder.calls[1]!.invocation.input!)).toEqual({ token: TOKEN, channel: "C0ACME123" });
+    await handler(post("test", { connector: "slack", token: TOKEN, channel: "  ", retryToken: "" }));
+    expect(JSON.parse(recorder.calls[2]!.invocation.input!)).toEqual({ token: TOKEN });
+  });
+
+  it("redacts the retry token a report echoes back, as it does the token (#162)", async () => {
+    const RETRY = "bkua_acme_retry_secret";
+    const { handler } = serve({ status: 1, stdout: JSON.stringify({ ok: false, message: `Buildkite refused ${RETRY} and ${TOKEN}` }), stderr: "" });
+    for (const path of ["test", "save"]) {
+      const response = await handler(post(path, { connector: "buildkite", token: TOKEN, retryToken: RETRY }));
+      expect(await response.json()).toEqual({ ok: false, message: "Buildkite refused <redacted> and <redacted>" });
+    }
+  });
+
   it("redacts the token from a success report too", async () => {
     const { handler } = serve(ok({ ok: true, as: TOKEN, message: `connected with ${TOKEN}` }));
     const text = await (await handler(post("test", { connector: "sentry", token: TOKEN }))).text();
@@ -277,6 +298,10 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     ["a token that is not a string", "save", { connector: "sentry", token: 42 }],
     ["an over-long token", "save", { connector: "sentry", token: `${TOKEN}${"x".repeat(4096)}` }],
     ["an org that is not a string", "test", { connector: "sentry", token: TOKEN, org: 7 }],
+    ["an over-long retry token", "save", { connector: "buildkite", token: "bkua_short", retryToken: `${TOKEN}${"x".repeat(4096)}` }],
+    ["a retry token that is not a string", "save", { connector: "buildkite", token: "bkua_short", retryToken: 9 }],
+    ["a channel that is not a string", "test", { connector: "slack", token: TOKEN, channel: 5 }],
+    ["an over-long channel", "test", { connector: "slack", token: TOKEN, channel: `#${"c".repeat(64)}` }],
     ["a body that is not an object", "test", [TOKEN]],
   ] as const)("refuses %s with a 400 that never echoes the token, running nothing", async (_name, path, body) => {
     const { recorder, handler } = serve(ok({ ok: true, as: "acme-org", message: "" }));

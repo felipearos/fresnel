@@ -98,6 +98,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `journal.branch` | optional: publish this project's journal and project learnings to this branch of the project's own repo instead (see [The journal](#the-journal)) |
 | `loops` | the roster: each entry a loop name (a coder) or `{ "name": "tria", "role": "triager" }` — see [GitHub side](#github-side) |
 | `plugins` | optional; plugins to turn on, by name (e.g. `["orca"]`). Off by default — see [Plugins](#plugins) |
+| `qodo` | optional; `{ "enabled": false }` turns Qodo's review wait off (`review/qodo-review.ts` answers "nothing to wait for"). Absent is on. The Connectors page's Qodo card switches it through a config PR (#162) |
 | `executorGuard` | optional; `{ "refuse": [...], "requireTargets": [...] }` — project commands the executor may not run at all, or only with file targets, on top of the built-in ones (see [Delegated code generation](#delegated-code-generation)) |
 | `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)) |
 | `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
@@ -129,7 +130,9 @@ reach. The Connectors page changes them through `--set-connector` instead
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
 `file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
 sets `withhold` itself is refused); `null` removes
-the tracker block. It too lands only as a config PR a person merges.
+the tracker block. It also takes `{ "slack": true | false }`, which adds or
+removes `"slack"` in `plugins`, and `{ "qodo": true | false }`, which removes
+the `qodo` block or writes `{ "enabled": false }` (#162). It too lands only as a config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
@@ -2690,17 +2693,31 @@ configuration.
 
 ```bash
 bun ~/ralph/connectors/connectors.ts [--json]       # run from a project worktree
-bun ~/ralph/connectors/store.ts test|save sentry --project <id>   # {"token","org"?,"project"?} on stdin
-bun ~/ralph/connectors/store.ts remove sentry --project <id>
+bun ~/ralph/connectors/store.ts test|save sentry --project <id>     # {"token","org"?,"project"?} on stdin
+bun ~/ralph/connectors/store.ts test|save vercel --project <id>     # {"token"}
+bun ~/ralph/connectors/store.ts test|save buildkite --project <id>  # {"token","retryToken"?}
+bun ~/ralph/connectors/store.ts test|save slack --project <id>      # {"token","channel"}
+bun ~/ralph/connectors/store.ts remove <connector> --project <id>
 ```
 
 **The host connector store (#160).** A Connector's token can live on the
 host instead of the secrets manager, in
 `~/.config/ralph/connectors/<project>/<connector>.json` (mode 0600; a looser
-file is refused). Today only Sentry: the stored token stands in for
-`RALPH_SENTINEL_SENTRY_TOKEN`. `connectors/store.ts` tests a token with the
-sentinel's own check (refusing one that can write) before `save` keeps it,
-prints one JSON line, and never prints the token. When a loop starts,
+file is refused). Each stored field stands in for one role secret: Sentry's
+`token` for `RALPH_SENTINEL_SENTRY_TOKEN`, Vercel's for the verifier's
+Vercel token, Buildkite's `token` and `retryToken` for
+`RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
+for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
+`save` keeps it: Sentry with the sentinel's own check (refusing one that can
+write), Vercel against the verifier's Vercel project (refused when the
+verifier does not read Vercel), Buildkite with `bk-log.ts`'s read-only and
+retry-scope checks (a stored retry token a save carries over that Buildkite
+refuses or that has the wrong scopes is dropped with a note, not a refusal;
+one whose check fails on an outage, a timeout or a 5xx is kept with a note; a
+pasted one is refused), Slack with `auth.test` (refused when its
+`x-oauth-scopes` header has neither `chat:write` nor a legacy bot token's
+`bot`) and a channel id. It prints one
+JSON line and never prints a token. When a loop starts,
 `secrets/read.ts` hands the stored token over only when the secrets manager
 answers that it has no entry: a manager entry wins, and an unreadable manager
 stays unread. A refused stored file (a loose mode) reads as absent, with one
@@ -2742,7 +2759,25 @@ checkout read no Linear or Jira tracker removes it (`POST
 connected shows Disconnect beside Add, as does a Linear or Jira the config no
 longer names whose credential is still stored; that stored credential also
 holds the other tracker's Add. A credential stored before
-#161 keeps working: it is the same file. The catalog is
+#161 keeps working: it is the same file. Vercel and Buildkite (#162) store
+their tokens through the same test and save (Vercel only once the verifier
+reads Vercel deploys, set on the Agents page; Buildkite's retry token is
+optional, for a ci-doctor loop), and Disconnect removes the stored token, or
+says the token comes from the secrets manager when none is stored. Slack
+stores its bot token and channel id and opens the PR adding `slack` to
+`plugins`; its Disconnect opens the PR taking it out and keeps the stored
+settings while the loops may still read them: a Disconnect once the base
+branch has Slack off removes them, and `connectors/store.ts remove slack`
+refuses while the project's checkout still lists `slack` in `plugins` (or
+its config cannot be read), saying to pull the base branch and restart the
+loops first. Buildkite's Add waits for a required
+`buildkite/<pipeline>` check, and a token stored but no longer read keeps
+its Disconnect. Qodo is a switch: Connect and Disconnect open
+the PR writing `"qodo": { "enabled": false }` or taking it out (an absent
+block is on), and Add waits for the prompt fragment to run
+`review/qodo-review.ts`. GitHub Actions stores nothing: it reads this host's
+`gh` login, its Add says to run `gh auth login` and check again, and its
+Disconnect says to run `gh auth logout`. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 
@@ -3869,6 +3904,12 @@ the findings in one PR comment starting `@qodo `, so Qodo reads it. This
 repository's own gate (fix valid High and Medium findings, report Low ones,
 stop after two rounds) is in its `.ralph/prompt.md`.
 
+A project turns the wait off with `"qodo": { "enabled": false }` in
+`.ralph/config.json` (the Connectors page's Qodo Disconnect opens that PR,
+#162): the tool then answers at once with exit 0 and "nothing to wait for",
+so a prompt that still runs the step simply proceeds. An absent block, or a
+config the tool cannot read, keeps the wait on.
+
 ### Controlling a loop
 
 ```bash
@@ -3999,9 +4040,18 @@ off). With none enabled, no plugin subprocess is made at all.
 The `slack` plugin posts alerts to a channel, `pr-opened` by default, so a
 team that merges by hand (`merge: "human"`) hears of each PR where it works.
 Its settings hold a bot token, so they live on the host, never in `.ralph/`:
-`~/.config/ralph/slack/<project id>.json`, with `token` (`xoxb-…`, `chat:write`,
-the bot invited to the channel), `channel` (the id), and optionally `kinds`
-and a `template` over `{loop} {pr} {url} {title} {ticket}`.
+in the host connector store, `~/.config/ralph/connectors/<project id>/slack.json`
+(mode 0600), with `token` (`xoxb-…`, `chat:write`, the bot invited to the
+channel), `channel` (the id), and optionally `kinds` and a `template` over
+`{loop} {pr} {url} {title} {ticket}`. The Connectors page's Add connector
+modal writes it and opens the PR adding `slack` to `plugins` (#162). A
+project set up before that, with `~/.config/ralph/slack/<project id>.json`,
+keeps notifying: the loop's first notify copies that file into the store and
+renames it `.migrated` (a failed copy posts from the old file; the copy only
+creates the store record, so a dashboard save that landed meanwhile wins), while the
+`status` hook the dashboard runs reads it in place. A `RALPH_SLACK_BOT_TOKEN`
+from the secrets manager wins over the stored token; an alert of a kind the
+settings do not post is dropped before the secrets manager is asked.
 
 ```bash
 bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines

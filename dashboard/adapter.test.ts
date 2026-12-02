@@ -1149,6 +1149,8 @@ describe("the contract guard", () => {
         worktreeSetup: [],
         tracker: null,
         secrets: null,
+        plugins: [],
+        qodoEnabled: true,
       },
     });
   });
