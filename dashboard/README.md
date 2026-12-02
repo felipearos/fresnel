@@ -195,9 +195,10 @@ user `postgres.<ref>`). `ralph_bridge` connects through the session pooler
 Within a minute `ralph.bridge` shows the lease, `local: ok` and
 `wake: realtime`, and `ralph.snapshot` holds rows for every project.
 
-**Deploying the web app.** There is no Git integration: merging to `main`
-deploys nothing. From a clean checkout of the commit, so no untracked local
-file is uploaded:
+**Deploying the web app.** Only by hand. `vercel.json` sets
+`git.deploymentEnabled: false`, so no pull request and no push to `main`
+builds or deploys, even with the Git integration connected. From a clean
+checkout of the commit, so no untracked local file is uploaded:
 
 ```bash
 git worktree add --detach /tmp/ralph-deploy origin/main && cd /tmp/ralph-deploy

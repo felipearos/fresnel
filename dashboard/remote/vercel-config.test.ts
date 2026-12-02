@@ -2,22 +2,19 @@
 /**
  * `vercel.json` at the repo root, pinned: the region, the rewrites that send
  * the shell's client-side routes to `index.html` and every API path to the one
- * function, and the `ignoreCommand` that keeps the loops' journal commits from
- * spending Hobby's 100 deployments a day.
+ * function, and Git deployments switched off: Vercel builds only on a manual
+ * deploy.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import { build, type Rolldown } from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { isShellPath, SHELL_PAGES } from "../routes";
-import { realGitPath } from "../fixtures";
 import { shellBuildConfig } from "../vite-config";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 
-subprocessSuite("runs git and the ignoreCommand in a scratch repo, and a Vite build of the shell");
+subprocessSuite("runs a Vite build of the shell");
 
 interface VercelConfig {
   regions: string[];
@@ -26,7 +23,7 @@ interface VercelConfig {
   functions: Record<string, unknown>;
   rewrites: { source: string; destination: string }[];
   headers: { source: string; headers: { key: string; value: string }[] }[];
-  ignoreCommand: string;
+  git?: { deploymentEnabled?: boolean };
 }
 
 const REPO = join(import.meta.dirname, "..", "..");
@@ -150,28 +147,6 @@ describe("vercel.json", () => {
 });
 
 /**
- * The script the ignoreCommand runs. It is a file because Vercel refuses an
- * ignoreCommand over 256 characters, which the inline path list outgrew.
- */
-const IGNORE_SCRIPT = join(REPO, "dashboard", "remote", "vercel-ignore.sh");
-
-/** The pathspecs the ignore script diffs: every token after `--`, line continuations dropped. */
-const pathspecs = (() => {
-  const tokens = readFileSync(IGNORE_SCRIPT, "utf8")
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("#"))
-    .join(" ")
-    .replace(/\\/g, " ")
-    .trim()
-    .split(/\s+/);
-  const dashes = tokens.indexOf("--");
-  return dashes === -1 ? [] : tokens.slice(dashes + 1);
-})();
-
-/** Whether a commit touching `file` (repo-relative) is one the ignoreCommand deploys. */
-const covered = (file: string) => pathspecs.some((spec) => file === spec || file.startsWith(`${spec}/`));
-
-/**
  * The screens split out of the entry (#119). A single static import of one
  * from the shell pulls it back into the first load without failing anything
  * else, so each is pinned here against the build itself.
@@ -201,100 +176,12 @@ describe("the shell's first load", () => {
   });
 });
 
-describe("vercel.json ignoreCommand", () => {
-  it("fits Vercel's 256-character limit and runs the ignore script", () => {
-    expect(config.ignoreCommand.length).toBeLessThanOrEqual(256);
-    expect(config.ignoreCommand).toBe("sh dashboard/remote/vercel-ignore.sh");
-  });
-});
-
-describe("vercel.json ignoreCommand pathspecs", () => {
-  it("diffs a list of paths, none of them journal/ or the whole tree", () => {
-    expect(pathspecs.length).toBeGreaterThan(0);
-    for (const spec of pathspecs) {
-      expect(spec).not.toMatch(/^(\.|journal|dashboard)\/?$/);
-    }
-  });
-
-  it("covers the build's own files", () => {
-    for (const file of ["dashboard/build.ts", "dashboard/vite-config.ts", "dashboard/remote/build-static.ts", "package.json", "bun.lock", "vercel.json", "tsconfig.json"]) {
-      expect(covered(file), file).toBe(true);
-    }
-  });
-
-  // From the build itself, not a hand list: a module the shell starts
-  // importing from outside the listed paths would otherwise change the bundle
-  // without redeploying it. It walks the JS modules only: Tailwind's scan of
-  // the whole repo for class names is not followed, as it was not before.
-  it("covers every repo file Vite bundles into the shell", async () => {
-    const outputs = await shellOutputs();
-    const files = new Set<string>();
-    for (const output of outputs) {
-      if (output.type !== "chunk") continue;
-      for (const id of output.moduleIds) {
-        // Vite's virtual modules, and the plugins' `?query` variants of a file.
-        if (id.startsWith("\0")) continue;
-        const path = id.replace(/\?.*$/, "");
-        if (!isAbsolute(path) || path.split(/[\\/]/).includes("node_modules")) continue;
-        const file = relative(REPO, path);
-        if (file.startsWith("..") || isAbsolute(file)) continue;
-        files.add(file.split(sep).join("/"));
-      }
-    }
-    // The build bundled the shell at all, so an empty walk cannot pass.
-    expect([...files].some((file) => file.startsWith("dashboard/ui/"))).toBe(true);
-    expect([...files].filter((file) => !covered(file)).sort()).toEqual([]);
-  });
-});
-
-describe("vercel.json ignoreCommand", () => {
-  const repo = mkdtempSync(join(tmpdir(), "ralph-vercel-ignore-"));
-  afterAll(() => rmSync(repo, { recursive: true, force: true }));
-  const git = (...args: string[]) =>
-    execFileSync(realGitPath(), args, { cwd: repo, stdio: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
-  const commit = (path: string) => {
-    mkdirSync(dirname(join(repo, path)), { recursive: true });
-    writeFileSync(join(repo, path), `${Date.now()} ${Math.random()}\n`);
-    git("add", "-A");
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", `touch ${path}`);
-  };
-  // Vercel runs the command in the cloned repo: exit 0 skips the build.
-  // The scratch repo has no copy of the script, so run this checkout's: what
-  // it diffs is the scratch repo's history, which is the cwd's.
-  const ignoreExit = () => spawnSync("sh", [IGNORE_SCRIPT], { cwd: repo }).status;
-
-  beforeAll(() => {
-    git("init", "-q");
-    commit("journal/start.md");
-    commit("dashboard/ui/app.tsx");
-  });
-
-  it("skips a commit that touches only journal/", () => {
-    commit("journal/ralph.md");
-    expect(ignoreExit()).toBe(0);
-  });
-
-  it("builds a commit that touches dashboard/ui", () => {
-    commit("dashboard/ui/app.tsx");
-    expect(ignoreExit()).not.toBe(0);
-  });
-
-  it("builds a commit that touches the route constants or the function", () => {
-    commit("dashboard/routes.ts");
-    expect(ignoreExit()).not.toBe(0);
-    commit("dashboard/route-table.ts");
-    expect(ignoreExit()).not.toBe(0);
-    // The command body parsers sit outside dashboard/remote but are bundled into the function.
-    commit("dashboard/command-requests.ts");
-    expect(ignoreExit()).not.toBe(0);
-    commit("api/index.ts");
-    expect(ignoreExit()).not.toBe(0);
-  });
-
-  it("builds a commit that touches the Vite config or a module the shell imports types from", () => {
-    commit("dashboard/vite-config.ts");
-    expect(ignoreExit()).not.toBe(0);
-    commit("lineup/contracts.ts");
-    expect(ignoreExit()).not.toBe(0);
+describe("vercel.json deployments", () => {
+  // Vercel builds only when someone deploys by hand (dashboard/README.md,
+  // "Deploying the web app"): a build on every pull request and push to main spent Hobby's
+  // 100 deployments a day on commits nobody looked at.
+  it("leaves every Git push undeployed, so nothing needs an ignore step", () => {
+    expect(config.git).toEqual({ deploymentEnabled: false });
+    expect(config).not.toHaveProperty("ignoreCommand");
   });
 });
