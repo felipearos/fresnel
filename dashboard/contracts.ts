@@ -2362,6 +2362,127 @@ export interface ProjectSleepView {
 /** The longest reason the page may send with a sleep; the marker is a one-line note, not a log. */
 export const PROJECT_SLEEP_WHY_MAX = 500;
 
+/* -------------------------------------------------------------- automations */
+
+/**
+ * What a loop-action automation does to each loop it reaches. `start` runs the
+ * loop's `start.sh` (idempotent); `stop`, `pause` and `resume` are inbox
+ * commands the loop applies at its next boundary; `sleep` and `wake` set or
+ * clear the project's sleep marker. Copied from the harness's
+ * `automations.ts` (`AUTOMATION_LOOP_OPS`); `contract-parity.test.ts` pins it.
+ */
+export const AUTOMATION_LOOP_OPS = ["start", "stop", "pause", "resume", "sleep", "wake"] as const;
+export type AutomationLoopOpView = (typeof AUTOMATION_LOOP_OPS)[number];
+
+/** The agent CLI a prompt automation runs on. */
+export const AUTOMATION_RUNNERS = ["claude", "codex"] as const;
+export type AutomationRunnerView = (typeof AUTOMATION_RUNNERS)[number];
+
+/**
+ * How a run ended. `skipped` is a precheck that said no; `missed` is a slot
+ * the timer reached only after its grace had passed (the host was off).
+ */
+export const AUTOMATION_RUN_STATUSES = ["running", "done", "failed", "skipped", "missed"] as const;
+export type AutomationRunStatusView = (typeof AUTOMATION_RUN_STATUSES)[number];
+
+/** What started a run: its schedule, or the operator's Run now. */
+export const AUTOMATION_TRIGGERS = ["schedule", "manual"] as const;
+export type AutomationTriggerView = (typeof AUTOMATION_TRIGGERS)[number];
+
+/** One automation's action: a loop control, or an agent prompt in a fresh worktree. */
+export type AutomationActionView =
+  | {
+      kind: "loop";
+      op: AutomationLoopOpView;
+      /** Loop names to reach; empty means every loop of the project. Ignored by sleep and wake. */
+      loops: string[];
+    }
+  | {
+      kind: "prompt";
+      prompt: string;
+      runner: AutomationRunnerView;
+      /** Branch the run's worktree starts from; null means the project's default branch. */
+      base: string | null;
+      /** Keep the run's worktree afterwards even when the agent left it clean. */
+      keepWorkspace: boolean;
+    };
+
+/** A shell check run before the action; a non-zero exit skips the run. */
+export interface AutomationPrecheckView {
+  command: string;
+  timeoutSeconds: number;
+}
+
+/**
+ * What the page sends to `POST /api/automations` and the CLI's `save` reads on
+ * stdin. A null `id` creates; an id updates that automation. A null `project`
+ * means every registered project.
+ */
+export interface AutomationSpecView {
+  id: string | null;
+  name: string;
+  project: string | null;
+  action: AutomationActionView;
+  /** Five-field cron (`m h dom mon dow`), read in `timezone`. */
+  schedule: string;
+  timezone: string;
+  /** How late a slot may still run after the host was off; later is `missed`. */
+  graceMinutes: number;
+  precheck: AutomationPrecheckView | null;
+  enabled: boolean;
+}
+
+/** One run of one automation, as the CLI's `list --json` prints it. */
+export interface AutomationRunView {
+  id: string;
+  automationId: string;
+  automationName: string;
+  /** Per-automation sequence number, from 1. */
+  number: number;
+  trigger: AutomationTriggerView;
+  status: AutomationRunStatusView;
+  /** The slot it ran for (ISO); a manual run's is when it was asked for. */
+  scheduledFor: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  /** One line: what it did, or why it failed or was skipped. */
+  summary: string;
+  /** Worktrees a prompt run made, and whether each is still on disk. */
+  workspaces: { project: string; path: string; removed: boolean }[];
+  /** The run's full log on the host. */
+  logPath: string;
+}
+
+/** One automation with what the scheduler knows about it. */
+export interface AutomationView extends Omit<AutomationSpecView, "id"> {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  /** The next slot it will run for (ISO), or null while paused or unschedulable. */
+  nextRunAt: string | null;
+  lastRun: AutomationRunView | null;
+}
+
+/** `GET /api/automations`: every automation, the recent runs, and the timer that fires them. */
+export interface AutomationsView {
+  automations: AutomationView[];
+  /** Newest first, at most `AUTOMATION_RUNS_LISTED`. */
+  runs: AutomationRunView[];
+  timer: {
+    /** The systemd user timer that runs `automations.ts tick` is installed and active. */
+    active: boolean;
+    lastTickAt: string | null;
+    /** How to install it when it is not. */
+    installCommand: string;
+  };
+  problem: string | null;
+}
+
+export const AUTOMATION_RUNS_LISTED = 200;
+export const AUTOMATION_NAME_MAX = 120;
+export const AUTOMATION_PROMPT_MAX = 20_000;
+export const AUTOMATION_PRECHECK_TIMEOUT_MAX = 600;
+
 /* --------------------------------------------------------- claude accounts */
 
 /** What a loop does when its account's usage limit is spent (`claudeAccounts.onLimit`). */

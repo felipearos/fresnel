@@ -14,7 +14,7 @@
  * works. Exported so a test can hold it against the UI's route tree and the
  * hosted rewrites (dashboard/ui/route-consistency.test.ts).
  */
-export const SHELL_PAGES: ReadonlySet<string> = new Set(["/", "/factory", "/notifications", "/usage", "/backlog", "/ci", "/learnings", "/evals", "/ownership", "/reconciliation", "/labels", "/settings", "/states", "/intake"]);
+export const SHELL_PAGES: ReadonlySet<string> = new Set(["/", "/factory", "/notifications", "/usage", "/backlog", "/ci", "/learnings", "/evals", "/ownership", "/reconciliation", "/labels", "/automations", "/settings", "/states", "/intake"]);
 export const isShellPath = (pathname: string): boolean => SHELL_PAGES.has(pathname) || pathname.startsWith("/loops/");
 
 /**

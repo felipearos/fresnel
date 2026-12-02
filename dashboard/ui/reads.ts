@@ -31,6 +31,7 @@ import type {
   SettingsSuggestionsView,
   ProjectSetupView,
   ProjectSleepView,
+  AutomationsView,
   ClaudeAccountsView,
   ProjectsHealthView,
   ProjectsView,
@@ -161,6 +162,14 @@ export function projectSleepRead(project: string, remote: boolean): ReadTarget<P
 /** The host's Claude accounts and the project's choice of them; local only, like its route. */
 export function claudeAccountsRead(project: string, remote: boolean): ReadTarget<ClaudeAccountsView> | null {
   return remote ? null : slow(apiPath(project, "/api/claude-accounts"));
+}
+
+/**
+ * The machine's automations and their recent runs; local only, like the
+ * route, and at the top level, since one automation may reach every project.
+ */
+export function automationsRead(remote: boolean): ReadTarget<AutomationsView> | null {
+  return remote ? null : polled("/api/automations");
 }
 
 export function usageRead(project: string | null): ReadTarget<ProjectUsageReport> {

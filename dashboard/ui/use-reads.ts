@@ -32,6 +32,7 @@ import type {
   IntakeView,
   JavView,
   LabelsView,
+  AutomationsView,
   NotificationFeed,
   NotificationsView,
   ProjectPromptsView,
@@ -90,6 +91,7 @@ import {
   intakeSessionRead,
   javRead,
   labelsRead,
+  automationsRead,
   lineupCatalogRead,
   lineupRead,
   modelUpdatesRead,
@@ -500,6 +502,12 @@ export const useLoopHistory = (loop: string): Polled<HistoryView> => usePolled(l
 /** Carries the busy flag for the roster PR step's Refresh, which spins while a read is out. */
 export function useAgents(): Polled<AgentsView> & { busy: boolean } {
   const target = agentsRead(shellProject());
+  const store = useQueryStore();
+  return { ...useReadOn(store, target), busy: useReadBusyOn(store, target) };
+}
+/** The Automations page: a busy Refresh button, so it carries the flag too. Local only: the remote page reads nothing. */
+export function useAutomations(): Polled<AutomationsView> & { busy: boolean } {
+  const target = automationsRead(isRemote());
   const store = useQueryStore();
   return { ...useReadOn(store, target), busy: useReadBusyOn(store, target) };
 }
