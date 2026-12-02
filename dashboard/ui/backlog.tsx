@@ -145,7 +145,7 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
   }
   return (
     <Tip content={title}>
-      <PanelLink href={`${repoUrl}/pull/${pull.pr}`} tab={{ kind: "pull", number: pull.pr }} where="GitHub" className={cn(className, "hover:brightness-125")}>
+      <PanelLink href={`${repoUrl}/pull/${pull.pr}`} tab={{ kind: "pull", number: pull.pr }} className={cn(className, "hover:brightness-125")}>
         {body}
       </PanelLink>
     </Tip>

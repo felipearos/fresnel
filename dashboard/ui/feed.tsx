@@ -163,8 +163,7 @@ function AlertRow({
         )}
         <span className={cn("min-w-0 flex-1 break-words", alert.read ? "text-muted-foreground" : "font-medium")}>{alert.subject}</span>
         <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-          {alert.ticket !== null &&
-<IssueLink repoUrl={repoUrl} issue={alert.ticket} />}
+          {alert.ticket !== null && <IssueLink repoUrl={repoUrl} issue={alert.ticket} />}
           <span>{alert.iteration === null ? "no iteration" : `iteration ${alert.iteration}`}</span>
           <When iso={alert.at} />
         </span>

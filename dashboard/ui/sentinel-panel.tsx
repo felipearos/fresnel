@@ -12,7 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Quiet } from "./label";
-import { PanelLink, trackerWord } from "./panel-link";
+import { PanelLink } from "./panel-link";
 import { sentinelPanel, type SentinelRow } from "./sentinel-model";
 import { useSentinelPanel } from "./use-reads";
 
@@ -46,7 +46,7 @@ function IssueLine({ row }: { row: SentinelRow }) {
           ) : row.ticket.number === null ? (
             <External href={row.ticket.href}>{row.ticket.label}</External>
           ) : (
-            <PanelLink href={row.ticket.href} tab={{ kind: "ticket", number: row.ticket.number }} where={trackerWord()} className="underline-offset-4 hover:underline">
+            <PanelLink href={row.ticket.href} tab={{ kind: "ticket", number: row.ticket.number }} className="underline-offset-4 hover:underline">
               {row.ticket.label}
             </PanelLink>
           )}

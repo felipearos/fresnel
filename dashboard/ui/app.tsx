@@ -708,7 +708,7 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                           className={cn("font-mono", TONE_TINT[claim.status === "active" ? "good" : "warn"])}
                           title={claim.title ?? undefined}
                         >
-                          <IssueLink repoUrl={entry.repoUrl} issue={claim.issue} /> {claim.status}
+                          #{claim.issue} {claim.status}
                         </Badge>
                       ))}
                       {expiredClaims.length > 0 && (
@@ -1295,7 +1295,7 @@ function LoopDetail({
                                     {entry.repoUrl === null ? (
                                       <>#{issue.pr}</>
                                     ) : (
-                                      <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} where="GitHub" className="underline-offset-4 hover:underline">
+                                      <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} className="underline-offset-4 hover:underline">
                                         #{issue.pr}
                                       </PanelLink>
                                     )}
@@ -2036,7 +2036,7 @@ function ProjectApp({
   const fits = useFitsSplit(inset);
   const panelShown = fits && screen.page !== "factory";
   const panelOpen = panel.open && panelShown;
-  // A ticket or PR number on the page opens its tab here; null where the panel cannot show.
+  // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
   const openInPanel = useCallback((tab: PanelTab) => setPanel((current) => openTab(current, tab)), [setPanel]);
   const split = useDefaultLayout({ id: "ralph.dashboard.split", panelIds: panelOpen ? ["page", "side"] : ["page"] });
   const repoUrl = feed.state === "loading" ? null : (feed.data?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null);
@@ -2140,6 +2140,7 @@ function ProjectApp({
                 <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-6 py-8 sm:px-8">
                   {/* The page body is the matched route's (router.tsx); it reads what it needs from this context. */}
                   <ProjectPageContext.Provider value={page}>
+                    {/* None where the panel cannot show: numbers stay plain links out. */}
                     <PanelOpenerContext.Provider value={panelShown ? openInPanel : null}>
                       <Outlet />
                     </PanelOpenerContext.Provider>

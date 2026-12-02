@@ -10,7 +10,7 @@
  */
 import { cn } from "@/lib/utils";
 import { issueHref, issueRef } from "./issue-link";
-import { PanelLink, trackerWord } from "./panel-link";
+import { PanelLink } from "./panel-link";
 
 import { segments, type PathPiece } from "./activity-model";
 
@@ -67,7 +67,7 @@ export function IssueLink({ repoUrl, issue }: { repoUrl: string | null; issue: n
   const href = issueHref(repoUrl, issue);
   if (href === null) return <>{issueRef(issue)}</>;
   return (
-    <PanelLink href={href} tab={{ kind: "ticket", number: issue }} where={trackerWord()} className="underline-offset-4 hover:underline">
+    <PanelLink href={href} tab={{ kind: "ticket", number: issue }} className="underline-offset-4 hover:underline">
       {issueRef(issue)}
     </PanelLink>
   );
@@ -77,7 +77,7 @@ export function IssueLink({ repoUrl, issue }: { repoUrl: string | null; issue: n
 export function PullLink({ repoUrl, pr }: { repoUrl: string | null; pr: number }) {
   if (repoUrl === null) return <>PR #{pr}</>;
   return (
-    <PanelLink href={`${repoUrl}/pull/${pr}`} tab={{ kind: "pull", number: pr }} where="GitHub" className="underline-offset-4 hover:underline">
+    <PanelLink href={`${repoUrl}/pull/${pr}`} tab={{ kind: "pull", number: pr }} className="underline-offset-4 hover:underline">
       PR #{pr}
     </PanelLink>
   );

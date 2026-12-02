@@ -1360,6 +1360,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
   Linear or Jira project the panel shows the two lists without linking them.
   A PR's diff is not read yet: the PR tab links out to GitHub's Files view.
+  A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
+  opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
+  tracker's or GitHub's page, and a right click offers both with their keys.
+  A number the panel holds no row for (closed, merged) opens a tab that still
+  links out. Where the panel cannot show, the number is a plain link out.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, in four groups:
@@ -2072,6 +2077,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   pages are injected so `route-tree.test.ts` builds the real tree in node;
   `router.tsx` passes the real ones and registers the router's type. The
   project chrome is keyed by project id, so a switch rebuilds the screen.
+- `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
+  with the right-click menu; `PanelOpenerContext` is provided by the project shell.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
   floor's links, whose hrefs are strings its models build.
 - `ui/screen-project.ts` — the project on screen, which `api()`, `page()`, the
