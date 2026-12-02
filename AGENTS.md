@@ -90,7 +90,8 @@ folder by what it does; tests sit beside their sources.
   resolved commit, so one read per commit serves every worktree's observer.
 - `reporter/` — the `Reporter` interface the sentinel (#678) reads error
   reporters through (Sentry and PostHog, #163), shaped like `tracker/`: its in-memory fake,
-  shared contract suite and the Sentry adapter, tested over an emulated API.
+  shared contract suite and the Sentry and PostHog adapters, each tested over
+  an emulated API.
 - `secrets/` — the `SecretSource` interface every named-secret read goes
   through (value, absent or unread; #759): the Doppler, dotenv-file (#49)
   and environment sources, its in-memory fake and shared contract suite,
@@ -108,7 +109,7 @@ folder by what it does; tests sit beside their sources.
   read-only CLI that says whether each is connected on this host and as whom,
   never a token's value. The dashboard's Connectors page reads it (#159).
   `connectors/store.ts` is the host connector store (#160, #162): a
-  Connector's tokens (Sentry, Vercel, Buildkite, and Slack's settings) kept
+  Connector's tokens (Sentry, PostHog, Vercel, Buildkite, and Slack's settings) kept
   in `~/.config/ralph/connectors/<project>/` (mode 0600), tested, saved and
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
