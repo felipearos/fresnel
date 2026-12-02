@@ -75,8 +75,26 @@ describe("testScope", () => {
     expect(scope).toEqual({ mode: "affected", related: [...SHELL_BUILD, "dashboard/ui/settings.tsx", ...ALWAYS_RUN] });
   });
 
+  it("builds the shell, and runs the tests that name it, for a change to its stylesheet", () => {
+    const scope = testScope(input([change("dashboard/ui/globals.css")], { named: { "dashboard/ui/globals.css": ["dashboard/serve.test.ts", "components.json"] } }));
+    expect(scope).toEqual({ mode: "affected", related: [...SHELL_BUILD, "dashboard/serve.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("does not walk up from documentation through code that names it", () => {
+    const scope = testScope(
+      input([change("dashboard/README.md")], {
+        named: { "dashboard/README.md": ["dashboard/contracts.ts"], "dashboard/contracts.ts": ["ralph.sh"] },
+      }),
+    );
+    expect(scope).toEqual({ mode: "affected", related: [...ALWAYS_RUN] });
+  });
+
+  it("runs everything for documentation a script reads", () => {
+    expect(testScope(input([change("docs/x.md")], { named: { "docs/x.md": ["status.sh"] } }))).toMatchObject({ mode: "full" });
+  });
+
   it("runs everything for a change outside TypeScript and Markdown", () => {
-    for (const path of ["ralph.sh", "usage/usage.py", "models/models.json", "dashboard/ui/globals.css"]) {
+    for (const path of ["ralph.sh", "usage/usage.py", "models/models.json", "dashboard/remote/page.css"]) {
       expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full" });
     }
   });

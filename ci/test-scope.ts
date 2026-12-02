@@ -21,10 +21,12 @@
  *   it without importing it;
  * - a test that names it as text (`join(HERE, "adapter.ts")`) is added.
  *
- * Anything but TypeScript and Markdown (shell, Python, JSON, CSS, the
- * lockfile), the suite's own configuration, this selector, Markdown the
- * harness reads at run time, and a deleted or renamed file run everything. A
- * change under `dashboard/ui/` adds the suites that build the shell with Vite.
+ * Documentation and the shell's stylesheets add only the tests that name them.
+ * Anything else that is not TypeScript (shell, Python, JSON, the lockfile),
+ * the suite's own configuration, this selector, Markdown the harness reads at
+ * run time, and a deleted or renamed file run everything. A change under
+ * `dashboard/ui/` adds the suites that build the shell with Vite. A name in a
+ * TypeScript comment is not a reference.
  * The guards that read the whole tree as text always run.
  *
  * `ci/test-scope.test.ts` pins the rules.
@@ -97,8 +99,19 @@ export function testScope({ changes, namedBy, importers }: ScopeInput): Scope {
     if (SUITE_SETUP.test(path)) return { mode: "full", reason: `${path} configures the suite` };
     const markdown = path.endsWith(".md");
     if (markdown && RUNTIME_MARKDOWN.test(path)) return { mode: "full", reason: `${path} is read at run time` };
-    if (!markdown && !isModule(path)) return { mode: "full", reason: `${path} is not TypeScript or Markdown` };
+    const shellCss = /^dashboard\/ui\/.*\.css$/.test(path);
+    if (!markdown && !shellCss && !isModule(path)) return { mode: "full", reason: `${path} is not TypeScript or Markdown` };
     if (path.startsWith("dashboard/ui/")) SHELL_BUILD.forEach(add);
+
+    // Documentation and the shell's stylesheets reach no module: only the
+    // tests that read them, unless a script or helper does.
+    if (markdown || shellCss) {
+      for (const namer of namedBy(path)) {
+        if (RUNS_BY_NAME.test(namer)) return { mode: "full", reason: `${path} is read by ${namer}` };
+        if (isTest(namer)) add(namer);
+      }
+      continue;
+    }
 
     // Walk up from the changed file: what imports it, and what names it.
     const seen = new Set<string>([path]);
@@ -156,11 +169,23 @@ function grepTree(needles: string[]): string[] {
   return out.stdout.split("\n").filter(Boolean);
 }
 
-/** Files that name `path` by basename, or one of its directories in quotes (`cpSync(join(HARNESS, 'tracker'), ...)`). */
+/** `source` without its comments, roughly: block comments, and line comments that start a line or follow code. */
+const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+
+/**
+ * Files that name `path` by basename, or one of its directories in quotes
+ * (`cpSync(join(HARNESS, 'tracker'), ...)`). In TypeScript only code counts:
+ * a module that mentions `README.md` in a comment does not read it.
+ */
 export function namedByInTree(path: string): string[] {
-  const dirs: string[] = [];
-  for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) dirs.push(`'${dir}'`, `"${dir}"`);
-  return grepTree([basename(path), ...dirs]).filter((file) => file !== path);
+  const needles = [basename(path)];
+  for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) needles.push(`'${dir}'`, `"${dir}"`);
+  return grepTree(needles).filter((file) => {
+    if (file === path) return false;
+    if (!isModule(file)) return true;
+    const code = withoutComments(readFileSync(file, "utf8"));
+    return needles.some((needle) => code.includes(needle));
+  });
 }
 
 /** The reverse of the repo's relative imports and re-exports, over every tracked TypeScript file. */
