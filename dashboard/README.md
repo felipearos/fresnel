@@ -2255,8 +2255,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   issue is labelled on the tracker, so the demo has no route to answer; its
   triager turns untriaged issues into ready tickets by itself (#150 decides
   whether the backlog gains a triage write).
-  Every other route is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
-  `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
+  Every other route is refused with `501 NotInDemo`. `index.html` loads
+  `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
   shell polls and the loop page's Raw log shows it unconnected, and adds
@@ -2264,8 +2264,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
   world's origin is kept in `localStorage` `software-factory.demo`, with the
   operator's commands and edits beside it (500 of each at most, since every
-  read replays them: past that a write is refused until **Reset demo**; a malformed
-  entry is dropped; every request reads the store again, so tabs share one
+  read replays them: past that a write is refused until **Reset demo**; a
+  malformed entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
   the future or one older than a day starts a fresh world with no commands,
   since every read replays from the origin, and so does **Reset demo**.
@@ -2284,7 +2284,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   views and History (and across a reload), `router-onboarding.test.ts`
   adds, starts and removes agents and adds and sets up projects through the
   router, `router-chat.test.ts` starts, talks to and closes chats on two
-  projects, `router-lineup.test.ts` reads, previews, saves and resets a
+  projects, `router-notifications.test.ts` marks alerts read and reads
+  both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
   lineup, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
