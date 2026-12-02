@@ -129,6 +129,12 @@ export interface PrSnapshot {
   mergeStateStatus?: string | null;
   /** GitHub's `mergeable` (MERGEABLE, CONFLICTING, UNKNOWN), null when unread. */
   mergeable?: string | null;
+  /**
+   * Set when the read holds only the first page of the head's checks (the
+   * REST fallback, past 100 check runs or statuses). A check absent from it
+   * may still have reported, so a partial read never judges `missing-check`.
+   */
+  partial?: boolean;
 }
 
 export interface WaitResult {
@@ -485,12 +491,18 @@ export function parseRestSnapshot(pullRaw: string, runsRaw: string, statusRaw: s
     });
     if (check !== null) checks.push(check);
   }
+  // One page holds 100 check runs and 100 statuses; `total_count` says how
+  // many there are. A truncated page is kept for green/red, but cannot prove
+  // a required check absent.
+  const runsTotal = typeof runs.total_count === "number" ? runs.total_count : 0;
+  const statusTotal = typeof status.total_count === "number" ? status.total_count : 0;
+  const partial = runsTotal > runs.check_runs.length || statusTotal > status.statuses.length;
   // REST spells mergeable_state lowercase, and mergeable as a boolean: false
   // is a conflict, null is GitHub still computing it.
   const mergeStateStatus = upper(pull.mergeable_state);
   const mergeable =
     pull.mergeable === false ? "CONFLICTING" : pull.mergeable === true ? "MERGEABLE" : "UNKNOWN";
-  return { state, mergedAt, labels: names, head, checks, mergeStateStatus, mergeable };
+  return { state, mergedAt, labels: names, head, checks, mergeStateStatus, mergeable, ...(partial ? { partial } : {}) };
 }
 
 /** The same snapshot over REST, which has its own quota. */
@@ -705,7 +717,8 @@ export async function wait(
           );
         }
         if (verdict === "no-checks") return result("no-checks", `no checks reported on the head after ${ciPolls} polls`);
-        const absent = absentRequired(snapshot.checks, options.required);
+        // A partial read cannot prove a check absent; it neither judges nor counts.
+        const absent = snapshot.partial === true ? null : absentRequired(snapshot.checks, options.required);
         missingPolls = absent === null ? 0 : missingPolls + 1;
         if (absent !== null && missingPolls >= missingLimit) {
           const reported = snapshot.checks.map((check) => check.name);

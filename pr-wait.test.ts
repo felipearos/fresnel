@@ -459,6 +459,21 @@ describe("reading over REST when GraphQL is rate limited", () => {
     ]);
   });
 
+  it("never judges missing-check on a REST page that truncated the head's checks", async () => {
+    const { gh } = fakeGh([
+      ["pr view", new Error(RATE_LIMITED)],
+      ["api repos/{owner}/{repo}/pulls/7", pullJson()],
+      // 101 check runs: the required one is on the second page, which is never read.
+      ["api repos/{owner}/{repo}/commits/abc/check-runs", JSON.stringify({ total_count: 101, check_runs: [restRun("lint", "completed", "success")] })],
+      ["api repos/{owner}/{repo}/commits/abc/status", statusJson()],
+    ]);
+    const result = await wait(options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }), reader(gh));
+    expect(result.outcome).toBe("timeout");
+    const statuses = parseRestSnapshot(pullJson(), runsJson(), JSON.stringify({ total_count: 150, statuses: [] }));
+    expect(statuses?.partial).toBe(true);
+    expect(parseRestSnapshot(pullJson(), runsJson(), statusJson())?.partial).toBeUndefined();
+  });
+
   it("names the repo in the REST path when one is given", () => {
     const { gh, calls } = fakeGh([
       ["pr view", new Error("was submitted too quickly")],
