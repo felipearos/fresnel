@@ -382,7 +382,10 @@ the fix. Loops & merging groups what runs before a loop opens its PR (the
 gates, as chips with an editor behind **Edit**) and before it merges: **Wait
 for CI checks**, a tick list of the checks the base branch reported, or
 **Merge when the gates pass**, which is the acknowledgement an empty
-`requiredChecks` needs. Linear and Jira **Connect** in one step (tested, then
+`requiredChecks` needs. Tracker and Secrets are lists of connector cards
+(`ui/setup-connectors.tsx`); the chosen card opens the same form the Add
+connector modal draws (`ui/connector-forms.tsx`), and Local is shown, never
+chosen. Linear and Jira **Connect** in one step (tested, then
 the token saved on this host); a single team or project is picked for you.
 Secrets offers the root's dotenv files, marked by whether git ignores them, or
 Doppler, through the host's own `doppler login`. The candidate is checked a
@@ -604,6 +607,45 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
   (≤ 4096 characters), else 400. A refused token or a CLI failure is a 200
   `{ ok: false, message }`; no response ever holds the token. Local only.
+- `POST /api/settings/connector` `{ tracker: <block> | null }` or
+  `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
+  — `ProposeProjectResult` (#161): propose the project's issue tracker
+  (`null` is GitHub issues) or secrets manager as a config PR, exactly one
+  per request (else 400). Validated by `project-config --set-connector --at
+  origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
+  carried over there, never set), pushed and linked again like `/api/settings/project`;
+  an edit the base branch already resolves to is refused "nothing to change".
+  Local only.
+- `POST /api/setup/tracker/remove` — `TrackerRemoveResult` `{ removed }`
+  (#161): deletes the project's stored Linear/Jira credential from this host
+  through `tracker/tracker.ts connect-remove --project <id>`; `removed` is
+  false when there was none. Takes no token. Local only, POST only.
+
+  The Connectors page's Add connector modal connects and disconnects Linear,
+  Jira and Doppler through these two routes, drawing the same cards and forms
+  as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
+  credential on Connect, then open the setup PR writing the tracker block;
+  Doppler opens the PR writing the secrets runner. Disconnect opens the PR
+  taking the block out (`{ tracker: null, from: "linear" | "jira" }` or
+  `{ secrets: { runner: "none" }, from: "doppler" }`); `from` names the card
+  clicked, so a stale card (the base branch moved Linear → Jira, or Doppler →
+  dotenv, since the page loaded) is refused with "reload the Connectors page"
+  rather than taking out the new one. For Linear and Jira an opened or
+  already open PR keeps the stored credential, since running loops still read
+  the tracker until it merges and they restart; only when that PR is refused
+  as nothing to change (the base branch reads no Linear or Jira tracker) does
+  Disconnect ask to remove the credential, and the remove route refuses too
+  while the project's checkout config still names Linear or Jira (pull the
+  base branch and restart the loops first) or cannot be read. Any other
+  refusal or failure keeps it. A chosen card that is not connected
+  (credential missing, Doppler signed out) shows Disconnect beside Add, and so
+  does a Linear or Jira the config no longer names whose credential is still
+  stored (`stored: true` on the connector), so a leftover token can be
+  removed. A stored credential of one tracker, chosen or not (a setup PR still
+  open), holds the other's Add, and `tracker.ts connect-save` refuses to
+  overwrite it with the other kind. Project setup, while the checkout has no
+  `.ralph/config.json` for a loop to read, may switch it: its save passes
+  `connect-save --replace`, and Disconnect removes the credential there.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
@@ -627,7 +669,8 @@ them: an Automations tab grouped Active and Paused, a Runs tab with the last
 day's and week's successes and failures, and the dialog that creates or edits
 one, from scratch or a template. It opens on the project shown and the
 factory-wide automations; its filter widens it to every one. The demo answers
-the read with a fixed week of automations and refuses the writes.
+the read with a fixed fortnight of automations, a run in every status among
+them, and refuses the writes.
 
 ### Agents
 
@@ -2137,7 +2180,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for seven projects — `tiny-cli`
+  into raw facts in the live CLIs' shapes, for ten projects — `tiny-cli`
   with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
   each (one or more coders sharing one open backlog, and whichever of
   pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
@@ -2150,7 +2193,24 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
   engine, replaying the day with the operator's command log applied, and
   `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
-  History (from the replayed log) and its checkout. After it comes
+  History (from the replayed log) and its checkout. Then three laid out
+  beside the clock rather than simulated, each stamp the request's instant
+  less a fixed age: `kitchen-sink` (`demo/showcase.ts`), the gallery that
+  holds every state the page can draw — a loop of every role and in every
+  status (each phase, paused, held at a decision gate, failed with a runner
+  failure and a retry schedule, completed, interrupted, stale, orphaned,
+  unreadable, never started), every control record, a backlog with every
+  bucket, tree state, park condition and block kind, a PR in every state, a
+  CI store with every case kind and state, reverts and a 14-day trend, a
+  sentinel issue and a verifier watch in every state and mode, learnings, an
+  alert of every kind the harness pages delivered every way, a History from
+  every source and the dirty, unpushed and unreadable checkouts
+  (`showcase.test.ts` pins each against the contract's own lists, so a state
+  added to a list fails there until the showcase shows it) — and, in
+  `demo/quiet.ts`, `night-batch`, the crew engine's world frozen at the
+  moment its operator put it to sleep (loops parked and holding their
+  tickets, the rail's moon), and `status-page`, waiting on its setup PR with
+  checks still running. After them comes
   `new-docs` (#104, `demo/onboarding.ts`), a project not set up yet: it runs no
   loops and reads `needs-setup`, its health the live not-set-up answer,
   until its setup, and from then on the crew engine runs it from a small
@@ -2188,9 +2248,63 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   reads (sources, GitHub repos, a folder picker that picks nothing), and the
   setup form with its tracker and secrets connectors: each write joins the
   edit log, and what the live flow does through a PR (the roster PR, the
-  setup PR) reads as merged at once. Every other route
-  is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
-  `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
+  setup PR) reads as merged at once. Mark read (`POST
+  /api/notifications/read`, #105) is answered on every project: the body is
+  judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
+  the mark joins the edit log in simulated time, so it covers the same alerts
+  at every read and both notification feeds show them read; a mark behind
+  the standing one keeps it, as live. A loop keeps one mark entry, moved
+  forward in its slot, and a re-save of a project's lineup replaces its newest
+  saved view when the file reads the same, so neither fills the log. The chat panel (#105, `demo/chat.ts`)
+  is answered on every project: start (`POST /api/chat`, a fresh chat with
+  no session, ids `demo-1`, `demo-2`, …), view, events (long-polled: a read
+  with nothing new waits for a turn, an abort or 25 s), turn and close. A
+  turn is answered at once with canned lines that name the project and what
+  the loop is doing at that instant (its ticket and phase, or idle, blocked
+  or stopped) and answer "why / stuck", "next" or "what / status", else a
+  generic line. Chats live in memory per page, as live chats end with a
+  dashboard restart; Fix, Stop & fix and Unblock & resume stay refused.
+  The lineup editor (#105) is answered on every project: `GET /api/lineup`,
+  `POST /api/lineup/preview` and `POST /api/lineup/save` return the live
+  `LineupRead`, `LineupPreview` and `LineupSave` over the demo's own
+  `models.json` (`DEMO_MODELS_JSON` in `demo/router.ts`: a complete coder
+  `default` on Claude and no project blocks). The loop's role is the
+  roster's, so a triager reads the triager's stages; a loop off the roster
+  is a 404. A candidate is judged as the live preview judges it, the project
+  view merged into the file and then validated and resolved, by
+  `demo/lineup.ts` and `demo/lineup-rules.ts`, browser-safe ports of
+  `models.ts`'s validator and resolver, `lineup-editor.ts`'s project view and
+  merge and `lineup/contracts.ts`'s `lineupIssues`, which `demo/lineup.test.ts`
+  pins to the live ones over a corpus of configs. A valid save joins the edit
+  log as the project's view (the newest per project is what it reads, and
+  the crew ignores it); a refused one is the live `400 LineupInvalid` and
+  nothing is kept. The catalogue and the edit route stay
+  refused, so the editor takes typed model ids.
+  Triage is not a write: live, the triage panel only reads and an untriaged
+  issue is labelled on the tracker, so the demo has no route to answer; its
+  triager turns untriaged issues into ready tickets by itself. The choice
+  between a live triage write and dropping that story is the operator's, and
+  #150 (ready for a person) holds it.
+  The pages no simulation drives are
+  answered by `demo/pages.ts` from fixed facts beside the clock, built from
+  a `DemoPageContext` (`demo/page-context.ts`: the project's id, repository,
+  tracker and roster, and the request's instant): usage, the model updates
+  and Jav (`demo/models-pages.ts`); settings, the
+  prompts, suggestions, the latest gate run, the worktrees-folder check,
+  labels, the Add agent guide and progress, the verifier's and sentinel's
+  rules and the Claude accounts (`demo/settings-pages.ts`); every evals
+  screen, a relayed patch included (`demo/evals-pages.ts`); the intake board
+  at `/p/<project>/intake`, its metrics and a session that needs no login
+  (`demo/intake-pages.ts`). The Connectors page is laid out the same way
+  (`demo/connectors.ts`, from the project's tracker and roster). On each, `kitchen-sink` shows
+  every state and the other projects a smaller set that differs from one to
+  the next, an empty page among them. One POST that only reads is
+  answered as well: `POST /api/doctor` answers a
+  diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
+  elsewhere). The Automations page reads a fixed fortnight of automations
+  and runs in every status. Every write on those pages, and every other route,
+  is refused with `501 NotInDemo`. `index.html` loads
+  `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
   shell polls and the loop page's Raw log shows it unconnected, and adds
@@ -2198,8 +2312,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
   world's origin is kept in `localStorage` `software-factory.demo`, with the
   operator's commands and edits beside it (500 of each at most, since every
-  read replays them: past that a write is refused until **Reset demo**; a malformed
-  entry is dropped; every request reads the store again, so tabs share one
+  read replays them: past that a write is refused until **Reset demo**; a
+  malformed entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
   the future or one older than a day starts a fresh world with no commands,
   since every read replays from the origin, and so does **Reset demo**.
@@ -2211,14 +2325,21 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   a host's root: its asset links are absolute, as the shell's are. The build
   empties its folder first, so it refuses one that is neither empty nor an
   earlier demo build, and the demo's own folder or any folder holding it.
+  The public copy is the Vercel project `fresnel-demo`
+  (<https://fresnel-demo.vercel.app>): build into a folder, add a `vercel.json`
+  that rewrites every path to `/index.html`, and `vercel deploy --prod` from it.
   `world.test.ts` pins the simulation through the
   aggregate, `router.test.ts` drives the router with an injected clock and
   store, `router-controls.test.ts` POSTs every loop control to
   `legacy-portal` as the page does and reads the effect back through the GET
   views and History (and across a reload), `router-onboarding.test.ts`
   adds, starts and removes agents and adds and sets up projects through the
-  router, `parity.test.ts` decides every route-table row once (answered or
-  `NotInDemo`), so a new row fails until someone decides,
+  router, `router-chat.test.ts` starts, talks to and closes chats on two
+  projects, `router-notifications.test.ts` marks alerts read and reads
+  both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
+  lineup, `parity.test.ts` decides every route-table row once (answered or
+  `NotInDemo`), so a new row fails until someone decides, each `*-pages.test.ts`
+  pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder

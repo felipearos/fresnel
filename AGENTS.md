@@ -15,11 +15,12 @@ and commit messages refer to the private repository this public one replaced on
 | Purpose | Command | Notes |
 | --- | --- | --- |
 | Install | `bun install --frozen-lockfile` | Bun >= 1.4 |
-| Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui` |
+| Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui` and `dashboard/site` |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
 | Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
 | One suite | `bun x vitest run <file>.test.ts` | |
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
+| Landing page | `bun run site:dev` / `bun run site:build` | `dashboard/site/README.md` |
 | Render a prompt | `bun models/models.ts --render-prompt prompts/prompt.md` | run from a project worktree |
 
 CI is Buildkite (`.buildkite/pipeline.yml`, required check
@@ -57,7 +58,8 @@ folder by what it does; tests sit beside their sources.
   Durable state the dashboard reads over a process boundary.
 - `frontier/` — `next-tasks.ts`, `frontier-gate.ts`: pick the next ticket; the
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
-- `claims/` — `claim-lease.ts`, `host-lease.ts`, `claim-race.ts`, the park and
+- `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
+  the agent pause a lease drains behind, #90), `claim-race.ts`, the park and
   blocker stores, and `gate-verdict-store.ts` (the verdict a holding gate
   waits on after an iteration refuted it, #771): leases and locks the loops on
   one host share (stored in git's common directory).
@@ -113,7 +115,12 @@ folder by what it does; tests sit beside their sources.
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted
   remote dashboard; `dashboard/demo/` is the demo, the shell over a simulated
-  factory in the browser (`bun run dashboard:demo`, `bun run demo:build`).
+  factory in the browser (`bun run dashboard:demo`, `bun run demo:build`; its
+  `kitchen-sink` project, `demo/showcase.ts`, holds every state the page
+  draws, so a new state gets its example there), and
+  `dashboard/site/` the public landing page that links to it (static Vite +
+  React, Linear-style components from the Better Design registry; its README
+  says how to build and deploy it).
   `lineup/` is the lineup editor for `models/models.json`.
 - `test-support/` — the suite's shared setup: `test-timeouts.ts`
   (`subprocessSuite`), `test-workers.ts`, the temp-dir and logs guards,

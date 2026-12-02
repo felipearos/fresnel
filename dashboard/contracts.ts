@@ -2606,6 +2606,12 @@ export interface ConnectorView {
   detail: string;
   /** Which role's token connects it, where more than one could (Sentry: `sentinel` or `verifier`). */
   via?: string;
+  /**
+   * Linear or Jira the config does not choose whose credential is stored on
+   * this host all the same (a setup PR still open, or one taken back out):
+   * it holds a switch to the other tracker and can still be disconnected.
+   */
+  stored?: boolean;
 }
 
 export interface ConnectorSlotView {
@@ -2620,6 +2626,13 @@ export interface ConnectorsView {
   slots: ConnectorSlotView[];
   problems: string[];
 }
+
+/**
+ * How `connectors/status.ts` starts the detail of a Connector the project
+ * config does not choose (`NOT_CHOSEN_PREFIX` there; the UI cannot import
+ * harness code, so `contract-parity.test.ts` pins the two equal).
+ */
+export const NOT_CHOSEN_PREFIX = "not chosen: ";
 
 /**
  * The Connectors whose token the host connector store keeps (#160), a copy
@@ -3709,6 +3722,35 @@ export interface ProjectEdit {
    * `proposeProject`'s to write.
    */
   worktreeSetup?: WorktreeSetupStepConfig[];
+}
+
+/**
+ * How a settings or connectors config PR refusal starts when the base branch
+ * already has the edit: the UI reads it as settled, not failed.
+ */
+export const NOTHING_TO_CHANGE = "nothing to change";
+
+/**
+ * `POST /api/settings/connector` (#161): the project's issue tracker or its
+ * secrets manager, set on the base branch's `.ralph/config.json` as a PR.
+ * Exactly one of the two per edit. `tracker: null` goes back to GitHub
+ * issues; an object is the whole block, as the setup form's `trackerBlock`
+ * writes it. `secrets` names the runner and its own keys; the config's
+ * `withhold` list is carried over by `project-config`, never sent. Its result
+ * is a `ProposeProjectResult`. A disconnect (`tracker: null`, `secrets.runner:
+ * "none"`) names in `from` the Connector it means, so a card the base branch
+ * has moved past (Linear → Jira, Doppler → dotenv) is refused rather than
+ * taking out the new one; `from` never reaches the config.
+ */
+export type ConnectorConfigEdit =
+  | { tracker: Record<string, unknown> }
+  | { tracker: null; from?: "linear" | "jira" }
+  | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } }
+  | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" };
+
+/** `POST /api/p/:project/setup/tracker/remove`: whether a stored Linear/Jira credential was on this host to remove. */
+export interface TrackerRemoveResult {
+  removed: boolean;
 }
 
 /** What proposing project settings came to. */

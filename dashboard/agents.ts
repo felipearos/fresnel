@@ -40,6 +40,7 @@ import type {
   RetryRosterPrResult,
   AgentPreflightView,
   AgentsView,
+  ConnectorConfigEdit,
   CreateCheckoutResult,
   DeleteAgentResult,
   GuideView,
@@ -71,7 +72,7 @@ import type {
   WorktreeSetupStepConfig,
   WorktreeSetupStepView,
 } from "./contracts";
-import { CODER_FRONTIER_LABELS, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
+import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
 import {
   LABEL_LIST_LIMIT,
   SETUP_DEFAULT_TIMEOUT_SECONDS,
@@ -1783,7 +1784,7 @@ export async function proposeProject(deps: AgentsDeps, values: ProjectEdit): Pro
     changed.worktreeSetup = values.worktreeSetup;
   }
   const keys = changedProjectKeys(changed);
-  if (keys.length === 0) return refused(`nothing to change: ${base.value.baseBranch} already has these settings`);
+  if (keys.length === 0) return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has these settings`);
 
   // Validated first, so a malformed value is refused in the config's words
   // rather than as a branch origin lacks. Run even when the gate names
@@ -1882,6 +1883,132 @@ export async function proposeProject(deps: AgentsDeps, values: ProjectEdit): Pro
   return pr.ok
     ? { outcome: "proposed", pr: pr.value, warnings }
     : { outcome: "pr-failed", why: `the project settings PR was not opened: ${pr.why}` };
+}
+
+/** Sorted keys at every depth, so two blocks that differ only in key order compare equal. */
+const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, inner: unknown) =>
+    inner !== null && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : inner,
+  );
+
+/** What a tracker block that spells none of them gets, as `project-config` resolves it (`TRACKER_STATE_DEFAULTS`). */
+const TRACKER_BLOCK_DEFAULTS = { scopeLabel: null, states: { claimed: "In Progress", done: "Done" } };
+
+/** The tracker an edit names, as `project-config --json` would resolve it: `null` is GitHub issues. */
+const resolvedTracker = (block: Record<string, unknown> | null): Record<string, unknown> => {
+  if (block === null || block.kind === "github") return { kind: "github" };
+  const states = block.states !== null && typeof block.states === "object" ? (block.states as Record<string, unknown>) : {};
+  return { ...TRACKER_BLOCK_DEFAULTS, ...block, states: { ...TRACKER_BLOCK_DEFAULTS.states, ...states } };
+};
+
+/**
+ * Whether a tracker edit leaves the base branch's resolved block as it is.
+ * `null` is the Disconnect of Linear or Jira: unchanged when the base reads
+ * neither, so a project on GitHub issues or the local tracker never gets a PR
+ * taking out a block it does not have. An edit of the base's own kind is
+ * compared with the merge `editConnectors` applies (hand-set keys and states
+ * kept), so reconnecting the same team with nothing new opens no PR.
+ */
+function trackerUnchanged(edit: Record<string, unknown> | null, base: Record<string, unknown>): boolean {
+  if (edit === null) return base.kind !== "linear" && base.kind !== "jira";
+  if (edit.kind !== base.kind) return canonicalJson(resolvedTracker(edit)) === canonicalJson(base);
+  const states = (block: Record<string, unknown>): Record<string, unknown> =>
+    block.states !== null && typeof block.states === "object" ? (block.states as Record<string, unknown>) : {};
+  const merged = { ...base, ...edit, states: { ...states(base), ...states(edit) } };
+  return canonicalJson(resolvedTracker(merged)) === canonicalJson(base);
+}
+
+const CONNECTOR_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira", doppler: "Doppler", dotenv: "dotenv" };
+const connectorName = (id: string): string => CONNECTOR_NAMES[id] ?? id;
+
+/** The tracker or secrets manager a connector edit names, in a PR title's words. */
+function connectorWords(edit: ConnectorConfigEdit): string {
+  if ("tracker" in edit) {
+    const kind = edit.tracker === null ? "github" : edit.tracker.kind;
+    const name = kind === "linear" ? "Linear" : kind === "jira" ? "Jira" : kind === "github" ? "GitHub issues" : String(kind);
+    return `issue tracker → ${name}`;
+  }
+  const runner = edit.secrets.runner;
+  return `secrets → ${runner === "doppler" ? "Doppler" : runner}`;
+}
+
+/**
+ * Propose a project's issue tracker or secrets manager (#161) as a config PR,
+ * the way `proposeProject` proposes its settings: only `tracker` or `secrets`
+ * in `.ralph/config.json` changes, the same Save twice links the PR the first
+ * opened, and an edit the base branch already has is refused, not pushed.
+ *
+ * The comparison is against what `project-config --json` resolves on the base
+ * branch: a tracker block with its defaults filled, and for secrets only the
+ * runner and its own keys, since `withhold` is carried over, never edited here.
+ */
+export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfigEdit): Promise<ProposeProjectResult> {
+  // `from` only guards a disconnect against a stale card: it never reaches
+  // project-config (which refuses unknown keys) nor the PR's hash, so the
+  // same Disconnect twice still links the PR the first opened.
+  const from = "from" in request ? request.from : undefined;
+  const edit: ConnectorConfigEdit = "tracker" in request ? { tracker: request.tracker } as ConnectorConfigEdit : { secrets: request.secrets } as ConnectorConfigEdit;
+  // To the millisecond: two proposals in one second would otherwise share a branch.
+  const now = new Date();
+  const { agents } = deps;
+  const refused = (reason: string): ProposeProjectResult => ({ outcome: "refused", why: reason });
+
+  const config = await readConfig(deps);
+  if (!config.ok) return refused(`cannot read the project config: ${config.why}`);
+  const base = await readBaseConfig(deps, config.value);
+  if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
+
+  const key = "tracker" in edit ? "tracker" : "secrets";
+  const unchanged =
+    "tracker" in edit
+      ? base.value.tracker != null && trackerUnchanged(edit.tracker, base.value.tracker)
+      : base.value.secrets != null &&
+        canonicalJson(edit.secrets) === canonicalJson(Object.fromEntries(Object.entries(base.value.secrets).filter(([name]) => name !== "withhold")));
+  if (unchanged) return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has this ${key === "tracker" ? "issue tracker" : "secrets manager"}`);
+
+  // A disconnect from a card the base branch has moved past would take out
+  // the new tracker or runner, not the one the operator clicked: refuse it
+  // (not as nothing-to-change, which would free a tracker credential).
+  if (from !== undefined) {
+    const current = "tracker" in edit ? base.value.tracker?.kind : base.value.secrets?.runner;
+    const rivals: readonly string[] = "tracker" in edit ? ["linear", "jira"] : ["doppler", "dotenv"];
+    if (typeof current === "string" && current !== from && rivals.includes(current)) {
+      return refused(`${base.value.baseBranch} now reads ${connectorName(current)}, not ${connectorName(from)}: reload the Connectors page`);
+    }
+  }
+
+  const edited = await agents.editConnectors(edit, baseRef(base.value));
+  if (!edited.ok) return refused(edited.why);
+
+  // The target base is in the key so a PR against an old base is never linked as this one.
+  const hash = createHash("sha256").update(canonicalJson({ base: base.value.baseBranch, connector: edit })).digest("hex").slice(0, 12);
+  const open = await agents.projectPr(base.value.repo, hash);
+  if (!open.ok) return refused(`cannot tell whether a connectors PR is open: ${open.why}`);
+  if (open.value !== null) return { outcome: "reused", pr: open.value, warnings: [] };
+
+  // A stored Linear/Jira token stays on the host; the operator removes it from the Connectors page.
+  const unused =
+    "tracker" in edit && edit.tracker === null
+      ? "\n\nOnce this merges, the Linear or Jira credential stored on this host for the project is no longer used."
+      : "";
+  const pr = await openConfigPr(
+    deps,
+    base.value,
+    {
+      branch: agents.projectBranch(hash, now.toISOString().replace(/[-:.]/g, "")),
+      title: `Ralph connectors: ${connectorWords(edit)}`,
+      body:
+        `Changes only \`${key}\` in \`.ralph/config.json\`.\n\n` +
+        `It applies once this merges into \`${base.value.baseBranch}\`. ` +
+        `After the merge, restart the project's loops for it to take effect: a loop reads its config once, at start.${unused}`,
+    },
+    edited.value,
+  );
+  return pr.ok
+    ? { outcome: "proposed", pr: pr.value, warnings: [] }
+    : { outcome: "pr-failed", why: `the connectors PR was not opened: ${pr.why}` };
 }
 
 /**

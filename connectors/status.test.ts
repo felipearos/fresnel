@@ -167,6 +167,22 @@ describe("connectorStatuses", () => {
       expect(JSON.stringify(report)).not.toContain(TOKEN);
     });
 
+    it("marks a not-chosen tracker stored when its valid credential is on this host, and only then", async () => {
+      const jiraToken = { status: "ok" as const, credential: { kind: "jira" as const, email: "ops@example.org", apiToken: TOKEN } };
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: config(), credential: jiraToken }));
+      expect(find(report, "jira")).toMatchObject({ state: "not-connected", as: null, stored: true });
+      expect(find(report, "jira").detail).toMatch(/^not chosen: .*a Jira token is stored on this host$/);
+      expect(find(report, "linear").stored).toBeUndefined();
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+      const invalid = await connectorStatuses({ root: ROOT }, deps({ credential: { status: "invalid", path: "/home/acme/x.json", problem: "not valid JSON" } }));
+      expect(find(invalid, "jira").stored).toBeUndefined();
+      const unread = deps();
+      unread.readCredential = () => {
+        throw new Error("EACCES");
+      };
+      expect(find(await connectorStatuses({ root: ROOT }, unread), "jira")).toMatchObject({ state: "not-connected" });
+    });
+
     it("connects Jira as its credential's email", async () => {
       const report = await connectorStatuses(
         { root: ROOT },

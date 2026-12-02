@@ -105,7 +105,7 @@ import type {
   WorktreesFolderCheck,
   StartResult,
 } from "./contracts";
-import { ControlRouteError, LOOP_NAME_SHAPE, invalid, json, optionalText, parseAgentName, parseProjectEdit, readBody } from "./command-requests";
+import { ControlRouteError, LOOP_NAME_SHAPE, invalid, json, optionalText, parseAgentName, parseConnectorEdit, parseProjectEdit, readBody } from "./command-requests";
 // The edit's keys moved beside its parser when the remote page began relaying it (9B); re-exported for the parity test.
 export { PROJECT_EDIT_KEYS } from "./command-requests";
 import {
@@ -121,6 +121,7 @@ import {
   retryAgentLabels,
   retryRosterPr,
   listProjectLabels,
+  proposeConnector,
   proposeProject,
   proposeSentinel,
   proposeVerifier,
@@ -187,6 +188,11 @@ export const SENTINEL_PANEL_PATH = "/api/sentinel";
  * write, so it is local-only: the bridge relays reads and never this.
  */
 export const SETTINGS_PROJECT_PATH = "/api/settings/project";
+/**
+ * Proposes the project's issue tracker or secrets manager (#161) as a config
+ * PR. A write, so it is local-only: the remote dashboard never relays it.
+ */
+export const SETTINGS_CONNECTOR_PATH = "/api/settings/connector";
 /**
  * Runs one of the project's gates (POST) and reads that run (GET). Local-only
  * both ways: it executes a command on the host. The gates list itself rides
@@ -337,6 +343,7 @@ export async function handleAgentRoute(
     SETTINGS_PROMPTS_PATH,
     SENTINEL_PANEL_PATH,
     SETTINGS_PROJECT_PATH,
+    SETTINGS_CONNECTOR_PATH,
     SETTINGS_WORKTREES_CLEANUP_PATH,
     SETTINGS_SUGGESTIONS_PATH,
     ...(options.gates === undefined ? [] : [SETTINGS_GATE_RUN_PATH, SETTINGS_GATE_STOP_PATH]),
@@ -484,6 +491,12 @@ export async function handleAgentRoute(
       const result = await proposeProject(deps, parseProjectEdit(raw));
       // The strip lists settings PRs from a minute-long cache; the PR this
       // opened must show on the read that follows, not a minute later.
+      if (result.outcome === "proposed" || result.outcome === "reused") forgetSettingsPrs();
+      return json(result satisfies ProposeProjectResult);
+    }
+    if (pathname === SETTINGS_CONNECTOR_PATH) {
+      const result = await proposeConnector(deps, parseConnectorEdit(raw));
+      // As for the project settings: the PR must show on the next read.
       if (result.outcome === "proposed" || result.outcome === "reused") forgetSettingsPrs();
       return json(result satisfies ProposeProjectResult);
     }

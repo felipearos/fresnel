@@ -18,3 +18,5 @@ __pycache__/
 /dashboard/remote/dist/
 # The demo's static build (dashboard/demo/build.ts).
 /dashboard/demo/dist/
+# The landing page's static build (dashboard/site/vite.config.ts).
+/dashboard/site/dist/

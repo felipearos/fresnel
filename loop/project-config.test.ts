@@ -14,7 +14,7 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -545,6 +545,22 @@ describe("the exports ralph.sh evals", () => {
     expect(() => parseProjectConfig(JSON.stringify({ ...LOGGD, merge: "never" }))).toThrow("'merge' must be 'loop' or 'human'");
   });
 
+  it("exports the host lease's Buildkite fence, empty when the project names none (#90)", () => {
+    const fence = (config: object) =>
+      evalIn(exportLines(parseProjectConfig(JSON.stringify(config)), "/work/loggd"), 'printf "%s|%s" "$RALPH_HOST_LEASE_BUILDKITE_ORG" "$RALPH_HOST_LEASE_BUILDKITE_QUEUES"');
+    expect(fence(LOGGD)).toBe("|");
+    expect(fence({ ...LOGGD, hostLease: { buildkite: { org: "acme-org", queues: ["acme", "acme-migrate"] } } })).toBe("acme-org|acme acme-migrate");
+    expect(fence({ ...LOGGD, hostLease: {} })).toBe("|");
+    const refused = (hostLease: unknown, why: string) =>
+      expect(() => parseProjectConfig(JSON.stringify({ ...LOGGD, hostLease }))).toThrow(why);
+    refused("on", "'hostLease' must be an object");
+    refused({ github: {} }, "unknown key 'hostLease.github'");
+    refused({ buildkite: { org: "acme-org", queues: [] } }, "'hostLease.buildkite.queues' must be a non-empty array");
+    refused({ buildkite: { org: "acme-org", queues: ["two words"] } }, "'hostLease.buildkite.queues' must be a non-empty array");
+    refused({ buildkite: { org: "", queues: ["acme"] } }, "'hostLease.buildkite.org' must be a Buildkite organization slug");
+    refused({ buildkite: { org: "acme-org", queues: ["acme"], token: "x" } }, "unknown key 'hostLease.buildkite.token'");
+  });
+
   it("accepts the three merge methods, refuses anything else, and leaves an undeclared one absent (#51)", () => {
     const method = (config: object) => evalIn(exportLines(parseProjectConfig(JSON.stringify(config)), "/work/loggd"), 'printf "%s" "$RALPH_MERGE_METHOD"');
     expect(parseProjectConfig(JSON.stringify(LOGGD)).mergeMethod).toBeUndefined();
@@ -709,6 +725,8 @@ describe("the exports ralph.sh evals", () => {
       "RALPH_PROJECT_PLUGINS",
       "RALPH_TRACKER_KIND",
       "RALPH_TRACKER_KEY",
+      "RALPH_HOST_LEASE_BUILDKITE_ORG",
+      "RALPH_HOST_LEASE_BUILDKITE_QUEUES",
       "RALPH_GATE_TEST",
       "RALPH_GATE_TYPECHECK",
       "RALPH_GATE_BUILD",
@@ -1205,6 +1223,105 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(garbled.stderr).toMatch(/^project-config: /);
 
     expect(run(root, "--set-project", "--role", "triager", "--at", "base").status).toBe(2);
+  });
+
+  it("editConnectors sets a linear tracker block at the end, and replaces it in its place", () => {
+    const linear = { kind: "linear", team: "AND", workspace: "exampleorg" };
+    const added = editConnectors(loggdText, { tracker: linear });
+    expect(JSON.parse(added)).toEqual({ ...LOGGD, tracker: linear });
+    expect(Object.keys(JSON.parse(added)).at(-1)).toBe("tracker");
+    const jira = { kind: "jira", site: "example.atlassian.net", project: "OA" };
+    const replaced = JSON.parse(editConnectors(added, { tracker: jira }));
+    expect(replaced.tracker).toEqual(jira);
+    expect(Object.keys(replaced)).toEqual(Object.keys(JSON.parse(added)));
+  });
+
+  it("editConnectors merges a tracker of the same kind, keeping hand-set keys and states", () => {
+    const handSet = {
+      kind: "linear",
+      team: "AND",
+      workspace: "exampleorg",
+      scopeLabel: "acme-scope",
+      states: { claimed: "In Progress", done: "Done", review: "In Review", canceled: "Canceled" },
+    };
+    const text = `${JSON.stringify({ ...LOGGD, tracker: handSet }, null, 2)}\n`;
+    const merged = JSON.parse(editConnectors(text, { tracker: { kind: "linear", team: "OPS", workspace: "exampleorg", states: { claimed: "Doing", done: "Shipped" } } }));
+    expect(merged.tracker).toEqual({
+      kind: "linear",
+      team: "OPS",
+      workspace: "exampleorg",
+      scopeLabel: "acme-scope",
+      states: { claimed: "Doing", done: "Shipped", review: "In Review", canceled: "Canceled" },
+    });
+    // No states in either block: none appear.
+    const bare = `${JSON.stringify({ ...LOGGD, tracker: { kind: "linear", team: "AND", workspace: "exampleorg" } }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(bare, { tracker: { kind: "linear", team: "OPS", workspace: "exampleorg" } })).tracker).toEqual({
+      kind: "linear",
+      team: "OPS",
+      workspace: "exampleorg",
+    });
+    // Another kind is a new tracker: the hand-set keys go with the old one.
+    const jira = { kind: "jira", site: "example.atlassian.net", project: "OA" };
+    expect(JSON.parse(editConnectors(text, { tracker: jira })).tracker).toEqual(jira);
+  });
+
+  it("editConnectors removes the tracker block on null, falling back to GitHub issues", () => {
+    const withTracker = `${JSON.stringify({ ...LOGGD, tracker: { kind: "linear", team: "AND", workspace: "exampleorg" } }, null, 2)}\n`;
+    const removed = editConnectors(withTracker, { tracker: null });
+    expect(JSON.parse(removed)).toEqual(LOGGD);
+    expect(parseProjectConfig(removed).tracker).toEqual({ kind: "github" });
+  });
+
+  it("editConnectors switches doppler to none, keeping withhold and dropping project and config", () => {
+    const edited = JSON.parse(editConnectors(loggdText, { secrets: { runner: "none" } }));
+    expect(edited.secrets).toEqual({ runner: "none", withhold: LOGGD.secrets.withhold });
+    expect({ ...edited, secrets: LOGGD.secrets }).toEqual(LOGGD);
+  });
+
+  it("editConnectors switches none to doppler, keeping withhold", () => {
+    const none = editConnectors(loggdText, { secrets: { runner: "none" } });
+    const edited = JSON.parse(editConnectors(none, { secrets: { runner: "doppler", project: "acme-web", config: "prd" } }));
+    expect(edited.secrets).toEqual({ runner: "doppler", project: "acme-web", config: "prd", withhold: LOGGD.secrets.withhold });
+  });
+
+  it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets; got {}");
+    expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
+    expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
+      "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
+    );
+    expect(() => editConnectors(loggdText, { secrets: { runner: "none", project: "x" } })).toThrow("unknown key 'secrets.project' for runner 'none'");
+  });
+
+  it("--set-connector prints the ref's config with the stdin values, and refuses a bad edit", () => {
+    const root = repoAt(LOGGD);
+    const set = (input: string, ...args: string[]) =>
+      spawnSync(bun, [cli, "--set-connector", ...args], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
+    const values = { tracker: { kind: "linear", team: "AND", workspace: "exampleorg" }, secrets: { runner: "none" } };
+    const edited = set(JSON.stringify(values), "--at", "base");
+    expect(edited.status).toBe(0);
+    expect(edited.stdout).toBe(editConnectors(loggdText, values));
+
+    const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets; refused 'owner'");
+
+    expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
+  });
+
+  it("--set-connector refuses a secrets edit that sets withhold, so the stored list stays", () => {
+    const root = repoAt(LOGGD);
+    const set = (input: string) =>
+      spawnSync(bun, [cli, "--set-connector", "--at", "base"], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
+    const emptied = set(JSON.stringify({ secrets: { runner: "none", withhold: [] } }));
+    expect(emptied.status).toBe(1);
+    expect(emptied.stdout).toBe("");
+    expect(emptied.stderr).toContain("the connector values never set 'secrets.withhold'; it is carried over");
+    const kept = set(JSON.stringify({ secrets: { runner: "none" } }));
+    expect(kept.status).toBe(0);
+    expect(JSON.parse(kept.stdout).secrets).toEqual({ runner: "none", withhold: LOGGD.secrets.withhold });
   });
 
   it("--add-loop refuses a ref whose config names no loops", () => {

@@ -42,6 +42,12 @@
  *                                               `refuseFiles` and/or
  *                                               `worktreeSetup` set from the
  *                                               JSON object on stdin
+ *   bun project-config.ts --set-connector       the config file with the
+ *                                               `tracker` block set or
+ *                                               removed (null) and/or the
+ *                                               `secrets` runner switched
+ *                                               (its `withhold` kept), from
+ *                                               the JSON object on stdin
  *   bun project-config.ts --connect-verifier [--loop <name>]
  *                                               the config file with a new
  *                                               `verifier` block made of the
@@ -55,7 +61,7 @@
  *                                               false (refused when there is
  *                                               no block or it is already off)
  *
- * `--json`, `--add-loop`, `--remove-loop`, `--set-verifier`, `--set-sentinel`, `--connect-*`, `--disconnect-sentinel` and `--set-project` take
+ * `--json`, `--add-loop`, `--remove-loop`, `--set-verifier`, `--set-sentinel`, `--connect-*`, `--disconnect-sentinel`, `--set-project` and `--set-connector` take
  * `--at <ref>` to read the config committed at a git ref (`git show <ref>:.ralph/config.json`) instead
  * of the working tree's: the roster the base branch holds, which is what a
  * roster PR edits and what a new loop waits to appear in. A roster edit prints
@@ -124,6 +130,16 @@ export interface ProjectConfig {
    * reviews every config change. Roster and Settings edits are PRs either way.
    */
   configChanges?: "commit" | "pr";
+  /**
+   * The host lease's CI fence (#90, `claims/buildkite-fence.ts`). With
+   * `buildkite`, a lease pauses this project's Buildkite agents — every
+   * connected agent tagged `queue=<one of queues>` in organization `org` —
+   * while it drains and holds, and drains on their running jobs rather than
+   * on the pending checks. It needs `RALPH_HOST_LEASE_BUILDKITE_TOKEN`
+   * (read_agents + write_agents) in the secrets scope; without either, the
+   * lease drains on the checks as before.
+   */
+  hostLease?: { buildkite?: { org: string; queues: string[] } };
   /**
    * Whether this project's eval trials' patches may leave the host (#825).
    * A trial's patch is the project's code, so off (the default, read as
@@ -841,7 +857,7 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover"] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover"] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1059,6 +1075,8 @@ export function validateProjectConfig(raw: unknown): string[] {
       }
     }
   }
+
+  if ("hostLease" in raw) problems.push(...hostLeaseProblems(raw.hostLease));
 
   if ("learnings" in raw && raw.learnings !== false) {
     if (!isObject(raw.learnings)) {
@@ -2917,6 +2935,32 @@ export function rosterEntries(loops: readonly LoopEntry[]): RosterEntry[] {
   );
 }
 
+/** A Buildkite slug: an organization or a queue tag value. */
+const BUILDKITE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** Every problem with a `hostLease` block (#90). */
+export function hostLeaseProblems(value: unknown): string[] {
+  if (!isObject(value)) return ["'hostLease' must be an object"];
+  const problems: string[] = [];
+  for (const key of Object.keys(value)) {
+    if (key !== "buildkite") problems.push(`unknown key 'hostLease.${key}'`);
+  }
+  if (!("buildkite" in value)) return problems;
+  const buildkite = value.buildkite;
+  if (!isObject(buildkite)) return [...problems, "'hostLease.buildkite' must be an object with 'org' and 'queues'"];
+  for (const key of Object.keys(buildkite)) {
+    if (key !== "org" && key !== "queues") problems.push(`unknown key 'hostLease.buildkite.${key}'`);
+  }
+  if (!(typeof buildkite.org === "string" && BUILDKITE_SLUG.test(buildkite.org))) {
+    problems.push("'hostLease.buildkite.org' must be a Buildkite organization slug");
+  }
+  const queues = buildkite.queues;
+  if (!Array.isArray(queues) || queues.length === 0 || !queues.every((queue) => typeof queue === "string" && BUILDKITE_SLUG.test(queue))) {
+    problems.push("'hostLease.buildkite.queues' must be a non-empty array of agent queue names");
+  }
+  return problems;
+}
+
 /** Parse and validate config text, or throw with every problem listed. */
 export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH): ProjectConfig {
   let raw: unknown;
@@ -3010,6 +3054,9 @@ export function exportLines(config: ProjectConfig, root: string, id: string = cu
     `export RALPH_TRACKER_KIND=${shellQuote(config.tracker.kind)}`,
     // The team or project key Linear and Jira identifiers start with; empty on GitHub.
     `export RALPH_TRACKER_KEY=${shellQuote(trackerKey(config.tracker) ?? "")}`,
+    // Empty when the project names no fence: the host lease drains on the checks (#90).
+    `export RALPH_HOST_LEASE_BUILDKITE_ORG=${shellQuote(config.hostLease?.buildkite?.org ?? "")}`,
+    `export RALPH_HOST_LEASE_BUILDKITE_QUEUES=${shellQuote((config.hostLease?.buildkite?.queues ?? []).join(" "))}`,
   ];
   const gates = Object.keys(config.gates);
   for (const name of gates) lines.push(`export ${gateVar(name)}=${shellQuote(config.gates[name]!)}`);
@@ -3276,6 +3323,89 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
   return next;
 }
 
+/**
+ * The keys the dashboard's Connectors page may edit, and only through
+ * `--set-connector` (`editConnectors`): which tracker the project reads its
+ * issues from, and which secrets manager injects its environment. Kept out of
+ * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
+ * what a loop can reach; the Connectors page edits them here, and the change
+ * still lands only as a config PR a person merges.
+ */
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets"];
+
+/**
+ * The config file with the `tracker` and/or `secrets` block set from
+ * `values`. `tracker: null` removes the key, so the project falls back to
+ * GitHub issues; a tracker object of the existing block's kind merges onto it
+ * (states too), one of another kind replaces the whole block, in its place
+ * when there was one, at the end otherwise. A `secrets` value names the runner and
+ * its own keys; the existing block's `withhold` is carried over (the
+ * Connectors page switches the manager, not which secrets the model never
+ * sees), and the old runner's keys the new one does not allow are dropped.
+ * Validated as a whole, so a bad block throws with the read's own message.
+ */
+export function editConnectors(text: string, values: unknown, source = CONFIG_RELATIVE_PATH): string {
+  parseProjectConfig(text, source);
+  if (!isObject(values)) throw new ProjectConfigError(`the connector values must be an object; got ${JSON.stringify(values)}`);
+  const keys = Object.keys(values);
+  // An empty edit would open a config PR that changes nothing.
+  if (keys.length === 0) throw new ProjectConfigError(`the connector values must set ${CONNECTOR_EDIT_KEYS.join(" or ")}; got {}`);
+  const refused = keys.filter((key) => !CONNECTOR_EDIT_KEYS.includes(key));
+  if (refused.length > 0) {
+    throw new ProjectConfigError(
+      `the connector values may only set ${CONNECTOR_EDIT_KEYS.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`,
+    );
+  }
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  let next: Record<string, unknown> = { ...raw };
+  if ("tracker" in values) {
+    if (values.tracker === null) {
+      const { tracker: _removed, ...rest } = next;
+      next = rest;
+    } else {
+      // Re-adding the tracker the project already reads merges onto the block:
+      // the Connectors form edits only the kind, team/project, workspace/site,
+      // states.claimed/done and scopeLabel, so a hand-set `scopeLabel`,
+      // `states.review` or `states.canceled` must survive a reconnect. A
+      // different kind is a new tracker and replaces the block whole.
+      const existing = raw.tracker;
+      const incoming = values.tracker;
+      if (isObject(existing) && isObject(incoming) && existing.kind === incoming.kind) {
+        const merged: Record<string, unknown> = { ...existing, ...incoming };
+        if (isObject(existing.states) || isObject(incoming.states)) {
+          merged.states = {
+            ...(isObject(existing.states) ? existing.states : {}),
+            ...(isObject(incoming.states) ? incoming.states : {}),
+          };
+        }
+        next.tracker = merged;
+      } else {
+        next.tracker = incoming;
+      }
+    }
+  }
+  if ("secrets" in values) {
+    const secrets = values.secrets;
+    if (!isObject(secrets)) throw new ProjectConfigError(`'secrets' must be an object; got ${JSON.stringify(secrets)}`);
+    // The new block is built from the runner's own keys alone, so the old
+    // runner's keys (doppler's project/config, dotenv's file) cannot survive a
+    // switch; a key the new runner does not allow is the read's to refuse.
+    // `withhold` is the operator's hand-kept list of what the runner must not
+    // hand the agents: a connector edit never sets it, so it cannot empty it.
+    if ("withhold" in secrets) throw new ProjectConfigError("the connector values never set 'secrets.withhold'; it is carried over");
+    const block: Record<string, unknown> = { ...secrets };
+    const existing = isObject(raw.secrets) ? raw.secrets : {};
+    // The read requires the list. A valid config always carries one today
+    // (`secrets` is a required key), but should a block ever arrive without
+    // it, start empty rather than refuse the connection.
+    block.withhold = Array.isArray(existing.withhold) ? existing.withhold : [];
+    next.secrets = block;
+  }
+  const result = `${JSON.stringify(next, null, 2)}\n`;
+  parseProjectConfig(result, source);
+  return result;
+}
+
 function main(argv: string[]): number {
   const mode = argv[0];
   const atIndex = argv.indexOf("--at");
@@ -3291,6 +3421,8 @@ function main(argv: string[]): number {
   const disconnectSentinelMode = mode === "--disconnect-sentinel";
   // Likewise the Settings form's project values and gates.
   const setProject = mode === "--set-project";
+  // And the Connectors page's tracker and secrets blocks.
+  const setConnector = mode === "--set-connector";
   // Three questions about one loop, answered from the same roster lookup: which
   // role it holds, which intake gate that role declares, and how long that
   // gate waits between polls. The callers ask rather than derive, so the
@@ -3308,17 +3440,18 @@ function main(argv: string[]): number {
         `--add-loop <name> [--role <${ROLES.join("|")}>] [--at <ref>] | --remove-loop <name> [--at <ref>] | ` +
         "--set-verifier [--at <ref>] (rules JSON on stdin) | --set-sentinel [--at <ref>] (rules JSON on stdin) | " +
         "--connect-verifier [--loop <name>] [--at <ref>] (connection JSON on stdin) | --connect-sentinel [--loop <name>] [--at <ref>] (connection JSON on stdin) | " +
-        "--disconnect-sentinel [--at <ref>] | --set-project [--at <ref>] (values JSON on stdin)",
+        "--disconnect-sentinel [--at <ref>] | --set-project [--at <ref>] (values JSON on stdin) | " +
+        "--set-connector [--at <ref>] (values JSON on stdin)",
     );
     return 2;
   };
-  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject && !connectVerifierMode && !connectSentinelMode && !disconnectSentinelMode) return usage();
+  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject && !setConnector && !connectVerifierMode && !connectSentinelMode && !disconnectSentinelMode) return usage();
   if (ref === undefined || (ref !== null && (mode === "--export" || roleOf !== undefined))) return usage();
   if ((edit !== undefined && edit.startsWith("--")) || (roleOf !== undefined && roleOf.startsWith("--"))) return usage();
   if (role === undefined || (role !== null && (mode !== "--add-loop" || role.startsWith("--")))) return usage();
   const root = projectRoot();
   try {
-    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject || connectVerifierMode || connectSentinelMode || disconnectSentinelMode) {
+    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject || setConnector || connectVerifierMode || connectSentinelMode || disconnectSentinelMode) {
       const source = ref === null ? join(root, CONFIG_RELATIVE_PATH) : `${ref}:${CONFIG_RELATIVE_PATH}`;
       const text = ref === null ? readFileSync(source, "utf8") : readProjectConfigAt(root, ref);
       if (connectVerifierMode || connectSentinelMode) {
@@ -3335,6 +3468,8 @@ function main(argv: string[]): number {
         process.stdout.write(editSentinel(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setProject) {
         process.stdout.write(editProject(text, JSON.parse(readFileSync(0, "utf8")), source));
+      } else if (setConnector) {
+        process.stdout.write(editConnectors(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (edit === undefined) {
         console.log(JSON.stringify(parseProjectConfig(text, source), null, 2));
       } else {

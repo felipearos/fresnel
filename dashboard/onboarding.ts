@@ -70,6 +70,7 @@ import {
   type SetupValidation,
   type TrackerConnectReport,
   type TrackerConnectRequest,
+  type TrackerRemoveResult,
   type TrackerSaveResult,
 } from "./contracts";
 import {
@@ -129,6 +130,8 @@ export interface Onboarding {
   testTracker(project: ProjectView, request: unknown): Promise<TrackerConnectReport>;
   /** Store the token on this host for the project's loops, once it has tested good. */
   saveTracker(project: ProjectView, request: unknown): Promise<TrackerSaveResult>;
+  /** Delete the project's stored Linear/Jira credential from this host (#161); `removed` is false when there was none. */
+  removeTracker(project: ProjectView): Promise<TrackerRemoveResult>;
   /** What the host's secrets manager (Doppler) is signed in to, and its projects and configs. */
   testSecrets(project: ProjectView, request: unknown): Promise<SecretsConnectReport>;
 }
@@ -713,9 +716,68 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       checked.kind === "linear"
         ? { kind: "linear", apiKey: checked.apiKey }
         : { kind: "jira", email: checked.email, apiToken: checked.apiToken };
-    const saved = await connect(SURFACE.tracker.connectSave(project.id), credential);
+    // With no checkout config yet (project setup) nothing on this host reads
+    // the stored credential, so the operator may switch the tracker they
+    // are choosing; once a config exists (readable or not) the
+    // one-credential guard holds.
+    let absent = false;
+    try {
+      absent = readCheckoutConfig(project) === null;
+    } catch {
+      // An unreadable config is a present one: keep the guard.
+    }
+    const saved = await connect(SURFACE.tracker.connectSave(project.id, absent), credential);
     if (saved.ok !== true) throw new OnboardingError(422, "TrackerRefused", String(saved.message ?? "the credential was not saved"));
     return { saved: true };
+  };
+
+  /**
+   * The project's checkout config as parsed JSON, or null when the file does
+   * not exist (a project still in setup). Throws on any other failure to read
+   * or parse it: keeping a token is safe, deleting one a loop still reads is not.
+   */
+  const readCheckoutConfig = (project: ProjectView): { config: unknown } | null => {
+    try {
+      return { config: JSON.parse(readFileSync(join(project.path, CONFIG_FILE), "utf8")) };
+    } catch (error) {
+      if (isRecord(error) && error.code === "ENOENT") return null;
+      throw new OnboardingError(
+        422,
+        "TrackerRefused",
+        `the project's checkout config could not be read (${error instanceof Error ? error.message : String(error)}), so the stored credential is kept`,
+      );
+    }
+  };
+
+  /**
+   * The Linear or Jira tracker the project's checkout config still names, or
+   * null when it names neither. The base branch may be off it already while
+   * the checkout (and every loop not restarted since) still reads it.
+   * Null too when the checkout has no config at all: no loop reads a tracker
+   * from it. Throws when the config exists but cannot be read.
+   */
+  const checkoutTracker = (project: ProjectView): "Linear" | "Jira" | null => {
+    const read = readCheckoutConfig(project);
+    if (read === null) return null;
+    const config = read.config;
+    const tracker = isRecord(config) ? config.tracker : undefined;
+    const kind = isRecord(tracker) ? tracker.kind : undefined;
+    return kind === "linear" ? "Linear" : kind === "jira" ? "Jira" : null;
+  };
+
+  // Nothing to test first: removing a credential sends none.
+  const removeTracker = async (project: ProjectView): Promise<TrackerRemoveResult> => {
+    const reads = checkoutTracker(project);
+    if (reads !== null) {
+      throw new OnboardingError(
+        422,
+        "TrackerRefused",
+        `the project's checkout still reads ${reads}: pull its base branch and restart the loops, then Disconnect again`,
+      );
+    }
+    const answer = await connect(SURFACE.tracker.connectRemove(project.id), {});
+    if (answer.ok !== true) throw new OnboardingError(422, "TrackerRefused", String(answer.message ?? "the credential was not removed"));
+    return { removed: answer.removed === true };
   };
 
   /**
@@ -763,7 +825,7 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
     return { ...listed, configs: configNames };
   };
 
-  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, testSecrets };
+  return { addLocal, addFromGithub, sources, githubRepos, pickFolder, status, defaults, validate, submit, testTracker, saveTracker, removeTracker, testSecrets };
 }
 
 /** The connector's request, refused with the field at fault; the token itself is never quoted. */

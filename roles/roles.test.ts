@@ -241,7 +241,17 @@ describe("the role descriptors", () => {
       for (const secret of named) {
         expect(secret.name).toMatch(/^[A-Z][A-Z0-9_]*$/);
         expect(secret.targets.length, `${secret.name} goes nowhere`).toBeGreaterThan(0);
-        for (const target of secret.targets) expect(["iteration", "gate"]).toContain(target);
+        for (const target of secret.targets) expect(["iteration", "gate", "host-lease"]).toContain(target);
+      }
+      // The agent-pause token goes with AWAIT_HOST and nowhere else (#90): a
+      // role that cannot ask for the host has no use for it, and one that can
+      // must not lose the fence.
+      const declares = named.some((secret) => secret.name === "RALPH_HOST_LEASE_BUILDKITE_TOKEN");
+      expect(declares, role).toBe(roleDescriptor(role).sigils.includes("AWAIT_HOST"));
+      for (const secret of named) {
+        if (secret.targets.includes("host-lease")) {
+          expect(secret).toEqual({ name: "RALPH_HOST_LEASE_BUILDKITE_TOKEN", check: "claims/buildkite-fence.ts --check-token", targets: ["host-lease"] });
+        }
       }
     }
     // A coder's gate is the frontier, which asks GitHub: it acts with nothing,
@@ -251,7 +261,10 @@ describe("the role descriptors", () => {
     // moved: an iteration without it explains a red check worse.
     expect(roleDescriptor("coder").secrets).toEqual({
       manager: true,
-      named: [{ name: "RALPH_BUILDKITE_READ_TOKEN", check: "ci/bk-log.ts --check-token", targets: ["iteration"] }],
+      named: [
+        { name: "RALPH_BUILDKITE_READ_TOKEN", check: "ci/bk-log.ts --check-token", targets: ["iteration"] },
+        { name: "RALPH_HOST_LEASE_BUILDKITE_TOKEN", check: "claims/buildkite-fence.ts --check-token", targets: ["host-lease"] },
+      ],
     });
     // A triager touches no application code, so it is given no environment at
     // all. Its one named credential is the Jira token, and only its gate holds

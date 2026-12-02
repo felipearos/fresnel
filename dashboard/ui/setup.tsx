@@ -54,7 +54,7 @@ import {
   type SetupForm,
   type TrackerDraft,
 } from "./onboarding-model";
-import { SecretsSection } from "./secrets-section";
+import { SecretsSlotSection, TrackerSlotSection } from "./setup-connectors";
 import {
   addCheck,
   addLoop,
@@ -77,7 +77,6 @@ import {
   type SectionId,
   type SectionStatus,
 } from "./setup-form-model";
-import { TrackerSection } from "./tracker-connector";
 import { useSetupDefaults } from "./use-reads";
 
 /** How long after the last edit the config is checked again. */
@@ -628,12 +627,12 @@ function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; 
           >
             <RepositorySection form={form} detected={detected} edit={edit} problems={problems} />
             <LoopsSection form={form} view={view} baseBranch={base} edit={edit} problems={problems} />
-            <TrackerSection draft={tracker} onDraft={setTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
+            <TrackerSlotSection draft={tracker} onDraft={setTracker} saved={trackerSaved} onSaved={setTrackerSaved} repo={form.repo}>
               <SectionProblems problems={problems} id="tracker" />
-            </TrackerSection>
-            <SecretsSection form={form} edit={edit} envFiles={view?.envFiles ?? []}>
+            </TrackerSlotSection>
+            <SecretsSlotSection form={form} edit={edit} envFiles={view?.envFiles ?? []}>
               <SectionProblems problems={problems} id="secrets" />
-            </SecretsSection>
+            </SecretsSlotSection>
 
             {general.length > 0 && (
               <Alert variant="destructive">

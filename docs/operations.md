@@ -85,6 +85,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `requiredChecks`, `gates` | the project's merge checks and local gate commands |
 | `merge` | optional; `loop` (default) or `human`. With `human` the loop never merges: a green PR with no open thread is handed to a person (`tracker/tracker.ts handoff`: claim off, `ready-for-agent` off, `<loop>-done` on ticket and PR, the ticket moved to `tracker.states.review` when named), and the orchestrator is denied `gh pr merge`. A person takes `<loop>-done` off the PR to hand it back |
 | `mergeMethod` | optional; how a PR the loop merges lands (#51). `mergify`: the loop comments `@mergifyio queue` (`@mergifyio requeue` to re-queue) and the wait reads Mergify's `queued` label. `github-queue`: GitHub's native merge queue, entered with `gh pr merge <pr>` and read from the PR's `isInMergeQueue`. `direct`: no queue; the loop runs `gh pr merge <pr> --squash` once the required checks are green and the wait returns once it has merged. Absent: today's path, the enqueue and re-queue commands from the prompt fragment's `ENQUEUE`/`REQUEUE` sections and the wait on Mergify's label. A project that declares a method drops those two fragment sections, or the prompt carries the command twice. Exported as `RALPH_MERGE_METHOD` |
+| `hostLease` | optional; `{ "buildkite": { "org", "queues" } }`. The Buildkite organization and agent queue tags a host lease pauses while it drains and holds, so CI the loops did not start (a merge queue) cannot keep the host busy (#90; see the host lease under "Commands" below). Needs `RALPH_HOST_LEASE_BUILDKITE_TOKEN`; without the block or the token the lease drains on the checks |
 | `configChanges` | optional; `commit` (default) or `pr`. How the dashboard's Sentinel and Verifier sheets save a rules edit: `commit` pushes the validated config straight onto `baseBranch` as a fast-forward (and opens a config PR instead when that push is refused — a protected branch, a race, the network); `pr` always opens a config PR. Roster and Settings edits are PRs either way |
 | `relayEvalPatches` | optional; `false` (default) or `true`. Off: a trial's patch is read on the host only — the bridge pushes no patch and the remote Evals tab offers no Patch link. On: the bridge pushes the newest trials' patches (each cut at 256 KiB, 768 KiB in all; older trials beyond that open only locally) through the scrubber to the hosted store, and the remote page opens them. Turning it off withdraws them only when the bridge next reads the key (minutes while the bridge runs); it does not purge the store. The same flag decides whether the Test set's snapshot carries each case's curation `reason` and `notes` (#856); off, the remote Test set shows titles, tags and grader kinds only. For a project whose code may leave the host |
 | `evalSuggestionWeights` | optional; an object overriding the Evals Suggestions ranker's weights (#858): any of `blocked`, `parked`, `reverted`, `reviewRounds`, `doctor`, `slow`, `finishedByPerson`, plus the thresholds `reviewRoundsThreshold` (default 2 reviews) and `slowHours` (default 24), each a number >= 0. A key left out keeps the default; an unknown key is refused |
@@ -121,6 +122,14 @@ commit; the Settings page runs it to open a config pull request
 echo '{ "baseBranch": "dev" }' |
   bun ~/ralph/loop/project-config.ts --set-project --at origin/main
 ```
+
+`tracker` and `secrets` are not among them: they decide what a loop can
+reach. The Connectors page changes them through `--set-connector` instead
+(#161), which reads `{ "tracker": <block> | null }` and/or `{ "secrets": {
+"runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
+`file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
+sets `withhold` itself is refused); `null` removes
+the tracker block. It too lands only as a config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
@@ -169,13 +178,36 @@ one Jira project (felipearos/ralph#330). Pull requests, checks and branches stay
 on GitHub whatever the tracker; only the tickets move.
 
 **Connect it from the dashboard.** In the project's setup form, the Tracker
-section takes the token (a Linear personal API key, or a Jira site, account
+section lists the issue tracker's connector cards (GitHub issues, Linear,
+Jira, and Local shown but not chosen); choosing Linear or Jira opens its form,
+the same one the Connectors page's Add connector modal draws (#161). It takes
+the token (a Linear personal API key, or a Jira site, account
 email and API token). **Connect** tests it and, once the tracker accepts it,
 stores it on this machine in the same step. Pick the team or project (the only
 one the token sees is picked for you), the state a claim moves to and the
 state a finished ticket moves to (preselected to `In Progress` and `Done` when
 the tracker has them), and an optional scope label; the `tracker` block goes
-into `.ralph/config.json` through the setup PR:
+into `.ralph/config.json` through the setup PR. On a project already set up,
+the Connectors page connects Linear or Jira the same way and opens a config PR
+(`ralph-roster/project-settings-*`) writing only the `tracker` block;
+reconnecting the tracker the project already reads merges onto its block, so
+a hand-set `scopeLabel`, `states.review` or `states.canceled` survives. Its
+Disconnect opens the PR removing the block (back to GitHub issues) and keeps
+the stored credential while that PR is open, since running loops still read
+the tracker: once it merges, restart the loops and Disconnect again, and with
+the base branch already off Linear and Jira and the project's checkout
+config pulled off it too (a checkout that still names Linear or Jira, or
+whose config cannot be read, keeps the credential) it deletes the credential
+(`tracker/tracker.ts connect-remove --project <id>`). A chosen card whose
+credential is missing offers Disconnect as well as Add, and a Linear or Jira
+card the config no longer names whose credential is still stored offers
+Disconnect, so a leftover token can be removed. A project keeps one tracker
+credential, so switching between Linear and Jira means disconnecting the one
+first, whether it is connected or only stored (a setup PR still open):
+the other's Add waits, and `connect-save` refuses to store one kind over a
+valid credential of the other (a same-kind save rotates the token). Project
+setup, before the checkout has a `.ralph/config.json`, may switch it: nothing
+reads the stored credential yet, so its save runs `connect-save --replace`:
 
 ```json
 "tracker": { "kind": "linear", "team": "AND", "workspace": "exampleorg", "scopeLabel": "acme-backoffice" }
@@ -2474,6 +2506,32 @@ Stop sent to a loop parked behind a sibling's lease is read within a slice
 rather than after the lease.
 `bun ~/ralph/claims/host-lease.ts status` shows the holder and the queue.
 
+Holding the loops is not always enough to quiet the host. On 2026-12-01 a
+loggd lease drained for the full 5400 s because Mergify's merge queue kept
+batching PRs that were approved before the drain began, and every batch and
+every merge to the base started another ~45 min build (fresnel #90). Nothing a
+loop does starts those builds. A project whose CI runs on Buildkite agents on
+this host can therefore name them in `.ralph/config.json`:
+
+```json
+"hostLease": { "buildkite": { "org": "<buildkite-org>", "queues": ["<agent-queue>"] } }
+```
+
+With that and `RALPH_HOST_LEASE_BUILDKITE_TOKEN` in the secrets scope (see
+"The third token: the host lease's agent pause" below), a lease that starts
+draining pauses every connected agent tagged `queue=<one of queues>`
+(`claims/buildkite-fence.ts`). Its drain then waits for those agents to finish
+their running jobs, read twice in a row, instead of waiting for the checks:
+new builds queue up in Buildkite with their checks pending, and they run once
+the agents resume. `release`, a drain timeout or an error resumes only the
+agents this lease paused; an agent someone else had paused stays paused.
+Each pause carries a Buildkite-side timeout of the drain plus the grant plus
+an hour, so a supervisor that dies mid-lease cannot leave CI paused for longer
+than that. If the pause does not take on every agent (no agent on the queues,
+a refused token, Buildkite unreachable), the lease undoes it, logs why, and
+drains on the checks as before. Only the project's own queues are paused;
+other projects' agents on the same host keep running.
+
 All loops share one GitHub account, so the frontier keeps its request count
 flat: open issues arrive with their blockers in one paged GraphQL query, and
 the per-ticket reads that remain run `RALPH_FRONTIER_CONCURRENCY` (2) at a
@@ -2670,7 +2728,21 @@ still open it stores nothing and asks for that PR to merge or close first. A
 Sentry card the sentinel reads offers Disconnect (one only the verifier reads
 does not): it opens the PR switching the sentinel off and, once that PR is
 open, removes the stored token (`/api/connectors/remove`); a refused
-switch-off keeps the token. The catalog is
+switch-off keeps the token. Linear and Jira (#161) connect through the
+setup form's own tracker form (the credential stored on Connect), then open
+the config PR writing the `tracker` block (`POST /api/settings/connector`);
+Doppler connects through the host's `doppler login`, never a pasted token, and
+opens the PR writing the `secrets` runner. Their Disconnect opens the PR
+taking the block out, naming the card clicked (`from`) so a card the base
+branch has moved past is refused instead of taking out the new tracker or
+runner; for Linear and Jira the stored credential stays while the loops may
+still read it, and a Disconnect once both the base branch and the project's
+checkout read no Linear or Jira tracker removes it (`POST
+/api/setup/tracker/remove`). A card the config chooses but that is not
+connected shows Disconnect beside Add, as does a Linear or Jira the config no
+longer names whose credential is still stored; that stored credential also
+holds the other tracker's Add. A credential stored before
+#161 keeps working: it is the same file. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 
@@ -3180,7 +3252,7 @@ project.
 | `PRODUCTION_MIGRATIONS_DATABASE_URL` | Production audit belongs to CI/operators |
 | `SUPABASE_SERVICE_ROLE_KEY` | No Auth/Storage admin bypass needed |
 | `SELF_HOSTED_RUNNER_GH_PAT` | GitHub uses the CLI's own credential store |
-| `BUILDKITE_AGENT_TOKEN`, `BUILDKITE_API_TOKEN`, `BUILDKITE_OPERATOR_TOKEN`, `RENOVATE_TOKEN` | Infrastructure administration is outside the loop's task; the operator token can retry, cancel and start builds. CI logs are read with a separate, dedicated `RALPH_BUILDKITE_READ_TOKEN`, and the ci-doctor and the pr-medic re-run failed jobs with a second, gate-only `RALPH_BUILDKITE_RETRY_TOKEN` (see "Buildkite logs") |
+| `BUILDKITE_AGENT_TOKEN`, `BUILDKITE_API_TOKEN`, `BUILDKITE_OPERATOR_TOKEN`, `RENOVATE_TOKEN` | Infrastructure administration is outside the loop's task; the operator token can retry, cancel and start builds. CI logs are read with a separate, dedicated `RALPH_BUILDKITE_READ_TOKEN`, and the ci-doctor and the pr-medic re-run failed jobs with a second, gate-only `RALPH_BUILDKITE_RETRY_TOKEN`; the host lease pauses the project's agents with a third, `RALPH_HOST_LEASE_BUILDKITE_TOKEN`, that only its supervisor process holds (see "Buildkite logs") |
 
 It is a deny list: new secrets otherwise pass through. Review it when adding
 secrets. The secrets CLI stays authenticated on the host, so a claude
@@ -3368,6 +3440,22 @@ Without the token — or with one the check refuses — the doctor runs on natur
 reruns alone, exactly as it did before the exception existed. The
 `buildkite-retry` preflight check says which of the three states a start is in
 (available / stored but withheld / absent) and never denies.
+
+#### The third token: the host lease's agent pause
+
+`RALPH_HOST_LEASE_BUILDKITE_TOKEN` carries **exactly `read_agents` and
+`write_agents`** (`claims/buildkite-fence.ts --check-token` refuses anything
+wider or narrower). Every role that may end `AWAIT_HOST` (coder, ci-doctor,
+pr-medic) declares it with `targets: ["host-lease"]`: `ralph.sh` exports it
+only into the subshells that run `claims/host-lease.ts acquire` and
+`release`, and strips it from every iteration and gate like the retry
+token. **No model turn is handed it**, since it can stop CI taking jobs. It
+does nothing unless the project also names `hostLease.buildkite` in its
+config. Without it, a lease drains on the checks as it did before #90.
+
+```bash
+doppler secrets set RALPH_HOST_LEASE_BUILDKITE_TOKEN -p loggd-web -c dev
+```
 
 What the gate may then do with it is capped by code, not by instruction
 (`ci-doctor/retry.ts`): at most **one retry per candidate per 72-hour window**

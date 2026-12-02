@@ -1,12 +1,15 @@
 /**
- * The demo world (#99): seven fictional projects. `tiny-cli`, worked by one coder
+ * The demo world (#99): ten fictional projects. `tiny-cli`, worked by one coder
  * loop, `ralph`, simulated from a seed — and beside it four projects the crew
  * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by the
  * whole crew (#101), then the fleet at scale (`fleet.ts`, #102): `storefront`
  * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Then
  * `legacy-portal` (#103), the bad day the operator practises the loop controls
  * on: `bad-day.ts` replays it with the operator's commands applied, and
- * `bad-day-facts.ts` turns that replay into raw facts. Last `new-docs`
+ * `bad-day-facts.ts` turns that replay into raw facts. Then three laid out
+ * beside the clock rather than simulated: `kitchen-sink` (`showcase.ts`), the
+ * gallery holding every state the page can draw, and `night-batch` (asleep)
+ * and `status-page` (its setup PR open), both in `quiet.ts`. Last `new-docs`
  * (#104), a project not set up yet, and any project the operator adds
  * (`onboarding.ts`): each runs nothing until its setup.
  *
@@ -26,6 +29,7 @@
 import {
   PHASES,
   type CheckoutReport,
+  type CiWaitsView,
   type FrontierView,
   type IssueHistoryView,
   type JournalEntryView,
@@ -46,6 +50,9 @@ import { badDayFacts } from "./bad-day-facts";
 import { ACME_SHOP, crewFacts, type CrewSpec, type RosterChange } from "./crew";
 import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
 import { NEW_DOCS, NEW_DOCS_ID, addedSpec, needsSetupFacts } from "./onboarding";
+import { SHOWCASE_ID } from "./page-context";
+import { NIGHT_BATCH_ID, STATUS_PAGE_ID, nightBatchFacts, statusPageFacts } from "./quiet";
+import { showcaseFacts } from "./showcase";
 import {
   HISTORY_LIMIT,
   HOST,
@@ -92,7 +99,20 @@ export type DemoEdit =
   | { kind: "remove-agent"; at: number; project: string; name: string }
   | { kind: "start-agent"; at: number; project: string; name: string }
   | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
-  | { kind: "setup"; at: number; project: string };
+  | { kind: "setup"; at: number; project: string }
+  /**
+   * The operator marked `loop`'s alerts read (#105). `through` is SIMULATED ms,
+   * not the ISO the page sent: every read restamps the alerts against the real
+   * clock, so a stored ISO would drift off the alerts it covered. The world
+   * itself ignores it; the router folds it into the notification feeds.
+   */
+  | { kind: "mark-read"; at: number; project: string; loop: string; through: number }
+  /**
+   * The operator saved `project`'s lineup (#105): `view` is the project's view
+   * of `models.json` as the editor sent it. The crew ignores it; the router
+   * merges each project's views into the demo's seeded file at every read.
+   */
+  | { kind: "lineup"; at: number; project: string; view: Record<string, unknown> };
 
 export interface DemoProjectFacts {
   project: ProjectView;
@@ -104,6 +124,8 @@ export interface DemoProjectFacts {
   sleep: ProjectSleepView;
   /** The ci-doctor's raw ci-health store, as `foldCiHealth` reads it; null where no doctor runs. */
   ciStore: unknown | null;
+  /** How long iterations waited on CI and the merge queue, read from the loops' logs; absent where the demo has none to show. */
+  ciWaits?: CiWaitsView;
   /** Each roster loop's raw `.ralph/logs/notifications.jsonl` text, "" for a loop that raised nothing. */
   notifications: Record<string, string>;
   /** The sentinel's rules and issue store as its CLI prints them; null where no sentinel runs. */
@@ -239,7 +261,7 @@ export function elapsedOf(world: DemoWorld): number {
 const CREW_SPECS = [ACME_SHOP, STOREFRONT, POCKET, LEDGER_API] as const;
 
 /** Every demo project's id, in rail order, without replaying any of them. */
-export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID, NEW_DOCS_ID];
+export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID, SHOWCASE_ID, NIGHT_BATCH_ID, STATUS_PAGE_ID, NEW_DOCS_ID];
 
 /** A project that starts unset (#104): `new-docs` or one the operator added, with when it was added and how. */
 interface Onboarded {
@@ -370,9 +392,15 @@ export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoPro
     crewFacts(spec, world.seed, world.elapsedMs, nowMs, rosterChangesOf(world, spec.id)),
   );
   const badDay = wanted(BAD_DAY_ID) ? [legacyFacts(world, nowMs)] : [];
+  // Fixed facts beside the clock: the gallery of every state, the sleeping project and the one waiting on its setup PR.
+  const fixed = [
+    ...(wanted(SHOWCASE_ID) ? [showcaseFacts(nowMs)] : []),
+    ...(wanted(NIGHT_BATCH_ID) ? [nightBatchFacts(world.seed, nowMs)] : []),
+    ...(wanted(STATUS_PAGE_ID) ? [statusPageFacts(nowMs)] : []),
+  ];
   const onboarded = onboardedOf(world).filter((project) => wanted(project.spec.id)).map((project) => onboardedFacts(world, project, nowMs));
   const tiny = wanted(PROJECT_ID) ? [tinyFacts(world, nowMs)] : [];
-  return [...tiny, ...crew, ...badDay, ...onboarded];
+  return [...tiny, ...crew, ...badDay, ...fixed, ...onboarded];
 }
 
 /** `legacy-portal`'s facts: the bad day replayed with the operator's commands, its history and checkouts beside them. */

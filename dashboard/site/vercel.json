@@ -1,0 +1,14 @@
+{
+  "cleanUrls": true,
+  "redirects": [
+    { "source": "/factory", "destination": "https://fresnel-demo.vercel.app/factory", "permanent": true },
+    { "source": "/p/(.*)", "destination": "https://fresnel-demo.vercel.app/p/$1", "permanent": true },
+    { "source": "/(notifications|usage|backlog|ci|learnings|evals|ownership|reconciliation|labels|automations|connectors|settings|states|intake)", "destination": "https://fresnel-demo.vercel.app/$1", "permanent": true }
+  ],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
+}

@@ -30,9 +30,11 @@
  *                                           (--criteria: also its link and its acceptance criteria section)
  *   bun tracker.ts url <n>
  *   bun tracker.ts connect-test             stdin: {kind, token…, team|project?}; prints what the token can see
- *   bun tracker.ts connect-save --project <id>   stdin: the credential; writes it 0600 on this host
+ *   bun tracker.ts connect-save --project <id> [--replace]   stdin: the credential; writes it 0600 on this host
+ *                                           (--replace: over a stored credential of the other kind)
+ *   bun tracker.ts connect-remove --project <id> deletes that credential; {"ok":true,"removed":…}
  *
- * The two connect commands are the dashboard's Tracker connector (#338). They
+ * The connect commands are the dashboard's Tracker connector (#338). They
  * read the token from stdin, so it is in no argv and no log, and they need no
  * project checkout: the connector runs them before the project has a tracker.
  *
@@ -61,7 +63,7 @@ import { recordSpeedEvent, type RecordFields, type SpeedKind } from "../loop/spe
 import { loadProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { testConnection, parseConnectRequest } from "./connect";
-import { credentialProblem, writeCredential, type TrackerCredential } from "./credentials";
+import { credentialProblem, readCredential, removeCredential, writeCredential, type TrackerCredential } from "./credentials";
 import { createTracker } from "./index";
 import { TrackerIssueNotFoundError, TrackerUnavailableError, type Tracker } from "./types";
 
@@ -81,7 +83,8 @@ const USAGE = `usage:
   tracker.ts pr-ref <n> [--criteria]
   tracker.ts url <n>
   tracker.ts connect-test < request.json
-  tracker.ts connect-save --project <id> < credential.json`;
+  tracker.ts connect-save --project <id> [--replace] < credential.json
+  tracker.ts connect-remove --project <id>`;
 
 export interface CliDeps {
   /** The project's tracker; built from the checkout's config when omitted. */
@@ -449,7 +452,9 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
       }
       case "connect-save": {
         const project = takeFlag(args, "--project");
-        onlyPositional(args, 0, "connect-save takes --project <id> and the credential on stdin");
+        const replace = args.includes("--replace");
+        if (replace) args.splice(args.indexOf("--replace"), 1);
+        onlyPositional(args, 0, "connect-save takes --project <id> [--replace] and the credential on stdin");
         if (project === undefined) throw new UsageError("connect-save needs --project <id>");
         const credential = readJsonStdin(deps);
         const problem = credentialProblem(credential);
@@ -457,8 +462,34 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
           out(JSON.stringify({ ok: false, reason: "invalid", message: problem }));
           return EXIT.failed;
         }
+        // One tracker credential per project: saving one kind over a valid
+        // credential of the other would leave the loops (or the setup PR
+        // still open for it) without theirs. Rotating the same kind's token is fine.
+        // --replace is project setup's: with no config yet, nothing reads the
+        // stored credential and the operator is choosing the tracker.
+        const kind = (credential as TrackerCredential).kind;
+        const stored = readCredential(project, deps.env ?? process.env);
+        if (!replace && stored.status === "ok" && stored.credential.kind !== kind) {
+          const name = (id: string): string => (id === "jira" ? "Jira" : "Linear");
+          out(
+            JSON.stringify({
+              ok: false,
+              reason: "invalid",
+              message: `a ${name(stored.credential.kind)} credential is already stored for ${project}: disconnect ${name(stored.credential.kind)} first, this project keeps one tracker credential on this host`,
+            }),
+          );
+          return EXIT.failed;
+        }
         const path = writeCredential(project, credential as TrackerCredential, deps.env ?? process.env);
         out(JSON.stringify({ ok: true, path }));
+        return EXIT.ok;
+      }
+      case "connect-remove": {
+        const project = takeFlag(args, "--project");
+        onlyPositional(args, 0, "connect-remove takes --project <id>");
+        if (project === undefined) throw new UsageError("connect-remove needs --project <id>");
+        const { removed } = removeCredential(project, deps.env ?? process.env);
+        out(JSON.stringify({ ok: true, removed }));
         return EXIT.ok;
       }
       default:

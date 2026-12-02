@@ -158,6 +158,7 @@ function previewSetup(project: string, pathname: string, method: string): Respon
     });
   }
   if (pathname === "/api/setup/tracker/save") return json({ saved: true });
+  if (pathname === "/api/setup/tracker/remove") return json({ removed: false });
   if (pathname === "/api/setup/secrets/test") {
     return json({ ok: true, runner: "doppler", workplace: "acme", projects: ["backoffice", "pwa"], configs: ["dev", "stg", "prd"] });
   }

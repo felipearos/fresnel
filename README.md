@@ -5,6 +5,9 @@ its own. It takes a ticket, builds it, reviews it, gets it through CI and code
 review, and merges it. You decide what is worth building; the factory does the
 rest. Named after the Fresnel lens, which lets a lighthouse be seen for miles.
 
+**Website:** <https://fresnel-factory.vercel.app> · **Live demo:** <https://fresnel-demo.vercel.app>
+(a simulated factory in your browser, nothing to install)
+
 It has merged more than 1,250 tickets across three codebases since August 2026,
 this repository among them.
 
@@ -80,6 +83,10 @@ can live in GitHub, Linear or Jira, behind one `Tracker` interface
 ([`tracker/`](tracker/)).
 
 ## Try it
+
+The quickest look needs no install: [the demo](https://fresnel-demo.vercel.app)
+runs a simulated factory in the browser. The landing page at
+<https://fresnel-factory.vercel.app> is built from [`dashboard/site/`](dashboard/site/README.md).
 
 Prerequisites: Linux, [Bun](https://bun.sh) 1.4 or newer, and git.
 

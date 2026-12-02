@@ -3225,8 +3225,9 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     }, null, 2));
     git(source, "commit", "--quiet", "-am", "run under doppler");
 
-    // The manager, down at start: its first two calls — the startup read of
-    // the token and the preflight's first scope check — fail the way a login
+    // The manager, down at start: its first three calls — the startup reads of
+    // the coder's two named secrets (the read token, then the host lease's
+    // agent-pause token, #90) and the preflight's first scope check — fail the way a login
     // keyring still locked at boot does, and every later call answers. One
     // outage across every kind of call, counted in a file, so "later" is an
     // order of calls rather than a clock. `run` is a pass-through, so the
@@ -3243,7 +3244,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
       // mid-rewrite (PR #54's CI), and append-then-count gives a call the
       // file's length at its read, not its own position.
       'n=1; until ( set -C; : > "$st/doppler-call.$n" ) 2>/dev/null; do n=$((n + 1)); done',
-      `[ "$n" -le 2 ] && { echo ${JSON.stringify(locked)} >&2; exit 1; }`,
+      `[ "$n" -le 3 ] && { echo ${JSON.stringify(locked)} >&2; exit 1; }`,
       'case "$1 $2" in',
       '  "secrets get")',
       `    [ "$3" = RALPH_BUILDKITE_READ_TOKEN ] && { printf '%s' ${JSON.stringify(token)}; exit 0; }`,

@@ -7,7 +7,9 @@
  * `composeControlViews`, `readProjectHealth`, `foldCiHealth` over the
  * ci-doctor's raw store, `notificationFeed` and `mergeFeeds` over each loop's
  * raw notification lines), so the demo can only ever show what the real page
- * would. What the demo does not simulate is refused plainly
+ * would. The pages no simulation drives (usage, the lineup, settings, evals,
+ * intake, the plugin doctor) are fixed facts laid out beside the clock and
+ * answered by `pages.ts`. What the demo does neither is refused plainly
  * with a 501 rather than faked: `DEMO_ANSWERED` is that decision as data, and
  * `parity.test.ts` pins it against every row of the route table.
  *
@@ -28,6 +30,21 @@
  * expects, until `POST /api/agents/start` puts it on the roster (the
  * dialog asks preflight first; the demo's always passes).
  *
+ * Marking a loop's alerts read is answered on every project (#105): the mark
+ * is one more `DemoEdit`, kept in simulated time so it covers the same alerts
+ * at every read, and folded into the feeds as the mark file live reads.
+ *
+ * The chat panel is answered too (#105): start, view, events, turn and close
+ * (`./chat`), over canned turns that name the project and what the loop is
+ * doing at the instant of the turn. Chats are kept in memory per router, not
+ * in the store, as the live server keeps them; Fix, Stop & fix and Unblock &
+ * resume stay refused.
+ *
+ * The lineup editor is answered on every project (#105): read, preview and
+ * save, over `DEMO_MODELS_JSON` judged by the browser-safe ports in
+ * `./lineup` (pinned to models.ts by `lineup.test.ts`). A saved view is one
+ * more `DemoEdit`; the crew ignores it, and the catalogue stays refused.
+ *
  * Browser-safe on purpose: it imports no Node or Bun module, directly or
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
  * clock and the store are injected, so the same router runs under a test.
@@ -42,6 +59,7 @@ import {
   json,
   optionalText,
   parseAgentName,
+  parseMarkRead,
   readBody,
   type DispatchRequest,
   type RestartRequest,
@@ -53,6 +71,7 @@ import {
   INTERRUPT_CHECKS,
   LOOP_ROLES,
   type AddAgentResult,
+  type LoopRole,
   type AddProjectResult,
   type AgentPreflightView,
   type AgentsView,
@@ -64,6 +83,7 @@ import {
   type DeleteAgentResult,
   type FolderPickResult,
   type GithubReposView,
+  type MarkReadResult,
   type NotificationsView,
   type OnboardingRefusal,
   type PendingAgentView,
@@ -71,7 +91,6 @@ import {
   type ReadinessItemKey,
   type ProjectSetupView,
   type ProjectSleepView,
-  type ConnectorsView,
   type ProjectHealthView,
   type ProjectsHealthView,
   type ProjectSourcesView,
@@ -89,6 +108,7 @@ import {
   type StopNowOutcome,
   type StopNowResult,
   type TrackerConnectReport,
+  type TrackerRemoveResult,
   type TrackerSaveResult,
 } from "../contracts";
 import type { ControlStatusRead, RecordedStop } from "../control-adapter";
@@ -98,6 +118,13 @@ import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../r
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { demoAutomations } from "./automations";
+import type { JsonObject, LineupPreview, LineupRead, LineupSave, ResolvedLineup } from "../../lineup/contracts";
+import { createDemoChat, type DemoChatPath } from "./chat";
+import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
+import { LINEUP_SCHEMAS } from "./lineup-rules";
+import { demoConnectors } from "./connectors";
+import type { DemoPageContext } from "./page-context";
+import { answerPage, DEMO_PAGE_ROWS } from "./pages";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -131,56 +158,6 @@ export interface DemoRouterOptions {
   store?: DemoStore;
 }
 
-/**
- * The Connectors page's answer (#159): a placeholder, since the simulated
- * world has no services to probe. GitHub issues and Buildkite are connected,
- * as a small project's would be; the rest are not chosen.
- */
-function connectorsOf(project: string): ConnectorsView {
-  const off = (id: string, slot: string, name: string, builtin: boolean) => ({
-    id,
-    slot,
-    name,
-    builtin,
-    state: "not-connected" as const,
-    as: null,
-    detail: "Not chosen for this project.",
-  });
-  return {
-    project,
-    slots: [
-      {
-        id: "issue-tracker",
-        title: "Issue tracker",
-        connectors: [
-          { ...off("github-issues", "issue-tracker", "GitHub issues", true), state: "connected", as: "acme-bot", detail: "Tickets are read from the project's repository." },
-          off("local", "issue-tracker", "Local", true),
-          off("linear", "issue-tracker", "Linear", false),
-          off("jira", "issue-tracker", "Jira", false),
-        ],
-      },
-      { id: "error-monitoring", title: "Error monitoring", connectors: [off("sentry", "error-monitoring", "Sentry", false)] },
-      {
-        id: "deploys",
-        title: "Deploys",
-        connectors: [off("github-deployments", "deploys", "GitHub Deployments", true), off("vercel", "deploys", "Vercel", false)],
-      },
-      {
-        id: "ci",
-        title: "CI",
-        connectors: [
-          { ...off("buildkite", "ci", "Buildkite", false), state: "connected", as: "acme-app", detail: "Red checks' logs are read from the pipeline." },
-          off("github-actions", "ci", "GitHub Actions", false),
-        ],
-      },
-      { id: "chat", title: "Chat and notifications", connectors: [off("slack", "chat", "Slack", false)] },
-      { id: "secrets", title: "Secrets", connectors: [off("dotenv", "secrets", "dotenv", true), off("doppler", "secrets", "Doppler", false)] },
-      { id: "code-review", title: "Code review", connectors: [off("qodo", "code-review", "Qodo", false)] },
-    ],
-    problems: [],
-  };
-}
-
 /** The demo's own route, outside the route table: no live surface has a world to reset. */
 export const DEMO_RESET_PATH = "/api/demo/reset";
 
@@ -199,7 +176,11 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/loops/<loop>/history",
   "GET /api/loops/<loop>/notifications",
   "GET /api/notifications",
+  "POST /api/notifications/read",
   "GET /api/setup",
+  "GET /api/lineup",
+  "POST /api/lineup/preview",
+  "POST /api/lineup/save",
   "GET /api/sleep",
   "GET /api/agents",
   "GET /api/projects",
@@ -225,9 +206,17 @@ export const DEMO_ANSWERED: readonly string[] = [
   "POST /api/setup/validate",
   "POST /api/setup/tracker/test",
   "POST /api/setup/tracker/save",
+  "POST /api/setup/tracker/remove",
   "POST /api/setup/secrets/test",
   "POST /api/setup",
   "GET /api/automations",
+  "POST /api/chat",
+  "GET /api/chat/<id>",
+  "DELETE /api/chat/<id>",
+  "POST /api/chat/<id>/turn",
+  "GET /api/chat/<id>/events",
+  // The pages laid out beside the clock (`pages.ts`): usage, Jav, settings, evals, intake, the plugin doctor.
+  ...DEMO_PAGE_ROWS,
 ];
 
 const ANSWERED = new Set(DEMO_ANSWERED);
@@ -284,7 +273,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 /** The stored edit, or null when it is not one: as `commandOf`, a field of the wrong type never reaches the world. */
 function editOf(value: unknown): DemoEdit | null {
   if (typeof value !== "object" || value === null) return null;
-  const { kind, at, project, name, path, repo } = value as Record<string, unknown>;
+  const { kind, at, project, name, path, repo, loop, through, view } = value as Record<string, unknown>;
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || !isText(project)) return null;
   switch (kind) {
     case "add-agent":
@@ -295,6 +284,10 @@ function editOf(value: unknown): DemoEdit | null {
       return isText(path) && (repo === null || isText(repo)) ? { kind, at, project, path, repo } : null;
     case "setup":
       return { kind, at, project };
+    case "mark-read":
+      return isText(loop) && typeof through === "number" && Number.isFinite(through) ? { kind, at, project, loop, through } : null;
+    case "lineup":
+      return isObject(view) ? { kind, at, project, view } : null;
     default:
       return null;
   }
@@ -388,6 +381,29 @@ const DEMO_HOME = "/home/demo";
 const expandDemoHome = (path: string): string => (path === "~" ? DEMO_HOME : path.startsWith("~/") ? `${DEMO_HOME}/${path.slice(2)}` : path);
 /** Folders on the demo host that hold a checkout no project registers yet: what Add project offers. */
 const UNREGISTERED_CHECKOUTS = [`${DEMO_HOME}/acme-blog`, `${DEMO_HOME}/acme-api`];
+/** The `root` the demo's lineup answers name: the demo host's harness checkout, which holds its models.json. */
+const DEMO_LINEUP_ROOT = `${DEMO_HOME}/ralph`;
+
+/**
+ * The demo's `models.json` (#105), what every project reads until the visitor
+ * saves a lineup: a complete coder `default` on Claude and no project blocks.
+ * A save merges the project's view under its own key, as the live save does;
+ * `router-lineup.test.ts` pins that this seed is valid.
+ */
+export const DEMO_MODELS_JSON: JsonObject = {
+  $comment: "The demo's model lineup: every project reads 'default' until its own lineup is saved.",
+  default: {
+    orchestrator: { runner: "claude", model: "claude-opus-5-5", effort: "medium" },
+    executor: { runner: "claude", model: "claude-sonnet-5-5" },
+    mapper: { runner: "claude", model: "sonnet" },
+    review: {
+      standards: { runner: "claude", model: "sonnet", effort: "high" },
+      spec: { runner: "claude", model: "opus", effort: "high" },
+      correctness: { runner: "claude", model: "claude-opus-5-5", effort: "high" },
+    },
+  },
+};
+
 /** The live setup branch (`SETUP_BRANCH` in `onboarding-adapter.ts`, which is not browser-safe). */
 const SETUP_BRANCH = "ralph-setup";
 
@@ -400,9 +416,16 @@ const PROJECT_EDIT_ROWS = new Set([
   "POST /api/setup/validate",
   "POST /api/setup/tracker/test",
   "POST /api/setup/tracker/save",
+  "POST /api/setup/tracker/remove",
   "POST /api/setup/secrets/test",
   "POST /api/setup",
 ]);
+
+/** The lineup editor's rows the demo answers (#105); the catalogue, the edit and the model updates stay refused. */
+const LINEUP_ROWS = new Set(["GET /api/lineup", "POST /api/lineup/preview", "POST /api/lineup/save"]);
+
+/** The chat rows `./chat` answers; the rest of the chat's routes are refused. */
+const CHAT_ROWS = new Set(["/api/chat", "/api/chat/<id>", "/api/chat/<id>/events", "/api/chat/<id>/turn"]);
 
 /** A refused onboarding request, answered in the live route's `OnboardingRefusal` shape and status. */
 class Refusal extends Error {
@@ -786,6 +809,8 @@ function healthOf(facts: DemoProjectFacts, nowMs: number): Promise<ProjectHealth
     project: facts.project.id,
     local: async () => facts.snapshot,
     controlStatus: readStatusOf(facts),
+    // The rail's moon: the project's sleep rides along with its health, as live.
+    sleep: async () => facts.sleep,
     now: () => nowMs,
   });
 }
@@ -810,20 +835,47 @@ function notSetUpHealth(facts: DemoProjectFacts, nowMs: number): Promise<Project
  * missing file does.
  */
 function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts {
-  const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs), problem: null };
+  const ciHealth = { readAt: new Date(nowMs).toISOString(), view: foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs, facts.ciWaits), problem: null };
   return { ...facts, snapshot: { ...facts.snapshot, ciHealth } };
 }
 
 /**
- * Each roster loop's raw notification lines through the live feed parser,
- * merged by the live fold. Nothing has been marked read: marking is a
- * command the demo does not answer.
+ * Each loop's read mark (#105) in one project: the furthest `through`, in
+ * simulated ms. The furthest, not the newest, because the live `markRead`
+ * keeps a standing mark a mark with an earlier `through` would move back.
  */
-function notificationsOf(facts: DemoProjectFacts, generatedAt: string): NotificationsView {
+function readMarksOf(edits: readonly DemoEdit[], project: string): Map<string, number> {
+  const marks = new Map<string, number>();
+  for (const edit of edits) {
+    if (edit.kind !== "mark-read" || edit.project !== project) continue;
+    marks.set(edit.loop, Math.max(marks.get(edit.loop) ?? -Infinity, edit.through));
+  }
+  return marks;
+}
+
+/**
+ * A simulated instant as the ISO a read at `nowMs` stamps it, rounded UP to
+ * the ms: the page sent a stamp `Date` had already truncated, so rounding
+ * down could leave the very alert it marked unread on the next read.
+ */
+const markStampOf = (elapsed: number, nowMs: number, simMs: number): string => new Date(Math.ceil(nowMs - (elapsed - simMs))).toISOString();
+
+/**
+ * Each roster loop's raw notification lines through the live feed parser,
+ * merged by the live fold. A loop's read mark is handed over as the mark
+ * file's text the live adapter reads, stamped at this read (`elapsed` is the
+ * world's simulated ms now), so it covers the same alerts at every read.
+ */
+function notificationsOf(facts: DemoProjectFacts, generatedAt: string, marks: ReadonlyMap<string, number>, elapsed: number, nowMs: number): NotificationsView {
   return mergeFeeds(
-    facts.snapshot.roster.map(({ name }) =>
-      notificationFeed(name, { feed: { state: "read", text: facts.notifications[name] ?? "" }, readMark: { state: "missing" } }),
-    ),
+    facts.snapshot.roster.map(({ name }) => {
+      const through = marks.get(name);
+      const readMark =
+        through === undefined
+          ? ({ state: "missing" } as const)
+          : ({ state: "read", text: JSON.stringify({ version: 1, readThrough: markStampOf(elapsed, nowMs, through) }) } as const);
+      return notificationFeed(name, { feed: { state: "read", text: facts.notifications[name] ?? "" }, readMark });
+    }),
     generatedAt,
   );
 }
@@ -834,6 +886,17 @@ function sentinelOf(facts: DemoProjectFacts): SentinelPanelView {
   return { rostered: true, rules: facts.sentinel.rules, issues: facts.sentinel.issues, problem: null };
 }
 
+/** What a page laid out beside the clock is built from: the project as its facts describe it, at this instant. */
+const pageContextOf = (facts: DemoProjectFacts, nowMs: number): DemoPageContext => ({
+  id: facts.project.id,
+  path: facts.project.path,
+  repo: repoOf(facts),
+  baseBranch: facts.setup.baseBranch,
+  tracker: facts.snapshot.tracker ?? { kind: "github", prefix: "#", link: null },
+  roster: facts.snapshot.roster,
+  nowMs,
+});
+
 /** No command, signal or repair recorded: the live history view over empty, readable records. */
 const NO_RECORDS: RawHistory = {
   commands: { state: "read", files: [] },
@@ -841,10 +904,111 @@ const NO_RECORDS: RawHistory = {
   repairs: { state: "read", text: "" },
 };
 
+/** A lineup request refused, in the live lineup server's `{ error, message }` shape. */
+class LineupRefusal extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly error = "LineupRequestError",
+  ) {
+    super(message);
+  }
+}
+
+/** A lineup selector, as the live server's `optionalSelector` reads one: absent, or text. */
+function lineupSelector(value: unknown, name: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new LineupRefusal(400, `'${name}' must be a string`);
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+/**
+ * The asked role, as the live server's `roleSelector` judges its shape; a
+ * well-formed role the runtime does not know is the CLI's refusal live, a 400
+ * as well.
+ */
+function lineupRole(value: unknown): LoopRole | undefined {
+  const named = lineupSelector(value, "role");
+  if (named === undefined) return undefined;
+  if (!/^[a-z][a-z-]{0,23}$/.test(named)) throw new LineupRefusal(400, `'role' must be a role name, not '${named}'`);
+  if (!(LOOP_ROLES as readonly string[]).includes(named)) throw new LineupRefusal(400, `unknown role '${named}'; one of ${LOOP_ROLES.join(", ")}`);
+  return named as LoopRole;
+}
+
+/**
+ * The asked root, as the live adapter's `resolveRoot` judges it: absent, the
+ * demo's one root by its path, or its index `0`. Anything else is the live
+ * 400, so a save never lands on a root the live editor would refuse.
+ */
+function lineupRoot(value: unknown): void {
+  const named = lineupSelector(value, "root");
+  if (named === undefined || named === "0" || named.replace(/\/+$/, "") === DEMO_LINEUP_ROOT) return;
+  throw new LineupRefusal(400, `unknown root '${named}'; configured roots: ${DEMO_LINEUP_ROOT}`);
+}
+
+/** A lineup POST's body, as the live server's `parseBody` reads it: JSON, and an object. */
+async function lineupBody(request: Request): Promise<Record<string, unknown>> {
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    throw new LineupRefusal(400, "could not read the request body");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new LineupRefusal(400, "the request body is not valid JSON");
+  }
+  if (!isObject(parsed)) throw new LineupRefusal(400, "the request body must be a JSON object");
+  return parsed;
+}
+
+/** Each roster loop's role, keyed by project as `collectProblems` takes it, with the asked loop's role over the roster's. */
+const rolesOf = (facts: DemoProjectFacts, loop: string, role: LoopRole): Record<string, Record<string, LoopRole>> => ({
+  [facts.project.id]: { ...Object.fromEntries(facts.snapshot.roster.map((entry) => [entry.name, entry.role])), [loop]: role },
+});
+
+/**
+ * The demo's `models.json` as `project` reads it: the seed with that
+ * project's saved views merged in, oldest first, so the newest stands. Other
+ * projects' views are left out: a save writes only its own project's key, so
+ * they change nothing this project reads or is judged on. A stored view the
+ * demo would refuse (a hand-edited store) is skipped, so a read degrades to the
+ * lineup before it rather than failing.
+ */
+function lineupFileOf(edits: readonly DemoEdit[], project: string, roles: Record<string, Record<string, LoopRole>>): JsonObject {
+  let file = DEMO_MODELS_JSON;
+  for (const edit of edits) {
+    if (edit.kind !== "lineup" || edit.project !== project) continue;
+    const next = demoMergeProjectView(file, project, edit.view);
+    if (demoLineupProblems(next, roles).length === 0) file = next;
+  }
+  return file;
+}
+
+/**
+ * A candidate file judged as the live preview judges it (`previewCandidate`):
+ * the validator's problems, else the resolver's, which may still refuse.
+ */
+function judgeLineup(file: JsonObject, project: string, loop: string, role: LoopRole, roles: Record<string, Record<string, LoopRole>>): { problems: string[]; resolved: ResolvedLineup | null } {
+  const problems = demoLineupProblems(file, roles);
+  if (problems.length > 0) return { problems, resolved: null };
+  try {
+    return { problems: [], resolved: demoResolveLineup(file, { project, loop, role }) };
+  } catch (error) {
+    return { problems: [error instanceof Error ? error.message : String(error)], resolved: null };
+  }
+}
+
 export function createDemoRouter(options: DemoRouterOptions): (request: Request) => Promise<Response> {
   const { now, store } = options;
   const speed = options.speed ?? DEMO_SPEED;
   const fresh = (): Origin => ({ seed: options.seed ?? DEMO_SEED, origin: now(), commands: [], edits: [] });
+
+  // In memory, never in the store: a chat ends with the page, as it ends with a live dashboard restart.
+  const chat = createDemoChat();
 
   const loaded = loadOrigin(store, now());
   let start: Origin = loaded ?? fresh();
@@ -954,6 +1118,170 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const appendEdit = (edit: DemoEdit): void => {
     start = { ...start, edits: [...start.edits, edit] };
     saveOrigin(store, start);
+  };
+
+  const replaceEdit = (index: number, edit: DemoEdit): void => {
+    start = { ...start, edits: start.edits.map((entry, at) => (at === index ? edit : entry)) };
+    saveOrigin(store, start);
+  };
+
+  /** The project's notification feeds at `nowMs`, each loop's read mark folded in. */
+  const feedsOf = (facts: DemoProjectFacts, generatedAt: string, nowMs: number): NotificationsView =>
+    notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), simAt(nowMs), nowMs);
+
+  /**
+   * `POST /api/notifications/read` (#105): the body judged by the live parser,
+   * the loop looked up on the roster as the live `targetFor` does, then the
+   * mark kept as an edit, so it survives a reload and Reset clears it. As the
+   * live `markRead`, a mark at or behind the standing one keeps the standing
+   * one and records nothing new.
+   */
+  const markReadRow = async (facts: DemoProjectFacts, request: Request, nowMs: number): Promise<Response> => {
+    let loop: string;
+    let through: string;
+    try {
+      ({ loop, through } = parseMarkRead(await readBody(request)));
+    } catch (error) {
+      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+      throw error;
+    }
+    if (!facts.snapshot.roster.some((entry) => entry.name === loop)) {
+      return json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
+    }
+    reload(nowMs);
+    const id = facts.project.id;
+    const elapsed = simAt(nowMs);
+    // Back onto the world's clock, the inverse of the stamp the page read the alert at.
+    // Inverted at the click, not at the page's last read, which the demo cannot
+    // know: at speed N the mark lands (N-1)x the click's delay past the alert
+    // the page sent, so an alert raised in that gap may read as read. Known,
+    // and small at the feed's poll interval.
+    const simThrough = elapsed - (nowMs - Date.parse(through));
+    const standing = readMarksOf(start.edits, id).get(loop);
+    if (standing !== undefined && standing >= simThrough) {
+      return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
+    }
+    // Only the furthest mark is ever read (`readMarksOf`), so a loop keeps one
+    // entry, moved forward in its slot: the feed's Mark read sends one request
+    // per loop, and appending each would fill the log every other write shares.
+    // In its slot, not re-appended, so the log stays in time order and an
+    // add-agent edit keeps the index its roster PR is numbered from.
+    const slot = start.edits.findIndex((edit) => edit.kind === "mark-read" && edit.project === id && edit.loop === loop);
+    if (slot >= 0) {
+      replaceEdit(slot, { kind: "mark-read", at: start.edits[slot]!.at, project: id, loop, through: simThrough });
+      return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
+    }
+    if (start.edits.length >= DEMO_MAX_EDITS) return json({ loop, readThrough: through, recorded: false, why: EDITS_FULL } satisfies MarkReadResult);
+    appendEdit({ kind: "mark-read", at: editAt(nowMs), project: id, loop, through: simThrough });
+    return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
+  };
+
+  /**
+   * The lineup editor's loop (#105): the one asked for, else `ralph` as the
+   * live adapter's `resolveLoop` defaults, and the role it is edited as. A
+   * loop not on the roster is a 404. The role the request names wins, as the
+   * live adapter's `roleOf` lets the caller's role win; absent, the roster's.
+   */
+  const lineupLoopOf = (facts: DemoProjectFacts, asked: string | undefined, askedRole: LoopRole | undefined): { loop: string; role: LoopRole } => {
+    const loop = asked ?? "ralph";
+    const entry = facts.snapshot.roster.find((candidate) => candidate.name === loop);
+    if (entry === undefined) throw new LineupRefusal(404, `no loop '${loop}' in the roster`);
+    return { loop, role: askedRole ?? entry.role };
+  };
+
+  /**
+   * `GET /api/lineup` (#105): the project's view of the demo's models.json and
+   * the loop's resolved lineup, as `LineupRead`. As the live read, a role the
+   * file cannot resolve under falls back to the role-less resolution.
+   */
+  const lineupReadRow = (facts: DemoProjectFacts, search: URLSearchParams): Response => {
+    lineupRoot(search.get("root"));
+    const asked = lineupSelector(search.get("loop"), "loop");
+    const { loop, role } = lineupLoopOf(facts, asked, lineupRole(search.get("role")));
+    const project = facts.project.id;
+    const file = lineupFileOf(start.edits, project, rolesOf(facts, loop, role));
+    let resolved: ResolvedLineup;
+    try {
+      resolved = demoResolveLineup(file, { project, loop, role });
+    } catch {
+      resolved = demoResolveLineup(file, { project, loop });
+    }
+    return json({
+      root: DEMO_LINEUP_ROOT,
+      project,
+      loop,
+      config: demoProjectView(file, project),
+      resolved,
+      schema: LINEUP_SCHEMAS[resolved.role as LoopRole] ?? LINEUP_SCHEMAS.coder,
+      shadows: [],
+    } satisfies LineupRead);
+  };
+
+  /**
+   * `POST /api/lineup/preview` and `POST /api/lineup/save` (#105): the body
+   * read as the live server reads it, the view merged into the file as it
+   * stands and judged as the live preview judges it. A valid save is kept as
+   * a `lineup` edit, so it survives a reload and Reset clears it; a refused
+   * one is the live 400 and nothing is kept.
+   */
+  const lineupWriteRow = async (facts: DemoProjectFacts, save: boolean, request: Request, nowMs: number): Promise<Response> => {
+    const body = await lineupBody(request);
+    lineupRoot(body.root);
+    const asked = lineupSelector(body.loop, "loop");
+    const askedRole = lineupRole(body.role);
+    if (!isObject(body.config)) throw new LineupRefusal(400, "'config' must be a JSON object");
+    const view = body.config;
+    const { loop, role } = lineupLoopOf(facts, asked, askedRole);
+    // Reading the body yielded: judge against the store as it stands now, as `markReadRow` does.
+    reload(nowMs);
+    const project = facts.project.id;
+    const roles = rolesOf(facts, loop, role);
+    const file = demoMergeProjectView(lineupFileOf(start.edits, project, roles), project, view);
+    const { problems, resolved } = judgeLineup(file, project, loop, role, roles);
+    const valid = problems.length === 0;
+    if (!save) {
+      const schema = LINEUP_SCHEMAS[(resolved?.role as LoopRole | undefined) ?? role] ?? LINEUP_SCHEMAS.coder;
+      return json({
+        root: DEMO_LINEUP_ROOT,
+        project,
+        loop,
+        valid,
+        problems,
+        issues: valid ? [] : demoLineupIssues(problems, schema.stages, { reads: demoReadsBlock(file, project, loop, role) }),
+        resolved,
+        schema,
+        shadows: [],
+      } satisfies LineupPreview);
+    }
+    const saved: LineupSave = { root: DEMO_LINEUP_ROOT, project, loop, valid, problems };
+    if (!valid) return json({ error: "LineupInvalid", message: "the resolver refused the lineup", ...saved }, 400);
+    // A save replaces the project's newest saved view in its slot when the file
+    // reads the same either way, so re-saving does not fill the log every other
+    // write shares. Only then: a view merges into the file before it
+    // (`demoMergeProjectView` keeps `default` by presence), so dropping an
+    // older one can change what a newer one means.
+    const newest = start.edits.reduce((found, edit, at) => (edit.kind === "lineup" && edit.project === project ? at : found), -1);
+    if (newest >= 0) {
+      const candidate = start.edits.map((edit, at): DemoEdit => (at === newest ? { kind: "lineup", at: edit.at, project, view } : edit));
+      if (JSON.stringify(lineupFileOf(candidate, project, roles)) === JSON.stringify(file)) {
+        replaceEdit(newest, candidate[newest]!);
+        return json(saved);
+      }
+    }
+    if (start.edits.length >= DEMO_MAX_EDITS) throw new LineupRefusal(409, EDITS_FULL, "DemoLogFull");
+    appendEdit({ kind: "lineup", at: editAt(nowMs), project, view });
+    return json(saved);
+  };
+
+  /** The lineup rows the demo answers; a refusal in the live lineup server's shape. */
+  const lineupRow = async (facts: DemoProjectFacts, key: string, request: Request, nowMs: number): Promise<Response> => {
+    try {
+      if (key === "GET /api/lineup") return lineupReadRow(facts, new URL(request.url).searchParams);
+      return await lineupWriteRow(facts, key === "POST /api/lineup/save", request, nowMs);
+    } catch (error) {
+      if (error instanceof LineupRefusal) return json({ error: error.error, message: error.message }, error.status);
+      throw error;
+    }
   };
 
   /** The project's pending agents now, each named with the add edit that made it pending. */
@@ -1181,6 +1509,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
           // Checked as the live save checks it; the demo keeps no credential.
           trackerKindOf(await onboardingBody(request));
           return json({ saved: true } satisfies TrackerSaveResult);
+        case "POST /api/setup/tracker/remove":
+          // The demo keeps no credential, so there is never one to remove.
+          return json({ removed: false } satisfies TrackerRemoveResult);
         case "POST /api/setup/secrets/test": {
           const body = await onboardingBody(request);
           if (body.runner !== "doppler") throw new Refusal(422, "InvalidSecrets", "the secrets runner to connect must be doppler");
@@ -1275,8 +1606,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   /** One project-scoped row, answered from that project's facts. */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> => {
     if (row.kind === "command" && row.command === "agent-start") return startAgentRow(facts.project.id, request, nowMs);
+    if (row.kind === "command" && row.command === "mark-read") return markReadRow(facts, request, nowMs);
     if (row.kind === "command") return commandRow(facts, row.command, row.parse, request, nowMs);
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
+    if (LINEUP_ROWS.has(`${row.method} ${row.path}`)) return lineupRow(facts, `${row.method} ${row.path}`, request, nowMs);
+    if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
+    const page = await answerPage({
+      key: `${row.method} ${row.path}`,
+      request,
+      contextAt: (at) => pageContextOf(facts, at),
+      now,
+      projectIds: () => projectIdsOf(worldAt(simAt(nowMs))),
+    });
+    if (page !== null) return page;
     const search = new URL(request.url).searchParams;
     const generatedAt = new Date(nowMs).toISOString();
     const dashboard = aggregateDashboard(facts.snapshot, { nowMs });
@@ -1299,7 +1641,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         // The live route's shape: the page reads `checkout` off the answer.
         return inRoster ? json({ loop, checkout: checkoutOf(facts, loop) }) : noLoop(loop);
       case "/api/notifications":
-        return json(notificationsOf(facts, generatedAt));
+        return json(feedsOf(facts, generatedAt, nowMs));
       case "/api/setup":
         return json(facts.setup satisfies ProjectSetupView);
       case "/api/agents":
@@ -1316,11 +1658,11 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       case "/api/sentinel":
         return json(sentinelOf(facts));
       case "/api/connectors":
-        return json(connectorsOf(facts.project.id));
+        return json(demoConnectors(pageContextOf(facts, nowMs)));
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.
-      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? notificationsOf(facts, generatedAt) : null;
+      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? feedsOf(facts, generatedAt, nowMs) : null;
       if (source === null) return notInDemo();
       const projected = PROJECTIONS[row.projection](source, { loop, search });
       if (projected.found) return json(projected.body);
