@@ -1801,6 +1801,17 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   its subagents, the usage ledger and state, the `iter-*.events.jsonl`, the
   runner-failure ledger and `signals-*.jsonl`, plus the run and session), and
   rerun when one moves; a read that came back unknown is not kept (#118).
+  The observer read is kept the same way (#125): its stamp is the loop's
+  whole `loop-state` report from the same read (supervisor liveness, status,
+  branch, run) plus a stat stamp of the files `observe.ts` reads, named one
+  by one (`state.json`, the `iter-*.events.jsonl`, the runner-failure ledger
+  and, from the claim lease file in git's common directory — or
+  `.ralph-claim-leases.json` in a worktree outside git — only the leases of
+  the loop's run, since every loop's heartbeat rewrites that file), and an
+  entry expires after `PRESENCE_CACHE_TTL_MS` (30 s), since part of presence
+  comes from the clock, the journal, the roster and the project config. A
+  presence is never kept when the report or the presence itself says
+  `supervisor: "unknown"`, nor when the observer read failed (null).
   Once per root it resolves the journal dir
   (`RALPH_JOURNAL_DIR`, else `project-config --json`) and reads the newest
   entries from the harness checkout's `origin/main` with `git ls-tree` and one
