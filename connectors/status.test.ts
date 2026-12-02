@@ -238,6 +238,32 @@ describe("connectorStatuses", () => {
       expect(find(report, "buildkite").state).toBe("connected");
     });
 
+    it("never echoes a <NAME>_SECRET rename when the project has no secrets runner", async () => {
+      const fakes = deps({ config: watched });
+      fakes.env = { RALPH_BUILDKITE_READ_TOKEN_SECRET: "sk-planted-value" };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "buildkite").state).toBe("unknown");
+      expect(find(report, "buildkite").detail).toContain("RALPH_BUILDKITE_READ_TOKEN would be in");
+      expect(JSON.stringify(report)).not.toContain("sk-planted-value");
+    });
+
+    it("says an absent token was looked up under its default name, a launch-environment rename being out of sight", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered }));
+      expect(find(report, "buildkite").state).toBe("not-connected");
+      expect(find(report, "buildkite").detail).toContain(
+        "(looked under RALPH_BUILDKITE_READ_TOKEN; a RALPH_BUILDKITE_READ_TOKEN_SECRET rename in the loops' launch environment is out of this read's sight)",
+      );
+    });
+
+    it("says an absent token was looked up under the visible rename, without naming its entry", async () => {
+      const fakes = deps({ config: dopplered });
+      fakes.env = { RALPH_BUILDKITE_READ_TOKEN_SECRET: "ACME_BUILDKITE_PLANTED" };
+      const report = await connectorStatuses({ root: ROOT }, fakes);
+      expect(find(report, "buildkite").state).toBe("not-connected");
+      expect(find(report, "buildkite").detail).toContain("(looked under the RALPH_BUILDKITE_READ_TOKEN_SECRET rename)");
+      expect(JSON.stringify(report)).not.toContain("ACME_BUILDKITE_PLANTED");
+    });
+
     it("leaves a switched-off verifier's and sentinel's Connectors unchosen", async () => {
       const off = config({
         sentinel: { enabled: false, reporter: { kind: "sentry", org: "acme", project: "acme-web" } },
@@ -304,6 +330,18 @@ describe("connectorStatuses", () => {
       // A path with a space still drops the parser's text.
       const spaced = parseSlackStatus(`slack: no Slack settings at /home/acme ops/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
       expect(spaced).toEqual({ kind: "unread", why: "the Slack settings at /home/acme ops/s.json could not be read" });
+    });
+
+    it("follows a run's RALPH_PLUGINS over the config, as plugins.ts does", async () => {
+      const off = deps({ config: slack, slack: { kind: "posting", channel: "acme-alerts" } });
+      off.env = { RALPH_PLUGINS: "none" };
+      const offReport = await connectorStatuses({ root: ROOT }, off);
+      expect(find(offReport, "slack")).toMatchObject({ state: "not-connected", as: null, detail: "not chosen: this run's RALPH_PLUGINS does not list slack" });
+
+      const on = deps({ config: config(), slack: { kind: "posting", channel: "acme-alerts" } });
+      on.env = { RALPH_PLUGINS: "slack" };
+      const onReport = await connectorStatuses({ root: ROOT }, on);
+      expect(find(onReport, "slack")).toMatchObject({ state: "connected", as: "#acme-alerts" });
     });
 
     it("is not connected when the settings are missing, saying only what the plugin says", async () => {

@@ -62,11 +62,23 @@ function connector(value: unknown): ConnectorView | null {
   return { id, slot, name, builtin: value.builtin === true, state, as: text(value.as), detail: text(value.detail) ?? "" };
 }
 
-function slot(value: unknown): ConnectorSlotView | null {
+/**
+ * A slot, its malformed connectors left out with one problem each. The
+ * problem names the entry's place, never its content: a dropped entry is
+ * exactly the one whose fields cannot be vouched for.
+ */
+function slot(value: unknown, problems: string[]): ConnectorSlotView | null {
   if (!isRecord(value)) return null;
   const id = text(value.id);
   if (id === null) return null;
-  const connectors = Array.isArray(value.connectors) ? value.connectors.map(connector).filter(defined) : [];
+  const connectors: ConnectorView[] = [];
+  if (Array.isArray(value.connectors)) {
+    for (const [index, entry] of value.connectors.entries()) {
+      const narrowed = connector(entry);
+      if (narrowed === null) problems.push(`connectors.ts printed a malformed connector in slot ${id} (entry ${index + 1}) and left it out`);
+      else connectors.push(narrowed);
+    }
+  }
   return { id, title: text(value.title) ?? id, connectors };
 }
 
@@ -86,11 +98,16 @@ export function parseConnectorsView(result: ExecResult, project: string): Connec
   if (!isRecord(value) || !Array.isArray(value.slots)) {
     return failed(`connectors.ts printed an unexpected shape: ${JSON.stringify(value)?.slice(0, 200)}`);
   }
-  return {
-    project: text(value.project) ?? project,
-    slots: value.slots.map(slot).filter(defined),
-    problems: Array.isArray(value.problems) ? value.problems.map(text).filter(defined) : [],
-  };
+  const problems = Array.isArray(value.problems) ? value.problems.map(text).filter(defined) : [];
+  // A dropped entry says so: a silently missing row would read as a
+  // Connector the project does not have.
+  const slots: ConnectorSlotView[] = [];
+  for (const [index, entry] of value.slots.entries()) {
+    const narrowed = slot(entry, problems);
+    if (narrowed === null) problems.push(`connectors.ts printed a malformed slot (entry ${index + 1}) and left it out`);
+    else slots.push(narrowed);
+  }
+  return { project: text(value.project) ?? project, slots, problems };
 }
 
 export function createConnectorsAdapter(config: ConnectorsAdapterConfig): ConnectorsAdapter {

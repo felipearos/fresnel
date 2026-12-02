@@ -559,7 +559,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   by running `connectors/connectors.ts --json` in the checkout holding the project's
   config (#159). Local only, since it reads this host's credentials and
   sign-ins; a failed or malformed run is a view with no slots and a problem,
-  never an error status. GET only.
+  never an error status, and a malformed slot or connector entry is left out
+  with one problem naming its place. GET only.
 
 ### Agents
 

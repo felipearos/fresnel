@@ -18,7 +18,7 @@ import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
-import { pluginsDir } from "../plugins/plugins";
+import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
 import { pipelineFromChecks } from "../ci/bk-log";
 import { dopplerSource, runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
@@ -107,7 +107,7 @@ export const defaultDeps: ConnectorsDeps = {
   readCredential: (projectId) => readCredential(projectId),
   slackStatus: async (root, projectId) => {
     // The same call `plugins.ts status` makes for a plugin's panel line.
-    const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS);
+    const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Slack's status hook");
     return ran.ok ? parseSlackStatus(ran.stdout) : { kind: "unread", why: ran.why };
   },
   readDotenvFile,
@@ -126,7 +126,11 @@ export const defaultDeps: ConnectorsDeps = {
 
 type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail">;
 
-type Presence = { kind: "present" } | { kind: "absent" } | { kind: "unread"; why: string };
+/**
+ * `renamed`: the entry looked under came from a `<NAME>_SECRET` rename this
+ * process can see, so an absent one names that rename rather than the default.
+ */
+type Presence = { kind: "present" } | { kind: "absent"; renamed: boolean } | { kind: "unread"; why: string };
 
 type Login = { ok: true; login: string } | { ok: false; why: string };
 
@@ -139,18 +143,22 @@ const TRACKER_NAMES: Record<ProjectConfig["tracker"]["kind"], string> = {
   local: "Local",
 };
 
-/** A bounded CLI call that never throws: a spawn error is a failure like any other. */
-async function runBounded(run: ProcessRunner, argv: string[], timeoutMs: number): Promise<{ ok: true; stdout: string } | { ok: false; why: string }> {
+/**
+ * A bounded CLI call that never throws: a spawn error is a failure like any
+ * other. `label` names it in every failure: `argv[0]` unless that is only a
+ * wrapper (`env`) an operator would not recognise.
+ */
+async function runBounded(run: ProcessRunner, argv: string[], timeoutMs: number, label: string = argv[0] ?? "the command"): Promise<{ ok: true; stdout: string } | { ok: false; why: string }> {
   try {
     const result = await run(argv, timeoutMs);
-    if (result.timedOut) return { ok: false, why: `${argv[0]} did not answer within ${Math.round(timeoutMs / 1000)}s` };
+    if (result.timedOut) return { ok: false, why: `${label} did not answer within ${Math.round(timeoutMs / 1000)}s` };
     if (result.code !== 0) {
       const said = result.stderr.replace(/\s+/g, " ").trim().slice(0, 200);
-      return { ok: false, why: `${argv[0]} exited ${result.code ?? "abnormally"}${said ? `: ${said}` : ""}` };
+      return { ok: false, why: `${label} exited ${result.code ?? "abnormally"}${said ? `: ${said}` : ""}` };
     }
     return { ok: true, stdout: result.stdout };
   } catch (error) {
-    return { ok: false, why: `${argv[0]} could not be run (${messageOf(error)})` };
+    return { ok: false, why: `${label} could not be run (${messageOf(error)})` };
   }
 }
 
@@ -216,19 +224,22 @@ class Reads {
   private async readSecret(name: string): Promise<Presence> {
     // `ralph.sh` reads `${NAME}_SECRET:-NAME`: a project may store the token
     // under its own name, so look under that one.
-    const stored = this.deps.env[`${name}_SECRET`]?.trim() || name;
+    const rename = this.deps.env[`${name}_SECRET`]?.trim() || "";
+    const stored = rename || name;
     // With no secrets runner the token rides in the loops' own launch
     // environment, which this process does not share: absent here says
     // nothing about the loops, and present proves nothing either (this
     // process's environment, and any .env bun loads in the checkout, is not
     // the loops'). So it is "could not tell", and nothing is read.
     if (this.config.secrets.runner === "none") {
-      return { kind: "unread", why: `the project has no secrets runner, so ${stored} would be in the loops' own environment, which this read cannot see` };
+      // Named by its default entry, never by the rename: the override is
+      // this process's environment, and the report echoes none of it.
+      return { kind: "unread", why: `the project has no secrets runner, so ${name} would be in the loops' own environment, which this read cannot see` };
     }
-    return this.readStored(stored);
+    return this.readStored(stored, rename !== "");
   }
 
-  private async readStored(name: string): Promise<Presence> {
+  private async readStored(name: string, renamed: boolean): Promise<Presence> {
     if (this.source === null) return { kind: "unread", why: `the secrets source could not be built (${this.sourceProblem})` };
     let answer: SecretRead;
     try {
@@ -237,7 +248,7 @@ class Reads {
       return { kind: "unread", why: messageOf(error) };
     }
     if (answer.kind === "value") return { kind: "present" };
-    if (answer.kind === "absent") return { kind: "absent" };
+    if (answer.kind === "absent") return { kind: "absent", renamed };
     return { kind: "unread", why: answer.why };
   }
 
@@ -261,7 +272,15 @@ const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: 
 async function byToken(reads: Reads, name: string, as: string | null, connected: string, missing: string): Promise<Judgement> {
   const presence = await reads.secret(name);
   if (presence.kind === "present") return { state: "connected", as, detail: connected };
-  if (presence.kind === "absent") return { state: "not-connected", as: null, detail: missing };
+  if (presence.kind === "absent") {
+    // `ralph.sh` reads `${NAME}_SECRET:-NAME` from the supervisor's launch
+    // environment, which this process does not share: say where this read
+    // looked, so a rename made only there reads as the blind spot it is.
+    const where = presence.renamed
+      ? `looked under the ${name}_SECRET rename`
+      : `looked under ${name}; a ${name}_SECRET rename in the loops' launch environment is out of this read's sight`;
+    return { state: "not-connected", as: null, detail: `${missing} (${where})` };
+  }
   return { state: "unknown", as: null, detail: `${name} could not be read: ${presence.why}` };
 }
 
@@ -366,7 +385,14 @@ async function githubActionsCheck(reads: Reads): Promise<Judgement> {
 }
 
 async function slackCheck(reads: Reads): Promise<Judgement> {
-  if (!(reads.config.plugins ?? []).includes("slack")) return notChosen("the project's config does not list slack under plugins");
+  // The same rule as `plugins.ts enabledPlugins`: a run's RALPH_PLUGINS, when
+  // set, replaces the config's list outright.
+  const override = reads.deps.env.RALPH_PLUGINS;
+  if (override !== undefined) {
+    if (!parsePluginList(override).includes("slack")) return notChosen("this run's RALPH_PLUGINS does not list slack");
+  } else if (!(reads.config.plugins ?? []).includes("slack")) {
+    return notChosen("the project's config does not list slack under plugins");
+  }
   if (reads.projectId === "") return { state: "unknown", as: null, detail: "the Slack settings could not be looked up: the project id is unknown" };
   let status: SlackStatus;
   try {

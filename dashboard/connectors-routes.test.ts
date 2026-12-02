@@ -124,6 +124,24 @@ describe("GET /api/connectors", () => {
     expect(view.problems[0]).toMatch(problem);
   });
 
+  it("leaves a malformed slot out with a problem naming its place, never its content", async () => {
+    const { handler } = serve(ok({ ...REPORT, slots: [{ title: "acme-planted-slot" }, REPORT.slots[0]] }));
+    const view = (await (await handler(request())).json()) as ConnectorsView;
+    expect(view.slots.map((slot) => slot.id)).toEqual(["tracker"]);
+    expect(view.problems).toEqual(["the dotenv file is missing", "connectors.ts printed a malformed slot (entry 1) and left it out"]);
+    expect(JSON.stringify(view)).not.toContain("acme-planted-slot");
+  });
+
+  it("leaves a malformed connector out with a problem naming its slot and place, never its content", async () => {
+    const [github] = REPORT.slots[0]!.connectors;
+    const slots = [{ id: "tracker", title: "Tracker", connectors: [github, { id: "acme-planted-connector", state: "connected" }] }];
+    const { handler } = serve(ok({ ...REPORT, slots }));
+    const view = (await (await handler(request())).json()) as ConnectorsView;
+    expect(view.slots[0]!.connectors.map((connector) => connector.id)).toEqual(["github"]);
+    expect(view.problems).toEqual(["the dotenv file is missing", "connectors.ts printed a malformed connector in slot tracker (entry 2) and left it out"]);
+    expect(JSON.stringify(view)).not.toContain("acme-planted-connector");
+  });
+
   it("refuses anything but GET with a 405 and runs nothing", async () => {
     const { recorder, handler } = serve(ok(REPORT));
     const response = await handler(request("POST"));
