@@ -28,7 +28,10 @@ interface Fakes {
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
   slack?: SlackStatus | Error;
   dotenv?: ReturnType<ConnectorsDeps["readDotenvFile"]>;
-  stored?: ReturnType<ConnectorsDeps["readStoredToken"]>;
+  /** The store's answer for any name not in `storedBy`. */
+  stored?: ReturnType<ConnectorsDeps["readStoredSecret"]>;
+  /** The store's answer per env name (#162). */
+  storedBy?: Record<string, ReturnType<ConnectorsDeps["readStoredSecret"]>>;
 }
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
@@ -45,7 +48,7 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
     },
     projectId: () => "acme-app",
     readCredential: () => fakes.credential ?? { status: "not-connected", path: "/home/acme/.config/ralph/trackers/acme-app.json" },
-    readStoredToken: () => fakes.stored ?? { kind: "not-connected" },
+    readStoredSecret: (_projectId, name) => fakes.storedBy?.[name] ?? fakes.stored ?? { kind: "not-connected" },
     slackStatus: async () => {
       const slack = fakes.slack ?? { kind: "missing", why: "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT" };
       if (slack instanceof Error) throw slack;
@@ -342,6 +345,19 @@ describe("connectorStatuses", () => {
           { ...deps({ config: sentinelDopplered, stored: { kind: "ok", token: TOKEN } }), env: { RALPH_SENTINEL_SENTRY_TOKEN_SECRET: "ACME_SENTRY" } },
         );
         expect(find(report, "sentry").state).toBe("not-connected");
+      });
+
+      it("connects Vercel and Buildkite from the tokens stored for their env names (#162)", async () => {
+        const storedBy = {
+          RALPH_VERIFIER_VERCEL_TOKEN: { kind: "ok", token: TOKEN },
+          RALPH_BUILDKITE_READ_TOKEN: { kind: "ok", token: TOKEN },
+        } as const;
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, storedBy }));
+        expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
+        expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
+        // Only those two were stored: the sentinel's token is still missing.
+        expect(find(report, "sentry").state).toBe("not-connected");
+        expect(JSON.stringify(report)).not.toContain(TOKEN);
       });
 
       it("never consults the store over an unread manager", async () => {

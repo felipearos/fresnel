@@ -17,7 +17,7 @@ import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } f
 import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
-import { connectorForSecret, readStoredToken, type StorableConnector, type StoredTokenReading } from "./store";
+import { connectorForSecret, readStoredSecret, type StoredTokenReading } from "./store";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
@@ -99,8 +99,8 @@ export interface ConnectorsDeps {
   loadConfig(root: string): ProjectConfig;
   projectId(root: string): string;
   readCredential(projectId: string): CredentialReading;
-  /** The host connector store's token for a connector (#160); may throw. */
-  readStoredToken(projectId: string, connector: StorableConnector): StoredTokenReading;
+  /** The host connector store's secret standing in for env name `name` (#160, #162); may throw. */
+  readStoredSecret(projectId: string, name: string): StoredTokenReading;
   /**
    * The Slack plugin's own `status` line for this project. The core reaches a
    * plugin only as a subprocess (`plugin-boundary.test.ts`), so this runs it
@@ -121,7 +121,7 @@ export const defaultDeps: ConnectorsDeps = {
   loadConfig: (root) => loadProjectConfig(root),
   projectId: (root) => currentProjectId(root),
   readCredential: (projectId) => readCredential(projectId),
-  readStoredToken: (projectId, connector) => readStoredToken(projectId, connector),
+  readStoredSecret: (projectId, name) => readStoredSecret(projectId, name),
   slackStatus: async (root, projectId) => {
     // The same call `plugins.ts status` makes for a plugin's panel line.
     const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Slack's status hook");
@@ -247,14 +247,13 @@ class Reads {
     // (`<NAME>_SECRET`) is not offered the store: `ralph.sh` then asks
     // `read.ts` for the renamed entry, which no Connector stands in for, so
     // counting the store here would show connected a token the loop never gets.
-    const connector = connectorForSecret(name);
-    if (connector === null || this.projectId === "") return answer;
+    if (connectorForSecret(name) === null || this.projectId === "") return answer;
     if (this.deps.env[`${name}_SECRET`]?.trim()) return answer;
     const fromStore = answer.kind === "absent" || this.config.secrets.runner === "none";
     if (!fromStore) return answer;
     let reading: StoredTokenReading;
     try {
-      reading = this.deps.readStoredToken(this.projectId, connector);
+      reading = this.deps.readStoredSecret(this.projectId, name);
     } catch (error) {
       return answer.kind === "absent" ? { kind: "unread", why: `the token stored on this host could not be read: ${messageOf(error)}` } : answer;
     }

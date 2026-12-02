@@ -2637,7 +2637,7 @@ export const NOT_CHOSEN_PREFIX = "not chosen: ";
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
-export const STORABLE_CONNECTOR_IDS = ["sentry"] as const;
+export const STORABLE_CONNECTOR_IDS = ["sentry", "vercel", "buildkite", "slack"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /** What the page posts to test or save a Connector's token; it reaches the CLI on stdin, never argv. */

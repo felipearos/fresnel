@@ -1,54 +1,90 @@
 /**
- * The host connector store (felipearos/software-factory#160): a Connector's
- * token kept on this host, per project, so the dashboard can connect one
- * without a secrets manager:
+ * The host connector store (felipearos/software-factory#160, #162): a
+ * Connector's secrets kept on this host, per project, so the dashboard can
+ * connect one without a secrets manager:
  * `$XDG_CONFIG_HOME/ralph/connectors/<project-id>/<connector-id>.json`, else
- * `~/.config/ralph/connectors/<project-id>/<connector-id>.json`, holding
- * `{ "token": "..." }`.
+ * `~/.config/ralph/connectors/<project-id>/<connector-id>.json`, holding one
+ * JSON object: `{ "token": "..." }`, plus `retryToken` for Buildkite and
+ * `channel`, `kinds`, `template` for Slack.
  *
  * On the host and never in the repo, for the reason `tracker/credentials.ts`
  * gives: a token committed to `.ralph/` travels with every clone. Mode 0600
  * is required, not advised, so a loose file is refused rather than becoming
  * the norm. A missing file is an answer ("not connected"), not a failure.
  *
- *   bun connectors/store.ts test   sentry --project <id>   < {"token":…,"org"?:…,"project"?:…}
- *   bun connectors/store.ts save   sentry --project <id>   < the same
- *   bun connectors/store.ts remove sentry --project <id>
+ *   bun connectors/store.ts test   sentry    --project <id>   < {"token":…,"org"?:…,"project"?:…}
+ *   bun connectors/store.ts test   vercel    --project <id>   < {"token":…}
+ *   bun connectors/store.ts test   buildkite --project <id>   < {"token":…,"retryToken"?:…}
+ *   bun connectors/store.ts test   slack     --project <id>   < {"token":…,"channel":"C…"}
+ *   bun connectors/store.ts save   <connector> --project <id> < the same
+ *   bun connectors/store.ts remove <connector> --project <id>
  *
- * The token comes on stdin, never argv: argv is readable by every local
- * user through `ps`. Every message is redacted of it, because a vendor error
- * may echo it back. Exit codes: 0 ok · 1 refused · 64 usage.
+ * The secrets come on stdin, never argv: argv is readable by every local
+ * user through `ps`. Every message is redacted of each of them, because a
+ * vendor error may echo one back. Exit codes: 0 ok · 1 refused · 64 usage.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadProjectConfig, sentinelRules, type ProjectConfig, type SentinelRules } from "../loop/project-config";
+import { Buildkite, checkRetryToken, checkToken as checkBuildkiteToken, pipelineFromChecks } from "../ci/bk-log";
+import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
 import type { Fetch } from "../reporter/types";
 import { checkToken, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { VERCEL_TOKEN_ENV, vercelCheck } from "../verifier/credentials";
 
 type Env = Record<string, string | undefined>;
 
-/** Each storable connector, and the role secret its stored token stands in for. */
+/** The Slack plugin's bot token, as the loops are handed it. */
+export const SLACK_TOKEN_ENV = "RALPH_SLACK_BOT_TOKEN";
+// Spelled here rather than imported from `connectors/status.ts`, which imports this module.
+const BUILDKITE_READ_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
+const BUILDKITE_RETRY_TOKEN_ENV = "RALPH_BUILDKITE_RETRY_TOKEN";
+
+/**
+ * Each storable connector, and for each field of its file that holds a
+ * secret, the role env name that field stands in for. The key order is the
+ * dashboard's (`STORABLE_CONNECTOR_IDS` in `dashboard/contracts.ts`).
+ */
 export const STORABLE_CONNECTORS = {
-  sentry: SENTRY_TOKEN_ENV,
-} as const satisfies Record<string, string>;
+  sentry: { token: SENTRY_TOKEN_ENV },
+  vercel: { token: VERCEL_TOKEN_ENV },
+  buildkite: { token: BUILDKITE_READ_TOKEN_ENV, retryToken: BUILDKITE_RETRY_TOKEN_ENV },
+  slack: { token: SLACK_TOKEN_ENV },
+} as const satisfies Record<string, Record<string, string>>;
 
 export type StorableConnector = keyof typeof STORABLE_CONNECTORS;
 
+/**
+ * Secret fields a file may leave out. A Buildkite retry token is only for
+ * the CI doctor's retries: a missing one is "not connected", not a broken file.
+ */
+const OPTIONAL_FIELDS: Partial<Record<StorableConnector, readonly string[]>> = { buildkite: ["retryToken"] };
+
 const isStorable = (id: string): id is StorableConnector => Object.hasOwn(STORABLE_CONNECTORS, id);
 
-/** The connector whose stored token stands in for env name `name`, or null. */
-export function connectorForSecret(name: string): StorableConnector | null {
-  for (const [connector, secret] of Object.entries(STORABLE_CONNECTORS)) {
-    if (secret === name) return connector as StorableConnector;
+const secretFields = (connector: StorableConnector): string[] => Object.keys(STORABLE_CONNECTORS[connector]);
+
+const isOptional = (connector: StorableConnector, field: string): boolean => OPTIONAL_FIELDS[connector]?.includes(field) ?? false;
+
+/** The connector and field whose stored secret stands in for env name `name`, or null. */
+export function connectorForSecret(name: string): { connector: StorableConnector; field: string } | null {
+  for (const [connector, fields] of Object.entries(STORABLE_CONNECTORS)) {
+    for (const [field, secret] of Object.entries(fields)) {
+      if (secret === name) return { connector: connector as StorableConnector, field };
+    }
   }
   return null;
 }
 
 export type StoredTokenReading =
   | { kind: "ok"; token: string }
+  | { kind: "not-connected" }
+  | { kind: "invalid"; why: string };
+
+export type StoredFileReading =
+  | { kind: "ok"; record: Record<string, unknown> }
   | { kind: "not-connected" }
   | { kind: "invalid"; why: string };
 
@@ -68,7 +104,8 @@ export function storedTokenPath(projectId: string, connector: StorableConnector,
   return join(storeDir(projectId, env), `${connector}.json`);
 }
 
-export function readStoredToken(projectId: string, connector: StorableConnector, env: Env = process.env): StoredTokenReading {
+/** The whole stored record, refused when other users can read it or it is not a JSON object. */
+export function readStoredFile(projectId: string, connector: StorableConnector, env: Env = process.env): StoredFileReading {
   const path = storedTokenPath(projectId, connector, env);
   if (!existsSync(path)) return { kind: "not-connected" };
   const mode = statSync(path).mode & 0o777;
@@ -82,27 +119,67 @@ export function readStoredToken(projectId: string, connector: StorableConnector,
     // Not the parser's message: it quotes the text it choked on, which is the token.
     return { kind: "invalid", why: `${path} is not valid JSON` };
   }
-  const token = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>).token : undefined;
-  if (typeof token !== "string" || token.trim() === "") {
-    return { kind: "invalid", why: `${path} has no non-empty 'token'` };
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { kind: "invalid", why: `${path} is not a JSON object` };
   }
-  return { kind: "ok", token: token.trim() };
+  return { kind: "ok", record: parsed as Record<string, unknown> };
+}
+
+function readStoredField(projectId: string, connector: StorableConnector, field: string, env: Env): StoredTokenReading {
+  const file = readStoredFile(projectId, connector, env);
+  if (file.kind !== "ok") return file;
+  const value = file.record[field];
+  if (isOptional(connector, field) && (value === undefined || value === null || (typeof value === "string" && value.trim() === ""))) {
+    return { kind: "not-connected" };
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    return { kind: "invalid", why: `${storedTokenPath(projectId, connector, env)} has no non-empty '${field}'` };
+  }
+  return { kind: "ok", token: value.trim() };
+}
+
+export function readStoredToken(projectId: string, connector: StorableConnector, env: Env = process.env): StoredTokenReading {
+  return readStoredField(projectId, connector, "token", env);
+}
+
+/** The stored secret that stands in for env name `name`; not connected when no connector stores it. */
+export function readStoredSecret(projectId: string, name: string, env: Env = process.env): StoredTokenReading {
+  const target = connectorForSecret(name);
+  if (target === null) return { kind: "not-connected" };
+  return readStoredField(projectId, target.connector, target.field, env);
 }
 
 /**
- * Write a token with mode 0600 from the first byte: created under a
+ * Write a record with mode 0600 from the first byte: created under a
  * temporary name with that mode, then renamed, so no reader ever sees it
- * looser or half-written.
+ * looser or half-written. Secret fields are trimmed; an empty optional one
+ * is left out, and an empty required one refused.
  */
-export function writeStoredToken(projectId: string, connector: StorableConnector, token: string, env: Env = process.env): string {
-  if (token.trim() === "") throw new Error("refusing to store an empty token");
+export function writeStored(projectId: string, connector: StorableConnector, record: Record<string, unknown>, env: Env = process.env): string {
+  const out: Record<string, unknown> = { ...record };
+  for (const field of secretFields(connector)) {
+    const value = out[field];
+    const blank = value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+    if (blank && isOptional(connector, field)) {
+      delete out[field];
+      continue;
+    }
+    // Named by field, never by value.
+    if (typeof value !== "string" || blank) throw new Error(`refusing to store an empty '${field}'`);
+    out[field] = value.trim();
+  }
   const path = storedTokenPath(projectId, connector, env);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const partial = `${path}.${process.pid}.tmp`;
-  writeFileSync(partial, `${JSON.stringify({ token: token.trim() }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(partial, `${JSON.stringify(out, null, 2)}\n`, { mode: 0o600 });
   chmodSync(partial, 0o600);
   renameSync(partial, path);
   return path;
+}
+
+export function writeStoredToken(projectId: string, connector: StorableConnector, token: string, env: Env = process.env): string {
+  if (token.trim() === "") throw new Error("refusing to store an empty token");
+  return writeStored(projectId, connector, { token }, env);
 }
 
 /** True when a stored token was removed, false when there was none. */
@@ -115,7 +192,7 @@ export function removeStoredToken(projectId: string, connector: StorableConnecto
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 
-export const USAGE = "usage: bun connectors/store.ts <test|save|remove> sentry --project <id>";
+export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|vercel|buildkite|slack> --project <id>";
 
 const VERBS = ["test", "save", "remove"] as const;
 type Verb = (typeof VERBS)[number];
@@ -123,7 +200,14 @@ type Verb = (typeof VERBS)[number];
 /** A Sentry org or project slug. */
 const SLUG = /^[a-z0-9_-]+$/;
 
+/** A Slack conversation id: a channel, a private group or a DM. A `#name` is not one, and the plugin posts by id. */
+const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
+
+export const SLACK_AUTH_TEST_URL = "https://slack.com/api/auth.test";
+const SLACK_TIMEOUT_MS = 15_000;
+
 const CHECK_PREFIX = "sentinel-credentials: ";
+const VERIFIER_PREFIX = "verifier-credentials: ";
 
 export interface StoreDeps {
   env: Env;
@@ -132,6 +216,8 @@ export interface StoreDeps {
   fetcher?: Fetch;
   /** The project's own `sentinel` rules (null: no block); may throw when the config cannot be read. */
   loadRules: () => SentinelRules | null;
+  /** The project's whole config, for Vercel, Buildkite and Slack; may throw when it cannot be read. */
+  loadConfig: () => ProjectConfig;
 }
 
 export interface StoreRun {
@@ -144,6 +230,8 @@ const usage = (why: string): StoreRun => ({ code: 64, stdout: "", stderr: `conne
 
 const refused = (message: string): StoreRun => ({ code: 1, stdout: `${JSON.stringify({ ok: false, message })}\n`, stderr: "" });
 
+const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!;
+
 /** The rules for an org/project named on stdin: the defaults `sentinelRules` gives any block, every environment read. */
 function explicitRules(org: string, project: string): SentinelRules {
   const config = { sentinel: { reporter: { kind: "sentry", org, project } } } as ProjectConfig;
@@ -155,13 +243,18 @@ function configuredFrom(rules: SentinelRules | null): boolean {
   return rules !== null && rules.enabled && rules.reporter.kind === "sentry" && rules.reporter.org !== "" && rules.reporter.project !== "";
 }
 
-interface Input {
-  token: string;
-  org?: string;
-  project?: string;
-}
+/** The stdin fields: `token`, and the connector's other string fields. */
+type Input = { token: string } & Record<string, string | undefined>;
 
-function parseInput(stdin: string): Input | string {
+/** The string fields each connector reads from stdin beside `token`. */
+const INPUT_FIELDS: Record<StorableConnector, readonly string[]> = {
+  sentry: ["org", "project"],
+  vercel: [],
+  buildkite: ["retryToken"],
+  slack: ["channel"],
+};
+
+function parseInput(connector: StorableConnector, stdin: string): Input | string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdin);
@@ -172,11 +265,30 @@ function parseInput(stdin: string): Input | string {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "stdin is not a JSON object";
   const record = parsed as Record<string, unknown>;
   if (typeof record.token !== "string" || record.token.trim() === "") return "stdin needs a non-empty string 'token'";
-  for (const key of ["org", "project"] as const) {
+  const input: Input = { token: record.token.trim() };
+  for (const key of INPUT_FIELDS[connector]) {
     if (record[key] !== undefined && typeof record[key] !== "string") return `'${key}' must be a string`;
+    input[key] = record[key] as string | undefined;
   }
-  return { token: record.token.trim(), org: record.org as string | undefined, project: record.project as string | undefined };
+  return input;
 }
+
+/** A proved input: what the page shows it as, and the record a save writes. */
+interface Checked {
+  as: string;
+  message: string;
+  configured: boolean;
+  record: Record<string, unknown>;
+}
+
+type Checker = (projectId: string, input: Input, deps: StoreDeps) => Promise<Checked | StoreRun>;
+
+const CHECKERS: Record<StorableConnector, Checker> = {
+  sentry: checkSentry,
+  vercel: checkVercel,
+  buildkite: checkBuildkite,
+  slack: checkSlack,
+};
 
 /** The CLI's whole behaviour, without the process: argv after the script, and its deps. */
 export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRun> {
@@ -192,20 +304,44 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
       return { code: 0, stdout: `${JSON.stringify({ removed: removeStoredToken(projectId, id, deps.env) })}\n`, stderr: "" };
     } catch (error) {
       // A refusal the page can show, not an uncaught throw whose reason only stderr held.
-      return refused(`the stored token could not be removed: ${(error as Error).message.split("\n")[0]}`);
+      return refused(`the stored token could not be removed: ${firstLine(error)}`);
     }
   }
 
-  const input = parseInput(deps.stdin);
+  const input = parseInput(id, deps.stdin);
   if (typeof input === "string") return usage(input);
-  const { token } = input;
-  const run = await testOrSave(verb as "test" | "save", projectId, id, input, deps);
-  // A vendor error, or a slug echoed back, could carry the token: never let it reach the dashboard.
-  const redact = (text: string) => text.split(token).join("<redacted>");
+  // Every secret the input carries, not just `token`: a vendor error, or a
+  // field echoed back, could carry any of them. Never let one reach the dashboard.
+  const secrets = secretFields(id)
+    .map((field) => input[field]?.trim() ?? "")
+    .filter((value) => value !== "");
+  let run: StoreRun;
+  try {
+    run = await testOrSave(verb as "test" | "save", projectId, id, input, deps);
+  } catch (error) {
+    // A checker that throws is a refusal the page can show, never an uncaught throw.
+    run = refused(`the ${id} credentials could not be checked: ${firstLine(error)}`);
+  }
+  const redact = (text: string) => secrets.reduce((out, secret) => out.split(secret).join("<redacted>"), text);
   return { code: run.code, stdout: redact(run.stdout), stderr: redact(run.stderr) };
 }
 
 async function testOrSave(verb: "test" | "save", projectId: string, connector: StorableConnector, input: Input, deps: StoreDeps): Promise<StoreRun> {
+  const checked = await CHECKERS[connector](projectId, input, deps);
+  if ("code" in checked) return checked;
+  const { as, message, configured, record } = checked;
+
+  if (verb === "test") return { code: 0, stdout: `${JSON.stringify({ ok: true, as, message })}\n`, stderr: "" };
+
+  try {
+    writeStored(projectId, connector, record, deps.env);
+  } catch (error) {
+    return refused(`the token could not be stored: ${firstLine(error)}`);
+  }
+  return { code: 0, stdout: `${JSON.stringify({ saved: true, as, configured, message })}\n`, stderr: "" };
+}
+
+async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
   const { token, org, project } = input;
 
   // The project's own rules: the target when stdin names none, and what `configured` reports on.
@@ -214,7 +350,7 @@ async function testOrSave(verb: "test" | "save", projectId: string, connector: S
   try {
     own = deps.loadRules();
   } catch (error) {
-    ownProblem = `the project's config could not be read: ${(error as Error).message.split("\n")[0]}`;
+    ownProblem = `the project's config could not be read: ${firstLine(error)}`;
   }
 
   let rules: SentinelRules;
@@ -237,23 +373,110 @@ async function testOrSave(verb: "test" | "save", projectId: string, connector: S
   }
 
   const check = await checkToken("sentry", {
-    env: { ...deps.env, [STORABLE_CONNECTORS[connector]]: token },
+    env: { ...deps.env, [SENTRY_TOKEN_ENV]: token },
     rules,
     fetcher: deps.fetcher,
   });
   const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
   if (check.code !== 0) return refused(message);
-  const as = `${rules.reporter.org}/${rules.reporter.project}`;
-
-  if (verb === "test") return { code: 0, stdout: `${JSON.stringify({ ok: true, as, message })}\n`, stderr: "" };
-
   // An unproved check (Sentry unreachable) stores anyway, as the supervisor hands such a token over; the message says so.
+  return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own), record: { token } };
+}
+
+async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  let rules: VerifierRules | null;
   try {
-    writeStoredToken(projectId, connector, token, deps.env);
+    rules = verifierRules(deps.loadConfig());
   } catch (error) {
-    return refused(`the token could not be stored: ${(error as Error).message.split("\n")[0]}`);
+    return refused(`the project's config could not be read: ${firstLine(error)}`);
   }
-  return { code: 0, stdout: `${JSON.stringify({ saved: true, as, configured: configuredFrom(own), message })}\n`, stderr: "" };
+  // The token is only ever read by the verifier's deploy check: stored for a
+  // project whose verifier does not read Vercel, it would show connected and do nothing.
+  if (rules === null || !rules.enabled || rules.deploy.source !== "vercel") {
+    return refused("the project's verifier does not read Vercel deploys; set it up on the Agents page first");
+  }
+  const check = await vercelCheck(rules, input.token, deps.fetcher ?? fetch);
+  const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
+  if (check.code !== 0) return refused(message);
+  return { as: rules.deploy.project, message, configured: true, record: { token: input.token } };
+}
+
+async function checkBuildkite(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  const fetcher = deps.fetcher ?? fetch;
+  const retryToken = input.retryToken?.trim() ?? "";
+  let which = "read";
+  const messages: string[] = [];
+  try {
+    const read = await checkBuildkiteToken(new Buildkite(input.token, fetcher));
+    if (read.code !== 0) return refused(`the read token: ${read.message}`);
+    messages.push(read.message);
+    if (retryToken !== "") {
+      which = "retry";
+      const retry = await checkRetryToken(new Buildkite(retryToken, fetcher));
+      if (retry.code !== 0) return refused(`the retry token: ${retry.message}`);
+      messages.push(retry.message);
+    }
+  } catch (error) {
+    // `HelperError`: Buildkite unreachable or refusing the token. Unproved is
+    // refused here: unlike Sentry's, a Buildkite token's scopes are the check.
+    return refused(`the ${which} token could not be checked: ${firstLine(error)}`);
+  }
+  let pipeline: string | null = null;
+  try {
+    pipeline = pipelineFromChecks(deps.loadConfig().requiredChecks);
+  } catch {
+    // The token is proved without the config; only the name it shows as needs it.
+  }
+  const record: Record<string, unknown> = { token: input.token };
+  if (retryToken !== "") record.retryToken = retryToken;
+  return { as: pipeline ?? "Buildkite", message: messages.join("; "), configured: true, record };
+}
+
+async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  const channel = input.channel?.trim() ?? "";
+  if (!SLACK_CHANNEL_ID.test(channel)) return refused("use the channel id (C…), not its name");
+  let body: Record<string, unknown>;
+  try {
+    const response = await (deps.fetcher ?? fetch)(SLACK_AUTH_TEST_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${input.token}` },
+      signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
+    });
+    const parsed: unknown = await response.json();
+    body = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch (error) {
+    return refused(`Slack could not be reached: ${firstLine(error)}`);
+  }
+  if (body.ok !== true) {
+    return refused(`Slack refused the token: ${typeof body.error === "string" && body.error !== "" ? body.error : "no reason given"}`);
+  }
+  const team = typeof body.team === "string" && body.team.trim() !== "" ? body.team.trim() : null;
+
+  // The plugin's other settings (which events, how they read) are not on the
+  // connect form: a save keeps whatever the store already holds.
+  const record: Record<string, unknown> = { token: input.token, channel };
+  try {
+    const existing = readStoredFile(projectId, "slack", deps.env);
+    if (existing.kind === "ok") {
+      const { kinds, template } = existing.record;
+      if (Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string")) record.kinds = kinds;
+      if (typeof template === "string") record.template = template;
+    }
+  } catch {
+    // An unreadable old file only loses the carried-over settings; the save still writes.
+  }
+  let configured = false;
+  try {
+    configured = (deps.loadConfig().plugins ?? []).includes("slack");
+  } catch {
+    // Unreadable config: not configured, as far as this can tell.
+  }
+  return {
+    as: team === null ? `#${channel}` : `${team} #${channel}`,
+    message: `Slack token ok${team === null ? "" : `, team ${team}`}`,
+    configured,
+    record,
+  };
 }
 
 if (import.meta.main) {
@@ -263,6 +486,7 @@ if (import.meta.main) {
     env: process.env,
     stdin: needsStdin ? readFileSync(0, "utf8") : "",
     loadRules: () => sentinelRules(loadProjectConfig(projectRoot())),
+    loadConfig: () => loadProjectConfig(projectRoot()),
   });
   if (result.stdout !== "") process.stdout.write(result.stdout);
   if (result.stderr !== "") process.stderr.write(result.stderr);
