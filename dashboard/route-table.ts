@@ -421,6 +421,10 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // logins and the override live on this machine, so neither is relayed.
   localOnly("project", "GET", "/api/claude-accounts"),
   localOnly("project", "POST", "/api/claude-accounts"),
+  // The project's Connectors (connectors-routes.ts, #159): read off this
+  // machine's credentials and sign-ins (gh, Doppler, the host's env files),
+  // so it is neither in the snapshot nor relayed.
+  localOnly("project", "GET", "/api/connectors"),
   // Filing a learning as a ticket (learnings-file-routes.ts) publishes from
   // this machine's harness checkout and opens an issue with its `gh`: never
   // relayed, so the remote page offers no File ticket.

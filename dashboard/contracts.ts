@@ -2455,6 +2455,41 @@ export interface ClaudeAccountsAnswer {
   view: ClaudeAccountsView;
 }
 
+/* ----------------------------------------------------------------- connectors */
+
+/**
+ * Whether one Connector is set up (#159). `unknown` is "we could not tell",
+ * never "it is not there": the two lead the operator to different fixes.
+ */
+export const CONNECTOR_STATES = ["connected", "not-connected", "unknown"] as const;
+export type ConnectorState = (typeof CONNECTOR_STATES)[number];
+
+/** One Connector, as `connectors.ts --json` reports it; re-declared, never imported. */
+export interface ConnectorView {
+  id: string;
+  slot: string;
+  name: string;
+  /** Ships with the harness rather than as a plugin. */
+  builtin: boolean;
+  state: ConnectorState;
+  /** Who it is connected as (an account or login), when the read could tell. */
+  as: string | null;
+  detail: string;
+}
+
+export interface ConnectorSlotView {
+  id: string;
+  title: string;
+  connectors: ConnectorView[];
+}
+
+/** `GET /api/connectors`: the project's Connectors, Slot by Slot. A failed read is no slots and a problem. */
+export interface ConnectorsView {
+  project: string;
+  slots: ConnectorSlotView[];
+  problems: string[];
+}
+
 /* ------------------------------------------------- notifications and history */
 
 /**

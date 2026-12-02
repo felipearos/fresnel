@@ -540,6 +540,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   running `CLAUDE_CONFIG_DIR=<dir> claude` for the operator to type `/login`
   (refused, with the line to run by hand, without a display or a terminal).
   Local only.
+- `GET /api/connectors` — `ConnectorsView`: the project's Connectors Slot
+  by Slot, each `connected`, `not-connected` or `unknown` and as whom, read
+  by running `connectors.ts --json` in the checkout holding the project's
+  config (#159). Local only, since it reads this host's credentials and
+  sign-ins; a failed or malformed run is a view with no slots and a problem,
+  never an error status. GET only.
 
 ### Agents
 

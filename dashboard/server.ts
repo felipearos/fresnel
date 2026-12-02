@@ -97,6 +97,8 @@ import { handleJavRoute } from "./jav-routes";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { handleClaudeAccountsRoute } from "./claude-accounts-routes";
+import type { ConnectorsAdapter } from "./connectors-adapter";
+import { handleConnectorsRoute } from "./connectors-routes";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
 import type { LearningsFileAdapter } from "./learnings-file-adapter";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
@@ -179,6 +181,11 @@ export interface ProjectScope {
    * on, at `/api/claude-accounts`. Absent, the path is 404.
    */
   claudeAccounts?: ClaudeAccountsAdapter;
+  /**
+   * The project's Connectors and whether each is connected, at
+   * `/api/connectors` (#159). Absent, the path is 404.
+   */
+  connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is 404. */
   learningsFile?: LearningsFileAdapter;
   /** The Evals tab's runs at `/api/evals*` (#801). Absent, those paths are 404. */
@@ -420,6 +427,8 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   sleep?: ProjectSleepAdapter;
   /** The host's Claude accounts, read and set through the harness's CLI. */
   claudeAccounts?: ClaudeAccountsAdapter;
+  /** The project's Connectors, read through the harness's CLI. */
+  connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket through the harness's CLI. */
   learningsFile?: LearningsFileAdapter;
   /** The project's eval runs, through the harness's `experiments.ts`. */
@@ -458,6 +467,7 @@ function createProjectHandler({
   intake,
   sleep,
   claudeAccounts,
+  connectors,
   learningsFile,
   evals,
   usage,
@@ -583,6 +593,10 @@ function createProjectHandler({
       }
       if (claudeAccounts !== undefined) {
         const routed = await handleClaudeAccountsRoute(request, pathname, claudeAccounts);
+        if (routed !== null) return routed;
+      }
+      if (connectors !== undefined) {
+        const routed = await handleConnectorsRoute(request, pathname, connectors);
         if (routed !== null) return routed;
       }
       if (learningsFile !== undefined) {
@@ -946,6 +960,7 @@ export function createHandler({
         ...(scope.intake === undefined ? {} : { intake: scope.intake }),
         ...(scope.sleep === undefined ? {} : { sleep: scope.sleep }),
         ...(scope.claudeAccounts === undefined ? {} : { claudeAccounts: scope.claudeAccounts }),
+        ...(scope.connectors === undefined ? {} : { connectors: scope.connectors }),
         ...(scope.learningsFile === undefined ? {} : { learningsFile: scope.learningsFile }),
         ...(scope.evals === undefined ? {} : { evals: scope.evals }),
         ...(agents === undefined ? {} : { agents: () => agents(scope.project) }),

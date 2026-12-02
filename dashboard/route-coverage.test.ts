@@ -21,6 +21,7 @@ import * as lifecycleRoutes from "./lifecycle-routes";
 import * as onboardingRoutes from "./onboarding-routes";
 import * as projectSleepRoutes from "./project-sleep-routes";
 import * as claudeAccountsRoutes from "./claude-accounts-routes";
+import * as connectorsRoutes from "./connectors-routes";
 import * as recordsRoutes from "./records-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
 import * as routes from "./routes";
@@ -97,6 +98,7 @@ function machine() {
     intake: stub(),
     sleep: stub(),
     claudeAccounts: stub(),
+    connectors: stub(),
     learningsFile: stub(),
     evals: stub(),
     health: async () => ({}) as never,
@@ -195,6 +197,7 @@ const MODULES = {
   onboardingRoutes,
   projectSleepRoutes,
   claudeAccountsRoutes,
+  connectorsRoutes,
   recordsRoutes,
   routes,
 };
