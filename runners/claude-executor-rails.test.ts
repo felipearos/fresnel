@@ -415,7 +415,7 @@ describe("claude orchestrator rails", () => {
   // Both holes were proved by deleting `Bash(doppler:*)` and
   // `Read(~/.doppler/**)` from both files and watching the whole suite stay
   // green. So pin the set itself, the way the stash block above pins its own.
-  it("denies the secrets CLI, its store, the tracker credential, the Slack token and the screenshot account, and nothing else", () => {
+  it("denies the secrets CLI, its store, the tracker credential, the Slack token, the connector store and the screenshot account, and nothing else", () => {
     expect(harness).toEqual([
       "Bash(doppler *)",
       "Bash(doppler:*)",
@@ -427,6 +427,9 @@ describe("claude orchestrator rails", () => {
       // The Slack plugin's bot token: only the plugin, a subprocess of push-notification.ts, reads it.
       "Bash(* ~/.config/ralph/slack/*)",
       "Read(~/.config/ralph/slack/**)",
+      // The host connector store (#160): only connectors/store.ts and secrets/read.ts read it.
+      "Bash(* ~/.config/ralph/connectors/*)",
+      "Read(~/.config/ralph/connectors/**)",
       // The screenshot test account: only ui-shots.ts reads it.
       "Bash(* ~/.config/ralph/screenshots/*)",
       "Read(~/.config/ralph/screenshots/**)",
@@ -442,6 +445,7 @@ describe("claude orchestrator rails", () => {
     "bun run typecheck && doppler secrets --only-names",
     "cat ~/.config/ralph/trackers/acme-backoffice.json",
     "cat ~/.config/ralph/slack/acme-pwa.json",
+    "cat ~/.config/ralph/connectors/acme-pwa/sentry.json",
     "cat ~/.config/ralph/screenshots/acme-pwa.env",
   ])("denies `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).not.toEqual([]);
