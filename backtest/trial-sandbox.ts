@@ -303,6 +303,18 @@ export function localReviewFindingsCommand(harness: string, checkout: string): s
 /** Paths a staged harness leaves out: the operator's state and pages, and what only its own tests read. */
 const UNSTAGED = /^(dashboard|journal|learnings|backtests|incidents|fixtures|\.ralph|node_modules)(\/|$)|\.test\.ts$/;
 
+/**
+ * The dashboard's pure modules the loops themselves import, staged despite
+ * `dashboard/` being left out: `loop/project-sleep.ts`, which every control
+ * poll reads, takes the host's Time zone setting and the wake-time grammar
+ * from them (#133). Without them a staged iteration dies at its first poll.
+ */
+export const STAGED_DASHBOARD_MODULES: ReadonlySet<string> = new Set([
+  "dashboard/host-settings.ts",
+  "dashboard/ui/host-settings-model.ts",
+  "dashboard/ui/wake-time.ts",
+]);
+
 /** Every file under `dir`, relative to it, without descending into a nested `.git`. */
 function walkFiles(dir: string, prefix = ""): string[] {
   return readdirSync(join(dir, prefix), { withFileTypes: true }).flatMap((entry) => {
@@ -323,7 +335,7 @@ export function stageHarness(source: string, dest: string, env: NodeJS.ProcessEn
   mkdirSync(dest, { recursive: true });
   for (const file of files) {
     // A tracked file deleted in the working tree is not part of the harness that would run.
-    if (UNSTAGED.test(file) || !existsSync(join(source, file))) continue;
+    if ((UNSTAGED.test(file) && !STAGED_DASHBOARD_MODULES.has(file)) || !existsSync(join(source, file))) continue;
     mkdirSync(dirname(join(dest, file)), { recursive: true });
     cpSync(join(source, file), join(dest, file));
   }

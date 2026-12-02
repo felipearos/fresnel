@@ -43,6 +43,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll } from 'vitest';
+import { STAGED_DASHBOARD_MODULES } from '../backtest/trial-sandbox';
 import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from '../claims/host-lease';
 
 export const HARNESS = join(__dirname, '..');
@@ -145,6 +146,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   // The harness's folders (#organize-root): the copies below land in them.
   for (const dir of ['backtest', 'ci', 'claims', 'evals', 'loop', 'models', 'prompts', 'records', 'review', 'roles', 'runners', 'test-support', 'tools', 'usage']) mkdirSync(join(home, dir), { recursive: true });
   mkdirSync(join(home, 'triage'), { recursive: true });
+  mkdirSync(join(home, 'dashboard', 'ui'), { recursive: true });
   // The frontier reads every tracker through `tracker/` (#330), whole, so an
   // adapter added there cannot leave the scratch harness unable to load it.
   cpSync(join(HARNESS, 'tracker'), join(home, 'tracker'), { recursive: true });
@@ -240,6 +242,10 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The record a holding role's gate holds on (#771), run for real: what it
     // writes and clears is what the hold tests read back.
     'claims/gate-verdict-store.ts',
+    // A sleep's wake time (#133): `loop/project-sleep.ts`, which every poll
+    // reads, takes the host's Time zone setting and the wake-time grammar
+    // from the dashboard's pure modules, so the scratch harness needs them.
+    ...STAGED_DASHBOARD_MODULES,
   ]) {
     cpSync(join(HARNESS, file), join(home, file));
   }
