@@ -8,9 +8,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  absentRequired,
+  isConflicting,
   judgeCi,
   parseArgs,
   parseCheck,
+  parseRestSnapshot,
   parseSnapshot,
   readSnapshot,
   relevantChecks,
@@ -297,6 +300,145 @@ const restRun = (name: string, status: string, conclusion: string | null) => ({
 });
 const restStatus = (name: string, state: string) => ({ context: name, state, target_url: `https://bk/${name}` });
 
+describe("ending a CI wait that nothing will change", () => {
+  const pending = (name: string) => ({ name, state: "pending" as const, url: null });
+  const passed = (name: string) => ({ name, state: "pass" as const, url: null });
+
+  it("reads mergeable and mergeStateStatus from GraphQL and from REST", () => {
+    const base = { state: "OPEN", mergedAt: null, labels: [], headRefOid: "abc", statusCheckRollup: [] };
+    expect(parseSnapshot(JSON.stringify({ ...base, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }))).toMatchObject({
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+    });
+    expect(parseSnapshot(JSON.stringify({ ...base, mergeable: 3, mergeStateStatus: null }))).toMatchObject({
+      mergeable: null,
+      mergeStateStatus: null,
+    });
+    const old = parseSnapshot(JSON.stringify(base));
+    expect(old).not.toBeNull();
+    expect(isConflicting(old!)).toBe(false);
+
+    const dirty = parseRestSnapshot(pullJson({ mergeable_state: "dirty", mergeable: false }), runsJson(), statusJson());
+    expect(dirty).toMatchObject({ mergeStateStatus: "DIRTY", mergeable: "CONFLICTING" });
+    const computing = parseRestSnapshot(pullJson({ mergeable_state: "unknown", mergeable: null }), runsJson(), statusJson());
+    expect(computing).toMatchObject({ mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN" });
+    expect(isConflicting(computing!)).toBe(false);
+  });
+
+  it("calls only DIRTY or CONFLICTING a conflict", () => {
+    expect(isConflicting({ mergeStateStatus: "DIRTY" })).toBe(true);
+    expect(isConflicting({ mergeable: "CONFLICTING" })).toBe(true);
+    expect(isConflicting({ mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN" })).toBe(false);
+    expect(isConflicting({ mergeStateStatus: "BLOCKED", mergeable: "MERGEABLE" })).toBe(false);
+    expect(isConflicting({})).toBe(false);
+  });
+
+  it("names the absent required checks only once every check that reported has settled", () => {
+    expect(absentRequired([passed("Qodo")], ["test"])).toEqual(["test"]);
+    // One stale name beside a valid one: the valid one reporting is CI having run.
+    expect(absentRequired([passed("buildkite/sf")], ["test", "buildkite/sf"])).toEqual(["test"]);
+    // CI still at work may yet create the required check (a job that `needs:` another).
+    expect(absentRequired([passed("Qodo"), pending("build")], ["test"])).toBeNull();
+    expect(absentRequired([pending("test"), passed("Qodo")], ["test"])).toBeNull();
+    expect(absentRequired([], ["test"])).toBeNull();
+    expect(absentRequired([passed("Qodo")], [])).toBeNull();
+  });
+
+  it("ends a conflicting PR as conflicting, well before the deadline", async () => {
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 3600 }),
+      sequence([snapshot({ mergeStateStatus: "DIRTY", mergeable: "CONFLICTING" })]),
+    );
+    expect(result.outcome).toBe("conflicting");
+    expect(result.polls).toBe(2);
+    expect(result.detail).toContain("DIRTY");
+    expect(result.detail).toContain("rebase");
+  });
+
+  it("ends a conflicting PR with no required list and no checks as conflicting, not no-checks", async () => {
+    const result = await wait(options({ ciTimeoutSeconds: 3600 }), sequence([snapshot({ mergeStateStatus: "DIRTY" })]));
+    expect(result.outcome).toBe("conflicting");
+  });
+
+  it("lets a required check that is running on a conflicting PR finish", async () => {
+    const running = snapshot({ mergeStateStatus: "DIRTY", checks: [pending("test")] });
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 3600 }),
+      sequence([running, running, running, snapshot({ mergeStateStatus: "DIRTY", checks: [passed("test")] })]),
+    );
+    expect(result).toMatchObject({ outcome: "green", polls: 4 });
+  });
+
+  it("still judges green on a conflicting PR whose checks passed", async () => {
+    const result = await wait(
+      options({ required: ["test"] }),
+      sequence([snapshot({ mergeStateStatus: "DIRTY", checks: [passed("test")] })]),
+    );
+    expect(result.outcome).toBe("green");
+  });
+
+  it("keeps waiting on a PR whose mergeability is UNKNOWN", async () => {
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 0, gracePolls: 1 }),
+      sequence([snapshot({ mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN" })]),
+    );
+    expect(result.outcome).toBe("timeout");
+  });
+
+  it("ends a head missing a required check others reported beside as missing-check", async () => {
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 3600, missingPolls: 3 }),
+      sequence([snapshot({ checks: [passed("Qodo"), passed("buildkite/x")] })]),
+    );
+    expect(result.outcome).toBe("missing-check");
+    expect(result.polls).toBe(3);
+    expect(result.detail).toContain("test");
+    expect(result.detail).toContain("Qodo, buildkite/x");
+    expect(result.detail).toContain("requiredChecks");
+  });
+
+  it("ends a stale required name listed beside a valid one as missing-check", async () => {
+    const result = await wait(
+      options({ required: ["test", "buildkite/sf"], ciTimeoutSeconds: 3600, missingPolls: 2 }),
+      sequence([snapshot({ checks: [passed("buildkite/sf")] })]),
+    );
+    expect(result).toMatchObject({ outcome: "missing-check", polls: 2 });
+    expect(result.detail).toContain("test");
+  });
+
+  it("keeps waiting while other checks are still running", async () => {
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }),
+      sequence([snapshot({ checks: [passed("Qodo"), pending("build")] })]),
+    );
+    expect(result.outcome).toBe("timeout");
+  });
+
+  it("restarts the count when the required check shows up", async () => {
+    const absent = snapshot({ checks: [passed("Qodo")] });
+    const present = snapshot({ checks: [passed("Qodo"), pending("test")] });
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 3600, missingPolls: 2 }),
+      sequence([absent, present, absent, absent]),
+    );
+    expect(result).toMatchObject({ outcome: "missing-check", polls: 4 });
+  });
+
+  it("keeps waiting on a required check that is there but pending, and on a head with no checks", async () => {
+    const slow = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }),
+      sequence([snapshot({ checks: [passed("Qodo"), pending("test")] })]),
+    );
+    expect(slow.outcome).toBe("timeout");
+    const empty = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }),
+      sequence([snapshot({ checks: [] })]),
+    );
+    expect(empty.outcome).toBe("timeout");
+    expect((await wait(options({ missingPolls: 1 }), sequence([snapshot()]))).outcome).toBe("no-checks");
+  });
+});
+
 const reader = (gh: Gh) => (pr: string, repo: string | null) => readSnapshot(pr, repo, gh);
 
 describe("reading over REST when GraphQL is rate limited", () => {
@@ -315,6 +457,21 @@ describe("reading over REST when GraphQL is rate limited", () => {
       "repos/{owner}/{repo}/commits/abc/check-runs?per_page=100",
       "repos/{owner}/{repo}/commits/abc/status",
     ]);
+  });
+
+  it("never judges missing-check on a REST page that truncated the head's checks", async () => {
+    const { gh } = fakeGh([
+      ["pr view", new Error(RATE_LIMITED)],
+      ["api repos/{owner}/{repo}/pulls/7", pullJson()],
+      // 101 check runs: the required one is on the second page, which is never read.
+      ["api repos/{owner}/{repo}/commits/abc/check-runs", JSON.stringify({ total_count: 101, check_runs: [restRun("lint", "completed", "success")] })],
+      ["api repos/{owner}/{repo}/commits/abc/status", statusJson()],
+    ]);
+    const result = await wait(options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }), reader(gh));
+    expect(result.outcome).toBe("timeout");
+    const statuses = parseRestSnapshot(pullJson(), runsJson(), JSON.stringify({ total_count: 150, statuses: [] }));
+    expect(statuses?.partial).toBe(true);
+    expect(parseRestSnapshot(pullJson(), runsJson(), statusJson())?.partial).toBeUndefined();
   });
 
   it("names the repo in the REST path when one is given", () => {
@@ -462,7 +619,13 @@ describe("the merge method", () => {
     // The state is the later read, so a merge between the two reads MERGED.
     expect(calls[0]?.slice(0, 2)).toEqual(["api", "graphql"]);
     expect(calls[0]?.slice(4)).toEqual(["-F", "owner={owner}", "-F", "name={repo}", "-F", "number=7"]);
-    expect(calls[1]).toEqual(["pr", "view", "7", "--json", "state,mergedAt,labels,headRefOid,statusCheckRollup"]);
+    expect(calls[1]).toEqual([
+      "pr",
+      "view",
+      "7",
+      "--json",
+      "state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus",
+    ]);
 
     const named = fakeGh([
       ["pr view", view()],
@@ -583,10 +746,16 @@ describe("arguments", () => {
     }
   });
 
+  it("takes how long a required check may stay absent", () => {
+    expect(parseArgs(["7"])).not.toHaveProperty("missingPolls");
+    expect(parseArgs(["7", "--missing-polls", "3"])).toMatchObject({ missingPolls: 3 });
+  });
+
   it("refuses what it cannot run", () => {
     expect(parseArgs([])).toMatch(/which pull request/);
     expect(parseArgs(["7", "--mode", "later"])).toMatch(/--mode/);
     expect(parseArgs(["7", "--interval", "-1"])).toMatch(/--interval/);
     expect(parseArgs(["7", "8"])).toMatch(/one pull request/);
+    expect(parseArgs(["7", "--missing-polls", "nope"])).toMatch(/--missing-polls/);
   });
 });
