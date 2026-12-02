@@ -305,9 +305,14 @@ interface DemoClock {
 /** A world's first clock: running at `speed` from its origin, so it reads as the plain `(now - origin) * speed`. */
 const clockFrom = (origin: number, speed: number): DemoClock => ({ speed, paused: false, anchorReal: origin, anchorSim: 0 });
 
-/** Simulated ms at real ms `nowMs` on `clock`: frozen while paused, and never run backwards by a clock set back. */
+/**
+ * Simulated ms at real ms `nowMs` on `clock`: frozen while paused, never run
+ * backwards by a clock set back, and held at `DEMO_MAX_SIM_MS`. A world that
+ * reaches the cap stops there rather than starting afresh, so a refresh still
+ * finds the visitor's changes; only the real age cap discards it.
+ */
 const simOn = (clock: DemoClock, nowMs: number): number =>
-  clock.paused ? clock.anchorSim : clock.anchorSim + Math.max(0, nowMs - clock.anchorReal) * clock.speed;
+  Math.min(DEMO_MAX_SIM_MS, clock.paused ? clock.anchorSim : clock.anchorSim + Math.max(0, nowMs - clock.anchorReal) * clock.speed);
 
 const isSpeed = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= DEMO_MIN_SPEED && value <= DEMO_MAX_SPEED;
@@ -405,22 +410,22 @@ function editsOf(value: unknown): DemoEdit[] {
  * How old a stored world may be before a visit starts afresh. Every read
  * replays the world from its origin, so an unbounded age is unbounded work
  * per poll; a day of real time is ten simulated days at the default speed.
- * A paused world still ages in real time, and a sped-up one is also bounded
- * by `DEMO_MAX_SIM_MS`.
+ * A paused world still ages in real time, and a sped-up one stops at
+ * `DEMO_MAX_SIM_MS`.
  */
 export const DEMO_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The most simulated time a world may have lived before a visit starts
- * afresh (#100): the replay work the real-time cap was sized for. At 60x the
- * real cap alone would allow six times that work.
+ * The most simulated time a world lives (#100): the replay work the real-time
+ * cap was sized for. At 60x the real cap alone would allow six times that
+ * work. A world that reaches it stands still, as if paused, until Reset.
  */
 export const DEMO_MAX_SIM_MS = DEMO_MAX_AGE_MS * DEMO_SPEED;
 
 /**
  * The stored origin, or null when it is missing, malformed, unreadable, in
- * the future (a clock since corrected would freeze the world), older than
- * `DEMO_MAX_AGE_MS` or past `DEMO_MAX_SIM_MS` of simulated time: a fresh
+ * the future (a clock since corrected would freeze the world) or older than
+ * `DEMO_MAX_AGE_MS`: a fresh
  * world is never an error. A missing or malformed clock is the default one
  * at `defaultSpeed`, anchored at the origin.
  */
@@ -436,7 +441,6 @@ function loadOrigin(store: DemoStore | undefined, nowMs: number, defaultSpeed: n
     if (typeof origin !== "number" || !Number.isFinite(origin)) return null;
     if (origin > nowMs || nowMs - origin > DEMO_MAX_AGE_MS) return null;
     const restored = clockOf(clock, origin, nowMs, defaultSpeed) ?? clockFrom(origin, defaultSpeed);
-    if (simOn(restored, nowMs) > DEMO_MAX_SIM_MS) return null;
     return { seed, origin, commands: commandsOf(commands), edits: editsOf(edits), clock: restored };
   } catch {
     return null;
@@ -1161,7 +1165,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     }
   };
 
-  const clockView = (nowMs: number) => ({ speed: start.clock.speed, paused: start.clock.paused, elapsedMs: simAt(nowMs) });
+  // A world at the simulated cap stands still, so it reads as paused.
+  const clockView = (nowMs: number) => ({ speed: start.clock.speed, paused: start.clock.paused || simAt(nowMs) >= DEMO_MAX_SIM_MS, elapsedMs: simAt(nowMs) });
 
   /**
    * The clock route (#100). A change re-anchors at this instant first, so the
@@ -1169,8 +1174,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    * new speed (or not at all, paused). A body that is not exactly a change
    * is refused and the clock left alone.
    */
-  const clockRoute = async (request: Request, nowMs: number): Promise<Response> => {
-    if (request.method === "GET") return json(clockView(nowMs));
+  const clockRoute = async (request: Request, requestedAt: number): Promise<Response> => {
+    if (request.method === "GET") return json(clockView(requestedAt));
     if (request.method !== "POST") {
       return new Response(JSON.stringify({ error: "method not allowed" }), {
         status: 405,
@@ -1193,8 +1198,13 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (nextSpeed !== undefined && !isSpeed(nextSpeed)) return refuse(`'speed' must be a whole number from ${DEMO_MIN_SPEED} to ${DEMO_MAX_SPEED}`);
     if (paused !== undefined && typeof paused !== "boolean") return refuse("'paused' must be true or false");
     // Reading the body yielded, and another tab may have saved meanwhile: as
-    // commandRow, read the store again so this change lands on its world.
+    // commandRow, read the store again so this change lands on its world. And
+    // read the clock again: a reset or clock change saved during the wait is
+    // anchored after the instant this request began, and judged against that
+    // instant it would read as from the future and be overwritten.
+    const nowMs = Math.max(requestedAt, now());
     reload(nowMs);
+    if (nowMs < start.origin || nowMs - start.origin > DEMO_MAX_AGE_MS) start = fresh();
     const clock: DemoClock = {
       speed: nextSpeed ?? start.clock.speed,
       paused: paused ?? start.clock.paused,
@@ -1294,6 +1304,23 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), simAt(nowMs), nowMs);
 
   /**
+   * The simulated instant a paused page's `through` names (#100): the loop's
+   * oldest alert at or after the stamp read back as if the page had read it
+   * at this click, its earliest possible reading. Stamps are ms, so a ms of
+   * slack. No such alert (a stamp from before the pause, or none) maps back
+   * from the pause instant, the latest possible reading, as before.
+   */
+  const pausedMark = (facts: DemoProjectFacts, loop: string, elapsed: number, nowMs: number, throughMs: number): number => {
+    const latest = elapsed - Math.max(0, start.clock.anchorReal - throughMs);
+    const earliest = elapsed - (nowMs - throughMs);
+    const feed = feedsOf(facts, new Date(nowMs).toISOString(), nowMs).loops.find((entry) => entry.loop === loop);
+    const named = (feed?.notifications ?? [])
+      .map((alert) => elapsed - (nowMs - Date.parse(alert.at)))
+      .filter((simMs) => simMs >= earliest - 1 && simMs <= latest + 1);
+    return named.length === 0 ? latest : Math.min(...named);
+  };
+
+  /**
    * `POST /api/notifications/read` (#105): the body judged by the live parser,
    * the loop looked up on the roster as the live `targetFor` does, then the
    * mark kept as an edit, so it survives a reload and Reset clears it. As the
@@ -1320,13 +1347,15 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     // know: at speed N the mark lands (N-1)x the click's delay past the alert
     // the page sent, so an alert raised in that gap may read as read. Known,
     // and small at the feed's poll interval.
-    // Paused (#100), the world has not moved since the pause, so only the real
-    // time before it maps back: subtracting the click's whole delay would put
-    // the mark before the alert it names, and the alert would stay unread.
+    // Paused (#100), every read stamps the same alert later by the real time
+    // since the pause, so the stamp alone cannot say when the page read it:
+    // anywhere from the pause to this click. Subtracting the click's whole
+    // delay puts the mark at or before the alert it names; mapping back from
+    // the pause puts it at or after, over newer alerts too. No alert arrives
+    // while paused, so the alert named is the loop's first at or after the
+    // earlier bound, and the mark lands on it exactly.
     const throughMs = Date.parse(through);
-    const simThrough = start.clock.paused
-      ? elapsed - Math.max(0, start.clock.anchorReal - throughMs)
-      : elapsed - (nowMs - throughMs);
+    const simThrough = start.clock.paused ? pausedMark(facts, loop, elapsed, nowMs, throughMs) : elapsed - (nowMs - throughMs);
     const standing = readMarksOf(start.edits, id).get(loop);
     if (standing !== undefined && standing >= simThrough) {
       return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
@@ -1878,8 +1907,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     }
 
     // A tab left open past the age cap (or a clock set back) starts afresh, as a
-    // visit would; so does one sped past the simulated cap.
-    if (nowMs < start.origin || nowMs - start.origin > DEMO_MAX_AGE_MS || simAt(nowMs) > DEMO_MAX_SIM_MS) {
+    // visit would.
+    if (nowMs < start.origin || nowMs - start.origin > DEMO_MAX_AGE_MS) {
       start = fresh();
       saveOrigin(store, start, speed);
     }

@@ -2276,10 +2276,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   read replays them: past that a write is refused until **Reset demo**; a
   malformed entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
-  the future, one older than a day or one past ten simulated days (a sped-up
-  clock) starts a fresh world with no commands, since every read replays from
-  the origin, and so does **Reset demo**, which also puts the clock back to
-  10x, running.
+  the future or one older than a day starts a fresh world with no commands,
+  since every read replays from the origin, and so does **Reset demo**, which
+  also puts the clock back to 10x, running. A sped-up world stops at ten
+  simulated days and reads as paused, keeping its changes, until a reset.
   `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
   `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
   fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static

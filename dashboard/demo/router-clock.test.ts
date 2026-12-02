@@ -279,6 +279,33 @@ describe("the demo clock", () => {
     expect((await feeds(router)).find((entry) => entry.loop === polled.loop)!.unread).toBe(0);
   });
 
+  it("marks only up to the alert named while paused, however long the pause before the poll", async () => {
+    type Feed = { loop: string; unread: number; notifications: { at: string }[] };
+    const feeds = async (router: Router): Promise<Feed[]> =>
+      (JSON.parse((await read(router, "/api/p/pocket/notifications")).body) as { loops: Feed[] }).loops;
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    await setClock(router, { speed: 60 });
+    // Run until some loop has two unread alerts, then pause.
+    let feed: Feed | undefined;
+    for (let step = 1; step <= 480 && feed === undefined; step += 1) {
+      time.set(T0 + step * 30 * SECOND);
+      feed = (await feeds(router)).find((entry) => entry.unread >= 2);
+    }
+    expect(feed, "two alerts within four real hours").toBeDefined();
+    await setClock(router, { paused: true });
+    // The page polls long after the pause, and the visitor marks the older alert only.
+    time.set(time.now() + 18 * 60 * MINUTE);
+    const polled = (await feeds(router)).find((entry) => entry.loop === feed!.loop)!;
+    time.set(time.now() + 45 * SECOND);
+    const answer = await read(router, "/api/p/pocket/notifications/read", {
+      method: "POST",
+      body: JSON.stringify({ loop: polled.loop, through: polled.notifications[1]!.at }),
+    });
+    expect(answer.status).toBe(200);
+    expect((await feeds(router)).find((entry) => entry.loop === polled.loop)!.unread, "the newer alert stays unread").toBe(1);
+  });
+
   it("resets to the default clock, running", async () => {
     const time = clock();
     const store = memoryStore();
@@ -293,7 +320,7 @@ describe("the demo clock", () => {
     expect(JSON.parse(store.value!).clock, "the default clock is not stored").toBeUndefined();
   });
 
-  it("starts afresh when a sped-up world passes the simulated cap", async () => {
+  it("stands still at the simulated cap, keeping the world a refresh finds", async () => {
     expect(DEMO_MAX_SIM_MS).toBe(DEMO_MAX_AGE_MS * DEMO_SPEED);
     const time = clock();
     const store = memoryStore();
@@ -302,14 +329,42 @@ describe("the demo clock", () => {
     // Inside the real cap, but past the simulated one at 60x.
     const past = T0 + Math.ceil(DEMO_MAX_SIM_MS / 60) + SECOND;
     expect(past - T0).toBeLessThan(DEMO_MAX_AGE_MS);
-
-    // A visit over the stored world starts afresh.
     time.set(past);
-    const visitor = createDemoRouter({ now: time.now, store: memoryStore(store.value) });
-    expect(await getClock(visitor)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 0 });
+    const capped = { speed: 60, paused: true, elapsedMs: DEMO_MAX_SIM_MS };
 
-    // And so does the tab left open.
-    expect(await getClock(router)).toEqual({ speed: DEMO_SPEED, paused: false, elapsedMs: 0 });
-    expect(JSON.parse(store.value!).origin).toBe(past);
+    // A visit over the stored world keeps it, stopped at the cap.
+    const visitor = createDemoRouter({ now: time.now, store: memoryStore(store.value) });
+    expect(await getClock(visitor)).toEqual(capped);
+    // And so does the tab left open, however long after.
+    expect(await getClock(router)).toEqual(capped);
+    time.set(past + 30 * MINUTE);
+    expect(await getClock(router)).toEqual(capped);
+    expect(JSON.parse(store.value!).origin).toBe(T0);
+  });
+
+  it("lands a clock change whose body arrives after another tab's reset on the reset world", async () => {
+    const time = clock();
+    const store = memoryStore();
+    const tabA = createDemoRouter({ now: time.now, store });
+    const tabB = createDemoRouter({ now: time.now, store });
+    time.set(T0 + 5 * MINUTE);
+    let send: (text: string) => void = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        send = (text) => {
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        };
+      },
+    });
+    const pending = tabA(new Request(`${BASE}${DEMO_CLOCK_PATH}`, { method: "POST", body, duplex: "half" } as RequestInit));
+    // Tab B resets while tab A still waits on its body.
+    time.set(T0 + 6 * MINUTE);
+    expect((await read(tabB, DEMO_RESET_PATH, { method: "POST" })).status).toBe(200);
+    send(JSON.stringify({ speed: 60 }));
+    expect(JSON.parse(await (await pending).text())).toEqual({ speed: 60, paused: false, elapsedMs: 0 });
+    expect(JSON.parse(store.value!).origin, "the reset stands").toBe(T0 + 6 * MINUTE);
+    time.set(T0 + 7 * MINUTE);
+    expect(await getClock(tabB)).toEqual({ speed: 60, paused: false, elapsedMs: 60 * MINUTE });
   });
 });
