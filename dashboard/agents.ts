@@ -1625,11 +1625,11 @@ export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentine
 }
 
 /**
- * Turn the Sentry connector off: one PR that sets `sentinel.enabled` to
+ * Turn the sentinel's error reporter (Sentry or PostHog, #163) off: one PR that sets `sentinel.enabled` to
  * false, every other key kept. The block and the roster entry stay —
  * removing a rostered sentinel's role would turn a running loop into another
  * role — and a switched-off block reads as no sentinel, so the Connectors
- * page shows Sentry as not chosen; connecting again switches it back on.
+ * page shows the reporter as not chosen; connecting again switches it back on.
  * Always a PR, refused when the base has no block or it is already off, and
  * while a sentinel rules PR is open, as `connectAgent` is.
  */
@@ -1651,11 +1651,12 @@ export async function disconnectSentinel(deps: AgentsDeps): Promise<RulesSaveRes
   const stamp = now.toISOString().replace(/[-:.]/g, "");
   const pr: ConfigPr = {
     branch: deps.agents.sentinelBranch(stamp),
-    title: "Ralph sentinel: disconnect Sentry",
+    // The base view carries the sentinel's rules, not its reporter, so the PR names it generically.
+    title: "Ralph sentinel: disconnect its error reporter",
     body:
       "Opened from the dashboard's Connectors page. Sets `sentinel.enabled` to `false` in `.ralph/config.json`, " +
-      "so the sentinel stops reading Sentry; the block and the roster entry stay, ready to connect again.\n\n" +
-      "The Connectors page removes the Sentry token stored on this host, if there is one, once this PR is opened.",
+      "so the sentinel stops reading its error reporter; the block and the roster entry stay, ready to connect again.\n\n" +
+      "The Connectors page removes the reporter's token stored on this host, if there is one, once this PR is opened.",
   };
   const opened = await openConfigPr(deps, base.value, pr, edited.value);
   if (!opened.ok) return { outcome: "pr-failed", why: `the sentinel disconnect PR was not opened: ${opened.why}` };

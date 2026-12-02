@@ -2653,13 +2653,15 @@ export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /**
  * What the page posts to test or save a Connector's token; it reaches the CLI
- * on stdin, never argv. `org`/`project` are Sentry's, `retryToken` Buildkite's
- * optional second token (a secret like `token`), `channel` Slack's.
+ * on stdin, never argv. `org`/`project` are Sentry's (`project` and `host`
+ * PostHog's, #163), `retryToken` Buildkite's optional second token (a secret
+ * like `token`), `channel` Slack's.
  */
 export interface ConnectorTokenRequest {
   token: string;
   org?: string;
   project?: string;
+  host?: string;
   retryToken?: string;
   channel?: string;
 }

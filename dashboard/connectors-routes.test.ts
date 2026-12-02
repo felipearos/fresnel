@@ -227,6 +227,22 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     expect(JSON.parse(invocation.input!)).toEqual({ token: TOKEN, project: "acme-web" });
   });
 
+  it("passes PostHog's project and host to the store on stdin (#163)", async () => {
+    const { recorder, handler } = serve(ok({ saved: true, as: "project 4242 on https://eu.posthog.com", configured: false, message: "saved" }));
+    const response = await handler(post("save", { connector: "posthog", token: TOKEN, project: "4242", host: " https://eu.posthog.com " }));
+    expect(response.status).toBe(200);
+    const invocation = recorder.calls[0]!.invocation;
+    expect(invocation.args).toEqual([STORE, "save", "posthog", "--project", PROJECT]);
+    expect(JSON.parse(invocation.input!)).toEqual({ token: TOKEN, project: "4242", host: "https://eu.posthog.com" });
+  });
+
+  it("refuses a host that is not a string", async () => {
+    const { recorder, handler } = serve(ok({ ok: true, as: "x", message: "" }));
+    const response = await handler(post("test", { connector: "posthog", token: TOKEN, project: "4242", host: 42 }));
+    expect(response.status).toBe(400);
+    expect(recorder.calls).toHaveLength(0);
+  });
+
   it("removes a stored token with nothing on stdin", async () => {
     const { recorder, handler } = serve(ok({ removed: true }));
     const response = await handler(post("remove", { connector: "sentry" }));

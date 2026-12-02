@@ -3,7 +3,8 @@
  * catalog, searched by name and filtered by Slot, and for Sentry a form that
  * tests the token, stores it in the host connector store and, when the
  * project's config does not yet read Sentry, opens the sentinel setup PR. A
- * connected Sentry card disconnects the same two ways back.
+ * connected Sentry card disconnects the same two ways back. PostHog (#163),
+ * the sentinel's other error reporter, connects and disconnects the same way.
  *
  * Linear, Jira and Doppler (#161) connect through the same cards and forms
  * project setup draws (`connector-forms.tsx`): Linear and Jira store their
@@ -22,7 +23,7 @@
  * `add-connector-model.ts`; this file only draws.
  *
  * A token lives in its form's state only, never drawn back into the page
- * except as the password input's value. Sentry's, Vercel's, Buildkite's and
+ * except as the password input's value. Sentry's, PostHog's, Vercel's, Buildkite's and
  * Slack's are cleared after a successful save; a Linear or Jira token stays in the form's draft until the
  * dialog closes, since a team pick re-tests with it, and is sent nowhere but
  * the tracker test and save routes.
@@ -67,6 +68,10 @@ import {
   vercelRequest,
   dopplerDisconnectBody,
   EMPTY_SENTRY,
+  EMPTY_POSTHOG,
+  postHogConnectBody,
+  postHogProblems,
+  postHogTokenRequest,
   trackerDisconnectBody,
   configNotice,
   dopplerConnectBody,
@@ -91,6 +96,8 @@ import {
   testNotice,
   tokenRequest,
   type AppCard,
+  type PostHogField,
+  type PostHogForm,
   type SentryField,
   type SentryForm,
 } from "./add-connector-model";
@@ -302,6 +309,153 @@ function FormHead({ id, title, onBack }: { id: string; title: string; onBack: ()
       <Button size="sm" variant="ghost" className="ml-auto" onClick={onBack}>
         Back
       </Button>
+    </div>
+  );
+}
+
+/**
+ * The PostHog form (#163): Sentry's flow with PostHog's fields. Test, then
+ * Connect once a test passed; a save the store says is not yet configured
+ * opens the sentinel setup PR reading this PostHog project.
+ */
+function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  const test = useCommand("/api/connectors/test");
+  // The sentinel's open rules PR, if any: a pending disconnect would undo a connection made now.
+  const sentinel = useSentinel().read;
+  const [form, setForm] = useState<PostHogForm>(EMPTY_POSTHOG);
+  const [touched, setTouched] = useState<Set<PostHogField>>(new Set());
+  const [tested, setTested] = useState(false);
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [busy, setBusy] = useState<"test" | "connect" | null>(null);
+  const [done, setDone] = useState(false);
+
+  const problems = postHogProblems(form, { needsLoop: true });
+  const shown = (key: PostHogField) => (touched.has(key) ? problems[key] : undefined);
+  const edit = (key: PostHogField, value: string) => {
+    setForm({ ...form, [key]: value });
+    setTouched(new Set([...touched, key]));
+    // A changed key, project or host is a different connection: test it again before storing it.
+    if (key !== "loop") setTested(false);
+  };
+
+  const runTest = async () => {
+    setTouched(new Set([...touched, "token", "project", "host"]));
+    const body = postHogTokenRequest(form);
+    if (body === null) return;
+    setBusy("test");
+    const result = await test.send<ConnectorTestResult>(body);
+    setBusy(null);
+    if (!result.ok) {
+      if (result.error.kind !== "Aborted") setNotice({ tone: "bad", text: noticeText(result.error) });
+      setTested(false);
+      return;
+    }
+    if (result.value === null) {
+      setNotice({ tone: "bad", text: "The server answered nothing" });
+      setTested(false);
+      return;
+    }
+    setNotice(testNotice(result.value));
+    setTested(result.value.ok);
+  };
+
+  const connect = async () => {
+    setTouched(new Set(Object.keys(form) as PostHogField[]));
+    const body = postHogTokenRequest(form);
+    if (body === null || Object.keys(problems).length > 0) return;
+    const held = heldByPendingPr(sentinel.state === "loading" ? null : (sentinel.data?.pending ?? null), "PostHog");
+    if (held !== null) {
+      setNotice(held);
+      return;
+    }
+    setBusy("connect");
+    try {
+      const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
+      if (!saved.ok || saved.value === null) {
+        setNotice({ tone: "bad", text: saved.ok ? "The server answered nothing" : noticeText(saved.error) });
+        return;
+      }
+      const next = afterSave(saved.value, "PostHog");
+      if (next.kind === "refused") {
+        setNotice(next.notice);
+        return;
+      }
+      // Stored: the key has done its job in this page.
+      setForm({ ...form, token: "" });
+      setDone(true);
+      if (next.kind === "done") {
+        setNotice(next.notice);
+      } else {
+        const setup = await test.send<RulesSaveResult>(postHogConnectBody(form), {}, SENTINEL_ROUTE);
+        if (!setup.ok || setup.value === null) {
+          const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
+          setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
+        } else {
+          setNotice(setupNotice(setup.value, "PostHog"));
+        }
+      }
+      onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id="posthog" title="Connect PostHog" onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          <Field
+            id="add-posthog-token"
+            label="Personal API key"
+            hint="Create one with read scopes only (error_tracking:read, query:read, project:read). Stored on this host only, never in the project config."
+            type="password"
+            placeholder="phx_…"
+            value={form.token}
+            error={shown("token")}
+            onChange={(value) => edit("token", value)}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              id="add-posthog-project"
+              label="Project id"
+              hint="The number in your PostHog project's URL."
+              placeholder="4242"
+              value={form.project}
+              error={shown("project")}
+              onChange={(value) => edit("project", value)}
+            />
+            <Field
+              id="add-posthog-host"
+              label="Host (optional)"
+              hint="Leave empty for PostHog Cloud US; https://eu.posthog.com for EU."
+              placeholder="https://us.posthog.com"
+              value={form.host}
+              error={shown("host")}
+              onChange={(value) => edit("host", value)}
+            />
+          </div>
+          <Field
+            id="add-posthog-loop"
+            label="Sentinel loop"
+            hint="The loop that reads PostHog; needed only when the setup PR is opened."
+            placeholder="senti"
+            value={form.loop}
+            error={shown("loop")}
+            onChange={(value) => edit("loop", value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} title={test.why ?? undefined} onClick={runTest}>
+              {busy === "test" ? "Testing…" : "Test"}
+            </Button>
+            <Button size="sm" disabled={!tested || busy !== null || test.disabled} title={test.why ?? undefined} onClick={connect}>
+              {busy === "connect" ? "Connecting…" : "Connect"}
+            </Button>
+            <LocalOnlyNote route="/api/connectors/test" />
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -655,6 +809,7 @@ function QodoAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => v
 /** What the inline confirm asks before each Disconnect. */
 const CONFIRM: Record<string, string> = {
   sentry: "Remove the token and switch the sentinel off?",
+  posthog: "Remove the key and switch the sentinel off?",
   linear: "Open the PR taking Linear out?",
   jira: "Open the PR taking Jira out?",
   doppler: "Open the PR taking Doppler out of the project config?",
@@ -666,7 +821,7 @@ const CONFIRM: Record<string, string> = {
 };
 
 /**
- * A connected card's Disconnect, confirmed inline. Sentry: the sentinel
+ * A connected card's Disconnect, confirmed inline. Sentry and PostHog: the sentinel
  * switched off and, only once that PR is opened, the stored token removed; a
  * refused switch-off keeps the token, so an enabled sentinel never loses it.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
@@ -680,13 +835,13 @@ const CONFIRM: Record<string, string> = {
 function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
   const [confirming, setConfirming] = useState(false);
-  const sentry = async () => {
+  const reporter = async (connector: "sentry" | "posthog") => {
     const off = await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE);
     const result = off.ok ? off.value : null;
     if (!switchedOff(result)) {
       onNotice(keptNotice(result, off.ok ? null : noticeText(off.error)));
     } else {
-      const removed = await remove.send<ConnectorRemoveResult>({ connector: "sentry" });
+      const removed = await remove.send<ConnectorRemoveResult>({ connector });
       onNotice(disconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
     }
   };
@@ -723,7 +878,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     onNotice(qodoDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
   const run = async () => {
-    if (card.id === "sentry") await sentry();
+    if (card.id === "sentry" || card.id === "posthog") await reporter(card.id);
     else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
     else if (card.id === "vercel" || card.id === "buildkite") await token(card.id);
@@ -829,6 +984,8 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
         </DialogHeader>
         {adding?.id === "sentry" ? (
           <SentryConnect onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "posthog" ? (
+          <PostHogConnect onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding !== null && trackerKind !== null ? (
           <TrackerAdd key={trackerKind} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "doppler" ? (

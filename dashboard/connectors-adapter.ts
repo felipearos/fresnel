@@ -237,6 +237,7 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
             token: request.token,
             ...(request.org === undefined ? {} : { org: request.org }),
             ...(request.project === undefined ? {} : { project: request.project }),
+            ...(request.host === undefined ? {} : { host: request.host }),
             ...(request.retryToken === undefined ? {} : { retryToken: request.retryToken }),
             ...(request.channel === undefined ? {} : { channel: request.channel }),
           });

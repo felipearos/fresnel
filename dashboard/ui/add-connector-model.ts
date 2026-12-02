@@ -1,7 +1,7 @@
 /**
  * The Add connector modal's decisions (#160): which app cards the search and
  * the Slot chip leave, what each card offers, the "N added" count, the Sentry
- * form's checks, the Linear, Jira and Doppler config PR bodies (#161), and
+ * and PostHog forms' checks (#163), the Linear, Jira and Doppler config PR bodies (#161), and
  * what follows a test, a save, a setup PR or a disconnect. `.tsx` has
  * no tests, so what the modal shows and sends is pinned in
  * `add-connector-model.test.ts`.
@@ -46,7 +46,7 @@ export interface AppCard {
   /** Why an `unavailable` card cannot be added, shown on its disabled Add. */
   reason: string;
   /**
-   * A Connector this modal can disconnect: a connected Sentry read by the
+   * A Connector this modal can disconnect: a connected Sentry or PostHog read by the
    * sentinel, the one role its Disconnect switches off (one the verifier
    * alone reads is not: that would switch off a sentinel that is not using
    * it), and a connected or chosen Linear, Jira or Doppler, which a config
@@ -239,6 +239,63 @@ export function sentinelConnectBody(form: SentryForm): { connect: { reporter: { 
   return { connect: { reporter: { kind: "sentry", org: form.org.trim(), project: form.project.trim() } }, loop: form.loop.trim() };
 }
 
+/* ------------------------------------------------------------ the PostHog form */
+
+export interface PostHogForm {
+  token: string;
+  project: string;
+  host: string;
+  loop: string;
+}
+
+export const EMPTY_POSTHOG: PostHogForm = { token: "", project: "", host: "", loop: "" };
+
+export type PostHogField = keyof PostHogForm;
+
+const POSTHOG_PROJECT = /^[0-9]+$/;
+
+/**
+ * Whether `host` is an http(s) URL with no path: a hand-kept copy of
+ * `project-config.ts`'s `isReporterHost`, which the store and the config
+ * check again (the page cannot import the harness).
+ */
+function reporterHost(host: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(host);
+  } catch {
+    return false;
+  }
+  return (url.protocol === "https:" || url.protocol === "http:") && url.pathname === "/" && url.search === "" && url.hash === "";
+}
+
+/** Each field's problem in plain words; the loop only when `needsLoop`, as for Sentry. An empty host is PostHog Cloud US. */
+export function postHogProblems(form: PostHogForm, { needsLoop }: { needsLoop: boolean }): Partial<Record<PostHogField, string>> {
+  const out: Partial<Record<PostHogField, string>> = {};
+  if (form.token.trim() === "") out.token = "Paste a PostHog personal API key.";
+  if (!POSTHOG_PROJECT.test(form.project.trim())) out.project = "Use the PostHog project id: digits only.";
+  const host = form.host.trim();
+  if (host !== "" && !reporterHost(host)) out.host = "Use an http(s) URL with no path, like https://eu.posthog.com, or leave it empty for PostHog Cloud US.";
+  if (needsLoop && !LOOP_NAME_SHAPE.test(form.loop.trim())) out.loop = "Name the sentinel loop: one lowercase word (a-z, then a-z or 0-9).";
+  return out;
+}
+
+/** What `/api/connectors/test` and `/api/connectors/save` take for PostHog; the host only when filled. Null while a field it needs has a problem. */
+export function postHogTokenRequest(form: PostHogForm): { connector: "posthog"; token: string; project: string; host?: string } | null {
+  if (Object.keys(postHogProblems(form, { needsLoop: false })).length > 0) return null;
+  const host = form.host.trim();
+  return { connector: "posthog", token: form.token.trim(), project: form.project.trim(), ...(host === "" ? {} : { host }) };
+}
+
+/** The sentinel route's body that opens the setup PR reading this PostHog project. */
+export function postHogConnectBody(form: PostHogForm): { connect: { reporter: { kind: "posthog"; project: string; host?: string } }; loop: string } {
+  const host = form.host.trim();
+  return { connect: { reporter: { kind: "posthog", project: form.project.trim(), ...(host === "" ? {} : { host }) } }, loop: form.loop.trim() };
+}
+
+/** The error reporters the sentinel reads, by the name their notices say. */
+export type ReporterName = "Sentry" | "PostHog";
+
 /** The sentinel route's body that opens the PR switching the sentinel off. */
 export const SENTINEL_DISCONNECT_BODY = { disconnect: true } as const;
 
@@ -253,11 +310,13 @@ export function testNotice(result: ConnectorTestResult): SaveNotice {
  */
 export type AfterSave = { kind: "refused"; notice: SaveNotice } | { kind: "done"; notice: SaveNotice } | { kind: "open-pr" };
 
-export const ALREADY_CONFIGURED = "Token stored on this host; Sentry is already set up in the project config.";
+export const alreadyConfigured = (name: ReporterName): string => `Token stored on this host; ${name} is already set up in the project config.`;
 
-export function afterSave(result: ConnectorSaveResult): AfterSave {
+export const ALREADY_CONFIGURED = alreadyConfigured("Sentry");
+
+export function afterSave(result: ConnectorSaveResult, name: ReporterName = "Sentry"): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
-  if (result.configured) return { kind: "done", notice: { tone: "good", text: ALREADY_CONFIGURED } };
+  if (result.configured) return { kind: "done", notice: { tone: "good", text: alreadyConfigured(name) } };
   return { kind: "open-pr" };
 }
 
@@ -267,16 +326,16 @@ export function afterSave(result: ConnectorSaveResult): AfterSave {
  * would be refused beside it anyway. Null when nothing is open, or when the
  * read could not tell (the server's own refusal still stands behind it).
  */
-export function heldByPendingPr(pending: RosterPrView | null): SaveNotice | null {
+export function heldByPendingPr(pending: RosterPrView | null, name: ReporterName = "Sentry"): SaveNotice | null {
   if (pending === null || pending.state !== "open") return null;
-  return { tone: "bad", text: "A sentinel PR is still open; merge or close it, then connect Sentry. Nothing was stored.", url: pending.url };
+  return { tone: "bad", text: `A sentinel PR is still open; merge or close it, then connect ${name}. Nothing was stored.`, url: pending.url };
 }
 
 /** What the setup PR's answer says, after the token was stored. */
-export function setupNotice(result: RulesSaveResult): SaveNotice {
+export function setupNotice(result: RulesSaveResult, name: ReporterName = "Sentry"): SaveNotice {
   switch (result.outcome) {
     case "proposed":
-      return { tone: "warn", text: "Token stored on this host. Opened the sentinel setup PR: Sentry is read once it merges.", url: result.pr.url };
+      return { tone: "warn", text: `Token stored on this host. Opened the sentinel setup PR: ${name} is read once it merges.`, url: result.pr.url };
     case "committed":
       return { tone: "good", text: "Token stored on this host, and the sentinel setup is on the base branch." };
     case "refused":

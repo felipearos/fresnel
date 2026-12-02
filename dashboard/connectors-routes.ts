@@ -47,17 +47,19 @@ function connectorOf(body: Record<string, unknown>): StorableConnectorId {
 
 /** The token request, checked; no message here ever quotes the token. */
 function tokenRequestOf(body: Record<string, unknown>): ConnectorTokenRequest {
-  const { token, org, project, retryToken, channel } = body;
+  const { token, org, project, host, retryToken, channel } = body;
   if (typeof token !== "string" || token.trim() === "") throw invalid("'token' is required: paste the Connector's token");
   if (token.length > MAX_TOKEN_LENGTH) throw invalid(`'token' is longer than ${MAX_TOKEN_LENGTH} characters`);
   if (org !== undefined && typeof org !== "string") throw invalid("'org' must be a string");
   if (project !== undefined && typeof project !== "string") throw invalid("'project' must be a string");
+  if (host !== undefined && typeof host !== "string") throw invalid("'host' must be a string");
   if (retryToken !== undefined && typeof retryToken !== "string") throw invalid("'retryToken' must be a string");
   if (typeof retryToken === "string" && retryToken.length > MAX_TOKEN_LENGTH) throw invalid(`'retryToken' is longer than ${MAX_TOKEN_LENGTH} characters`);
   if (channel !== undefined && typeof channel !== "string") throw invalid("'channel' must be a string");
   const optional = (value: string | undefined) => (value === undefined || value.trim() === "" ? undefined : value.trim());
   const narrowedOrg = optional(org);
   const narrowedProject = optional(project);
+  const narrowedHost = optional(host);
   const narrowedRetryToken = optional(retryToken);
   const narrowedChannel = optional(channel);
   // A Slack channel id is short; the cap keeps a pasted token or message out
@@ -67,6 +69,7 @@ function tokenRequestOf(body: Record<string, unknown>): ConnectorTokenRequest {
     token: token.trim(),
     ...(narrowedOrg === undefined ? {} : { org: narrowedOrg }),
     ...(narrowedProject === undefined ? {} : { project: narrowedProject }),
+    ...(narrowedHost === undefined ? {} : { host: narrowedHost }),
     ...(narrowedRetryToken === undefined ? {} : { retryToken: narrowedRetryToken }),
     ...(narrowedChannel === undefined ? {} : { channel: narrowedChannel }),
   };
