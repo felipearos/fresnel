@@ -239,6 +239,12 @@ describe("the PostHog form (#163)", () => {
     expect(appCards(view({ state: "connected", as: "project 4242", via: "sentinel" }))[0]!).toMatchObject({ action: "added", disconnectable: true });
     expect(appCards(view({ state: "not-connected", detail: "PostHog is configured but no token is stored" }))[0]!).toMatchObject({ action: "add", disconnectable: false });
   });
+
+  it("keeps the Disconnect of a PostHog key stored after the sentinel stopped reading it", () => {
+    const orphan = { id: "posthog", builtin: false, state: "not-connected" as const, detail: "not chosen: the sentinel does not read PostHog" };
+    expect(disconnectable({ ...orphan, stored: true })).toBe(true);
+    expect(disconnectable(orphan)).toBe(false);
+  });
 });
 
 describe("after a save", () => {

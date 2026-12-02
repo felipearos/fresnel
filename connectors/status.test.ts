@@ -252,10 +252,10 @@ describe("connectorStatuses", () => {
       expect(find(report, "vercel").state).toBe("not-connected");
     });
 
-    it("marks Vercel, Buildkite and Slack stored, in any state, when their store file exists; a failed check is not stored", async () => {
+    it("marks Vercel, Buildkite, Slack and PostHog stored, in any state, when their store file exists; a failed check is not stored", async () => {
       const unwatched = config();
-      const report = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: ["vercel", "buildkite", "slack"] }));
-      for (const id of ["vercel", "buildkite", "slack"]) {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: ["vercel", "buildkite", "slack", "posthog"] }));
+      for (const id of ["vercel", "buildkite", "slack", "posthog"]) {
         expect(find(report, id)).toMatchObject({ state: "not-connected", stored: true });
         expect(find(report, id).detail.startsWith(NOT_CHOSEN_PREFIX)).toBe(true);
       }
@@ -267,7 +267,7 @@ describe("connectorStatuses", () => {
       expect(find(connected, "vercel").stored).toBeUndefined();
       expect(find(connected, "sentry").stored).toBeUndefined();
       const none = await connectorStatuses({ root: ROOT }, deps({ config: unwatched }));
-      for (const id of ["vercel", "buildkite", "slack"]) expect(find(none, id).stored).toBeUndefined();
+      for (const id of ["vercel", "buildkite", "slack", "posthog"]) expect(find(none, id).stored).toBeUndefined();
       const thrown = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: new Error("EACCES") }));
       for (const id of ["vercel", "buildkite", "slack"]) expect(find(thrown, id)).toMatchObject({ state: "not-connected" });
       for (const id of ["vercel", "buildkite", "slack"]) expect(find(thrown, id).stored).toBeUndefined();

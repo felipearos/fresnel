@@ -739,6 +739,9 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
               environment: rules.reporter.environment,
               token,
               fetcher: fetch,
+              // The evidence read's window follows the candidate lookback, so
+              // an issue older than 30 days but inside it stays readable.
+              lookbackHours: rules.lookbackHours,
             })
           : createSentryReporter({
               org: rules.reporter.org,

@@ -101,7 +101,7 @@ export interface ConnectorsInput {
 }
 
 /** The connectors whose card offers Disconnect from the presence of their store file alone. */
-export type StoredFileConnector = "vercel" | "buildkite" | "slack";
+export type StoredFileConnector = "posthog" | "vercel" | "buildkite" | "slack";
 
 export interface ConnectorsDeps {
   /** Throws when the config cannot be read or is invalid. */
@@ -610,7 +610,9 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
     case "sentry-token":
       return sentryCheck(reads);
     case "posthog-token":
-      return posthogCheck(reads);
+      // Marked even when not chosen: a key left stored after the sentinel
+      // moved off PostHog (or its setup PR closed unmerged) keeps its Disconnect.
+      return markStored(reads, "posthog", await posthogCheck(reads));
     case "github-deployments": {
       const verifier = activeRole(verifierRules(config));
       if (verifier === null || verifier.deploy.source !== "github-deployments") return notChosen("the verifier does not read GitHub Deployments");

@@ -58,10 +58,15 @@ export const seedIssue = (id: string, hours: number, overrides: Partial<SeedIssu
   ...overrides,
 });
 
+/**
+ * A read-only token's scopes, carrying both reporters' read scopes: Sentry's
+ * and PostHog's (`error_tracking:read`, `query:read`, `project:read`), since
+ * the PostHog adapter refuses a key short of any scope its queries use.
+ */
 export const READ_ONLY_ACCESS: ReporterSeed["access"] = {
   tokenValid: true,
   projectVisible: true,
-  scopes: ["project:read", "event:read", "org:read"],
+  scopes: ["project:read", "event:read", "org:read", "error_tracking:read", "query:read"],
 };
 
 export const seedOf = (issues: SeedIssue[], access: Partial<ReporterSeed["access"]> = {}): ReporterSeed => ({

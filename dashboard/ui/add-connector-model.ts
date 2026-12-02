@@ -134,7 +134,8 @@ export function disconnectable(connector: { id: string; builtin: boolean; state:
   const stored = connector.state === "connected" || connector.stored === true;
   // A chosen Slack whose settings are missing is still listed under plugins: the PR switching it off is the way back.
   if (connector.id === "slack") return chosen(connector) || stored;
-  if (connector.id === "vercel" || connector.id === "buildkite") return stored;
+  // PostHog: the sentinel's connected key, and also one stored after the sentinel stopped reading it.
+  if (connector.id === "vercel" || connector.id === "buildkite" || connector.id === "posthog") return stored;
   if (panel(connector.id)) return connector.state === "connected";
   // A chosen Linear, Jira or Doppler whose credential is gone is still read by the loops' config: taking it out is the way back.
   // A Linear or Jira the config no longer names whose credential is still stored keeps its Disconnect too, or the token could never be removed.

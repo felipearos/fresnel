@@ -294,6 +294,28 @@ describe("posthog reporter", () => {
     expect(why).toContain("project:write");
   });
 
+  it("refuses a key short of a read scope its queries use, naming the missing scope", async () => {
+    const fetcher = routes(healthy({ [KEY]: () => json({ scopes: ["project:read"] }) }));
+    const why = refused(await createPostHogReporter(options(fetcher)).checkAccess());
+    expect(why).toContain("cannot read (error_tracking:read, query:read)");
+    expect(why).toContain("store a read-only key (error_tracking:read, query:read, project:read)");
+  });
+
+  it("reads evidence over a window that covers the candidate lookback", async () => {
+    const sent: Sent[] = [];
+    await createPostHogReporter(options(routes(healthy(), sent), { lookbackHours: 1440 })).readEvidence("1");
+    expect(String(sent[0]!.query.query)).toContain("INTERVAL 60 DAY");
+    const fallback: Sent[] = [];
+    await createPostHogReporter(options(routes(healthy(), fallback), { lookbackHours: Number.NaN })).readEvidence("1");
+    expect(String(fallback[0]!.query.query)).toContain("INTERVAL 30 DAY");
+  });
+
+  it("reads evidence over 30 days by default", async () => {
+    const sent: Sent[] = [];
+    await createPostHogReporter(options(routes(healthy(), sent))).readEvidence("1");
+    expect(String(sent[0]!.query.query)).toContain("INTERVAL 30 DAY");
+  });
+
   it("refuses a key that reports no scopes", async () => {
     const fetcher = routes(healthy({ [KEY]: () => json({ id: "k1" }) }));
     expect(refused(await createPostHogReporter(options(fetcher)).checkAccess())).toContain("did not report its scopes");

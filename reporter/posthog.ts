@@ -42,6 +42,11 @@ export interface PostHogReporterOptions {
   pageSize?: number;
   /** Pages read before `listCandidates` stops and reports `truncated`. */
   pageCap?: number;
+  /**
+   * The candidate lookback the sentinel reads with, so the evidence read's
+   * window covers every issue `listCandidates` can return. Absent, 30 days.
+   */
+  lookbackHours?: number;
 }
 
 export const DEFAULT_POSTHOG_HOST = "https://us.posthog.com";
@@ -198,16 +203,32 @@ function parseEvidence(issueId: string, properties: Record<string, unknown>): Ra
  * HogQL placeholders filled from `values`, never spliced into the text, so an
  * id cannot change the query.
  */
-const LATEST_EVENT_HOGQL = (withEnvironment: boolean): string =>
+const LATEST_EVENT_HOGQL = (withEnvironment: boolean, windowDays: number): string =>
   [
     "SELECT properties, timestamp FROM events",
-    // Bounded, so a large project's history is not scanned past the call's timeout.
-    "WHERE event = '$exception' AND timestamp >= now() - INTERVAL 30 DAY AND properties.$exception_issue_id = {issue_id}",
+    // Bounded, so a large project's history is not scanned past the call's
+    // timeout. `windowDays` is an integer `evidenceWindowDays` computed in
+    // code, never caller text, so splicing it into the query is safe.
+    `WHERE event = '$exception' AND timestamp >= now() - INTERVAL ${windowDays} DAY AND properties.$exception_issue_id = {issue_id}`,
     withEnvironment ? `AND properties.${ENVIRONMENT_PROPERTY} = {environment}` : "",
     "ORDER BY timestamp DESC LIMIT 1",
   ]
     .filter((part) => part !== "")
     .join(" ");
+
+/** The evidence read's floor, and its window when no lookback is given. */
+const EVIDENCE_WINDOW_DAYS = 30;
+
+/**
+ * The evidence window in whole days: at least 30, and wide enough to cover
+ * the candidate lookback, so an issue whose events are all older than 30 days
+ * but inside the lookback still has readable evidence. A non-finite or
+ * non-positive lookback is ignored.
+ */
+export const evidenceWindowDays = (lookbackHours: number | undefined): number =>
+  typeof lookbackHours === "number" && Number.isFinite(lookbackHours) && lookbackHours > 0
+    ? Math.max(EVIDENCE_WINDOW_DAYS, Math.ceil(lookbackHours / 24))
+    : EVIDENCE_WINDOW_DAYS;
 
 export function createPostHogReporter(options: PostHogReporterOptions): Reporter {
   const { project, environment, token } = options;
@@ -215,6 +236,7 @@ export function createPostHogReporter(options: PostHogReporterOptions): Reporter
   const host = (options.host ?? DEFAULT_POSTHOG_HOST).replace(/\/+$/, "");
   const pageSize = options.pageSize ?? 100;
   const pageCap = options.pageCap ?? 5;
+  const windowDays = evidenceWindowDays(options.lookbackHours);
   const projectPath = `/api/projects/${encodeURIComponent(project)}/`;
   const permalink = (id: string): string =>
     `${host}/project/${encodeURIComponent(project)}/error_tracking/${encodeURIComponent(id)}`;
@@ -327,6 +349,14 @@ export function createPostHogReporter(options: PostHogReporterOptions): Reporter
             `the PostHog key can write (${writes.join(", ")}); store a read-only key (${READ_ONLY_SCOPES})`,
           );
         }
+        // A key short of a read scope the queries use would pass here and
+        // then 403 on every unattended poll, so it is refused up front.
+        const missing = READ_ONLY_SCOPES.split(", ").filter((scope) => !(scopes as string[]).includes(scope));
+        if (missing.length > 0) {
+          throw new Refusal(
+            `the PostHog key cannot read (${missing.join(", ")}); store a read-only key (${READ_ONLY_SCOPES})`,
+          );
+        }
         return { reachable: true, access: "ok", scopes: [...(scopes as string[])] };
       });
       if ("refused" in result) return { reachable: true, access: "refused", why: result.refused };
@@ -384,7 +414,7 @@ export function createPostHogReporter(options: PostHogReporterOptions): Reporter
         const values: Record<string, string> = { issue_id: issueId };
         if (environment !== null) values.environment = environment;
         const body = await query(`the latest event of issue ${issueId}`, {
-          query: { kind: "HogQLQuery", query: LATEST_EVENT_HOGQL(environment !== null), values },
+          query: { kind: "HogQLQuery", query: LATEST_EVENT_HOGQL(environment !== null, windowDays), values },
         });
         return { reachable: true, evidence: boundEvidence(parseEvidence(issueId, propertiesOf(issueId, body))) };
       });
