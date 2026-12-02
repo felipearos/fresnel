@@ -37,6 +37,19 @@ export function canonicalZone(value: string): string | null {
   }
 }
 
+/**
+ * Whether two settings name one zone: both Automatic (null), or two zones this
+ * engine resolves to the same ID. Engines spell some zones differently (V8's
+ * `Asia/Calcutta` for `Asia/Kolkata`), so a string compare would see a change
+ * where there is none.
+ */
+export function sameZone(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a === b) return true;
+  const left = canonicalZone(a);
+  return left !== null && left === canonicalZone(b);
+}
+
 /** Whether `Intl` accepts the zone: its constructor throws a RangeError on an unknown one. */
 export function isKnownTimeZone(value: string): boolean {
   if (value.length === 0) return false;

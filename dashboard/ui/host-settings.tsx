@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
 import { LocalOnlyNote, useCommand } from "./command";
 import { plainNotice } from "./command-model";
-import { browserTimeZone, canonicalZone, isKnownTimeZone, timeZoneOptions, zoneClock } from "./host-settings-model";
+import { browserTimeZone, isKnownTimeZone, sameZone, timeZoneOptions, zoneClock } from "./host-settings-model";
 import { TONE_TEXT } from "./shell-parts";
 import { useHostSettings, useTimeZone } from "./use-reads";
 
@@ -88,10 +88,11 @@ function TimeZoneSection() {
 
   const pick = typed.trim();
   const pickKnown = isKnownTimeZone(pick);
-  // Compared in the runtime's spelling, as the server stores it: a zone typed
-  // in another case is the stored one, not a change still to save.
-  const wanted: string | null = mode === "automatic" ? null : (canonicalZone(pick) ?? pick);
-  const changed = view !== null && wanted !== stored;
+  const wanted: string | null = mode === "automatic" ? null : pick;
+  // Zones compare by identity, not spelling: engines disagree on aliases
+  // (`Asia/Kolkata` and `Asia/Calcutta`) and on case, so a zone another
+  // browser saved must not read here as a change still to save.
+  const changed = view !== null && !sameZone(wanted, stored);
   // Only a zone this browser's Intl accepts is sent; the server checks it again.
   const canSave = changed && !command.disabled && !command.pending && (mode === "automatic" || pickKnown);
 
@@ -168,8 +169,8 @@ function TimeZoneSection() {
             {mode === "named" && pick !== "" && !pickKnown && <p className={cn("text-xs", TONE_TEXT.warn)}>Not a time zone this browser knows: pick one from the list.</p>}
             <ZoneClock zone={effective} now={now} label="Now:" />
             {/* The pick not saved yet, so its clock can be checked before it applies to every page. */}
-            {changed && (mode === "automatic" ? browser !== effective : pickKnown && wanted !== effective) && (
-              <ZoneClock zone={mode === "automatic" ? browser : (wanted ?? pick)} now={now} label="After saving:" />
+            {changed && (mode === "automatic" ? browser !== effective : pickKnown && !sameZone(wanted, effective)) && (
+              <ZoneClock zone={mode === "automatic" ? browser : pick} now={now} label="After saving:" />
             )}
           </>
         )}

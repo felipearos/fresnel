@@ -7,6 +7,7 @@ import {
   effectiveTimeZone,
   isKnownTimeZone,
   OFFSET_MINUS,
+  sameZone,
   timeZoneOptions,
   zoneClock,
 } from "./host-settings-model";
@@ -32,6 +33,18 @@ describe("canonicalZone", () => {
     expect(canonicalZone("america/santiago")).toBe("America/Santiago");
     expect(canonicalZone("Mars/Olympus")).toBeNull();
     expect(canonicalZone("")).toBeNull();
+  });
+});
+
+describe("sameZone", () => {
+  it("compares zones by identity, not by spelling", () => {
+    expect(sameZone(null, null)).toBe(true);
+    expect(sameZone(null, "UTC")).toBe(false);
+    expect(sameZone("America/Santiago", "america/santiago")).toBe(true);
+    // Whichever spelling this engine prefers, the alias and the current name are one zone.
+    expect(sameZone("Asia/Kolkata", "Asia/Calcutta")).toBe(true);
+    expect(sameZone("Asia/Kolkata", "Europe/Lisbon")).toBe(false);
+    expect(sameZone("Mars/Olympus", "Mars/Venus")).toBe(false);
   });
 });
 
