@@ -89,7 +89,7 @@ describe("the demo router", () => {
     const answer = await read(router, "/api/projects");
     expect(answer.status).toBe(200);
     expect(answer.type).toContain("application/json");
-    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal"]);
+    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "new-docs"]);
   });
 
   it("answers the scoped and the unscoped project paths alike", async () => {
@@ -183,7 +183,7 @@ describe("the demo router", () => {
       const store = memoryStore(garbage);
       const router = createDemoRouter({ now: time.now, store });
       expect((await read(router, "/api/p/tiny-cli/dashboard")).body, garbage).toBe(expected);
-      expect(JSON.parse(store.value!), "the fresh origin was saved").toEqual({ seed: 1, origin: T0, commands: [] });
+      expect(JSON.parse(store.value!), "the fresh origin was saved").toEqual({ seed: 1, origin: T0, commands: [], edits: [] });
     }
 
     const broken: DemoStore = {
@@ -245,10 +245,10 @@ describe("the demo router", () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const all = JSON.parse((await read(router, "/api/projects/health")).body);
-    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal"]);
+    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "new-docs"]);
     const selected = JSON.parse((await read(router, "/api/projects/health?selected=tiny-cli")).body);
     expect(selected.selected).toBe("tiny-cli");
-    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal"]);
+    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "new-docs"]);
   });
 
   it("starts fresh over a stored world from the future or past the age cap", async () => {
@@ -429,5 +429,43 @@ describe("the demo router", () => {
     });
     expect(grew, "unread and recent grew").toBe(true);
     expect([...kinds]).toEqual(expect.arrayContaining(["pr-opened", "gate-failure", "pr-merged", "shared-blocker"]));
+  });
+});
+
+describe("the demo router's onboarding reads (#104)", () => {
+  it("lists new-docs and marks it not set up in the switcher's health", async () => {
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    time.set(T0 + MINUTE);
+    const projects = await body<{ projects: { id: string }[] }>(router, "/api/projects");
+    expect(projects.projects.map((project) => project.id).at(-1)).toBe("new-docs");
+    const health = await body<{ projects: { project: string; health: string; problemKind?: string }[] }>(router, "/api/projects/health");
+    expect(health.projects.find((project) => project.project === "new-docs")).toMatchObject({ health: "unknown", problemKind: "not-set-up" });
+    const setup = await read(router, "/api/p/new-docs/setup");
+    expect(setup.status).toBe(200);
+    expect(JSON.parse(setup.body)).toMatchObject({ project: "new-docs", status: "needs-setup" });
+    for (const path of ["/api/p/new-docs/dashboard", "/api/p/new-docs/agents", "/api/p/new-docs/notifications"]) {
+      expect((await read(router, path)).status, path).toBeLessThan(300);
+    }
+  });
+
+  it("loads a store saved without edits, and runs the edits a store holds", async () => {
+    const time = clock();
+    const old = memoryStore(JSON.stringify({ seed: DEMO_SEED, origin: T0, commands: [] }));
+    expect((await read(createDemoRouter({ now: time.now, store: old }), "/api/projects")).status).toBe(200);
+    expect(JSON.parse(old.value!).seed).toBe(DEMO_SEED);
+
+    const edits = [
+      { kind: "add-project", at: 0, project: "acme-blog", path: "/home/demo/acme-blog", repo: null },
+      { kind: "setup", at: 0, project: "new-docs" },
+      { kind: "setup", at: "soon", project: "acme-blog" },
+    ];
+    const stored = memoryStore(JSON.stringify({ seed: DEMO_SEED, origin: T0, commands: [], edits }));
+    const router = createDemoRouter({ now: time.now, store: stored });
+    time.set(T0 + MINUTE);
+    const projects = await body<{ projects: { id: string }[] }>(router, "/api/projects");
+    expect(projects.projects.map((project) => project.id).slice(-2)).toEqual(["new-docs", "acme-blog"]);
+    expect(JSON.parse((await read(router, "/api/p/new-docs/setup")).body).status).toBe("ready");
+    expect(JSON.parse((await read(router, "/api/p/acme-blog/setup")).body).status).toBe("needs-setup");
   });
 });
