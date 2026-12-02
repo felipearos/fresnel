@@ -24,6 +24,7 @@ import type {
   IntakeView,
   JavView,
   LabelsView,
+  ConnectorsView,
   NotificationFeed,
   NotificationsView,
   ProjectPromptsView,
@@ -197,6 +198,10 @@ export function agentsRead(project: string | null): ReadTarget<AgentsView> {
 
 export function labelsRead(project: string | null): ReadTarget<LabelsView> {
   return slow(scoped(project, "/api/labels"));
+}
+
+export function connectorsRead(project: string | null): ReadTarget<ConnectorsView> {
+  return slow(scoped(project, "/api/connectors"));
 }
 
 export function intakeRead(project: string): ReadTarget<IntakeView> {

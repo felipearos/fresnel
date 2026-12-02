@@ -26,6 +26,7 @@ import {
   PanelRight,
   RotateCcw,
   Tag,
+  Cable,
   TriangleAlert,
   UserRound,
   Wrench,
@@ -85,6 +86,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
+import { ConnectorsPage } from "./connectors";
 import { Backlog } from "./backlog";
 import { Factory } from "./factory";
 import { TriagePanel } from "./triage";
@@ -469,6 +471,7 @@ const PAGES = [
   { id: "ownership", title: "Ownership", path: "/ownership", to: "/p/$project/ownership", icon: UserRound },
   { id: "reconciliation", title: "Reconciliation", path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
   { id: "labels", title: "Labels", path: "/labels", to: "/p/$project/labels", icon: Tag },
+  { id: "connectors", title: "Connectors", path: "/connectors", to: "/p/$project/connectors", icon: Cable },
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
@@ -1022,6 +1025,8 @@ function Overview({
       return data ? <Reconciliation data={data} /> : <Skeleton className="h-64" />;
     case "labels":
       return <LabelsPage />;
+    case "connectors":
+      return <ConnectorsPage />;
   }
 }
 
@@ -2449,6 +2454,11 @@ export function ReconciliationOverviewPage(): React.ReactNode {
 /** `/p/$project/labels` */
 export function LabelsOverviewPage(): React.ReactNode {
   return <ProjectOverview page="labels" />;
+}
+
+/** `/p/$project/connectors` */
+export function ConnectorsOverviewPage(): React.ReactNode {
+  return <ProjectOverview page="connectors" />;
 }
 
 /** `/p/$project/loops/$name`: one loop, named by the route's (decoded) param. */

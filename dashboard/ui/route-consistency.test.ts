@@ -28,6 +28,7 @@ const pages: RoutePages = {
     ownership: stub,
     reconciliation: stub,
     labels: stub,
+    connectors: stub,
   },
   Settings: stub,
   States: stub,

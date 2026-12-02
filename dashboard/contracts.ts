@@ -2469,7 +2469,7 @@ export interface ConnectorView {
   id: string;
   slot: string;
   name: string;
-  /** Ships with the harness rather than as a plugin. */
+  /** Built into the harness (GitHub issues, Local, GitHub Deployments, dotenv): nothing outside to connect. */
   builtin: boolean;
   state: ConnectorState;
   /** Who it is connected as (an account or login), when the read could tell. */
