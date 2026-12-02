@@ -459,6 +459,10 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   localOnly("global", "POST", "/api/projects/pick-folder"),
   localOnly("global", "GET", "/api/github/repos"),
   localOnly("global", "GET", "/api/projects/sources"),
+  // The machine's settings (host-settings-routes.ts): the read is relayed, so
+  // the remote page shows times in the host's zone; the write is the machine's.
+  snapshot("global", "/api/host-settings", "_/host-settings"),
+  localOnly("global", "POST", "/api/host-settings"),
 ];
 
 /* ------------------------------------------------------------ bridge lists */

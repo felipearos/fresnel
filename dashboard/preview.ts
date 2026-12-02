@@ -48,6 +48,7 @@ import type {
   DoctorStepView,
   DoctorView,
   FrontierRead,
+  HostSettingsView,
   Iteration,
   JournalEntryView,
   Liveness,
@@ -94,9 +95,11 @@ import type { RecordsAdapter } from "./records-adapter";
 import { handleRecordsRoute, isRecordsPath } from "./records-routes";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { handleProjectSleepRoute } from "./project-sleep-routes";
+import { canonicalTimeZone } from "./host-settings";
+import { HOST_SETTINGS_PATH, parseHostSettingsRequest } from "./host-settings-routes";
 import { handleLearningsFileRoute } from "./learnings-file-routes";
 import { RALPH_HOME } from "../paths";
-import { ControlRouteError, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
+import { ControlRouteError, invalid, parseProjectEdit, readBody, type DispatchRequest } from "./command-requests";
 import { matchRoute, type RouteRow } from "./route-table";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
 
@@ -1888,6 +1891,9 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
   const composed = composeServer(previewServerDeps());
   // One in-memory sleep per project, so putting one to sleep leaves the others awake.
   const sleeps = new Map(WORLDS.map((world) => [world.project.id, cannedSleep()]));
+  // The host settings, held in memory like the sleep: the preview writes no
+  // file under the operator's real config home.
+  let hostSettings: HostSettingsView = { version: 1, timeZone: null };
   // Asked as the project's scoped path on loopback: the page may be opened on
   // a Tailscale address the composed server's Host check does not know, and
   // the preview's own front layer has already checked the scope.
@@ -1913,6 +1919,20 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
     // Several canned projects. The shell lands on `/p/<id>/` and asks for
     // every API path under `/api/p/<id>/`; an unscoped path is the default
     // project's, as it always was.
+    if (url.pathname === HOST_SETTINGS_PATH) {
+      if (request.method === "GET") return json(hostSettings);
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "GET, POST" } });
+      try {
+        const asked = parseHostSettingsRequest(await readBody(request));
+        const timeZone = asked.timeZone === null ? null : canonicalTimeZone(asked.timeZone);
+        if (asked.timeZone !== null && timeZone === null) throw invalid(`'${asked.timeZone}' is not a known time zone`);
+        hostSettings = { version: 1, timeZone };
+        return json(hostSettings);
+      } catch (error) {
+        if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+        throw error;
+      }
+    }
     if (url.pathname === "/api/projects") return json({ projects: WORLDS.map((world) => world.project) } satisfies ProjectsView);
     if (url.pathname === "/api/projects/health") {
       // As the real server: the selected project is left out, its full snapshot is already polled.

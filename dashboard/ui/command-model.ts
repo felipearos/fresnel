@@ -90,6 +90,7 @@ const DECLARED = [
   ["POST", "/api/projects"],
   ["POST", "/api/projects/remove"],
   ["POST", "/api/projects/pick-folder"],
+  ["POST", "/api/host-settings"],
   ["POST", "/api/intake/login"],
   ["POST", "/api/intake/logout"],
   ["POST", "/api/chat"],

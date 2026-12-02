@@ -155,6 +155,7 @@ function machine(over: { evalsExec?: Executor } = {}) {
     agents: (registered) => ({
       agents: createAgentsAdapter({ cliDir: HARNESS, root: registered.path, project: registered.id, workspaces: f.root, bunPath: "bun", exec: failing }),
     }),
+    hostSettingsEnv: { XDG_CONFIG_HOME: join(f.root, "xdg") },
   });
   const fetchLocal = async (url: string): Promise<Response> => {
     const parsed = new URL(url);
@@ -234,6 +235,7 @@ function fakeStreams() {
 const FULL = [
   "/api/projects",
   "/api/projects/health",
+  "/api/host-settings",
   "/api/p/fixture/dashboard",
   "/api/p/fixture/controls",
   "/api/p/fixture/loops/ralph/control",
@@ -417,6 +419,7 @@ describe("snapshots", () => {
     expect(keys).toEqual(
       [
         `${GLOBAL_SNAPSHOT_PROJECT} _/health`,
+        `${GLOBAL_SNAPSHOT_PROJECT} _/host-settings`,
         `${GLOBAL_SNAPSHOT_PROJECT} _/projects`,
         "fixture agents",
         "fixture checkout/ralph",

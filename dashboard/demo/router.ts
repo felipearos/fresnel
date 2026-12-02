@@ -43,6 +43,7 @@ import {
   type ControlOutcome,
   type ControlResult,
   type ControlsView,
+  type HostSettingsView,
   type NotificationsView,
   type ProjectSetupView,
   type ProjectSleepView,
@@ -112,6 +113,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "POST /api/restart",
   "POST /api/stop-now",
   "POST /api/resume-work",
+  "GET /api/host-settings",
 ];
 
 const ANSWERED = new Set(DEMO_ANSWERED);
@@ -624,6 +626,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   /** One global row: the project list and the switcher's health. */
   const globalRow = async (all: DemoProjectFacts[], row: RouteRow, search: URLSearchParams, nowMs: number): Promise<Response> => {
     if (row.path === "/api/projects") return json({ projects: all.map((facts) => facts.project) } satisfies ProjectsView);
+    // The demo's host has no settings file: its times follow the visitor's browser.
+    if (row.path === "/api/host-settings") return json({ version: 1, timeZone: null } satisfies HostSettingsView);
     if (row.kind === "derived" && row.path === "/api/projects/health") {
       const full: ProjectsHealthView = { selected: null, projects: await Promise.all(all.map((facts) => healthOf(facts, nowMs))) };
       const projected = PROJECTIONS[row.projection](full, { loop: "", search });

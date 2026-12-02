@@ -151,6 +151,8 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/projects/pick-folder", "global", "local-only POST /api/projects/pick-folder"],
   ["GET", "/api/github/repos", "global", "local-only GET /api/github/repos"],
   ["GET", "/api/projects/sources", "global", "local-only GET /api/projects/sources"],
+  ["GET", "/api/host-settings", "global", "snapshot _/host-settings"],
+  ["POST", "/api/host-settings", "global", "local-only POST /api/host-settings"],
 ];
 
 const describeRow = (row: RouteRow): string => {
@@ -230,6 +232,7 @@ describe("the bridge lists", () => {
     const expected = [
       { scope: "global", key: "_/projects", path: "/api/projects" },
       { scope: "global", key: "_/health", path: "/api/projects/health" },
+      { scope: "global", key: "_/host-settings", path: "/api/host-settings" },
       { scope: "project", key: "dashboard", path: "/api/dashboard" },
       { scope: "project", key: "controls", path: "/api/controls" },
       { scope: "loop", key: "control/<loop>", path: "/api/loops/<loop>/control" },

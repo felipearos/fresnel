@@ -36,6 +36,7 @@ const ANSWERED = [
   "GET /api/projects/health",
   "GET /api/sentinel",
   "GET /api/loops/<loop>/checkout",
+  "GET /api/host-settings",
   "POST /api/control",
   "POST /api/start",
   "POST /api/restart",
@@ -137,6 +138,7 @@ const REFUSED = [
   "POST /api/projects/pick-folder",
   "GET /api/github/repos",
   "GET /api/projects/sources",
+  "POST /api/host-settings",
 ];
 
 /** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
