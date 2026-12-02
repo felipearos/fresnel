@@ -320,7 +320,9 @@ export function ProjectSleepMenuItems({
  */
 export function ProjectSleepButton({ project }: { project: string }) {
   const sleeps = useProjectSleeps();
-  const known = sleeps.of(project);
+  const read = sleeps.of(project);
+  // Past its wake time the next read says awake; the card need not wait for it.
+  const known = read != null && read.until !== null && Date.parse(read.until) <= Date.now() ? null : read;
   const zone = useTimeZone();
   const { disabled } = useCommandAvailability("/api/sleep");
   const [confirming, setConfirming] = useState(false);

@@ -184,7 +184,9 @@ export function railView({
     const sorted = [...(states ?? [])].sort((a, b) => ORDER[a] - ORDER[b]);
     const tone = item.id === selected ? (states === null ? null : ownTone(states)) : (item.health?.tone ?? null);
     const healthLine = item.id === selected ? null : read === null ? null : switcherHealth(read).label;
-    const asleep = item.id === selected ? selectedSleep : (read?.sleep ?? null);
+    const known = item.id === selected ? selectedSleep : (read?.sleep ?? null);
+    // Past its wake time the next read says awake; the tile need not wait for it.
+    const asleep = known !== null && known.until != null && Date.parse(known.until) <= (now ?? new Date()).getTime() ? null : known;
     const tile: RailTile = {
       id: item.id,
       mark: marks.get(item.id)!,

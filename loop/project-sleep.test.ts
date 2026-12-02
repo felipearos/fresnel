@@ -105,6 +105,10 @@ describe("the marker", () => {
     expect(readSleep(path, new Date("2026-12-07T10:00:00Z"))).toEqual(first);
     // Already asleep: a new wake time does not rewrite it.
     expect(sleep(path, { until: null, now: new Date("2026-12-07T01:00:00Z") })).toEqual(first);
+    // An open-ended caller (a scheduled sleep) drops the wake time and keeps the rest.
+    expect(sleep(path, { why: "weekend", openEnded: true, now: new Date("2026-12-07T02:00:00Z") })).toEqual({ ...first, until: null });
+    expect(readSleep(path, new Date("2026-12-08T00:00:00Z"))).toEqual({ ...first, until: null });
+    wake(path);
     const again = sleep(path, { why: "nap", now: new Date("2026-12-07T12:00:00Z") });
     expect(again).toEqual({ since: "2026-12-07T12:00:00.000Z", why: "nap", by: null, until: null });
   });
@@ -206,15 +210,57 @@ describe("the CLI", () => {
     }
   });
 
-  it("says a sleep whose wake time has passed is over", () => {
+  it("says a sleep whose wake time has passed is over, and clears its marker", () => {
     const { main } = project("ended");
-    writeFileSync(
-      sleepPathFor(main),
-      JSON.stringify({ version: 1, since: "2019-12-31T23:00:00.000Z", until: "2020-01-01T00:00:00.000Z" }),
-    );
+    const ended = (): void =>
+      writeFileSync(
+        sleepPathFor(main),
+        JSON.stringify({ version: 1, since: "2019-12-31T23:00:00.000Z", until: "2020-01-01T00:00:00.000Z" }),
+      );
+    ended();
     expect(JSON.parse(cli(main, "status", "--json").stdout)).toMatchObject({ asleep: false, until: null });
+    // Gone, so ralph.sh's existence test stops running this CLI every poll slice.
+    expect(existsSync(sleepPathFor(main))).toBe(false);
+    ended();
     expect(cli(main, "status").stdout).toContain("the sleep ended");
+    ended();
     // And a sleep over it is a new one.
     expect(JSON.parse(cli(main, "sleep", "--json").stdout)).toMatchObject({ asleep: true, until: null });
+  });
+
+  it("keeps a marker that is not over: unended, untimed, or unreadable", () => {
+    const { main } = project("kept");
+    for (const body of [
+      { version: 1, since: "2019-12-31T23:00:00.000Z", until: "2999-01-01T00:00:00.000Z" },
+      { version: 1, since: "2019-12-31T23:00:00.000Z" },
+      { version: 1, since: "2019-12-31T23:00:00.000Z", until: "not a time" },
+    ]) {
+      writeFileSync(sleepPathFor(main), JSON.stringify(body));
+      expect(cli(main, "status", "--json").status).toBe(0);
+      expect(existsSync(sleepPathFor(main))).toBe(true);
+    }
+  });
+
+  it("says when a sleep keeps a wake time other than the one asked for", () => {
+    const { main } = project("kept-until");
+    expect(cli(main, "sleep", "--until", "2999-12-07T08:00Z").status).toBe(0);
+    const again = cli(main, "sleep", "--json");
+    expect(again.status).toBe(0);
+    expect(JSON.parse(again.stdout)).toMatchObject({ asleep: true, until: "2999-12-07T08:00:00.000Z" });
+    expect(again.stderr).toContain("already asleep until 2999-12-07");
+  });
+
+  it("reads a reason that looks like a flag as a reason", () => {
+    const { main } = project("why-flag");
+    const slept = cli(main, "sleep", "--why", "--for", "--by", "dashboard", "--json");
+    expect(slept.status).toBe(0);
+    expect(JSON.parse(slept.stdout)).toMatchObject({ asleep: true, why: "--for", by: "dashboard", until: null });
+  });
+
+  it("refuses a duration past the end of time with 64, not a crash", () => {
+    const { main } = project("for-huge");
+    const refused = cli(main, "sleep", "--for", "200000000d");
+    expect(refused.status).toBe(64);
+    expect(existsSync(sleepPathFor(main))).toBe(false);
   });
 });

@@ -132,27 +132,62 @@ export function projectSleep(root: string, now?: Date): ProjectSleep | null {
  * a second click must not rewrite them — nor its wake time: changing that is
  * a wake and a new sleep. A marker whose `until` has passed reads as awake,
  * so a sleep over it writes a new one.
+ *
+ * `openEnded` is the one exception: a caller whose sleep must last until a
+ * wake (a scheduled "sleep" automation) drops a standing wake time, keeping
+ * the rest. Without it, an operator's "in 4 h" from the dialog would silently
+ * end the automation's overnight sleep at its old time.
  */
 export function sleep(
   path: string,
-  options: { why?: string | null; by?: string | null; until?: Date | null; now?: Date } = {},
+  options: { why?: string | null; by?: string | null; until?: Date | null; now?: Date; openEnded?: boolean } = {},
 ): ProjectSleep {
   const now = options.now ?? new Date();
   const current = readSleep(path, now);
-  if (current !== null) return current;
-  const marker: ProjectSleep = {
-    since: now.toISOString(),
-    why: text(options.why),
-    by: text(options.by),
-    until: options.until ? options.until.toISOString() : null,
-  };
+  if (current !== null && (current.until === null || options.openEnded !== true)) return current;
+  const marker: ProjectSleep =
+    current !== null
+      ? { ...current, until: null }
+      : {
+          since: now.toISOString(),
+          why: text(options.why),
+          by: text(options.by),
+          until: options.until ? options.until.toISOString() : null,
+        };
+  writeMarker(path, marker);
+  return marker;
+}
+
+function writeMarker(path: string, marker: ProjectSleep): void {
   mkdirSync(dirname(path), { recursive: true });
   // A temp file and a rename, so a loop polling mid-write never reads half a
   // marker — which would read as awake, and let it take one more ticket.
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify({ version: 1, ...marker }, null, 2)}\n`);
   renameSync(temp, path);
-  return marker;
+}
+
+/**
+ * Remove a marker whose wake time has passed, best effort. Nothing depends on
+ * it — the marker already reads as awake — but `ralph.sh`'s cheap existence
+ * test (`control_pending`) runs this CLI on every poll slice while a marker
+ * file is there, so an ended one left behind would spawn a bun every slice of
+ * every loop until someone next slept or woke the project. The marker is
+ * moved aside first and judged there, so a sleep written in between is put
+ * back rather than deleted. Never throws.
+ */
+export function clearEnded(path: string, now: Date = new Date()): void {
+  try {
+    const ended = readSleep(path, new Date(-8.64e15));
+    if (ended === null || ended.until === null || Date.parse(ended.until) > now.getTime()) return;
+    const aside = `${path}.${process.pid}.ended`;
+    renameSync(path, aside);
+    const moved = readSleep(aside, new Date(-8.64e15));
+    if (moved !== null && moved.until !== null && Date.parse(moved.until) <= now.getTime()) unlinkSync(aside);
+    else renameSync(aside, path);
+  } catch {
+    // Best effort: an ended marker that stays only costs the poll a bun run.
+  }
 }
 
 /** Wake the project. Waking one that is awake is not an error. */
@@ -210,31 +245,53 @@ export function sleepReason(marker: ProjectSleep, zone?: string): string {
   return `the project is asleep since ${marker.since}${who}${marker.why === null ? "" : ` — ${marker.why}`}${wakes}; wake it to go on`;
 }
 
-function flag(argv: string[], name: string): string | null {
-  const at = argv.indexOf(`--${name}`);
-  return at === -1 ? null : (argv[at + 1] ?? null);
+/** The flags that take a value; the one that takes none is `--json`. */
+const VALUE_FLAGS = new Set(["--why", "--by", "--until", "--for"]);
+
+/**
+ * The flags as given, read left to right: a value is never read as a flag,
+ * so a reason that happens to be "--for" stays a reason. A flag with no
+ * value after it reads as null.
+ */
+function parseFlags(argv: string[]): { values: Map<string, string | null>; json: boolean } {
+  const values = new Map<string, string | null>();
+  let json = false;
+  for (let at = 0; at < argv.length; at += 1) {
+    const token = argv[at]!;
+    if (token === "--json") json = true;
+    else if (VALUE_FLAGS.has(token)) {
+      // The next token is the value whatever it looks like: the page passes a
+      // reason as typed, and "--why --for" means the reason "--for".
+      values.set(token.slice(2), argv[at + 1] ?? null);
+      at += 1;
+    }
+  }
+  return { values, json };
 }
 
 const USAGE =
   "usage: project-sleep.ts status|sleep|wake [--why <text>] [--by <who>] [--until <time>|--for <duration>] [--json]";
 
 /** The wake time `--until` / `--for` ask for: an instant, none, or the line to refuse them with. */
-function wakeFlag(argv: string[], now: Date, zone: string): { until: Date | null } | { error: string } {
-  const hasUntil = argv.includes("--until");
-  const hasFor = argv.includes("--for");
+function wakeFlag(flags: Map<string, string | null>, now: Date, zone: string): { until: Date | null } | { error: string } {
+  const hasUntil = flags.has("until");
+  const hasFor = flags.has("for");
   if (hasUntil && hasFor) return { error: "--until and --for are one wake time: give one of them" };
   if (hasUntil) {
-    const value = flag(argv, "until");
-    if (value === null || value.startsWith("--")) return { error: "--until needs a time, like 2026-12-07T08:00" };
+    const value = flags.get("until") ?? null;
+    if (value === null) return { error: "--until needs a time, like 2026-12-07T08:00" };
     const parsed = parseWakeTime(value, zone, now);
     return parsed.ok ? { until: parsed.until } : { error: `--until: ${parsed.error}` };
   }
   if (hasFor) {
-    const value = flag(argv, "for");
-    if (value === null || value.startsWith("--")) return { error: "--for needs a duration, like 90m, 4h or 2d" };
+    const value = flags.get("for") ?? null;
+    if (value === null) return { error: "--for needs a duration, like 90m, 4h or 2d" };
     const ms = parseDuration(value);
     if (ms === null) return { error: `--for: "${value}" is not a duration like 90m, 4h or 2d` };
-    return { until: wakeIn(ms, now) };
+    const until = wakeIn(ms, now);
+    // A duration past the end of Date's range is an Invalid Date, which would throw when written.
+    if (Number.isNaN(until.getTime())) return { error: `--for: "${value}" is too long` };
+    return { until };
   }
   return { until: null };
 }
@@ -246,20 +303,26 @@ export function main(argv: string[], options: { now?: Date; env?: NodeJS.Process
   const path = sleepPathFor(root);
   const zone = wakeZone(env);
   const [command = "status", ...rest] = argv;
+  const flags = parseFlags(rest);
   if (command === "sleep") {
-    const wakeAt = wakeFlag(rest, now, zone);
+    const wakeAt = wakeFlag(flags.values, now, zone);
     if ("error" in wakeAt) {
       console.error(`project-sleep: ${wakeAt.error}`);
       return 64;
     }
-    sleep(path, { why: flag(rest, "why"), by: flag(rest, "by"), until: wakeAt.until, now });
+    const kept = sleep(path, { why: flags.values.get("why") ?? null, by: flags.values.get("by") ?? null, until: wakeAt.until, now });
+    // Already asleep with another wake time: say so, since the asked-for one was not taken.
+    if (kept.until !== (wakeAt.until?.toISOString() ?? null)) {
+      const wakes = kept.until === null ? "until woken" : `until ${cliWakeStamp(new Date(kept.until), zone)}`;
+      console.error(`project-sleep: already asleep ${wakes}; wake it and sleep again to change that`);
+    }
   } else if (command === "wake") wake(path);
   else if (command !== "status") {
     console.error(USAGE);
     return 64;
   }
   const view = viewOf(readSleep(path, now));
-  if (rest.includes("--json")) {
+  if (flags.json) {
     console.log(JSON.stringify(view));
   } else if (view.asleep) {
     console.log(`asleep — ${sleepReason(view as ProjectSleep, zone)}`);
@@ -269,6 +332,8 @@ export function main(argv: string[], options: { now?: Date; env?: NodeJS.Process
     if (ended?.until) console.log(`awake (the sleep ended at ${cliWakeStamp(new Date(ended.until), zone)})`);
     else console.log(existsSync(path) ? "awake (the sleep marker is unreadable, so it is ignored)" : "awake");
   }
+  // After the answer, so the line above can still say when the sleep ended.
+  if (!view.asleep) clearEnded(path, now);
   return 0;
 }
 

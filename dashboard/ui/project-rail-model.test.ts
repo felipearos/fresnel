@@ -144,6 +144,22 @@ describe("the project rail", () => {
     expect(rail.live.find((tile) => tile.id === "acme")!.lines).toContain("Asleep since 03:00 — wakes Thu 3 Dec, 08:00 · in 3 h 20 m");
   });
 
+  it("drops the moon once the wake time has passed, before the next read says so", () => {
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [health("acme", [agent("rafa")], { sleep: { since: "2026-12-03T06:00:00Z", why: null, until: "2026-12-03T11:00:00.000Z" } })],
+      selectedLoops: null,
+      onFloor: false,
+      timeZone: "America/Santiago",
+      now: new Date("2026-12-03T11:00:00.000Z"),
+    });
+    const acme = rail.live.find((tile) => tile.id === "acme")!;
+    expect(acme.asleep).toBeNull();
+    expect(acme.lines.some((line) => line.startsWith("Asleep"))).toBe(false);
+  });
+
   it("lights no project on the floor, and opens a project's agents from it", () => {
     const rail = railView({ projects, selected: "loggd", rest: "/factory", health: [], selectedLoops: [], onFloor: true });
     expect([...rail.live, ...rail.dormant].find((tile) => tile.id === "loggd")).toMatchObject({ active: false, href: "/p/loggd/" });

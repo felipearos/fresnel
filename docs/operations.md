@@ -3858,7 +3858,11 @@ the marker at its next poll after it, finds the sleep over and goes on, so the
 project wakes by itself. A wake time that is not in the future, both flags at
 once, or a value that does not parse exits 64 with nothing written. Changing a
 wake time is a wake and a new sleep: a second `sleep` leaves a standing one as
-it is. An `until` that cannot be read as a time counts as awake, like any other
+it is, and says on stderr when it keeps a wake time other than the one asked
+for. A scheduled **sleep** automation is the exception: it means "until a
+wake", so it drops a standing wake time and keeps the rest. The first
+`status` after the wake time removes the ended marker, so the supervisor's
+cheap check for one stops running the CLI. An `until` that cannot be read as a time counts as awake, like any other
 marker that cannot be parsed, never as a sleep with no end.
 
 ### Automations
