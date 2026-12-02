@@ -1,6 +1,6 @@
-# Software Factory — operations manual
+# Fresnel — operations manual
 
-Software Factory runs autonomous Claude Code loops against a project's backlog. Its
+Fresnel, a software factory, runs autonomous Claude Code loops against a project's backlog. Its
 harness is called Ralph: the supervisor is `ralph.sh`, the settings are `RALPH_*`, and
 each project keeps its config in `.ralph/`.
 
@@ -18,7 +18,7 @@ and the boundaries an operator must preserve.
 ## Install
 
 ```bash
-git clone git@github.com:felipearos/software-factory.git ~/ralph
+git clone git@github.com:felipearos/fresnel.git ~/ralph
 cd ~/ralph && bun install
 ```
 

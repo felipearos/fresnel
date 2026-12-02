@@ -1,6 +1,6 @@
 # Local Buildkite agent
 
-Software Factory's CI runs on Buildkite (pipeline
+Fresnel's CI runs on Buildkite (pipeline
 [`felipe-aros/software-factory`](https://buildkite.com/felipe-aros/software-factory),
 steps in [`.buildkite/pipeline.yml`](../../.buildkite/pipeline.yml)) on an agent
 on the host of the live loops. The required check is
