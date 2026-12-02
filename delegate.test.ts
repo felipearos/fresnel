@@ -600,7 +600,7 @@ describe('a runner usage limit', () => {
  */
 describe("the executor's time budget", () => {
   /** A fake opencode that records the message it was given, edits a file, then optionally hangs. */
-  function recordingOpencode(messageLog: string, hangSeconds = 0): string {
+  function recordingOpencode(messageLog: string, hangSeconds = 0, extraEvents: string[] = []): string {
     const bin = dir('delegate-budget-bin-');
     writeFileSync(join(bin, 'claude'), '#!/usr/bin/env bash\necho "fake opencode test reached claude" >&2; exit 99\n');
     chmodSync(join(bin, 'claude'), 0o755);
@@ -612,6 +612,7 @@ describe("the executor's time budget", () => {
         `for last; do :; done; printf '%s' "$last" > ${JSON.stringify(messageLog)}`,
         'printf "half done\\n" >> tracked.txt',
         `printf '%s\\n' ${JSON.stringify(JSON.stringify({ type: 'text', part: { text: 'editing tracked.txt' } }))}`,
+        ...extraEvents.map((event) => `printf '%s\\n' ${JSON.stringify(event)}`),
         ...(hangSeconds > 0 ? [`exec sleep ${hangSeconds}`] : []),
         'exit 0',
       ].join('\n'),
@@ -697,5 +698,25 @@ describe("the executor's time budget", () => {
     expect(run.stderr).toMatch(/editing tracked\.txt/);
     const doneFile = /done-file: (\S+)/.exec(run.stdout)?.[1] ?? '';
     expect(readFileSync(doneFile, 'utf8').trim()).toBe('4');
+  }, 60_000);
+
+  it('marks a usage limit the runner reported before it was killed at its timeout', () => {
+    // A limit signal followed by a hang still reaches the signals file once the
+    // renderer sees EOF; the timeout branch must mark it as the failure branch does.
+    const messageLog = join(dir('delegate-budget-msg-'), 'message.txt');
+    const limitFile = join(dir('delegate-budget-limit-'), 'runner-limits.json');
+    const before = Date.now();
+    const run = delegateBrief(
+      recordingOpencode(messageLog, 30, [JSON.stringify({ type: 'error', error: { message: 'You have hit your usage limit.' } })]),
+      '# Round\n',
+      { RALPH_DELEGATE_TIMEOUT: '3', RALPH_RUNNER_LIMIT_FILE: limitFile },
+    );
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).toMatch(/TIMED OUT after 3s/);
+    expect(run.stderr).toContain('delegate: opencode hit its usage limit; delegations degrade (exit 2) until');
+    const store = JSON.parse(readFileSync(limitFile, 'utf8')) as Record<string, { until: string }>;
+    expect(Object.keys(store)).toEqual(['opencode']);
+    expect(Date.parse(store.opencode!.until)).toBeGreaterThanOrEqual(before + 55 * 60_000);
   }, 60_000);
 });

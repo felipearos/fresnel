@@ -460,7 +460,22 @@ git status --short
 echo "--- git diff --stat (unstaged + staged vs HEAD) ---"
 git --no-pager diff --stat HEAD
 
+# Before `observe`, which may consume the signals file: a runner-sourced
+# usage-limit signal marks this account for an hour so the next delegations
+# degrade at the preflight instead of each failing the same way (#78). Only on a
+# failed run, a timeout included (the signal can come before the kill): a run
+# that finished may have printed a mere warning ("close to your usage limit"),
+# and that must not shut its account out for an hour.
+# Bookkeeping only — it never changes the exit code, so its stderr goes through
+# (unlike the preflight's quiet `check`).
+mark_limit() {
+  limit_until="$(bun "${RALPH_HOME}/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
+  if [ -n "${limit_until:-}" ]; then
+    echo "delegate: ${RUNNER} hit its usage limit; delegations degrade (exit 2) until ${limit_until}." >&2
+  fi
+}
 if [ "$rc" -eq 124 ]; then
+  mark_limit
   observe --exit 124 --log "$log" --signals "$signals" \
     --note "the executor was killed at its ${TIMEOUT}s timeout (${DELEGATE_BUDGET_SOURCE} budget); partial events survived but the diff may be incomplete"
   # Keep what the killed run did where a later edit cannot erase it, and say
@@ -479,19 +494,6 @@ if [ "$rc" -eq 124 ]; then
   echo "          rather than rewriting what is already in the working tree." >&2
   exit 4
 fi
-# Before `observe`, which may consume the signals file: a runner-sourced
-# usage-limit signal marks this account for an hour so the next delegations
-# degrade at the preflight instead of each failing the same way (#78). Only on a
-# failed run: a run that finished may have printed a mere warning ("close to
-# your usage limit"), and that must not shut its account out for an hour.
-# Bookkeeping only — it never changes the exit code, so its stderr goes through
-# (unlike the preflight's quiet `check`).
-mark_limit() {
-  limit_until="$(bun "${RALPH_HOME}/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
-  if [ -n "${limit_until:-}" ]; then
-    echo "delegate: ${RUNNER} hit its usage limit; delegations degrade (exit 2) until ${limit_until}." >&2
-  fi
-}
 if [ "$rc" -ne 0 ]; then
   mark_limit
   observe --exit "$rc" --log "$log" --signals "$signals"
