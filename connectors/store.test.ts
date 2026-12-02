@@ -17,6 +17,7 @@ import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import {
   connectorForSecret,
+  legacySlackSettingsPath,
   readStoredFile,
   readStoredSecret,
   readStoredToken,
@@ -382,11 +383,26 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
   });
 
   it("removes any storable connector", async () => {
-    const env = scratchEnv();
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
     writeStored("acme-app", "slack", { token: TOKEN, channel: "C0ACME123" }, env);
     const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
     expect(JSON.parse(run.stdout)).toEqual({ removed: true });
     expect(readStoredFile("acme-app", "slack", env)).toEqual({ kind: "not-connected" });
+  });
+
+  it("removes Slack's pre-store settings file and its migrated copy too, so a disconnect leaves nothing to reconnect from", async () => {
+    const env = { ...scratchEnv(), RALPH_SLACK_CONFIG_DIR: scratchDir("slack-legacy-") };
+    const legacy = legacySlackSettingsPath("acme-app", env);
+    expect(legacy).toBe(join(env.RALPH_SLACK_CONFIG_DIR, "acme-app.json"));
+    writeFileSync(legacy, JSON.stringify({ token: TOKEN, channel: "C0ACME123" }), { mode: 0o600 });
+    writeFileSync(`${legacy}.migrated`, JSON.stringify({ token: TOKEN, channel: "C0ACME123" }), { mode: 0o600 });
+    // Only the old files, no store record: still something removed.
+    const run = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    expect(JSON.parse(run.stdout)).toEqual({ removed: true });
+    expect(existsSync(legacy)).toBe(false);
+    expect(existsSync(`${legacy}.migrated`)).toBe(false);
+    const again = await runStore(["remove", "slack", "--project", "acme-app"], deps(env, ""));
+    expect(JSON.parse(again.stdout)).toEqual({ removed: false });
   });
 });
 

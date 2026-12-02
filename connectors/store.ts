@@ -182,12 +182,31 @@ export function writeStoredToken(projectId: string, connector: StorableConnector
   return writeStored(projectId, connector, { token }, env);
 }
 
-/** True when a stored token was removed, false when there was none. */
+/**
+ * The Slack plugin's settings file from before the store (#162):
+ * `RALPH_SLACK_CONFIG_DIR`, else `~/.config/ralph/slack/<project id>.json`.
+ * Spelled here, not imported: the core never imports plugin code. The plugin
+ * migrates it into the store on first read and leaves a `.migrated` copy.
+ */
+export function legacySlackSettingsPath(projectId: string, env: Env = process.env): string {
+  return join(env.RALPH_SLACK_CONFIG_DIR ?? join(homedir(), ".config", "ralph", "slack"), `${projectId}.json`);
+}
+
+/**
+ * True when a stored token was removed, false when there was none. Removing
+ * Slack also removes its pre-store settings file and that file's `.migrated`
+ * copy, so a disconnect leaves nothing the plugin could reconnect from.
+ */
 export function removeStoredToken(projectId: string, connector: StorableConnector, env: Env = process.env): boolean {
   const path = storedTokenPath(projectId, connector, env);
-  if (!existsSync(path)) return false;
-  rmSync(path);
-  return true;
+  const paths = connector === "slack" ? [path, legacySlackSettingsPath(projectId, env), `${legacySlackSettingsPath(projectId, env)}.migrated`] : [path];
+  let removed = false;
+  for (const target of paths) {
+    if (!existsSync(target)) continue;
+    rmSync(target);
+    removed = true;
+  }
+  return removed;
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────
