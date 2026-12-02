@@ -559,7 +559,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   (refused, with the line to run by hand, without a display or a terminal).
   Local only.
 - `GET /api/connectors` — `ConnectorsView`: the project's Connectors Slot
-  by Slot, each `connected`, `not-connected` or `unknown` and as whom, read
+  by Slot, each `connected`, `not-connected` or `unknown`, as whom and, for
+  Sentry, `via` the role whose token connects it (`sentinel` or `verifier`), read
   by running `connectors/connectors.ts --json` in the checkout holding the project's
   config (#159). Local only, since it reads this host's credentials and
   sign-ins; a failed or malformed run is a view with no slots and a problem,
@@ -900,9 +901,10 @@ the read with a fixed week of automations and refuses the writes.
   verifier reads, so a person reviews it. Refused over a block that exists
   (repointing stays a hand edit) and while a rules PR is open. Answers as a
   rules save; `POST /api/agents/sentinel` `{ connect, loop }` does the same
-  for a sentinel's `reporter`. A block that exists with `enabled: false` (what
-  a disconnect writes) counts as missing: connecting again replaces its
-  connection keys and switches it back on, its rules kept (#160).
+  for a sentinel's `reporter`. A sentinel block that exists with `enabled:
+  false` (what a disconnect writes) counts as missing: connecting again
+  replaces its connection keys and switches it back on, its rules kept (#160).
+  A verifier block is refused even switched off: nothing disconnects one.
 - `POST /api/agents/sentinel` `{ disconnect: true }` — the Add connector
   modal's Sentry Disconnect (#160): `project-config --disconnect-sentinel --at
   origin/<baseBranch>` sets `sentinel.enabled` to `false`, every other key and

@@ -68,6 +68,12 @@ export interface ConnectorStatus {
   state: ConnectorState;
   as: string | null;
   detail: string;
+  /**
+   * Which role's token connects it, where more than one could: Sentry's is
+   * the sentinel's or the verifier's. Only the sentinel's is one the
+   * dashboard's Disconnect switches off (#160).
+   */
+  via?: string;
 }
 
 export interface ConnectorsReport {
@@ -128,7 +134,7 @@ export const defaultDeps: ConnectorsDeps = {
   env: process.env,
 };
 
-type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail">;
+type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail" | "via">;
 
 /**
  * `renamed`: the entry looked under came from a `<NAME>_SECRET` rename this
@@ -373,7 +379,12 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
   for (const [index, user] of users.entries()) {
     const presence = presences[index]!;
     if (presence.kind === "present") {
-      return { state: "connected", as: user.as, detail: `the ${user.who} reads Sentry and its token is stored${presence.onHost === true ? " on this host" : ""}` };
+      return {
+        state: "connected",
+        as: user.as,
+        detail: `the ${user.who} reads Sentry and its token is stored${presence.onHost === true ? " on this host" : ""}`,
+        via: user.who,
+      };
     }
     if (presence.kind === "unread") unread.push(`${user.token} could not be read: ${presence.why}`);
   }

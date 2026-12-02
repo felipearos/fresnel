@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { ConnectorView, ConnectorsView, RosterPrView } from "../contracts";
+import type { ConnectorView, ConnectorsView, RosterPrView, RulesSaveResult } from "../contracts";
 import {
   ALL_SLOTS,
   ALREADY_CONFIGURED,
@@ -21,8 +21,10 @@ import {
   sentryProblems,
   setupNotice,
   slotChips,
+  heldByPendingPr,
+  keptNotice,
+  switchedOff,
   testNotice,
-  tokenRemoved,
   tokenRequest,
 } from "./add-connector-model";
 
@@ -92,9 +94,12 @@ describe("app cards", () => {
     expect(cardAction({ id: "linear", builtin: false, state: "not-connected" })).toBe("unavailable");
   });
 
-  it("offers Disconnect only on a connected storable Connector", () => {
-    const connected = { ...VIEW, slots: [{ id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", { state: "connected", as: "me" })] }] };
-    expect(appCards(connected)[0]!.disconnectable).toBe(true);
+  it("offers Disconnect only on a connected storable Connector the sentinel reads", () => {
+    const sentry = (fields: Partial<ConnectorView>) => ({ ...VIEW, slots: [{ id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", fields)] }] });
+    expect(appCards(sentry({ state: "connected", as: "me", via: "sentinel" }))[0]!.disconnectable).toBe(true);
+    // The verifier's token alone: Disconnect would switch off a sentinel not using Sentry.
+    expect(appCards(sentry({ state: "connected", as: "me", via: "verifier" }))[0]!.disconnectable).toBe(false);
+    expect(appCards(sentry({ state: "connected", as: "me" }))[0]!.disconnectable).toBe(false);
     expect(appCards(VIEW).some((card) => card.disconnectable)).toBe(false);
   });
 });
@@ -154,19 +159,45 @@ describe("after a save", () => {
 });
 
 describe("a disconnect", () => {
-  it("reads whether a token was removed", () => {
-    expect(tokenRemoved({ removed: true })).toBe(true);
-    expect(tokenRemoved({ removed: false })).toBe(false);
-    expect(tokenRemoved({ ok: false, message: "x" })).toBe(false);
-    expect(tokenRemoved(null)).toBe(false);
+  it("removes the token only once the sentinel's switch-off went through", () => {
+    expect(switchedOff({ outcome: "proposed", pr: PR })).toBe(true);
+    expect(switchedOff({ outcome: "committed" } as RulesSaveResult)).toBe(true);
+    // Refused (a sentinel PR already open), unopened, or no answer: an
+    // enabled sentinel keeps its token.
+    expect(switchedOff({ outcome: "refused", why: "a sentinel PR is already open" })).toBe(false);
+    expect(switchedOff({ outcome: "pr-failed", why: "push refused" })).toBe(false);
+    expect(switchedOff(null)).toBe(false);
   });
 
-  it("links the switch-off PR, and still says the token went when the PR was refused", () => {
-    expect(disconnectNotice(true, { outcome: "proposed", pr: PR }).url).toBe(PR.url);
-    const refused = disconnectNotice(true, { outcome: "refused", why: "no sentinel block" });
-    expect(refused.tone).toBe("bad");
-    expect(refused.text).toContain("Removed the stored token.");
-    expect(refused.text).toContain("no sentinel block");
-    expect(disconnectNotice(false, null, "Network: down").text).toContain("Network: down");
+  it("says the token is kept when the sentinel was not switched off", () => {
+    const refused = keptNotice({ outcome: "refused", why: "a sentinel PR is already open" });
+    expect(refused).toMatchObject({ tone: "bad" });
+    expect(refused.text).toContain("a sentinel PR is already open");
+    expect(refused.text).toContain("the stored token is kept");
+    expect(keptNotice({ outcome: "pr-failed", why: "push refused" }).tone).toBe("warn");
+    expect(keptNotice(null, "Network: down").text).toContain("Network: down");
+  });
+
+  it("links the switch-off PR, and says what became of the stored token", () => {
+    const proposed = { outcome: "proposed", pr: PR } as const;
+    expect(disconnectNotice(proposed, { removed: true })).toMatchObject({ tone: "warn", url: PR.url });
+    expect(disconnectNotice(proposed, { removed: true }).text).toContain("Removed the stored token.");
+    expect(disconnectNotice(proposed, { removed: false }).text).toContain("No stored token to remove.");
+    const failed = disconnectNotice(proposed, { ok: false, message: "store unreadable" });
+    expect(failed).toMatchObject({ tone: "bad", url: PR.url });
+    expect(failed.text).toContain("The stored token was not removed: store unreadable");
+    expect(disconnectNotice(proposed, null, "Network: down").text).toContain("Network: down");
+  });
+});
+
+describe("a connect while a sentinel PR is open", () => {
+  it("waits for an open sentinel PR, storing nothing", () => {
+    expect(heldByPendingPr(PR)).toMatchObject({ tone: "bad", url: PR.url });
+    expect(heldByPendingPr(PR)!.text).toContain("Nothing was stored");
+  });
+
+  it("goes ahead when none is open, or the read could not tell", () => {
+    expect(heldByPendingPr(null)).toBeNull();
+    expect(heldByPendingPr({ ...PR, state: "merged" })).toBeNull();
   });
 });

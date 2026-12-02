@@ -213,7 +213,7 @@ describe("connectorStatuses", () => {
         RALPH_BUILDKITE_READ_TOKEN: { kind: "value", value: TOKEN },
       };
       const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
-      expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
+      expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web", via: "sentinel" });
       expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
       expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
       expect(JSON.stringify(report)).not.toContain(TOKEN);
@@ -300,6 +300,12 @@ describe("connectorStatuses", () => {
         expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
         expect(find(report, "sentry").detail).toContain("stored on this host");
         expect(JSON.stringify(report)).not.toContain(TOKEN);
+      });
+
+      it("says when only the verifier's token connects Sentry, which no Disconnect switches off", async () => {
+        const secrets: Record<string, SecretRead> = { RALPH_VERIFIER_SENTRY_TOKEN: { kind: "value", value: TOKEN } };
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", via: "verifier" });
       });
 
       it("connects Sentry from the store when the project has no secrets runner", async () => {

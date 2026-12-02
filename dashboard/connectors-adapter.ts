@@ -94,7 +94,8 @@ function connector(value: unknown): ConnectorView | null {
   if (id === null || slot === null || name === null) return null;
   // A state this page does not know is one it cannot vouch for.
   const state: ConnectorState = (CONNECTOR_STATES as readonly unknown[]).includes(value.state) ? (value.state as ConnectorState) : "unknown";
-  return { id, slot, name, builtin: value.builtin === true, state, as: text(value.as), detail: text(value.detail) ?? "" };
+  const via = text(value.via);
+  return { id, slot, name, builtin: value.builtin === true, state, as: text(value.as), detail: text(value.detail) ?? "", ...(via === null ? {} : { via }) };
 }
 
 /**

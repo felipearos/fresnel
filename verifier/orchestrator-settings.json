@@ -61,6 +61,7 @@
       "Bash(* ~/.config/ralph/trackers/*)", "Read(~/.config/ralph/trackers/**)",
       "Bash(* ~/.config/ralph/slack/*)", "Read(~/.config/ralph/slack/**)",
       "Bash(* ~/.config/ralph/connectors/*)", "Read(~/.config/ralph/connectors/**)",
+      "Bash(* */ralph/connectors/*/*.json*)", "Read(//**/ralph/connectors/*/*.json)",
       "Bash(bun *secrets/read.ts*)", "Bash(* bun *secrets/read.ts*)",
       "Bash(* ~/.config/ralph/screenshots/*)", "Read(~/.config/ralph/screenshots/**)"
     ]

@@ -2602,6 +2602,8 @@ export interface ConnectorView {
   /** Who it is connected as (an account or login), when the read could tell. */
   as: string | null;
   detail: string;
+  /** Which role's token connects it, where more than one could (Sentry: `sentinel` or `verifier`). */
+  via?: string;
 }
 
 export interface ConnectorSlotView {

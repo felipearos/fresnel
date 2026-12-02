@@ -2654,9 +2654,12 @@ launch environment, which the dashboard cannot see. Its **Add connector**
 modal (#160) searches the catalog by name and Slot and shows how many are
 added; for Sentry it tests a token, stores it in the host connector store
 (`POST /api/connectors/test`, `/save`) and, when the project's config does not
-read Sentry yet, opens the sentinel setup PR. A connected Sentry card's
-Disconnect removes the stored token (`/api/connectors/remove`) and opens the PR
-switching the sentinel off. The catalog is
+read Sentry yet, opens the sentinel setup PR; while a sentinel rules PR is
+still open it stores nothing and asks for that PR to merge or close first. A
+Sentry card the sentinel reads offers Disconnect (one only the verifier reads
+does not): it opens the PR switching the sentinel off and, once that PR is
+open, removes the stored token (`/api/connectors/remove`); a refused
+switch-off keeps the token. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 

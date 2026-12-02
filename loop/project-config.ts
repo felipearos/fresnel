@@ -3162,11 +3162,13 @@ function connectBlock(text: string, kind: "verifier" | "sentinel", connection: u
     throw new ProjectConfigError(`${source} is not JSON: ${(error as Error).message}`);
   }
   if (!isObject(raw)) throw new ProjectConfigError(`${source} must hold a JSON object`);
-  // A block switched off (`enabled: false`, what `disconnectSentinel` writes)
-  // is not "set up": connecting again repoints it and switches it back on,
-  // keeping its rules. One that is on is still refused.
+  // A sentinel block switched off (`enabled: false`, what
+  // `disconnectSentinel` writes) is not "set up": connecting again repoints
+  // it and switches it back on, keeping its rules. One that is on is still
+  // refused, and so is any verifier block: nothing disconnects a verifier,
+  // so one switched off was switched off by hand and is repointed by hand.
   const current = raw[kind];
-  const switchedOff = isObject(current) && current.enabled === false;
+  const switchedOff = kind === "sentinel" && isObject(current) && current.enabled === false;
   if (current !== undefined && !switchedOff) {
     throw new ProjectConfigError(`'${kind}' is already set up; change where it looks by editing ${CONFIG_RELATIVE_PATH} by hand`);
   }

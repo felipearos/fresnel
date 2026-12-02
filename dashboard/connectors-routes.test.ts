@@ -45,6 +45,11 @@ const REPORT = {
         { id: "linear", slot: "tracker", name: "Linear", builtin: true, state: "sideways", as: null, detail: "" },
       ],
     },
+    {
+      id: "errors",
+      title: "Error monitoring",
+      connectors: [{ id: "sentry", slot: "errors", name: "Sentry", builtin: false, state: "connected", as: "acme/web", detail: "", via: "sentinel" }],
+    },
   ],
   problems: ["the dotenv file is missing"],
   token: "top-level-secret",
@@ -104,6 +109,12 @@ describe("GET /api/connectors", () => {
             // A state the page does not know is one it cannot vouch for.
             { id: "linear", slot: "tracker", name: "Linear", builtin: true, state: "unknown", as: null, detail: "" },
           ],
+        },
+        {
+          id: "errors",
+          title: "Error monitoring",
+          // Which role's token connects it reaches the page: Disconnect is offered on the sentinel's alone (#160).
+          connectors: [{ id: "sentry", slot: "errors", name: "Sentry", builtin: false, state: "connected", as: "acme/web", detail: "", via: "sentinel" }],
         },
       ],
       problems: ["the dotenv file is missing"],

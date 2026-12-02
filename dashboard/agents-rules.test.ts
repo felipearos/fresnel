@@ -103,6 +103,8 @@ describe("the config read's configChanges", () => {
 
 interface RulesFake {
   configChanges?: "commit" | "pr";
+  /** Both blocks there but switched off (`enabled: false`), as a disconnect leaves the sentinel's. */
+  switchedOff?: boolean;
   /** Why the push to the base branch is refused; it lands when unset. */
   baseRefused?: string;
   /** The open rules PR the fallback finds. */
@@ -125,7 +127,11 @@ function rulesDeps(fake: RulesFake = {}) {
     baseBranch: "main",
     loops: ["sent"],
     roster: [{ name: "sent", role: "sentinel" }],
-    ...(fake.unconnected === true ? {} : { sentinel: BASE_SENTINEL, verifier: BASE_VERIFIER }),
+    ...(fake.unconnected === true
+      ? {}
+      : fake.switchedOff === true
+        ? { sentinel: { ...BASE_SENTINEL, enabled: false }, verifier: { ...BASE_VERIFIER, enabled: false } }
+        : { sentinel: BASE_SENTINEL, verifier: BASE_VERIFIER }),
     ...(fake.configChanges === undefined ? {} : { configChanges: fake.configChanges }),
   };
   const done = <T>(value: T) => Promise.resolve({ ok: true as const, value });
@@ -375,5 +381,17 @@ describe("connecting a new verifier or sentinel", () => {
     const result = await connectAgent(pending.deps, "verifier", CONNECTION, "veri");
     expect(result).toEqual({ outcome: "refused", why: expect.stringContaining(open.url) });
     expect([...connected.calls, ...pending.calls].some((call) => call.startsWith("connect"))).toBe(false);
+  });
+
+  it("connects over a switched-off sentinel, never over a switched-off verifier", async () => {
+    const off = rulesDeps({ switchedOff: true });
+    expect(await connectAgent(off.deps, "sentinel", { reporter: {} }, "sent")).toMatchObject({ outcome: "proposed" });
+    // Nothing disconnects a verifier: one switched off by hand is repointed by hand (#160).
+    const verifier = rulesDeps({ switchedOff: true });
+    expect(await connectAgent(verifier.deps, "verifier", CONNECTION, "veri")).toEqual({
+      outcome: "refused",
+      why: "the verifier is already set up on main; change where it looks by hand",
+    });
+    expect(verifier.calls.some((call) => call.startsWith("connect"))).toBe(false);
   });
 });

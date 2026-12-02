@@ -1583,10 +1583,11 @@ export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentine
   if (!config.ok) return refused(`cannot read the project config: ${config.why}`);
   const base = await readBaseConfig(deps, config.value);
   if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
-  // A block switched off (`enabled: false`, what a disconnect writes) is not
-  // set up: connecting again switches it back on with the new connection.
+  // A sentinel block switched off (`enabled: false`, what a disconnect
+  // writes) is not set up: connecting again switches it back on with the new
+  // connection. Nothing disconnects a verifier, so any verifier block is one.
   const block = kind === "verifier" ? base.value.verifier : base.value.sentinel;
-  if (block !== null && block.enabled !== false) {
+  if (block !== null && (kind === "verifier" || block.enabled !== false)) {
     return refused(`the ${kind} is already set up on ${base.value.baseBranch}; change where it looks by hand`);
   }
   const open = await (kind === "verifier" ? deps.agents.verifierPr(base.value.repo) : deps.agents.sentinelPr(base.value.repo));
@@ -1644,7 +1645,7 @@ export async function disconnectSentinel(deps: AgentsDeps): Promise<RulesSaveRes
     body:
       "Opened from the dashboard's Connectors page. Sets `sentinel.enabled` to `false` in `.ralph/config.json`, " +
       "so the sentinel stops reading Sentry; the block and the roster entry stay, ready to connect again.\n\n" +
-      "The Connectors page removes the Sentry token stored on this host, if there is one, before opening this PR.",
+      "The Connectors page removes the Sentry token stored on this host, if there is one, once this PR is opened.",
   };
   const opened = await openConfigPr(deps, base.value, pr, edited.value);
   if (!opened.ok) return { outcome: "pr-failed", why: `the sentinel disconnect PR was not opened: ${opened.why}` };

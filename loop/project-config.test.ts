@@ -1030,6 +1030,8 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const bare = JSON.stringify(unblocked);
     const connection = { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "web" } };
     expect(() => connectVerifier(watchedText, connection)).toThrow("'verifier' is already set up");
+    // Nothing disconnects a verifier: one switched off by hand is still set up (#160).
+    expect(() => connectVerifier(JSON.stringify({ ...WATCHED, verifier: { ...WATCHED.verifier, enabled: false } }), connection)).toThrow("'verifier' is already set up");
     expect(() => connectVerifier(bare, { ...connection, mode: "act" })).toThrow("refused 'mode'");
     expect(() => connectVerifier(bare, [])).toThrow("the verifier connection must be an object");
     expect(() => connectVerifier(bare, { ...connection, productionUrl: "app.example.com" })).toThrow("'verifier.productionUrl' must be an absolute http(s) URL");

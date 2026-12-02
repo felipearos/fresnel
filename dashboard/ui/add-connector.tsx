@@ -34,8 +34,10 @@ import {
   sentryProblems,
   setupNotice,
   slotChips,
+  heldByPendingPr,
+  keptNotice,
+  switchedOff,
   testNotice,
-  tokenRemoved,
   tokenRequest,
   type AppCard,
   type SentryField,
@@ -46,6 +48,7 @@ import { noticeText } from "./command-model";
 import { ConnectorMark } from "./connector-marks";
 import type { SaveNotice } from "./rules-save-model";
 import { SaveBanner } from "./rules-ui";
+import { useSentinel } from "./use-reads";
 
 const SENTINEL_ROUTE = "/api/agents/sentinel";
 
@@ -89,6 +92,8 @@ function Field({
 /** The Sentry form: Test, then Connect once a test passed. */
 function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
   const test = useCommand("/api/connectors/test");
+  // The sentinel's open rules PR, if any: a pending disconnect would undo a connection made now.
+  const sentinel = useSentinel().read;
   const [form, setForm] = useState<SentryForm>(EMPTY_SENTRY);
   const [touched, setTouched] = useState<Set<SentryField>>(new Set());
   const [tested, setTested] = useState(false);
@@ -130,6 +135,11 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
     setTouched(new Set(Object.keys(form) as SentryField[]));
     const body = tokenRequest(form);
     if (body === null || Object.keys(problems).length > 0) return;
+    const held = heldByPendingPr(sentinel.state === "loading" ? null : (sentinel.data?.pending ?? null));
+    if (held !== null) {
+      setNotice(held);
+      return;
+    }
     setBusy("connect");
     try {
       const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
@@ -228,21 +238,23 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
   );
 }
 
-/** A connected Sentry card's Disconnect: confirmed inline, then the stored token and the sentinel switched off. */
+/**
+ * A connected Sentry card's Disconnect: confirmed inline, then the sentinel
+ * switched off and, only once that PR is opened, the stored token removed. A
+ * refused switch-off keeps the token, so an enabled sentinel never loses it.
+ */
 function Disconnect({ onChanged, onNotice }: { onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
   const [confirming, setConfirming] = useState(false);
   const run = async () => {
-    const removed = await remove.send<ConnectorRemoveResult>({ connector: "sentry" });
-    if (!removed.ok || (removed.value !== null && "ok" in removed.value)) {
-      const why = !removed.ok ? noticeText(removed.error) : removed.value !== null && "message" in removed.value ? removed.value.message : "";
-      onNotice({ tone: "bad", text: `The stored token was not removed: ${why}` });
-      setConfirming(false);
-      return;
-    }
-    const gone = tokenRemoved(removed.value);
     const off = await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE);
-    onNotice(off.ok ? disconnectNotice(gone, off.value) : disconnectNotice(gone, null, noticeText(off.error)));
+    const result = off.ok ? off.value : null;
+    if (!switchedOff(result)) {
+      onNotice(keptNotice(result, off.ok ? null : noticeText(off.error)));
+    } else {
+      const removed = await remove.send<ConnectorRemoveResult>({ connector: "sentry" });
+      onNotice(disconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+    }
     setConfirming(false);
     onChanged();
   };

@@ -16,6 +16,7 @@ import {
   type ConnectorState,
   type ConnectorTestResult,
   type ConnectorsView,
+  type RosterPrView,
   type RulesSaveResult,
 } from "../contracts";
 import type { SaveNotice } from "./rules-save-model";
@@ -33,7 +34,11 @@ export interface AppCard {
   slotTitle: string;
   state: ConnectorState;
   action: CardAction;
-  /** A connected Connector whose stored token this modal can remove. */
+  /**
+   * A connected Connector this modal can disconnect: Sentry read by the
+   * sentinel, the one role its Disconnect switches off. One the verifier
+   * alone reads is not: that would switch off a sentinel that is not using it.
+   */
   disconnectable: boolean;
 }
 
@@ -64,7 +69,7 @@ export function appCards(view: ConnectorsView): AppCard[] {
         slotTitle: slot.title,
         state: connector.state,
         action: cardAction(connector),
-        disconnectable: connector.state === "connected" && !connector.builtin && storable(connector.id),
+        disconnectable: connector.state === "connected" && !connector.builtin && storable(connector.id) && connector.via === "sentinel",
       }),
     ),
   );
@@ -150,6 +155,17 @@ export function afterSave(result: ConnectorSaveResult): AfterSave {
   return { kind: "open-pr" };
 }
 
+/**
+ * Why Connect waits, when a sentinel rules PR is still open: a disconnect PR
+ * merged after this connection would switch it off again, and the setup PR
+ * would be refused beside it anyway. Null when nothing is open, or when the
+ * read could not tell (the server's own refusal still stands behind it).
+ */
+export function heldByPendingPr(pending: RosterPrView | null): SaveNotice | null {
+  if (pending === null || pending.state !== "open") return null;
+  return { tone: "bad", text: "A sentinel PR is still open; merge or close it, then connect Sentry. Nothing was stored.", url: pending.url };
+}
+
 /** What the setup PR's answer says, after the token was stored. */
 export function setupNotice(result: RulesSaveResult): SaveNotice {
   switch (result.outcome) {
@@ -164,21 +180,40 @@ export function setupNotice(result: RulesSaveResult): SaveNotice {
   }
 }
 
-/** Whether a remove took a stored token away; a refusal is false. */
-export const tokenRemoved = (result: ConnectorRemoveResult | null): boolean => result !== null && "removed" in result && result.removed;
+/** A switch-off that went through: the PR opened, or the commit made. */
+export type SwitchedOff = Extract<RulesSaveResult, { outcome: "proposed" | "committed" }>;
 
-/** What a disconnect says: the switch-off PR, or its refusal, never hiding that the stored token went. */
-export function disconnectNotice(removed: boolean, result: RulesSaveResult | null, failure: string | null = null): SaveNotice {
-  const lead = removed ? "Removed the stored token." : "No stored token to remove.";
-  if (result === null) return { tone: "bad", text: `${lead} The sentinel could not be switched off: ${failure ?? "the server answered nothing"}` };
+/**
+ * Whether the sentinel's switch-off went far enough for the stored token to
+ * go. Disconnect switches the sentinel off first and removes the token only
+ * after this: a refused or unopened switch-off would otherwise leave an
+ * enabled sentinel without its token.
+ */
+export const switchedOff = (result: RulesSaveResult | null): result is SwitchedOff =>
+  result !== null && (result.outcome === "proposed" || result.outcome === "committed");
+
+/** What a disconnect says when the sentinel was not switched off: the stored token is kept. */
+export function keptNotice(result: RulesSaveResult | null, failure: string | null = null): SaveNotice {
+  const kept = "so the stored token is kept.";
+  if (result === null) return { tone: "bad", text: `The sentinel could not be switched off (${failure ?? "the server answered nothing"}), ${kept}` };
   switch (result.outcome) {
-    case "proposed":
-      return { tone: "warn", text: `${lead} Opened the PR switching the sentinel off.`, url: result.pr.url };
-    case "committed":
-      return { tone: "good", text: `${lead} The sentinel is switched off on the base branch.` };
-    case "refused":
-      return { tone: "bad", text: `${lead} The sentinel was not switched off: ${result.why}` };
     case "pr-failed":
-      return { tone: "warn", text: `${lead} The branch may be pushed, but the PR was not opened: ${result.why}` };
+      return { tone: "warn", text: `The branch may be pushed, but the PR switching the sentinel off was not opened (${result.why}), ${kept}` };
+    case "refused":
+      return { tone: "bad", text: `The sentinel was not switched off (${result.why}), ${kept}` };
+    default:
+      return { tone: "bad", text: `The sentinel was not switched off, ${kept}` };
   }
+}
+
+/** What a disconnect says once the sentinel is switched off: the PR or commit, then what became of the stored token. */
+export function disconnectNotice(off: SwitchedOff, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
+  const lead = off.outcome === "proposed" ? "Opened the PR switching the sentinel off." : "The sentinel is switched off on the base branch.";
+  const url = off.outcome === "proposed" ? { url: off.pr.url } : {};
+  if (removal === null || !("removed" in removal)) {
+    const why = removal !== null && "message" in removal ? removal.message : (failure ?? "the server answered nothing");
+    return { tone: "bad", text: `${lead} The stored token was not removed: ${why}`, ...url };
+  }
+  const tail = removal.removed ? "Removed the stored token." : "No stored token to remove.";
+  return { tone: off.outcome === "proposed" ? "warn" : "good", text: `${lead} ${tail}`, ...url };
 }

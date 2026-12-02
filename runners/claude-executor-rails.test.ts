@@ -430,6 +430,10 @@ describe("claude orchestrator rails", () => {
       // The host connector store (#160): only connectors/store.ts, secrets/read.ts and connectors/status.ts read it.
       "Bash(* ~/.config/ralph/connectors/*)",
       "Read(~/.config/ralph/connectors/**)",
+      // The store follows XDG_CONFIG_HOME, which a rule cannot read: any
+      // `<dir>/ralph/connectors/<project>/<connector>.json` is the store.
+      "Bash(* */ralph/connectors/*/*.json*)",
+      "Read(//**/ralph/connectors/*/*.json)",
       // The harness's named-secret reader prints a value, the store's included:
       // only ralph.sh runs it, never a session (#160).
       "Bash(bun *secrets/read.ts*)",
@@ -450,6 +454,8 @@ describe("claude orchestrator rails", () => {
     "cat ~/.config/ralph/trackers/acme-backoffice.json",
     "cat ~/.config/ralph/slack/acme-pwa.json",
     "cat ~/.config/ralph/connectors/acme-pwa/sentry.json",
+    "cat /srv/cfg/ralph/connectors/acme-pwa/sentry.json",
+    'cat "$XDG_CONFIG_HOME/ralph/connectors/acme-pwa/sentry.json"',
     'bun "$RALPH_HOME/secrets/read.ts" RALPH_SENTINEL_SENTRY_TOKEN',
     "bun secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
     "cd /tmp && timeout 60 bun --no-env-file secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
@@ -469,6 +475,10 @@ describe("claude orchestrator rails", () => {
     'bun "$RALPH_HOME/review/ui-shots.ts" capture after /modules/checklist',
     "git diff origin/main -- secrets/read.ts",
     "bun x vitest run secrets/read.test.ts",
+    // The harness's own connectors/ sources are not the store.
+    'bun "$RALPH_HOME/connectors/connectors.ts" --json',
+    "bun x vitest run connectors/store.test.ts",
+    "cat ~/ralph/connectors/GLOSSARY.md",
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).toEqual([]);
   });
