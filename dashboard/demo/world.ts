@@ -1,9 +1,12 @@
 /**
- * The demo world (#99): one fictional project, `tiny-cli`, worked by one coder
+ * The demo world (#99): six fictional projects. `tiny-cli`, worked by one coder
  * loop, `ralph`, simulated from a seed — and beside it four projects the crew
  * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by the
  * whole crew (#101), then the fleet at scale (`fleet.ts`, #102): `storefront`
- * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira).
+ * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Last,
+ * `legacy-portal` (#103), the bad day the operator practises the loop controls
+ * on: `bad-day.ts` replays it with the operator's commands applied, and
+ * `bad-day-facts.ts` turns that replay into raw facts.
  *
  * It answers with RAW FACTS in the shapes the live dashboard's CLIs produce —
  * a `RuntimeSnapshot` and each loop's control read — and never with views: the
@@ -14,10 +17,13 @@
  * Browser-safe on purpose: it imports only `../contracts` (plus erased types),
  * and never reads a clock or `Math.random`. The world is its seed and how much
  * simulated time has passed; every fact is replayed from those two, which is
- * what makes one big step and many small ones land on the same world.
+ * what makes one big step and many small ones land on the same world. The
+ * operator's commands are part of the world too, each stamped with the
+ * simulated ms it was issued at, so a replay applies them at the same instant.
  */
 import {
   PHASES,
+  type CheckoutReport,
   type FrontierView,
   type IssueHistoryView,
   type JournalEntryView,
@@ -32,6 +38,9 @@ import {
   type SentinelRules,
 } from "../contracts";
 import type { ControlStatusRead } from "../control-adapter";
+import type { RawHistory } from "../records";
+import { BAD_DAY_ID, type DemoCommand } from "./bad-day";
+import { badDayFacts } from "./bad-day-facts";
 import { ACME_SHOP, crewFacts } from "./crew";
 import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
 import {
@@ -65,6 +74,8 @@ export interface DemoWorld {
   readonly seed: number;
   /** Simulated ms since the world was created. */
   readonly elapsedMs: number;
+  /** The operator's commands, in the order they were issued; only `legacy-portal` acts on them. */
+  readonly commands: readonly DemoCommand[];
 }
 
 export interface DemoProjectFacts {
@@ -81,6 +92,10 @@ export interface DemoProjectFacts {
   notifications: Record<string, string>;
   /** The sentinel's rules and issue store as its CLI prints them; null where no sentinel runs. */
   sentinel: { rules: SentinelRules; issues: SentinelIssuesView } | null;
+  /** Each roster loop's raw operator history; absent where no command can reach the project (it reads as no records). */
+  history?: Record<string, RawHistory>;
+  /** Each roster loop's checkout; absent where the demo reports every checkout clean. */
+  checkouts?: Record<string, CheckoutReport>;
 }
 
 const PROJECT_ID = "tiny-cli";
@@ -190,14 +205,19 @@ function filedAt(index: number, runs: readonly TicketRun[]): number | null {
   return trigger === undefined ? null : trigger.claimAt;
 }
 
-export function createWorld(seed: number): DemoWorld {
-  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0 };
+export function createWorld(seed: number, commands: readonly DemoCommand[] = []): DemoWorld {
+  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0, commands };
 }
 
 /** The world `simMs` later. Pure; a negative or non-finite step is no step, since time never runs back. */
 export function advance(world: DemoWorld, simMs: number): DemoWorld {
   const step = Number.isFinite(simMs) && simMs > 0 ? simMs : 0;
-  return { seed: world.seed, elapsedMs: world.elapsedMs + step };
+  return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands };
+}
+
+/** The world with `command` issued now: stamped with the world's simulated ms and appended. */
+export function issueCommand(world: DemoWorld, command: Omit<DemoCommand, "at">): DemoWorld {
+  return { ...world, commands: [...world.commands, { ...command, at: world.elapsedMs }] };
 }
 
 export function elapsedOf(world: DemoWorld): number {
@@ -208,7 +228,7 @@ export function elapsedOf(world: DemoWorld): number {
 const CREW_SPECS = [ACME_SHOP, STOREFRONT, POCKET, LEDGER_API] as const;
 
 /** Every demo project's id, in rail order, without replaying any of them. */
-export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id)];
+export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID];
 
 /**
  * The projects as the dashboard's adapter would read them at real time
@@ -221,8 +241,15 @@ export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.ma
  */
 export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoProjectFacts[] {
   const crew = CREW_SPECS.filter((spec) => only === undefined || spec.id === only).map((spec) => crewFacts(spec, world.seed, world.elapsedMs, nowMs));
-  if (only !== undefined && only !== PROJECT_ID) return crew;
-  return [tinyFacts(world, nowMs), ...crew];
+  const badDay = only === undefined || only === BAD_DAY_ID ? [legacyFacts(world, nowMs)] : [];
+  if (only !== undefined && only !== PROJECT_ID) return [...crew, ...badDay];
+  return [tinyFacts(world, nowMs), ...crew, ...badDay];
+}
+
+/** `legacy-portal`'s facts: the bad day replayed with the operator's commands, its history and checkouts beside them. */
+function legacyFacts(world: DemoWorld, nowMs: number): DemoProjectFacts {
+  const { facts, history, checkouts } = badDayFacts(world.seed, world.elapsedMs, world.commands, nowMs);
+  return { ...facts, history, checkouts };
 }
 
 /** `tiny-cli`'s facts: one coder, replayed from its schedule. */

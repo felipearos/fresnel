@@ -1987,14 +1987,20 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for five projects — `tiny-cli`
+  into raw facts in the live CLIs' shapes, for six projects — `tiny-cli`
   with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
   each (one or more coders sharing one open backlog, and whichever of
   pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
   their raw ci-doctor stores, notification feeds, sentinel stores and
   verifier watches: `acme-shop` (#101) with one coder and the whole crew,
   and the fleet at scale in `fleet.ts` (#102) — `storefront` (GitHub, five
-  coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira). The
+  coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira) —
+  and last `legacy-portal` (#103), the bad day the operator practises the
+  loop controls on (main red, rex held at a decision gate, rosa failed
+  holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
+  engine, replaying the day with the operator's command log applied, and
+  `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
+  History (from the replayed log) and its checkout. The crew
   engine caps the lists a long visit would grow (finished watches, sentinel
   rows, a CI case's evidence, each loop's notifications, the frontier's
   merged PRs), so a poll of the busy project stays small, and a read
@@ -2008,17 +2014,27 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `ci-health.ts` keeps the disk read and re-exports it),
   `notificationFeed` and `mergeFeeds` over each loop's raw feed,
   `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
-  answers it, built in the router since the live one needs a filesystem), and
-  refuses every other route with `501 NotInDemo`. `index.html` loads `boot.ts` before
+  answers it, built in the router since the live one needs a filesystem). It
+  also answers the five loop-control routes (`/api/control`, `/api/start`,
+  `/api/restart`, `/api/stop-now`, `/api/resume-work`) and
+  `GET /api/loops/<loop>/checkout`: a control body is judged by the live
+  parser, and on `legacy-portal` it joins the command log at the current
+  simulated instant and is answered from the replay in the route's own
+  result shape; on any other project it is answered `refused` ("loop
+  controls act on legacy-portal") and recorded nowhere. Every other route
+  is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
   shell polls and the loop page's Live output shows it unconnected, and adds
   a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
-  world's origin is kept in `localStorage` `software-factory.demo`; blocked
-  storage, an origin in the future or one older than a day starts a fresh
-  world, since every read replays from the origin.
+  world's origin is kept in `localStorage` `software-factory.demo`, with the
+  operator's commands beside it (500 at most, since every read replays
+  them: past that a command is refused until **Reset demo**; a malformed
+  entry is dropped); blocked storage, an origin in
+  the future or one older than a day starts a fresh world with no commands,
+  since every read replays from the origin, and so does **Reset demo**.
   `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
   `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
   fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static
@@ -2029,7 +2045,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   earlier demo build, and the demo's own folder or any folder holding it.
   `world.test.ts` pins the simulation through the
   aggregate, `router.test.ts` drives the router with an injected clock and
-  store, `parity.test.ts` decides every route-table row once (answered or
+  store, `router-controls.test.ts` POSTs every loop control to
+  `legacy-portal` as the page does and reads the effect back through the GET
+  views and History (and across a reload), `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the

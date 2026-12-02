@@ -89,7 +89,7 @@ describe("the demo router", () => {
     const answer = await read(router, "/api/projects");
     expect(answer.status).toBe(200);
     expect(answer.type).toContain("application/json");
-    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api"]);
+    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal"]);
   });
 
   it("answers the scoped and the unscoped project paths alike", async () => {
@@ -183,7 +183,7 @@ describe("the demo router", () => {
       const store = memoryStore(garbage);
       const router = createDemoRouter({ now: time.now, store });
       expect((await read(router, "/api/p/tiny-cli/dashboard")).body, garbage).toBe(expected);
-      expect(JSON.parse(store.value!), "the fresh origin was saved").toEqual({ seed: 1, origin: T0 });
+      expect(JSON.parse(store.value!), "the fresh origin was saved").toEqual({ seed: 1, origin: T0, commands: [] });
     }
 
     const broken: DemoStore = {
@@ -222,7 +222,7 @@ describe("the demo router", () => {
   it("refuses what the demo does not do, and 404s what does not exist", async () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
-    const refused = await read(router, "/api/p/tiny-cli/control", { method: "POST" });
+    const refused = await read(router, "/api/p/tiny-cli/notifications/read", { method: "POST" });
     expect(refused.status).toBe(501);
     expect(JSON.parse(refused.body)).toEqual({ error: "NotInDemo", message: "The demo does not do this yet." });
 
@@ -245,10 +245,10 @@ describe("the demo router", () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const all = JSON.parse((await read(router, "/api/projects/health")).body);
-    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api"]);
+    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal"]);
     const selected = JSON.parse((await read(router, "/api/projects/health?selected=tiny-cli")).body);
     expect(selected.selected).toBe("tiny-cli");
-    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop", "storefront", "pocket", "ledger-api"]);
+    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal"]);
   });
 
   it("starts fresh over a stored world from the future or past the age cap", async () => {
