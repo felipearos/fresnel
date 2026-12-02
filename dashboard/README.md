@@ -2221,9 +2221,45 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   reads (sources, GitHub repos, a folder picker that picks nothing), and the
   setup form with its tracker and secrets connectors: each write joins the
   edit log, and what the live flow does through a PR (the roster PR, the
-  setup PR) reads as merged at once. Every other route
-  is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
-  `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
+  setup PR) reads as merged at once. Mark read (`POST
+  /api/notifications/read`, #105) is answered on every project: the body is
+  judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
+  the mark joins the edit log in simulated time, so it covers the same alerts
+  at every read and both notification feeds show them read; a mark behind
+  the standing one keeps it, as live. A loop keeps one mark entry, moved
+  forward in its slot, and a re-save of a project's lineup replaces its newest
+  saved view when the file reads the same, so neither fills the log. The chat panel (#105, `demo/chat.ts`)
+  is answered on every project: start (`POST /api/chat`, a fresh chat with
+  no session, ids `demo-1`, `demo-2`, …), view, events (long-polled: a read
+  with nothing new waits for a turn, an abort or 25 s), turn and close. A
+  turn is answered at once with canned lines that name the project and what
+  the loop is doing at that instant (its ticket and phase, or idle, blocked
+  or stopped) and answer "why / stuck", "next" or "what / status", else a
+  generic line. Chats live in memory per page, as live chats end with a
+  dashboard restart; Fix, Stop & fix and Unblock & resume stay refused.
+  The lineup editor (#105) is answered on every project: `GET /api/lineup`,
+  `POST /api/lineup/preview` and `POST /api/lineup/save` return the live
+  `LineupRead`, `LineupPreview` and `LineupSave` over the demo's own
+  `models.json` (`DEMO_MODELS_JSON` in `demo/router.ts`: a complete coder
+  `default` on Claude and no project blocks). The loop's role is the
+  roster's, so a triager reads the triager's stages; a loop off the roster
+  is a 404. A candidate is judged as the live preview judges it, the project
+  view merged into the file and then validated and resolved, by
+  `demo/lineup.ts` and `demo/lineup-rules.ts`, browser-safe ports of
+  `models.ts`'s validator and resolver, `lineup-editor.ts`'s project view and
+  merge and `lineup/contracts.ts`'s `lineupIssues`, which `demo/lineup.test.ts`
+  pins to the live ones over a corpus of configs. A valid save joins the edit
+  log as the project's view (the newest per project is what it reads, and
+  the crew ignores it); a refused one is the live `400 LineupInvalid` and
+  nothing is kept. The catalogue, the edit route and the model updates stay
+  refused, so the editor takes typed model ids.
+  Triage is not a write: live, the triage panel only reads and an untriaged
+  issue is labelled on the tracker, so the demo has no route to answer; its
+  triager turns untriaged issues into ready tickets by itself. The choice
+  between a live triage write and dropping that story is the operator's, and
+  #150 (ready for a person) holds it.
+  Every other route is refused with `501 NotInDemo`. `index.html` loads
+  `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
   shell polls and the loop page's Raw log shows it unconnected, and adds
@@ -2231,8 +2267,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
   world's origin is kept in `localStorage` `software-factory.demo`, with the
   operator's commands and edits beside it (500 of each at most, since every
-  read replays them: past that a write is refused until **Reset demo**; a malformed
-  entry is dropped; every request reads the store again, so tabs share one
+  read replays them: past that a write is refused until **Reset demo**; a
+  malformed entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
   the future or one older than a day starts a fresh world with no commands,
   since every read replays from the origin, and so does **Reset demo**.
@@ -2253,7 +2289,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `legacy-portal` as the page does and reads the effect back through the GET
   views and History (and across a reload), `router-onboarding.test.ts`
   adds, starts and removes agents and adds and sets up projects through the
-  router, `parity.test.ts` decides every route-table row once (answered or
+  router, `router-chat.test.ts` starts, talks to and closes chats on two
+  projects, `router-notifications.test.ts` marks alerts read and reads
+  both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
+  lineup, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the

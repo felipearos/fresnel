@@ -69,7 +69,10 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const headers = new Headers(init?.headers ?? source?.headers);
   const hasBody = method !== "GET" && method !== "HEAD";
   const body = !hasBody ? undefined : init?.body !== undefined ? init.body : source ? await source.arrayBuffer() : undefined;
-  return answer(new Request(url.href, { method, headers, body: body ?? undefined }));
+  // The signal is carried over: the chat's events read is long-polled, and
+  // the page aborts it when it leaves; dropped, the read would hold to its cap.
+  const signal = init?.signal ?? source?.signal ?? undefined;
+  return answer(new Request(url.href, { method, headers, body: body ?? undefined, signal }));
 }
 
 window.fetch = demoFetch as typeof window.fetch;

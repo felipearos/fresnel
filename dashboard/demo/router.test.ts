@@ -222,7 +222,7 @@ describe("the demo router", () => {
   it("refuses what the demo does not do, and 404s what does not exist", async () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
-    const refused = await read(router, "/api/p/tiny-cli/notifications/read", { method: "POST" });
+    const refused = await read(router, "/api/p/tiny-cli/doctor", { method: "POST" });
     expect(refused.status).toBe(501);
     expect(JSON.parse(refused.body)).toEqual({ error: "NotInDemo", message: "The demo does not do this yet." });
 

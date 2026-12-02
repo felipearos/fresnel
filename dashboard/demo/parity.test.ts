@@ -29,7 +29,11 @@ const ANSWERED = [
   "GET /api/loops/<loop>/history",
   "GET /api/loops/<loop>/notifications",
   "GET /api/notifications",
+  "POST /api/notifications/read",
   "GET /api/setup",
+  "GET /api/lineup",
+  "POST /api/lineup/preview",
+  "POST /api/lineup/save",
   "GET /api/sleep",
   "GET /api/agents",
   "GET /api/projects",
@@ -59,6 +63,11 @@ const ANSWERED = [
   "POST /api/setup/secrets/test",
   "POST /api/setup",
   "GET /api/automations",
+  "POST /api/chat",
+  "GET /api/chat/<id>",
+  "DELETE /api/chat/<id>",
+  "POST /api/chat/<id>/turn",
+  "GET /api/chat/<id>/events",
 ];
 
 const REFUSED = [
@@ -66,7 +75,6 @@ const REFUSED = [
   "POST /api/automations/remove",
   "POST /api/automations/enabled",
   "POST /api/automations/run",
-  "POST /api/notifications/read",
   "POST /api/evals/start",
   "POST /api/evals/stop",
   "POST /api/evals/set/add",
@@ -84,7 +92,6 @@ const REFUSED = [
   "GET /api/stream",
   "GET /api/loops/<loop>/output",
   "GET /api/usage",
-  "GET /api/lineup",
   "GET /api/roots",
   "GET /api/jav",
   "GET /api/settings",
@@ -125,9 +132,7 @@ const REFUSED = [
   "POST /api/agents/checkout",
   "POST /api/agents/setup",
   "POST /api/doctor",
-  "POST /api/lineup/preview",
   "POST /api/lineup/edit",
-  "POST /api/lineup/save",
   "POST /api/lineup/updates/answer",
   "POST /api/jav/save",
   "POST /api/sleep",
@@ -139,11 +144,6 @@ const REFUSED = [
   "POST /api/settings/connector",
   "POST /api/learnings/file",
   "GET /api/labels",
-  "POST /api/chat",
-  "GET /api/chat/<id>",
-  "DELETE /api/chat/<id>",
-  "POST /api/chat/<id>/turn",
-  "GET /api/chat/<id>/events",
   "POST /api/chat/<id>/mode",
   "POST /api/chat/<id>/stop-and-fix",
   "POST /api/chat/<id>/handback",
@@ -153,7 +153,7 @@ const REFUSED = [
 ];
 
 /** The query an answered read about one agent needs: it names the agent, as the shell always does. */
-const AGENT_QUERY: Record<string, string> = { "/api/agents/preflight": `?name=${LOOP}` };
+const AGENT_QUERY: Record<string, string> = { "/api/agents/preflight": `?name=${LOOP}`, "/api/chat/<id>/events": "?after=0" };
 
 /** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
 function urlFor(row: RouteRow): string {
@@ -182,9 +182,26 @@ describe("the demo covers the route table", () => {
     expect([...DEMO_ANSWERED].sort()).toEqual([...ANSWERED].sort());
   });
 
-  const router = createDemoRouter({ now: () => T0 + 3 * 60_000, store: { load: () => JSON.stringify({ seed: 1, origin: T0 }), save: () => {}, clear: () => {} } });
+  const routerOf = () =>
+    createDemoRouter({ now: () => T0 + 3 * 60_000, store: { load: () => JSON.stringify({ seed: 1, origin: T0 }), save: () => {}, clear: () => {} } });
+  const shared = routerOf();
+
+  /** POST a JSON body under the test project's scope. */
+  const post = (router: ReturnType<typeof routerOf>, path: string, body: unknown): Promise<Response> =>
+    router(new Request(`${BASE}/api/p/${PROJECT}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
 
   it.each(ANSWERED.filter((key) => key.startsWith("GET ")))("answers %s", async (key) => {
+    // A chat read needs a chat, and its events read one with a turn on it,
+    // or the long-poll would wait for an event that never comes.
+    // Each on its own router, so its chat is that router's first, `demo-1`.
+    const router = key.startsWith("GET /api/chat/") ? routerOf() : shared;
+    if (key.startsWith("GET /api/chat/")) {
+      const started = await post(router, "/chat", { loop: LOOP });
+      expect(started.status).toBe(201);
+      const { id } = (await started.json()) as { id: string };
+      expect(id).toBe("demo-1");
+      expect((await post(router, `/chat/${id}/turn`, { text: "what are you doing?" })).status).toBe(202);
+    }
     const response = await router(new Request(urlFor(rowOf(key))));
     expect(response.status, await response.clone().text()).toBeGreaterThanOrEqual(200);
     expect(response.status).toBeLessThan(300);
@@ -193,7 +210,7 @@ describe("the demo covers the route table", () => {
 
   it.each(REFUSED)("refuses %s", async (key) => {
     const row = rowOf(key);
-    const response = await router(new Request(urlFor(row), { method: row.method }));
+    const response = await shared(new Request(urlFor(row), { method: row.method }));
     expect(response.status).toBe(501);
     expect(await response.json()).toEqual({ error: "NotInDemo", message: "The demo does not do this yet." });
   });

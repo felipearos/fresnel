@@ -92,7 +92,20 @@ export type DemoEdit =
   | { kind: "remove-agent"; at: number; project: string; name: string }
   | { kind: "start-agent"; at: number; project: string; name: string }
   | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
-  | { kind: "setup"; at: number; project: string };
+  | { kind: "setup"; at: number; project: string }
+  /**
+   * The operator marked `loop`'s alerts read (#105). `through` is SIMULATED ms,
+   * not the ISO the page sent: every read restamps the alerts against the real
+   * clock, so a stored ISO would drift off the alerts it covered. The world
+   * itself ignores it; the router folds it into the notification feeds.
+   */
+  | { kind: "mark-read"; at: number; project: string; loop: string; through: number }
+  /**
+   * The operator saved `project`'s lineup (#105): `view` is the project's view
+   * of `models.json` as the editor sent it. The crew ignores it; the router
+   * merges each project's views into the demo's seeded file at every read.
+   */
+  | { kind: "lineup"; at: number; project: string; view: Record<string, unknown> };
 
 export interface DemoProjectFacts {
   project: ProjectView;
