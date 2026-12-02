@@ -293,7 +293,8 @@ Every page lives under `/p/:project/…` and every API route under
 `/api/p/:project/…`; an unknown project is a 404. Unscoped legacy URLs keep
 working: a page (`/loops/rafa`, `/usage`, …) redirects into the first
 registered project, and an API path (`/api/loops`, …) is answered as that
-project's. `/` opens the project last used in this browser; with none
+project's (except `/settings`, the host's own **Settings** page below).
+`/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
 the projects in the rail, the floor's header button, or the `a` key — opens a
@@ -378,6 +379,24 @@ coder and plan templates from `examples/`, commits (without hooks: a fresh
 clone has no dependencies installed), pushes, runs `gh pr create`, and switches
 back. An attempt that fails before its commit unstages what it added and puts
 every file back as it was, ignored files included.
+
+## Host settings
+
+What applies to the whole factory on this machine, not to one project, is
+set on the global **Settings** page at `/settings`, opened from the sidebar
+footer (beside **Project settings**, the per-project page at
+`/p/:project/settings`) or, with no project registered yet, from the first-run
+screen. Its first setting is **Time zone**: Automatic (each viewer's browser
+zone, the default) or a named IANA zone picked from a searchable list, with
+the current time and UTC offset in that zone beside it.
+
+The value is stored once for the host in
+`$XDG_CONFIG_HOME/ralph/host-settings.json` (default
+`~/.config/ralph/host-settings.json`) as `{ "version": 1, "timeZone": … }`,
+so every browser and the remote page read the same one (`/api/host-settings`
+below). The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
+effective zone, the stored one or the browser's under Automatic; format
+timestamps with it.
 
 ## The intake page
 
@@ -525,6 +544,15 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never touched. Refused while any of the project's supervisors is alive or
   cannot be seen (`running` lists them), and when `RALPH_DASHBOARD_ROOTS`
   makes the registry read-only. Served at the top level, not per project.
+- `GET /api/host-settings` — `{ version: 1, timeZone }`: the host's own
+  settings, read from `$XDG_CONFIG_HOME/ralph/host-settings.json` (default
+  `~/.config/ralph/host-settings.json`). `timeZone` is an IANA zone, or `null`
+  for Automatic (each viewer's browser zone); a missing, unreadable or
+  malformed file reads as Automatic. Served at the top level, and relayed to
+  the remote page as the global snapshot `_/host-settings`.
+- `POST /api/host-settings` `{ timeZone }` — replace them (temp file and
+  rename): the new view, or 400 for a body of another shape or a zone the
+  runtime does not know. Local only, like the other Settings actions.
 
 - `GET /api/claude-accounts` — `ClaudeAccountsView`: the host's registered
   Claude accounts (login, address, spent-limit time), the config directories
