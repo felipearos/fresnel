@@ -32,6 +32,7 @@ const pages: RoutePages = {
   Settings: stub,
   States: stub,
   Floor: stub,
+  HostSettings: stub,
   Landing: stub,
   Intake: stub,
 };

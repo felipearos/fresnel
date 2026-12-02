@@ -281,7 +281,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     // and proposed as one PR through the machine; Remove project, Clean up
     // worktrees, the folder and Run execute on the host, so they are left out
     // with a lock where an action would be, never drawn disabled.
-    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("link", { name: "Project settings", exact: true }).click();
     await page.getByText("Config changes go to the machine as a PR. Run, the worktrees folder and cleanup are local only.").waitFor();
     await page.getByRole("heading", { name: "Gates" }).waitFor();
     await page.getByText("Run is local only").waitFor();

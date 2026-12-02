@@ -25,6 +25,7 @@ const pages: RoutePages = {
   Settings: stub,
   States: stub,
   Floor: stub,
+  HostSettings: stub,
   Landing: stub,
   Intake: stub,
 };
@@ -57,6 +58,8 @@ describe("dashboard route tree", () => {
     ["/p/loggd/intake", "/p/$project/intake"],
     ["/", "/"],
     ["/factory", "/factory"],
+    // The host's settings, unscoped: its literal out-ranks the unscoped splat.
+    ["/settings", "/settings"],
     // An unscoped old bookmark lands, to be moved into the remembered project.
     ["/usage", "/$"],
   ])("routes %s to %s", async (url, routeId) => {
@@ -114,6 +117,7 @@ describe("the screen a committed match draws", () => {
     ["/p/loggd/states", { page: "states" }],
     ["/p/loggd/intake", { page: "intake" }],
     ["/factory", { page: "factory" }],
+    ["/settings", { page: "host-settings" }],
     ["/p/loggd/nope", { page: "agents" }],
     ["/", { page: "landing" }],
     ["/usage", { page: "landing" }],
