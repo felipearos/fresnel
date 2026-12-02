@@ -74,6 +74,13 @@ interface CliSurfaceBase<T> {
   /** Narrows the parsed value; any throw from it is contract drift. */
   narrow: (value: unknown) => T;
   ttlMs?: number;
+  /**
+   * With `ttlMs`: once a value exists, a get past the TTL serves it at once
+   * and refreshes it in the background. A slow read (the frontier census
+   * takes ~11 s) must not stall the page every time the TTL runs out.
+   * Without `ttlMs` it has no effect.
+   */
+  staleWhileRevalidate?: boolean;
   degrade: DegradePolicy;
 }
 
@@ -116,7 +123,8 @@ export interface CliReader {
    * throw; unavailable → unavailable becomes {view:null, problem}, drift
    * throws; any → every failure becomes {view:null, problem}. With
    * `surface.ttlMs`, served from the shared TTL cache keyed by (surface
-   * identity, call.key ?? cwd).
+   * identity, call.key ?? cwd); with `surface.staleWhileRevalidate` too, a
+   * view past its TTL is served stale while one background run refreshes it.
    */
   view<T>(surface: CliSurface<T>, call: CliCall): Promise<CliRead<T>>;
 }
@@ -125,34 +133,51 @@ export interface CliReader {
  * The ONE TTL + in-flight cache. Overlapping get()s for a key share one load;
  * a RESOLVED value is kept for ttlMs, measured from when it settled; a
  * REJECTED load is not kept, so the next get re-runs it.
+ *
+ * With `staleWhileRevalidate`, a get past the TTL that still holds a value
+ * returns it at once and starts one background load (overlapping gets share
+ * it and get the stale value too): a slow CLI read — the frontier census
+ * takes ~11 s — must not stall the page once a value exists. A background
+ * load that rejects drops the value, so the next get loads in the foreground
+ * and its caller sees the error; a key with no value always loads in the
+ * foreground.
  */
-export function createTtlCache<V>(options: { ttlMs: number; now: () => number }): {
+export function createTtlCache<V>(options: { ttlMs: number; now: () => number; staleWhileRevalidate?: boolean }): {
   get(key: string, load: () => Promise<V>): Promise<V>;
 } {
   const settled = new Map<string, { value: V; at: number }>();
   const inFlight = new Map<string, Promise<V>>();
+  const start = (key: string, load: () => Promise<V>): Promise<V> => {
+    // Wrapped so a load that throws synchronously still rejects this promise
+    // and clears its in-flight slot, rather than escaping get().
+    const run = (async () => load())().then(
+      (value) => {
+        settled.set(key, { value, at: options.now() });
+        inFlight.delete(key);
+        return value;
+      },
+      (error: unknown) => {
+        settled.delete(key);
+        inFlight.delete(key);
+        throw error;
+      },
+    );
+    inFlight.set(key, run);
+    return run;
+  };
   return {
     get(key, load) {
       const hit = settled.get(key);
       if (hit !== undefined && options.now() - hit.at < options.ttlMs) return Promise.resolve(hit.value);
       const pending = inFlight.get(key);
+      if (hit !== undefined && options.staleWhileRevalidate === true) {
+        // The background run's rejection is handled here: nobody awaits it,
+        // and its handler above already dropped the stale value.
+        if (pending === undefined) start(key, load).catch(() => undefined);
+        return Promise.resolve(hit.value);
+      }
       if (pending !== undefined) return pending;
-      // Wrapped so a load that throws synchronously still rejects this promise
-      // and clears its in-flight slot, rather than escaping get().
-      const run = (async () => load())().then(
-        (value) => {
-          settled.set(key, { value, at: options.now() });
-          inFlight.delete(key);
-          return value;
-        },
-        (error: unknown) => {
-          settled.delete(key);
-          inFlight.delete(key);
-          throw error;
-        },
-      );
-      inFlight.set(key, run);
-      return run;
+      return start(key, load);
     },
   };
 }
@@ -236,7 +261,11 @@ export function createCliReader(config: CliReaderConfig): CliReader {
     const identity = surface as CliSurface<unknown>;
     let cache = caches.get(identity);
     if (cache === undefined) {
-      cache = createTtlCache<CliRead<unknown>>({ ttlMs: surface.ttlMs, now: config.now });
+      cache = createTtlCache<CliRead<unknown>>({
+        ttlMs: surface.ttlMs,
+        now: config.now,
+        staleWhileRevalidate: surface.staleWhileRevalidate === true,
+      });
       caches.set(identity, cache);
     }
     return cache.get(call.key ?? call.cwd, () => fresh(surface, call)) as Promise<CliRead<T>>;

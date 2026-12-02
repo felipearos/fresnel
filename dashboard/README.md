@@ -260,7 +260,10 @@ when that read started, so `/api/controls` after `/api/loops` runs no second
 `loop-state status` (#66). A write (any non-GET) drops the kept snapshot, the
 change stream's recompute always reads fresh, and the preview turns reuse off
 (`runtimeReuseMs: 0`). GitHub claim reads overlap local loop reads, and the frontier retains
-its separate 60-second cache. Within each frontier refresh, the open-issue,
+its separate 60-second cache; past it the last census is served at once while
+one background census refreshes it, so only a root with nothing cached waits
+on the ~11 s read (#114). The refreshed census reaches a page on the change
+stream at that stream's next recompute (a file event or its 30 s fallback). Within each frontier refresh, the open-issue,
 closed-issue, and open-PR censuses overlap; native blocker reads start as soon
 as the open issues arrive, with the existing concurrency limit.
 
@@ -1319,7 +1322,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `failedAt` when, and the Backlog panel marks it stale. The census runs with
   `RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS=0`, so a GitHub throttle fails at
   once with its reason instead of sleeping past the adapter's timeout; the
-  TTL retries it. `untriaged` lists
+  next read past the TTL retries it. Past the TTL the kept census is served at
+  once while one background census refreshes it; only the first read, with
+  nothing cached, waits for the census (#114). `untriaged` lists
   the ready tickets carrying none of the project's Jav labels, which no loop
   takes while routing is on — a second view of tickets already in `ready` or
   `occupied`, not a bucket of its own, and empty when the project configures no
@@ -1368,11 +1373,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   you list under "park ran out", naming the condition that never held. A live
   park keeps a ticket out of both lists whatever its block reason says.
 - On a project whose roster names a verifier, the snapshot also carries
-  `following` — `{ readAt, view, problem }`, the verifier's watch store as
-  `verifier/following.ts --json` prints it (#569), on the frontier's TTL. A
+  `following` — `{ readAt, view, problem, failedAt }`, the verifier's watch store as
+  `verifier/following.ts --json` prints it (#569), on the frontier's TTL and,
+  like it, served stale while one background read refreshes it past the TTL. A
   missing store is an empty `view.watches`; an unreadable store, a failed run
   or output this dashboard does not know is `view: null` with the reason in
-  `problem`, never an error for the snapshot. The project page draws it as the
+  `problem`, never an error for the snapshot. Once a view has read, a refresh
+  that fails keeps serving it with the reason in `problem` and `failedAt`
+  saying when, until a later read succeeds. The project page draws it as the
   **Following** panel: watches in progress with their next check-in, finished
   verdicts (with what the watch's mode did to them), what observe mode held
   back, and the criteria marked not verifiable live. Without a verifier the

@@ -62,6 +62,12 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
         )}
       </CardHeader>
       <CardContent className="space-y-5 px-5">
+        {panel.stale !== null && panel.readAt !== null && (
+          <p className="flex items-center gap-1.5 text-xs text-status-warn" title={panel.stale}>
+            <CircleAlert className="size-3.5" />
+            Stale since {new Date(panel.readAt).toLocaleTimeString()}: the latest read failed — {panel.stale}
+          </p>
+        )}
         {panel.problem !== null ? (
           <Alert className="bg-transparent">
             <CircleAlert className="text-status-warn" />
