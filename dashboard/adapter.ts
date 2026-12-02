@@ -1991,7 +1991,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const github = list.issues === null ? null : narrowGithubClaims(list.issues, roster);
     // A kept list after a failed refresh is served, but the failure is still
     // reported, as it was before the cache.
-    const claims: RuntimeClaims = issueLists.failing(list.key) ? { leases, github, githubFailing: true } : { leases, github };
+    const failing = issueLists.failing(list.key);
+    const claims: RuntimeClaims = failing ? { leases, github, githubFailing: true } : { leases, github };
     const wait = labelWaits.get(root);
     if (wait !== undefined && github !== null) {
       const unlabeled = wait.leases.filter(
@@ -1999,10 +2000,13 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       );
       if (unlabeled.length === 0 || now() >= wait.until) labelWaits.delete(root);
       else {
-        // Read before the label landed: the next poll reads afresh rather
-        // than serving this list for a whole TTL.
         labelWaits.set(root, { leases: unlabeled, until: wait.until });
-        issueLists.invalidate(list.key);
+        // Read before the label landed: the next poll reads afresh rather
+        // than serving this list for a whole TTL. Not while the list is
+        // failing, though: forcing a read then retries the outage on every
+        // poll and skips the failed refresh's backoff (#154). The wait stays,
+        // and forces reads again once a refresh succeeds.
+        if (!failing) issueLists.invalidate(list.key);
       }
     }
     return claims;
