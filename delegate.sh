@@ -17,8 +17,13 @@
 # Exit codes:
 #   0  executor finished (this says NOTHING about the diff being correct —
 #      the orchestrator must still read it)
-#   2  executor unavailable (not installed / not authed) — caller should fall
-#      back to implementing directly rather than failing the iteration
+#   2  executor unavailable (not installed / not authed, or its runner account
+#      hit its usage limit within the last hour) — caller should fall back to
+#      implementing directly rather than failing the iteration. The usage-limit
+#      mark lives in RALPH_RUNNER_LIMIT_FILE (default
+#      ${XDG_STATE_HOME:-~/.local/state}/ralph/runner-limits.json), written by
+#      ralph/runner-limit.ts from a runner-sourced `usage-limit` signal; the
+#      call that hit the limit still exits 4.
 #   3  bad usage
 #   4  executor errored or hit the timeout
 set -uo pipefail
@@ -63,6 +68,20 @@ case "$RUNNER" in
     echo "delegate: the executor runner is '${RUNNER}', which this script does not start." >&2
     exit 3 ;;
 esac
+
+# The runner ACCOUNT a usage limit is remembered against (#78), not just the
+# runner: loops on one host run on different accounts (`claude-account.ts`,
+# CODEX_HOME), and a limit spent on one must not stop the others. Resolved so
+# two spellings of one directory share a mark; opencode keeps one host-wide
+# credential, so its account is empty.
+case "$RUNNER" in
+  codex) LIMIT_ACCOUNT="${CODEX_HOME:-${HOME}/.codex}" ;;
+  claude) LIMIT_ACCOUNT="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" ;;
+  *) LIMIT_ACCOUNT="" ;;
+esac
+if [ -n "$LIMIT_ACCOUNT" ]; then
+  LIMIT_ACCOUNT="$(readlink -f "$LIMIT_ACCOUNT" 2>/dev/null || printf '%s' "$LIMIT_ACCOUNT")"
+fi
 
 # One database for this executor for the life of one Ralph run. Follow-up
 # rounds use `--continue`, so they must see the same session store; mapper and
@@ -202,6 +221,16 @@ degrade() {
 # model call and answers `loggedIn` — run under the executor's cleared
 # environment for the same reason opencode's is: the allowlist has to be
 # enough to authenticate, not only enough to start.
+#
+# First, a usage limit this account hit within the hour (#78): every turn would
+# fail until it resets, so a delegation now only spends a round rediscovering
+# it. Any failure of the check itself (no file, bad JSON, no bun) means "no
+# mark" and the delegation goes on as before.
+if limit_until="$(bun "${RALPH_HOME}/runner-limit.ts" check --runner "$RUNNER" --account "$LIMIT_ACCOUNT" 2>/dev/null)" \
+  && [ -n "$limit_until" ]; then
+  echo "delegate: ${RUNNER} usage limit until ${limit_until} — implement this task yourself." >&2
+  degrade "${RUNNER} usage limit until ${limit_until} (runner-limit mark)"
+fi
 if [ "$RUNNER" = claude ]; then
   if ! command -v claude >/dev/null 2>&1; then
     echo "delegate: claude not on PATH — implement this task yourself." >&2
@@ -450,6 +479,14 @@ if [ "$rc" -eq 124 ]; then
   exit 4
 fi
 if [ "$rc" -ne 0 ]; then
+  # Before `observe`, which may consume the signals file: a runner-sourced
+  # usage-limit signal marks this account for an hour so the next delegations
+  # degrade at the preflight instead of each failing the same way (#78).
+  # Bookkeeping only — it never changes this exit code.
+  limit_until="$(bun "${RALPH_HOME}/runner-limit.ts" mark --runner "$RUNNER" --account "$LIMIT_ACCOUNT" --signals "$signals")" || true
+  if [ -n "${limit_until:-}" ]; then
+    echo "delegate: ${RUNNER} hit its usage limit; delegations degrade (exit 2) until ${limit_until}." >&2
+  fi
   observe --exit "$rc" --log "$log" --signals "$signals"
   exit 4
 fi

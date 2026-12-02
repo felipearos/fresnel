@@ -35,6 +35,7 @@ function fixture() {
     RALPH_RUNNER_EXECUTOR: 'codex', RALPH_MODEL_EXECUTOR: 'gpt-5.6-luna',
     RALPH_MODEL_EXECUTOR_EFFORT: 'xhigh',
     RALPH_RUNNER_MAPPER: 'claude', RALPH_MODEL_MAPPER: 'opus',
+    RALPH_RUNNER_LIMIT_FILE: join(root, 'runner-limits.json'),
     APPLICATION_SECRET: 'must-not-inherit',
   });
   for (const args of [['init', '-q'], ['add', 'source.txt'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'fixture'], ['update-ref', 'refs/remotes/origin/main', 'HEAD']]) {
