@@ -52,6 +52,7 @@ import { INTAKE_SURFACE } from "./intake-adapter";
 import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
+import { AUTOMATIONS_ID_FLAG, AUTOMATIONS_SURFACE } from "./automations-adapter";
 import { LEARNINGS_FILE_FLAGS, LEARNINGS_FILE_SURFACE } from "./learnings-file-adapter";
 import { ONBOARDING_SURFACE } from "./onboarding-adapter";
 import { RECORDS_SURFACE } from "./records-adapter";
@@ -130,6 +131,8 @@ const ALLOWED: Record<string, string[]> = {
     "./agents",
     "./agents-routes",
     "./aggregate",
+    "./automations-adapter",
+    "./automations-routes",
     "./build",
     "./chat",
     "./chat-routes",
@@ -173,6 +176,7 @@ const ALLOWED: Record<string, string[]> = {
   "compose.ts": [
     "../lineup/server",
     "./adapter",
+    "./automations-adapter",
     "./contracts",
     "./agents",
     "./agents-adapter",
@@ -287,6 +291,11 @@ const ALLOWED: Record<string, string[]> = {
   // read and five writes, and its route validates a body and calls one.
   "claude-accounts-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "claude-accounts-routes.ts": ["./claude-accounts-adapter", "./command-requests", "./contracts"],
+  // The machine's automations: reaches `automations.ts` by CLI only, one read
+  // and five writes, and its route validates a body and calls one. The CLI
+  // owns the store and the timer; the page never writes either itself.
+  "automations-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
+  "automations-routes.ts": ["./automations-adapter", "./command-requests", "./contracts"],
   // Filing one learning as a ticket: reaches `findings.ts file` by CLI only,
   // which publishes through the journal lock; its route validates a slug.
   "learnings-file-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
@@ -616,6 +625,7 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(PROJECT_SLEEP_SURFACE).map(([key, value]) => [`sleep.${key}`, value] as const),
     ...Object.entries(LEARNINGS_FILE_SURFACE).map(([key, value]) => [`findings.${key}`, value] as const),
     ...Object.entries(CLAUDE_ACCOUNTS_SURFACE).map(([key, value]) => [`accounts.${key}`, value] as const),
+    ...Object.entries(AUTOMATIONS_SURFACE).map(([key, value]) => [`automations.${key}`, value] as const),
   ]);
   const argvOf = ({ script, command, args }: Argv): Argv =>
     script === undefined ? { command, args: [...args] } : { script, args: [...args] };
@@ -627,7 +637,11 @@ describe("the declared read surfaces are a closed list", () => {
   // The Claude accounts' five writes edit the host's account registry, an
   // account's limit mark or the project's override, each through one verb of
   // `runners/claude-account.ts`; its `login` writes nothing but opens a terminal on
-  // this host, so it is declared with them, never among the reads.
+  // this host, so it is declared with them, never among the reads. The
+  // automations' five writes each edit the host's automation store through one
+  // verb of `automations.ts`; `run` starts a run detached, which then does what
+  // the automation says (a loop control or an agent prompt) — the same things
+  // the page's own controls do, under the CLI's rules, never the page's.
   const WRITES = [
     "jav.save",
     "sleep.sleep",
@@ -639,6 +653,11 @@ describe("the declared read surfaces are a closed list", () => {
     "accounts.login",
     "accounts.assign",
     "accounts.unassign",
+    "automations.save",
+    "automations.remove",
+    "automations.enable",
+    "automations.disable",
+    "automations.run",
   ];
 
   it("names exactly these surfaces", () => {
@@ -650,6 +669,12 @@ describe("the declared read surfaces are a closed list", () => {
       "accounts.remove",
       "accounts.unassign",
       "accounts.view",
+      "automations.disable",
+      "automations.enable",
+      "automations.list",
+      "automations.remove",
+      "automations.run",
+      "automations.save",
       "findings.file",
       "intake.metrics",
       "intake.tickets",
@@ -729,7 +754,16 @@ describe("the declared read surfaces are a closed list", () => {
       "accounts.login": { script: "runners/claude-account.ts", args: ["login"] },
       "accounts.assign": { script: "runners/claude-account.ts", args: ["assign"] },
       "accounts.unassign": { script: "runners/claude-account.ts", args: ["unassign"] },
+      "automations.list": { script: "automations/automations.ts", args: ["list", "--json"] },
+      // The five writes, each one verb; the adapter adds only `--id <id>`, and
+      // a save's spec goes on stdin, never argv.
+      "automations.save": { script: "automations/automations.ts", args: ["save", "--json"] },
+      "automations.remove": { script: "automations/automations.ts", args: ["remove", "--json"] },
+      "automations.enable": { script: "automations/automations.ts", args: ["enable", "--json"] },
+      "automations.disable": { script: "automations/automations.ts", args: ["disable", "--json"] },
+      "automations.run": { script: "automations/automations.ts", args: ["run", "--json"] },
     });
+    expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", by: "--by", byPage: "dashboard" });
     expect(LEARNINGS_FILE_FLAGS).toEqual({ scope: "--scope" });
   });
@@ -738,7 +772,9 @@ describe("the declared read surfaces are a closed list", () => {
     const writes = Object.keys(declared).filter(
       (name) =>
         declared[name]!.args.includes("--save") ||
-        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign"].includes(declared[name]!.args[0]!),
+        ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run"].includes(
+          declared[name]!.args[0]!,
+        ),
     );
     expect(writes).toEqual(WRITES);
   });

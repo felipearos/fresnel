@@ -21,6 +21,7 @@ const pages: RoutePages = {
     ownership: stub,
     reconciliation: stub,
     labels: stub,
+    automations: stub,
   },
   Settings: stub,
   States: stub,
@@ -49,6 +50,7 @@ describe("dashboard route tree", () => {
     ["/p/loggd/ownership", "/p/$project/ownership"],
     ["/p/loggd/reconciliation", "/p/$project/reconciliation"],
     ["/p/loggd/labels", "/p/$project/labels"],
+    ["/p/loggd/automations", "/p/$project/automations"],
     ["/p/loggd/settings", "/p/$project/settings"],
     ["/p/loggd/states", "/p/$project/states"],
     // Unknown pages fall to the project's splat, which draws Agents for them.
@@ -110,6 +112,7 @@ describe("the screen a committed match draws", () => {
     // Matched case-insensitively: the chrome must name the page the body draws.
     ["/p/loggd/Usage", { page: "usage" }],
     ["/p/loggd/labels", { page: "labels" }],
+    ["/p/loggd/automations", { page: "automations" }],
     ["/p/loggd/settings", { page: "settings" }],
     ["/p/loggd/states", { page: "states" }],
     ["/p/loggd/intake", { page: "intake" }],

@@ -33,6 +33,11 @@ import {
   type CiHealthStore,
   type Revert,
 } from "../ci-doctor/store";
+import {
+  AUTOMATION_LOOP_OPS as HARNESS_AUTOMATION_LOOP_OPS,
+  AUTOMATION_RUN_STATUSES as HARNESS_AUTOMATION_RUN_STATUSES,
+  AUTOMATION_RUNNERS as HARNESS_AUTOMATION_RUNNERS,
+} from "../automations/automations";
 import { READY_LABEL, URGENT_LABEL, type ParkReason as HarnessParkReason } from "../frontier/next-tasks";
 import { CONDITION_KINDS as HARNESS_CONDITION_KINDS, type Condition as HarnessCondition } from "../claims/park-store";
 import type { IntakeMetricsOutput as HarnessIntakeMetrics } from "../clerk/clerk-intake";
@@ -83,6 +88,9 @@ import {
 } from "./ci-health";
 
 import {
+  AUTOMATION_LOOP_OPS as CONTRACT_AUTOMATION_LOOP_OPS,
+  AUTOMATION_RUN_STATUSES as CONTRACT_AUTOMATION_RUN_STATUSES,
+  AUTOMATION_RUNNERS as CONTRACT_AUTOMATION_RUNNERS,
   BLOCK_KINDS as CONTRACT_BLOCK_KINDS,
   CODER_FRONTIER_LABELS,
   CI_CASE_KINDS,
@@ -421,5 +429,13 @@ describe("the dashboard's copy of the sentinel issues view", () => {
   it("expects the version the CLI prints", () => {
     const version: ContractSentinelIssuesView["version"] = HARNESS_SENTINEL_ISSUES_VIEW_VERSION;
     expect(version).toBe(1);
+  });
+});
+
+describe("the automations' enumerations", () => {
+  it("lists exactly the loop ops, runners and run statuses automations.ts does, in the same order", () => {
+    expect([...CONTRACT_AUTOMATION_LOOP_OPS]).toEqual([...HARNESS_AUTOMATION_LOOP_OPS]);
+    expect([...CONTRACT_AUTOMATION_RUNNERS]).toEqual([...HARNESS_AUTOMATION_RUNNERS]);
+    expect([...CONTRACT_AUTOMATION_RUN_STATUSES]).toEqual([...HARNESS_AUTOMATION_RUN_STATUSES]);
   });
 });
