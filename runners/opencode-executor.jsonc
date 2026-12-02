@@ -65,6 +65,8 @@
       "*supabase*": "deny",
       "*bunx supabase*": "deny",
       "*doppler*": "deny",
+      "op *": "deny",
+      "*onepassword*": "deny",
 
       // E2E belongs to CI, not to this machine: nobody in the loop runs it,
       // the orchestrator included. The rest are machine-wide.
