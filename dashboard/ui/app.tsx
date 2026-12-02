@@ -9,6 +9,7 @@ import {
   ChartColumn,
   Check,
   ChevronDown,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   CircleDot,
@@ -59,6 +60,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Separator } from "@/components/ui/separator";
 import {
   Sidebar,
@@ -103,6 +105,7 @@ import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { ClaimsList, JournalList, Ownership, RunnerFailure, TokenUsage, unattributedRows } from "./records";
 import { LoopUsage, UsageOverview } from "./usage";
+import { compactTokens, usd } from "./usage-format";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
 import { BridgeBanner, BridgeContext } from "./remote";
@@ -1131,6 +1134,95 @@ function ControlRecord({ status, nowMs }: { status: ControlView | null; nowMs: n
   );
 }
 
+/** One closed-by-default row of the loop page's Details; its choice survives a reload. */
+function DetailRow({
+  id,
+  title,
+  meta,
+  mono = false,
+  children,
+}: {
+  id: string;
+  title: string;
+  meta?: React.ReactNode;
+  mono?: boolean;
+  children: React.ReactNode;
+}) {
+  const key = `ralph.loop-detail.${id}`;
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "open";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    try {
+      localStorage.setItem(key, next ? "open" : "closed");
+    } catch {
+      // A blocked storage only costs the remembered choice.
+    }
+  };
+  return (
+    <Collapsible open={open} onOpenChange={toggle}>
+      <CollapsibleTrigger className="flex w-full items-center gap-3 rounded-lg border bg-card px-4 py-3 text-left text-sm transition-colors hover:bg-accent/50">
+        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+        <span className="font-medium">{title}</span>
+        {meta !== undefined && (
+          <span className={cn("ml-auto min-w-0 truncate text-xs text-muted-foreground", mono && "font-mono")}>{meta}</span>
+        )}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-4 pt-3 pb-2">{children}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function StatTile({ label, value, sub, percent }: { label: string; value: React.ReactNode; sub?: React.ReactNode; percent?: number | null }) {
+  return (
+    <Card className="gap-1 px-4 py-3">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-xl font-semibold tabular-nums">
+        {value}
+        {sub !== undefined && <span className="ml-1 text-xs font-normal text-muted-foreground">{sub}</span>}
+      </span>
+      {percent != null && <Progress value={Math.min(100, percent)} className="mt-1 h-1" />}
+    </Card>
+  );
+}
+
+/** The four numbers worth a glance: how far the run is, what it cost, how full the context is. */
+function LoopStats({
+  entry,
+  spend,
+  ticket,
+}: {
+  entry: DashboardLoop;
+  spend: { last7d: number } | null;
+  ticket: { costUsd: number } | null;
+}) {
+  const iteration = entry.iteration;
+  const context = entry.usage?.context ?? null;
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <StatTile
+        label="Iteration"
+        value={iteration ? iteration.index : <Absent />}
+        sub={iteration?.max != null ? `/ ${iteration.max}` : undefined}
+        percent={iteration?.max ? (iteration.index / iteration.max) * 100 : null}
+      />
+      <StatTile label="This ticket" value={ticket ? usd(ticket.costUsd) : <Absent />} />
+      <StatTile label="Last 7 days" value={spend ? usd(spend.last7d) : <Absent />} />
+      <StatTile
+        label="Context"
+        value={context ? compactTokens(context.tokens) : <Absent />}
+        sub={context?.window != null ? `/ ${compactTokens(context.window)}` : undefined}
+        percent={context?.percent ?? null}
+      />
+    </div>
+  );
+}
+
 function LoopDetail({
   project,
   name,
@@ -1252,7 +1344,7 @@ function LoopDetail({
           {entry.present && <PluginDoctor loop={entry.loop} plugins={dashboard.state === "loading" ? null : (dashboard.data?.plugins ?? null)} />}
 
           {entry.present && entry.presence && (
-            <Card className="gap-4 py-5 shadow-none">
+            <Card className="gap-4 py-5">
               <CardContent className="space-y-4 px-5">
                 <Reading presence={entry.presence} showPhase={panels!.phases} />
                 {panels!.phases && <WorkflowRail phase={entry.presence.phase} />}
@@ -1260,11 +1352,20 @@ function LoopDetail({
             </Card>
           )}
 
-          {entry.present && <LiveOutput loop={entry.loop} />}
+          {entry.present && (
+            <LoopStats
+              entry={entry}
+              spend={usageData?.loops.find((row) => row.loop === entry.loop) ?? null}
+              ticket={
+                entry.issue === null
+                  ? null
+                  : (usageData?.tasks.find((task) => task.loop === entry.loop && task.issue === entry.issue) ?? null)
+              }
+            />
+          )}
 
           {entry.present && entry.presence && (
-            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-              <Section title="Issues" className="md:col-span-2">
+            <Section title="Issues">
                 {entry.presence.issues.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No issue history yet.</p>
                 ) : (
@@ -1334,49 +1435,7 @@ function LoopDetail({
                     </Table>
                   </div>
                 )}
-              </Section>
-
-              <Section title="Agents" className="md:col-span-2">
-                {entry.actors.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No stage activity yet.</p>
-                ) : (
-                  <ul className="divide-y">
-                    {entry.actors.map((item) => (
-                      <li key={item.stage + (item.invocation ?? "")} className="space-y-1 py-3 first:pt-0 last:pb-0">
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                          <span className="font-mono text-xs text-status-info">{item.stage}</span>
-                          <span className={cn("inline-flex items-center gap-1.5 capitalize", TONE_TEXT[toneOf(item.state)])}>
-                            <Dot tone={toneOf(item.state)} pulse={item.state === "running"} />
-                            {item.state === "unknown" ? "untracked" : item.state}
-                          </span>
-                          {(item.runner || item.model) && (
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {[item.runner, item.model].filter(Boolean).join(" · ")}
-                            </span>
-                          )}
-                          {(item.activityAt ?? item.startedAt) && (
-                            <span className="ml-auto text-xs text-muted-foreground">
-                              <When iso={(item.activityAt ?? item.startedAt)!} nowMs={nowMs} />
-                            </span>
-                          )}
-                        </div>
-                        <p className="line-clamp-2 text-sm break-words text-muted-foreground">
-                          <LabelText text={item.lastAction ?? "waiting for activity"} />
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Section>
-
-              <Section title="Recent activity" className="md:col-span-2">
-                <ActivityFeed
-                  recent={recentRows(panel, entry.presence)}
-                  total={recentTotal(panel, entry.presence)}
-                  live={entry.presence.status === "running" && entry.presence.supervisor === "alive"}
-                />
-              </Section>
-            </div>
+            </Section>
           )}
 
           {entry.present && !entry.presence && entry.timeline !== null && (
@@ -1386,157 +1445,242 @@ function LoopDetail({
             </Section>
           )}
 
+          {/* Everything below is for digging in, not for the glance: each row is
+              closed until the operator opens it, and a closed row mounts nothing
+              (the raw log's stream only opens while its row is open). */}
           {entry.present && (
-            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-              <Section title="Claims">
-                <ClaimsList claims={entry.claims} repoUrl={entry.repoUrl} />
-              </Section>
-              <Section title="Tokens">
-                <TokenUsage usage={entry.usage} />
-              </Section>
-              <Section title="Journal">
-                <JournalList journal={entry.journal} repoUrl={entry.repoUrl} />
-              </Section>
-              <Section title="Control record">
-                <ControlRecord status={controlStatus} nowMs={nowMs} />
-              </Section>
-            </div>
-          )}
+            <div className="space-y-2 pt-2">
+              <h2 className="text-sm font-medium text-muted-foreground">Details</h2>
 
-          {entry.present && (
-            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-              <NotificationsPanel loop={entry.loop} repoUrl={entry.repoUrl} />
-              <AuditHistory loop={entry.loop} />
-            </div>
-          )}
-
-          {entry.present && usageData && <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />}
-
-          {entry.present && (
-            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-              <Section title="Progress">
-                <div className="space-y-5">
-                  <div>
-                    <div className="mb-1.5">
-                      <Label>Iteration</Label>
-                    </div>
-                    <Iteration entry={entry.iteration} />
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                    <Fact label="Stage">
-                      <StageText stage={entry.stage} phase={entry.phase} resumedAt={entry.resumedAt} />
-                    </Fact>
-                    <Fact label="Heartbeat">
-                      {entry.heartbeat ? <When iso={entry.heartbeat} nowMs={nowMs} /> : <Absent />}
-                    </Fact>
-                    <Fact label="Last event" mono>
-                      {entry.lastEvent ? entry.lastEvent.name : <Absent />}
-                    </Fact>
-                    <Fact label="Event at">
-                      {entry.lastEvent ? <When iso={entry.lastEvent.at} nowMs={nowMs} /> : <Absent />}
-                    </Fact>
-                    <Fact label="Runner failure">
-                      {entry.runnerFailure.state === "failed" ? (
-                        entry.runnerFailure.current ? (
-                          <span className={TONE_TEXT.bad}>{entry.runnerFailure.reason?.kind ?? "failed"}</span>
-                        ) : (
-                          <span className="text-muted-foreground">
-                            {entry.runnerFailure.reason?.kind ?? "failed"}, recovered
-                          </span>
-                        )
-                      ) : entry.runnerFailure.state === "none" ? (
-                        "none recorded"
-                      ) : (
-                        <Absent>unknown</Absent>
-                      )}
-                    </Fact>
-                  </div>
-                  {entry.lastEvent?.detail && (
-                    <p className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs break-words text-muted-foreground">
-                      {entry.lastEvent.detail}
-                    </p>
-                  )}
-                </div>
-              </Section>
-
-              {entry.worktree !== null && (
-                <Section title="Worktree">
-                  <WorktreeActions entry={entry} onDone={refresh} />
-                </Section>
+              {entry.presence && (
+                <DetailRow
+                  id="activity"
+                  title="Activity"
+                  meta={`${recentTotal(panel, entry.presence)} steps · ${entry.actors.length} agents`}
+                >
+                  <Section title="Agents">
+                    {entry.actors.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">No stage activity yet.</p>
+                    ) : (
+                      <ul className="divide-y">
+                        {entry.actors.map((item) => (
+                          <li key={item.stage + (item.invocation ?? "")} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                              <span className="font-mono text-xs text-status-info">{item.stage}</span>
+                              <span className={cn("inline-flex items-center gap-1.5 capitalize", TONE_TEXT[toneOf(item.state)])}>
+                                <Dot tone={toneOf(item.state)} pulse={item.state === "running"} />
+                                {item.state === "unknown" ? "untracked" : item.state}
+                              </span>
+                              {(item.runner || item.model) && (
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {[item.runner, item.model].filter(Boolean).join(" · ")}
+                                </span>
+                              )}
+                              {(item.activityAt ?? item.startedAt) && (
+                                <span className="ml-auto text-xs text-muted-foreground">
+                                  <When iso={(item.activityAt ?? item.startedAt)!} nowMs={nowMs} />
+                                </span>
+                              )}
+                            </div>
+                            <p className="line-clamp-2 text-sm break-words text-muted-foreground">
+                              <LabelText text={item.lastAction ?? "waiting for activity"} />
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Section>
+                  <Section title="Recent activity">
+                    <ActivityFeed
+                      recent={recentRows(panel, entry.presence)}
+                      total={recentTotal(panel, entry.presence)}
+                      live={entry.presence.status === "running" && entry.presence.supervisor === "alive"}
+                    />
+                  </Section>
+                </DetailRow>
               )}
 
-              <Section title="Identity">
-                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                  <Fact label="Run" mono wrap>
-                    {entry.run ?? <Absent />}
-                  </Fact>
-                  <Fact label="Issue" mono>
-                    {entry.issue !== null ? `#${entry.issue}` : <Absent />}
-                  </Fact>
-                  <Fact label="Branch" mono wrap>
-                    {entry.branch ?? <Absent />}
-                  </Fact>
-                  <Fact label="Supervisor">
-                    <Toned word={entry.supervisor} />
-                  </Fact>
-                  <Fact label="Worktree status">
-                    <Toned word={entry.worktreeStatus} />
-                  </Fact>
-                  <Fact label="State record">
-                    {entry.stateProblem ? <Toned word={entry.stateProblem} /> : <Toned word="live" />}
-                  </Fact>
-                  <div className="col-span-2">
-                    <Fact label="Worktree path" mono wrap>
-                      {entry.worktree ?? <Absent />}
-                    </Fact>
-                  </div>
+              <DetailRow id="raw-log" title="Raw log" meta="the iteration log, streamed while open">
+                <LiveOutput loop={entry.loop} />
+              </DetailRow>
+
+              <DetailRow id="notifications" title="Notifications" meta="alerts this loop raised">
+                <NotificationsPanel loop={entry.loop} repoUrl={entry.repoUrl} />
+              </DetailRow>
+
+              <DetailRow
+                id="control"
+                title="Control history"
+                meta={
+                  controlStatus?.commands[0] ? (
+                    <>
+                      last: {controlStatus.commands[0].command} {controlStatus.commands[0].outcome} ·{" "}
+                      <When iso={controlStatus.commands[0].at} nowMs={nowMs} />
+                    </>
+                  ) : (
+                    "commands, stops and repairs"
+                  )
+                }
+              >
+                <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+                  <Section title="Control record">
+                    <ControlRecord status={controlStatus} nowMs={nowMs} />
+                  </Section>
+                  <AuditHistory loop={entry.loop} />
                 </div>
-              </Section>
+              </DetailRow>
 
-              <Section title="Live presence">
-                {entry.presence ? (
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                    <Fact label="Status">
-                      <Toned word={entry.presence.status} />
-                    </Fact>
-                    <Fact label="Supervisor">
-                      <Toned word={entry.presence.supervisor} />
-                    </Fact>
-                    <Fact label="Run" mono wrap>
-                      {entry.presence.run ?? <Absent />}
-                    </Fact>
-                    <Fact label="Iteration">
-                      {entry.presence.iteration ? (
-                        <span className="tabular-nums">
-                          {entry.presence.iteration.index}
-                          {entry.presence.iteration.max !== null && (
-                            <span className="text-muted-foreground"> / {entry.presence.iteration.max}</span>
+              <DetailRow
+                id="run"
+                title="Run"
+                meta={[entry.run, entry.usage?.context.model].filter(Boolean).join(" · ") || "no run recorded"}
+                mono
+              >
+                <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+                  <Section title="Progress">
+                    <div className="space-y-5">
+                      <div>
+                        <div className="mb-1.5">
+                          <Label>Iteration</Label>
+                        </div>
+                        <Iteration entry={entry.iteration} />
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                        <Fact label="Stage">
+                          <StageText stage={entry.stage} phase={entry.phase} resumedAt={entry.resumedAt} />
+                        </Fact>
+                        <Fact label="Heartbeat">
+                          {entry.heartbeat ? <When iso={entry.heartbeat} nowMs={nowMs} /> : <Absent />}
+                        </Fact>
+                        <Fact label="Last event" mono>
+                          {entry.lastEvent ? entry.lastEvent.name : <Absent />}
+                        </Fact>
+                        <Fact label="Event at">
+                          {entry.lastEvent ? <When iso={entry.lastEvent.at} nowMs={nowMs} /> : <Absent />}
+                        </Fact>
+                        <Fact label="Runner failure">
+                          {entry.runnerFailure.state === "failed" ? (
+                            entry.runnerFailure.current ? (
+                              <span className={TONE_TEXT.bad}>{entry.runnerFailure.reason?.kind ?? "failed"}</span>
+                            ) : (
+                              <span className="text-muted-foreground">
+                                {entry.runnerFailure.reason?.kind ?? "failed"}, recovered
+                              </span>
+                            )
+                          ) : entry.runnerFailure.state === "none" ? (
+                            "none recorded"
+                          ) : (
+                            <Absent>unknown</Absent>
                           )}
-                        </span>
-                      ) : (
-                        <Absent />
+                        </Fact>
+                      </div>
+                      {entry.lastEvent?.detail && (
+                        <p className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs break-words text-muted-foreground">
+                          {entry.lastEvent.detail}
+                        </p>
                       )}
-                    </Fact>
-                    <Fact label="Issue" mono>
-                      {entry.presence.issue !== null ? `#${entry.presence.issue}` : <Absent />}
-                    </Fact>
-                    <Fact label="Observed">
-                      <When iso={entry.presence.observedAt} nowMs={nowMs} />
-                    </Fact>
-                    <div className="col-span-2">
-                      <Fact label="Branch" mono wrap>
-                        {entry.presence.branch ?? <Absent />}
-                      </Fact>
                     </div>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    The observer returned nothing for this worktree, so only the durable record is shown.
-                  </p>
-                )}
-              </Section>
+                  </Section>
+                  <Section title="Tokens">
+                    <TokenUsage usage={entry.usage} />
+                  </Section>
+                  <Section title="Identity">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                      <Fact label="Run" mono wrap>
+                        {entry.run ?? <Absent />}
+                      </Fact>
+                      <Fact label="Issue" mono>
+                        {entry.issue !== null ? `#${entry.issue}` : <Absent />}
+                      </Fact>
+                      <Fact label="Branch" mono wrap>
+                        {entry.branch ?? <Absent />}
+                      </Fact>
+                      <Fact label="Supervisor">
+                        <Toned word={entry.supervisor} />
+                      </Fact>
+                      <Fact label="Worktree status">
+                        <Toned word={entry.worktreeStatus} />
+                      </Fact>
+                      <Fact label="State record">
+                        {entry.stateProblem ? <Toned word={entry.stateProblem} /> : <Toned word="live" />}
+                      </Fact>
+                      <div className="col-span-2">
+                        <Fact label="Worktree path" mono wrap>
+                          {entry.worktree ?? <Absent />}
+                        </Fact>
+                      </div>
+                    </div>
+                  </Section>
+                  <Section title="Live presence">
+                    {entry.presence ? (
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                        <Fact label="Status">
+                          <Toned word={entry.presence.status} />
+                        </Fact>
+                        <Fact label="Supervisor">
+                          <Toned word={entry.presence.supervisor} />
+                        </Fact>
+                        <Fact label="Run" mono wrap>
+                          {entry.presence.run ?? <Absent />}
+                        </Fact>
+                        <Fact label="Iteration">
+                          {entry.presence.iteration ? (
+                            <span className="tabular-nums">
+                              {entry.presence.iteration.index}
+                              {entry.presence.iteration.max !== null && (
+                                <span className="text-muted-foreground"> / {entry.presence.iteration.max}</span>
+                              )}
+                            </span>
+                          ) : (
+                            <Absent />
+                          )}
+                        </Fact>
+                        <Fact label="Issue" mono>
+                          {entry.presence.issue !== null ? `#${entry.presence.issue}` : <Absent />}
+                        </Fact>
+                        <Fact label="Observed">
+                          <When iso={entry.presence.observedAt} nowMs={nowMs} />
+                        </Fact>
+                        <div className="col-span-2">
+                          <Fact label="Branch" mono wrap>
+                            {entry.presence.branch ?? <Absent />}
+                          </Fact>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        The observer returned nothing for this worktree, so only the durable record is shown.
+                      </p>
+                    )}
+                  </Section>
+                  <Section title="Claims">
+                    <ClaimsList claims={entry.claims} repoUrl={entry.repoUrl} />
+                  </Section>
+                  <Section title="Journal">
+                    <JournalList journal={entry.journal} repoUrl={entry.repoUrl} />
+                  </Section>
+                  {entry.worktree !== null && (
+                    <Section title="Worktree" className="md:col-span-2">
+                      <WorktreeActions entry={entry} onDone={refresh} />
+                    </Section>
+                  )}
+                  <RawRecord value={entry} className="md:col-span-2" />
+                </div>
+              </DetailRow>
 
-              <RawRecord value={entry} className="md:col-span-2" />
+              {usageData && (
+                <DetailRow
+                  id="cost"
+                  title="Cost"
+                  meta={(() => {
+                    const spend = usageData.loops.find((row) => row.loop === entry.loop);
+                    const tasks = usageData.tasks.filter((task) => task.loop === entry.loop).length;
+                    return `${usd(spend?.costUsd ?? 0)} in all logs · ${tasks} tasks`;
+                  })()}
+                >
+                  <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                </DetailRow>
+              )}
             </div>
           )}
         </>
