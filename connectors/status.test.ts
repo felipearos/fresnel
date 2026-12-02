@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, type ConnectorsDeps, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, parseSlackStatus, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -26,7 +26,7 @@ interface Fakes {
   workflows?: string[] | Error;
   fragment?: string;
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
-  slack?: ReturnType<ConnectorsDeps["readSlackSettings"]> | (ReturnType<ConnectorsDeps["readSlackSettings"]> & { token: string });
+  slack?: SlackStatus | Error;
   dotenv?: ReturnType<ConnectorsDeps["readDotenvFile"]>;
 }
 
@@ -44,7 +44,11 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
     },
     projectId: () => "acme-app",
     readCredential: () => fakes.credential ?? { status: "not-connected", path: "/home/acme/.config/ralph/trackers/acme-app.json" },
-    readSlackSettings: () => fakes.slack ?? "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT",
+    slackStatus: async () => {
+      const slack = fakes.slack ?? { kind: "missing", why: "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT" };
+      if (slack instanceof Error) throw slack;
+      return slack;
+    },
     readDotenvFile: () => fakes.dotenv ?? { kind: "missing" },
     secretSource: () => ({
       kind: "fake",
@@ -221,13 +225,28 @@ describe("connectorStatuses", () => {
   describe("Slack", () => {
     const slack = config({ plugins: ["slack"] });
 
-    it("connects as the channel and never shows the token", async () => {
-      const report = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: { token: TOKEN, channel: "acme-alerts", kinds: ["pr-opened"], template: "" } as never }));
+    it("connects as the channel the plugin's status line names", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: { kind: "posting", channel: "acme-alerts" } }));
       expect(find(report, "slack")).toMatchObject({ state: "connected", as: "#acme-alerts" });
-      expect(JSON.stringify(report)).not.toContain(TOKEN);
     });
 
-    it("is not connected when the settings are missing, saying only what readSettings says", async () => {
+    it("reads a plugin status that could not run as unknown, never as not connected", async () => {
+      const unread = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: { kind: "unread", why: "bun did not answer within 10s" } }));
+      expect(find(unread, "slack")).toMatchObject({ state: "unknown", as: null });
+      const thrown = await connectorStatuses({ root: ROOT }, deps({ config: slack, slack: new Error("spawn failed") }));
+      expect(find(thrown, "slack").state).toBe("unknown");
+    });
+
+    it("parses the plugin's status line: posting, missing settings, or no slack line", () => {
+      expect(parseSlackStatus("slack: posting pr-opened, ticket-blocked to C0ACME123\n")).toEqual({ kind: "posting", channel: "C0ACME123" });
+      expect(parseSlackStatus("slack: /home/acme/.config/ralph/slack/acme-app.json has no 'token'\n")).toEqual({
+        kind: "missing",
+        why: "/home/acme/.config/ralph/slack/acme-app.json has no 'token'",
+      });
+      expect(parseSlackStatus("").kind).toBe("unread");
+    });
+
+    it("is not connected when the settings are missing, saying only what the plugin says", async () => {
       const report = await connectorStatuses({ root: ROOT }, deps({ config: slack }));
       expect(find(report, "slack")).toMatchObject({ state: "not-connected", as: null });
       expect(find(report, "slack").detail).toContain("no Slack settings at");

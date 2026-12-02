@@ -18,7 +18,7 @@ import { currentProjectId } from "../project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
-import { readSettings, settingsPath } from "../plugins/slack/plugin";
+import { pluginsDir } from "../plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
 import { runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
 
@@ -28,6 +28,23 @@ export const BUILDKITE_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
 /** Bounds on the two CLI calls: a hung `gh` or `doppler` must not hang the report. */
 export const GH_TIMEOUT_MS = 10_000;
 export const DOPPLER_TIMEOUT_MS = 10_000;
+export const PLUGIN_TIMEOUT_MS = 10_000;
+
+/** What the Slack plugin's status line says: posting to a channel, missing settings, or no answer. */
+export type SlackStatus = { kind: "posting"; channel: string } | { kind: "missing"; why: string } | { kind: "unread"; why: string };
+
+/**
+ * Read `plugin.ts status`: `slack: posting <kinds> to <channel>` when its
+ * settings are stored, else `slack: <why there are none>`. The line carries
+ * the channel and never the token, which stays in the plugin's file.
+ */
+export function parseSlackStatus(stdout: string): SlackStatus {
+  const line = stdout.split("\n").find((text) => text.startsWith("slack: "));
+  if (line === undefined) return { kind: "unread", why: "the slack plugin's status printed no slack line" };
+  const posting = /^slack: posting .* to (\S+)\s*$/.exec(line);
+  if (posting !== null) return { kind: "posting", channel: posting[1]! };
+  return { kind: "missing", why: line.slice("slack: ".length).trim() };
+}
 
 export type ConnectorState = "connected" | "not-connected" | "unknown";
 
@@ -57,8 +74,12 @@ export interface ConnectorsDeps {
   loadConfig(root: string): ProjectConfig;
   projectId(root: string): string;
   readCredential(projectId: string): CredentialReading;
-  /** The Slack settings, or why there are none (path and missing key only). */
-  readSlackSettings(projectId: string): { channel: string } | string;
+  /**
+   * The Slack plugin's own `status` line for this project. The core reaches a
+   * plugin only as a subprocess (`plugin-boundary.test.ts`), so this runs it
+   * rather than reading its settings file.
+   */
+  slackStatus(root: string, projectId: string): Promise<SlackStatus>;
   readDotenvFile(path: string): DotenvFileRead;
   secretSource(runner: SecretsRunner, env: Record<string, string | undefined>): SecretSource;
   run: ProcessRunner;
@@ -73,7 +94,11 @@ export const defaultDeps: ConnectorsDeps = {
   loadConfig: (root) => loadProjectConfig(root),
   projectId: (root) => currentProjectId(root),
   readCredential: (projectId) => readCredential(projectId),
-  readSlackSettings: (projectId) => readSettings(settingsPath(projectId)),
+  slackStatus: async (root, projectId) => {
+    // The same call `plugins.ts status` makes for a plugin's panel line.
+    const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS);
+    return ran.ok ? parseSlackStatus(ran.stdout) : { kind: "unread", why: ran.why };
+  },
   readDotenvFile,
   secretSource: secretSourceFor,
   run: runProcess,
@@ -285,15 +310,15 @@ async function githubActionsCheck(reads: Reads): Promise<Judgement> {
 async function slackCheck(reads: Reads): Promise<Judgement> {
   if (!(reads.config.plugins ?? []).includes("slack")) return notChosen("the project does not turn on the slack plugin");
   if (reads.projectId === "") return { state: "unknown", as: null, detail: "the Slack settings could not be looked up: the project id is unknown" };
-  let settings: { channel: string } | string;
+  let status: SlackStatus;
   try {
-    settings = reads.deps.readSlackSettings(reads.projectId);
+    status = await reads.deps.slackStatus(reads.root, reads.projectId);
   } catch (error) {
-    return { state: "unknown", as: null, detail: `the Slack settings could not be read: ${messageOf(error)}` };
+    status = { kind: "unread", why: messageOf(error) };
   }
-  // Only the channel is copied out: the settings also hold the bot token.
-  if (typeof settings === "string") return { state: "not-connected", as: null, detail: settings };
-  return { state: "connected", as: `#${settings.channel.replace(/^#/, "")}`, detail: "the slack plugin is on and its settings are stored on this host" };
+  if (status.kind === "unread") return { state: "unknown", as: null, detail: `the slack plugin's status could not be read: ${status.why}` };
+  if (status.kind === "missing") return { state: "not-connected", as: null, detail: status.why };
+  return { state: "connected", as: `#${status.channel.replace(/^#/, "")}`, detail: "the slack plugin is on and its settings are stored on this host" };
 }
 
 async function dotenvCheck(reads: Reads): Promise<Judgement> {

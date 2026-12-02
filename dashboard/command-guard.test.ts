@@ -42,6 +42,7 @@ const IS_REMOTE_ALLOWED: Record<string, { count: number; why: string }> = {
   "app.tsx": { count: 1, why: "page shell: the BridgeBanner" },
   "agents-menu.tsx": { count: 1, why: "page shell: which Agents menu rows open a sheet, since the remote server serves no rules routes" },
   "labels.tsx": { count: 1, why: "read-side: the labels read is one the remote does not relay" },
+  "connectors.tsx": { count: 1, why: "read-side: the Connectors read is one the remote does not relay" },
   "lineup.tsx": { count: 2, why: "read-side: the harness catalog read and its refresh button" },
   "settings.tsx": { count: 1, why: "read-side: the gate run read (and its poll) is local-only, so the remote page never asks for it" },
   "agent-switch.tsx": { count: 1, why: "read-side: a card's Off line reads the local-only rules route, as the Sentinel and Verifier sheets do" },
