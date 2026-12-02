@@ -2226,8 +2226,16 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
   the mark joins the edit log in simulated time, so it covers the same alerts
   at every read and both notification feeds show them read; a mark behind
-  the standing one keeps it, as live. Every other route
-  is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
+  the standing one keeps it, as live. The chat panel (#105, `demo/chat.ts`)
+  is answered on every project: start (`POST /api/chat`, a fresh chat with
+  no session, ids `demo-1`, `demo-2`, …), view, events (long-polled: a read
+  with nothing new waits for a turn, an abort or 25 s), turn and close. A
+  turn is answered at once with canned lines that name the project and what
+  the loop is doing at that instant (its ticket and phase, or idle, blocked
+  or stopped) and answer "why / stuck", "next" or "what / status", else a
+  generic line. Chats live in memory per page, as live chats end with a
+  dashboard restart; Fix, Stop & fix and Unblock & resume stay refused.
+  Every other route is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
@@ -2255,7 +2263,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `legacy-portal` as the page does and reads the effect back through the GET
   views and History (and across a reload), `router-onboarding.test.ts`
   adds, starts and removes agents and adds and sets up projects through the
-  router, `parity.test.ts` decides every route-table row once (answered or
+  router, `router-chat.test.ts` starts, talks to and closes chats on two
+  projects, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the

@@ -32,6 +32,12 @@
  * is one more `DemoEdit`, kept in simulated time so it covers the same alerts
  * at every read, and folded into the feeds as the mark file live reads.
  *
+ * The chat panel is answered too (#105): start, view, events, turn and close
+ * (`./chat`), over canned turns that name the project and what the loop is
+ * doing at the instant of the turn. Chats are kept in memory per router, not
+ * in the store, as the live server keeps them; Fix, Stop & fix and Unblock &
+ * resume stay refused.
+ *
  * Browser-safe on purpose: it imports no Node or Bun module, directly or
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
  * clock and the store are injected, so the same router runs under a test.
@@ -105,6 +111,7 @@ import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../r
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { demoAutomations } from "./automations";
+import { createDemoChat, type DemoChatPath } from "./chat";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -237,6 +244,11 @@ export const DEMO_ANSWERED: readonly string[] = [
   "POST /api/setup/secrets/test",
   "POST /api/setup",
   "GET /api/automations",
+  "POST /api/chat",
+  "GET /api/chat/<id>",
+  "DELETE /api/chat/<id>",
+  "POST /api/chat/<id>/turn",
+  "GET /api/chat/<id>/events",
 ];
 
 const ANSWERED = new Set(DEMO_ANSWERED);
@@ -415,6 +427,9 @@ const PROJECT_EDIT_ROWS = new Set([
   "POST /api/setup/secrets/test",
   "POST /api/setup",
 ]);
+
+/** The chat rows `./chat` answers; the rest of the chat's routes are refused. */
+const CHAT_ROWS = new Set(["/api/chat", "/api/chat/<id>", "/api/chat/<id>/events", "/api/chat/<id>/turn"]);
 
 /** A refused onboarding request, answered in the live route's `OnboardingRefusal` shape and status. */
 class Refusal extends Error {
@@ -884,6 +899,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const { now, store } = options;
   const speed = options.speed ?? DEMO_SPEED;
   const fresh = (): Origin => ({ seed: options.seed ?? DEMO_SEED, origin: now(), commands: [], edits: [] });
+
+  // In memory, never in the store: a chat ends with the page, as it ends with a live dashboard restart.
+  const chat = createDemoChat();
 
   const loaded = loadOrigin(store, now());
   let start: Origin = loaded ?? fresh();
@@ -1357,6 +1375,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (row.kind === "command" && row.command === "mark-read") return markReadRow(facts, request, nowMs);
     if (row.kind === "command") return commandRow(facts, row.command, row.parse, request, nowMs);
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
+    if (CHAT_ROWS.has(row.path)) return chat(facts, row.path as DemoChatPath, match.params.id, request, nowMs);
     const search = new URL(request.url).searchParams;
     const generatedAt = new Date(nowMs).toISOString();
     const dashboard = aggregateDashboard(facts.snapshot, { nowMs });
