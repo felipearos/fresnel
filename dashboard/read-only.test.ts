@@ -88,8 +88,10 @@ const ALLOWED: Record<string, string[]> = {
   "aggregate.ts": ["./contracts"],
   // `./ci-health` is the ci-doctor's store, read off the checkout's own `.git`
   // with `node:fs` alone — no subprocess, no ralph module. Its own entry below
-  // pins that.
-  "adapter.ts": ["node:fs", "node:path", "./ci-health", "./cli-read", "./contracts", "./executor", "./learnings"],
+  // pins that. `./issue-list-cache` is pure: its own entry pins it imports nothing.
+  "adapter.ts": ["node:fs", "node:path", "./ci-health", "./cli-read", "./contracts", "./executor", "./issue-list-cache", "./learnings"],
+  // The open-issue list cache: a clock and promises, no process, no module.
+  "issue-list-cache.ts": [],
   // The CLI read module: it spawns nothing itself, only through the executor
   // port it is handed (and `guarded` from it).
   "cli-read.ts": ["node:path", "./contracts", "./executor"],
