@@ -1,31 +1,38 @@
 /**
- * Which tests a CI build runs: everything, or only what the change can reach.
+ * Which tests a branch build runs: everything, or only what the change can reach.
  *
  * The suite is ~1,000 s of test time, most of it in suites that drive
  * `ralph.sh`, `bun` and `git` as real processes, and every build ran all of it
  * on the host the live loops share. A branch build now runs `vitest related`
- * on what it changed instead. The builds that gate main still run everything:
- * `main` itself and the merge queue's `mergify/merge-queue/*` branches, so
- * nothing lands on main that the full suite has not passed.
+ * on what it changed instead. The builds that gate main never come here:
+ * `.buildkite/test.sh` runs the full suite on `main` and on the merge queue's
+ * `mergify/merge-queue/*` branches before asking this module anything, so a
+ * change to this file cannot narrow the gate that tests it.
  *
  * Vitest's import graph is not the only way a test reaches a file, so the
- * selection widens or gives up wherever the graph is blind:
+ * selection widens, or gives up, wherever the graph is blind. For each changed
+ * module it walks up the modules that import it, and the TypeScript that names
+ * it as text (a `spawnSync("bun", [join(HERE, "probe.ts")])`), and for every
+ * module on that walk:
  *
- * - a file named as text by a test (`join(HERE, "adapter.ts")`, a source read
- *   to pin it) adds that test;
- * - a file named by a script (`ralph.sh` runs `bun loop/phase.ts`) or by a test
- *   helper (the ralph fixture copies the harness by name) runs everything:
- *   any test driving that script reaches it, and none imports it;
- * - anything but TypeScript, CSS and Markdown (shell, Python, JSON, the lockfile),
- *   the suite's own configuration, a prompt, and a deleted or renamed file
- *   run everything;
- * - the guards that read the whole tree as text always run.
+ * - a script (`ralph.sh` runs `bun loop/loop-state.ts`) or a test helper (the
+ *   ralph fixture copies the harness by name, and `tracker/` whole) that names
+ *   it, or its directory, runs everything: the suites that drive those reach
+ *   it without importing it;
+ * - a test that names it as text (`join(HERE, "adapter.ts")`) is added.
  *
- * `.buildkite/test.sh` runs the CLI below; `ci/test-scope.test.ts` pins the
- * rules.
+ * Anything but TypeScript and Markdown (shell, Python, JSON, CSS, the
+ * lockfile), the suite's own configuration, this selector, Markdown the
+ * harness reads at run time, and a deleted or renamed file run everything. A
+ * change under `dashboard/ui/` adds the suites that build the shell with Vite.
+ * The guards that read the whole tree as text always run.
+ *
+ * `ci/test-scope.test.ts` pins the rules.
  */
 import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join, normalize } from "node:path";
+import ts from "typescript";
 
 /** One changed path and its `git diff --name-status` letter (first letter only). */
 export interface Change {
@@ -34,45 +41,51 @@ export interface Change {
 }
 
 export interface ScopeInput {
-  branch: string;
   changes: Change[];
-  /** Tracked files whose text names `path` (by its basename), excluding `path` itself. */
+  /** Tracked files whose text names `path`, by basename or as a quoted directory, excluding `path` itself. */
   namedBy: (path: string) => string[];
+  /** Tracked TypeScript files that import `path`. */
+  importers: (path: string) => string[];
 }
 
 export type Scope = { mode: "full"; reason: string } | { mode: "affected"; related: string[] };
 
-/** Suites that read the whole tree as text, so no import graph leads to them. Each takes about a second. */
+/**
+ * Suites that read files they do not import: the whole tree as text, or a
+ * graph walked by hand. No import graph leads to them, and each takes about a
+ * second.
+ */
 export const ALWAYS_RUN = [
+  "dashboard/demo/browser-safe.test.ts",
+  "dashboard/guide-model.test.ts",
   "dashboard/read-only.test.ts",
   "plugins/plugin-boundary.test.ts",
   "test-support/test-mkdtemp.test.ts",
+  "test-support/test-ralph-env.test.ts",
   "test-support/test-timeouts.test.ts",
   "tools/docs-sync.test.ts",
   "tools/name-guard.test.ts",
 ];
 
-/** Branches whose build gates main. */
-const GATES_MAIN = /^(main|mergify\/merge-queue\/.+)$/;
+/** The suites that build the shell with Vite and Tailwind: a UI change can break the build and no import shows it. */
+export const SHELL_BUILD = ["dashboard/demo/build.test.ts", "dashboard/remote/vercel-config.test.ts"];
 
 /** Written by the loops straight to main; no test reads them. */
 const IGNORED = /^(journal|learnings)\//;
 
-/** The suite's own configuration and setup: a change here can change any test. */
-const SUITE_SETUP = /^(vitest\.config\.ts|package\.json|bun\.lock|tsconfig(\..+)?\.json|test-support\/.*)$/;
+/** The suite's own configuration and setup, and this selector: a change here can change any test. */
+const SUITE_SETUP = /^(vitest\.config\.ts|package\.json|bun\.lock|tsconfig(\..+)?\.json|test-support\/.*|ci\/test-scope\.ts|\.buildkite\/.*)$/;
 
-/** Markdown the harness reads at run time, not documentation. */
-const RUNTIME_MARKDOWN = /^(prompts\/|\.ralph\/)/;
+/** Markdown the harness and its fixtures read at run time, not documentation. */
+const RUNTIME_MARKDOWN = /(^|\/)\.ralph\/|^(prompts|examples|fixtures)\/|^\.claude\//;
 
 /** A file that runs other files by name: anything it names is reached outside the import graph. */
 const RUNS_BY_NAME = /(\.(sh|py)$|^test-support\/)/;
 
-/** Files Vitest's import graph follows: TypeScript, and the stylesheets the shell imports. */
-const inGraph = (path: string): boolean => /\.(ts|tsx|css)$/.test(path);
+const isModule = (path: string): boolean => /\.(ts|tsx)$/.test(path);
+const isTest = (path: string): boolean => path.endsWith(".test.ts");
 
-export function testScope({ branch, changes, namedBy }: ScopeInput): Scope {
-  if (GATES_MAIN.test(branch)) return { mode: "full", reason: `${branch} gates main` };
-
+export function testScope({ changes, namedBy, importers }: ScopeInput): Scope {
   const related: string[] = [];
   const add = (path: string): void => {
     if (!related.includes(path)) related.push(path);
@@ -84,22 +97,39 @@ export function testScope({ branch, changes, namedBy }: ScopeInput): Scope {
     if (SUITE_SETUP.test(path)) return { mode: "full", reason: `${path} configures the suite` };
     const markdown = path.endsWith(".md");
     if (markdown && RUNTIME_MARKDOWN.test(path)) return { mode: "full", reason: `${path} is read at run time` };
-    if (!markdown && !inGraph(path)) return { mode: "full", reason: `${path} is not TypeScript, CSS or Markdown` };
+    if (!markdown && !isModule(path)) return { mode: "full", reason: `${path} is not TypeScript or Markdown` };
+    if (path.startsWith("dashboard/ui/")) SHELL_BUILD.forEach(add);
 
-    const namers = namedBy(path);
-    const runner = namers.find((namer) => RUNS_BY_NAME.test(namer));
-    if (runner) return { mode: "full", reason: `${path} is named by ${runner}` };
-
-    if (inGraph(path)) add(path);
-    for (const namer of namers) if (namer.endsWith(".test.ts")) add(namer);
+    // Walk up from the changed file: what imports it, and what names it.
+    const seen = new Set<string>([path]);
+    const queue = [path];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (isModule(current)) add(current);
+      const reach = (next: string): void => {
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
+        }
+      };
+      for (const namer of namedBy(current)) {
+        if (RUNS_BY_NAME.test(namer)) {
+          const via = current === path ? "" : ` (through ${current})`;
+          return { mode: "full", reason: `${path} is reached by ${namer}${via}` };
+        }
+        if (isTest(namer)) add(namer);
+        else if (isModule(namer)) reach(namer);
+      }
+      if (isModule(current)) for (const importer of importers(current)) reach(importer);
+    }
   }
 
-  for (const guard of ALWAYS_RUN) add(guard);
+  ALWAYS_RUN.forEach(add);
   return { mode: "affected", related };
 }
 
 const git = (...args: string[]): string => {
-  const out = spawnSync("git", args, { encoding: "utf8" });
+  const out = spawnSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (out.status !== 0) throw new Error(`git ${args.join(" ")}: ${out.stderr.trim()}`);
   return out.stdout;
 };
@@ -115,14 +145,44 @@ export function changesSince(base: string): Change[] {
     });
 }
 
-/** Tracked files whose text names `path`'s basename, other than `path` itself. */
-export function namedByInTree(path: string): string[] {
-  const out = spawnSync("git", ["grep", "-l", "-F", "-e", basename(path), "--", ".", ":!journal", ":!learnings"], {
+/** Tracked files (journal and learnings aside) whose text contains any of `needles`. */
+function grepTree(needles: string[]): string[] {
+  const out = spawnSync("git", ["grep", "-l", "-F", ...needles.flatMap((n) => ["-e", n]), "--", ".", ":!journal", ":!learnings"], {
     encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
   });
   // git grep exits 1 when nothing matches.
-  if (out.status !== 0 && out.status !== 1) throw new Error(`git grep ${basename(path)}: ${out.stderr.trim()}`);
-  return out.stdout.split("\n").filter((file) => file && file !== path);
+  if (out.status !== 0 && out.status !== 1) throw new Error(`git grep ${needles.join(" ")}: ${out.stderr.trim()}`);
+  return out.stdout.split("\n").filter(Boolean);
+}
+
+/** Files that name `path` by basename, or one of its directories in quotes (`cpSync(join(HARNESS, 'tracker'), ...)`). */
+export function namedByInTree(path: string): string[] {
+  const dirs: string[] = [];
+  for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) dirs.push(`'${dir}'`, `"${dir}"`);
+  return grepTree([basename(path), ...dirs]).filter((file) => file !== path);
+}
+
+/** The reverse of the repo's relative imports and re-exports, over every tracked TypeScript file. */
+export function importGraph(): (path: string) => string[] {
+  const reverse = new Map<string, string[]>();
+  const files = git("ls-files", "*.ts", "*.tsx").split("\n").filter(Boolean);
+  const resolve = (from: string, spec: string): string | null => {
+    if (!spec.startsWith(".")) return null;
+    const base = normalize(join(dirname(from), spec));
+    const stem = base.replace(/\.(js|ts|tsx)$/, "");
+    for (const candidate of [base, `${stem}.ts`, `${stem}.tsx`, join(base, "index.ts"), join(base, "index.tsx")]) {
+      if (/\.(ts|tsx)$/.test(candidate) && existsSync(candidate)) return candidate;
+    }
+    return null;
+  };
+  for (const file of files) {
+    for (const { fileName } of ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles) {
+      const target = resolve(file, fileName);
+      if (target) reverse.set(target, [...(reverse.get(target) ?? []), file]);
+    }
+  }
+  return (path) => reverse.get(path) ?? [];
 }
 
 /**
@@ -135,10 +195,6 @@ if (import.meta.main) {
     console.error("usage: bun ci/test-scope.ts <base-commit>");
     process.exit(2);
   }
-  const scope = testScope({
-    branch: process.env.BUILDKITE_BRANCH ?? git("rev-parse", "--abbrev-ref", "HEAD").trim(),
-    changes: changesSince(base),
-    namedBy: namedByInTree,
-  });
+  const scope = testScope({ changes: changesSince(base), namedBy: namedByInTree, importers: importGraph() });
   console.log(scope.mode === "full" ? `full\n${scope.reason}` : ["affected", ...scope.related].join("\n"));
 }

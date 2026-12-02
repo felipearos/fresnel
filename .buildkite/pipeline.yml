@@ -25,7 +25,8 @@ steps:
     # ordered group would release the oldest job regardless.
     concurrency_method: eager
     priority: 0
-    timeout_in_minutes: 20
+    # 20 min for the suite, and up to 20 more waiting on the host lock.
+    timeout_in_minutes: 40
     # A journal/learnings-only push to main never gets this step: upload.sh
     # uploads nothing for it. A branch runs only the tests its change can reach (ci/test-scope.ts);
     # main and the merge queue run everything.
