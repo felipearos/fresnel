@@ -48,7 +48,7 @@ export function parseSlackStatus(stdout: string): SlackStatus {
   // `no Slack settings at <path>: <error>`: a missing file is not connected;
   // any other error (unreadable, not JSON) is "could not tell". The error
   // itself is dropped, since a parser's message can quote the bot token.
-  const unread = /^no Slack settings at (\S+): (.*)$/.exec(why);
+  const unread = /^no Slack settings at (.+?\.json): (.*)$/.exec(why);
   if (unread !== null) {
     return /ENOENT/.test(unread[2]!)
       ? { kind: "missing", why: `no Slack settings at ${unread[1]}` }
@@ -217,14 +217,15 @@ class Reads {
     // `ralph.sh` reads `${NAME}_SECRET:-NAME`: a project may store the token
     // under its own name, so look under that one.
     const stored = this.deps.env[`${name}_SECRET`]?.trim() || name;
-    const presence = await this.readStored(stored);
     // With no secrets runner the token rides in the loops' own launch
     // environment, which this process does not share: absent here says
-    // nothing about the loops, so it is "could not tell", never "not there".
-    if (presence.kind === "absent" && this.config.secrets.runner === "none") {
+    // nothing about the loops, and present proves nothing either (this
+    // process's environment, and any .env bun loads in the checkout, is not
+    // the loops'). So it is "could not tell", and nothing is read.
+    if (this.config.secrets.runner === "none") {
       return { kind: "unread", why: `the project has no secrets runner, so ${stored} would be in the loops' own environment, which this read cannot see` };
     }
-    return presence;
+    return this.readStored(stored);
   }
 
   private async readStored(name: string): Promise<Presence> {
@@ -264,12 +265,16 @@ async function byToken(reads: Reads, name: string, as: string | null, connected:
   return { state: "unknown", as: null, detail: `${name} could not be read: ${presence.why}` };
 }
 
-/** A built-in that is chosen and needs nothing but `gh`: connected whatever the login read says. */
+/**
+ * A built-in that is chosen and needs nothing but `gh`. Without a login read
+ * it is unknown, as GitHub Actions is: a signed-out `gh` reads no issue, so
+ * a green Connected there would be a lie.
+ */
 async function withLogin(reads: Reads, chosen: string): Promise<Judgement> {
   const login = await reads.ghLogin();
   return login.ok
     ? { state: "connected", as: login.login, detail: chosen }
-    : { state: "connected", as: null, detail: `${chosen}; the gh login could not be read (${login.why})` };
+    : { state: "unknown", as: null, detail: `${chosen}, but the gh login could not be read (${login.why})` };
 }
 
 async function credentialCheck(reads: Reads, kind: "linear" | "jira"): Promise<Judgement> {
@@ -291,6 +296,11 @@ async function credentialCheck(reads: Reads, kind: "linear" | "jira"): Promise<J
     const problem = reading.problem.startsWith("not valid JSON") ? "it is not valid JSON" : reading.problem;
     return { state: "unknown", as: null, detail: `the ${name} credential stored on this host is unusable: ${problem}` };
   }
+  // The tracker refuses a credential filed for the other kind
+  // (tracker/index.ts), so the page must not call it connected.
+  if (reading.credential.kind !== kind) {
+    return { state: "not-connected", as: null, detail: `the credential stored on this host is for ${TRACKER_NAMES[reading.credential.kind]}, not ${name}` };
+  }
   const as = reading.credential.kind === "jira" ? reading.credential.email : null;
   return { state: "connected", as, detail: `the project's tracker is ${name} and its token is stored on this host` };
 }
@@ -309,9 +319,11 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
     users.push({ who: "verifier", token: VERIFIER_SENTRY_TOKEN_ENV, as: `${verifier.sentry.org}/${verifier.sentry.project}` });
   }
   if (users.length === 0) return notChosen("neither the sentinel nor the verifier reads Sentry");
+  // Read together: two slow Doppler reads in a row would eat the dashboard's budget.
+  const presences = await Promise.all(users.map((user) => reads.secret(user.token)));
   const unread: string[] = [];
-  for (const user of users) {
-    const presence = await reads.secret(user.token);
+  for (const [index, user] of users.entries()) {
+    const presence = presences[index]!;
     if (presence.kind === "present") return { state: "connected", as: user.as, detail: `the ${user.who} reads Sentry and its token is stored` };
     if (presence.kind === "unread") unread.push(`${user.token} could not be read: ${presence.why}`);
   }

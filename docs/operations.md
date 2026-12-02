@@ -2632,7 +2632,9 @@ monitoring, deploys, CI, chat and notifications, secrets, code review — each
 the tracker credential under `~/.config/ralph/trackers/`, the secrets runner
 (a named secret is read only to learn that it exists), the Slack plugin's
 settings, and the `gh` and `doppler` sign-ins. `unknown` means a read failed,
-never that the Connector is absent. The page is read-only: nothing on it
+never that the Connector is absent. A project with no secrets runner reads its
+token-backed Connectors as `unknown`: their tokens ride in the loops' own
+launch environment, which the dashboard cannot see. The page is read-only: nothing on it
 connects or disconnects a Connector yet. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.

@@ -102,16 +102,16 @@ describe("connectorStatuses", () => {
     expect(fake.calls.filter((argv) => argv[0] === "gh")).toHaveLength(1);
   });
 
-  it("keeps GitHub issues connected, as null, when gh cannot be reached", async () => {
+  it("reads GitHub issues as unknown, never connected, when the gh login cannot be read", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ gh: { code: null, stdout: "", stderr: "", timedOut: true }, workflows: ["ci.yaml"] }));
-    expect(find(report, "github-issues")).toMatchObject({ state: "connected", as: null });
+    expect(find(report, "github-issues")).toMatchObject({ state: "unknown", as: null });
     expect(find(report, "github-issues").detail).toContain("login could not be read");
     expect(find(report, "github-actions").state).toBe("unknown");
   });
 
   it("treats a gh that cannot be spawned as an unread login, not a throw", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ gh: new Error("spawn gh ENOENT") }));
-    expect(find(report, "github-issues")).toMatchObject({ state: "connected", as: null });
+    expect(find(report, "github-issues")).toMatchObject({ state: "unknown", as: null });
   });
 
   it("marks every Connector unknown when the config cannot load", async () => {
@@ -155,6 +155,16 @@ describe("connectorStatuses", () => {
       expect(JSON.stringify(report)).not.toContain(TOKEN);
     });
 
+    it("does not call a credential filed for the other tracker connected: the tracker refuses it", async () => {
+      const report = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: linear, credential: { status: "ok", credential: { kind: "jira", email: "ops@example.org", apiToken: TOKEN } } }),
+      );
+      expect(find(report, "linear")).toMatchObject({ state: "not-connected", as: null });
+      expect(find(report, "linear").detail).toContain("for Jira");
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
     it("connects Jira as its credential's email", async () => {
       const report = await connectorStatuses(
         { root: ROOT },
@@ -191,6 +201,8 @@ describe("connectorStatuses", () => {
       verifier: { deploy: { source: "vercel", project: "acme-web" }, sentry: { org: "acme", project: "acme-web" } },
       requiredChecks: ["buildkite/acme-app"],
     } as Partial<ProjectConfig>);
+    // A runner the read can ask: with none, a token is out of sight (see below).
+    const dopplered = { ...watched, secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } } as ProjectConfig;
 
     it("connects Sentry, Vercel and Buildkite when their tokens are stored, and never shows a value", async () => {
       const secrets: Record<string, SecretRead> = {
@@ -198,14 +210,12 @@ describe("connectorStatuses", () => {
         RALPH_VERIFIER_VERCEL_TOKEN: { kind: "value", value: TOKEN },
         RALPH_BUILDKITE_READ_TOKEN: { kind: "value", value: TOKEN },
       };
-      const report = await connectorStatuses({ root: ROOT }, deps({ config: watched, secrets }));
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
       expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
       expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
       expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
       expect(JSON.stringify(report)).not.toContain(TOKEN);
     });
-
-    const dopplered = { ...watched, secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } } as ProjectConfig;
 
     it("says the Buildkite read token is missing when the check is required but no token is stored", async () => {
       const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered }));
@@ -246,7 +256,7 @@ describe("connectorStatuses", () => {
     it("never folds an unread secret into not-connected", async () => {
       const unread: SecretRead = { kind: "unread", why: "doppler timed out" };
       const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: unread, RALPH_VERIFIER_SENTRY_TOKEN: unread, RALPH_VERIFIER_VERCEL_TOKEN: unread, RALPH_BUILDKITE_READ_TOKEN: unread };
-      const report = await connectorStatuses({ root: ROOT }, deps({ config: watched, secrets }));
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
       for (const id of ["sentry", "vercel", "buildkite"]) {
         expect(find(report, id).state, id).toBe("unknown");
         expect(find(report, id).detail, id).toContain("doppler timed out");
@@ -291,6 +301,9 @@ describe("connectorStatuses", () => {
       // Unreadable or malformed is "could not tell", and the parser's text (which can quote the token) is dropped.
       const malformed = parseSlackStatus(`slack: no Slack settings at /home/acme/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
       expect(malformed).toEqual({ kind: "unread", why: "the Slack settings at /home/acme/s.json could not be read" });
+      // A path with a space still drops the parser's text.
+      const spaced = parseSlackStatus(`slack: no Slack settings at /home/acme ops/s.json: JSON Parse error: Unexpected identifier "${TOKEN}"\n`);
+      expect(spaced).toEqual({ kind: "unread", why: "the Slack settings at /home/acme ops/s.json could not be read" });
     });
 
     it("is not connected when the settings are missing, saying only what the plugin says", async () => {
