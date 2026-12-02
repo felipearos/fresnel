@@ -1403,7 +1403,7 @@ describe("a ci-doctor's preflight, end to end", () => {
     expect(proved).toBe("ci/bk-log.ts --check-retry-token");
     // Flat, not `proved === null ? "warn" : "ok"`: a self-adjusting expectation
     // cannot fail. The `check: null` half of the implication is fenced where it
-    // is reachable — `ralph.test.ts`'s fake gate secret for the supervisor's
+    // is reachable — `ralph-identity.test.ts`'s fake gate secret for the supervisor's
     // third answer, and `roles/role-behaviour.test.ts` for the descriptor mapping.
     expect(seen.status).toBe("ok");
 
