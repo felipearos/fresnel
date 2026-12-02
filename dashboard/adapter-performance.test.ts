@@ -5,8 +5,8 @@
  * kept. Proved on the recorded invocations rather than on wall-clock time, so
  * a loaded host cannot make it pass or fail.
  */
-import { afterAll, expect, it } from "vitest";
-import { ADAPTER_ENV, RalphContractError } from "./adapter";
+import { afterAll, expect, it, vi } from "vitest";
+import { ADAPTER_ENV, ISSUES_TTL_MS, RalphContractError } from "./adapter";
 import { adapterWorld, drained, loopReport, loopStateAnswer, ok } from "./adapter-script";
 import { cleanupFixtures } from "./fixtures";
 
@@ -54,10 +54,11 @@ it("shares simultaneous page reads but refreshes the next snapshot", async () =>
   expect(world.callsTo("github")).toHaveLength(1);
   expect(panel).toEqual(controls);
   expect(panel).toEqual(usage);
-  // The claim read has no TTL (only the frontier and Following do), so the
-  // next snapshot asks again without the clock moving.
+  // The claim read's own TTL is shorter than the frontier's: once it has
+  // passed, the next snapshot asks again.
+  world.clock.t += ISSUES_TTL_MS;
   await adapter.read();
-  expect(world.callsTo("github")).toHaveLength(2);
+  await vi.waitFor(() => expect(world.callsTo("github")).toHaveLength(2));
 });
 
 it("retries after a shared snapshot fails instead of retaining its rejection", async () => {
