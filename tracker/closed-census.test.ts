@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fileClosedCensusStore, syncClosedIssues, type ClosedCensusStore } from "./closed-census";
 import { CLOSED_ISSUE_CENSUS_LIMIT, createGithubTracker } from "./github";
@@ -14,9 +14,8 @@ const REPO = "acme/widgets";
 const T0 = Math.floor((Date.now() - 60 * 60 * 1000) / 1000) * 1000 + 123;
 const since = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const FULL_ARGV = ["issue", "list", "--repo", REPO, "--state", "closed", "--limit", String(CLOSED_ISSUE_CENSUS_LIMIT), "--json", "number,title,body"];
-const deltaArgv = (since: string): string[] => [
-  "api", "--paginate", `repos/${REPO}/issues?state=all&since=${since}&per_page=100`,
-  "--jq", ".[] | select(.pull_request | not) | {number, title, body: (.body // \"\"), state}",
+const deltaArgv = (since: string, page = 1): string[] => [
+  "api", `repos/${REPO}/issues?state=all&since=${since}&per_page=100&page=${page}`,
 ];
 
 function memoryStore(text: string | null = null): ClosedCensusStore & { text: string | null; saves: number } {
@@ -43,8 +42,9 @@ function adapter(store: ClosedCensusStore, answers: { full?: unknown[]; delta?: 
     calls.push(args);
     if (args[0] === "api") {
       if (answers.delta instanceof Error) throw answers.delta;
-      // `--paginate --jq` prints one compact object per line.
-      return (answers.delta ?? []).map((row) => JSON.stringify(row)).join("\n");
+      // One page of the REST listing, 100 rows at most; past the rows, an empty page.
+      const page = Number(/&page=(\d+)$/.exec(args[1]!)![1]);
+      return JSON.stringify((answers.delta ?? []).slice((page - 1) * 100, page * 100));
     }
     return JSON.stringify(answers.full ?? []);
   };
@@ -182,6 +182,71 @@ describe("the GitHub closed census through the cache", () => {
     const { calls, tracker } = adapter(store, { full: [issue(5), issue(1)], delta: [issue(5)] });
     expect(await tracker.closedIssues()).toEqual([issue(5), issue(1)]);
     expect(calls.at(-1)).toEqual(FULL_ARGV);
+  });
+
+  it("reads in full when a delta row's state is neither open nor closed, rather than dropping a cached close", async () => {
+    const store = memoryStore(cacheText([issue(3), issue(1)]));
+    const { calls, tracker } = adapter(store, { full: [issue(3), issue(1)], delta: [{ ...issue(3), state: "locked" }] });
+    expect(await tracker.closedIssues()).toEqual([issue(3), issue(1)]);
+    expect(calls.at(-1)).toEqual(FULL_ARGV);
+  });
+
+  it("drops pull requests from the listing and a null body reads as empty", async () => {
+    const store = memoryStore(cacheText([issue(1)]));
+    const delta = [
+      { number: 6, title: "Issue 6", body: null, state: "closed" },
+      { number: 5, title: "A PR", body: "", state: "closed", pull_request: { url: "x" } },
+    ];
+    const { tracker } = adapter(store, { delta });
+    expect(await tracker.closedIssues()).toEqual([issue(6), issue(1)]);
+  });
+
+  it("reads the listing's next page only while the last one was full", async () => {
+    const store = memoryStore(cacheText([issue(1)]));
+    const delta = Array.from({ length: 150 }, (_, i) => ({ ...issue(1000 - i), state: "open" }));
+    const { calls, tracker } = adapter(store, { delta });
+    expect(await tracker.closedIssues()).toEqual([issue(1)]);
+    const at = since(T0 - 10 * 60 * 1000);
+    expect(calls).toEqual([deltaArgv(at, 1), deltaArgv(at, 2)]);
+  });
+
+  it("stops paging at the census bound and reads in full, rather than reading every page first", async () => {
+    const store = memoryStore(cacheText([issue(1)]));
+    const delta = Array.from({ length: CLOSED_ISSUE_CENSUS_LIMIT + 500 }, (_, i) => ({ ...issue(5000 - i), state: "open" }));
+    const { calls, tracker } = adapter(store, { full: [issue(1)], delta });
+    expect(await tracker.closedIssues()).toEqual([issue(1)]);
+    const pages = calls.filter((args) => args[0] === "api").map((args) => Number(/&page=(\d+)$/.exec(args[1]!)![1]));
+    expect(pages).toEqual(Array.from({ length: CLOSED_ISSUE_CENSUS_LIMIT / 100 }, (_, i) => i + 1));
+    expect(calls.at(-1)).toEqual(FULL_ARGV);
+  });
+
+  describe("unpinned, scoped by GH_REPO", () => {
+    afterEach(() => vi.unstubAllEnvs());
+    const unpinned = (store: ClosedCensusStore, full: TrackerClosedIssue[]) => {
+      const calls: string[][] = [];
+      const read = async (args: string[]): Promise<string> => {
+        calls.push(args);
+        return args[0] === "api" ? "[]" : JSON.stringify(full);
+      };
+      return { calls, tracker: createGithubTracker({ repo: "", owner: "", pinned: false, gh: read, read, closedCensus: store }) };
+    };
+
+    it("reads in full when GH_REPO names another repository than the cache's", async () => {
+      vi.stubEnv("GH_REPO", "acme/gadgets");
+      const store = memoryStore(cacheText([issue(1)], { scope: "acme/widgets" }));
+      const { calls, tracker } = unpinned(store, [issue(2)]);
+      expect(await tracker.closedIssues()).toEqual([issue(2)]);
+      expect(calls.map((args) => args[0])).toEqual(["issue"]);
+      expect(JSON.parse(store.text!).scope).toBe("acme/gadgets");
+    });
+
+    it("reads the delta when GH_REPO is unset and the cache is the checkout's own", async () => {
+      vi.stubEnv("GH_REPO", undefined);
+      const store = memoryStore(cacheText([issue(1)], { scope: "" }));
+      const { calls, tracker } = unpinned(store, []);
+      expect(await tracker.closedIssues()).toEqual([issue(1)]);
+      expect(calls.map((args) => args[0])).toEqual(["api"]);
+    });
   });
 
   it.each([

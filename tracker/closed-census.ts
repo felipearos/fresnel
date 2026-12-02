@@ -120,7 +120,7 @@ function readCache(store: ClosedCensusStore, scope: string): CensusCache | null 
 
 export interface SyncClosedIssuesOptions {
   store: ClosedCensusStore;
-  /** What the cache belongs to (the pinned repo, or "" unpinned); another scope's cache is a miss. */
+  /** What the cache belongs to (the pinned repo, or `GH_REPO` unpinned); another scope's cache is a miss. */
   scope: string;
   /** Today's full read, newest first. */
   full: () => Promise<TrackerClosedIssue[]>;
@@ -171,7 +171,11 @@ export async function syncClosedIssues(options: SyncClosedIssuesOptions): Promis
   // At the bound the delta is past what one cheap read is for; a full read is.
   // A reply that is not a list of issues with a state is no answer either.
   if (!Array.isArray(changed) || changed.length >= limit) return fullRead();
-  if (!changed.every((issue) => isIssue(issue) && typeof issue.state === "string")) return fullRead();
+  // A state other than open or closed is no answer either: read as "not
+  // closed", it would drop a cached close the delta never said reopened.
+  const known = (state: unknown): boolean =>
+    typeof state === "string" && (state.toUpperCase() === "CLOSED" || state.toUpperCase() === "OPEN");
+  if (!changed.every((issue) => isIssue(issue) && known(issue.state))) return fullRead();
 
   const merged = new Map(cache.issues.map((issue) => [issue.number, issue]));
   for (const issue of changed) {

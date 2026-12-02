@@ -2482,8 +2482,11 @@ of the project shares (#115). A warm read asks GitHub's REST issue listing
 last sync, minus a ten-minute margin, merges the ones closed or edited and
 drops the ones reopened; the full 1000-issue read took 8.7 s of
 a 9.7 s frontier read on a large repo, and `--take-one` reads this census too.
-A missing, unreadable or malformed cache, a failed delta, a delta that reaches
-the 1000-issue bound, a reopen that leaves a full census one short, a
+The listing is read a page at a time and stops at the bound rather than
+reading every page first. The cache is scoped to the repository: an unpinned
+read under another `GH_REPO` reads in full. A missing, unreadable or
+malformed cache (a delta row whose state is neither open nor closed
+included), a failed delta, a delta that reaches the 1000-row bound, a reopen that leaves a full census one short, a
 timestamp from the future, or a last full read six hours old all fall back to the
 full read and rewrite the file (write-then-rename, so concurrent loops never
 leave a torn one). Deleting the file is always safe. Linear and Jira projects

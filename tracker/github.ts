@@ -277,6 +277,43 @@ interface GhIssueView {
   comments: (IssueComment & { author?: { login: string } | null })[];
 }
 
+/** Rows per page of the REST listing the closed census's delta reads; GitHub's maximum. */
+const DELTA_PAGE_SIZE = 100;
+
+/**
+ * Issues of any state updated since `since`, from the REST listing, not
+ * `--search`: search answers from an index that lags writes, so a child
+ * closed seconds ago could be missing and its spec staffed in the gap. The
+ * listing reads what the full read reads. It returns pull requests too,
+ * which are dropped here.
+ *
+ * Paged by hand rather than with `--paginate`, which reads every page before
+ * anyone can count them: once the listing reaches the census bound the delta
+ * is no cheaper than the full read it falls back to, so it stops there and
+ * throws, and the caller reads in full (#115).
+ */
+async function readClosedCensusDelta(
+  read: (args: string[]) => Promise<string>,
+  apiRepo: string,
+  since: string,
+  limit: number,
+): Promise<ClosedCensusDeltaIssue[]> {
+  const rows: ClosedCensusDeltaIssue[] = [];
+  const pages = Math.ceil(limit / DELTA_PAGE_SIZE);
+  for (let page = 1; page <= pages; page++) {
+    const listing = JSON.parse(
+      await read(["api", `repos/${apiRepo}/issues?state=all&since=${since}&per_page=${DELTA_PAGE_SIZE}&page=${page}`]),
+    ) as unknown;
+    if (!Array.isArray(listing)) throw new Error("closed-census: the issue listing is not a list");
+    for (const row of listing as { number: number; title: string; body: string | null; state: string; pull_request?: unknown }[]) {
+      if (row.pull_request != null) continue;
+      rows.push({ number: row.number, title: row.title, body: row.body ?? "", state: row.state });
+    }
+    if (listing.length < DELTA_PAGE_SIZE) return rows;
+  }
+  throw new Error(`closed-census: ${limit} or more issues and pull requests changed since ${since}`);
+}
+
 export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   const { repo } = options;
   const pinned = options.pinned ?? true;
@@ -377,25 +414,12 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       if (store === undefined) return full();
       return syncClosedIssues({
         store,
-        scope: pinned ? repo : "",
+        // Unpinned, gh picks the repository from GH_REPO before the checkout's
+        // remote, and the cache sits in the checkout: a run under another
+        // GH_REPO must not read this one's census as its own.
+        scope: pinned ? repo : (process.env.GH_REPO ?? ""),
         full,
-        // The REST listing, not `--search`: search answers from an index that
-        // lags writes, so a child closed seconds ago could be missing and its
-        // spec staffed in the gap. The listing reads what the full read reads.
-        // It returns pull requests too, which the jq drops.
-        delta: async (since) =>
-          (
-            await read([
-              "api",
-              "--paginate",
-              `repos/${apiRepo}/issues?state=all&since=${since}&per_page=100`,
-              "--jq",
-              ".[] | select(.pull_request | not) | {number, title, body: (.body // \"\"), state}",
-            ])
-          )
-            .split("\n")
-            .filter((line) => line.trim() !== "")
-            .map((line) => JSON.parse(line) as ClosedCensusDeltaIssue),
+        delta: (since) => readClosedCensusDelta(read, apiRepo, since, CLOSED_ISSUE_CENSUS_LIMIT),
         limit: CLOSED_ISSUE_CENSUS_LIMIT,
       });
     },

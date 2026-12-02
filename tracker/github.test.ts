@@ -98,18 +98,21 @@ function emulatedGh(seed: Seed) {
         },
       })}`;
     }
-    // The closed census's delta: the REST listing of issues updated since a
-    // time, PRs dropped by the jq, printed one object per line as
-    // `--paginate --jq` does.
-    const listing = group === "api" && verb === "--paginate" ? /^repos\/acme\/widgets\/issues\?state=all&since=(\S+Z)&per_page=100$/.exec(args[2] ?? "") : null;
-    if (group === "api" && verb === "--paginate") {
-      if (listing === null) return fail(`the emulated REST listing cannot read '${args[2]}'`);
+    // The closed census's delta: one page of the REST listing of issues
+    // updated since a time, newest update first, as GitHub returns it.
+    if (group === "api") {
+      const listing = /^repos\/acme\/widgets\/issues\?state=all&since=(\S+Z)&per_page=(\d+)&page=(\d+)$/.exec(verb ?? "");
+      if (listing === null) return fail(`the emulated REST listing cannot read '${verb}'`);
       const since = Date.parse(listing[1]!);
-      return [...issues.values()]
-        .filter((issue) => Date.parse(issue.updatedAt) >= since)
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        .map((issue) => JSON.stringify({ number: issue.number, title: issue.title, body: issue.body, state: issue.state.toLowerCase() }))
-        .join("\n");
+      const size = Number(listing[2]);
+      const page = Number(listing[3]);
+      return JSON.stringify(
+        [...issues.values()]
+          .filter((issue) => Date.parse(issue.updatedAt) >= since)
+          .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+          .slice((page - 1) * size, page * size)
+          .map((issue) => ({ number: issue.number, title: issue.title, body: issue.body, state: issue.state.toLowerCase() })),
+      );
     }
     if (flag(args, "--repo") !== REPO) fail(`not pinned to ${REPO}: ${args.join(" ")}`);
     if (group === "label" && verb === "list") return JSON.stringify([...labels].map((name) => ({ name })));
