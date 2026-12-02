@@ -1971,9 +1971,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       // fresh list reads until its wait ran out (#153).
       const pending = labelWaits.get(root);
       const waiting = pending?.leases.filter((lease) => ids.has(leaseId(lease))) ?? [];
-      if (fresh.length > 0) labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
-      else if (pending !== undefined && waiting.length === 0) labelWaits.delete(root);
-      else if (pending !== undefined && waiting.length < pending.leases.length) labelWaits.set(root, { leases: waiting, until: pending.until });
+      if (fresh.length > 0) {
+        labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
+      } else if (pending !== undefined && waiting.length === 0) {
+        labelWaits.delete(root);
+      } else if (pending !== undefined && waiting.length < pending.leases.length) {
+        // The leases still waiting keep their deadline: a release never extends it.
+        labelWaits.set(root, { leases: waiting, until: pending.until });
+      }
       if (moved) {
         // A lease appeared or moved since the last read: its label was most
         // likely written with it, and a cached list would show the claim as
