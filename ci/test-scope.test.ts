@@ -65,6 +65,16 @@ describe("testScope", () => {
     });
   });
 
+  it("adds a test that imports a module on the way up, without walking up from the test", () => {
+    const scope = testScope(
+      input([change("dashboard/adapter.ts")], {
+        imported: { "dashboard/adapter.ts": ["end-to-end.test.ts"] },
+        named: { "end-to-end.test.ts": ["evals/judge-opencode.sh"] },
+      }),
+    );
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/adapter.ts", "end-to-end.test.ts", ...ALWAYS_RUN] });
+  });
+
   it("stops at an import cycle", () => {
     const scope = testScope(input([change("a/x.ts")], { imported: { "a/x.ts": ["a/y.ts"], "a/y.ts": ["a/x.ts"] } }));
     expect(scope).toEqual({ mode: "affected", related: ["a/x.ts", "a/y.ts", ...ALWAYS_RUN] });
@@ -123,6 +133,11 @@ describe("testScope", () => {
 
   it("ignores journal and learnings, and still runs the guards", () => {
     expect(testScope(input([change("journal/remi/1.md"), change("learnings/x.md")]))).toEqual({ mode: "affected", related: [...ALWAYS_RUN] });
+  });
+
+  it("runs a changed test file without walking up from it", () => {
+    const scope = testScope(input([change("dashboard/a.test.ts")], { named: { "dashboard/a.test.ts": ["dashboard/contracts.ts"], "dashboard/contracts.ts": ["ralph.sh"] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/a.test.ts", ...ALWAYS_RUN] });
   });
 
   it("lists each path once", () => {

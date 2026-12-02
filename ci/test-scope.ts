@@ -82,7 +82,7 @@ const SUITE_SETUP = /^(vitest\.config\.ts|package\.json|bun\.lock|tsconfig(\..+)
 const RUNTIME_MARKDOWN = /(^|\/)\.ralph\/|^(prompts|examples|fixtures)\/|^\.claude\//;
 
 /** A file that runs other files by name: anything it names is reached outside the import graph. */
-const RUNS_BY_NAME = /(\.(sh|py)$|^test-support\/)/;
+const RUNS_BY_NAME = /(\.(sh|py)$|^test-support\/(?!.*\.test\.ts$))/;
 
 const isModule = (path: string): boolean => /\.(ts|tsx)$/.test(path);
 const isTest = (path: string): boolean => path.endsWith(".test.ts");
@@ -102,6 +102,12 @@ export function testScope({ changes, namedBy, importers }: ScopeInput): Scope {
     const shellCss = /^dashboard\/ui\/.*\.css$/.test(path);
     if (!markdown && !shellCss && !isModule(path)) return { mode: "full", reason: `${path} is not TypeScript or Markdown` };
     if (path.startsWith("dashboard/ui/")) SHELL_BUILD.forEach(add);
+
+    // A test file is reached by running it, and nothing imports it.
+    if (isTest(path)) {
+      add(path);
+      continue;
+    }
 
     // Documentation and the shell's stylesheets reach no module: only the
     // tests that read them, unless a script or helper does.
@@ -133,7 +139,13 @@ export function testScope({ changes, namedBy, importers }: ScopeInput): Scope {
         if (isTest(namer)) add(namer);
         else if (isModule(namer)) reach(namer);
       }
-      if (isModule(current)) for (const importer of importers(current)) reach(importer);
+      // A test that imports it runs through vitest's own graph; nothing runs a test by name.
+      if (isModule(current)) {
+        for (const importer of importers(current)) {
+          if (isTest(importer)) add(importer);
+          else reach(importer);
+        }
+      }
     }
   }
 
@@ -173,18 +185,26 @@ function grepTree(needles: string[]): string[] {
 const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 
 /**
- * Files that name `path` by basename, or one of its directories in quotes
- * (`cpSync(join(HARNESS, 'tracker'), ...)`). In TypeScript only code counts:
- * a module that mentions `README.md` in a comment does not read it.
+ * Files whose code names `path`, by how each kind of file names what it runs:
+ *
+ * - a script (`.sh`, `.py`) by repo path (`"${RALPH_HOME}/loop/loop-state.ts"`),
+ *   or by basename from its own directory;
+ * - a test helper by basename, or by a quoted directory it copies whole
+ *   (`cpSync(join(HARNESS, 'tracker'), ...)`);
+ * - TypeScript by basename (`join(HERE, "adapter.ts")`), outside comments: a
+ *   module that mentions `README.md` in a comment does not read it.
  */
 export function namedByInTree(path: string): string[] {
-  const needles = [basename(path)];
-  for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) needles.push(`'${dir}'`, `"${dir}"`);
-  return grepTree(needles).filter((file) => {
+  const name = basename(path);
+  const dirs: string[] = [];
+  for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) dirs.push(`'${dir}'`, `"${dir}"`);
+  return grepTree([name, ...dirs]).filter((file) => {
     if (file === path) return false;
-    if (!isModule(file)) return true;
-    const code = withoutComments(readFileSync(file, "utf8"));
-    return needles.some((needle) => code.includes(needle));
+    const text = readFileSync(file, "utf8");
+    if (/\.(sh|py)$/.test(file)) return text.includes(path) || (dirname(file) === dirname(path) && text.includes(name));
+    const code = isModule(file) ? withoutComments(text) : text;
+    if (file.startsWith("test-support/") && !isTest(file)) return code.includes(name) || dirs.some((dir) => code.includes(dir));
+    return code.includes(name);
   });
 }
 
