@@ -2221,7 +2221,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   reads (sources, GitHub repos, a folder picker that picks nothing), and the
   setup form with its tracker and secrets connectors: each write joins the
   edit log, and what the live flow does through a PR (the roster PR, the
-  setup PR) reads as merged at once. Every other route
+  setup PR) reads as merged at once. Mark read (`POST
+  /api/notifications/read`, #105) is answered on every project: the body is
+  judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
+  the mark joins the edit log in simulated time, so it covers the same alerts
+  at every read and both notification feeds show them read; a mark behind
+  the standing one keeps it, as live. Every other route
   is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once

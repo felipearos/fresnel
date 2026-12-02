@@ -28,6 +28,10 @@
  * expects, until `POST /api/agents/start` puts it on the roster (the
  * dialog asks preflight first; the demo's always passes).
  *
+ * Marking a loop's alerts read is answered on every project (#105): the mark
+ * is one more `DemoEdit`, kept in simulated time so it covers the same alerts
+ * at every read, and folded into the feeds as the mark file live reads.
+ *
  * Browser-safe on purpose: it imports no Node or Bun module, directly or
  * through anything it imports (`browser-safe.test.ts` walks the graph). The
  * clock and the store are injected, so the same router runs under a test.
@@ -42,6 +46,7 @@ import {
   json,
   optionalText,
   parseAgentName,
+  parseMarkRead,
   readBody,
   type DispatchRequest,
   type RestartRequest,
@@ -64,6 +69,7 @@ import {
   type DeleteAgentResult,
   type FolderPickResult,
   type GithubReposView,
+  type MarkReadResult,
   type NotificationsView,
   type OnboardingRefusal,
   type PendingAgentView,
@@ -200,6 +206,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/loops/<loop>/history",
   "GET /api/loops/<loop>/notifications",
   "GET /api/notifications",
+  "POST /api/notifications/read",
   "GET /api/setup",
   "GET /api/sleep",
   "GET /api/agents",
@@ -286,7 +293,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 /** The stored edit, or null when it is not one: as `commandOf`, a field of the wrong type never reaches the world. */
 function editOf(value: unknown): DemoEdit | null {
   if (typeof value !== "object" || value === null) return null;
-  const { kind, at, project, name, path, repo } = value as Record<string, unknown>;
+  const { kind, at, project, name, path, repo, loop, through } = value as Record<string, unknown>;
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || !isText(project)) return null;
   switch (kind) {
     case "add-agent":
@@ -297,6 +304,8 @@ function editOf(value: unknown): DemoEdit | null {
       return isText(path) && (repo === null || isText(repo)) ? { kind, at, project, path, repo } : null;
     case "setup":
       return { kind, at, project };
+    case "mark-read":
+      return isText(loop) && typeof through === "number" && Number.isFinite(through) ? { kind, at, project, loop, through } : null;
     default:
       return null;
   }
@@ -818,15 +827,42 @@ function withCiHealth(facts: DemoProjectFacts, nowMs: number): DemoProjectFacts 
 }
 
 /**
- * Each roster loop's raw notification lines through the live feed parser,
- * merged by the live fold. Nothing has been marked read: marking is a
- * command the demo does not answer.
+ * Each loop's read mark (#105) in one project: the furthest `through`, in
+ * simulated ms. The furthest, not the newest, because the live `markRead`
+ * keeps a standing mark a mark with an earlier `through` would move back.
  */
-function notificationsOf(facts: DemoProjectFacts, generatedAt: string): NotificationsView {
+function readMarksOf(edits: readonly DemoEdit[], project: string): Map<string, number> {
+  const marks = new Map<string, number>();
+  for (const edit of edits) {
+    if (edit.kind !== "mark-read" || edit.project !== project) continue;
+    marks.set(edit.loop, Math.max(marks.get(edit.loop) ?? -Infinity, edit.through));
+  }
+  return marks;
+}
+
+/**
+ * A simulated instant as the ISO a read at `nowMs` stamps it, rounded UP to
+ * the ms: the page sent a stamp `Date` had already truncated, so rounding
+ * down could leave the very alert it marked unread on the next read.
+ */
+const markStampOf = (elapsed: number, nowMs: number, simMs: number): string => new Date(Math.ceil(nowMs - (elapsed - simMs))).toISOString();
+
+/**
+ * Each roster loop's raw notification lines through the live feed parser,
+ * merged by the live fold. A loop's read mark is handed over as the mark
+ * file's text the live adapter reads, stamped at this read (`elapsed` is the
+ * world's simulated ms now), so it covers the same alerts at every read.
+ */
+function notificationsOf(facts: DemoProjectFacts, generatedAt: string, marks: ReadonlyMap<string, number>, elapsed: number, nowMs: number): NotificationsView {
   return mergeFeeds(
-    facts.snapshot.roster.map(({ name }) =>
-      notificationFeed(name, { feed: { state: "read", text: facts.notifications[name] ?? "" }, readMark: { state: "missing" } }),
-    ),
+    facts.snapshot.roster.map(({ name }) => {
+      const through = marks.get(name);
+      const readMark =
+        through === undefined
+          ? ({ state: "missing" } as const)
+          : ({ state: "read", text: JSON.stringify({ version: 1, readThrough: markStampOf(elapsed, nowMs, through) }) } as const);
+      return notificationFeed(name, { feed: { state: "read", text: facts.notifications[name] ?? "" }, readMark });
+    }),
     generatedAt,
   );
 }
@@ -957,6 +993,43 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const appendEdit = (edit: DemoEdit): void => {
     start = { ...start, edits: [...start.edits, edit] };
     saveOrigin(store, start);
+  };
+
+  /** The project's notification feeds at `nowMs`, each loop's read mark folded in. */
+  const feedsOf = (facts: DemoProjectFacts, generatedAt: string, nowMs: number): NotificationsView =>
+    notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), simAt(nowMs), nowMs);
+
+  /**
+   * `POST /api/notifications/read` (#105): the body judged by the live parser,
+   * the loop looked up on the roster as the live `targetFor` does, then the
+   * mark kept as an edit, so it survives a reload and Reset clears it. As the
+   * live `markRead`, a mark at or behind the standing one keeps the standing
+   * one and records nothing new.
+   */
+  const markReadRow = async (facts: DemoProjectFacts, request: Request, nowMs: number): Promise<Response> => {
+    let loop: string;
+    let through: string;
+    try {
+      ({ loop, through } = parseMarkRead(await readBody(request)));
+    } catch (error) {
+      if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
+      throw error;
+    }
+    if (!facts.snapshot.roster.some((entry) => entry.name === loop)) {
+      return json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
+    }
+    reload(nowMs);
+    const id = facts.project.id;
+    const elapsed = simAt(nowMs);
+    // Back onto the world's clock, the inverse of the stamp the page read the alert at.
+    const simThrough = elapsed - (nowMs - Date.parse(through));
+    const standing = readMarksOf(start.edits, id).get(loop);
+    if (standing !== undefined && standing >= simThrough) {
+      return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
+    }
+    if (start.edits.length >= DEMO_MAX_EDITS) return json({ loop, readThrough: through, recorded: false, why: EDITS_FULL } satisfies MarkReadResult);
+    appendEdit({ kind: "mark-read", at: editAt(nowMs), project: id, loop, through: simThrough });
+    return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
   };
 
   /** The project's pending agents now, each named with the add edit that made it pending. */
@@ -1281,6 +1354,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   /** One project-scoped row, answered from that project's facts. */
   const projectRow = async (facts: DemoProjectFacts, row: RouteRow, match: RouteMatch, request: Request, nowMs: number): Promise<Response> => {
     if (row.kind === "command" && row.command === "agent-start") return startAgentRow(facts.project.id, request, nowMs);
+    if (row.kind === "command" && row.command === "mark-read") return markReadRow(facts, request, nowMs);
     if (row.kind === "command") return commandRow(facts, row.command, row.parse, request, nowMs);
     if (PROJECT_EDIT_ROWS.has(`${row.method} ${row.path}`)) return editRow(facts, row, request, nowMs);
     const search = new URL(request.url).searchParams;
@@ -1305,7 +1379,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         // The live route's shape: the page reads `checkout` off the answer.
         return inRoster ? json({ loop, checkout: checkoutOf(facts, loop) }) : noLoop(loop);
       case "/api/notifications":
-        return json(notificationsOf(facts, generatedAt));
+        return json(feedsOf(facts, generatedAt, nowMs));
       case "/api/setup":
         return json(facts.setup satisfies ProjectSetupView);
       case "/api/agents":
@@ -1326,7 +1400,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.
-      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? notificationsOf(facts, generatedAt) : null;
+      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? feedsOf(facts, generatedAt, nowMs) : null;
       if (source === null) return notInDemo();
       const projected = PROJECTIONS[row.projection](source, { loop, search });
       if (projected.found) return json(projected.body);

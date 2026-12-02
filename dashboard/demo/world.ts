@@ -92,7 +92,14 @@ export type DemoEdit =
   | { kind: "remove-agent"; at: number; project: string; name: string }
   | { kind: "start-agent"; at: number; project: string; name: string }
   | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
-  | { kind: "setup"; at: number; project: string };
+  | { kind: "setup"; at: number; project: string }
+  /**
+   * The operator marked `loop`'s alerts read (#105). `through` is SIMULATED ms,
+   * not the ISO the page sent: every read restamps the alerts against the real
+   * clock, so a stored ISO would drift off the alerts it covered. The world
+   * itself ignores it; the router folds it into the notification feeds.
+   */
+  | { kind: "mark-read"; at: number; project: string; loop: string; through: number };
 
 export interface DemoProjectFacts {
   project: ProjectView;
