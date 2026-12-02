@@ -209,15 +209,17 @@ export function Reading({
   const now = reading(presence);
   const Icon = now.tone === "bad" ? CircleAlert : now.tone === "info" ? Activity : TriangleAlert;
   return (
-    <Alert variant={now.tone === "bad" ? "destructive" : "default"} className={cn(compact && "px-3 py-2")}>
+    // minmax(0,1fr): a plain 1fr column grows to its content, so a compact reading's truncate never kicks in.
+    <Alert variant={now.tone === "bad" ? "destructive" : "default"} className={cn(compact && "px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]")}>
       <Icon className={TONE_TEXT[now.tone]} />
       <AlertTitle className="line-clamp-none">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className={TONE_TEXT[now.tone]}>
+        {/* Compact (a card) keeps this to one line, so every card's reading is the same height. */}
+        <div className={cn("flex items-center gap-2", compact ? "min-w-0 overflow-hidden" : "flex-wrap")}>
+          <Badge variant="outline" className={cn(TONE_TEXT[now.tone], compact && "shrink-0")}>
             {now.label}
           </Badge>
           {showPhase && (
-            <span className="text-xs font-normal text-muted-foreground">
+            <span className={cn("text-xs font-normal text-muted-foreground", compact && "min-w-0 truncate")}>
               Phase {presence.phase.index}/{presence.phase.total} · {presence.phase.label}
             </span>
           )}
