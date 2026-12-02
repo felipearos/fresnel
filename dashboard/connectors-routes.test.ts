@@ -276,6 +276,17 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     expect(JSON.parse(recorder.calls[2]!.invocation.input!)).toEqual({ token: TOKEN });
   });
 
+  it("passes Netlify's site on stdin, trimmed, and never the token in the answer (#164)", async () => {
+    const { recorder, handler } = serve(ok({ saved: true, as: "acme-web", configured: false, message: "saved" }));
+    const response = await handler(post("save", { connector: "netlify", token: TOKEN, site: " acme-web " }));
+    expect(JSON.parse(recorder.calls[0]!.invocation.input!)).toEqual({ token: TOKEN, site: "acme-web" });
+    expect(recorder.calls[0]!.invocation.args).toContain("netlify");
+    expect(recorder.calls[0]!.invocation.args.join(" ")).not.toContain(TOKEN);
+    expect(await response.text()).not.toContain(TOKEN);
+    await handler(post("test", { connector: "netlify", token: TOKEN, site: "  " }));
+    expect(JSON.parse(recorder.calls[1]!.invocation.input!)).toEqual({ token: TOKEN });
+  });
+
   it("redacts the retry token a report echoes back, as it does the token (#162)", async () => {
     const RETRY = "bkua_acme_retry_secret";
     const { handler } = serve({ status: 1, stdout: JSON.stringify({ ok: false, message: `Buildkite refused ${RETRY} and ${TOKEN}` }), stderr: "" });
@@ -318,6 +329,8 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     ["a retry token that is not a string", "save", { connector: "buildkite", token: "bkua_short", retryToken: 9 }],
     ["a channel that is not a string", "test", { connector: "slack", token: TOKEN, channel: 5 }],
     ["an over-long channel", "test", { connector: "slack", token: TOKEN, channel: `#${"c".repeat(64)}` }],
+    ["a site that is not a string", "test", { connector: "netlify", token: TOKEN, site: 5 }],
+    ["an over-long site", "save", { connector: "netlify", token: TOKEN, site: "s".repeat(129) }],
     ["a body that is not an object", "test", [TOKEN]],
   ] as const)("refuses %s with a 400 that never echoes the token, running nothing", async (_name, path, body) => {
     const { recorder, handler } = serve(ok({ ok: true, as: "acme-org", message: "" }));

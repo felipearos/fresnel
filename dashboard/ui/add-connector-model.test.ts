@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
+import { NO_VERIFIER, QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
 import { EMPTY_TRACKER } from "./onboarding-model";
 import {
   ALL_SLOTS,
@@ -47,6 +47,11 @@ import {
   BUILDKITE_NOT_CHOSEN,
   slackSettingsFree,
   vercelRequest,
+  EMPTY_NETLIFY,
+  NETLIFY_NEEDS_VERIFIER,
+  netlifyProblems,
+  netlifyRequest,
+  netlifySetupBody,
   ALREADY_CONFIGURED,
   alreadyConfigured,
   EMPTY_POSTHOG,
@@ -500,6 +505,26 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
   const nothing: ProposeProjectResult = { outcome: "refused", why: "nothing to change: the config already says so" };
   const refused: ProposeProjectResult = { outcome: "refused", why: "a settings PR is already open" };
   const failed: ProposeProjectResult = { outcome: "pr-failed", why: "gh pr create failed" };
+
+  it("Netlify: Add while a verifier reads another source, unavailable with no verifier, Disconnect once connected or stored (#164)", () => {
+    expect(card("netlify", notChosen("the verifier does not read Netlify deploys"))).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("netlify", notChosen(NO_VERIFIER))).toMatchObject({ action: "unavailable", reason: NETLIFY_NEEDS_VERIFIER, disconnectable: false });
+    expect(card("netlify", { ...notChosen(NO_VERIFIER), stored: true })).toMatchObject({ action: "unavailable", disconnectable: true });
+    expect(card("netlify", { detail: "the verifier reads Netlify deploys but its token is missing" })).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("netlify", { state: "connected", as: "acme-web" })).toMatchObject({ action: "added", disconnectable: true });
+    expect(addHold({ id: "netlify", state: "connected", detail: `not chosen: ${NO_VERIFIER}` })).toBeNull();
+  });
+
+  it("builds Netlify's body from the token and the site, and its setup PR body (#164)", () => {
+    expect(netlifyProblems(EMPTY_NETLIFY)).toEqual({ token: "Paste a Netlify token.", site: "Name the Netlify site: its id, or its name as in example.netlify.app." });
+    expect(netlifyProblems({ token: "ntok", site: "acme-web" })).toEqual({});
+    expect(netlifyRequest({ token: " ntok ", site: " acme-web " })).toEqual({ connector: "netlify", token: "ntok", site: "acme-web" });
+    expect(netlifyRequest({ token: " ", site: "acme-web" })).toBeNull();
+    expect(netlifyRequest({ token: "ntok", site: "  " })).toBeNull();
+    expect(netlifySetupBody(" acme-web ")).toEqual({ verifierDeploy: { source: "netlify", site: "acme-web" } });
+    // A save that says the verifier does not read the site yet opens that PR.
+    expect(afterTokenSave("Netlify", { saved: true, as: "acme-web", configured: false, message: "" })).toEqual({ kind: "open-pr" });
+  });
 
   it("Vercel: Add with a verifier reading it, unavailable without one, Disconnect once connected or stored", () => {
     expect(card("vercel", { detail: "the verifier reads Vercel deploys but its token is missing" })).toMatchObject({ action: "add", disconnectable: false });

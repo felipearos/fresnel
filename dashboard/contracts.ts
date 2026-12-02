@@ -2665,7 +2665,8 @@ export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
  * What the page posts to test or save a Connector's token; it reaches the CLI
  * on stdin, never argv. `org`/`project` are Sentry's (`project` and `host`
  * PostHog's, #163), `retryToken` Buildkite's optional second token (a secret
- * like `token`), `channel` Slack's.
+ * like `token`), `channel` Slack's, `site` Netlify's (its site id or
+ * `*.netlify.app` name).
  */
 export interface ConnectorTokenRequest {
   token: string;
@@ -2674,6 +2675,7 @@ export interface ConnectorTokenRequest {
   host?: string;
   retryToken?: string;
   channel?: string;
+  site?: string;
 }
 
 /** `POST /api/connectors/test`: whether the vendor took the token, and as whom. */
@@ -3777,7 +3779,8 @@ export type ConnectorConfigEdit =
   | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } }
   | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" }
   | { slack: boolean }
-  | { qodo: boolean };
+  | { qodo: boolean }
+  | { verifierDeploy: { source: "netlify"; site: string } };
 
 /** `POST /api/p/:project/setup/tracker/remove`: whether a stored Linear/Jira credential was on this host to remove. */
 export interface TrackerRemoveResult {
