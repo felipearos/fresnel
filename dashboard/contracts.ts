@@ -2648,11 +2648,17 @@ export const QODO_NO_STEP = "does not mention qodo-review.ts";
 export const STORABLE_CONNECTOR_IDS = ["sentry", "vercel", "buildkite", "slack"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
-/** What the page posts to test or save a Connector's token; it reaches the CLI on stdin, never argv. */
+/**
+ * What the page posts to test or save a Connector's token; it reaches the CLI
+ * on stdin, never argv. `org`/`project` are Sentry's, `retryToken` Buildkite's
+ * optional second token (a secret like `token`), `channel` Slack's.
+ */
 export interface ConnectorTokenRequest {
   token: string;
   org?: string;
   project?: string;
+  retryToken?: string;
+  channel?: string;
 }
 
 /** `POST /api/connectors/test`: whether the vendor took the token, and as whom. */
@@ -3736,9 +3742,11 @@ export interface ProjectEdit {
 export const NOTHING_TO_CHANGE = "nothing to change";
 
 /**
- * `POST /api/settings/connector` (#161): the project's issue tracker or its
- * secrets manager, set on the base branch's `.ralph/config.json` as a PR.
- * Exactly one of the two per edit. `tracker: null` goes back to GitHub
+ * `POST /api/settings/connector` (#161, #162): the project's issue tracker,
+ * its secrets manager, its Slack notifications (the `plugins` list) or its
+ * Qodo review wait (`qodo.enabled`), set on the base branch's
+ * `.ralph/config.json` as a PR. Exactly one of the four per edit; `slack` and
+ * `qodo` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
  * issues; an object is the whole block, as the setup form's `trackerBlock`
  * writes it. `secrets` names the runner and its own keys; the config's
  * `withhold` list is carried over by `project-config`, never sent. Its result
@@ -3751,7 +3759,9 @@ export type ConnectorConfigEdit =
   | { tracker: Record<string, unknown> }
   | { tracker: null; from?: "linear" | "jira" }
   | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } }
-  | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" };
+  | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" }
+  | { slack: boolean }
+  | { qodo: boolean };
 
 /** `POST /api/p/:project/setup/tracker/remove`: whether a stored Linear/Jira credential was on this host to remove. */
 export interface TrackerRemoveResult {

@@ -199,9 +199,15 @@ export function parseStoreResult(verb: StoreVerb, result: ExecResult): Connector
   return failed("printed an unexpected shape");
 }
 
-/** Every string in a result (its message, its `as`), redacted of `token`. */
-function redacted<T extends object>(result: T, token: string): T {
-  return Object.fromEntries(Object.entries(result).map(([key, value]) => [key, typeof value === "string" ? redact(value, token) : value])) as T;
+/**
+ * Every string in a result (its message, its `as`), redacted of every secret
+ * the request carried: the token and Buildkite's retry token alike, since a
+ * vendor error can echo either.
+ */
+function redacted<T extends object>(result: T, request: ConnectorTokenRequest): T {
+  const secrets = [request.token, request.retryToken].filter((secret): secret is string => secret !== undefined && secret !== "");
+  const scrub = (value: string) => secrets.reduce((message, secret) => redact(message, secret), value);
+  return Object.fromEntries(Object.entries(result).map(([key, value]) => [key, typeof value === "string" ? scrub(value) : value])) as T;
 }
 
 export function createConnectorsAdapter(config: ConnectorsAdapterConfig): ConnectorsAdapter {
@@ -227,7 +233,13 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
     const input =
       request === null
         ? undefined
-        : JSON.stringify({ token: request.token, ...(request.org === undefined ? {} : { org: request.org }), ...(request.project === undefined ? {} : { project: request.project }) });
+        : JSON.stringify({
+            token: request.token,
+            ...(request.org === undefined ? {} : { org: request.org }),
+            ...(request.project === undefined ? {} : { project: request.project }),
+            ...(request.retryToken === undefined ? {} : { retryToken: request.retryToken }),
+            ...(request.channel === undefined ? {} : { channel: request.channel }),
+          });
     return exec({ command: bunPath, args, cwd: checkout, env, timeoutMs: CONNECTORS_TIMEOUT_MS, ...(input === undefined ? {} : { input }) });
   };
   return {
@@ -243,8 +255,8 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
       const result = await exec({ command: bunPath, args: [script, ...CONNECTORS_SURFACE.view.args], cwd: checkout, env });
       return parseConnectorsView(result, config.project);
     },
-    test: async (connector, request) => redacted(parseStoreResult("test", await store("test", connector, request)), request.token),
-    save: async (connector, request) => redacted(parseStoreResult("save", await store("save", connector, request)), request.token),
+    test: async (connector, request) => redacted(parseStoreResult("test", await store("test", connector, request)), request),
+    save: async (connector, request) => redacted(parseStoreResult("save", await store("save", connector, request)), request),
     remove: async (connector) => parseStoreResult("remove", await store("remove", connector, null)),
   };
 }
