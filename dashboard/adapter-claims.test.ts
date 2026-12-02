@@ -294,6 +294,37 @@ describe("caching the open-issue list behind the claims", () => {
     expect(world.callsTo("github")).toHaveLength(settled);
   });
 
+  it("stops reading afresh once a lease is gone before its label lands", async () => {
+    const world = adapterWorld("claims-cache-lease-gone-before-label")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    // A TTL far past the test: every fresh read below is the label wait's doing.
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    // rafa's lease is stored with no label yet: the moved lease set reads afresh.
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(2);
+    // Still waiting on the label: the next poll keeps forcing a read.
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(3);
+    // rafa lets the lease go before its label ever lands: the lease set moved again.
+    world.answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]));
+    world.clock.t += 1;
+    await adapter.read();
+    const settled = world.callsTo("github").length;
+    // Nothing is left to wait for: back to the cache, well before LEASE_LABEL_WAIT_MS.
+    world.clock.t += 1;
+    await adapter.read();
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
   it("reads the list afresh after invalidate", async () => {
     const world = adapterWorld("claims-cache-invalidate").answer("github", before);
     const adapter = world.adapter({ issuesTtlMs: TTL });

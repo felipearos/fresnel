@@ -1966,10 +1966,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       leaseIds.set(root, ids);
       const fresh = previous === undefined ? [] : leases.filter((lease) => !previous.has(leaseId(lease)));
       const moved = previous !== undefined && (fresh.length > 0 || previous.size !== ids.size);
-      if (fresh.length > 0) {
-        const waiting = labelWaits.get(root)?.leases.filter((lease) => ids.has(leaseId(lease))) ?? [];
-        labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
-      }
+      // Pruned on every read, not only when a lease appears: a lease rolled
+      // back or released before its label landed would otherwise keep forcing
+      // fresh list reads until its wait ran out (#153).
+      const pending = labelWaits.get(root);
+      const waiting = pending?.leases.filter((lease) => ids.has(leaseId(lease))) ?? [];
+      if (fresh.length > 0) labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
+      else if (pending !== undefined && waiting.length === 0) labelWaits.delete(root);
+      else if (pending !== undefined && waiting.length < pending.leases.length) labelWaits.set(root, { leases: waiting, until: pending.until });
       if (moved) {
         // A lease appeared or moved since the last read: its label was most
         // likely written with it, and a cached list would show the claim as
