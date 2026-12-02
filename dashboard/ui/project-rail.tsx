@@ -297,7 +297,7 @@ function ProjectTile({
           )}
           style={{ backgroundColor: `oklch(0.7 0.11 ${tile.hue} / 0.16)` } as CSSProperties}
         />
-        <span className="relative text-xs font-semibold" style={{ color: `oklch(0.8 0.11 ${tile.hue})` } as CSSProperties}>
+        <span className="relative text-xs font-semibold" style={{ color: `oklch(var(--rail-mark-l) 0.11 ${tile.hue})` } as CSSProperties}>
           {tile.mark}
         </span>
         {/* Asleep, the moon stands where the health dot would: a sleeping project's quiet is the operator's doing. */}
