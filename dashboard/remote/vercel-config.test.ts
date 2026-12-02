@@ -25,6 +25,7 @@ interface VercelConfig {
   buildCommand: string;
   functions: Record<string, unknown>;
   rewrites: { source: string; destination: string }[];
+  headers: { source: string; headers: { key: string; value: string }[] }[];
   ignoreCommand: string;
 }
 
@@ -42,6 +43,29 @@ function rewrite(pathname: string): string | null {
     if (new RegExp(`^${source}$`).test(pathname)) return destination;
   }
   return null;
+}
+
+/** The `Cache-Control` value `vercel.json` sets on `pathname`, or `null` when no header rule matches. */
+function cacheControl(pathname: string): string | null {
+  for (const { source, headers } of config.headers) {
+    if (!new RegExp(`^${source}$`).test(pathname)) continue;
+    const header = headers.find(({ key }) => key.toLowerCase() === "cache-control");
+    if (header !== undefined) return header.value;
+  }
+  return null;
+}
+
+/**
+ * The shell's production build, run once for every test that walks it: a
+ * build takes the better part of a minute on a loaded host.
+ */
+type Output = Rolldown.RolldownOutput["output"][number];
+let shellBuild: Promise<Output[]> | null = null;
+function shellOutputs(): Promise<Output[]> {
+  shellBuild ??= build({ ...shellBuildConfig(), logLevel: "silent" }).then((result) =>
+    (Array.isArray(result) ? result : [result as Rolldown.RolldownOutput]).flatMap((r): Output[] => r.output),
+  );
+  return shellBuild;
 }
 
 describe("vercel.json", () => {
@@ -102,6 +126,27 @@ describe("vercel.json", () => {
     expect(rewrite("/usage-report")).toBeNull();
     expect(rewrite("/intake-abc123.js")).toBeNull();
   });
+
+  it("has no path-to-regexp params in the header sources either", () => {
+    for (const { source } of config.headers) expect(source).not.toMatch(/:\w/);
+  });
+
+  // The shell is split into chunks loaded on demand (#119): each one the
+  // build emits must be cached for good, as the local server does
+  // (`dashboard/server.ts`), or a screen opened later revalidates every time.
+  it("serves every hashed artifact the build emits as immutable, and never the document", async () => {
+    const outputs = await shellOutputs();
+    const assets = outputs.map((output) => `/${output.fileName}`).filter((path) => path !== "/index.html");
+    // A split build: the entry and at least one chunk loaded on demand.
+    expect(outputs.filter((output) => output.type === "chunk" && !output.isEntry).length).toBeGreaterThanOrEqual(1);
+    for (const path of assets) expect(cacheControl(path), path).toBe("public, max-age=31536000, immutable");
+    expect(cacheControl("/index.html")).toBeNull();
+    expect(cacheControl("/")).toBeNull();
+    expect(cacheControl("/p/acme-app/settings")).toBeNull();
+    expect(cacheControl("/api/p/acme-app/api/loops")).toBeNull();
+    // A static file without a hash is not promised to never change.
+    expect(cacheControl("/favicon.svg")).toBeNull();
+  });
 });
 
 /**
@@ -152,8 +197,7 @@ describe("vercel.json ignoreCommand pathspecs", () => {
   // without redeploying it. It walks the JS modules only: Tailwind's scan of
   // the whole repo for class names is not followed, as it was not before.
   it("covers every repo file Vite bundles into the shell", async () => {
-    const result = await build({ ...shellBuildConfig(), logLevel: "silent" });
-    const outputs = (Array.isArray(result) ? result : [result as Rolldown.RolldownOutput]).flatMap((r) => r.output);
+    const outputs = await shellOutputs();
     const files = new Set<string>();
     for (const output of outputs) {
       if (output.type !== "chunk") continue;
