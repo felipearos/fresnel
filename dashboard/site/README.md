@@ -36,5 +36,6 @@ vercel link --yes --project fresnel-factory
 vercel deploy --prod
 ```
 
-`vercel.json` redirects the demo's old paths (`/factory`, `/p/...`), which
+`vercel.json` redirects the demo's old paths (`/factory`, `/p/...` and the
+shell's other top-level pages, as in `dashboard/routes.ts`), which
 lived on this domain before the landing page, to the demo.

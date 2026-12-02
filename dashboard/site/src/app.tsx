@@ -417,10 +417,6 @@ function Judgment() {
           );
         })}
       </div>
-      <p className="mt-6 text-[15px] text-muted-foreground">
-        Plus <span className="font-mono text-accent-ink">clerk</span>, which files reports from a Slack channel as
-        tracker issues for a person to confirm.
-      </p>
     </section>
   );
 }
