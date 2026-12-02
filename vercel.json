@@ -16,5 +16,5 @@
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     }
   ],
-  "ignoreCommand": "sh dashboard/remote/vercel-ignore.sh"
+  "git": { "deploymentEnabled": false }
 }
