@@ -273,9 +273,10 @@ last list is kept for up to 5 min while the claims' `github` source still reads
 since the last read, so a loop's own claim shows its label at once. A lease
 is stored before its label, so while a new lease's label has not shown yet
 every poll reads the list afresh, for up to `LEASE_LABEL_WAIT_MS` (60 s) from
-when that lease was first seen or until that lease is gone; each lease has its
-own deadline, so a later claim never extends an earlier one's wait; not while the list is failing, when the failed
-refresh's backoff decides the next read and the wait resumes once one works. A
+when that lease was first seen or until that lease is gone; not while the list
+is failing, when the failed refresh's backoff decides the next read and the
+wait resumes once one works. Each lease has its own deadline, so a later claim
+never extends an earlier one's wait. A
 malformed list is refused before it is kept. A request after a write never
 joins a snapshot read that began before it. That takes the issue list off a
 warm read's critical path but not below 200 ms: the per-loop reads
