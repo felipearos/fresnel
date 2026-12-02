@@ -4,15 +4,15 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { fixtureGitEnv } from "./test-git-env";
-import { scratchDir } from "./test-scratch";
-import { subprocessSuite } from "./test-timeouts";
+import { fixtureGitEnv } from "../test-support/test-git-env";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
-// At the root, not beside .buildkite/upload.sh: vitest's `**/*.test.ts` skips
+// In ci/, not beside .buildkite/upload.sh: vitest's `**/*.test.ts` skips
 // dot-directories, so a suite in .buildkite/ would never run.
 subprocessSuite("bash running .buildkite/upload.sh against a fixture repo and a fake buildkite-agent");
 
-const SCRIPT = join(import.meta.dirname, ".buildkite", "upload.sh");
+const SCRIPT = join(import.meta.dirname, "..", ".buildkite", "upload.sh");
 
 /** A repo whose last commit touches `files`, with a fake `buildkite-agent` that logs its calls. */
 function fixture(files: string[]): { repo: string; log: string; env: NodeJS.ProcessEnv } {
