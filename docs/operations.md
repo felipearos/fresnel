@@ -3460,6 +3460,23 @@ A successful executor exit does not prove its changes correct: review the diff
 and run appropriate checks. Exit 2 means unavailable, 3 invalid usage/lineup,
 and 4 an error or timeout; inspect partial work before retrying.
 
+A runner account's usage limit is remembered for an hour (#78). When a run
+fails with a runner-sourced `usage-limit` signal (the runner's own error, never
+the model's prose or a tool's output), that call still exits 4, and
+[runner-limit.ts](../runner-limit.ts) writes a mark keyed by the runner and its
+account home: `CODEX_HOME` (default `~/.codex`) for codex, `CLAUDE_CONFIG_DIR`
+(default `~/.claude`) for claude, each resolved with `readlink -f`, and the
+runner name alone for opencode. While the mark lasts, `delegate.sh`'s preflight
+prints `delegate: <runner> usage limit until <time>` and exits 2 without
+starting the executor, so a limit that lasts weeks costs one failed call an
+hour instead of one per slice. Another account of the same runner is not
+affected. The marks live in one per-host JSON file,
+`RALPH_RUNNER_LIMIT_FILE` (default
+`${XDG_STATE_HOME:-~/.local/state}/ralph/runner-limits.json`), because one
+account serves loops on several projects. A missing, unreadable or malformed
+file, or a mark in the past, means no limit; deleting the file clears every
+mark. The runner's own reset time is not parsed yet.
+
 Each round runs under a time budget ([executor-budget.ts](../executor-budget.ts)):
 25 minutes by default (`RALPH_DELEGATE_TIMEOUT`, in seconds), or what the
 brief declares on a `Budget: 1800s` / `Budget: 30m` line, held between 2 minutes

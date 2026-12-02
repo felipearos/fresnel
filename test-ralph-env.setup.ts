@@ -13,7 +13,9 @@
  *
  * `RALPH_FINDINGS_RECORD` is then pointed into a per-file scratch directory, so
  * no `promoteFinding` in a suite, nor a child it spawns, reads or writes the
- * host's real `~/.ralph/findings.json`.
+ * host's real `~/.ralph/findings.json`. `XDG_STATE_HOME` and
+ * `RALPH_RUNNER_LIMIT_FILE` get the same treatment, for the runner
+ * usage-limit marks (#78).
  */
 import { join } from "node:path";
 
@@ -37,3 +39,10 @@ process.env.RALPH_FINDINGS_RECORD = join(fileScratchDir("ralph-test-findings-"),
 // units there, nor stop a live loop's. A test of the systemd path re-enables
 // it explicitly, with fake `systemd-run` and `systemctl` on its PATH.
 process.env.RALPH_LOOP_SCOPE = "off";
+// The runner usage-limit marks (#78) are per host, and a live mark there would
+// make any suite's `delegate.sh` degrade to exit 2 for an hour. Both knobs,
+// because the sandbox trial (`trial-sandbox.ts`) drops every `RALPH_*`
+// variable but passes `XDG_STATE_HOME` through to the default path.
+const stateHome = fileScratchDir("ralph-test-state-");
+process.env.XDG_STATE_HOME = stateHome;
+process.env.RALPH_RUNNER_LIMIT_FILE = join(stateHome, "ralph", "runner-limits.json");

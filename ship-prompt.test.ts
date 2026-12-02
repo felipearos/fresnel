@@ -140,7 +140,7 @@ describe("a pr-medic's recovery turns", () => {
   // cap, after a missing sigil — must send it to the medic prompt's handover
   // or blocked path, and never to the coder's mergeability check and enqueue.
   const MEDIC = readFileSync(join(import.meta.dirname, "prompts", "pr-medic.md"), "utf8");
-  const OUTCOMES = ["green", "red", "no-checks", "head-mismatch", "merged", "closed", "dequeued", "rounds-exhausted", "timeout", "unreadable"];
+  const OUTCOMES = ["green", "red", "no-checks", "head-mismatch", "merged", "closed", "dequeued", "rounds-exhausted", "timeout", "unreadable", "conflicting", "missing-check"];
   /** Wording that would send a session to merge, enqueue or wait on a merge. */
   const MERGING = /AWAIT_PR \S+ merge|ci\|merge|gh pr merge|@mergifyio|check mergeability|and enqueue|re-queue|requeue|draft the PR/i;
 
@@ -149,6 +149,16 @@ describe("a pr-medic's recovery turns", () => {
     expect(step).not.toMatch(MERGING);
     // And it always ends the session with something the medic's prompt offers.
     expect(step).toMatch(/<ralph>DONE<\/ralph>|§5\.7/);
+  });
+
+  it("sends the coder to rebase a conflicting PR, and to compare a stale required list", () => {
+    const conflicting = nextStep({ outcome: "conflicting", pr: "7" }, 1, 4);
+    expect(conflicting).toContain("rebase");
+    expect(conflicting).toContain("AWAIT_PR 7 ci");
+    const missing = nextStep({ outcome: "missing-check", pr: "7" }, 1, 4);
+    expect(missing).toContain("requiredChecks");
+    expect(missing).toContain("<ralph>RETRY_LATER</ralph>");
+    expect(missing).toContain("restart");
   });
 
   it("merges directly and reads a dequeued wait as a merge that did not land (mergeMethod: direct)", () => {
