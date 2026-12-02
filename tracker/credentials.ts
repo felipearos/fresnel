@@ -16,7 +16,7 @@
  * A missing file is an answer, not a failure: the project is "not connected",
  * which the supervisor waits on the way it waits on an unreachable tracker.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -99,4 +99,25 @@ export function writeCredential(
   chmodSync(partial, 0o600);
   renameSync(partial, path);
   return path;
+}
+
+/**
+ * Delete a project's credential: the dashboard's "remove" for its tracker
+ * connector. Idempotent, so a second click (or a file someone already
+ * deleted by hand) is success with `removed: false`; any other fs error
+ * throws, since a credential that stayed on disk is not one the operator
+ * removed.
+ */
+export function removeCredential(
+  projectId: string,
+  env: Record<string, string | undefined> = process.env,
+): { removed: boolean } {
+  const path = credentialPath(projectId, env);
+  try {
+    rmSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { removed: false };
+    throw error;
+  }
+  return { removed: true };
 }

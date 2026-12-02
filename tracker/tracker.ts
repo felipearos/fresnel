@@ -31,8 +31,9 @@
  *   bun tracker.ts url <n>
  *   bun tracker.ts connect-test             stdin: {kind, token…, team|project?}; prints what the token can see
  *   bun tracker.ts connect-save --project <id>   stdin: the credential; writes it 0600 on this host
+ *   bun tracker.ts connect-remove --project <id> deletes that credential; {"ok":true,"removed":…}
  *
- * The two connect commands are the dashboard's Tracker connector (#338). They
+ * The connect commands are the dashboard's Tracker connector (#338). They
  * read the token from stdin, so it is in no argv and no log, and they need no
  * project checkout: the connector runs them before the project has a tracker.
  *
@@ -61,7 +62,7 @@ import { recordSpeedEvent, type RecordFields, type SpeedKind } from "../loop/spe
 import { loadProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { testConnection, parseConnectRequest } from "./connect";
-import { credentialProblem, writeCredential, type TrackerCredential } from "./credentials";
+import { credentialProblem, removeCredential, writeCredential, type TrackerCredential } from "./credentials";
 import { createTracker } from "./index";
 import { TrackerIssueNotFoundError, TrackerUnavailableError, type Tracker } from "./types";
 
@@ -81,7 +82,8 @@ const USAGE = `usage:
   tracker.ts pr-ref <n> [--criteria]
   tracker.ts url <n>
   tracker.ts connect-test < request.json
-  tracker.ts connect-save --project <id> < credential.json`;
+  tracker.ts connect-save --project <id> < credential.json
+  tracker.ts connect-remove --project <id>`;
 
 export interface CliDeps {
   /** The project's tracker; built from the checkout's config when omitted. */
@@ -459,6 +461,14 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         }
         const path = writeCredential(project, credential as TrackerCredential, deps.env ?? process.env);
         out(JSON.stringify({ ok: true, path }));
+        return EXIT.ok;
+      }
+      case "connect-remove": {
+        const project = takeFlag(args, "--project");
+        onlyPositional(args, 0, "connect-remove takes --project <id>");
+        if (project === undefined) throw new UsageError("connect-remove needs --project <id>");
+        const { removed } = removeCredential(project, deps.env ?? process.env);
+        out(JSON.stringify({ ok: true, removed }));
         return EXIT.ok;
       }
       default:

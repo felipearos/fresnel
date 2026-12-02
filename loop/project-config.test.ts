@@ -14,7 +14,7 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -1205,6 +1205,63 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(garbled.stderr).toMatch(/^project-config: /);
 
     expect(run(root, "--set-project", "--role", "triager", "--at", "base").status).toBe(2);
+  });
+
+  it("editConnectors sets a linear tracker block at the end, and replaces it in its place", () => {
+    const linear = { kind: "linear", team: "AND", workspace: "exampleorg" };
+    const added = editConnectors(loggdText, { tracker: linear });
+    expect(JSON.parse(added)).toEqual({ ...LOGGD, tracker: linear });
+    expect(Object.keys(JSON.parse(added)).at(-1)).toBe("tracker");
+    const jira = { kind: "jira", site: "example.atlassian.net", project: "OA" };
+    const replaced = JSON.parse(editConnectors(added, { tracker: jira }));
+    expect(replaced.tracker).toEqual(jira);
+    expect(Object.keys(replaced)).toEqual(Object.keys(JSON.parse(added)));
+  });
+
+  it("editConnectors removes the tracker block on null, falling back to GitHub issues", () => {
+    const withTracker = `${JSON.stringify({ ...LOGGD, tracker: { kind: "linear", team: "AND", workspace: "exampleorg" } }, null, 2)}\n`;
+    const removed = editConnectors(withTracker, { tracker: null });
+    expect(JSON.parse(removed)).toEqual(LOGGD);
+    expect(parseProjectConfig(removed).tracker).toEqual({ kind: "github" });
+  });
+
+  it("editConnectors switches doppler to none, keeping withhold and dropping project and config", () => {
+    const edited = JSON.parse(editConnectors(loggdText, { secrets: { runner: "none" } }));
+    expect(edited.secrets).toEqual({ runner: "none", withhold: LOGGD.secrets.withhold });
+    expect({ ...edited, secrets: LOGGD.secrets }).toEqual(LOGGD);
+  });
+
+  it("editConnectors switches none to doppler, keeping withhold", () => {
+    const none = editConnectors(loggdText, { secrets: { runner: "none" } });
+    const edited = JSON.parse(editConnectors(none, { secrets: { runner: "doppler", project: "acme-web", config: "prd" } }));
+    expect(edited.secrets).toEqual({ runner: "doppler", project: "acme-web", config: "prd", withhold: LOGGD.secrets.withhold });
+  });
+
+  it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets; got {}");
+    expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
+    expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
+      "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
+    );
+    expect(() => editConnectors(loggdText, { secrets: { runner: "none", project: "x" } })).toThrow("unknown key 'secrets.project' for runner 'none'");
+  });
+
+  it("--set-connector prints the ref's config with the stdin values, and refuses a bad edit", () => {
+    const root = repoAt(LOGGD);
+    const set = (input: string, ...args: string[]) =>
+      spawnSync(bun, [cli, "--set-connector", ...args], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
+    const values = { tracker: { kind: "linear", team: "AND", workspace: "exampleorg" }, secrets: { runner: "none" } };
+    const edited = set(JSON.stringify(values), "--at", "base");
+    expect(edited.status).toBe(0);
+    expect(edited.stdout).toBe(editConnectors(loggdText, values));
+
+    const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets; refused 'owner'");
+
+    expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });
 
   it("--add-loop refuses a ref whose config names no loops", () => {
