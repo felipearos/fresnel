@@ -9,9 +9,14 @@
 # test step, keeps those builds out of the test step's concurrency group,
 # where each one used to wait for a full suite ahead of it just to exit.
 #
-# Pull requests and merge-queue branches always upload: their check is
-# required. A commit without a parent always uploads: there is nothing to
-# diff against.
+# Only `main` ever skips. Pull requests and merge-queue branches always
+# upload: their check is required. A commit without a parent always uploads:
+# there is nothing to diff against.
+#
+# Only HEAD~1..HEAD is diffed. Should a code commit's build be superseded by
+# a journal push before it runs, main's newest tree goes green untested; the
+# merge queue already tested that code before it landed (README: skip and
+# cancel superseded builds).
 set -euo pipefail
 
 if [ "${BUILDKITE_PULL_REQUEST:-false}" = "false" ] && [ "${BUILDKITE_BRANCH:-}" = "main" ] \
@@ -21,4 +26,4 @@ if [ "${BUILDKITE_PULL_REQUEST:-false}" = "false" ] && [ "${BUILDKITE_BRANCH:-}"
   exit 0
 fi
 
-buildkite-agent pipeline upload
+buildkite-agent pipeline upload .buildkite/pipeline.yml

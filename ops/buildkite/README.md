@@ -26,6 +26,10 @@ systemctl --user enable --now software-factory-buildkite-agent
 journalctl --user -u software-factory-buildkite-agent -f
 ```
 
+To change the service, copy the new unit over the installed one (it may be a
+copy, not the link above), then `systemctl --user daemon-reload` and restart
+the service between builds: a restart cancels the job running on it.
+
 Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
 
 ## Buildkite settings that matter

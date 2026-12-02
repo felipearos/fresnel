@@ -25,6 +25,9 @@ Environment=BUILDKITE_AGENT_TAGS=queue=software-factory,os=linux,arch=x86_64
 # Two agents, one suite: the test step's concurrency group still runs one suite
 # at a time, and the second agent takes the 4-second pipeline uploads, which
 # with one agent waited behind a whole suite before a build could even start.
+# Each agent has its own checkout and node_modules under BUILDKITE_BUILD_PATH;
+# a suite may land on either. Any heavy step on this queue must join the test
+# step's concurrency group, or it runs beside the suite.
 Environment=BUILDKITE_AGENT_SPAWN=2
 Environment=BUILDKITE_BUILD_PATH=%h/.local/share/software-factory-buildkite/builds
 Environment=BUILDKITE_GIT_MIRRORS_PATH=%h/.local/share/software-factory-buildkite/git-mirrors
