@@ -1,7 +1,7 @@
 /**
  * The project rail: the narrow column at the sidebar's left edge. The All
  * projects floor sits at the top; every project below is a lettered tile with
- * its health dot and a square per agent; the ones with nothing running are
+ * its health dot and a dot per agent; the ones with nothing running are
  * dimmed below a rule; adding a project is the last tile. The view comes from
  * `project-rail-model.ts`.
  *
@@ -86,7 +86,7 @@ const TONE_DOT: Record<HealthTone, string> = {
   neutral: "bg-muted-foreground",
 };
 
-/** The floor's agent colours, at the size of a rail square. */
+/** The floor's agent colours, at the size of a rail mark. */
 const MARK_LOOK: Record<AgentState, string> = {
   working: "bg-factory",
   waiting: "bg-factory-wait/80",
@@ -96,7 +96,7 @@ const MARK_LOOK: Record<AgentState, string> = {
   down: "ring-1 ring-inset ring-muted-foreground/50",
 };
 
-/** A rail entry: a square button with the active bar, and its hover text to the right. */
+/** A rail entry: a rounded button with the active bar, and its hover text to the right. */
 function RailItem({
   label,
   active,
@@ -143,14 +143,14 @@ function RailItem({
       aria-current={active ? "page" : undefined}
       className={cn(
         "group/tile relative flex w-full flex-col items-center gap-1 py-1 outline-none",
-        dim && "opacity-45 hover:opacity-100",
+        dim && "opacity-45 hover:opacity-100 focus-visible:opacity-100",
         disabled && "cursor-not-allowed opacity-45",
       )}
     >
       {active && <span aria-hidden className="absolute top-3 left-0 h-5 w-1 rounded-r-full bg-sidebar-foreground" />}
       <span
         className={cn(
-          "relative flex size-9 items-center justify-center rounded-lg bg-sidebar-accent/60 text-sidebar-foreground/80 transition-[background-color,border-radius,color]",
+          "relative flex size-9 items-center justify-center rounded-lg bg-sidebar-accent/60 text-sidebar-foreground/80 transition-colors",
           dashed && "border border-dashed border-sidebar-foreground/30 bg-transparent",
           "group-hover/tile:bg-sidebar-accent group-hover/tile:text-sidebar-foreground group-focus-visible/tile:ring-[3px] group-focus-visible/tile:ring-sidebar-ring/50",
           active && "bg-sidebar-accent text-sidebar-foreground ring-1 ring-sidebar-foreground/20",
@@ -282,15 +282,19 @@ function ProjectTile({
               {tile.agents.map((state, index) => (
                 <span key={index} className={cn("block size-1 rounded-full", MARK_LOOK[state])} />
               ))}
-              {tile.more > 0 && <span className="ml-px text-[9px] leading-none text-muted-foreground">+</span>}
+              {tile.more > 0 && <span className="ml-px text-xs leading-none text-muted-foreground">+</span>}
             </span>
           )
         }
       >
-        {/* The hue tells projects apart; lightness and chroma are one for all, like a label's text. */}
+        {/* The hue tells projects apart; lightness and chroma are one for all, like a label's text. The
+            tint is faint at rest and full on hover or when open, so it does not hide those states. */}
         <span
           aria-hidden
-          className="absolute inset-0 rounded-lg"
+          className={cn(
+            "absolute inset-0 rounded-lg opacity-60 transition-opacity group-hover/tile:opacity-100",
+            tile.active && "opacity-100",
+          )}
           style={{ backgroundColor: `oklch(0.7 0.11 ${tile.hue} / 0.16)` } as CSSProperties}
         />
         <span className="relative text-xs font-semibold" style={{ color: `oklch(0.8 0.11 ${tile.hue})` } as CSSProperties}>
@@ -378,11 +382,11 @@ export function ProjectRail({
       >
         <LayoutGrid className="size-4" />
       </RailItem>
-      <span aria-hidden className="my-1 h-px w-6 shrink-0 rounded-full bg-sidebar-border" />
+      <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-sidebar-border" />
       {view.live.map((tile) => (
         <ProjectTile key={tile.id} tile={tile} go={travel} pages={pages} />
       ))}
-      {view.dormant.length > 0 && <span aria-hidden className="my-1 h-px w-6 shrink-0 rounded-full bg-sidebar-border" />}
+      {view.dormant.length > 0 && <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-sidebar-border" />}
       {view.dormant.map((tile) => (
         <ProjectTile key={tile.id} tile={tile} go={travel} pages={pages} dim />
       ))}
@@ -394,7 +398,7 @@ export function ProjectRail({
           ) : (
             <span className="flex items-center gap-2">
               Add project
-              <kbd className="rounded border px-1 font-mono text-xs opacity-70">{ADD_PROJECT_KEY}</kbd>
+              <kbd className="rounded-sm bg-background/20 px-1 font-sans text-xs uppercase">{ADD_PROJECT_KEY}</kbd>
             </span>
           )
         }
