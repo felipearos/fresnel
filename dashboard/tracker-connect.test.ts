@@ -5,7 +5,11 @@
  * told back. The token must reach `tracker/tracker.ts` on stdin and nowhere else: not
  * argv, not a response, not an error message.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { scratchDir } from "../test-support/test-scratch";
 
 import type { ExecResult, Invocation } from "./control-adapter";
 import type { ProjectView } from "./contracts";
@@ -19,13 +23,18 @@ const PROJECT: ProjectView = { id: "acme-backoffice", path: "/work/acme-backoffi
 const REGISTRY = { file: "/dev/null", readOnly: false, list: () => [], add: () => ({}), remove: () => false } as unknown as ProjectRegistry;
 
 /** A `tracker/tracker.ts` that answers each connect command from `answers`, recording every call. */
-function connector(answers: { test?: object | string; save?: object | string } = {}) {
+function connector(answers: { test?: object | string; save?: object | string; remove?: object | string } = {}, project: ProjectView = PROJECT) {
   const calls: Invocation[] = [];
   const exec = async (invocation: Invocation): Promise<ExecResult> => {
     calls.push(invocation);
     const command = invocation.args[1];
-    const answer = command === "connect-test" ? answers.test : answers.save;
-    const fallback = command === "connect-test" ? { ok: true, kind: "linear", user: "faros", workspace: "exampleorg", options: [{ key: "AND", name: "Example" }] } : { ok: true, path: "/cfg/x.json" };
+    const answer = command === "connect-test" ? answers.test : command === "connect-remove" ? answers.remove : answers.save;
+    const fallback =
+      command === "connect-test"
+        ? { ok: true, kind: "linear", user: "faros", workspace: "exampleorg", options: [{ key: "AND", name: "Example" }] }
+        : command === "connect-remove"
+          ? { ok: true, removed: true }
+          : { ok: true, path: "/cfg/x.json" };
     const body = answer ?? fallback;
     return typeof body === "string" ? { status: 1, stdout: "", stderr: body } : { status: (body as { ok?: boolean }).ok ? 0 : 1, stdout: `${JSON.stringify(body)}\n`, stderr: "" };
   };
@@ -33,9 +42,9 @@ function connector(answers: { test?: object | string; save?: object | string } =
   const onboarding = createOnboarding({ adapter, registry: REGISTRY });
   const post = async (path: string, body: unknown) => {
     const response = await handleSetupRoute(
-      new Request(`http://127.0.0.1/api/p/${PROJECT.id}${path}`, { method: "POST", body: JSON.stringify(body) }),
+      new Request(`http://127.0.0.1/api/p/${project.id}${path}`, { method: "POST", body: JSON.stringify(body) }),
       path,
-      PROJECT,
+      project,
       onboarding,
     );
     return { status: response!.status, text: await response!.text() };
@@ -83,8 +92,20 @@ describe("the Tracker connector", () => {
     expect(calls).toEqual([]);
   });
 
+  /** A project whose checkout config holds `config` (a string verbatim), or none at all when it is undefined. */
+  const checkout = (config?: object | string): ProjectView => {
+    const path = scratchDir("tracker-remove-");
+    if (config !== undefined) {
+      mkdirSync(join(path, ".ralph"), { recursive: true });
+      writeFileSync(join(path, ".ralph", "config.json"), typeof config === "string" ? config : JSON.stringify(config));
+    }
+    return { ...PROJECT, path };
+  };
+  const OFF = { baseBranch: "main" };
+
   it("saves only after the tracker accepts the token again, under the project's id", async () => {
-    const { calls, post } = connector();
+    // A config naming no tracker (the Connectors page): the one-credential guard holds, so no --replace.
+    const { calls, post } = connector({}, checkout(OFF));
     const response = await post("/api/setup/tracker/save", { kind: "linear", apiKey: TOKEN, team: "AND" });
     expect(response.status).toBe(200);
     expect(JSON.parse(response.text)).toEqual({ saved: true });
@@ -92,6 +113,20 @@ describe("the Tracker connector", () => {
     // Only the credential is stored: not the team, which belongs in the config.
     expect(JSON.parse(calls[1]!.input!)).toEqual({ kind: "linear", apiKey: TOKEN });
     expect(response.text).not.toContain(TOKEN);
+  });
+
+  it("lets setup (no checkout config yet) replace a stored tracker of the other kind", async () => {
+    const { calls, post } = connector({}, checkout());
+    const response = await post("/api/setup/tracker/save", { kind: "linear", apiKey: TOKEN, team: "AND" });
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-test"], ["connect-save", "--project", "acme-backoffice", "--replace"]]);
+  });
+
+  it("keeps the guard when the checkout config exists but cannot be read", async () => {
+    const { calls, post } = connector({}, checkout("{ not json"));
+    const response = await post("/api/setup/tracker/save", { kind: "linear", apiKey: TOKEN, team: "AND" });
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-test"], ["connect-save", "--project", "acme-backoffice"]]);
   });
 
   it("saves nothing when the token fails its test", async () => {
@@ -108,6 +143,63 @@ describe("the Tracker connector", () => {
     expect(response.status).toBe(502);
     expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerUnavailable" });
     expect(response.text).not.toContain(TOKEN);
+  });
+
+  it("refuses to remove the credential while the project's checkout still reads Linear or Jira", async () => {
+    for (const [kind, name] of [["linear", "Linear"], ["jira", "Jira"]] as const) {
+      const { calls, post } = connector({}, checkout({ ...OFF, tracker: { kind } }));
+      const response = await post("/api/setup/tracker/remove", {});
+      expect(response.status).toBe(422);
+      expect(JSON.parse(response.text)).toEqual({
+        error: "TrackerRefused",
+        message: `the project's checkout still reads ${name}: pull its base branch and restart the loops, then Disconnect again`,
+      });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("keeps the credential when the checkout config cannot be read", async () => {
+    const { calls, post } = connector({}, checkout("{ not json"));
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(422);
+    expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerRefused", message: expect.stringContaining("stored credential is kept") });
+    expect(calls).toEqual([]);
+  });
+
+  it("removes the stored credential through tracker.ts connect-remove, under the project's id (#161)", async () => {
+    const { calls, post } = connector({}, checkout({ ...OFF, tracker: { kind: "github" } }));
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text)).toEqual({ removed: true });
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-remove", "--project", "acme-backoffice"]]);
+  });
+
+  it("removes the stored credential in setup, when the checkout has no config for a loop to read", async () => {
+    const { calls, post } = connector({}, checkout());
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-remove", "--project", "acme-backoffice"]]);
+  });
+
+  it("says when there was no credential to remove", async () => {
+    const { post } = connector({ remove: { ok: true, removed: false } }, checkout(OFF));
+    expect(JSON.parse((await post("/api/setup/tracker/remove", {})).text)).toEqual({ removed: false });
+  });
+
+  it("reports a remove tracker.ts did not answer as unavailable", async () => {
+    const { post } = connector({ remove: "tracker: cannot find module" }, checkout(OFF));
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(502);
+    expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerUnavailable" });
+  });
+
+  it("answers the remove only on POST", async () => {
+    const { calls } = connector();
+    const adapter = createOnboardingAdapter({ cliDir: "/harness", bunPath: "/usr/bin/bun", env: {}, exec: async () => ({ status: 0, stdout: "", stderr: "" }) });
+    const onboarding = createOnboarding({ adapter, registry: REGISTRY });
+    const response = await handleSetupRoute(new Request("http://127.0.0.1/x", { method: "GET" }), "/api/setup/tracker/remove", PROJECT, onboarding);
+    expect(response!.status).toBe(405);
+    expect(calls).toEqual([]);
   });
 
   it("answers only POST", async () => {

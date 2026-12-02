@@ -212,12 +212,6 @@ export interface SetupForm {
 /** The secrets runners the form offers, each one the harness runs (`ralph.sh`'s `RALPH_SECRETS_RUNNER`). */
 export type SecretsChoice = "none" | "dotenv" | "doppler";
 
-export const SECRETS_CHOICES: readonly { runner: SecretsChoice; label: string }[] = [
-  { runner: "none", label: "None" },
-  { runner: "dotenv", label: "Dotenv file" },
-  { runner: "doppler", label: "Doppler" },
-];
-
 const secretsOf = (config: Record<string, unknown>): Record<string, unknown> | null =>
   typeof config.secrets === "object" && config.secrets !== null && !Array.isArray(config.secrets)
     ? (config.secrets as Record<string, unknown>)
@@ -378,17 +372,6 @@ export function configFromForm(
     ...(tracker === null ? {} : { tracker }),
   };
 }
-
-/**
- * The trackers the connector offers, in the order it shows them. A `local`
- * tracker (felipearos/ralph#527) is a file a trial sandbox writes on the host,
- * not somewhere an operator keeps tickets, so it is never one of them.
- */
-export const TRACKER_KINDS: readonly { kind: TrackerDraft["kind"]; label: string }[] = [
-  { kind: "github", label: "GitHub issues" },
-  { kind: "linear", label: "Linear" },
-  { kind: "jira", label: "Jira" },
-];
 
 /**
  * The Tracker connector's state (felipearos/ralph#338): which tracker holds

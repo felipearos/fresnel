@@ -382,7 +382,10 @@ the fix. Loops & merging groups what runs before a loop opens its PR (the
 gates, as chips with an editor behind **Edit**) and before it merges: **Wait
 for CI checks**, a tick list of the checks the base branch reported, or
 **Merge when the gates pass**, which is the acknowledgement an empty
-`requiredChecks` needs. Linear and Jira **Connect** in one step (tested, then
+`requiredChecks` needs. Tracker and Secrets are lists of connector cards
+(`ui/setup-connectors.tsx`); the chosen card opens the same form the Add
+connector modal draws (`ui/connector-forms.tsx`), and Local is shown, never
+chosen. Linear and Jira **Connect** in one step (tested, then
 the token saved on this host); a single team or project is picked for you.
 Secrets offers the root's dotenv files, marked by whether git ignores them, or
 Doppler, through the host's own `doppler login`. The candidate is checked a
@@ -604,6 +607,45 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
   (≤ 4096 characters), else 400. A refused token or a CLI failure is a 200
   `{ ok: false, message }`; no response ever holds the token. Local only.
+- `POST /api/settings/connector` `{ tracker: <block> | null }` or
+  `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
+  — `ProposeProjectResult` (#161): propose the project's issue tracker
+  (`null` is GitHub issues) or secrets manager as a config PR, exactly one
+  per request (else 400). Validated by `project-config --set-connector --at
+  origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
+  carried over there, never set), pushed and linked again like `/api/settings/project`;
+  an edit the base branch already resolves to is refused "nothing to change".
+  Local only.
+- `POST /api/setup/tracker/remove` — `TrackerRemoveResult` `{ removed }`
+  (#161): deletes the project's stored Linear/Jira credential from this host
+  through `tracker/tracker.ts connect-remove --project <id>`; `removed` is
+  false when there was none. Takes no token. Local only, POST only.
+
+  The Connectors page's Add connector modal connects and disconnects Linear,
+  Jira and Doppler through these two routes, drawing the same cards and forms
+  as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
+  credential on Connect, then open the setup PR writing the tracker block;
+  Doppler opens the PR writing the secrets runner. Disconnect opens the PR
+  taking the block out (`{ tracker: null, from: "linear" | "jira" }` or
+  `{ secrets: { runner: "none" }, from: "doppler" }`); `from` names the card
+  clicked, so a stale card (the base branch moved Linear → Jira, or Doppler →
+  dotenv, since the page loaded) is refused with "reload the Connectors page"
+  rather than taking out the new one. For Linear and Jira an opened or
+  already open PR keeps the stored credential, since running loops still read
+  the tracker until it merges and they restart; only when that PR is refused
+  as nothing to change (the base branch reads no Linear or Jira tracker) does
+  Disconnect ask to remove the credential, and the remove route refuses too
+  while the project's checkout config still names Linear or Jira (pull the
+  base branch and restart the loops first) or cannot be read. Any other
+  refusal or failure keeps it. A chosen card that is not connected
+  (credential missing, Doppler signed out) shows Disconnect beside Add, and so
+  does a Linear or Jira the config no longer names whose credential is still
+  stored (`stored: true` on the connector), so a leftover token can be
+  removed. A stored credential of one tracker, chosen or not (a setup PR still
+  open), holds the other's Add, and `tracker.ts connect-save` refuses to
+  overwrite it with the other kind. Project setup, while the checkout has no
+  `.ralph/config.json` for a loop to read, may switch it: its save passes
+  `connect-save --replace`, and Disconnect removes the credential there.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs

@@ -39,6 +39,7 @@ import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord,
 import { SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
 import type {
   ConfigChanges,
+  ConnectorConfigEdit,
   Env,
   Liveness,
   LoopRole,
@@ -86,6 +87,7 @@ export const AGENT_SURFACE = {
     setVerifier: "--set-verifier",
     setSentinel: "--set-sentinel",
     setProject: "--set-project",
+    setConnector: "--set-connector",
     connectVerifier: "--connect-verifier",
     connectSentinel: "--connect-sentinel",
     disconnectSentinel: "--disconnect-sentinel",
@@ -337,6 +339,14 @@ export interface AgentProjectConfig {
    * them, never every agent path.
    */
   worktreeSetup: WorktreeSetupStepConfig[];
+  /**
+   * The config's `tracker` and `secrets` blocks as `project-config --json`
+   * resolves them (defaults filled), or null when not an object. Optional and
+   * never a reason to fail the read: only a Connectors edit (#161) reads them,
+   * to refuse one that changes nothing.
+   */
+  tracker?: Record<string, unknown> | null;
+  secrets?: Record<string, unknown> | null;
 }
 
 /**
@@ -443,6 +453,8 @@ export interface AgentsAdapter {
   sentinelIssues(): Promise<Read<SentinelIssuesView>>;
   /** The config file at `ref` with `displayName` and/or `baseBranch` set to `values`, validated. */
   editProject(values: ProjectConfigEdit, ref: string): Promise<Read<string>>;
+  /** The config file at `ref` with its `tracker` or `secrets` block set from `values` (#161), validated. */
+  editConnectors(values: ConnectorConfigEdit, ref: string): Promise<Read<string>>;
   /**
    * A project settings PR's branch: `key` names the change itself (a hash of
    * the edited values), so the same Save finds its own open PR again, and
@@ -912,6 +924,8 @@ export function parseAgentConfig(result: ExecResult): Read<AgentProjectConfig> {
       requiredChecks: narrowStrings(value.requiredChecks),
       refuseFiles: narrowStrings(value.refuseFiles),
       worktreeSetup: narrowWorktreeSetup(value.worktreeSetup),
+      tracker: isRecord(value.tracker) ? value.tracker : null,
+      secrets: isRecord(value.secrets) ? value.secrets : null,
     },
   };
 }
@@ -1371,6 +1385,10 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     ...bun([surface.config.setProject, surface.config.at, ref]),
     input: JSON.stringify(values),
   });
+  const connectorEditInvocation = (values: ConnectorConfigEdit, ref: string): Invocation => ({
+    ...bun([surface.config.setConnector, surface.config.at, ref]),
+    input: JSON.stringify(values),
+  });
   const supervisorsInvocation = (): Invocation => ({
     command: bunPath,
     args: [join(cliDir, surface.supervisors.script), ...surface.supervisors.args],
@@ -1483,6 +1501,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     },
     sentinelIssues: async () => parseSentinelIssues(await run(sentinelIssuesInvocation())),
     editProject: async (values, ref) => parseRosterEdit(await run(projectEditInvocation(values, ref))),
+    editConnectors: async (values, ref) => parseRosterEdit(await run(connectorEditInvocation(values, ref))),
     projectBranch: (key, stamp) => `${projectPrefix(key)}${stamp}`,
     projectPr: async (repo, key) => {
       const listed = parsePrs(await run(gh([...surface.gh.openPrList, "--repo", repo])));

@@ -3,17 +3,35 @@
  * catalog, searched by name and filtered by Slot, and for Sentry a form that
  * tests the token, stores it in the host connector store and, when the
  * project's config does not yet read Sentry, opens the sentinel setup PR. A
- * connected Sentry card disconnects the same two ways back. Every decision is
- * in `add-connector-model.ts`; this file only draws.
+ * connected Sentry card disconnects the same two ways back.
  *
- * The token lives in this component's state only: it is cleared after a
- * successful save and when the dialog closes, and never drawn back into the
- * page except as the password input's value.
+ * Linear, Jira and Doppler (#161) connect through the same cards and forms
+ * project setup draws (`connector-forms.tsx`): Linear and Jira store their
+ * credential on Connect, then open the setup PR writing the tracker block;
+ * Doppler opens the PR writing the secrets runner. Their Disconnect opens the
+ * PR taking the block back out; for Linear and Jira the stored credential
+ * stays while the loops may still read it, and is removed by a Disconnect
+ * once the base branch reads no Linear or Jira tracker. Every decision is in
+ * `add-connector-model.ts`; this file only draws.
+ *
+ * A token lives in its form's state only, never drawn back into the page
+ * except as the password input's value. Sentry's is cleared after a
+ * successful save; a Linear or Jira token stays in the form's draft until the
+ * dialog closes, since a team pick re-tests with it, and is sent nowhere but
+ * the tracker test and save routes.
  */
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 
-import type { ConnectorRemoveResult, ConnectorSaveResult, ConnectorTestResult, ConnectorsView, RulesSaveResult } from "../contracts";
+import type {
+  ConnectorRemoveResult,
+  ConnectorSaveResult,
+  ConnectorTestResult,
+  ConnectorsView,
+  ProposeProjectResult,
+  RulesSaveResult,
+  TrackerRemoveResult,
+} from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -22,8 +40,16 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   ALL_SLOTS,
+  dopplerDisconnectBody,
   EMPTY_SENTRY,
-  NOT_ADDABLE,
+  trackerDisconnectBody,
+  configNotice,
+  dopplerConnectBody,
+  dopplerDisconnectNotice,
+  trackerConnectBody,
+  trackerCredentialFree,
+  trackerDisconnectNotice,
+  configSettled,
   SENTINEL_DISCONNECT_BODY,
   addedCount,
   afterSave,
@@ -45,12 +71,16 @@ import {
 } from "./add-connector-model";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
+import { ConnectorTile, DopplerConnect, TrackerConnect, type DopplerScope } from "./connector-forms";
 import { ConnectorMark } from "./connector-marks";
+import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
 import type { SaveNotice } from "./rules-save-model";
 import { SaveBanner } from "./rules-ui";
 import { useSentinel } from "./use-reads";
 
 const SENTINEL_ROUTE = "/api/agents/sentinel";
+const CONNECTOR_ROUTE = "/api/settings/connector";
+const TRACKER_REMOVE_ROUTE = "/api/setup/tracker/remove";
 
 function Field({
   id,
@@ -238,15 +268,131 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
   );
 }
 
+/** The heading and Back button over a connect form. */
+function FormHead({ id, title, onBack }: { id: string; title: string; onBack: () => void }) {
+  return (
+    <div className="flex items-center gap-2">
+      <ConnectorMark id={id} className="size-5 shrink-0" />
+      <h3 className="text-sm font-medium">{title}</h3>
+      <Button size="sm" variant="ghost" className="ml-auto" onClick={onBack}>
+        Back
+      </Button>
+    </div>
+  );
+}
+
 /**
- * A connected Sentry card's Disconnect: confirmed inline, then the sentinel
- * switched off and, only once that PR is opened, the stored token removed. A
- * refused switch-off keeps the token, so an enabled sentinel never loses it.
+ * The Linear or Jira form: setup's own TrackerConnect, which stores the
+ * credential on Connect, then the setup PR writing the tracker block once a
+ * team or project and its states are picked.
  */
-function Disconnect({ onChanged, onNotice }: { onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
+function TrackerAdd({ kind, name, onBack, onChanged }: { kind: "linear" | "jira"; name: string; onBack: () => void; onChanged: () => void }) {
+  const propose = useCommand(CONNECTOR_ROUTE);
+  const [draft, setDraft] = useState<TrackerDraft>({ ...EMPTY_TRACKER, kind });
+  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [done, setDone] = useState(false);
+  const hold = trackerHold(draft, saved);
+
+  const open = async () => {
+    if (trackerHold(draft, saved) !== null) return;
+    const result = await propose.send<ProposeProjectResult>(trackerConnectBody(draft));
+    if (!result.ok || result.value === null) {
+      if (!result.ok && result.error.kind === "Aborted") return;
+      const why = result.ok ? "the server answered nothing" : noticeText(result.error);
+      setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
+      return;
+    }
+    setNotice(configNotice(name, result.value, { stored: true }));
+    if (configSettled(result.value)) setDone(true);
+    onChanged();
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id={kind} title={`Connect ${name}`} onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          <TrackerConnect kind={kind} draft={draft} onDraft={setDraft} saved={saved} onSaved={setSaved} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={hold !== null || propose.disabled || propose.pending} title={hold !== null ? `First ${hold}.` : (propose.why ?? undefined)} onClick={open}>
+              {propose.pending ? "Opening…" : "Open setup PR"}
+            </Button>
+            <LocalOnlyNote route={CONNECTOR_ROUTE} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The Doppler form: setup's own DopplerConnect, then the setup PR running the loops under it. */
+function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  const propose = useCommand(CONNECTOR_ROUTE);
+  const [scope, setScope] = useState<DopplerScope>({ project: "", config: "" });
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [done, setDone] = useState(false);
+  const body = dopplerConnectBody(scope);
+
+  const open = async () => {
+    if (body === null) return;
+    const result = await propose.send<ProposeProjectResult>(body);
+    if (!result.ok || result.value === null) {
+      if (!result.ok && result.error.kind === "Aborted") return;
+      setNotice({ tone: "bad", text: `The setup PR was not opened: ${result.ok ? "the server answered nothing" : noticeText(result.error)}` });
+      return;
+    }
+    setNotice(configNotice("Doppler", result.value, { stored: false }));
+    if (configSettled(result.value)) setDone(true);
+    onChanged();
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id="doppler" title="Connect Doppler" onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          <DopplerConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              disabled={body === null || propose.disabled || propose.pending}
+              title={body === null ? "First pick the Doppler project and config." : (propose.why ?? undefined)}
+              onClick={open}
+            >
+              {propose.pending ? "Opening…" : "Open setup PR"}
+            </Button>
+            <LocalOnlyNote route={CONNECTOR_ROUTE} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What the inline confirm asks before each Disconnect. */
+const CONFIRM: Record<string, string> = {
+  sentry: "Remove the token and switch the sentinel off?",
+  linear: "Open the PR taking Linear out?",
+  jira: "Open the PR taking Jira out?",
+  doppler: "Open the PR taking Doppler out of the project config?",
+};
+
+/**
+ * A connected card's Disconnect, confirmed inline. Sentry: the sentinel
+ * switched off and, only once that PR is opened, the stored token removed; a
+ * refused switch-off keeps the token, so an enabled sentinel never loses it.
+ * Linear and Jira: the config PR taking the tracker out, keeping the stored
+ * credential while it is open; only when the base branch already reads no
+ * Linear or Jira tracker is the credential removed. Doppler: the PR alone,
+ * there is no token.
+ */
+function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
   const [confirming, setConfirming] = useState(false);
-  const run = async () => {
+  const sentry = async () => {
     const off = await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE);
     const result = off.ok ? off.value : null;
     if (!switchedOff(result)) {
@@ -255,6 +401,25 @@ function Disconnect({ onChanged, onNotice }: { onChanged: () => void; onNotice: 
       const removed = await remove.send<ConnectorRemoveResult>({ connector: "sentry" });
       onNotice(disconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
     }
+  };
+  const tracker = async (from: "linear" | "jira") => {
+    const out = await remove.send<ProposeProjectResult>(trackerDisconnectBody(from), {}, CONNECTOR_ROUTE);
+    const result = out.ok ? out.value : null;
+    if (!trackerCredentialFree(result)) {
+      onNotice(trackerDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
+      return;
+    }
+    const removed = await remove.send<TrackerRemoveResult>({}, {}, TRACKER_REMOVE_ROUTE);
+    onNotice(trackerDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+  };
+  const doppler = async () => {
+    const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
+    onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
+  };
+  const run = async () => {
+    if (card.id === "sentry") await sentry();
+    else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
+    else if (card.id === "doppler") await doppler();
     setConfirming(false);
     onChanged();
   };
@@ -267,7 +432,7 @@ function Disconnect({ onChanged, onNotice }: { onChanged: () => void; onNotice: 
   }
   return (
     <span className="flex items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">Remove the token and switch the sentinel off?</span>
+      <span className="text-xs text-muted-foreground">{CONFIRM[card.id] ?? `Disconnect ${card.name}?`}</span>
       <Button size="sm" variant="destructive" disabled={remove.pending} onClick={run}>
         {remove.pending ? "Disconnecting…" : "Disconnect"}
       </Button>
@@ -280,41 +445,41 @@ function Disconnect({ onChanged, onNotice }: { onChanged: () => void; onNotice: 
 
 function CardRow({ card, onAdd, onChanged, onNotice }: { card: AppCard; onAdd: () => void; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2.5">
-      <ConnectorMark id={card.id} className="size-5 shrink-0" />
-      <span className="flex flex-col">
-        <span className="text-sm">{card.name}</span>
-        <span className="text-xs text-muted-foreground">{card.slotTitle}</span>
-      </span>
-      <span className="ml-auto flex items-center gap-2">
-        {card.action === "added" && (
-          <Badge variant="secondary" className="text-[11px]">
-            Added
-          </Badge>
-        )}
-        {card.action === "added" && card.disconnectable && <Disconnect onChanged={onChanged} onNotice={onNotice} />}
-        {card.action === "builtin" && (
-          <Badge variant="outline" className="text-[11px]">
-            Built in
-          </Badge>
-        )}
-        {card.action === "add" && (
-          <Button size="sm" variant="outline" onClick={onAdd}>
-            <Plus className="size-3.5" />
-            Add
-          </Button>
-        )}
-        {card.action === "unavailable" && (
-          // A disabled button takes no hover: the title sits on the wrapper so the reason still shows.
-          <span title={NOT_ADDABLE}>
-            <Button size="sm" variant="outline" disabled>
+    <ConnectorTile
+      id={card.id}
+      name={card.name}
+      slotTitle={card.slotTitle}
+      action={
+        <>
+          {card.action === "added" && (
+            <Badge variant="secondary" className="text-[11px]">
+              Added
+            </Badge>
+          )}
+          {card.disconnectable && <Disconnect card={card} onChanged={onChanged} onNotice={onNotice} />}
+          {card.action === "builtin" && (
+            <Badge variant="outline" className="text-[11px]">
+              Built in
+            </Badge>
+          )}
+          {card.action === "add" && (
+            <Button size="sm" variant="outline" onClick={onAdd}>
               <Plus className="size-3.5" />
               Add
             </Button>
-          </span>
-        )}
-      </span>
-    </li>
+          )}
+          {card.action === "unavailable" && (
+            // A disabled button takes no hover: the title sits on the wrapper so the reason still shows.
+            <span title={card.reason}>
+              <Button size="sm" variant="outline" disabled>
+                <Plus className="size-3.5" />
+                Add
+              </Button>
+            </span>
+          )}
+        </>
+      }
+    />
   );
 }
 
@@ -322,7 +487,9 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
   const [search, setSearch] = useState("");
   const [slot, setSlot] = useState(ALL_SLOTS);
   // Which form shows in place of the cards; remounted on each open so a closed dialog keeps no token.
-  const [adding, setAdding] = useState<string | null>(null);
+  // The card's name rides along, so a form titles itself from the catalog, not a guess.
+  const [adding, setAdding] = useState<{ id: string; name: string } | null>(null);
+  const trackerKind = adding?.id === "linear" ? "linear" : adding?.id === "jira" ? "jira" : null;
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const cards = filterCards(appCards(view), search, slot);
   const chips = slotChips(view);
@@ -347,8 +514,12 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
           </DialogTitle>
           <DialogDescription>A Connector's token is stored on this host; its project settings land through a setup PR.</DialogDescription>
         </DialogHeader>
-        {adding === "sentry" ? (
+        {adding?.id === "sentry" ? (
           <SentryConnect onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding !== null && trackerKind !== null ? (
+          <TrackerAdd key={trackerKind} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "doppler" ? (
+          <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : (
           <div className="space-y-4">
             {notice !== null && <SaveBanner notice={notice} />}
@@ -368,7 +539,7 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
             ) : (
               <ul className="space-y-2">
                 {cards.map((card) => (
-                  <CardRow key={`${card.slot}/${card.id}`} card={card} onAdd={() => setAdding(card.id)} onChanged={refresh} onNotice={setNotice} />
+                  <CardRow key={`${card.slot}/${card.id}`} card={card} onAdd={() => setAdding({ id: card.id, name: card.name })} onChanged={refresh} onNotice={setNotice} />
                 ))}
               </ul>
             )}

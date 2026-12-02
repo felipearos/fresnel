@@ -10,10 +10,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createConnectorsAdapter } from "./connectors-adapter";
-import { coderRoster, type ConnectorsView, type ConnectorTestResult, type RuntimeSnapshot } from "./contracts";
+import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type ConnectorTestResult, type RuntimeSnapshot } from "./contracts";
 import type { Answer } from "./recording-executor";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
+import { appCards, trackerSwitchHold } from "./ui/add-connector-model";
 
 const HARNESS = "/opt/ralph";
 const ROOT = "/home/dev/acme";
@@ -154,6 +155,37 @@ describe("GET /api/connectors", () => {
     expect(view.slots[0]!.connectors.map((connector) => connector.id)).toEqual(["github"]);
     expect(view.problems).toEqual(["the dotenv file is missing", "connectors.ts printed a malformed connector in slot tracker (entry 2) and left it out"]);
     expect(JSON.stringify(view)).not.toContain("acme-planted-connector");
+  });
+
+  // A tracker the config does not choose whose credential is still stored:
+  // the card keeps its Disconnect and holds the other tracker's Connect.
+  const storedJira = (stored: unknown) => ({
+    ...REPORT,
+    slots: [
+      {
+        id: "tracker",
+        title: "Tracker",
+        connectors: [
+          { id: "linear", slot: "tracker", name: "Linear", builtin: false, state: "not-connected", as: null, detail: `${NOT_CHOSEN_PREFIX}no credential` },
+          { id: "jira", slot: "tracker", name: "Jira", builtin: false, state: "not-connected", as: null, detail: `${NOT_CHOSEN_PREFIX}the config names no tracker`, stored },
+        ],
+      },
+    ],
+  });
+
+  it("keeps a stored-not-chosen tracker's stored flag, so its card can disconnect and hold the switch", async () => {
+    const { handler } = serve(ok(storedJira(true)));
+    const view = (await (await handler(request())).json()) as ConnectorsView;
+    expect(view.slots[0]!.connectors.find((connector) => connector.id === "jira")).toMatchObject({ stored: true });
+    expect(appCards(view).find((card) => card.id === "jira")!.disconnectable).toBe(true);
+    expect(trackerSwitchHold("linear", view)).toMatch(/Remove the stored Jira credential first/);
+  });
+
+  it.each([["the string \"true\"", "true"], ["a number", 1], ["false", false]])("drops a stored flag that is %s", async (_name, stored) => {
+    const { handler } = serve(ok(storedJira(stored)));
+    const view = (await (await handler(request())).json()) as ConnectorsView;
+    expect(view.slots[0]!.connectors.find((connector) => connector.id === "jira")).not.toHaveProperty("stored");
+    expect(trackerSwitchHold("linear", view)).toBeNull();
   });
 
   it("refuses anything but GET with a 405 and runs nothing", async () => {

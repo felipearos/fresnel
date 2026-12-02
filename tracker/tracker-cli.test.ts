@@ -11,6 +11,8 @@ import { FakeThrottle, createFakeTracker, type FakeTrackerOptions } from "./fake
 import { CommandError } from "./command";
 import { createGithubTracker } from "./github";
 import { TrackerUnavailableError } from "./types";
+import { writeCredential } from "./credentials";
+import { scratchDir } from "../test-support/test-scratch";
 import { RateLimitedError } from "../frontier/github-rate-limit";
 import type { RecordFields, SpeedKind } from "../loop/speed";
 
@@ -570,5 +572,33 @@ describe("tracker.ts blocked park hand-off (#776)", () => {
     expect(pushed).toHaveLength(1);
     expect(pushed[0]).toContain("high");
     expect(err.some((line) => line.includes("could not be parked"))).toBe(true);
+  });
+});
+
+describe("tracker.ts connect-remove", () => {
+  const remove = (argv: string[], env: Record<string, string>) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    return main(argv, { out: (line) => out.push(line), err: (line) => err.push(line), env }).then((status) => ({ status, out, err }));
+  };
+
+  it("deletes the project's credential, and says removed: false when there was none", async () => {
+    const env = { XDG_CONFIG_HOME: scratchDir("connect-remove-") };
+    const path = writeCredential("acme-backoffice", { kind: "linear", apiKey: "lin_api_x" }, env);
+    const first = await remove(["connect-remove", "--project", "acme-backoffice"], env);
+    expect(first.status).toBe(EXIT.ok);
+    expect(first.out).toEqual([JSON.stringify({ ok: true, removed: true })]);
+    expect(existsSync(path)).toBe(false);
+    const again = await remove(["connect-remove", "--project", "acme-backoffice"], env);
+    expect(again.status).toBe(EXIT.ok);
+    expect(again.out).toEqual([JSON.stringify({ ok: true, removed: false })]);
+  });
+
+  it("is a usage error without --project or with a positional argument", async () => {
+    const env = { XDG_CONFIG_HOME: scratchDir("connect-remove-") };
+    const missing = await remove(["connect-remove"], env);
+    expect(missing.status).toBe(EXIT.usage);
+    expect(missing.err.join("\n")).toContain("connect-remove needs --project <id>");
+    expect((await remove(["connect-remove", "--project", "p", "extra"], env)).status).toBe(EXIT.usage);
   });
 });
