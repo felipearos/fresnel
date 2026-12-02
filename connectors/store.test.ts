@@ -15,7 +15,10 @@ import { seedOf } from "../reporter/contract";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { BUILDKITE_TOKEN_ENV } from "./status";
 import {
+  STORABLE_CONNECTORS,
   connectorForSecret,
   legacySlackSettingsPath,
   readStoredFile,
@@ -273,6 +276,11 @@ describe("connectors/store CLI core", () => {
 });
 
 describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => {
+  it("spells each role secret's name as its own module does (the store keeps its imports few)", () => {
+    expect(STORABLE_CONNECTORS.vercel.token).toBe(VERCEL_TOKEN_ENV);
+    expect(STORABLE_CONNECTORS.buildkite.token).toBe(BUILDKITE_TOKEN_ENV);
+  });
+
   it("tests and saves a Vercel token against the project's verifier", async () => {
     const env = scratchEnv();
     const { calls, fetcher } = vendors();

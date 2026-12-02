@@ -2701,8 +2701,8 @@ bun ~/ralph/connectors/store.ts remove <connector> --project <id>
 host instead of the secrets manager, in
 `~/.config/ralph/connectors/<project>/<connector>.json` (mode 0600; a looser
 file is refused). Each stored field stands in for one role secret: Sentry's
-`token` for `RALPH_SENTINEL_SENTRY_TOKEN`, Vercel's for
-`RALPH_VERIFIER_VERCEL_TOKEN`, Buildkite's `token` and `retryToken` for
+`token` for `RALPH_SENTINEL_SENTRY_TOKEN`, Vercel's for the verifier's
+Vercel token, Buildkite's `token` and `retryToken` for
 `RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
 for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
 `save` keeps it: Sentry with the sentinel's own check (refusing one that can

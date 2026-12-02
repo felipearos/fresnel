@@ -27,18 +27,21 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, sta
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { Buildkite, checkRetryToken, checkToken as checkBuildkiteToken, pipelineFromChecks } from "../ci/bk-log";
 import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
 import type { Fetch } from "../reporter/types";
 import { checkToken, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
-import { VERCEL_TOKEN_ENV, vercelCheck } from "../verifier/credentials";
 
 type Env = Record<string, string | undefined>;
 
 /** The Slack plugin's bot token, as the loops are handed it. */
 export const SLACK_TOKEN_ENV = "RALPH_SLACK_BOT_TOKEN";
-// Spelled here rather than imported from `connectors/status.ts`, which imports this module.
+// Spelled here rather than imported: `connectors/status.ts` imports this
+// module, and `secrets/read.ts` loads it on every absent role secret, so its
+// static imports stay the few the store itself needs. The vendor checks
+// (`ci/bk-log.ts`, `verifier/credentials.ts`) are loaded by the CLI's
+// checkers only, when a token is tested.
+const VERCEL_TOKEN_ENV = "RALPH_VERIFIER_VERCEL_TOKEN";
 const BUILDKITE_READ_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
 const BUILDKITE_RETRY_TOKEN_ENV = "RALPH_BUILDKITE_RETRY_TOKEN";
 
@@ -414,6 +417,7 @@ async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): P
   if (rules === null || !rules.enabled || rules.deploy.source !== "vercel") {
     return refused("the project's verifier does not read Vercel deploys; set it up on the Agents page first");
   }
+  const { vercelCheck } = await import("../verifier/credentials");
   const check = await vercelCheck(rules, input.token, deps.fetcher ?? fetch);
   const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
   if (check.code !== 0) return refused(message);
@@ -421,6 +425,7 @@ async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): P
 }
 
 async function checkBuildkite(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  const { Buildkite, checkRetryToken, checkToken: checkBuildkiteToken, pipelineFromChecks } = await import("../ci/bk-log");
   const fetcher = deps.fetcher ?? fetch;
   const retryToken = input.retryToken?.trim() ?? "";
   let which = "read";

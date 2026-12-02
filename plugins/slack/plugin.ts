@@ -42,7 +42,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync } from "node:fs";
-import { legacySlackSettingsPath, readStoredFile, SLACK_TOKEN_ENV, storedTokenPath, writeStored } from "../../connectors/store";
+import { legacySlackSettingsPath, readStoredFile, storedTokenPath, writeStored } from "../../connectors/store";
 import { currentProjectId } from "../../loop/project-id";
 import { projectRoot } from "../../loop/paths";
 import { keyedProjectTracker } from "../../tracker/project";
@@ -111,7 +111,8 @@ const LOAD_DEPS: LoadDeps = { writeStored, rename: renameSync };
 export function loadSettings(projectId: string, env: Env = process.env, deps: LoadDeps = LOAD_DEPS): Settings | string {
   const settings = storedOrMigrated(projectId, env, deps);
   if (typeof settings === "string") return settings;
-  const token = env[SLACK_TOKEN_ENV]?.trim() ?? "";
+  // Spelled out, not `env[SLACK_TOKEN_ENV]`: the docs check (end-to-end.test.ts) finds a read by its name.
+  const token = env.RALPH_SLACK_BOT_TOKEN?.trim() ?? "";
   return token === "" ? settings : { ...settings, token };
 }
 
