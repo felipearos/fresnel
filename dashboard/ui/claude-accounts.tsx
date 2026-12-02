@@ -340,7 +340,7 @@ function AssignmentRow({
     setSaid(answer !== null && answer.ok ? { ok: true, text: "Undone" } : answer);
   };
   const picked = isPicked(form);
-  // A short local time: the full one is the line's title, and the Accounts tab says how long is left.
+  // A short time in the global zone: the full one is the line's title, and the Accounts tab says how long is left.
   const current = state === null ? null : choiceLine(state.choice, (iso) => tf.time(iso));
   const disabled = command.disabled || command.pending;
   const options = accountOptions(accounts, loop, { project: view.project, self: state, detected: view.detected, now });

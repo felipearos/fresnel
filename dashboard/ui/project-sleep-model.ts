@@ -10,7 +10,7 @@ import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
 import { EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
 import { browserTimeZone } from "./host-settings-model";
 import type { Read } from "./query-reads";
-import { timeFormat } from "./time-format";
+import { timeFormat, type TimeFormat } from "./time-format";
 
 /** What the confirmation says before a sleep: the one thing an operator must know first. */
 export const SLEEP_EXPLANATION =
@@ -28,8 +28,11 @@ export type SleepState =
 export type FormatInstant = (iso: string) => string;
 
 // The fallback when no page formatter is passed: the browser's own zone,
-// through the one formatter (#135). Pages pass their global-zone `tf.stamp`.
-const localTime: FormatInstant = (iso) => timeFormat(browserTimeZone()).stamp(iso);
+// through the one formatter (#135). The app always passes the page's
+// global-zone `tf.stamp`; this serves only a caller that does not. Built once,
+// on first use rather than at import, so importing never touches Intl.
+let cached: TimeFormat | null = null;
+const localTime: FormatInstant = (iso) => (cached ??= timeFormat(browserTimeZone())).stamp(iso);
 
 /** "Asleep since <time> — <why>", the why left out when none was given. */
 export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant = localTime): string {

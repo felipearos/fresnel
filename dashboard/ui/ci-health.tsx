@@ -49,7 +49,7 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
   </div>
 );
 
-/** A timestamp as a local date-time, with the raw instant in the title. */
+/** A timestamp in the global Time zone setting, with the raw instant in the title. */
 function When({ at }: { at: string }) {
   const tf = useTimeFormat();
   return (

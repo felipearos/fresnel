@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { timeFormat } from "./time-format";
+import { calendarDay, timeFormat } from "./time-format";
 
 // ICU writes a narrow or thin no-break space before AM/PM; normalise it so the
 // assertions pin the figures, not the engine's choice of space.
@@ -56,6 +56,9 @@ describe("timeFormat", () => {
     const fmt = timeFormat("UTC", "en-US");
     expect(fmt.calendarDay("not a day")).toBe("not a day");
     expect(fmt.calendarDay("2026-02-31")).toBe("2026-02-31");
+    // The standalone helper is the same function, for a page that needs no zone at all.
+    expect(calendarDay("2026-11-04")).toBe("Nov 4");
+    expect(calendarDay("2026-02-31")).toBe("2026-02-31");
   });
 
   it("never throws on a bad instant", () => {
