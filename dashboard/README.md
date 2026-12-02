@@ -2264,14 +2264,22 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   and says the stream is unavailable (the remote dashboard's answer), so the
   shell polls and the loop page's Raw log shows it unconnected, and adds
   a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
-  real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
-  world's origin is kept in `localStorage` `software-factory.demo`, with the
-  operator's commands and edits beside it (500 of each at most, since every
+  real.") with a **Speed** select (1x to 60x, default 10x) and a
+  **Pause**/**Resume** button, which read and change the world's clock through
+  `/api/demo/clock` (`GET`, or `POST {speed?, paused?}`; speed a whole number
+  from 1 to 60, anything else a `400 InvalidClock`), and whose **Reset demo**
+  posts `/api/demo/reset` and reloads `/`. A change re-anchors the clock at
+  its instant, so the time already lived stays put and a paused world does
+  not move. The world's origin is kept in `localStorage`
+  `software-factory.demo`, with its clock (once changed) and the operator's
+  commands and edits beside it (500 of each at most, since every
   read replays them: past that a write is refused until **Reset demo**; a
   malformed entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
-  the future or one older than a day starts a fresh world with no commands,
-  since every read replays from the origin, and so does **Reset demo**.
+  the future, one older than a day or one past ten simulated days (a sped-up
+  clock) starts a fresh world with no commands, since every read replays from
+  the origin, and so does **Reset demo**, which also puts the clock back to
+  10x, running.
   `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
   `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
   fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static
