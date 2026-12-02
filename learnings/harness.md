@@ -19,11 +19,7 @@ how learnings are split.
 - **Workaround:** a ticket whose hard criterion needs an on-host measurement blocks after one refused lease; push the branch with the committed fix and write the exact commands to run into the stuck comment so a person (or a later iteration on an idle host) can finish it.
 - **Fix:** https://github.com/felipearos/software-factory/issues/90
 
-### delegate.sh exits 4 for every slice: Codex usage limit (2026-11-28)
-<!-- learning: codex-executor-usage-limit -->
-- **Seen:** loggd PR #4012 (ticket #3374), 2026-11-28: the one delegate.sh call exited 4 with a Codex usage limit lasting until 2026-12-22 23:32, and produced no diff.
-- **Workaround:** until the limit lifts, implement the slice by hand in the orchestrating session after the first exit 4, and say so in the journal.
-- **Fix:** https://github.com/felipearos/software-factory/issues/78
+
 
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
@@ -100,6 +96,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -130,6 +128,7 @@ how learnings are split.
 | Two loops race on the same parent-closure maintenance task | #838 |
 | name-guard refuses a rebased branch's force-push over commits already on main | #44 |
 | frontier tests read the host's real claim-lease store | #77 |
+| delegate.sh exits 4 for every slice: Codex usage limit | #141 |
 
 ## Operator notes
 
