@@ -2,8 +2,9 @@
  * "Has the production deploy containing commit X landed, and when?"
  * (felipearos/ralph#563, spec #560). The verifier opens a watch only once a
  * merge is live, and times its check-ins from the deploy, not the merge.
- * Two sources answer it: Vercel's deployment list, and GitHub Deployments
- * (#564) for a project that records its production deploys there.
+ * Three sources answer it: Vercel's deployment list, GitHub Deployments
+ * (#564) for a project that records its production deploys there, and
+ * Netlify's deploy list (#164).
  *
  * Nothing here throws: a vendor that cannot be read is `unavailable`, which
  * the gate treats as "look again next poll", never as a stopped loop.
@@ -107,6 +108,108 @@ export function vercelLandedDeploy(
       if (has) return { kind: "landed", id: d.uid, url: d.url, deployedAt: new Date(d.deployedAt).toISOString() };
     }
     return { kind: "pending", why: `no READY production deploy of ${project} since ${mergedAt} contains ${mergeCommit.slice(0, 12)}` };
+  };
+}
+
+/**
+ * How many pages of Netlify deploys one read walks back through. Netlify's
+ * list has no `since` filter either, so the same cap and the same refusal as
+ * GitHub's: past it the read says so rather than anchor check-ins on a later deploy.
+ */
+export const NETLIFY_DEPLOY_PAGES = 5;
+
+interface NetlifyDeploy {
+  id: string;
+  url: string | null;
+  deployedAt: number;
+  sha: string;
+}
+
+/** When a Netlify deploy went live: `published_at`, or `created_at` for one never stamped. NaN = neither parses. */
+function netlifyTime(item: unknown): number {
+  if (typeof item !== "object" || item === null) return NaN;
+  const d = item as { published_at?: unknown; created_at?: unknown };
+  const published = typeof d.published_at === "string" ? Date.parse(d.published_at) : NaN;
+  if (Number.isFinite(published)) return published;
+  return typeof d.created_at === "string" ? Date.parse(d.created_at) : NaN;
+}
+
+function parseNetlifyDeploys(body: unknown[]): NetlifyDeploy[] {
+  const out: NetlifyDeploy[] = [];
+  for (const item of body) {
+    if (typeof item !== "object" || item === null) continue;
+    const d = item as { id?: unknown; commit_ref?: unknown; context?: unknown; ssl_url?: unknown; deploy_ssl_url?: unknown; url?: unknown };
+    // The query asks for production already; checked again so an ignored filter cannot land a preview.
+    if (d.context !== undefined && d.context !== null && d.context !== "production") continue;
+    // A deploy with no commit (a CLI or drag-and-drop deploy) cannot be placed in history.
+    if (typeof d.id !== "string" || typeof d.commit_ref !== "string" || d.commit_ref === "") continue;
+    const at = netlifyTime(item);
+    if (!Number.isFinite(at)) continue;
+    out.push({ id: d.id, url: nonEmpty(d.ssl_url) ?? nonEmpty(d.deploy_ssl_url) ?? nonEmpty(d.url), deployedAt: at, sha: d.commit_ref });
+  }
+  return out;
+}
+
+/** The Netlify reader for a project whose `verifier.deploy.source` is netlify. */
+export function netlifyLandedDeploy(
+  deploy: Extract<VerifierRules["deploy"], { source: "netlify" }>,
+  token: string,
+  fetcher: Fetch,
+  contains: Contains,
+  // Overridable so a spawned gate test can point it at a local responder.
+  origin = "https://api.netlify.com",
+): DeploySourceReader {
+  const { site } = deploy;
+  const listUrl = `${origin}/api/v1/sites/${encodeURIComponent(site)}/deploys?production=true&state=ready&per_page=${DEPLOY_PAGE}`;
+
+  return async (mergeCommit, mergedAt) => {
+    const since = Date.parse(mergedAt);
+    const deploys: NetlifyDeploy[] = [];
+    for (let page = 1; ; page++) {
+      let response: Response;
+      try {
+        response = await fetcher(`${listUrl}&page=${page}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+          signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        });
+      } catch (error) {
+        return { kind: "unavailable", why: `Netlify could not be reached: ${firstLine((error as Error)?.message ?? String(error))}` };
+      }
+      if (!response.ok) return { kind: "unavailable", why: `Netlify answered ${response.status} listing deploys of ${site}` };
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (error) {
+        return { kind: "unavailable", why: `Netlify's deploy list was not JSON: ${firstLine((error as Error)?.message ?? String(error))}` };
+      }
+      if (!Array.isArray(body)) return { kind: "unavailable", why: "Netlify's deploy list was not an array" };
+      deploys.push(...parseNetlifyDeploys(body));
+      // Newest first: a short page is the end of the list, and an entry older
+      // than the merge means every deploy since it has been seen. An
+      // unparsable merge time filters nothing, so the first page is all it reads.
+      if (body.length < DEPLOY_PAGE || !Number.isFinite(since)) break;
+      const oldest = Math.min(...body.map(netlifyTime).filter(Number.isFinite));
+      if (oldest < since) break;
+      if (page >= NETLIFY_DEPLOY_PAGES) {
+        return { kind: "unavailable", why: `more than ${NETLIFY_DEPLOY_PAGES * DEPLOY_PAGE} Netlify deploys of ${site} since ${mergedAt}; the earliest carrying ${mergeCommit.slice(0, 12)} cannot be told` };
+      }
+    }
+
+    // Earliest first: the first deploy that carries the merge is when it went live.
+    const candidates = deploys.filter((d) => d.deployedAt >= since).sort((a, b) => a.deployedAt - b.deployedAt);
+    for (const d of candidates) {
+      let has: boolean | null;
+      try {
+        has = await contains(mergeCommit, d.sha);
+      } catch {
+        has = null;
+      }
+      // Skipping an undecidable candidate could pick a later deploy and time check-ins wrongly.
+      if (has === null) return { kind: "unavailable", why: `could not tell whether Netlify deploy ${d.id} (${d.sha.slice(0, 12)}) contains ${mergeCommit.slice(0, 12)}` };
+      if (has) return { kind: "landed", id: d.id, url: d.url, deployedAt: new Date(d.deployedAt).toISOString() };
+    }
+    return { kind: "pending", why: `no ready production deploy of Netlify site ${site} since ${mergedAt} contains ${mergeCommit.slice(0, 12)}` };
   };
 }
 

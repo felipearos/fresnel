@@ -624,6 +624,9 @@ function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: Projec
   if (rules.deploy.source === "github-deployments") {
     // No token: the deployments are read through gh's own credential, bounded like every other gh read.
     landed = { read: githubLandedDeploy(rules.deploy, gh, ghContains(gh)) };
+  } else if (rules.deploy.source === "netlify") {
+    // The reader exists (netlifyLandedDeploy); its token and wiring are the next slice of #164.
+    landed = { read: null, why: "the gate does not read Netlify deploys yet, so no deploy can be confirmed" };
   } else {
     const token = env[VERCEL_TOKEN_ENV]?.trim() ?? "";
     landed = token === ""

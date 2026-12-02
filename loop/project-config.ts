@@ -456,7 +456,7 @@ export interface ProjectConfig {
   verifier?: {
     enabled?: boolean;
     productionUrl?: string;
-    deploy?: { source?: DeploySource; project?: string; team?: string; environment?: string };
+    deploy?: { source?: DeploySource; project?: string; team?: string; environment?: string; site?: string };
     sentry?: { org?: string; project?: string };
     windowHours?: number;
     checkIns?: number[];
@@ -1907,7 +1907,7 @@ export const VERIFIER_MODES = ["observe", "report", "act"] as const;
 export type VerifierMode = (typeof VERIFIER_MODES)[number];
 
 /** Where a verifier learns a merge reached production. */
-export const DEPLOY_SOURCES = ["vercel", "github-deployments"] as const;
+export const DEPLOY_SOURCES = ["vercel", "github-deployments", "netlify"] as const;
 export type DeploySource = (typeof DEPLOY_SOURCES)[number];
 
 /**
@@ -1949,7 +1949,11 @@ export const VERIFIER_DEFAULTS = {
 /** A verifier's whole configuration, every default filled in. */
 export interface VerifierRules {
   productionUrl: string;
-  deploy: { source: "vercel"; project: string; team: string | null } | { source: "github-deployments"; environment: string };
+  deploy:
+    | { source: "vercel"; project: string; team: string | null }
+    | { source: "github-deployments"; environment: string }
+    // `site` is the Netlify site id or its `*.netlify.app` name: the API takes either.
+    | { source: "netlify"; site: string };
   sentry: { org: string; project: string };
   /** False: the gate polls and re-reads its rules, and does nothing else (#789). */
   enabled: boolean;
@@ -1978,7 +1982,9 @@ export function verifierRules(config: ProjectConfig): VerifierRules | null {
     deploy:
       deploy.source === "github-deployments"
         ? { source: "github-deployments", environment: deploy.environment ?? VERIFIER_DEFAULTS.environment }
-        : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
+        : deploy.source === "netlify"
+          ? { source: "netlify", site: deploy.site ?? "" }
+          : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
     sentry: { org: block.sentry?.org ?? "", project: block.sentry?.project ?? "" },
     enabled: block.enabled ?? VERIFIER_DEFAULTS.enabled,
     windowHours: block.windowHours ?? VERIFIER_DEFAULTS.windowHours,
@@ -2034,19 +2040,23 @@ function verifierProblems(block: unknown, loops: unknown): string[] {
 
   const deploy = block.deploy;
   if (!isObject(deploy)) {
-    problems.push(`'verifier.deploy' must be an object with a 'source' of 'vercel' or 'github-deployments'; got ${JSON.stringify(deploy)}`);
+    problems.push(`'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got ${JSON.stringify(deploy)}`);
   } else if (!(DEPLOY_SOURCES as readonly unknown[]).includes(deploy.source)) {
-    problems.push(`'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got ${JSON.stringify(deploy.source)}`);
+    problems.push(`'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got ${JSON.stringify(deploy.source)}`);
   } else {
     // Each source reads its own keys: the other's would read as configured and be ignored.
-    const keys = deploy.source === "vercel" ? ["source", "project", "team"] : ["source", "environment"];
+    const keys =
+      deploy.source === "vercel" ? ["source", "project", "team"] : deploy.source === "netlify" ? ["source", "site"] : ["source", "environment"];
     for (const key of Object.keys(deploy)) {
       if (!keys.includes(key)) problems.push(`unknown key 'verifier.deploy.${key}'`);
     }
     if (deploy.source === "vercel" && !isText(deploy.project)) {
       problems.push(`'verifier.deploy.project' must be the Vercel project id or name; got ${JSON.stringify(deploy.project)}`);
     }
-    for (const key of deploy.source === "vercel" ? ["team"] : ["environment"]) {
+    if (deploy.source === "netlify" && !isText(deploy.site)) {
+      problems.push(`'verifier.deploy.site' must be the Netlify site id or name; got ${JSON.stringify(deploy.site)}`);
+    }
+    for (const key of deploy.source === "vercel" ? ["team"] : deploy.source === "github-deployments" ? ["environment"] : []) {
       if (key in deploy && !isText(deploy[key])) problems.push(`'verifier.deploy.${key}' must be a non-empty string; got ${JSON.stringify(deploy[key])}`);
     }
   }

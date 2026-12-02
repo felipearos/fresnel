@@ -2068,6 +2068,16 @@ describe("a verifier's block", () => {
     expect(verifierRules(parseProjectConfig(JSON.stringify(withVerifier(staging))))!.deploy).toEqual({ source: "github-deployments", environment: "prod-eu" });
   });
 
+  it("accepts a Netlify deploy source with its site, and refuses one without", () => {
+    const netlify = { ...MINIMAL, deploy: { source: "netlify", site: "acme-web" } };
+    expect(validateProjectConfig(withVerifier(netlify))).toEqual([]);
+    expect(verifierRules(parseProjectConfig(JSON.stringify(withVerifier(netlify))))!.deploy).toEqual({ source: "netlify", site: "acme-web" });
+    expect(problemsOf({ deploy: { source: "netlify" } })).toEqual(["'verifier.deploy.site' must be the Netlify site id or name; got undefined"]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "" } })).toEqual(["'verifier.deploy.site' must be the Netlify site id or name; got \"\""]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "acme-web", project: "prj_acme" } })).toEqual(["unknown key 'verifier.deploy.project'"]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "acme-web", environment: "production" } })).toEqual(["unknown key 'verifier.deploy.environment'"]);
+  });
+
   it("requires the block from a roster with a verifier, and refuses it from one without", () => {
     expect(validateProjectConfig(WATCHED)).toEqual([
       "'verifier' is required: a loop in 'loops' has the verifier role, and nothing says which production it watches or where it learns a deploy landed",
@@ -2076,7 +2086,7 @@ describe("a verifier's block", () => {
     expect(validateProjectConfig(withVerifier([]))).toEqual(["'verifier' must be an object of the verifier's production, deploy source, Sentry project and rules"]);
     expect(validateProjectConfig(withVerifier({}))).toEqual([
       "'verifier.productionUrl' must be an absolute http(s) URL such as 'https://loggd.app'; got undefined",
-      "'verifier.deploy' must be an object with a 'source' of 'vercel' or 'github-deployments'; got undefined",
+      "'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got undefined",
       "'verifier.sentry' must be an object with 'org' and 'project'; got undefined",
     ]);
   });
@@ -2089,8 +2099,8 @@ describe("a verifier's block", () => {
   });
 
   it("refuses a missing or unknown deploy source, and the other source's keys", () => {
-    expect(problemsOf({ deploy: { project: "prj_loggd" } })).toEqual(["'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got undefined"]);
-    expect(problemsOf({ deploy: { source: "netlify" } })).toEqual(["'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got \"netlify\""]);
+    expect(problemsOf({ deploy: { project: "prj_loggd" } })).toEqual(["'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got undefined"]);
+    expect(problemsOf({ deploy: { source: "acme-deploys" } })).toEqual(["'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got \"acme-deploys\""]);
     expect(problemsOf({ deploy: { source: "vercel", environment: "production" } })).toEqual([
       "unknown key 'verifier.deploy.environment'",
       "'verifier.deploy.project' must be the Vercel project id or name; got undefined",
