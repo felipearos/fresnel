@@ -66,7 +66,7 @@ describe("the commands each operation runs", () => {
     const { invocation } = recorder.calls[0]!;
     expect(invocation.command).toBe("bun");
     expect(invocation.args).toEqual([
-      "/h/push-notification.ts",
+      "/h/loop/push-notification.ts",
       "push",
       "--kind",
       "loop-retried",

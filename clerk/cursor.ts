@@ -43,8 +43,8 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { LOOP_NAME_RELATIVE_PATH, projectRoot } from "../paths";
-import { clerkRules, loadProjectConfig } from "../project-config";
+import { LOOP_NAME_RELATIVE_PATH, projectRoot } from "../loop/paths";
+import { clerkRules, loadProjectConfig } from "../loop/project-config";
 import { appendEvent, clerkMetricsPath } from "./metrics";
 import { msTs } from "./slack";
 

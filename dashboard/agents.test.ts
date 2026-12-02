@@ -5,10 +5,10 @@
  * Rerun setup.
  *
  * They are here rather than in `agents-http.test.ts` because neither is
- * reachable through the real `project-config.ts`: it validates roles against
- * `roles.ts` before printing, so a config it accepts is one `narrowRoster`
+ * reachable through the real `loop/project-config.ts`: it validates roles against
+ * `roles/roles.ts` before printing, so a config it accepts is one `narrowRoster`
  * accepts too. What they guard is drift BETWEEN those two lists — a role added
- * to `roles.ts` and not to `contracts.ts` — which only a fake config read can
+ * to `roles/roles.ts` and not to `contracts.ts` — which only a fake config read can
  * stage. Pinning them matters because "refuse rather than default" is the
  * whole of the change: the alternative was a silent `coder`, whose labels
  * `preflight` would then deny the start over.
@@ -59,7 +59,7 @@ function deps(config: unknown): { deps: AgentsDeps; ran: () => string[][] } {
 
 describe("createCheckout over a roster it cannot read", () => {
   it("refuses a roster it could not narrow, quoting what narrowing said", async () => {
-    // A role `roles.ts` would accept and `contracts.ts` does not: the drift
+    // A role `roles/roles.ts` would accept and `contracts.ts` does not: the drift
     // this guard exists for.
     const { deps: fake, ran } = deps({ ...CONFIG, roster: [{ name: "solo", role: "sleuth" }] });
     const result = await createCheckout(fake, { name: "solo" });

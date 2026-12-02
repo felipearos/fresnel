@@ -44,9 +44,9 @@ import {
   releaseLease,
   withLeaseStoreLock,
   writeLeaseStore,
-} from "../claim-lease";
+} from "../claims/claim-lease";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
-import { projectRoot } from "../paths";
+import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
 import { CHECK_CASE_PREFIX } from "./classify";
@@ -828,7 +828,7 @@ export async function runFile(argv: readonly string[], deps: CommandDeps): Promi
 export async function runFixFailed(argv: readonly string[], deps: CommandDeps): Promise<number> {
   const key = caseKeyArg(argv);
   // Read before counting: the whole argv is validated before the budget is
-  // spent, as `claim-lease.ts`'s `runClaim` validates before it writes. A
+  // spent, as `claims/claim-lease.ts`'s `runClaim` validates before it writes. A
   // mistyped invocation that burned an attempt would hand a ticket over with
   // no fix ever tried.
   const findings = bodyArg(argv, "--findings");
@@ -907,7 +907,7 @@ const realLease = (path: string): CaseIssueIo["lease"] => async (key) => {
   return { taken: taken.taken, holder: taken.holder === null ? null : `${taken.holder.loop} run ${taken.holder.run}` };
 };
 
-/** `claim-lease.ts claim`, reached the way `claim-lease.ts` itself reaches it: dynamically, to leave the frontier's import cycle alone. */
+/** `claim-lease.ts claim`, reached the way `claims/claim-lease.ts` itself reaches it: dynamically, to leave the frontier's import cycle alone. */
 const realClaim: CaseIssueIo["claim"] = async (issue, label) => {
   const { claimByNumberWithLock } = await import("../frontier/next-tasks");
   const outcome = await claimByNumberWithLock(issue, { label });

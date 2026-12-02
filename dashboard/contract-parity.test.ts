@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   BLOCK_KINDS as HARNESS_BLOCK_KINDS,
   JOURNAL_BLOCK_KINDS as HARNESS_JOURNAL_BLOCK_KINDS,
-} from "../block-reason";
+} from "../claims/block-reason";
 import {
   CI_HEALTH_VERSION,
   METRICS_DAYS,
@@ -34,8 +34,8 @@ import {
   type Revert,
 } from "../ci-doctor/store";
 import { READY_LABEL, URGENT_LABEL, type ParkReason as HarnessParkReason } from "../frontier/next-tasks";
-import { CONDITION_KINDS as HARNESS_CONDITION_KINDS, type Condition as HarnessCondition } from "../park-store";
-import type { IntakeMetricsOutput as HarnessIntakeMetrics } from "../clerk-intake";
+import { CONDITION_KINDS as HARNESS_CONDITION_KINDS, type Condition as HarnessCondition } from "../claims/park-store";
+import type { IntakeMetricsOutput as HarnessIntakeMetrics } from "../clerk/clerk-intake";
 import {
   INTAKE_ASSIGNEES as HARNESS_INTAKE_ASSIGNEES,
   INTAKE_PR_STATES as HARNESS_INTAKE_PR_STATES,
@@ -43,7 +43,7 @@ import {
   type IntakeTicket as HarnessIntakeTicket,
 } from "../clerk/intake-snapshot";
 import type { ParticipationRow as HarnessParticipationRow, SummaryRow as HarnessSummaryRow } from "../clerk/metrics";
-import { RESULT_DIR as HARNESS_WAIT_DIR, resultPath as harnessResultPath } from "../merge-wait";
+import { RESULT_DIR as HARNESS_WAIT_DIR, resultPath as harnessResultPath } from "../ci/merge-wait";
 import {
   FOLLOWING_STATES as HARNESS_FOLLOWING_STATES,
   FOLLOWING_VERSION as HARNESS_FOLLOWING_VERSION,
@@ -56,7 +56,7 @@ import {
   SENTINEL_RULE_KEYS as HARNESS_SENTINEL_RULE_KEYS,
   VERIFIER_DEFAULTS as HARNESS_VERIFIER_DEFAULTS,
   VERIFIER_MODES as HARNESS_VERIFIER_MODES,
-} from "../project-config";
+} from "../loop/project-config";
 import {
   SENTINEL_ISSUE_STATES as HARNESS_SENTINEL_ISSUE_STATES,
   SENTINEL_ISSUES_VIEW_VERSION as HARNESS_SENTINEL_ISSUES_VIEW_VERSION,
@@ -240,7 +240,7 @@ describe("the dashboard's copies of the harness enumerations", () => {
     expect(supervisor?.[1]).toBe("20261005T203634-437810-1");
     expect(supervisor?.[2]).toBe("2");
 
-    // And `merge-wait.ts`'s own name, so an in-iteration queue wait is counted
+    // And `ci/merge-wait.ts`'s own name, so an in-iteration queue wait is counted
     // too. Taken from the function rather than restated, for the same reason.
     const filed = basename(harnessResultPath({ RALPH_PROJECT: "/nowhere", RALPH_RUN_ID: "run-a", RALPH_ITERATION: "7" }));
     expect(WAIT_RESULT.exec(filed)?.[1]).toBe("session-runa-7");

@@ -8,7 +8,7 @@
  * Nothing here throws: a vendor that cannot be read is `unavailable`, which
  * the gate treats as "look again next poll", never as a stopped loop.
  */
-import type { VerifierRules } from "../project-config";
+import type { VerifierRules } from "../loop/project-config";
 import { CALL_TIMEOUT_MS, type Fetch } from "./credentials";
 
 export type LandedDeploy =

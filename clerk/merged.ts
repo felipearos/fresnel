@@ -20,7 +20,7 @@
  * in Jira's done category, so the outcome scan then records the close and
  * queues the reporter's "resuelto" reply, which the merge lets out at once.
  */
-import { clerkJira, type ClerkRules } from "../project-config";
+import { clerkJira, type ClerkRules } from "../loop/project-config";
 import { ownsTicket, reportsByKey } from "./confirm";
 import { JiraError, jqlString, type JiraClient, type JiraIssue } from "./jira";
 import { pullsNaming, type PullsRead } from "./pulls";

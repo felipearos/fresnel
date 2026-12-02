@@ -10,7 +10,7 @@
  * the project's repo with `--repo` so the adapter answers the same from any
  * directory.
  */
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import {
   classifyRateLimit,
   parseIncluded,

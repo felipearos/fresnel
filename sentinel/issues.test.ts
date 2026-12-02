@@ -9,8 +9,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { scratchDir } from "../test-scratch";
-import { subprocessSuite } from "../test-timeouts";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { SENTINEL_ISSUES_VIEW_VERSION, sentinelIssuesView } from "./issues";
 import { emptyStore, type IssueRecord, type IssueState, type SentinelStore, STORE_RELATIVE_PATH } from "./store";
 

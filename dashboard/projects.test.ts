@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { bunPath } from "./fixtures";
 import { checkWorktreesFolder, createProjectRegistry, projectIdFor, projectsFile, ProjectRegistryError, WorktreesFolderRefused } from "./projects";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs the project registry CLI under bun");
 

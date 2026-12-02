@@ -54,14 +54,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { blockReasonOf, type BlockKind, type IssueComment } from "../block-reason";
-import { provenance } from "../frontier-gate";
+import { blockReasonOf, type BlockKind, type IssueComment } from "../claims/block-reason";
+import { provenance } from "../frontier/frontier-gate";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 // `frontier/next-tasks` is already in this module's static graph — `provenance`
-// comes from `frontier-gate.ts`, which imports it — so there is no cycle to
+// comes from `frontier/frontier-gate.ts`, which imports it — so there is no cycle to
 // dodge here and no reason to keep a second copy of the label.
 import { stuckLabelFor } from "../frontier/next-tasks";
-import { projectRoot } from "../paths";
+import { projectRoot } from "../loop/paths";
 
 // `flagValue` rather than a fourth copy of it: `case-issue.ts` already exports
 // the same six lines, and nothing in it imports this module.

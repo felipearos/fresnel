@@ -6,7 +6,7 @@
  * Nothing here throws: a list that cannot be read is a reason, which the gate
  * reports as "nothing to do this poll".
  */
-import type { RosterEntry, VerifierRules, TrackerConfig } from "../project-config";
+import type { RosterEntry, VerifierRules, TrackerConfig } from "../loop/project-config";
 import type { Gh } from "./deploys";
 
 /**
@@ -85,7 +85,7 @@ export function ticketOf(pr: Pick<MergedPr, "body" | "closingIssues">, tracker: 
 
 /**
  * The roster loop a PR body is stamped for by the §5.3 provenance line, or
- * null for a human PR. `frontier-gate.ts` `provenance()` reads the roster of
+ * null for a human PR. `frontier/frontier-gate.ts` `provenance()` reads the roster of
  * the checkout it runs in; the verifier is handed its project's roster, so it
  * builds the same pattern from that.
  */
@@ -106,7 +106,7 @@ export function qualify(pr: MergedPr, ctx: QualifyContext): Qualification {
   if (ctx.now.getTime() - Date.parse(pr.mergedAt) > ctx.rules.windowHours * HOUR_MS) {
     return skip(`merged more than ${ctx.rules.windowHours}h ago`);
   }
-  // Subjects `publish-journal.ts` writes: the harness's records, not the product.
+  // Subjects `records/publish-journal.ts` writes: the harness's records, not the product.
   if (/^chore\([^)]*\): (journal|learning) /.test(pr.title)) return skip("is a journal or learnings commit");
   if (pr.body.includes("<!-- ci-doctor ") || pr.labels.includes("ci-health")) return skip("is a ci-doctor PR");
   const medics = ctx.roster.filter((entry) => entry.role === "pr-medic").map((entry) => `${entry.name}/`);

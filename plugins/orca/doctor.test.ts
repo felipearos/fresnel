@@ -2,7 +2,7 @@
 /**
  * The Orca plugin's doctor: five checks, the repair that fits each, and Fix
  * all — first check by check against an injected `orca`, then end to end
- * through the host (`plugin-doctor.ts`), a fake `orca` on disk and the core's
+ * through the host (`plugins/plugin-doctor.ts`), a fake `orca` on disk and the core's
  * own `controls.ts poll`, which is where "a command sent from Orca reaches
  * the loop" is actually decided.
  */
@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CONTROL_STATE_RELATIVE_PATH, parseControlState } from "../../controls";
-import { STATE_RELATIVE_PATH } from "../../loop-state";
-import { DOCTOR_RECORD_RELATIVE_PATH, parseDoctorRecord, type DoctorOutput } from "../../plugin-doctor";
+import { CONTROL_STATE_RELATIVE_PATH, parseControlState } from "../../loop/controls";
+import { STATE_RELATIVE_PATH } from "../../loop/loop-state";
+import { DOCTOR_RECORD_RELATIVE_PATH, parseDoctorRecord, type DoctorOutput } from "../plugin-doctor";
 import { ORCA_BINDING_RELATIVE_PATH, readOrcaConsumerBinding } from "./binding";
 import type { Called } from "./cli";
 import {
@@ -29,7 +29,7 @@ import {
 } from "./doctor";
 import { ORCA_STATE_RELATIVE_PATH, objectiveFor } from "./lifecycle";
 import { MAILBOX_STATE_RELATIVE_PATH } from "./mailbox";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("runs the Orca doctor and ralph.sh through bash and bun");
 
@@ -481,13 +481,13 @@ function world(label: string, plugins: string[] = ["orca"]): World {
         : [],
     queue: (messages) => writeFileSync(join(fakeDir, "mailbox.json"), JSON.stringify({ messages, deliveryId: "delivery-1" })),
     poll: () =>
-      spawnSync(BUN, [join(REPO_ROOT, "controls.ts"), "poll"], {
+      spawnSync(BUN, [join(REPO_ROOT, "loop/controls.ts"), "poll"], {
         encoding: "utf8",
         cwd: root,
         env: { ...base(), RALPH_PLUGINS: "orca", RALPH_RUN_ID: "ralph-run-1" },
       }),
     doctor: (args = [], env = {}) => {
-      const ran = spawnSync(BUN, [join(REPO_ROOT, "plugin-doctor.ts"), ...args], {
+      const ran = spawnSync(BUN, [join(REPO_ROOT, "plugins/plugin-doctor.ts"), ...args], {
         encoding: "utf8",
         cwd: root,
         env: { ...base(), ...env },

@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { EXIT, main } from "../tracker";
-import { scratchDir } from "../test-scratch";
+import { EXIT, main } from "./tracker";
+import { scratchDir } from "../test-support/test-scratch";
 import { parseConnectRequest, testConnection } from "./connect";
 
 /** Linear's answers to the connect query, in the shapes the live API gave (2026-10-20). */

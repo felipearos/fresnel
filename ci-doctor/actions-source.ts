@@ -5,13 +5,13 @@
  * each of its jobs one job, and a job of an earlier attempt is a retried job —
  * what a re-run replaced, as a Buildkite retry is.
  *
- * Every GitHub call goes through gh (`Gh` from `pr-wait.ts`), as
- * `gh-actions-log.ts` does, whose readers and log cleaning this reuses.
+ * Every GitHub call goes through gh (`Gh` from `ci/pr-wait.ts`), as
+ * `ci/gh-actions-log.ts` does, whose readers and log cleaning this reuses.
  */
-import { HelperError, type Job } from "../bk-log";
-import { cleanActionsLog, failedStep, readJobs, readLog, type ActionsJob, type ActionsRun } from "../gh-actions-log";
-import { projectProvider } from "../ci-log";
-import type { Gh } from "../pr-wait";
+import { HelperError, type Job } from "../ci/bk-log";
+import { cleanActionsLog, failedStep, readJobs, readLog, type ActionsJob, type ActionsRun } from "../ci/gh-actions-log";
+import { projectProvider } from "../ci/ci-log";
+import type { Gh } from "../ci/pr-wait";
 import type { ApiBuild, BuildSource } from "./scan";
 
 // How far back the runs list reaches by creation: `scan.ts`'s WINDOW_HOURS,
@@ -200,7 +200,7 @@ export function actionsSource(gh: Gh, repo: string, options: ActionsSourceOption
 }
 
 /**
- * Is this project's CI GitHub Actions? `ci-log.ts`'s rule, so the scan and
+ * Is this project's CI GitHub Actions? `ci/ci-log.ts`'s rule, so the scan and
  * the doctor's log reads never disagree about a project's provider.
  */
 export function isActionsProject(required: readonly string[], env: NodeJS.ProcessEnv): boolean {

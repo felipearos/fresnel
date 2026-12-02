@@ -16,7 +16,7 @@
  * the restore guidance unchanged.
  *
  * This module chooses every CLI invocation for the editor: read, preview and
- * save all run `models.ts` under the environment this module builds, and it
+ * save all run `models/models.ts` under the environment this module builds, and it
  * owns the JSON contract each command's output is narrowed against. The pure
  * edit/serialize layer and its atomic writer are reused from `../lineup-editor`
  * — that layer hands a candidate to `models.ts --validate` and writes bytes,
@@ -35,7 +35,7 @@ import {
   serializeConfig,
   setStage,
   writeConfigAtomically,
-} from "../lineup-editor";
+} from "./lineup-editor";
 import {
   DEFAULT_PROJECT,
   LINEUP_SOURCES,
@@ -72,25 +72,25 @@ import {
  * The entire command surface of the adapter.
  *
  * Exported so a regression test can assert it: every invocation of the runtime
- * goes through `models.ts` with one of these three flags, and there is no
+ * goes through `models/models.ts` with one of these three flags, and there is no
  * fourth command to reach for. The path and stdin travel as arguments, so the
  * surface is the flag, not a fixed argv.
  */
 export const COMMAND_SURFACE = {
-  read: { contract: "models --json", script: "models.ts", flag: "--json" },
-  schema: { contract: "models --schema", script: "models.ts", flag: "--schema" },
-  validate: { contract: "models --validate", script: "models.ts", flag: "--validate" },
+  read: { contract: "models --json", script: "models/models.ts", flag: "--json" },
+  schema: { contract: "models --schema", script: "models/models.ts", flag: "--schema" },
+  validate: { contract: "models --validate", script: "models/models.ts", flag: "--validate" },
   /** The one-time move of pre-project loop blocks under `loggd`; a no-op once done. */
-  migrate: { contract: "models --migrate", script: "models.ts", flag: "--migrate" },
+  migrate: { contract: "models --migrate", script: "models/models.ts", flag: "--migrate" },
   /** The one command that is not the resolver: it asks each harness what it can run. */
-  catalog: { contract: "harness-catalog --json", script: "harness-catalog.ts", flag: "--json" },
+  catalog: { contract: "harness-catalog --json", script: "models/harness-catalog.ts", flag: "--json" },
   /** Which blocks run an older Claude model than their family's latest, and their policy (#851). */
-  updates: { contract: "model-updates --json", script: "model-updates.ts", flag: "--json" },
+  updates: { contract: "model-updates --json", script: "models/model-updates.ts", flag: "--json" },
   /**
    * The operator's answer for one block. The CLI writes `models.json` itself,
    * refusing any edit that adds a resolver problem; this adapter writes nothing.
    */
-  answer: { contract: "model-updates --answer", script: "model-updates.ts", flag: "--answer" },
+  answer: { contract: "model-updates --answer", script: "models/model-updates.ts", flag: "--answer" },
 } as const;
 
 /** How long a harness catalogue is reused before the harnesses are asked again. */
@@ -140,9 +140,9 @@ export class LineupRequestError extends Error {
 }
 
 export interface LineupAdapterConfig {
-  /** Absolute directory holding the ralph CLI (`models.ts`). */
+  /** Absolute directory holding the ralph CLI (`models/models.ts`). */
   cliDir: string;
-  /** Absolute repo/checkout roots, each holding the `models.json` it edits. */
+  /** Absolute repo/checkout roots, each holding the `models/models.json` it edits. */
   roots: readonly string[];
   /** Bun executable. Defaults to the running Bun, or `bun` on PATH under a test runner. */
   bunPath?: string;
@@ -667,7 +667,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
     return value;
   };
 
-  const modelsPath = (root: string): string => join(root, "models.json");
+  const modelsPath = (root: string): string => join(root, "models", "models.json");
 
   const withLoop = (project: string, loop: string): Env => ({ ...baseEnv, [PROJECT_ENV]: project, [LOOP_ENV]: loop });
 
@@ -960,7 +960,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
   /**
    * The block a loop resolves from in `file`, named as the resolver's problems
    * name it: its own, else its role's `@<role>`, else the project's `default`,
-   * else the file's — the order `models.ts` reads them in.
+   * else the file's — the order `models/models.ts` reads them in.
    */
   const readsBlock = (file: JsonObject, project: string, loop: string, role?: string): string => {
     const block = isRecord(file[project]) ? file[project] : {};
@@ -999,7 +999,7 @@ export function createLineupAdapter(config: LineupAdapterConfig): LineupAdapter 
     return { root, project, loop, valid: true, problems: [], issues: [], resolved, schema: runtimeSchema, shadows: computeShadows(baseEnv, resolved) };
   };
 
-  /** `model-updates.ts` prefixes its refusals the way the resolver does; the operator wants the rest. */
+  /** `models/model-updates.ts` prefixes its refusals the way the resolver does; the operator wants the rest. */
   const updatesMessage = (stderr: string): string => stderr.trim().replace(/^model-updates:\s*/, "");
   const updatesCli = join(cliDir, COMMAND_SURFACE.updates.script);
 

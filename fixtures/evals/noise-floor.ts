@@ -11,9 +11,9 @@
  * Pass rates: live-1 2/2 = 1, live-2 2/2 = 1, live-3 1/2 = 0.5 → objective spread 0.5.
  * Judge means: live-1 12/3 = 4, live-2 13/3 = 4.33, live-3 11/3 = 3.67 → judge spread 0.66.
  */
-import type { BacktestReport, TrialRow } from "../../backtest-report";
-import type { ArmScore, HeldOut, TicketScore } from "../../backtest-score";
-import { AXES, type Axis, type AxisScore, type JudgeSpec, type PanelResult } from "../../eval-panel";
+import type { BacktestReport, TrialRow } from "../../backtest/backtest-report";
+import type { ArmScore, HeldOut, TicketScore } from "../../backtest/backtest-score";
+import { AXES, type Axis, type AxisScore, type JudgeSpec, type PanelResult } from "../../evals/eval-panel";
 
 export const NOISE_ARMS = ["live-1", "live-2", "live-3"] as const;
 type NoiseArm = (typeof NOISE_ARMS)[number];

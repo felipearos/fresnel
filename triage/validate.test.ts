@@ -9,7 +9,7 @@ import {
   formatTriageMarker,
   triageBodyHash,
   unblockLead,
-} from "../triage-marker";
+} from "./triage-marker";
 
 const ticket = (overrides: Partial<Ticket> = {}): Ticket => ({
   number: 12,
@@ -57,7 +57,7 @@ const context = (
   duplicateTarget: () => ({ state: "open" }),
   // The production shape: the rescue rules read a thread in FULL, past the
   // census tail. Wired to the fixture's own tickets so the rescue suite runs
-  // the path `triage-apply.ts` takes rather than a fallback.
+  // the path `triage/triage-apply.ts` takes rather than a fallback.
   fullComments: (issue) => overrides.tickets?.get(issue)?.comments ?? null,
   ...overrides,
 });

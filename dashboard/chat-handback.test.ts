@@ -5,7 +5,7 @@
  * The real handler over a real `ChatSessions`, whose `claude` is a script; the
  * real lifecycle, control and handback adapters, whose every invocation goes
  * to one scripted executor that plays `git`, `loop-state`, `controls`,
- * `start.sh`, `gh` and `publish-journal.ts`. The fake `gh` keeps the ticket's
+ * `start.sh`, `gh` and `records/publish-journal.ts`. The fake `gh` keeps the ticket's
  * comments and labels as state, so "does not double-post" is read off the
  * ticket rather than off a call count alone; the fake publisher reads the
  * draft the adapter wrote, as the real one does, and deletes it.
@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { renderSpec } from "../issue-spec";
+import { renderSpec } from "../review/issue-spec";
 import { CHAT_COMMAND, CHAT_DRAFT, ChatSessions, draftFrom, type ChatEvent, type ChatView } from "./chat";
 import {
   DECISION_HEADING,
@@ -38,7 +38,7 @@ import { createRalphControlAdapter, type ExecResult, type Executor, type Invocat
 import { createRalphLifecycleAdapter, type CheckoutReport } from "./lifecycle-adapter";
 import { createRecordingExecutor, type RecordingExecutor } from "./recording-executor";
 import { createHandler } from "./server";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives Unblock & resume over real child processes");
 
@@ -89,8 +89,8 @@ interface World {
 
 const kindOf = (invocation: Invocation): string => {
   if (invocation.command.endsWith("start.sh")) return invocation.env.RALPH_RESUME_WORK === "1" ? "resume" : "start";
-  if (invocation.args.some((arg) => arg.endsWith("loop-state.ts"))) return "liveness";
-  if (invocation.args.some((arg) => arg.endsWith("controls.ts"))) return "record";
+  if (invocation.args.some((arg) => arg.endsWith("loop/loop-state.ts"))) return "liveness";
+  if (invocation.args.some((arg) => arg.endsWith("loop/controls.ts"))) return "record";
   if (invocation.args.some((arg) => arg.endsWith(HANDBACK_SURFACE.publish.script))) return "publish";
   if (invocation.command === "git") return "git";
   if (invocation.command === "gh") return `gh-${invocation.args[1]}`;
@@ -386,7 +386,7 @@ describe("Unblock & resume", () => {
     expect(r.w.published).toHaveLength(1);
     const entry = r.w.published[0]!;
     expect(entry.name).toBe(journalDraftName({ chat: id, ticket: 255, stamp: "20261007T150600Z" }).slice("journal-draft-".length));
-    expect(entry.args).toEqual([join(HARNESS, "publish-journal.ts"), "--draft", join(r.root, ".ralph", "logs", `journal-draft-${entry.name}`), "--issue", "255"]);
+    expect(entry.args).toEqual([join(HARNESS, "records/publish-journal.ts"), "--draft", join(r.root, ".ralph", "logs", `journal-draft-${entry.name}`), "--issue", "255"]);
     expect(entry.env[PUBLISH_ENV.home]).toBe(HARNESS);
     expect(entry.env[PUBLISH_ENV.project]).toBe(r.root);
     expect(entry.env[PUBLISH_ENV.loop]).toBe("ralph");
@@ -702,7 +702,7 @@ describe("the decision reaches the next iteration", () => {
 
   it("is what the rendered coder prompt tells the next iteration to read and follow", () => {
     // The REAL prompt, rendered as `ralph.sh` renders it for a loop, against
-    // the Loggd fixture project `prompt-render.test.ts` uses.
+    // the Loggd fixture project `prompts/prompt-render.test.ts` uses.
     const project = mkdtempSync(join(tmpdir(), "ralph-handback-render-"));
     scratch.push(project);
     const fixture = join(REPO_ROOT, "fixtures", "loggd", ".ralph");
@@ -710,7 +710,7 @@ describe("the decision reaches the next iteration", () => {
     spawnSync("cp", ["-r", fixture, join(project, ".ralph")]);
     const env: NodeJS.ProcessEnv = { ...process.env, RALPH_PROJECT: project, RALPH_LOOP_NAME: "ralph" };
     for (const name of Object.keys(env)) if (/^RALPH_(MODEL|RUNNER)_/.test(name)) delete env[name];
-    const rendered = spawnSync("bun", [join(REPO_ROOT, "models.ts"), "--render-prompt", join(REPO_ROOT, "prompt.md")], {
+    const rendered = spawnSync("bun", [join(REPO_ROOT, "models/models.ts"), "--render-prompt", join(REPO_ROOT, "prompts/prompt.md")], {
       cwd: project,
       encoding: "utf8",
       env,
@@ -721,7 +721,7 @@ describe("the decision reaches the next iteration", () => {
     // Before anything is briefed, the iteration reads the comments, and the
     // handback's heading — the very one the comment carries — is named as
     // the operator's answer that overrides the block.
-    expect(implement).toContain('its comments (`bun "$RALPH_HOME/tracker.ts" view <n>`, which prints both)');
+    expect(implement).toContain('its comments (`bun "$RALPH_HOME/tracker/tracker.ts" view <n>`, which prints both)');
     expect(implement).toContain(`\`${DECISION_HEADING}\``);
     expect(implement).toContain("overrides the block");
     expect(comment.startsWith(DECISION_HEADING)).toBe(true);

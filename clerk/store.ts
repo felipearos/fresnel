@@ -19,7 +19,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { dirname, join, resolve } from "node:path";
 
 import { emptyShadow, type Progress, type ShadowRecord } from "./apply";
-import type { CodeContextApp } from "../project-config";
+import type { CodeContextApp } from "../loop/project-config";
 import type { AttachableFile } from "./files";
 import type { App, Assignee, BatchReport, Difficulty, IssueType, Priority, StoryPoints } from "./plan";
 

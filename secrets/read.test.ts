@@ -5,8 +5,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { scratchDir } from "../test-scratch";
-import { subprocessSuite } from "../test-timeouts";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { FIXTURE_VALUE, writeFakeDoppler } from "./doppler-fixture";
 
 subprocessSuite("bun secrets/read.ts, with a fake doppler on PATH");

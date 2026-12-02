@@ -11,9 +11,9 @@
  *   case-check       b: 5, 5 → 5                                            c: 2, 3 → 2.5
  * Arm means: b (40/9 + 3 + 4 + 5) / 4 = 4.11; c (2 + 2.5 + 1 + 2.5) / 4 = 2.
  */
-import type { BacktestReport, TrialRow } from "../../backtest-report";
-import type { ArmScore, HeldOut, TicketScore } from "../../backtest-score";
-import { AXES, type Axis, type AxisScore, type JudgeSpec, type JudgeVerdict, type PanelResult } from "../../eval-panel";
+import type { BacktestReport, TrialRow } from "../../backtest/backtest-report";
+import type { ArmScore, HeldOut, TicketScore } from "../../backtest/backtest-score";
+import { AXES, type Axis, type AxisScore, type JudgeSpec, type JudgeVerdict, type PanelResult } from "../../evals/eval-panel";
 
 const JUDGES: JudgeSpec[] = [
   { name: "judge-one", runner: "claude", model: "opus" },

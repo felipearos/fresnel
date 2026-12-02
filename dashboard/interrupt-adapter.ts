@@ -25,7 +25,7 @@
  *   in the checkout — target, checks, outcome and the operator's reason — and
  *   the entry for a signal is written before the signal is sent.
  *
- * `/proc` is read directly, as `loop-state.ts` reads it, rather than through a
+ * `/proc` is read directly, as `loop/loop-state.ts` reads it, rather than through a
  * ralph module: nothing on this side of the process boundary imports one.
  * `read-only.test.ts` pins that no other dashboard module signals anything.
  */
@@ -38,7 +38,7 @@ import { INTERRUPT_CHECKS, type InterruptCheck, type InterruptCheckName, type In
 export const SIGNAL_SURFACE = {
   /** Written by `start.sh`: the supervisor's pid, one line. */
   pidFile: ".ralph/logs/supervisor.pid",
-  /** The supervisor's script, matched by basename as `loop-state.ts` matches it. */
+  /** The supervisor's script, matched by basename as `loop/loop-state.ts` matches it. */
   script: "ralph.sh",
   audit: { dir: ".ralph/control", path: ".ralph/control/signals.jsonl" },
   signals: ["SIGTERM", "SIGKILL"],
@@ -157,7 +157,7 @@ const argvOf = (pid: number): string[] | null => {
 
 /**
  * Is this argv a supervisor? `bash …/ralph.sh N` is; a shell running `-c`
- * whose command line merely mentions the path is not — `loop-state.ts`'s rule.
+ * whose command line merely mentions the path is not — `loop/loop-state.ts`'s rule.
  */
 const runsScript = (argv: string[]): boolean =>
   !argv.includes("-c") && argv.some((arg) => basename(arg) === SIGNAL_SURFACE.script);

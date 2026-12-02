@@ -20,9 +20,9 @@ import {
   releaseLease,
   withLeaseStoreLock,
   writeLeaseStore,
-} from "../claim-lease";
-import { formatDuration } from "../frontier-gate";
-import type { UnattendedLoop } from "../loop-state";
+} from "../claims/claim-lease";
+import { formatDuration } from "../frontier/frontier-gate";
+import type { UnattendedLoop } from "../loop/loop-state";
 
 /* --------------------------------------------------------------------------
  * The unattended read.
@@ -62,7 +62,7 @@ export function parseUnattended(stdout: string): Unattended | null {
 export function readUnattended(run: UnattendedRunner): Unattended | null {
   // From the module URL rather than `import.meta.dir`, which only Bun sets:
   // vitest runs this file under Node.
-  const harness = join(dirname(fileURLToPath(import.meta.url)), "..", "loop-state.ts");
+  const harness = join(dirname(fileURLToPath(import.meta.url)), "..", "loop/loop-state.ts");
   try {
     const ran = run("bun", [harness, "unattended", "--json"]);
     if (ran.status !== 0) return null;

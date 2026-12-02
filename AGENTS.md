@@ -20,7 +20,7 @@ and commit messages refer to the private repository this public one replaced on
 | Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
 | One suite | `bun x vitest run <file>.test.ts` | |
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
-| Render a prompt | `bun models.ts --render-prompt prompt.md` | run from a project worktree |
+| Render a prompt | `bun models/models.ts --render-prompt prompts/prompt.md` | run from a project worktree |
 
 CI is Buildkite (`.buildkite/pipeline.yml`, required check
 `buildkite/software-factory`): typecheck, lint and test on a local agent
@@ -29,23 +29,59 @@ loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
 
 ## Where things live
 
+The root holds only the entry points (`ralph.sh`, `ralph-once.sh`, `start.sh`,
+`status.sh`), their suites and the repo config. Everything else sits in a
+folder by what it does; tests sit beside their sources.
+
 - `ralph.sh` — the supervisor (bash). One iteration is one `claude -p` session
-  driven by `prompt.md`, with phases, control checkpoints and gates.
-- `prompt.md`, `coder.md`, `inspector.md`, `prompts/*.md` — the harness prompts.
-  `{{PROJECT_*}}` placeholders are filled from the project's `.ralph/*.md`
-  fragments by `models.ts`.
-- `models.ts` / `models.json` — which model and runner each stage uses.
-- `roles.ts` — coder, triager, ci-doctor (`ci-doctor/`), pr-medic (`pr-medic/`).
-- `frontier/next-tasks.ts`, `frontier-gate.ts` — pick the next ticket; the
+  driven by `prompts/prompt.md`, with phases, control checkpoints and gates.
+  `RALPH_HOME` is the repo root: every harness path is written from there.
+- `prompts/` — the harness prompts (`prompt.md`, `coder.md`, `inspector.md`,
+  one per role) and the code that assembles them (`prompt-overlay.ts`,
+  `phase-prompt.ts`, `ship-prompt.ts`). `{{PROJECT_*}}` placeholders are
+  filled from the project's `.ralph/*.md` fragments by `models/models.ts`.
+- `models/` — `models.ts` / `models.json`: which model and runner each stage
+  uses; `jav.ts` (difficulty routing), the roster, `harness-catalog.ts` and
+  `model-updates.ts`.
+- `roles/` — `roles.ts` (coder, triager, ci-doctor, pr-medic, …), each role's
+  behaviour and its leases.
+- `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
+  is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
+  `controls.ts` / `control-inbox.ts` (the operator command inbox),
+  `loop-state.ts`, `observe.ts`, `timeline.ts`, `speed.ts` (the
+  claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
+  Durable state the dashboard reads over a process boundary.
+- `frontier/` — `next-tasks.ts`, `frontier-gate.ts`: pick the next ticket; the
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
-- `claim-lease.ts`, `host-lease.ts`, `claim-race.ts` — leases and locks the
-  loops on one host share (stored in git's common directory).
-- `tracker/`, `tracker.ts` — the `Tracker` interface every issue read and write
-  goes through (GitHub today; Linear and Jira per #330), its in-memory fake and
-  shared contract suite, and the CLI bash and the prompts call instead of
-  `gh issue`. `tracker/closed-census.ts` caches GitHub's closed-issue census
-  in git's common directory and refreshes it by delta (#115). Linear/Jira
-  credentials live on the host, never in `.ralph/`.
+- `claims/` — `claim-lease.ts`, `host-lease.ts`, `claim-race.ts`, the park and
+  blocker stores, and `gate-verdict-store.ts` (the verdict a holding gate
+  waits on after an iteration refuted it, #771): leases and locks the loops on
+  one host share (stored in git's common directory).
+- `tracker/` — the `Tracker` interface every issue read and write goes through
+  (GitHub today; Linear and Jira per #330), its in-memory fake and shared
+  contract suite, and `tracker/tracker.ts`, the CLI bash and the prompts call
+  instead of `gh issue`. `tracker/closed-census.ts` caches GitHub's
+  closed-issue census in git's common directory and refreshes it by delta
+  (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
+- `ci/` — `ci-log.ts` reads a red check's log: routes to `bk-log.ts`
+  (Buildkite) or `gh-actions-log.ts` (GitHub Actions, with a one-time
+  `--rerun`); also `pr-wait.ts`, `merge-wait.ts`, `ci-queue.ts`, `base-red.ts`.
+- `review/` — the review stages' helpers: `local-review.ts`, `qodo-review.ts`,
+  `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.
+- `runners/` — what runs a model: `delegate.sh`, `codex-executor.sh`,
+  `opencode-run.sh`, the stream renderers, `claude-account.ts` (which Claude
+  account a loop runs on, and what a spent limit does), `runner-limit.ts`
+  (the per-host mark of a runner account's usage limit that makes
+  `delegate.sh` exit 2 for an hour, #78), `runner-failure.ts`
+  with `runner-signals.json`, and the permission rails
+  (`claude-executor-settings.json`, `claude-orchestrator-settings.json`).
+- `usage/` — `usage.py` and the usage-limit guards.
+- `evals/`, `backtest/` — the eval CLI (`evals/experiments.ts`) and its parts;
+  backtests replay merged work in a sandboxed trial.
+- `records/` — `publish-journal.ts`, `learnings.ts`: what every iteration
+  records into `journal/` and `learnings/`, pushed to this repository's `main`;
+  `journal-cache.ts`, the observer's on-disk journal cache keyed on the
+  resolved commit, so one read per commit serves every worktree's observer.
 - `reporter/` — the `Reporter` interface the sentinel (#678) reads error
   reporters through (Sentry today), shaped like `tracker/`: its in-memory fake,
   shared contract suite and the Sentry adapter, tested over an emulated API.
@@ -54,52 +90,40 @@ loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
   and environment sources, its in-memory fake and shared contract suite,
   `read.ts`, the CLI `ralph.sh` calls, and `dotenv-run.sh`, the wrapper a
   dotenv project's children run under.
-- `claude-account.ts` — which registered Claude account (`CLAUDE_CONFIG_DIR`)
-  a loop runs on, per project or loop (`claudeAccounts`), and whether a spent
-  limit waits, moves to the next account or stops the loop.
-- `runner-limit.ts` — the per-host mark of a runner account's usage limit
-  (`RALPH_RUNNER_LIMIT_FILE`) that makes `delegate.sh` degrade to exit 2 for
-  an hour (#78); `usage-limit.ts` is the orchestrator's own Claude limit.
-- `gate-verdict-store.ts` — the per-loop record of the verdict a holding
-  gate (coder, triager) waits on after an iteration refuted it (#771).
-- `ci-log.ts` — reads a red check's log: routes to `bk-log.ts` (Buildkite) or
-  `gh-actions-log.ts` (GitHub Actions, with a one-time `--rerun`).
-- `controls.ts`, `control-inbox.ts` — the operator command inbox.
-- `speed.ts` — the per-loop claim-to-hand-off ledger and its report (#578).
-- `loop-state.ts`, `observe.ts`, `timeline.ts`, `runner-failure.ts` — durable
-  state, observation and diagnostics, read by the dashboard over a process
-  boundary.
-- `journal-cache.ts` — the observer's on-disk journal cache, keyed on the
-  resolved commit, so one read per commit serves every worktree's observer.
+- `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/` —
+  each role's own gate, stores and rails.
+- `plugins/` — the plugin host and `plugin-doctor.ts`.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted
   remote dashboard; `dashboard/demo/` is the demo, the shell over a simulated
   factory in the browser (`bun run dashboard:demo`, `bun run demo:build`).
-- `publish-journal.ts`, `journal/`, `learnings/` — what every iteration
-  records, pushed to this repository's `main`.
+  `lineup/` is the lineup editor for `models/models.json`.
+- `test-support/` — the suite's shared setup: `test-timeouts.ts`
+  (`subprocessSuite`), `test-workers.ts`, the temp-dir and logs guards;
+  `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
+- `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
+  Code Stop hook in `.claude/settings.json` (reminds an interactive session
+  once when it changed code but not the doc that describes it) and the
+  dead-link check `docs-sync.test.ts` runs over every Markdown file.
+  `name-guard.ts` is the pre-push hook that refuses a push naming a client
+  (house rule 5); install it in every clone a loop pushes from with
+  `bun tools/name-guard.ts --install`.
 - `.ralph/` — this repository's own project config: ralph is a Ralph project.
 - `.claude/skills/` — procedures a Claude Code session loads on demand
   (Agent Skills format): `ticket-pickup-check` says whether a loop will take
   an issue and why not.
-- `docs-sync.ts` — keeps the docs in step with the code: the Claude Code
-  Stop hook in `.claude/settings.json` (reminds an interactive session once
-  when it changed code but not the doc that describes it) and the dead-link
-  check `docs-sync.test.ts` runs over every Markdown file.
 - `docs/images/` — the README's cards: `data.json` is the snapshot, `render.ts`
   the look, the PNGs their output (`bun run docs:images`). Restyle in
   `render.ts` or refresh `data.json`; never edit a PNG by hand.
-- `name-guard.ts` — the pre-push hook that refuses a push naming a client
-  (house rule 5); install it in every clone a loop pushes from with
-  `bun name-guard.ts --install`.
 
 Docs: `README.md` is the front page (what it is, the crew, a safe first run)
 and `docs/operations.md` the operations manual (5000 lines). Also
-`dashboard/README.md`, `lineup/README.md`, `adding-an-agent.md`,
+`dashboard/README.md`, `lineup/README.md`, `docs/adding-an-agent.md`,
 `journal/README.md`, `learnings/README.md`, `incidents/`. A change that adds,
 renames or removes a file, a role, a command, a config field or a `RALPH_*`
 setting updates the doc that describes it in the same PR; the Stop hook
-(`docs-sync.ts`, wired in `.claude/settings.json`) reminds an interactive session that has not.
+(`tools/docs-sync.ts`, wired in `.claude/settings.json`) reminds an interactive session that has not.
 
 ## House rules
 
@@ -107,12 +131,12 @@ Five rules this harness will not bend. Each says where it applies and why it
 exists; the "Rules for changes" below are the day-to-day conventions.
 
 1. **No stuck loop.** *Where:* `ralph.sh`, every gate and wait (`*-gate.ts`,
-   `await-*.ts`, `claim-lease.ts`, `host-lease.ts`). A missing or malformed
+   `await-*.ts`, `claims/claim-lease.ts`, `claims/host-lease.ts`). A missing or malformed
    signal falls back to the existing behaviour; a wait degrades on error and
    never throws. *Why:* the loops run overnight with nobody watching, and a
    halted loop or a lost claim costs a whole night of the backlog.
 2. **One door to the tracker.** *Where:* any issue read or write, in code and
-   in prompts. Go through the `Tracker` interface (`tracker/`, `tracker.ts`),
+   in prompts. Go through the `Tracker` interface (`tracker/`, `tracker/tracker.ts`),
    never `gh issue`. *Why:* projects track work in GitHub, Linear or Jira
    (#330); a direct `gh issue` call works on one and silently misses the
    others.
@@ -129,7 +153,7 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 5. **No client lives in the harness.** *Where:* code, prompts, tests, fixtures
    and docs. A deployment's names (repos, labels, boards, Slack ids, people)
    belong in that project's `.ralph/config.json` or on the host; tests use
-   `acme-*` / `example-org` placeholders. `name-guard.ts`, a pre-push hook
+   `acme-*` / `example-org` placeholders. `tools/name-guard.ts`, a pre-push hook
    reading a list kept on the host, refuses a push that adds one. *Why:* the
    harness serves several projects and is public; a default spelled with one
    client's names leaked them into every other project and into the history
@@ -139,21 +163,21 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 
 - Tests sit beside sources as `*.test.ts`. A file that spawns `bash`, `bun`,
   `git` or another process calls `subprocessSuite("<what it spawns>")` from
-  `test-timeouts.ts` at the top. Never raise `testTimeout` in `vitest.config.ts`.
+  `test-support/test-timeouts.ts` at the top. Never raise `testTimeout` in `vitest.config.ts`.
 - No fixed sleeps where a predicate wait works; the worker count follows the
-  host's free cores (`test-workers.ts`).
+  host's free cores (`test-support/test-workers.ts`).
 - A wall-clock figure in a test is a floor: `toBeGreaterThanOrEqual(2)`, not
   `toContain("after 2s")`. The startup-preflight test in `ralph.test.ts` pinned
   "after 2s" and failed on the first GitHub-hosted run (#10); to pin an exact
-  figure, inject the sleep the way `backoff.test.ts` does.
+  figure, inject the sleep the way `loop/backoff.test.ts` does.
 - Shared lifecycle changes need `end-to-end.test.ts`; prompt changes need
-  `prompt-render.test.ts`, which renders against `fixtures/loggd/.ralph/`.
+  `prompts/prompt-render.test.ts`, which renders against `fixtures/loggd/.ralph/`.
 - Never write into this checkout's `.ralph/logs` from a test: a globalSetup
-  guard (`test-ralph-logs.global.ts`) fails the run if `.ralph/` changes.
+  guard (`test-support/test-ralph-logs.global.ts`) fails the run if `.ralph/` changes.
 - Match the surrounding style: double quotes, two-space indent, comments that
   say WHY. A supervisor wait degrades on error; it does not throw.
-- Permission rails (`claude-executor-settings.json`,
+- Permission rails (`runners/claude-executor-settings.json`,
   `pr-medic/orchestrator-settings.json`) are probed, not read: after editing
-  one, run `claude-executor-rails-probe.sh`.
+  one, run `runners/claude-executor-rails-probe.sh`.
 - Commit subjects are `<area>: <what changed> (#issue)`, with a body that says
   why. PRs are squash-merged with `gh pr merge --squash`.

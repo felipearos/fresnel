@@ -20,7 +20,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { LOGS_RELATIVE_DIR, projectRoot } from "../paths";
+import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
 import type { TriageOp } from "./plan";
 
 export interface LedgerEntry {

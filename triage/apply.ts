@@ -27,7 +27,7 @@ import {
   formatTriageMarker,
   leadsWithUnblock,
   triageBodyHash,
-} from "../triage-marker";
+} from "./triage-marker";
 import { applySection } from "./body";
 import { carriesOpMarker, issueBodyWithOpMarker, withOpMarker } from "./body";
 import { appendLedger, createdIssues, doneOps, readLedger, type LedgerEntry } from "./ledger";

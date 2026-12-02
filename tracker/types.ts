@@ -14,7 +14,7 @@
  * What is NOT here: pull requests, checks and the base branch. Those stay on
  * GitHub whatever the tracker, and are read with `gh` as before.
  */
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import type { RateLimitSignal } from "../frontier/github-rate-limit";
 
 /** `local` keeps its tickets in one JSON file on the host (`tracker/local.ts`), for a project with no tracker of its own. */

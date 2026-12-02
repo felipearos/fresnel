@@ -5,7 +5,7 @@
  * It lives in Git's common directory (`<git-common-dir>/ralph/ci-health.json`),
  * beside the claim and host lease stores, so every loop on the project reads
  * the same file, and it is locked with the same `withStore` pattern as
- * `host-lease.ts`. It is a CACHE: deleted or unreadable, it starts empty and
+ * `claims/host-lease.ts`. It is a CACHE: deleted or unreadable, it starts empty and
  * the next scan rebuilds it from a full-window scan of Buildkite. Decisions
  * that must survive a lost store are written to GitHub by later stages, not
  * kept only here.
@@ -198,10 +198,10 @@ export interface Case {
   /**
    * For a `parked:<n>` case: what the ticket is parked ON, as `parkedFrom` in
    * `ci-doctor/gate.ts` decides it — `"flake"`, `"migration"`, `"other"` or
-   * `"unknown"`. A plain string rather than `block-reason.ts`'s `BlockKind` so
+   * `"unknown"`. A plain string rather than `claims/block-reason.ts`'s `BlockKind` so
    * the store stays a leaf nothing has to import a classifier to read, and
    * deliberately NOT that enum's spelling: this is the doctor's own reading of
-   * the record, which is broader than its lead line. `block-reason.ts` derives
+   * the record, which is broader than its lead line. `claims/block-reason.ts` derives
    * the kind from the first line alone, so the canonical CI block §6 of the
    * coder prompt asks for — `blocked: PR #1681 red twice in CI` with the
    * failing test quoted beneath — classifies as `other`, and it is a flake
@@ -276,7 +276,7 @@ export interface Case {
    * The `ci-incident` occurrence this infra case was already notified as
    * (#156). An infra case starts no iteration, so the notification is the
    * whole of the doctor's response to it, and the criterion is one per
-   * SIGNATURE — which `push-notification.ts` cannot promise on its own,
+   * SIGNATURE — which `loop/push-notification.ts` cannot promise on its own,
    * because its own dedupe record is per run and lives in the worktree.
    */
   notified?: string | null;
@@ -305,7 +305,7 @@ export interface Case {
 
 /**
  * How long a case lease is good for. Declared beside the lease it bounds, so
- * the code that TAKES one and `role-leases.ts`, which renews it on the
+ * the code that TAKES one and `roles/role-leases.ts`, which renews it on the
  * supervisor's heartbeat, cannot drift apart: a renewal longer or shorter than
  * the grant would hand the case to two doctors or drop it mid-diagnosis.
  */
@@ -463,7 +463,7 @@ export const subjectOf = (key: string): string => key.slice(key.indexOf(":") + 1
 /**
  * A digest failure's test id and file — the `testId` every case key above is
  * built from. It lives here, with the key grammar it serves, rather than in
- * the scanner that writes those keys: a reader of the store (`bk-log.ts`) must
+ * the scanner that writes those keys: a reader of the store (`ci/bk-log.ts`) must
  * be able to resolve a failure title to a key without importing the scan, and
  * `ci-doctor/scan.ts` imports `../bk-log`, so the other direction is a cycle.
  *
@@ -556,7 +556,7 @@ function writeStore(path: string, store: CiHealthStore): void {
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * Read-modify-write under an exclusive lock file, as `host-lease.ts` does.
+ * Read-modify-write under an exclusive lock file, as `claims/host-lease.ts` does.
  * Keep the critical section short: no network inside it. A lock older than
  * 30s belongs to a process that died inside one, and is broken.
  */

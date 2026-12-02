@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The guide the Add-agent panel renders, against the real `adding-an-agent.md`.
+ * The guide the Add-agent panel renders, against the real `docs/adding-an-agent.md`.
  *
  * Every expectation about its content is READ FROM THE FILE at run time, never
  * written out here: a copy in this test would be the second copy of the guide
@@ -21,7 +21,7 @@ import type { GuideValues } from "./contracts";
 import { guideExamples, guideReplacements, parseGuide, substituteGuide } from "./ui/guide-model";
 
 const HARNESS = join(__dirname, "..");
-const GUIDE = readFileSync(join(HARNESS, "adding-an-agent.md"), "utf8");
+const GUIDE = readFileSync(join(HARNESS, "docs/adding-an-agent.md"), "utf8");
 
 const VALUES: GuideValues = {
   project: "proj",

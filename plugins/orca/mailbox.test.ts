@@ -29,10 +29,10 @@ import {
   DEFERRAL_LIMIT,
   parseControlState,
   type ControlState,
-} from "../../controls";
-import { STATE_RELATIVE_PATH } from "../../loop-state";
-import { claimLease, type ClaimLease, type LeaseStore } from "../../claim-lease";
-import { CONTROL_INBOX_RELATIVE_PATH, CONTROL_PROCESSED_RELATIVE_PATH } from "../../control-inbox";
+} from "../../loop/controls";
+import { STATE_RELATIVE_PATH } from "../../loop/loop-state";
+import { claimLease, type ClaimLease, type LeaseStore } from "../../claims/claim-lease";
+import { CONTROL_INBOX_RELATIVE_PATH, CONTROL_PROCESSED_RELATIVE_PATH } from "../../loop/control-inbox";
 import { ORCA_BINDING_RELATIVE_PATH } from "./binding";
 import { ORCA_STATE_RELATIVE_PATH } from "./lifecycle";
 import {
@@ -46,7 +46,7 @@ import {
   parseMailboxState,
   type MailboxState,
 } from "./mailbox";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("runs the Orca mailbox through bash and bun");
 
@@ -365,7 +365,7 @@ function fixture(label: string): Fixture {
       return existsSync(dir) ? readdirSync(dir).filter((name) => !name.startsWith(".")) : [];
     },
     run: (args, env = {}) =>
-      spawnSync(BUN, [join(REPO_ROOT, "controls.ts"), ...args], {
+      spawnSync(BUN, [join(REPO_ROOT, "loop/controls.ts"), ...args], {
         encoding: "utf8",
         cwd: root,
         env: { ...process.env, ...environment, ...env },
@@ -509,7 +509,7 @@ describe("stopping a loop", () => {
     // Assignment, then `$?`, then the exit — the same three steps
     // `control_checkpoint` takes, so the status under test is the poll's.
     const script = [
-      `out="$(${BUN} ${join(REPO_ROOT, "controls.ts")} poll --supervised 2>/dev/null)"`,
+      `out="$(${BUN} ${join(REPO_ROOT, "loop/controls.ts")} poll --supervised 2>/dev/null)"`,
       "status=$?",
       `printf '%s' "$out"`,
       "exit $status",
@@ -785,7 +785,7 @@ describe("abandoning and releasing a claim", () => {
   });
 
   it("gives up on a lock that is never coming back, and says so on the Run", () => {
-    // `claim-lease.ts` never breaks a lock, so a writer killed with SIGKILL
+    // `claims/claim-lease.ts` never breaks a lock, so a writer killed with SIGKILL
     // leaves one behind. Waiting on it for ever would leave a command pending
     // on the board for ever; and the mailbox is acknowledged as soon as the
     // command is in the inbox, so nothing issued after it is held up.

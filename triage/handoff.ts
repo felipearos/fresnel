@@ -3,7 +3,7 @@
  * (felipearos/ralph#397).
  *
  * On a Linear project the triager model only decides: for a report a person
- * must take, `triage-apply.ts` posts one comment with the reason and the
+ * must take, `triage/triage-apply.ts` posts one comment with the reason and the
  * triage marker, and nothing else. The move to the team's Jira project needs
  * the Jira token, which must never reach a model session, so it happens here,
  * outside the session, from the triager's intake gate on every poll.
@@ -26,12 +26,12 @@
  */
 import { createHash } from "node:crypto";
 
-import type { IssueComment } from "../block-reason";
+import type { IssueComment } from "../claims/block-reason";
 import { JiraError, jqlString, type JiraClient, type JiraNewIssue } from "../clerk/jira";
 import { PRIORITIES, SUMMARY_MAX, TYPES, clip, type IssueType } from "../clerk/plan";
-import type { TriageJira } from "../project-config";
+import type { TriageJira } from "../loop/project-config";
 import { TrackerUnavailableError, type Tracker, type TrackerIssueDetail } from "../tracker/types";
-import { firstLine, hasCurrentTriage, triageMarkerOf } from "../triage-marker";
+import { firstLine, hasCurrentTriage, triageMarkerOf } from "./triage-marker";
 import { carriesOpMarker, opMarker, withOpMarker } from "./body";
 import {
   AGENT_PROPOSED_LABEL,

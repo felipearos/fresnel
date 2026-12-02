@@ -13,14 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ActionsJob, ActionsRun } from "../gh-actions-log";
-import { subprocessSuite } from "../test-timeouts";
+import type { ActionsJob, ActionsRun } from "../ci/gh-actions-log";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { fakeActions } from "./actions-fake";
 import { actionsSource, isActionsProject } from "./actions-source";
 import { checkIncidents } from "./classify";
 import { retryDepsFrom, scanOnce, scannedJobNames } from "./gate";
 import { retryOnce, type RetryDeps } from "./retry";
-import type { Gh } from "../pr-wait";
+import type { Gh } from "../ci/pr-wait";
 import { NO_ACTIONS_CHECKS, defaultScanOptions, main as scanMain, scan } from "./scan";
 import { readStore } from "./store";
 

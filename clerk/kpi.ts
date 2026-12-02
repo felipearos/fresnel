@@ -30,7 +30,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
-import type { ClerkMode, KpiReportRules } from "../project-config";
+import type { ClerkMode, KpiReportRules } from "../loop/project-config";
 import {
   DEFAULT_WONT_DO,
   TEXT_OVERRIDE_FIELDS,

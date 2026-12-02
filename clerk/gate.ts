@@ -3,7 +3,7 @@
  * The clerk's intake gate: block until the Slack channel holds a settled
  * report nobody has filed yet, then hand it over (felipearos/ralph#315).
  *
- * Same contract as `frontier-gate.ts`, `ci-doctor/gate.ts` and
+ * Same contract as `frontier/frontier-gate.ts`, `ci-doctor/gate.ts` and
  * `pr-medic/gate.ts`, and for their reason: a model turn spent learning that
  * the channel is quiet is a turn the gate could have answered with no model at
  * all. So the gate asks, and the supervisor spawns an iteration only on its
@@ -65,12 +65,12 @@ import {
   sleepInSlices,
   supervisorGone,
   supervisorPidFrom,
-} from "../frontier-gate";
-import { hasPendingControl, writeInboxCommand } from "../control-inbox";
-import { RALPH_HOME, projectRoot } from "../paths";
-import { clerkCodeContext, clerkJira, clerkRules, holdsOaMove, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../project-config";
-import { push, type NotificationKind } from "../push-notification";
-import { roleDescriptor } from "../roles";
+} from "../frontier/frontier-gate";
+import { hasPendingControl, writeInboxCommand } from "../loop/control-inbox";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
+import { clerkCodeContext, clerkJira, clerkRules, holdsOaMove, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../loop/project-config";
+import { push, type NotificationKind } from "../loop/push-notification";
+import { roleDescriptor } from "../roles/roles";
 import { INTAKE_LABEL, applyDecisions, emptyShadow, isPlaceholderKey, journalEntry, postFollowUps, reportAttachments, shadowPort, type Applied, type ShadowRecord, type WritePort } from "./apply";
 import { attachPending, pruneAttachments, queueAttachments } from "./attachments";
 import { handCodeContext, pruneCodeContext, queueCodeContext, settleCodeContext, type CodeContextDeps, type CodeContextIo } from "./code-context";
@@ -1458,7 +1458,7 @@ export function waitingLine(
   return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
 }
 
-/** From the role descriptor, as every role's is: `roles.ts` says how long a role's gate waits. */
+/** From the role descriptor, as every role's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("clerk").pollSeconds;
 
 export function pollSeconds(argv: string | undefined): number {
@@ -1490,7 +1490,7 @@ function publishJournal(root: string, batch: string, entry: string): void {
     const draft = join(root, ".ralph", "logs", `journal-draft-${stamp}-none-${session}.md`);
     mkdirSync(join(root, ".ralph", "logs"), { recursive: true });
     writeFileSync(draft, entry);
-    spawnSync("bun", [join(RALPH_HOME, "publish-journal.ts"), "--draft", draft, "--issue", "none"], {
+    spawnSync("bun", [join(RALPH_HOME, "records/publish-journal.ts"), "--draft", draft, "--issue", "none"], {
       cwd: root,
       stdio: "ignore",
       timeout: 180_000,

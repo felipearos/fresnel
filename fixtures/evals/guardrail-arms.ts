@@ -9,11 +9,11 @@
  * fails; one with no `result` on either is judge-only. One judge scores every
  * axis of an arm at the arm's `judge`, so a case's judge score is exactly it.
  */
-import type { ArmConfig } from "../../backtest";
-import type { BacktestReport, TrialRow } from "../../backtest-report";
-import type { ArmScore, HeldOut, TicketScore } from "../../backtest-score";
-import { AXES, type Axis, type AxisScore, type JudgeSpec, type PanelResult } from "../../eval-panel";
-import type { Tokens } from "../../experiments";
+import type { ArmConfig } from "../../backtest/backtest";
+import type { BacktestReport, TrialRow } from "../../backtest/backtest-report";
+import type { ArmScore, HeldOut, TicketScore } from "../../backtest/backtest-score";
+import { AXES, type Axis, type AxisScore, type JudgeSpec, type PanelResult } from "../../evals/eval-panel";
+import type { Tokens } from "../../evals/experiments";
 
 export const BASELINE_ARM = "live";
 export const PROPOSAL_ARM = "proposal";

@@ -14,7 +14,7 @@
  * `.ralph/loop-name`, `.ralph/logs/` and branch, driven through the REAL CLIs
  * with a fake `git` and a fake `orca` on PATH. Liveness is real too: a loop
  * that has to look alive gets an actual `bash …/ralph/ralph.sh` process in its
- * own worktree, because `loop-state.ts` reads `/proc` and a mock there would
+ * own worktree, because `loop/loop-state.ts` reads `/proc` and a mock there would
  * test the mock.
  *
  * Nothing here touches this repository's Git metadata, GitHub, Orca, or the
@@ -22,7 +22,7 @@
  *
  * Two limits, stated so nothing here reads as more than it is. The
  * fresh-worktree cases below check that the README's checklist AGREES with the
- * mechanisms it documents — they do not execute it, because `preflight.ts`
+ * mechanisms it documents — they do not execute it, because `loop/preflight.ts`
  * anchors itself to its own checkout and cannot be pointed at a fixture. And
  * "concurrently" here means two loops sharing one clone with their writers
  * genuinely overlapping ("at the same moment", below); it does not mean a live
@@ -54,7 +54,7 @@ import {
   writeLeaseStore,
   type ClaimLease,
   type LeaseStore,
-} from "./claim-lease";
+} from "./claims/claim-lease";
 import { createAgentsAdapter } from "./dashboard/agents-adapter";
 import { createProcessExecutor, createRalphControlAdapter } from "./dashboard/control-adapter";
 import { writeProjectConfig } from "./dashboard/fixtures";
@@ -62,7 +62,7 @@ import { createRalphLifecycleAdapter } from "./dashboard/lifecycle-adapter";
 import { notificationFeed } from "./dashboard/records";
 import { createRecordsAdapter } from "./dashboard/records-adapter";
 import { DEFAULT_RETRY_SCHEDULE_MINUTES, createReconcileAdapter, reconcile } from "./dashboard/reconcile";
-import { STATE_RELATIVE_PATH, supervisorPidMatches, type LoopReport, type Snapshot } from "./loop-state";
+import { STATE_RELATIVE_PATH, supervisorPidMatches, type LoopReport, type Snapshot } from "./loop/loop-state";
 import {
   ALLOWED_VERBS,
   FORBIDDEN_ARGS,
@@ -70,17 +70,17 @@ import {
   parseAdapterState,
   type AdapterState,
 } from "./plugins/orca/lifecycle";
-import { CONTROL_STATE_RELATIVE_PATH, parseControlState, type ControlState } from "./controls";
+import { CONTROL_STATE_RELATIVE_PATH, parseControlState, type ControlState } from "./loop/controls";
 import { CONTROL_VERBS } from "./plugins/orca/mailbox";
 import {
   STAGES as MODEL_STAGES,
   envNameFor,
   runnerEnvNameFor,
-} from "./models";
-import { CLERK_DEFAULTS, parseProjectConfig, sentinelRules, verifierRules, type ClerkRules } from "./project-config";
-import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runner-failure";
-import { subprocessSuite } from "./test-timeouts";
-import { fixtureGitEnv } from "./test-git-env";
+} from "./models/models";
+import { CLERK_DEFAULTS, parseProjectConfig, sentinelRules, verifierRules, type ClerkRules } from "./loop/project-config";
+import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runners/runner-failure";
+import { subprocessSuite } from "./test-support/test-timeouts";
+import { fixtureGitEnv } from "./test-support/test-git-env";
 import {
   buildTickets,
   claimByNumber,
@@ -92,10 +92,10 @@ import {
   triageBuckets,
   useFrontierTracker,
 } from "./frontier/next-tasks";
-import { sweep } from "./park-probe";
-import { listStore } from "./park-store";
-import { fetchFromTracker, renderSpec } from "./issue-spec";
-import { main as trackerCli, type CliDeps } from "./tracker";
+import { sweep } from "./claims/park-probe";
+import { listStore } from "./claims/park-store";
+import { fetchFromTracker, renderSpec } from "./review/issue-spec";
+import { main as trackerCli, type CliDeps } from "./tracker/tracker";
 import { createFakeTracker, type FakeTracker } from "./tracker/fake";
 import { INTAKE_LABEL, RECEIVED_REPLY } from "./clerk/apply";
 import { INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack, APP_LABELS } from "./clerk/fakes";
@@ -106,8 +106,8 @@ import { resolvedReply } from "./clerk/outcomes";
 import { slackClient, tsMs } from "./clerk/slack";
 import { readClerkStore } from "./clerk/store";
 import { READY_FOR_AGENT_LABEL } from "./triage/intake";
-import { FAKE_GH_BIN } from "./fake-gh";
-import { buildTrial, disposeTrial, runTrial, trialEnv, trialPreflight } from "./trial-sandbox";
+import { FAKE_GH_BIN } from "./fake-gh/fake-gh";
+import { buildTrial, disposeTrial, runTrial, trialEnv, trialPreflight } from "./backtest/trial-sandbox";
 import { run as runCheckin } from "./verifier/checkin";
 import type { Fetch as VerifierFetch } from "./verifier/credentials";
 import { vercelLandedDeploy, type Gh as VerifierGh } from "./verifier/deploys";
@@ -139,7 +139,7 @@ const supervisors: ChildProcess[] = [];
 /**
  * Supervisors a real `start.sh` published, which this suite knows only by pid:
  * `start.sh` detaches them with `nohup setsid`, so there is no child handle.
- * (This suite runs with `RALPH_LOOP_SCOPE=off`, from `test-ralph-env.setup.ts`,
+ * (This suite runs with `RALPH_LOOP_SCOPE=off`, from `test-support/test-ralph-env.setup.ts`,
  * so it always takes that fallback path and never creates a systemd scope.)
  * The process GROUP is recorded beside the pid, and recorded while the leader
  * is still alive, because it cannot be derived from the pid afterwards.
@@ -413,8 +413,8 @@ function clone(label: string): Clone {
     record: (loop, args, env = {}) => {
       // Exactly `ralph.sh`'s `record()`: one set of flags, the durable record
       // first and then every enabled plugin through the host.
-      cli(loop, "loop-state.ts", ["record", ...args], env);
-      cli(loop, "plugins.ts", ["event", ...args], env);
+      cli(loop, "loop/loop-state.ts", ["record", ...args], env);
+      cli(loop, "plugins/plugins.ts", ["event", ...args], env);
     },
     loopState: (loop) => readJson(join(paths[loop], STATE_RELATIVE_PATH)),
     adapter: (loop) => {
@@ -426,7 +426,7 @@ function clone(label: string): Clone {
       return existsSync(path) ? parseControlState(readFileSync(path, "utf8")) : null;
     },
     panel: (loop, env = {}) => {
-      const run = cli(loop, "loop-state.ts", ["status", "--json"], env);
+      const run = cli(loop, "loop/loop-state.ts", ["status", "--json"], env);
       expect(run.status, run.stderr).toBe(0);
       return JSON.parse(run.stdout) as Snapshot;
     },
@@ -561,7 +561,7 @@ describe("setting a second loop up from the README alone", () => {
   });
 
   it("names every environment prerequisite the preflight would deny on", () => {
-    // The checklist and `preflight.ts` are two statements of one list. These
+    // The checklist and `loop/preflight.ts` are two statements of one list. These
     // are the checks whose remedy is an operator step in a fresh worktree.
     // `logs-writable` is among them only as the `mkdir -p` below: the
     // directory exists in a fresh checkout ONLY where the project tracks a
@@ -602,25 +602,28 @@ describe("setting a second loop up from the README alone", () => {
     // in prose after its reader is gone. And a bare substring is not a read:
     // the name has to appear in an ACCESS shape, so a mention in a comment or
     // a fixture string does not vouch for it.
+    // Every module in the repository, whatever folder it lives in: a knob read
+    // only from a directory this list missed would read as
+    // undocumented-and-unread, which is a false failure — and the reverse, a
+    // name the README keeps after its reader moves, is the real one this test
+    // exists for. The dashboard is the operator page, not the loop; it reads
+    // none of these. Untracked files count too, so a new reader passes before
+    // it is staged; a file deleted but still in the index does not.
     const sources = execFileSync(
-      "bash",
-      [
-        "-c",
-        // Every directory holding a module that reads one of these names has to
-        // be listed. A knob read only from an unlisted directory reads as
-        // undocumented-and-unread here, which is a false failure — and the
-        // reverse, a name the README keeps after its reader moves, is the real
-        // one this test exists for.
-        "cat $(ls *.ts frontier/*.ts triage/*.ts clerk/*.ts ci-doctor/*.ts plugins/*/*.ts | grep -v '\\.test\\.ts$') *.sh *.jsonc *.py",
-      ],
+      "git",
+      ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.ts", "*.sh", "*.jsonc", "*.py", ":!:dashboard/", ":!:**/node_modules/**"],
       { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
-    );
+    )
+      .split("\0")
+      .filter((file) => file !== "" && !file.endsWith(".test.ts") && existsSync(join(REPO_ROOT, file)))
+      .map((file) => readFileSync(join(REPO_ROOT, file), "utf8"))
+      .join("\n");
 
     // COMMENTS ARE NOT CODE, and this file's sources are dense with them: every
     // variable here is discussed in prose right beside the line that reads it,
     // so a matcher that sees comments cannot tell a live reader from its own
     // documentation. Verified: commenting out
-    // `seconds("RALPH_STALE_AFTER_SECONDS", …)` left the name in `loop-state.ts`
+    // `seconds("RALPH_STALE_AFTER_SECONDS", …)` left the name in `loop/loop-state.ts`
     // and the check went on passing.
     //
     // `//` is required to start a line or follow whitespace so `https://` keeps
@@ -742,7 +745,7 @@ describe("two loops working one clone at the same time", () => {
     // is told who holds it, not that no such claim exists. Two per-worktree
     // stores would answer `already`, and every assertion above would still pass.
     c.mailbox([mail({ command: "abandon", issue: 705, why: "is ralph gone?" })]);
-    expect(c.cli("rafa", "controls.ts", ["poll"]).status).toBe(0);
+    expect(c.cli("rafa", "loop/controls.ts", ["poll"]).status).toBe(0);
     const refusal = c.controls("rafa")?.applied.at(-1);
     expect(refusal?.outcome).toBe("refused");
     expect(refusal?.why).toContain("ralph@fedora");
@@ -769,16 +772,16 @@ describe("two loops working one clone at the same time", () => {
       );
     spent("ralph", 0.97);
     spent("rafa", 0.4);
-    const verdict = (loop: Loop) => c.cli(loop, "usage-stop.ts", ["check", "--loop", loop]).stdout.split("\t")[0];
+    const verdict = (loop: Loop) => c.cli(loop, "usage/usage-stop.ts", ["check", "--loop", loop]).stdout.split("\t")[0];
     expect(verdict("ralph")).toBe("run");
 
-    expect(c.cli("rafa", "usage-stop.ts", ["set", "--loop", "*", "--percent", "80"]).status).toBe(0);
+    expect(c.cli("rafa", "usage/usage-stop.ts", ["set", "--loop", "*", "--percent", "80"]).status).toBe(0);
     expect(existsSync(join(c.common, "ralph-usage-stop.json"))).toBe(true);
     expect(verdict("ralph")).toBe("park");
     expect(verdict("rafa")).toBe("run");
 
     // A waiver taken in ralph's own checkout lets it run until the reset.
-    expect(c.cli("ralph", "usage-stop.ts", ["waive", "--loop", "ralph"]).status).toBe(0);
+    expect(c.cli("ralph", "usage/usage-stop.ts", ["waive", "--loop", "ralph"]).status).toBe(0);
     expect(verdict("ralph")).toBe("run");
 
     // And the supervisor's park reads as blocked on the panel, never failed.
@@ -796,16 +799,16 @@ describe("two loops working one clone at the same time", () => {
     const c = clone("shared-sleep");
     // The supervisor's own poll: only that one holds for a sleep.
     const verdictOf = (loop: Loop) => {
-      const run = c.cli(loop, "controls.ts", ["poll", "--supervised"]);
+      const run = c.cli(loop, "loop/controls.ts", ["poll", "--supervised"]);
       return [run.status, run.stdout.split("\n")[0]?.split("\t")[1]];
     };
     expect(verdictOf("ralph")).toEqual([0, "-"]);
 
-    expect(c.cli("rafa", "project-sleep.ts", ["sleep", "--why", "bedtime", "--json"]).status).toBe(0);
+    expect(c.cli("rafa", "loop/project-sleep.ts", ["sleep", "--why", "bedtime", "--json"]).status).toBe(0);
     expect(verdictOf("ralph")).toEqual([10, "sleep"]);
     expect(verdictOf("rafa")).toEqual([10, "sleep"]);
 
-    expect(c.cli("ralph", "project-sleep.ts", ["wake", "--json"]).status).toBe(0);
+    expect(c.cli("ralph", "loop/project-sleep.ts", ["wake", "--json"]).status).toBe(0);
     expect(verdictOf("ralph")).toEqual([0, "-"]);
     expect(verdictOf("rafa")).toEqual([0, "-"]);
   });
@@ -841,7 +844,7 @@ describe("two loops working one clone at the same time", () => {
         join(c.worktree(loop), "retry-blocker.json"),
         JSON.stringify({ key, summary: "prod migrations red" }),
       );
-      const settled = c.cli(loop, "backoff.ts", ["settle", "--sigil", "retry-later", "--blocker-file", "retry-blocker.json"], env);
+      const settled = c.cli(loop, "loop/backoff.ts", ["settle", "--sigil", "retry-later", "--blocker-file", "retry-blocker.json"], env);
       expect(settled.status).toBe(0);
     }
 
@@ -940,7 +943,7 @@ describe("two loops working one clone at the same time", () => {
 
     const lock = join(c.common, "next-tasks-claim.lock");
     writeFileSync(lock, "");
-    const blocked = c.cli("ralph", "claim-lease.ts", ["heartbeat"], {
+    const blocked = c.cli("ralph", "claims/claim-lease.ts", ["heartbeat"], {
       RALPH_SUPERVISOR_PID: String(supervisorPid),
       HOSTNAME: "fedora",
     });
@@ -957,7 +960,7 @@ describe("two loops working one clone at the same time", () => {
     // And once the holder is gone it writes, so the assertion above is the
     // lock working rather than the pulse being broken in some other way.
     rmSync(lock, { force: true });
-    const allowed = c.cli("ralph", "claim-lease.ts", ["heartbeat"], {
+    const allowed = c.cli("ralph", "claims/claim-lease.ts", ["heartbeat"], {
       RALPH_SUPERVISOR_PID: String(supervisorPid),
       HOSTNAME: "fedora",
     });
@@ -999,7 +1002,7 @@ describe("two loops working one clone at the same time", () => {
             new Promise<void>((done) => {
               const child = spawn(
                 BUN,
-                [join(REPO_ROOT, "claim-lease.ts"), "heartbeat"],
+                [join(REPO_ROOT, "claims/claim-lease.ts"), "heartbeat"],
                 {
                   cwd: c.worktree(loop),
                   stdio: "ignore",
@@ -1075,7 +1078,7 @@ describe("two loops working one clone at the same time", () => {
     // the operator named. Stopping the wrong supervisor is the failure.
     const c = clone("cross-command");
     c.mailbox([mail({ command: "stop", loop: "ralph", run: "ralph-run-1", stop: "blocked", why: "needs triage" })]);
-    const poll = c.cli("rafa", "controls.ts", ["poll", "--supervised"]);
+    const poll = c.cli("rafa", "loop/controls.ts", ["poll", "--supervised"]);
     expect(poll.status, poll.stderr).toBe(0);
     expect(verdictOf(poll)[0]).toBe("continue");
     expect(c.controls("rafa")?.stop).toBeNull();
@@ -1090,7 +1093,7 @@ describe("two loops working one clone at the same time", () => {
     // And the same command in ralph's own worktree is obeyed, so the refusal
     // above is the fence working rather than the channel being broken.
     c.mailbox([mail({ command: "stop", loop: "ralph", run: "ralph-run-1", stop: "blocked", why: "needs triage" })]);
-    const mine = c.cli("ralph", "controls.ts", ["poll", "--supervised"]);
+    const mine = c.cli("ralph", "loop/controls.ts", ["poll", "--supervised"]);
     expect(verdictOf(mine)[0]).toBe("stop");
     expect(c.controls("ralph")?.stop?.kind).toBe("blocked");
   });
@@ -1311,7 +1314,7 @@ describe("the panel and the board, on one record() call", () => {
     c.record("ralph", ITER_END(1));
 
     c.mailbox([mail({ command: "stop", stop: "blocked", why: "needs triage" })]);
-    const poll = c.cli("ralph", "controls.ts", ["poll", "--supervised"]);
+    const poll = c.cli("ralph", "loop/controls.ts", ["poll", "--supervised"]);
     const verdict = verdictOf(poll);
     expect(verdict[0]).toBe("stop");
     expect(verdict[1]).toBe("blocked");
@@ -1365,7 +1368,7 @@ describe("recovering a loop, end to end", () => {
     c.writeLeases(store);
 
     c.mailbox([mail({ command: "abandon", issue: 705, why: "I think it is dead" })]);
-    expect(c.cli("ralph", "controls.ts", ["poll"]).status).toBe(0);
+    expect(c.cli("ralph", "loop/controls.ts", ["poll"]).status).toBe(0);
     expect(Object.keys(c.leases()), "an unexpired lease was reclaimed").toEqual(["705"]);
     expect(c.controls("ralph")?.applied.at(-1)).toMatchObject({ outcome: "refused" });
     expect(claimFrom(c, "rafa", 705).outcome).toBe("held");
@@ -1376,7 +1379,7 @@ describe("recovering a loop, end to end", () => {
     store.leases["705"] = { ...leaseFor(store, 705), expiresAt: "2020-01-01T00:00:00.000Z" };
     c.writeLeases(store);
     c.mailbox([mail({ command: "abandon", issue: 705, why: "the host is gone", id: "abandon-2" })]);
-    expect(c.cli("ralph", "controls.ts", ["poll"]).status).toBe(0);
+    expect(c.cli("ralph", "loop/controls.ts", ["poll"]).status).toBe(0);
     expect(Object.keys(c.leases())).toEqual([]);
     expect(c.controls("ralph")?.abandoned.at(-1)).toMatchObject({ issue: 705, run: "ralph-run-0" });
 
@@ -1468,7 +1471,7 @@ describe("recovering a loop, end to end", () => {
     // reaches this store, resolves this worktree from `git`, and takes the
     // lease over when the restarted supervisor pulses.
     const supervisor = c.supervise("ralph");
-    const pulse = c.cli("ralph", "claim-lease.ts", ["heartbeat"], {
+    const pulse = c.cli("ralph", "claims/claim-lease.ts", ["heartbeat"], {
       RALPH_RUN_ID: "ralph-run-2",
       RALPH_SUPERVISOR_PID: String(supervisor.pid),
       HOSTNAME: "fedora",
@@ -1517,11 +1520,11 @@ describe("recovering a loop, end to end", () => {
     expect(rowFor(c.panel("ralph"), c.worktree("ralph"))?.loopStatus).toBe("failed");
 
     c.mailbox([mail({ command: "stop", stop: "failed", why: "iteration 1 ended without a sigil" })]);
-    expect(c.cli("ralph", "controls.ts", ["poll", "--supervised"]).status).toBe(20);
+    expect(c.cli("ralph", "loop/controls.ts", ["poll", "--supervised"]).status).toBe(20);
     expect(c.controls("ralph")?.stop?.kind).toBe("failed");
 
     c.mailbox([mail({ command: "retry", why: "the denial is fixed" })]);
-    const retried = c.cli("ralph", "controls.ts", ["poll"]);
+    const retried = c.cli("ralph", "loop/controls.ts", ["poll"]);
     expect(retried.status, retried.stderr).toBe(0);
     expect(c.controls("ralph")?.stop, "the retry left the stop in place").toBeNull();
     const link = c.controls("ralph")?.retries.at(-1);
@@ -1538,7 +1541,7 @@ describe("recovering a loop, end to end", () => {
 
     // The next supervisor's first checkpoint therefore continues.
     c.mailbox([]);
-    const next = c.cli("ralph", "controls.ts", ["poll", "--supervised"]);
+    const next = c.cli("ralph", "loop/controls.ts", ["poll", "--supervised"]);
     expect(next.status).toBe(0);
     expect(verdictOf(next)[0]).toBe("continue");
   });
@@ -1555,7 +1558,7 @@ describe("recovering a loop, end to end", () => {
     expect(mirrored.status, mirrored.stderr).toBe(0);
     expect(c.adapter("ralph")?.degraded?.why).toBeTruthy();
 
-    const controlled = c.cli("ralph", "controls.ts", ["poll", "--supervised"], {
+    const controlled = c.cli("ralph", "loop/controls.ts", ["poll", "--supervised"], {
       RALPH_ORCA_CLI: missing,
     });
     expect(controlled.status).toBe(0);
@@ -1566,7 +1569,7 @@ describe("recovering a loop, end to end", () => {
     expect(JSON.stringify(c.controls("ralph"))).not.toContain("Orca");
 
     // Switched off deliberately is the same answer, and says which it is.
-    const off = c.cli("ralph", "plugins.ts", ["status", "--line"], { RALPH_ORCA_CONTROLS: "0" });
+    const off = c.cli("ralph", "plugins/plugins.ts", ["status", "--line"], { RALPH_ORCA_CONTROLS: "0" });
     expect(off.status).toBe(0);
     expect(off.stdout).toContain("Orca route off");
   });
@@ -1587,7 +1590,7 @@ const readRepo = (relative: string): string =>
 
 describe("the fences a second loop must not have loosened", () => {
   it("keeps the executor away from history, GitHub, the database and CI", () => {
-    const rails = readRepo("opencode-executor.jsonc");
+    const rails = readRepo("runners/opencode-executor.jsonc");
     // Everything below is asserted against the `bash` block alone, so the
     // prose above it (which quotes the patterns it warns about) cannot make an
     // assertion pass or fail by accident.
@@ -1621,11 +1624,11 @@ describe("the fences a second loop must not have loosened", () => {
     expect(firstDeny).toBeGreaterThan(-1);
     expect(catchAll).toBeLessThan(firstDeny);
     // And the environment it runs in is an allowlist, not the loop's own.
-    expect(readRepo("delegate.sh")).toContain("env -i");
+    expect(readRepo("runners/delegate.sh")).toContain("env -i");
   });
 
   it("keeps the read-only stages denied by default and inside this checkout", () => {
-    const rails = readRepo("opencode-readonly.jsonc");
+    const rails = readRepo("runners/opencode-readonly.jsonc");
     // `"*": "deny"` FIRST, because last match wins — this is the floor the
     // rest of the block stands on.
     expect(rails.indexOf('"*": "deny"')).toBeGreaterThan(-1);
@@ -1634,7 +1637,7 @@ describe("the fences a second loop must not have loosened", () => {
     expect(rails).toContain('"external_directory": "deny"');
     // The rail that cannot live in a permission file: git's own configuration
     // turns an allowed read into command execution.
-    const inspect = readRepo("inspect.sh");
+    const inspect = readRepo("loop/inspect.sh");
     expect(inspect).toContain("GIT_ATTR_SOURCE");
     expect(inspect).toContain("GIT_CONFIG_NOSYSTEM=1");
     expect(inspect).toContain("GIT_CONFIG_GLOBAL=/dev/null");
@@ -1740,16 +1743,16 @@ elif args[:2] != ["label", "create"]:
     const run = (script: string, ...args: string[]) => spawnSync(BUN, [join(REPO_ROOT, script), ...args], {
       cwd: project, env, encoding: "utf8", timeout: 60_000,
     });
-    const first = run("findings.ts", "reconcile");
+    const first = run("review/findings.ts", "reconcile");
     expect(first.status, first.stdout + first.stderr).toBe(0);
     const linked = git(home, "show", "origin/main:learnings/fixture.md");
     expect(linked).toContain("- **Fix:** https://github.com/your-org/your-repo/issues/1");
-    const again = run("findings.ts", "reconcile");
+    const again = run("review/findings.ts", "reconcile");
     expect(again.status, again.stdout + again.stderr).toBe(0);
     const rows = JSON.parse(readFileSync(env.FINDINGS_REGISTRY!, "utf8"));
     expect(rows).toHaveLength(1);
     expect(rows[0].body.match(/_Posted by/g)).toHaveLength(1);
-    const closed = run("publish-journal.ts", "--close", "missing-fixture", "--pr", "44", "--scope", "project");
+    const closed = run("records/publish-journal.ts", "--close", "missing-fixture", "--pr", "44", "--scope", "project");
     expect(closed.status, closed.stdout + closed.stderr).toBe(0);
     const retired = git(home, "show", "origin/main:learnings/fixture.md");
     expect(retired).toContain("| Missing fixture | #44 |");
@@ -1763,7 +1766,7 @@ describe("a loop whose supervisor died is restarted end to end", () => {
     // each fact: the real `start.sh` with its worktree lock and pid file, the
     // real `loop-state status --json` matching the supervisor by argv and cwd
     // in `/proc`, the real `agents.ts` start gate, and the real
-    // `push-notification.ts` writing the feed. Only `ralph.sh` is a fake, and
+    // `loop/push-notification.ts` writing the feed. Only `ralph.sh` is a fake, and
     // only because an iteration would need a model.
     const scratch = mkdtempSync(join(tmpdir(), "ralph-e2e-reconcile-"));
     scratchRoots.push(scratch);
@@ -1773,7 +1776,7 @@ describe("a loop whose supervisor died is restarted end to end", () => {
     for (const dir of [join(worktree, ".ralph", "logs"), home, bin]) mkdirSync(dir, { recursive: true });
     writeProjectConfig(worktree);
     writeFileSync(join(worktree, ".ralph", "loop-name"), "ralph\n");
-    for (const file of ["start.sh", "project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
+    for (const file of ["start.sh", "loop/project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
     chmodSync(join(home, "start.sh"), 0o755);
 
     const script = (path: string, lines: string[]): void => {
@@ -1899,7 +1902,7 @@ const retryFixture = (supervisor: string[]) => {
   for (const dir of [join(worktree, ".ralph", "logs"), home, bin]) mkdirSync(dir, { recursive: true });
   writeProjectConfig(worktree);
   writeFileSync(join(worktree, ".ralph", "loop-name"), "ralph\n");
-  for (const file of ["start.sh", "project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
+  for (const file of ["start.sh", "loop/project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
   chmodSync(join(home, "start.sh"), 0o755);
   const script = (path: string, lines: string[]): void => {
     writeFileSync(path, [...lines, ""].join("\n"));
@@ -1981,7 +1984,7 @@ const retryFixture = (supervisor: string[]) => {
       now,
       ...(bootTime === undefined ? {} : { bootTime }),
     });
-  // The raised lines as `push-notification.ts` wrote them, in order.
+  // The raised lines as `loop/push-notification.ts` wrote them, in order.
   const raised = (kind: string): { kind: string; priority: string; retry?: unknown }[] => {
     const path = join(worktree, ".ralph", "logs", "notifications.jsonl");
     if (!existsSync(path)) return [];
@@ -2020,9 +2023,9 @@ const until = async (predicate: () => boolean, timeoutMs = 20_000): Promise<bool
 const MINUTE = 60_000;
 
 describe("a loop ended by a signal stays stopped, and one killed outright is restarted", () => {
-  // The real trap (`signal-stop.sh`) in a supervisor that waits the way the
+  // The real trap (`loop/signal-stop.sh`) in a supervisor that waits the way the
   // real one waits on a turn — in the background, under `wait` — and the real
-  // `controls.ts` writing what it records. A shutdown, a reboot and an
+  // `loop/controls.ts` writing what it records. A shutdown, a reboot and an
   // operator's `kill` are SIGTERM; oomd, the kernel's OOM killer and a power
   // cut leave what SIGKILL leaves. On 2026-10-28 the first kind came back at
   // boot like the second.
@@ -2030,7 +2033,7 @@ describe("a loop ended by a signal stays stopped, and one killed outright is res
     `export RALPH_HOME=${JSON.stringify(REPO_ROOT)} RALPH_RUN_ID=ralph-run-${label}`,
     'now="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"',
     `printf '{"version":1,"run":"%s","owner":{"loop":"ralph","pid":%s,"host":"test"},"worktree":"%s","branch":"ralph/420-retry","stage":"iteration","iteration":{"index":1,"max":50},"heartbeat":"%s","lastEvent":null,"stopReason":null}' "$RALPH_RUN_ID" "$$" "$PWD" "$now" > .ralph/logs/state.json`,
-    '. "$RALPH_HOME/signal-stop.sh"',
+    '. "$RALPH_HOME/loop/signal-stop.sh"',
     "sleep 30 &",
     'wait "$!"',
   ];
@@ -2775,7 +2778,7 @@ describe("a sentinel issue, from the reporter to a drafted ticket", () => {
     const name = "20261104T120000Z-none-a1b2c3d4e5f6.md";
     const draft = join(logs, `journal-draft-${name}`);
     writeFileSync(draft, `# 2026-11-04 — sentinel ${key} TypeError: cart is undefined\n\n**Outcome: drafted ${key}** in observe mode; nothing filed.\n`);
-    const published = spawnSync(BUN, [join(REPO_ROOT, "publish-journal.ts"), "--draft", draft, "--issue", "none"], {
+    const published = spawnSync(BUN, [join(REPO_ROOT, "records/publish-journal.ts"), "--draft", draft, "--issue", "none"], {
       cwd: project, env, encoding: "utf8", timeout: 60_000,
     });
     expect(published.status, published.stdout + published.stderr).toBe(0);
@@ -2786,7 +2789,7 @@ describe("a sentinel issue, from the reporter to a drafted ticket", () => {
 
 /*
  * One real, unmodified `ralph.sh` coder iteration inside a trial sandbox
- * (#530): the supervisor, the real frontier, `delegate.sh` and the PR wait all
+ * (#530): the supervisor, the real frontier, `runners/delegate.sh` and the PR wait all
  * run, against a local bare origin, the fake gh and a file tracker. Only the
  * two models are fakes — one `claude` script that plays the orchestrator by
  * driving the real harness tools, and the executor by writing the change. It
@@ -2805,7 +2808,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
    * The `ralph-*` files in a common dir that name the trial. Not a before/after
    * comparison: live loops' heartbeats rewrite this checkout's lease stores
    * every 30 s. A trial's lease or claim would carry its scratch path, its
-   * run id, or its loop as `claim-lease.ts` spells one (`"loop": "trial"`,
+   * run id, or its loop as `claims/claim-lease.ts` spells one (`"loop": "trial"`,
    * the `trial-wip` claim label).
    */
   const leasesNaming = (repo: string, marks: string[]): string[] => {
@@ -2893,7 +2896,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
       journal: { dir: "journal/app" },
       loops: ["ralph"],
     }, null, 2));
-    // Fragments in the sectioned shape `models.ts` places: `delegate.sh`
+    // Fragments in the sectioned shape `models/models.ts` places: `runners/delegate.sh`
     // renders the executor's rails from the coder one and refuses a bare file.
     writeFileSync(join(source, ".ralph", "prompt.md"), "prompt\n");
     writeFileSync(join(source, ".ralph", "coder.md"), "<!-- ralph:section RAILS -->\n- Touch only what the brief names.\n");
@@ -2932,10 +2935,10 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
    * Session 1: resume the claim this loop holds — the coder's gate claims
    * before it spawns (#5), as `prompt.md` §1 says — and take one through the
    * real frontier only when it holds none; then commit added.txt (through
-   * `delegate.sh` when asked), push, open the PR, wait on it.
+   * `runners/delegate.sh` when asked), push, open the PR, wait on it.
    */
   const claimAndOpenPr = (delegate: boolean): string[] => [
-    'ticket="$(bun "$RALPH_HOME/tracker.ts" claimed 2>> "$st/frontier.err" | head -n 1)"',
+    'ticket="$(bun "$RALPH_HOME/tracker/tracker.ts" claimed 2>> "$st/frontier.err" | head -n 1)"',
     'printf \'%s\\n\' "$ticket" > "$st/held"',
     'if [ -z "$ticket" ]; then',
     '  selection="$(bun "$RALPH_HOME/frontier/next.ts" --take-one 2>> "$st/frontier.err")"',
@@ -2949,7 +2952,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     ...(delegate
       ? [
           'printf "Add added.txt\\n" > "$st/brief.md"',
-          '"$RALPH_HOME/delegate.sh" "$st/brief.md" > "$st/delegate.out" 2>&1; echo "$?" > "$st/delegate.exit"',
+          '"$RALPH_HOME/runners/delegate.sh" "$st/brief.md" > "$st/delegate.out" 2>&1; echo "$?" > "$st/delegate.exit"',
         ]
       : ["echo trial > added.txt"]),
     "git add added.txt && git -c user.name=trial -c user.email=trial@example.invalid commit --quiet -m \"trial: add added.txt (#$ticket)\"",
@@ -3098,7 +3101,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     writeClaude(fx, [
       // As prompt.md §1: resume a held claim first. The gate offers a closure
       // but never claims one (#5), so this loop holds none and takes it here.
-      'bun "$RALPH_HOME/tracker.ts" claimed > "$st/held" 2>> "$st/frontier.err"',
+      'bun "$RALPH_HOME/tracker/tracker.ts" claimed > "$st/held" 2>> "$st/frontier.err"',
       '[ -s "$st/held" ] || bun "$RALPH_HOME/frontier/next.ts" --take-one > "$st/selection.json" 2>> "$st/frontier.err"',
       // The lease store as the claim left it, before anything at iteration end can release it.
       'cp "$(git rev-parse --path-format=absolute --git-common-dir)/ralph-claim-leases.json" "$st/leases.json" 2>> "$st/frontier.err"',
@@ -3119,7 +3122,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
       // ordinary ticket before it spawns (#5), and would take #7 as one. With
       // the ordinary frontier empty, the closure is the only offer, and the
       // gate leaves a closure's claim to the session.
-      const unready = spawnSync(BUN, [join(trial.harness, "tracker.ts"), "label", "remove", "7", "ready-for-agent"], { cwd: trial.work, env: trialEnv(trial), encoding: "utf8" });
+      const unready = spawnSync(BUN, [join(trial.harness, "tracker/tracker.ts"), "label", "remove", "7", "ready-for-agent"], { cwd: trial.work, env: trialEnv(trial), encoding: "utf8" });
       expect(unready.status, `${unready.stdout}${unready.stderr}`).toBe(0);
       const run = await runSandbox(fx, trial);
       const { result, transcript } = run;
@@ -3163,7 +3166,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
       'if [ -s "$st/pr" ]; then',
       "  url=\"$(gh pr view \"$(cat \"$st/pr\")\" --json url --jq .url)\"",
       '  printf \'%s\' "$url" > "$st/pr-url"',
-      '  bun "$RALPH_HOME/tracker.ts" handoff "$(cat "$st/ticket")" --pr "$url" > "$st/handoff.out" 2>&1; echo "$?" > "$st/handoff.exit"',
+      '  bun "$RALPH_HOME/tracker/tracker.ts" handoff "$(cat "$st/ticket")" --pr "$url" > "$st/handoff.out" 2>&1; echo "$?" > "$st/handoff.exit"',
       '  emit "<ralph>DONE</ralph>"; exit 0',
       "fi",
       ...claimAndOpenPr(false),
@@ -3264,7 +3267,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     const trial = await buildTrial({ source, base: "main", home, scratchParent: scratch, ticket: TICKET, lineup: LINEUP });
     // The token's check is a live Buildkite call (`bk-log.ts --check-token`);
     // the staged harness's copy answers it here, for this token alone.
-    writeFileSync(join(trial.harness, "bk-log.ts"), [
+    writeFileSync(join(trial.harness, "ci/bk-log.ts"), [
       `if (process.argv[2] === "--check-token" && process.env.RALPH_BUILDKITE_READ_TOKEN === ${JSON.stringify(token)}) {`,
       '  console.log("bk-log: Buildkite token ok, read-only (read_builds)");',
       "  process.exit(0);",
@@ -3321,14 +3324,14 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     writeClaude(fx, [
       // Session 3: the fix answered the thread, and the new head's round is clean.
       'if [ -s "$st/answered" ]; then',
-      '  bun "$RALPH_HOME/review-threads.ts" "$(cat "$st/pr")" > "$st/threads-3.out" 2>&1; echo "$?" > "$st/threads-3.exit"',
+      '  bun "$RALPH_HOME/review/review-threads.ts" "$(cat "$st/pr")" > "$st/threads-3.out" 2>&1; echo "$?" > "$st/threads-3.exit"',
       '  [ "$(cat "$st/threads-3.exit")" = 0 ] && emit "<ralph>DONE</ralph>" || emit "<ralph>FAILED threads still open</ralph>"',
       "  exit 0",
       "fi",
       // Session 2: the PR is open and unanswered; read its one thread, fix, reply.
       'if [ -s "$st/pr" ]; then',
       '  pr="$(cat "$st/pr")"',
-      '  bun "$RALPH_HOME/review-threads.ts" "$pr" --json > "$st/threads-2.json" 2> "$st/threads-2.err"; echo "$?" > "$st/threads-2.exit"',
+      '  bun "$RALPH_HOME/review/review-threads.ts" "$pr" --json > "$st/threads-2.json" 2> "$st/threads-2.err"; echo "$?" > "$st/threads-2.exit"',
       "  read -r repo id <<< \"$(bun -e 'const t = JSON.parse(await Bun.stdin.text()); process.stdout.write(`${t.repo} ${t.open.length === 1 ? t.open[0].id : \"\"}`);' < \"$st/threads-2.json\")\"",
       '  [ -n "$id" ] || { emit "<ralph>FAILED no single open thread</ralph>"; exit 0; }',
       "  echo fixed > added.txt",
@@ -3383,7 +3386,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
    * gate on that verdict instead of halting on a disagreement, and spawns on
    * the first poll that names something else.
    *
-   * The REAL `frontier-gate.ts` and the REAL `gate-verdict-store.ts`, run by a
+   * The REAL `frontier/frontier-gate.ts` and the REAL `claims/gate-verdict-store.ts`, run by a
    * real `ralph.sh` from the trial's staged harness. Only the frontier's own
    * answer is scripted: the staged copy of `frontier/next.ts` (a non-git copy,
    * so nothing else reads it) prints the pick the gate's `--take-one
@@ -3495,7 +3498,7 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
    * spawns starts on that claim rather than racing for it.
    *
    * The same real path as the hold case above — real `ralph.sh`, real
-   * `frontier-gate.ts` under the supervisor's `--claim` — with only the
+   * `frontier/frontier-gate.ts` under the supervisor's `--claim` — with only the
    * frontier's answer scripted: a dry run offers #7 unclaimed, the claim run
    * (no `--dry-run`) takes it. The session marks when it started in the same
    * log, so the order of claim and spawn is read off one file. A cap of 1 ends

@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { RALPH_HOME } from "../paths";
-import type { CodeContextRules } from "../project-config";
-import { subprocessSuite } from "../test-timeouts";
+import { RALPH_HOME } from "../loop/paths";
+import type { CodeContextRules } from "../loop/project-config";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import type { NewIssue } from "./apply";
 import { CASE_PATTERN, NO_CASE, appsOf, caseDirOf, caseWhy, checkoutRepo, codeDirOf, commentDoc, pruneCodeContext, queueCodeContext, validateResult } from "./code-context";
 import { clerkStorePath, emptyStore, withClerkStore } from "./store";

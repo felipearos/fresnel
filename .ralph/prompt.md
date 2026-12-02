@@ -27,7 +27,7 @@ environment is a finding to report.
    either: Qodo takes from seconds to ten minutes. So before step 6:
 
    ```bash
-   bun "$RALPH_HOME/qodo-review.ts" <pr>
+   bun "$RALPH_HOME/review/qodo-review.ts" <pr>
    ```
 
    - **Exit 0**: a finished review covers the head with no open finding.
@@ -74,9 +74,9 @@ environment is a finding to report.
      finding and what you need from the operator, and hand the PR to a
      person as below.
 
-   **Handing the PR to a person** (gate not met): `bun "$RALPH_HOME/tracker.ts"
+   **Handing the PR to a person** (gate not met): `bun "$RALPH_HOME/tracker/tracker.ts"
    handoff <n> --pr <pr-url>`, the token footer comment
-   (`"$RALPH_HOME/usage.py" --step "handed off #<n>" --md`), then
+   (`"$RALPH_HOME/usage/usage.py" --step "handed off #<n>" --md`), then
    `gh pr edit <pr> --add-label $RALPH_LOOP_NAME-done` as the last remote
    write, detach to `origin/$RALPH_BASE_BRANCH`, journal, and end with
    `<ralph>DONE</ralph>`. The PR stays open for the operator.
@@ -115,7 +115,7 @@ of these, and say which in the comment:
 - host state outside the repository: systemd user units, the `~/ralph` deploy,
   `~/ralph/jav.json`, the self-hosted runner, or restarting live loops;
 - an edit to another project's files, including `fixtures/loggd/.ralph`, which
-  mirrors loggd's `origin/main` and is refreshed with `bun sync-fixtures.ts`
+  mirrors loggd's `origin/main` and is refreshed with `bun fixtures/sync-fixtures.ts`
   after the loggd change merges, never edited by hand;
 - an acceptance criterion measured on a live loop over hours or days (a shadow
   run, an overnight run), which no single iteration can observe;

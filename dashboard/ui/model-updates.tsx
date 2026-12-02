@@ -2,7 +2,7 @@
  * The Agents page's model-update panel (#851): which agents run an older
  * Claude model than their family's latest, and the operator's answer for each.
  *
- * The answers are `model-updates.ts`'s, through the lineup handler; this view
+ * The answers are `models/model-updates.ts`'s, through the lineup handler; this view
  * decides nothing. A change applies at the loop's next start — this never
  * restarts a loop — and an unanswered row changes nothing at all.
  *

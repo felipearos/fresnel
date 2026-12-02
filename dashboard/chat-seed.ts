@@ -9,7 +9,7 @@
  * said here reaches the loop, and then quotes the four places the loop wrote
  * the block down:
  *
- *   - the newest block record on the ticket, as `block-reason.ts` reads it
+ *   - the newest block record on the ticket, as `claims/block-reason.ts` reads it
  *     for the frontier's `stuckReasons`;
  *   - `state.json`'s `stopReason`, as the loop panel carries it;
  *   - the iteration's journal entry, as the adapter lists it;
@@ -25,7 +25,7 @@ import type { BlockKind, JournalEntryView } from "./contracts";
 /** How much of the iteration log the seed quotes. */
 export const SEED_LOG_LINES = 80;
 /**
- * And how much of any one line. `stream-render.py` flattens a whole tool
+ * And how much of any one line. `runners/stream-render.py` flattens a whole tool
  * result onto a single line, so eighty lines can otherwise be megabytes.
  */
 export const SEED_LINE_CHARS = 2_000;
@@ -61,14 +61,14 @@ export const ASK_TOOLS_PROSE = (harness: string): string =>
     "`git log`",
     "`git diff`",
     "`git show`",
-    `\`bun ${harness}/bk-log.ts\``,
-    `\`bun ${harness}/tracker.ts view <n>\` (the ticket on a Linear or Jira project)`,
+    `\`bun ${harness}/ci/bk-log.ts\``,
+    `\`bun ${harness}/tracker/tracker.ts view <n>\` (the ticket on a Linear or Jira project)`,
   ].join(", ");
 
 export interface SeedInput {
   loop: string;
   worktree: string;
-  /** The harness checkout, `$RALPH_HOME`, for the `bk-log.ts` path. */
+  /** The harness checkout, `$RALPH_HOME`, for the `ci/bk-log.ts` path. */
   harness: string;
   stopReason: { kind: string; why: string; at?: string } | null;
   /** The session this chat forks, or null when it starts fresh. */

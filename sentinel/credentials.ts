@@ -9,8 +9,8 @@
  * Exit codes: 0 usable (or unproved: the reporter could not be reached) · 1 refused · 64 usage.
  * The token itself is never printed: these messages land in the loop's log.
  */
-import { loadProjectConfig, sentinelRules, type SentinelRules } from "../project-config";
-import { projectRoot } from "../paths";
+import { loadProjectConfig, sentinelRules, type SentinelRules } from "../loop/project-config";
+import { projectRoot } from "../loop/paths";
 import { createSentryReporter } from "../reporter/sentry";
 import type { Fetch } from "../reporter/types";
 

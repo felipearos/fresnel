@@ -15,16 +15,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { createLiveRules, MIN_FETCH_INTERVAL_MS, withLiveRules } from "../live-rules";
-import { parseProjectConfig, sentinelRules, type SentinelRules } from "../project-config";
-import type { PushInput } from "../push-notification";
-import { secretRereadLine } from "../frontier-gate";
+import { createLiveRules, MIN_FETCH_INTERVAL_MS, withLiveRules } from "../loop/live-rules";
+import { parseProjectConfig, sentinelRules, type SentinelRules } from "../loop/project-config";
+import type { PushInput } from "../loop/push-notification";
+import { secretRereadLine } from "../frontier/frontier-gate";
 import { createFakeReporter } from "../reporter/fake";
 import type { Reporter } from "../reporter/types";
 import { NOW, hoursAgo, seedEvents, seedIssue, seedOf, type ReporterSeed, type SeedIssue } from "../reporter/contract";
 import { sentryEmulator } from "../reporter/sentry-emulator";
-import { scratchDir } from "../test-scratch";
-import { subprocessSuite } from "../test-timeouts";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { SENTINEL_LABEL } from "./file";
 import {

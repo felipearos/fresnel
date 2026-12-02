@@ -67,7 +67,7 @@ check-in this is) and what the gate saw: every Sentry issue since the deploy,
 with its rate before and after, events, users, stack-frame files and routes;
 the traffic on the changed routes; the pull request's files and routes; and
 the other pull requests that shipped with it. Read the ticket for context
-with `bun "$RALPH_HOME/tracker.ts" view <n>`. That is a read: never write to it.
+with `bun "$RALPH_HOME/tracker/tracker.ts" view <n>`. That is a read: never write to it.
 
 ## 2. Check acceptance, at the first check-in
 
@@ -184,7 +184,7 @@ again. Exit 2 means the harness or the project's config is broken: end with
 
 Write your own journal entry with the template in
 `"$RALPH_HOME/journal/README.md"`, to a draft under `.ralph/logs/`, and publish
-it with `bun "$RALPH_HOME/publish-journal.ts" --draft "$draft" --issue <n>`,
+it with `bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue <n>`,
 where `<n>` is the watched ticket's number, digits only, as
 `bun "$RALPH_HOME/verifier/checkin.ts" show --json` gives it in
 `watch.ticket` (`none` when you took nothing, or when the tracker spells its

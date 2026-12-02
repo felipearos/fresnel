@@ -7,7 +7,7 @@
  *   `result` event carrying `total_cost_usd` and a per-model breakdown — the
  *   cost the harness itself reports for that one invocation. Rate-limit events
  *   carry the plan's five-hour and seven-day utilisation.
- * - `usage-ledger.tsv`, where `usage.py` books tokens per step. Its labels name
+ * - `usage-ledger.tsv`, where `usage/usage.py` books tokens per step. Its labels name
  *   the issue a session worked on (`claim #874`), and delegated runners that
  *   do not report a cost book their tokens here.
  * - delegated `*.usage` sidecars paired with their redacted `*.log.jsonl`

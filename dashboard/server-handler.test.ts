@@ -23,7 +23,7 @@
  * Two things still spawn, neither of them a fake on PATH: the pane's redactor
  * (`redact.ts` under the absolute bun running this suite, an exec-free
  * factory whose streams an `Executor` cannot carry) and the lineup editor's
- * `models.ts` reads, behind the `lineup` dep rather than the executor.
+ * `models/models.ts` reads, behind the `lineup` dep rather than the executor.
  *
  * Several projects are a registry file under the scratch config home, each
  * project a directory under the root, and an answer keyed by the root or
@@ -39,7 +39,7 @@ import type { JsonObject } from "../lineup/contracts";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
 import { block, cleanupFixtures as cleanupLineupFixtures, rootWith } from "../lineup/fixtures";
-import { RALPH_HOME, projectRoot } from "../paths";
+import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { createRalphAdapter } from "./adapter";
 import {
   BUN,
@@ -65,7 +65,7 @@ import { bunPath, cleanupFixtures, scratchRoot, writeLoopState, leaseRecord } fr
 import { createProjectRegistry, projectsFile } from "./projects";
 import { reconcileConfigFromEnv } from "./reconcile";
 import type { Answer, Matcher, RecordingExecutor } from "./recording-executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { RUNTIME_REUSE_MS } from "./server";
 import { POLL_MS } from "./ui/reads";
 
@@ -435,7 +435,7 @@ describe("the dashboard over HTTP", () => {
         body: JSON.stringify({ loop: "rafa", config: candidate }),
       });
       expect(saved.status).toBe(200);
-      const written = JSON.parse(readFileSync(join(lineupRoot, "models.json"), "utf8")) as JsonObject;
+      const written = JSON.parse(readFileSync(join(lineupRoot, "models", "models.json"), "utf8")) as JsonObject;
       // Under this project's key: the page edits its own project's lineup only.
       const { projects } = (await (await server.fetch(`/api/projects`)).json()) as { projects: { id: string }[] };
       const id = projects[0]!.id;
@@ -450,7 +450,7 @@ describe("the dashboard over HTTP", () => {
         body: JSON.stringify({ loop: "rafa", config: bad }),
       });
       expect(refused.status).toBe(400);
-      expect(JSON.parse(readFileSync(join(lineupRoot, "models.json"), "utf8"))).toEqual(written);
+      expect(JSON.parse(readFileSync(join(lineupRoot, "models", "models.json"), "utf8"))).toEqual(written);
     } finally {
       server.stop();
       cleanupLineupFixtures();
@@ -662,7 +662,7 @@ describe("the dashboard over HTTP", () => {
       "loopState",
       loopStateWith([loopReport(ralph, { loop: "ralph", run: "run-ralph", session: "sess-1" }), loopReport(rafa, { loop: "rafa" })]),
     );
-    // `usage.py` for ralph's session: one assistant turn of 100 in, 50 out.
+    // `usage/usage.py` for ralph's session: one assistant turn of 100 in, 50 out.
     const tokens = { input: 100, output: 50, cache_5m: 0, cache_1h: 0, cache_read: 0, input_total: 100 };
     server.answer("usage", (i) =>
       ok({

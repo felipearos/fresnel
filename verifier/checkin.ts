@@ -39,9 +39,9 @@
  */
 import { readFileSync } from "node:fs";
 
-import { projectRoot } from "../paths";
-import { freshestConfig } from "../live-rules";
-import { verifierRules, type VerifierRules } from "../project-config";
+import { projectRoot } from "../loop/paths";
+import { freshestConfig } from "../loop/live-rules";
+import { verifierRules, type VerifierRules } from "../loop/project-config";
 import { parseCase } from "./gate";
 import { decideVerdict, type AcceptanceResult, type AcceptanceResultKind, type VerdictInput } from "./verdict";
 import {

@@ -12,4 +12,4 @@ while [ -L "$self" ]; do
   esac
 done
 dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P) || exit 1
-exec bun "$dir/../fake-gh.ts" "$@"
+exec bun "$dir/fake-gh.ts" "$@"

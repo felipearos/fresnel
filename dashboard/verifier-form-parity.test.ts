@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { parseProjectConfig, VERIFIER_RULE_KEYS, verifierRules } from "../project-config";
+import { parseProjectConfig, VERIFIER_RULE_KEYS, verifierRules } from "../loop/project-config";
 import { formFromView, formProblems, formValues, type VerifierForm } from "./ui/verifier-model";
 
 /**

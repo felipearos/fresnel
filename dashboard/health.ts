@@ -76,7 +76,7 @@ export function projectHealth(project: string, loops: readonly HealthLoop[], rea
 /**
  * Which kind of unreadable a failed local read is. The reason crosses a
  * process boundary as text (`project-config` exits with a message), so this
- * matches the phrases `project-config.ts` and the adapter's roster read write; anything it does not know is
+ * matches the phrases `loop/project-config.ts` and the adapter's roster read write; anything it does not know is
  * `unreadable` and keeps its raw reason, never a wrong plain one.
  */
 export function problemKindOf(problem: string): HealthProblemKind {

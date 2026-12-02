@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { emptyShadow } from "./apply";
 import { planPath, type BatchReport } from "./plan";
 import { CLERK_STORE_VERSION, emptyCanvas, type ClerkStore } from "./store";

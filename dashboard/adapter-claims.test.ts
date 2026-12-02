@@ -82,7 +82,7 @@ describe("reading claims through the runtime", () => {
     expect(COMMAND_SURFACE.github.args).toContain("open");
     expect(COMMAND_SURFACE.claims).toEqual({
       contract: "claim-lease",
-      script: "claim-lease.ts",
+      script: "claims/claim-lease.ts",
       args: ["status", "--json"],
     });
   });

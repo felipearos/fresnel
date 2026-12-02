@@ -2,7 +2,7 @@
  * The triage PLAN: what a triager intends to do, as data.
  *
  * The triager model never runs `gh issue edit` itself. It writes one of these
- * to `.ralph/logs/triage-plan-<unit>.json` and hands it to `triage-apply.ts`,
+ * to `.ralph/logs/triage-plan-<unit>.json` and hands it to `triage/triage-apply.ts`,
  * which is the single place triage writes are made and checked. That split is
  * the whole safety story: a plan is inspectable, refusable and replayable,
  * where a sequence of `gh` calls a model improvises is none of the three.
@@ -13,7 +13,7 @@
  * `triage/simulate.ts` own them. Keeping the structural parse separate means a
  * malformed plan is refused before a single API call is spent on it.
  */
-import { TRIAGE_OUTCOMES, type TriageOutcome } from "../triage-marker";
+import { TRIAGE_OUTCOMES, type TriageOutcome } from "./triage-marker";
 
 /**
  * The only headings a triager may rewrite. A plan cannot touch prose outside
