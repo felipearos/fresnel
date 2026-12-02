@@ -3,7 +3,7 @@
 # host of the live loops.
 #
 # The commands mirror .github/workflows/ci.yml, which stays as a manual-only
-# fallback. Change one, change the other.
+# fallback and always runs the full suite. Change one, change the other.
 #
 # The repository is public. The pipeline must keep "Build pull requests from
 # third-party forked repositories" OFF in Buildkite's GitHub settings: a fork's
@@ -17,14 +17,16 @@ steps:
     agents:
       queue: software-factory
     # One job at a time: the suite is sized for the whole host, and the loops'
-    # own `test` gates run beside it.
+    # own `test` gates run beside it. test.sh holds a host lock as well.
     concurrency: 1
     concurrency_group: software-factory/test
+    # Eager, not first-come: upload.sh raises a merge-queue build's priority so
+    # a merge does not wait behind every branch build queued before it, and an
+    # ordered group would release the oldest job regardless.
+    concurrency_method: eager
+    priority: 0
     timeout_in_minutes: 20
     # A journal/learnings-only push to main never gets this step: upload.sh
-    # uploads nothing for it.
-    command:
-      - bun install --frozen-lockfile
-      - bun run typecheck
-      - bun run lint
-      - bun run test
+    # uploads nothing for it. A branch runs only the tests its change can reach (ci/test-scope.ts);
+    # main and the merge queue run everything.
+    command: .buildkite/test.sh
