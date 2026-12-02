@@ -12,10 +12,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { lineupJson, ModelConfigError, resolveLineup, schemaJson, collectProblems, type RolesByProject } from "../../models";
-import { ROLES, STAGES, type Role } from "../../roles";
-import { LEGACY_PROJECT as LIVE_LEGACY_PROJECT, PROJECT_ID as LIVE_PROJECT_ID } from "../../project-id";
-import { projectView, mergeProjectView } from "../../lineup-editor";
+import { lineupJson, ModelConfigError, resolveLineup, schemaJson, collectProblems, type RolesByProject } from "../../models/models";
+import { ROLES, STAGES, type Role } from "../../roles/roles";
+import { LEGACY_PROJECT as LIVE_LEGACY_PROJECT, PROJECT_ID as LIVE_PROJECT_ID } from "../../loop/project-id";
+import { projectView, mergeProjectView } from "../../lineup/lineup-editor";
 import { LOOP_ROLES } from "../contracts";
 import { lineupIssues } from "../../lineup/contracts";
 import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
@@ -73,7 +73,7 @@ const stage = (block: Json, name: string): Json => {
 const ROSTER: RolesByProject = { "acme-shop": { tria: "triager", clara: "clerk", medi: "pr-medic" } };
 
 const CORPUS: Array<{ name: string; config: unknown; roles?: RolesByProject }> = [
-  { name: "the repo's models.json", config: JSON.parse(readFileSync(resolve(import.meta.dirname, "../../models.json"), "utf8")) },
+  { name: "the repo's models.json", config: JSON.parse(readFileSync(resolve(import.meta.dirname, "../../models/models.json"), "utf8")) },
   { name: "the base", config: base(), roles: ROSTER },
   { name: "the base, no roster (clara judged a coder)", config: base() },
   { name: "not an object", config: [] },
