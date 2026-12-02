@@ -622,9 +622,9 @@ export function buildCaseCheck(
 /** `acme/app#12, #13`: the case's repository and PRs. */
 export const caseLabel = (row: Pick<EvalSetRowView, "repo" | "prs">): string => `${row.repo}${row.prs.map((pr) => `#${pr}`).join(", ")}`;
 
-/** The run that last sampled the case, and its day; "never" before any. */
-export const lastRunLabel = (row: Pick<EvalSetRowView, "lastRun">): string =>
-  row.lastRun === null ? "never" : `${row.lastRun.run} · ${row.lastRun.startedAt.slice(0, 10)}`;
+/** The run that last sampled the case, and its day in the page's zone (`day` is `tf.date`); "never" before any. */
+export const lastRunLabel = (row: Pick<EvalSetRowView, "lastRun">, day: (iso: string) => string): string =>
+  row.lastRun === null ? "never" : `${row.lastRun.run} · ${day(row.lastRun.startedAt)}`;
 
 /**
  * Why a case is suggested for retirement (#860): every arm passed it in its
@@ -719,8 +719,12 @@ export const noiseSpreadLabel = (spread: EvalNoiseSpreadView): string => `object
 
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
-/** Whether the set's latest noise floor still describes it, in a sentence (the Test set card and a run's noise line). */
-export function noiseStatusLabel(status: EvalNoiseStatusView | undefined, forRun = false): string {
+/**
+ * Whether the set's latest noise floor still describes it, in a sentence (the
+ * Test set card and a run's noise line); `day` (the page's `tf.date`) writes
+ * the measured day in the global zone.
+ */
+export function noiseStatusLabel(status: EvalNoiseStatusView | undefined, forRun: boolean, day: (iso: string) => string): string {
   // Undefined is a snapshot from a host that predates #859, read as no floor.
   if (status == null || status.state === "missing" || status.floor === null) return "Not measured yet: gaps between arms are not judged";
   if (status.state === "stale") {
@@ -729,7 +733,7 @@ export function noiseStatusLabel(status: EvalNoiseStatusView | undefined, forRun
     if (forRun) return `Stale for this run: it ran ${drift.added} case(s) the floor never measured and left out ${drift.retired} it did (${percent(drift.share)} of its cases, over ${percent(status.staleShare)})`;
     return `Stale: ${drift.added} added, ${drift.retired} retired since it was measured (${percent(drift.share)} of its cases, over ${percent(status.staleShare)})`;
   }
-  return `Measured ${status.floor.measuredAt.slice(0, 10)} on ${setShortVersion(status.floor.version)}: ${noiseSpreadLabel(status.floor.spread)}`;
+  return `Measured ${day(status.floor.measuredAt)} on ${setShortVersion(status.floor.version)}: ${noiseSpreadLabel(status.floor.spread)}`;
 }
 
 /**

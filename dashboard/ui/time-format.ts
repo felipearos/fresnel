@@ -43,6 +43,18 @@ const CALENDAR_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 // viewer's zone nor the host's can push it onto the day before or after.
 const calendarDayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 
+/** A calendar date "2026-11-04" → "Nov 4"; anything that is no calendar day goes back as it came. */
+export function calendarDay(yyyyMmDd: string): string {
+  const match = CALENDAR_DAY.exec(yyyyMmDd);
+  if (match === null) return yyyyMmDd;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const ms = Date.UTC(year, month - 1, day);
+  const back = new Date(ms);
+  // "2026-02-31" would roll into March: that is no calendar day, so leave it.
+  if (back.getUTCFullYear() !== year || back.getUTCMonth() !== month - 1 || back.getUTCDate() !== day) return yyyyMmDd;
+  return calendarDayFormat.format(ms);
+}
+
 export function timeFormat(zone: string, locale?: string): TimeFormat {
   const used = isKnownTimeZone(zone) ? zone : FALLBACK_TIME_ZONE;
   // Built once per call, not per format: a page formats hundreds of stamps a render.
@@ -83,15 +95,6 @@ export function timeFormat(zone: string, locale?: string): TimeFormat {
     time: formatWith(timeOnlyFormat),
     timeSeconds: formatWith(timeSecondsFormat),
     clock24: formatWith(clock24Format),
-    calendarDay(yyyyMmDd: string): string {
-      const match = CALENDAR_DAY.exec(yyyyMmDd);
-      if (match === null) return yyyyMmDd;
-      const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-      const ms = Date.UTC(year, month - 1, day);
-      const back = new Date(ms);
-      // "2026-02-31" would roll into March: that is no calendar day, so leave it.
-      if (back.getUTCFullYear() !== year || back.getUTCMonth() !== month - 1 || back.getUTCDate() !== day) return yyyyMmDd;
-      return calendarDayFormat.format(ms);
-    },
+    calendarDay,
   };
 }

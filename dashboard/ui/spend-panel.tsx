@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { localDay, niceCeil, SPEND_RANGES, spendOverview, type SpendDay, type SpendMetric, type SpendRange } from "./spend-model";
 import { ProviderMark, providerColor, Segmented, Tile } from "./usage-parts";
 import { compactTokens, usd } from "./usage-format";
-import { timeFormat } from "./time-format";
+import { calendarDay } from "./time-format";
 import { providerBrand } from "./usagebar-brand";
 
 /*
@@ -23,8 +23,8 @@ const MAX_DAYS = 12;
 
 const pct = (fraction: number): string => `${(Number.isFinite(fraction) ? fraction * 100 : 0).toFixed(1)}%`;
 
-/** `Nov 4`, read as a calendar date so no time zone moves it; `calendarDay` is zone-free, so any zone serves. */
-const dayText = timeFormat("UTC").calendarDay;
+/** `Nov 4`, read as a calendar date so no time zone moves it. */
+const dayText = calendarDay;
 
 const heading = "text-xs font-medium text-muted-foreground";
 

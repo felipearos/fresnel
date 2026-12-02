@@ -8,7 +8,7 @@
  */
 import type { BridgeStatusView, RelayAccepted, RelayedCommandView } from "../contracts";
 import { browserTimeZone } from "./host-settings-model";
-import { timeFormat } from "./time-format";
+import { timeFormat, type TimeFormat } from "./time-format";
 
 /** What a local-only affordance says on the remote page. */
 export const LOCAL_ONLY = "Local dashboard only";
@@ -36,8 +36,11 @@ export interface BannerLine {
 }
 
 // The fallback when the page passes no formatter: the browser's own zone,
-// through the one formatter (#135). The banner passes its global-zone `tf.time`.
-const clock = (at: Date): string => timeFormat(browserTimeZone()).time(at);
+// through the one formatter (#135). The app always passes the banner's
+// global-zone `tf.time`; this serves only a caller that does not. Built once,
+// on first use rather than at import, so importing never touches Intl.
+let cached: TimeFormat | null = null;
+const clock = (at: Date): string => (cached ??= timeFormat(browserTimeZone())).time(at);
 
 /**
  * The banner's lines, most important first. Offline says everything: the rest

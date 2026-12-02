@@ -22,7 +22,7 @@ import type { ModelUpdateAnswer, ModelUpdateResult } from "../../lineup/contract
 import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
 import { answerBody, answerMessage, menuAnswers, stageChange, updatePanel, type UpdateCard } from "./model-updates-model";
-import { useModelUpdates } from "./use-reads";
+import { useModelUpdates, useTimeFormat } from "./use-reads";
 
 const ROUTE = "/api/lineup/updates/answer";
 
@@ -32,6 +32,7 @@ type Outcome = { kind: "done"; text: string } | { kind: "failed"; error: Command
 const MOVES: readonly ModelUpdateAnswer[] = ["update", "auto"];
 
 export function ModelUpdatesPanel() {
+  const tf = useTimeFormat();
   const updates = useModelUpdates();
   const answer = useCommand(ROUTE);
   // One outcome per block, so an answer's line stays under its own row.
@@ -42,7 +43,7 @@ export function ModelUpdatesPanel() {
   // How the last Update all went, when any of it failed: the rows that moved are gone by then.
   const [bulk, setBulk] = useState<string | null>(null);
   const data = updates.read.state === "loading" ? null : updates.read.data;
-  const panel = useMemo(() => (data === null ? null : updatePanel(data, Date.now())), [data]);
+  const panel = useMemo(() => (data === null ? null : updatePanel(data, Date.now(), tf.date)), [data, tf]);
 
   // Nothing outdated, a read that failed, or the remote page: no panel at all,
   // unless something just moved and still waits for its next start.
@@ -53,11 +54,11 @@ export function ModelUpdatesPanel() {
     setOutcomes((current) => ({
       ...current,
       [card.key]: result.ok
-        ? { kind: "done", text: result.value === null ? "Recorded." : answerMessage(result.value) }
+        ? { kind: "done", text: result.value === null ? "Recorded." : answerMessage(result.value, tf.date) }
         : { kind: "failed", error: result.error },
     }));
     if (result.ok && MOVES.includes(choice) && (result.value === null || result.value.changes.length > 0)) {
-      const text = result.value === null ? `${card.name}: moves at its next start.` : answerMessage(result.value);
+      const text = result.value === null ? `${card.name}: moves at its next start.` : answerMessage(result.value, tf.date);
       setMoved((current) => [...current.filter((entry) => entry.key !== card.key), { key: card.key, text }]);
     }
   };

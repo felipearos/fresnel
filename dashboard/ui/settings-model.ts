@@ -4,7 +4,6 @@
  * every state the server can answer is tested without React.
  */
 import type { ProjectSettingsView, WorktreeSetupStepConfig, WorktreeUse } from "../contracts";
-import { chileDateTime } from "./chile-time";
 
 /** The shell's tone words; kept as a local union so this module stays free of React. */
 export type SettingsTone = "good" | "warn" | "neutral";
@@ -56,11 +55,10 @@ export interface SettingsModel {
 // A worktree a live loop holds reads good; one nobody owns is worth a look.
 const USE_TONE: Record<WorktreeUse, SettingsTone> = { "in-use": "good", idle: "neutral", unowned: "warn" };
 
-/** The added stamp the way the intake page shows its dates; a missing one is "unknown", not a dash. */
-function addedOn(addedAt: string | null): string {
-  if (addedAt === null) return "unknown";
-  const stamp = chileDateTime(addedAt);
-  return stamp === "-" ? "unknown" : stamp;
+/** The added stamp in the page's formatter (the global zone); a missing or unreadable one is "unknown". */
+function addedOn(addedAt: string | null, format: (iso: string) => string): string {
+  if (addedAt === null || !Number.isFinite(Date.parse(addedAt))) return "unknown";
+  return format(addedAt);
 }
 
 /**
@@ -106,7 +104,7 @@ function worktreeSetupOf(config: NonNullable<ProjectSettingsView["config"]>): Wo
     .map((step) => ({ name: step.name, command: step.command, timeoutSeconds: step.timeoutSeconds, installsDependencies: step.installsDependencies }));
 }
 
-export function settingsModel(view: ProjectSettingsView): SettingsModel {
+export function settingsModel(view: ProjectSettingsView, format: (iso: string) => string): SettingsModel {
   const config = view.config;
   const fields: SettingsField[] | null =
     config === null
@@ -119,7 +117,7 @@ export function settingsModel(view: ProjectSettingsView): SettingsModel {
         ];
   const location: SettingsField[] = [
     { label: "Main checkout", value: view.checkout.path, mono: true },
-    { label: "Added", value: addedOn(view.checkout.addedAt), mono: false },
+    { label: "Added", value: addedOn(view.checkout.addedAt, format), mono: false },
     // Says whether the folder is the project's own or the dashboard's default.
     { label: "Agent worktrees folder", value: `${view.worktreesDir}${view.worktreesDefault ? " (default)" : ""}`, mono: true },
   ];
