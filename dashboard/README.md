@@ -556,6 +556,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   running `CLAUDE_CONFIG_DIR=<dir> claude` for the operator to type `/login`
   (refused, with the line to run by hand, without a display or a terminal).
   Local only.
+- `GET /api/connectors` — `ConnectorsView`: the project's Connectors Slot
+  by Slot, each `connected`, `not-connected` or `unknown` and as whom, read
+  by running `connectors/connectors.ts --json` in the checkout holding the project's
+  config (#159). Local only, since it reads this host's credentials and
+  sign-ins; a failed or malformed run is a view with no slots and a problem,
+  never an error status, and a malformed slot or connector entry is left out
+  with one problem naming its place. GET only.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
@@ -1831,7 +1838,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `iteration-output.ts`, which names only the iteration log and the redactor, the Fix panel's
   `doctor-adapter.ts`, which names only `plugins/plugin-doctor.ts` and its flags, and
   `records-adapter.ts`, which names only the files the feed and the history
-  are read from (and writes only the feed's read mark). It invokes `loop-state status --json`
+  are read from (and writes only the feed's read mark), and
+  `connectors-adapter.ts`, which names only `connectors/connectors.ts --json` (#159). It invokes `loop-state status --json`
   once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
   worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage/usage.py --json
   --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and

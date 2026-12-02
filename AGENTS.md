@@ -97,6 +97,10 @@ folder by what it does; tests sit beside their sources.
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and
   `schedule.ts` (cron in a timezone).
+- `connectors/` — the Connector catalog (each Connector in the one Slot it
+  fills; `GLOSSARY.md`, ADR 0001) and `connectors/connectors.ts`, the
+  read-only CLI that says whether each is connected on this host and as whom,
+  never a token's value. The dashboard's Connectors page reads it (#159).
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
   the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
   pins that). `dashboard/remote/` and `api/index.ts` are the Vercel-hosted

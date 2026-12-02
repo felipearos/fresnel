@@ -29,6 +29,7 @@ const pages: RoutePages = {
     reconciliation: stub,
     labels: stub,
     automations: stub,
+    connectors: stub,
   },
   Settings: stub,
   States: stub,

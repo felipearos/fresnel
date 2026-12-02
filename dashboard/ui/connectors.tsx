@@ -1,0 +1,132 @@
+/**
+ * The Connectors page (#159): the project's Connectors, Slot by Slot — the
+ * issue tracker, error monitoring, deploys, CI, chat, secrets and code review
+ * — and whether each is connected.
+ *
+ * Read-only: nothing here connects or disconnects a Connector; Refresh is the
+ * only button. Every decision is in `connectors-model.ts`; this file only draws.
+ */
+import { CircleCheck, RotateCw, TriangleAlert } from "lucide-react";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { isRemote } from "./api";
+import { ConnectorMark } from "./connector-marks";
+import { connectorsPage, type ConnectorRow } from "./connectors-model";
+import { Quiet } from "./label";
+import { LOCAL_ONLY } from "./remote-model";
+import { useConnectors } from "./use-reads";
+
+function State({ row }: { row: ConnectorRow }) {
+  if (row.tone === "good") {
+    return (
+      <span className="flex items-center gap-1 text-xs text-status-good">
+        <CircleCheck className="size-3.5 shrink-0" aria-hidden />
+        {row.stateLabel}
+        {row.as !== null && <span className="text-muted-foreground">as <span className="font-mono">{row.as}</span></span>}
+      </span>
+    );
+  }
+  if (row.tone === "warn") {
+    return (
+      <span className="flex items-center gap-1 text-xs text-status-warn">
+        <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+        {row.stateLabel}
+      </span>
+    );
+  }
+  return <span className="text-xs text-muted-foreground">{row.stateLabel}</span>;
+}
+
+function Row({ row }: { row: ConnectorRow }) {
+  return (
+    <li className="space-y-1 py-2.5 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <ConnectorMark id={row.id} className="size-4 shrink-0" />
+        <span className="text-sm">{row.name}</span>
+        {row.builtin && (
+          <Badge variant="outline" className="text-[11px]">
+            Built in
+          </Badge>
+        )}
+        <span className="ml-auto">
+          <State row={row} />
+        </span>
+      </div>
+      {row.detail !== "" && <p className="pl-6 text-xs text-muted-foreground">{row.detail}</p>}
+    </li>
+  );
+}
+
+export function ConnectorsPage() {
+  // The remote dashboard does not relay this read: it is read on the machine running the loops.
+  if (isRemote()) return <Quiet>{LOCAL_ONLY}</Quiet>;
+  return <ConnectorsList />;
+}
+
+/**
+ * `GET /api/connectors` through the shared Query layer: on mount, a minute
+ * after each read settles (`connectorsRead` in `reads.ts`), and on Refresh,
+ * as the Labels page reads. A Connector changes when an operator sets one up,
+ * not every five seconds. An error after a good read keeps it on screen.
+ */
+function ConnectorsList() {
+  const { read, refresh, busy } = useConnectors();
+  if (read.state === "loading") return <Skeleton className="h-64" />;
+  const view = read.data;
+  // Not loading and no data can only be a first read that failed.
+  if (view === null) {
+    const why = read.state === "error" ? read.message : "no answer";
+    return <Quiet>The Connectors could not be read ({why}). They are read on the machine running the loops.</Quiet>;
+  }
+  const stale = read.state === "error" ? read.message : null;
+  const page = connectorsPage(view);
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <p className="text-sm text-muted-foreground">The outside apps this project's loops work through, one Slot each.</p>
+        <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={refresh}>
+          <RotateCw className="size-3.5" />
+          Refresh
+        </Button>
+      </div>
+      {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
+      {page.problems.length > 0 && (
+        <Alert className="bg-transparent">
+          <TriangleAlert />
+          <AlertTitle>Some Connectors could not be read</AlertTitle>
+          <AlertDescription>
+            {page.problems.map((problem) => (
+              <p key={problem} className="text-xs">
+                {problem}
+              </p>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
+      {page.empty && page.problems.length === 0 && <Quiet>No Connectors could be read.</Quiet>}
+      {page.slots.map((slot) => (
+        <Card key={slot.id} className="gap-4 py-5 shadow-none">
+          <CardHeader className="px-5">
+            <CardTitle className="text-sm">
+              {slot.title}
+              <Badge variant="secondary" className="ml-2 tabular-nums">
+                {slot.connected} connected
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="px-5">
+            <ul className="divide-y">
+              {slot.rows.map((row) => (
+                <Row key={row.id} row={row} />
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}

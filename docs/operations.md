@@ -2617,6 +2617,28 @@ token usage (`usage/usage.py --json --no-record`) and recent journal entries. It
 writes loop state. See [dashboard/README.md](../dashboard/README.md) for its
 configuration.
 
+### Connectors page
+
+```bash
+bun ~/ralph/connectors/connectors.ts [--json]       # run from a project worktree
+```
+
+The dashboard's **Connectors** page (`/p/<project>/connectors`, local only)
+lists the project's Connectors Slot by Slot — issue tracker, error
+monitoring, deploys, CI, chat and notifications, secrets, code review — each
+`connected`, `not connected` or `unknown`, as whom, and why (#159). It reads
+`connectors/connectors.ts --json`, which judges each one from the project's
+`.ralph/config.json` and what this host holds, reusing the existing readers:
+the tracker credential under `~/.config/ralph/trackers/`, the secrets runner
+(a named secret is read only to learn that it exists), the Slack plugin's
+settings, and the `gh` and `doppler` sign-ins. `unknown` means a read failed,
+never that the Connector is absent. A project with no secrets runner reads its
+token-backed Connectors as `unknown`: their tokens ride in the loops' own
+launch environment, which the dashboard cannot see. The page is read-only: nothing on it
+connects or disconnects a Connector yet. The catalog is
+`connectors/catalog.ts`; a new Connector is one entry there and one check in
+`connectors/status.ts`.
+
 ### Lineup editor
 
 ```bash

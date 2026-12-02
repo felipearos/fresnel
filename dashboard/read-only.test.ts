@@ -53,6 +53,7 @@ import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
 import { AUTOMATIONS_ID_FLAG, AUTOMATIONS_SURFACE } from "./automations-adapter";
+import { CONNECTORS_SURFACE } from "./connectors-adapter";
 import { LEARNINGS_FILE_FLAGS, LEARNINGS_FILE_SURFACE } from "./learnings-file-adapter";
 import { ONBOARDING_SURFACE } from "./onboarding-adapter";
 import { RECORDS_SURFACE } from "./records-adapter";
@@ -162,6 +163,8 @@ const ALLOWED: Record<string, string[]> = {
     "./project-sleep-routes",
     "./claude-accounts-adapter",
     "./claude-accounts-routes",
+    "./connectors-adapter",
+    "./connectors-routes",
     "./projects",
     "./records-routes",
     "./reconcile",
@@ -205,6 +208,7 @@ const ALLOWED: Record<string, string[]> = {
     "./onboarding-adapter",
     "./project-sleep-adapter",
     "./claude-accounts-adapter",
+    "./connectors-adapter",
     "./projects",
     "./records-adapter",
     "./reconcile",
@@ -296,6 +300,10 @@ const ALLOWED: Record<string, string[]> = {
   // owns the store and the timer; the page never writes either itself.
   "automations-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "automations-routes.ts": ["./automations-adapter", "./command-requests", "./contracts"],
+  // The project's Connectors (#159): reaches `connectors/connectors.ts` by CLI only, one
+  // read, and its route is GET over that and nothing else.
+  "connectors-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
+  "connectors-routes.ts": ["./command-requests", "./connectors-adapter", "./contracts"],
   // Filing one learning as a ticket: reaches `findings.ts file` by CLI only,
   // which publishes through the journal lock; its route validates a slug.
   "learnings-file-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
@@ -474,6 +482,7 @@ describe("the remote bridge's surface", () => {
       "/api/jav/save",
       "/api/sleep",
       "/api/claude-accounts",
+      "/api/connectors",
       "/api/github/repos",
     ];
     for (const path of pinned) {
@@ -626,6 +635,7 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(LEARNINGS_FILE_SURFACE).map(([key, value]) => [`findings.${key}`, value] as const),
     ...Object.entries(CLAUDE_ACCOUNTS_SURFACE).map(([key, value]) => [`accounts.${key}`, value] as const),
     ...Object.entries(AUTOMATIONS_SURFACE).map(([key, value]) => [`automations.${key}`, value] as const),
+    ...Object.entries(CONNECTORS_SURFACE).map(([key, value]) => [`connectors.${key}`, value] as const),
   ]);
   const argvOf = ({ script, command, args }: Argv): Argv =>
     script === undefined ? { command, args: [...args] } : { script, args: [...args] };
@@ -675,6 +685,7 @@ describe("the declared read surfaces are a closed list", () => {
       "automations.remove",
       "automations.run",
       "automations.save",
+      "connectors.view",
       "findings.file",
       "intake.metrics",
       "intake.tickets",
@@ -762,6 +773,7 @@ describe("the declared read surfaces are a closed list", () => {
       "automations.enable": { script: "automations/automations.ts", args: ["enable", "--json"] },
       "automations.disable": { script: "automations/automations.ts", args: ["disable", "--json"] },
       "automations.run": { script: "automations/automations.ts", args: ["run", "--json"] },
+      "connectors.view": { script: "connectors/connectors.ts", args: ["--json"] },
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", by: "--by", byPage: "dashboard" });
@@ -856,7 +868,7 @@ describe("the adapter's command surface is read-only", () => {
     // still matched by name. The executor is the one module of the read path
     // that may reach `node:child_process`; the CLI reader only drives the port
     // it is handed.
-    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts"]) {
+    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "connectors-adapter.ts"]) {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(source(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)/);
     }
