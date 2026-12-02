@@ -23,7 +23,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CLAIM_REFUSED_EXIT } from "../claim-lease";
+import { CLAIM_REFUSED_EXIT } from "../claims/claim-lease";
 import { DEFAULT_NEVER_TOUCH } from "../executor-guard/diff-guard";
 import { URGENT_LABEL } from "../frontier/next-tasks";
 

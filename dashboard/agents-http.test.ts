@@ -9,7 +9,7 @@
  * worktree add`/`remove` and what they did — the worktree on disk, the roster
  * branch's commit on `origin`. `gh` is fake outright: it records its argv,
  * prints a PR URL for `gh pr create`, and answers `gh pr list` from a file.
- * `project-config.ts` and `loop-state.ts` are the harness's own, and a live
+ * `loop/project-config.ts` and `loop/loop-state.ts` are the harness's own, and a live
  * supervisor is a real `bash …/ralph.sh` process working in the worktree.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -53,7 +53,7 @@ import { createRalphLifecycleAdapter } from "./lifecycle-adapter";
 import { createProjectRegistry, type ProjectRegistry } from "./projects";
 import { createHandler, type ProjectScope } from "./server";
 import { bunPath, realGitPath } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("serves the dashboard over fixture git repos and a bash supervisor");
 
@@ -1358,7 +1358,7 @@ describe("GET /api/agents/guide", () => {
     const view = (await (await get(m, "/api/p/proj/agents/guide")).json()) as GuideView;
     expect(view.problem).toBeNull();
     // The file itself, not a copy: the expectation is read from it at run time.
-    expect(view.markdown).toBe(readFileSync(join(CLI_DIR, "adding-an-agent.md"), "utf8"));
+    expect(view.markdown).toBe(readFileSync(join(CLI_DIR, "docs/adding-an-agent.md"), "utf8"));
     expect(view.values).toEqual({
       project: "proj",
       repo: CONFIG.repo,
@@ -1439,7 +1439,7 @@ describe("GET /api/agents/preflight", () => {
     // tells: the worktree was made before the roster PR merged, so its own
     // `.ralph/config.json` still does not list nova and `loop-identity` is
     // denied. What matters for this item is that the check is NAMED — read out
-    // of `checks[].outcome.status`, which is `preflight.ts`'s own shape, and
+    // of `checks[].outcome.status`, which is `loop/preflight.ts`'s own shape, and
     // not a flat `state` the CLI never prints. Which OTHER checks deny is the
     // host's business, not this test's: a CI runner with no `gh` token or a
     // missing tool denies `tools` and `frontier-prerequisites` too, and the

@@ -27,8 +27,8 @@
  */
 import { openAsBlob } from "node:fs";
 
-import { clerkRules, loadProjectConfig, triageRules } from "../project-config";
-import { projectRoot } from "../paths";
+import { clerkRules, loadProjectConfig, triageRules } from "../loop/project-config";
+import { projectRoot } from "../loop/paths";
 import { retryAfterSeconds, type Fetch } from "./slack";
 
 export const JIRA_TOKEN_ENV = "RALPH_CLERK_JIRA_TOKEN";

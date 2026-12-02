@@ -18,7 +18,7 @@ import { BINDING_VERBS } from "./binding";
 import { ALLOWED_VERBS } from "./lifecycle";
 import { CONTROL_VERBS } from "./mailbox";
 import { invokeOrca } from "./cli";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("runs the Orca plugin through bash and bun");
 
@@ -103,17 +103,17 @@ function fixture(label: string) {
 describe("with the plugin off, which is the default", () => {
   it("makes no Orca subprocess for an event, a pulse, an alert or a poll", () => {
     const f = fixture("off");
-    expect(f.run("plugins.ts", ["event", "--event", "supervisor-start", "--stage", "starting"]).status).toBe(0);
-    expect(f.run("plugins.ts", ["pulse"]).status).toBe(0);
-    expect(f.run("push-notification.ts", ["record", "--event", "no-sigil", "--iteration", "1"]).status).toBe(0);
-    expect(f.run("controls.ts", ["poll", "--supervised"]).status).toBe(0);
+    expect(f.run("plugins/plugins.ts", ["event", "--event", "supervisor-start", "--stage", "starting"]).status).toBe(0);
+    expect(f.run("plugins/plugins.ts", ["pulse"]).status).toBe(0);
+    expect(f.run("loop/push-notification.ts", ["record", "--event", "no-sigil", "--iteration", "1"]).status).toBe(0);
+    expect(f.run("loop/controls.ts", ["poll", "--supervised"]).status).toBe(0);
     expect(f.calls()).toEqual([]);
     expect(f.health()).toBeNull();
   });
 
   it("says in the loop's record that an alert reached no plugin", () => {
     const f = fixture("off-notify");
-    f.run("push-notification.ts", ["record", "--event", "no-sigil", "--iteration", "1"]);
+    f.run("loop/push-notification.ts", ["record", "--event", "no-sigil", "--iteration", "1"]);
     const record = JSON.parse(readFileSync(join(f.root, ".ralph", "logs", "push-notifications.json"), "utf8"));
     const [occurrence] = Object.values(record.occurrences) as Record<string, unknown>[];
     expect(occurrence).toMatchObject({ kind: "no-sigil", plugins: [], unoffered: "no notify plugin is enabled" });
@@ -125,7 +125,7 @@ describe("with the plugin on", () => {
 
   it("mirrors a recorded event onto the board, as a Run with a status", () => {
     const f = fixture("event");
-    expect(f.run("plugins.ts", ["event", "--event", "supervisor-start", "--stage", "starting"], on).status).toBe(0);
+    expect(f.run("plugins/plugins.ts", ["event", "--event", "supervisor-start", "--stage", "starting"], on).status).toBe(0);
     const calls = f.calls().join("\n");
     expect(calls).toContain("orchestration run-create");
     expect(calls).toContain("orchestration send --run run_fake --type status");
@@ -157,14 +157,14 @@ describe("with the plugin on", () => {
       },
     };
     writeFileSync(join(f.root, "gitcommon", "ralph-claim-leases.json"), JSON.stringify(lease));
-    f.run("plugins.ts", ["event", "--event", "supervisor-start"], on);
-    f.run("plugins.ts", ["event", "--event", "iteration-start", "--stage", "iteration", "--iteration", "1"], {
+    f.run("plugins/plugins.ts", ["event", "--event", "supervisor-start"], on);
+    f.run("plugins/plugins.ts", ["event", "--event", "iteration-start", "--stage", "iteration", "--iteration", "1"], {
       ...on,
       RALPH_SESSION_ID: "s1",
     });
     expect(f.calls().join("\n")).toContain("orchestration dispatch --run run_fake --task task_fake");
     const before = f.calls().length;
-    f.run("plugins.ts", ["pulse"], on);
+    f.run("plugins/plugins.ts", ["pulse"], on);
     const beat = f.calls().slice(before).join("\n");
     expect(beat).toContain("--type heartbeat");
     expect(beat).toContain('"dispatchId":"ctx_fake"');
@@ -172,9 +172,9 @@ describe("with the plugin on", () => {
 
   it("sends an alert to the Run through notify, and records that it did", () => {
     const f = fixture("notify");
-    f.run("plugins.ts", ["event", "--event", "supervisor-start"], on);
+    f.run("plugins/plugins.ts", ["event", "--event", "supervisor-start"], on);
     const before = f.calls().length;
-    f.run("push-notification.ts", ["record", "--event", "no-sigil", "--iteration", "1", "--why", "no sigil"], on);
+    f.run("loop/push-notification.ts", ["record", "--event", "no-sigil", "--iteration", "1", "--why", "no sigil"], on);
     const sent = f.calls().slice(before).join("\n");
     expect(sent).toContain("orchestration send --run run_fake --type no-sigil");
     expect(sent).toContain("--priority high");
@@ -186,7 +186,7 @@ describe("with the plugin on", () => {
 
   it("records Orca being away as the plugin's health, and leaves the loop's exit alone", () => {
     const f = fixture("away");
-    const ran = f.run("plugins.ts", ["event", "--event", "supervisor-start"], {
+    const ran = f.run("plugins/plugins.ts", ["event", "--event", "supervisor-start"], {
       ...on,
       RALPH_ORCA_CLI: join(f.root, "no-such-orca"),
     });
@@ -198,8 +198,8 @@ describe("with the plugin on", () => {
 
   it("shows its own panel lines under the host's", () => {
     const f = fixture("status");
-    f.run("plugins.ts", ["event", "--event", "supervisor-start"], on);
-    const shown = f.run("plugins.ts", ["status", "--line"], on).stdout.split("\n");
+    f.run("plugins/plugins.ts", ["event", "--event", "supervisor-start"], on);
+    const shown = f.run("plugins/plugins.ts", ["status", "--line"], on).stdout.split("\n");
     expect(shown[0]).toBe("Plugins: orca ok");
     expect(shown[1]).toMatch(/^ {2}Orca lifecycle: run run_fake/);
     expect(shown[2]).toMatch(/^ {2}Orca controls: listening/);

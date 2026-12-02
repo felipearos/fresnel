@@ -41,7 +41,7 @@ import { bunPath } from "./fixtures";
 import { createRalphLifecycleAdapter } from "./lifecycle-adapter";
 import type { LifecycleDeps } from "./lifecycle";
 import { createHandler } from "./server";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives Fix mode and Stop & fix over real child processes");
 
@@ -98,7 +98,7 @@ function supervisor(root: string, liveness: Liveness = "alive"): Supervisor {
     deps: undefined as unknown as LifecycleDeps,
   };
   const exec: Executor = async (invocation): Promise<ExecResult> => {
-    if (invocation.args.some((arg) => arg.endsWith("loop-state.ts"))) {
+    if (invocation.args.some((arg) => arg.endsWith("loop/loop-state.ts"))) {
       state.reads += 1;
       const supervisor = state.liveness();
       return {
@@ -121,7 +121,7 @@ function supervisor(root: string, liveness: Liveness = "alive"): Supervisor {
         stderr: "",
       };
     }
-    if (invocation.args.some((arg) => arg.endsWith("controls.ts"))) {
+    if (invocation.args.some((arg) => arg.endsWith("loop/controls.ts"))) {
       const record = state.record();
       return { status: 0, stdout: record === null ? "null" : JSON.stringify(record), stderr: "" };
     }

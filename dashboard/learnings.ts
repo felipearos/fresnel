@@ -10,7 +10,7 @@
  * what an open entry is. That module imports nothing at all, which is why it
  * is safe to reach across for: there is no loop code behind it and no state.
  */
-import { entryFields, HARNESS_FILE, noIssueYet, parseLearnings, titleDate, type LearningEntry } from "../learnings";
+import { entryFields, HARNESS_FILE, noIssueYet, parseLearnings, titleDate, type LearningEntry } from "../records/learnings";
 import type { LearningEntryView, LearningsRead, LearningsSourceView } from "./contracts";
 
 /**

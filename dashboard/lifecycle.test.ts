@@ -57,8 +57,8 @@ const recordingDelivery = (
 
 const kindOf = (invocation: Invocation): Kind => {
   if (invocation.command.endsWith("start.sh")) return "start";
-  if (invocation.args.some((arg) => arg.endsWith("loop-state.ts"))) return "liveness";
-  if (invocation.args.some((arg) => arg.endsWith("controls.ts"))) return "record";
+  if (invocation.args.some((arg) => arg.endsWith("loop/loop-state.ts"))) return "liveness";
+  if (invocation.args.some((arg) => arg.endsWith("loop/controls.ts"))) return "record";
   if (invocation.command === INBOX) return "send";
   if (invocation.command === "git") return "git";
   return "other";

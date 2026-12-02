@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEvent } from "./contracts";
 import { bunPath } from "./fixtures";
 import { createRedactor, followIterationOutput, outputResponse, readLogTail, WITHHELD_RETRY_MS, type OutputIO } from "./iteration-output";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("streams output through real child processes");
 

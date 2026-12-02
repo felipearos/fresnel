@@ -3,7 +3,7 @@
  * Filing a learning as a ticket, from the page's side: the adapter against a
  * recording executor (what crosses the process boundary, and how each answer
  * the CLI may give is narrowed), then the route's validation. Nothing here
- * spawns: `findings.ts` is the harness's, faked by the executor.
+ * spawns: `review/findings.ts` is the harness's, faked by the executor.
  */
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ describe("the learnings-file adapter", () => {
     expect(await adapter.file("ssh-key", "project")).toEqual({ slug: "ssh-key", url: URL, problem: null });
     const { invocation } = recorder.calls[0]!;
     expect(invocation.command).toBe("/bin/bun");
-    expect(invocation.args).toEqual([join(HARNESS, "findings.ts"), "file", "ssh-key", "--scope", "project"]);
+    expect(invocation.args).toEqual([join(HARNESS, "review/findings.ts"), "file", "ssh-key", "--scope", "project"]);
     expect(invocation.cwd).toBe(ROOT);
     expect(invocation.env.RALPH_JOURNAL_HOME).toBe(HARNESS);
   });

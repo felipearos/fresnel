@@ -5,8 +5,8 @@
  *
  * Nothing between `fetch` and the process table is faked except the ends: the
  * server runs the real lifecycle and control adapters, a copy of the real
- * `start.sh` and `project.sh` (named through `RALPH_DASHBOARD_START`), the
- * real `controls.ts` and the real `loop-state.ts`. As in
+ * `start.sh` and `loop/project.sh` (named through `RALPH_DASHBOARD_START`), the
+ * real `loop/controls.ts` and the real `loop/loop-state.ts`. As in
  * `lifecycle-channel.test.ts`, `nohup` and `ralph.sh` are fakes — the fake
  * supervisor runs the real `controls.ts poll --supervised` between
  * "iterations" and exits on a stop it reads from its inbox. So the endpoint's
@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { bunPath, cleanupFixtures, createFixture, realGitPath, writeLoopState } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("starts the dashboard and loops as bun processes");
 
@@ -101,7 +101,7 @@ function lifecycleFixture(label: string, { lingerSeconds = 0 }: { lingerSeconds?
   f.registry([ralph]);
   const home = join(f.root, "harness");
   mkdirSync(home);
-  for (const file of ["start.sh", "project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
+  for (const file of ["start.sh", "loop/project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
   chmodSync(join(home, "start.sh"), 0o755);
 
   const events = join(f.root, "events.log");
@@ -136,7 +136,7 @@ function lifecycleFixture(label: string, { lingerSeconds = 0 }: { lingerSeconds?
     `printf '{"version":1,"run":"%s","owner":{"loop":"ralph","pid":%s,"host":"test"},"worktree":"%s","branch":"ralph/16-restart","stage":"iteration","iteration":{"index":1,"max":50},"heartbeat":"%s","lastEvent":null,"stopReason":null}' "$run" "$$" "$PWD" "$now" > .ralph/logs/state.json`,
     `printf 'start %s\\n' "$run" >> ${JSON.stringify(events)}`,
     "for _ in $(seq 1 600); do",
-    `  RALPH_RUN_ID="$run" RALPH_LOOP_NAME=ralph ${JSON.stringify(BUN)} ${JSON.stringify(join(REPO_ROOT, "controls.ts"))} poll --supervised >/dev/null 2>&1`,
+    `  RALPH_RUN_ID="$run" RALPH_LOOP_NAME=ralph ${JSON.stringify(BUN)} ${JSON.stringify(join(REPO_ROOT, "loop/controls.ts"))} poll --supervised >/dev/null 2>&1`,
     '  if [ "$?" -eq 20 ]; then',
     `    if [ ${lingerSeconds} -gt 0 ] && [ ! -e ${JSON.stringify(lingered)} ]; then : > ${JSON.stringify(lingered)}; sleep ${lingerSeconds}; fi`,
     `    printf 'exit %s\\n' "$run" >> ${JSON.stringify(events)}`,

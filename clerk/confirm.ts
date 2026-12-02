@@ -40,7 +40,7 @@
  * held, with a never-real `HELD-…` key.
  */
 import type { AppLabels } from "../triage/intake";
-import { clerkAppLabels, clerkJira, type ClerkMode, type ClerkRules, type ClerkStatus, type TriageJira } from "../project-config";
+import { clerkAppLabels, clerkJira, type ClerkMode, type ClerkRules, type ClerkStatus, type TriageJira } from "../loop/project-config";
 import type { Denial } from "./gate";
 import { DIFFICULTY_LABEL_PREFIX, HOLD_LABEL, INTAKE_LABEL, MOVED_LABEL, POSSIBLE_DUPLICATE_LABEL, heldMovedKey } from "./apply";
 import { JiraError, jqlString, type JiraClient, type JiraIssue, type JiraStatusChange } from "./jira";

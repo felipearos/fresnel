@@ -48,7 +48,7 @@ export const SCRUBBED = "[scrubbed]";
 const USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*@/gi;
 
 /** The redactor's own command, as `iteration-output.ts`'s `REDACT_COMMAND` names it. */
-const REDACT_SCRIPT = "runner-failure.ts";
+const REDACT_SCRIPT = "runners/runner-failure.ts";
 const REDACT_ARGS = ["redact"] as const;
 
 /** This file's harness checkout: `dashboard/remote` is two levels down from it. */

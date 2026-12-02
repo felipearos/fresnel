@@ -23,7 +23,7 @@
  *     worktree rather than from an exported variable an operator has to
  *     remember, and an unrecognised one is refused: a loop claiming under a
  *     label no other loop reads has no fence at all.
- *   - *Two supervisors get two run ids.* The id is what `usage.py` totals by,
+ *   - *Two supervisors get two run ids.* The id is what `usage/usage.py` totals by,
  *     so a collision reports one run whose tokens are secretly the sum of two,
  *     which is precisely what starting a second loop would produce, since the
  *     old id was a whole-second timestamp and nothing else.
@@ -39,8 +39,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { WAIT_RESULT } from './dashboard/ci-health';
-import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from './host-lease';
-import { subprocessSuite } from './test-timeouts';
+import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from './claims/host-lease';
+import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
 
@@ -141,6 +141,8 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
   mkdirSync(join(root, '.ralph', 'logs'), { recursive: true });
   mkdirSync(join(root, 'scripts'), { recursive: true });
   mkdirSync(join(home, 'frontier'), { recursive: true });
+  // The harness's folders (#organize-root): the copies below land in them.
+  for (const dir of ['backtest', 'ci', 'claims', 'evals', 'loop', 'models', 'prompts', 'records', 'review', 'roles', 'runners', 'test-support', 'tools', 'usage']) mkdirSync(join(home, dir), { recursive: true });
   mkdirSync(join(home, 'triage'), { recursive: true });
   // The frontier reads every tracker through `tracker/` (#330), whole, so an
   // adapter added there cannot leave the scratch harness unable to load it.
@@ -153,73 +155,73 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
   // The real redaction module and everything it imports, copied in so that
   // the pattern file it reads from its own location is the SCRATCH harness's.
   // Exec'ing the repo's copy instead meant a test that corrupted the scratch
-  // `runner-signals.json` was silently read against the real, valid one: the
+  // `runners/runner-signals.json` was silently read against the real, valid one: the
   // drain path never ran and the assertion passed for the wrong reason.
   for (const file of [
-    'runner-failure.ts',
-    'development-env.sh',
+    'runners/runner-failure.ts',
+    'tools/development-env.sh',
     // Sourced by ralph.sh for its signal traps.
-    'signal-stop.sh',
-    'project.sh',
-    'paths.ts',
-    'project-config.ts',
-    'project-id.ts',
-    'roles.ts',
+    'loop/signal-stop.sh',
+    'loop/project.sh',
+    'loop/paths.ts',
+    'loop/project-config.ts',
+    'loop/project-id.ts',
+    'roles/roles.ts',
     // The supervisor evals this one at startup for the role's sigils, phases,
     // secrets, invariant and host lease (#140), so a scratch harness without
     // it refuses to start at all.
-    'role-behaviour.ts',
-    'roster.ts',
-    'claim-lease.ts',
-    'ship-prompt.ts',
-    'phase-prompt.ts',
-    'phase.ts',
-    'runner-signals.json',
-    'stream-render.py',
-    'codex-orchestrator.py',
-    'timeline.py',
-    'jav.ts',
-    'block-reason.ts',
+    'roles/role-behaviour.ts',
+    'models/roster.ts',
+    'claims/claim-lease.ts',
+    'prompts/ship-prompt.ts',
+    'prompts/phase-prompt.ts',
+    'loop/phase.ts',
+    'runners/runner-signals.json',
+    'runners/stream-render.py',
+    'runners/codex-orchestrator.py',
+    'runners/timeline.py',
+    'models/jav.ts',
+    'claims/block-reason.ts',
     // `frontier/next-tasks.ts` reads the triager's marker off an issue's
     // comments (#143), so a scratch harness without it cannot build the
     // frontier at all.
-    'triage-marker.ts',
+    'triage/triage-marker.ts',
     // And the Slack intake's labels, for a triager's bucket on a keyed
     // tracker (#396).
     'triage/intake.ts',
     // And it sizes a ticket by the section under one heading (#150's rescue
     // work moved that anchor to a leaf so three layers could share it).
-    'sections.ts',
+    'prompts/sections.ts',
     // And it skips ticket keys a PR body quotes as code (#17).
-    'markdown-code.ts',
-    'executor-budget.ts',
+    'prompts/markdown-code.ts',
+    'runners/executor-budget.ts',
     'frontier/next-tasks.ts',
     'frontier/github-rate-limit.ts',
     // `frontier/next-tasks.ts` and the supervisor record into the speed
     // ledger (#578), so the copies cannot load without it.
-    'speed.ts',
+    'loop/speed.ts',
     // It reads a live loop branch as a claim on its ticket (#480).
     'frontier/branch-claims.ts',
-    'backoff.ts',
+    'loop/backoff.ts',
     // The backoff joins the shared blocker store on a settle (#430).
-    'blocker-store.ts',
+    'claims/blocker-store.ts',
     // The frontier reads the park store to withhold a live park (#776).
-    'park-store.ts',
-    'usage-limit.ts',
+    'claims/park-store.ts',
+    'usage/usage-limit.ts',
     // Which Claude account a loop runs on, run for real.
-    'claude-account.ts',
-    'control-inbox.ts',
+    'runners/claude-account.ts',
+    'loop/control-inbox.ts',
     // Every wait between iterations asks it whether the project sleeps.
-    'project-sleep.ts',
-    'pr-wait.ts',
+    'loop/project-sleep.ts',
+    'ci/pr-wait.ts',
     // Its queued-build judgement, imported at load (#3451's learning); the
     // Buildkite probe beside it loads only when pr-wait runs as the CLI.
-    'ci-queue.ts',
-    'merge-wait.ts',
-    'host-lease.ts',
+    'ci/ci-queue.ts',
+    'ci/merge-wait.ts',
+    'claims/host-lease.ts',
     // The heartbeat renews the lease store the loop's ROLE owns (#138), so the
     // scratch harness carries that module and the ci-doctor store it reaches.
-    'role-leases.ts',
+    'roles/role-leases.ts',
     'ci-doctor/store.ts',
     // And the verifier's watch store, whose check-in leases it renews (#565).
     'verifier/watches.ts',
@@ -236,15 +238,14 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     'secrets/dotenv-run.sh',
     // The record a holding role's gate holds on (#771), run for real: what it
     // writes and clears is what the hold tests read back.
-    'gate-verdict-store.ts',
+    'claims/gate-verdict-store.ts',
   ]) {
     cpSync(join(HARNESS, file), join(home, file));
   }
 
   cpSync(join(HARNESS, 'ralph.sh'), join(home, 'ralph.sh'));
   chmodSync(join(home, 'ralph.sh'), 0o755);
-  writeFileSync(join(home, 'prompt.md'), 'a stub prompt\n');
-  mkdirSync(join(home, 'prompts'), { recursive: true });
+  writeFileSync(join(home, 'prompts', 'prompt.md'), 'a stub prompt\n');
   for (const role of ['triager', 'ci-doctor', 'pr-medic', 'clerk', 'sentinel']) {
     writeFileSync(join(home, 'prompts', `${role}.md`), `a stub ${role} prompt\n`);
   }
@@ -252,7 +253,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
   // `ralph.sh` hands each to the session is what the rails tests below read,
   // and without the harness one every claude start refuses ("the orchestrator
   // rails … cannot be read").
-  cpSync(join(HARNESS, 'claude-orchestrator-settings.json'), join(home, 'claude-orchestrator-settings.json'));
+  cpSync(join(HARNESS, 'runners/claude-orchestrator-settings.json'), join(home, 'runners/claude-orchestrator-settings.json'));
   mkdirSync(join(home, 'pr-medic'), { recursive: true });
   cpSync(join(HARNESS, 'pr-medic', 'orchestrator-settings.json'), join(home, 'pr-medic', 'orchestrator-settings.json'));
   mkdirSync(join(home, 'clerk'), { recursive: true });
@@ -263,7 +264,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
   writeFileSync(join(root, '.env.test'), 'DATABASE_URL=postgresql://postgres@127.0.0.1:54322/postgres\n');
   const argvFile = join(root, 'argv.log');
   writeFileSync(argvFile, '');
-  writeExecutable(join(home, 'usage.py'), [
+  writeExecutable(join(home, 'usage/usage.py'), [
     '#!/bin/sh',
     `printf 'usage %s\n' "$*" >> ${JSON.stringify(argvFile)}`,
     'exit 0',
@@ -407,7 +408,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     `printf 'claude clerk-tokens=%s%s\\n' "\${RALPH_CLERK_SLACK_TOKEN:-}" "\${RALPH_CLERK_JIRA_TOKEN:-}" >> ${JSON.stringify(argvFile)}`,
     // The pr-medic's hand-over, as fields of their own (felipearos/ralph#246).
     `printf 'claude intake-pr=%s\\nclaude intake-reason=%s\\n' "\${RALPH_INTAKE_PR-unset}" "\${RALPH_INTAKE_REASON-unset}" >> ${JSON.stringify(argvFile)}`,
-    // The supervisor's two name lists, which `preflight.ts` reads to tell an
+    // The supervisor's two name lists, which `loop/preflight.ts` reads to tell an
     // armed credential from a withheld one. Names only; no value appears here.
     `printf 'claude secrets-available=%s\\nclaude secrets-withheld=%s\\n' "\${RALPH_ROLE_SECRETS_AVAILABLE:-}" "\${RALPH_ROLE_SECRETS_WITHHELD:-}" >> ${JSON.stringify(argvFile)}`,
     // Whether a park hand-off (#776) was already lying in the worktree when
@@ -458,7 +459,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '  exit 0',
     'fi',
     // A runner that leaves a live descendant behind holding the inherited
-    // stderr open after it exits — a dev server, a stray `delegate.sh`, any
+    // stderr open after it exits — a dev server, a stray `runners/delegate.sh`, any
     // orphan. This is the shape that hangs a supervisor which `wait`s for its
     // stderr reader to see EOF, and it is entirely ordinary.
     // stdout CLOSED for the orphan (`1>/dev/null`), stderr inherited. With
@@ -551,13 +552,13 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     'esac',
     'exit 0',
   ]);
-  // The gate itself is pinned by `frontier-gate.test.ts` and the resolver by
-  // `models.test.ts`; what matters here is that the supervisor asks each one,
+  // The gate itself is pinned by `frontier/frontier-gate.test.ts` and the resolver by
+  // `models/models.test.ts`; what matters here is that the supervisor asks each one,
   // and what it does with the answer. One fake `bun` serves both, dispatching
   // on the script it was handed — the supervisor calls them the same way, so a
   // stub that ignored its arguments would answer the resolver with gate text.
   // Recorded with the harness prefix written as `ralph/`, so an assertion reads
-  // `ralph/frontier-gate.ts --once` whatever temp directory the harness is in.
+  // `ralph/frontier/frontier-gate.ts --once` whatever temp directory the harness is in.
   writeExecutable(join(bin, 'bun'), [
     '#!/bin/bash',
     `args="$*"; printf '%s\\n' "\${args//\${RALPH_HOME:-/nonexistent}\\//ralph/}" >> ${JSON.stringify(argvFile)}`,
@@ -601,12 +602,12 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '      [ -n "$state" ] && printf \'{"number":%s,"state":"%s"}\\n\' "$3" "$state"',
     '    fi',
     '    exit 0 ;;',
-    // The preflight's own checks are pinned by `preflight.test.ts`; what
+    // The preflight's own checks are pinned by `loop/preflight.test.ts`; what
     // matters here is that the supervisor asks it before the gate, and what it
     // does with each of its three answers.
     '  *preflight.ts)',
     // The classifier the per-turn scope probe asks (#759), pinned for real by
-    // `preflight.test.ts`; here only whether the supervisor acts on its answer.
+    // `loop/preflight.test.ts`; here only whether the supervisor acts on its answer.
     // Outside the ask counter, so it never shifts a preflight test's count.
     '    if [ "${2:-}" = "--doppler-failure" ]; then grep -qi unauthorized && echo denied || echo unavailable; exit 0; fi',
     // FAKE_PREFLIGHT_UNAVAILABLE_ONCE is unavailable on the first ask and
@@ -662,14 +663,14 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // own exports — so a test can ask what it saw.
     '      [ -n "${FAKE_ECHO_RENDER_ENV:-}" ] && { printf \'effort=[%s]\' "${RALPH_MODEL_ORCHESTRATOR_EFFORT-<unset>}"; exit 0; }',
     // The supervisor names the ROLE, not the file (#134). This mirrors the
-    // paths `roles.ts` declares — `roles.test.ts` is what pins them against the
+    // paths `roles/roles.ts` declares — `roles/roles.test.ts` is what pins them against the
     // descriptor; here they are copied, so a descriptor that moved would leave
     // this fake resolving the old path.
     '      template="$3"',
     '      if [ "$3" = "--role" ]; then',
     '        case "$4" in',
-    '          coder) template="$(dirname "$1")/prompt.md" ;;',
-    '          *) template="$(dirname "$1")/prompts/$4.md" ;;',
+    '          coder) template="$(dirname "$(dirname "$1")")/prompts/prompt.md" ;;',
+    '          *) template="$(dirname "$(dirname "$1")")/prompts/$4.md" ;;',
     '        esac',
     '      fi',
     // An unreadable template exits 1, like the real renderer: printing
@@ -697,7 +698,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
       + "export RALPH_RUNNER_STAGE_VARS='RALPH_RUNNER_ORCHESTRATOR RALPH_RUNNER_EXECUTOR RALPH_RUNNER_MAPPER RALPH_RUNNER_REVIEW_STANDARDS RALPH_RUNNER_REVIEW_SPEC'"
       + '}"',
     '    exit 0 ;;',
-    // The record's own shape is pinned by `loop-state.test.ts`; what matters
+    // The record's own shape is pinned by `loop/loop-state.test.ts`; what matters
     // here is WHICH events the supervisor writes and that a failure to write
     // one never reaches the loop. Without this branch it would fall through to
     // the gate stub below and answer bookkeeping with gate text.
@@ -707,8 +708,8 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // back before the next probe (#49).
     '    if [ -n "${FAKE_SCOPE_WAIT_RESTORES:-}" ]; then case " $* " in *" secrets-scope-wait "*) cp "$FAKE_SCOPE_WAIT_RESTORES" "$FAKE_GATE_REMOVES" ;; esac; fi',
     '    exit ${FAKE_RECORD_STATUS:-0} ;;',
-    // Likewise: `runner-failure.test.ts` pins what an observation contains,
-    // and `delegate.test.ts` pins that a denied runner produces one. What
+    // Likewise: `runners/runner-failure.test.ts` pins what an observation contains,
+    // and `runners/delegate.test.ts` pins that a denied runner produces one. What
     // matters HERE is that the supervisor observes the orchestrator's own turn
     // at all, and hands it the exit status the pipeline actually returned —
     // which this script used to throw away.
@@ -727,7 +728,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // The SCRATCH copy, so the config it reads is the scratch's. `"$@"` from
     // `shift` onwards carries `--done`, which is what keeps the supervisor's
     // process substitution a single command.
-    `      if [ -n "\${REAL_REDACT:-}" ]; then shift; exec ${JSON.stringify(REAL_BUN)} "\${RALPH_HOME}/runner-failure.ts" "$@"; fi`,
+    `      if [ -n "\${REAL_REDACT:-}" ]; then shift; exec ${JSON.stringify(REAL_BUN)} "\${RALPH_HOME}/runners/runner-failure.ts" "$@"; fi`,
     // `--done` has to be honoured even by the pass-through, because the
     // supervisor's wait for that marker is what BOUNDS it. A stub that
     // swallowed the flag made every iteration in this file pay the full 10s
@@ -740,13 +741,13 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '    fi',
     '    [ "$2" = "status" ] && printf \'%s\\n\' "${FAKE_FAILURE_LINE:-runner failures: none recorded for this run}"',
     '    exit ${FAKE_OBSERVE_STATUS:-0} ;;',
-    // `await-pr-check.test.ts` pins the judge; here FAKE_AWAIT_PR_CHECK is a
+    // `ci/await-pr-check.test.ts` pins the judge; here FAKE_AWAIT_PR_CHECK is a
     // refusal (exit 3 with the message), and otherwise it passes or fails
     // with FAKE_AWAIT_PR_CHECK_STATUS, silently.
     '  *await-pr-check.ts)',
     '    if [ -n "${FAKE_AWAIT_PR_CHECK:-}" ]; then printf \'%s\\n\' "$FAKE_AWAIT_PR_CHECK"; exit 3; fi',
     '    exit ${FAKE_AWAIT_PR_CHECK_STATUS:-0} ;;',
-    // `pr-wait.test.ts` pins the waiter; here it answers with whatever the
+    // `ci/pr-wait.test.ts` pins the waiter; here it answers with whatever the
     // test says the PR did, so the supervisor's handling of each outcome is
     // what is under test.
     '  *pr-wait.ts)',
@@ -754,7 +755,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '    if [ -n "${FAKE_PR_WAIT_SEQUENCE:-}" ]; then n=$(( $(cat "$FAKE_PR_WAIT_SEQUENCE.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_PR_WAIT_SEQUENCE.n"; sed -n "${n}p" "$FAKE_PR_WAIT_SEQUENCE"; exit 0; fi',
     '    if [ -n "${FAKE_PR_WAIT_RESULT:-}" ]; then printf \'%s\\n\' "$FAKE_PR_WAIT_RESULT"; else printf \'%s\\n\' \'{"outcome":"merged","mode":"merge","pr":"7"}\'; fi',
     '    exit 0 ;;',
-    // `host-lease.test.ts` pins the lease's policy; here `acquire` answers
+    // `claims/host-lease.test.ts` pins the lease's policy; here `acquire` answers
     // FAKE_HOST_LEASE_RESULT, the resumed prompt is the real one, and the
     // turn bookkeeping is a no-op every other test walks through silently.
     '  *host-lease.ts)',
@@ -782,7 +783,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // The real phase ledger and resume prompt, for the same reason.
     `  *phase.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     `  *phase-prompt.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
-    // The real backoff: its decisions are pinned by `backoff.test.ts`, and
+    // The real backoff: its decisions are pinned by `loop/backoff.test.ts`, and
     // here the knobs are shrunk to seconds so a whole streak fits in a test.
     // FAKE_BACKOFF_EXHAUSTED=<text>: the wait is spent and leaves <text> as the
     // shared exhaustion record (#431), which is the CLI's job and pinned there.
@@ -792,7 +793,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '      echo "backoff: spent the shared budget — escalating to a human."; exit 3',
     '    fi',
     `    exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
-    // The real usage-limit reader, pinned by `usage-limit.test.ts`. With
+    // The real usage-limit reader, pinned by `usage/usage-limit.test.ts`. With
     // FAKE_USAGE_WAIT_COMMAND (`stop` or `pause`) the first `remaining` drops
     // that operator command into the inbox, which is how one ARRIVES DURING
     // the wait for the reset rather than at a checkpoint.
@@ -809,9 +810,9 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '      printf \'{"version":1,"since":"2026-11-05T23:00:00.000Z","why":"bedtime"}\' > "$marker"',
     '    fi',
     `    exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
-    // The token check's own rules are pinned by `bk-log.test.ts`; here it
+    // The token check's own rules are pinned by `ci/bk-log.test.ts`; here it
     // answers FAKE_BK_CHECK_STATUS, and says which token it was handed.
-    // `claim-race.test.ts` pins how a lost race is recognised; here it answers
+    // `claims/claim-race.test.ts` pins how a lost race is recognised; here it answers
     // what the test says the gate's ticket looked like afterwards.
     // FAKE_CLAIM_RACE="0 1 1" answers the n-th ask with the n-th exit status —
     // 0 lost, 1 unexplained, 3 unreadable — and the last one thereafter.
@@ -844,7 +845,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '      exit 3',
     '    fi',
     '    exit 0 ;;',
-    // The plugin host's own behaviour is pinned by `plugins.test.ts`; what
+    // The plugin host's own behaviour is pinned by `plugins/plugins.test.ts`; what
     // matters here is that the supervisor hands it the SAME events as the
     // durable record, makes no call to it at all when no plugin is enabled,
     // and that a host which cannot run never reaches the loop.
@@ -861,7 +862,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '    [ "$2 $3" = "heartbeat --watch" ] && echo "fake watcher stderr" >&2',
     '    exit 0 ;;',
     // The control channel's own behaviour is pinned by
-    // `controls.test.ts`; what matters here is what the SUPERVISOR does
+    // `loop/controls.test.ts`; what matters here is what the SUPERVISOR does
     // with each of its three verdicts, and that a channel which cannot run
     // never holds or stops a loop. FAKE_CONTROL_HOLDS=<n> holds for the first
     // n polls and continues afterwards — a count rather than a flag, because
@@ -870,7 +871,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // that lasts more than one poll reaches the second.
     // The real sleep reader, which `control_pending` asks once a marker is there.
     '  *project-sleep.ts)',
-    `    exec ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'project-sleep.ts'))} "\${@:2}" ;;`,
+    `    exec ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'loop/project-sleep.ts'))} "\${@:2}" ;;`,
     '  *controls.ts)',
     // REAL_CONTROLS runs the real channel on the worktree's own inbox, for the
     // cases that need its rules and the supervisor's together. With
@@ -878,7 +879,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // answers is then answered, as an operator on the dashboard would, so the
     // supervisor's next poll reads the answer.
     '    if [ -n "${REAL_CONTROLS:-}" ]; then',
-    `      ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'controls.ts'))} "\${@:2}"; code=$?`,
+    `      ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'loop/controls.ts'))} "\${@:2}"; code=$?`,
     // FAKE_WAKE_ON_HOLD wakes a sleeping project at its first hold, as an
     // operator would from the dashboard.
     `      if [ "$code" -eq 10 ] && [ -n "\${FAKE_WAKE_ON_HOLD:-}" ]; then ${SLEEP_MARKER}; rm -f "$marker"; fi`,
@@ -896,7 +897,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // what another loop deciding whether it may take the ticket would see.
     // FAKE_PHASE_STOP stops there; FAKE_PHASE_STATUS is a channel that broke.
     // FAKE_PHASE_RETRY=<phase> answers the first poll at the boundary after
-    // <phase> with an operator's retry of it, once, as `controls.ts` does.
+    // <phase> with an operator's retry of it, once, as `loop/controls.ts` does.
     '    if [[ " $* " == *" --phase "* ]]; then',
     '      if [ -n "${FAKE_PHASE_HOLDS:-}" ]; then',
     `        held=$(cat ${JSON.stringify(phaseHoldsFile)} 2>/dev/null || echo 0)`,
@@ -904,7 +905,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     `          printf '%s' "$((held + 1))" > ${JSON.stringify(phaseHoldsFile)}`,
     '          if [ -n "${FAKE_LEASE_PROBE:-}" ]; then',
     `            mkdir -p ${JSON.stringify(leaseProbes)}`,
-    `            { date +%s%3N; ${JSON.stringify(REAL_BUN)} "\${RALPH_HOME}/claim-lease.ts" status --json; } > ${JSON.stringify(leaseProbes)}/"$held".txt`,
+    `            { date +%s%3N; ${JSON.stringify(REAL_BUN)} "\${RALPH_HOME}/claims/claim-lease.ts" status --json; } > ${JSON.stringify(leaseProbes)}/"$held".txt`,
     '          fi',
     '          printf \'%s\\n\' "hold\tpause\tpause after review"',
     '          exit 10',
@@ -955,20 +956,20 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // The real speed ledger only when a test asks for it, like the lease:
     // two writes per iteration in every test would be load for nothing.
     `  *speed.ts) [ -n "\${REAL_SPEED:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"; exit 0 ;;`,
-    // The park sweep (#775), whose own behaviour `park-probe.test.ts` pins:
+    // The park sweep (#775), whose own behaviour `claims/park-probe.test.ts` pins:
     // here it only has to be called, and to be harmless however it ends.
     // REAL_PARK_SWEEP runs real bun on the scratch harness, which carries no
-    // `park-probe.ts` — a missing file; FAKE_PARK_SWEEP_CRASH dies on a signal.
+    // `claims/park-probe.ts` — a missing file; FAKE_PARK_SWEEP_CRASH dies on a signal.
     '  *park-probe.ts)',
     `    [ -n "\${REAL_PARK_SWEEP:-}" ] && exec ${JSON.stringify(REAL_BUN)} "$@"`,
     '    [ -n "${FAKE_PARK_SWEEP_CRASH:-}" ] && kill -SEGV $$',
     '    echo "park-probe: swept, nothing due"',
     '    exit ${FAKE_PARK_SWEEP_STATUS:-0} ;;',
-    // The plan usage stop, whose verdicts `usage-stop.test.ts` pins: here
+    // The plan usage stop, whose verdicts `usage/usage-stop.test.ts` pins: here
     // FAKE_USAGE_STOP answers the n-th check with the n-th of its `|`-separated
     // lines (`\t` between fields), and `run` after the last — a stop that
     // clears is a sequence that ends.
-    // The auto model updates (#851), pinned for real by `model-updates.test.ts`:
+    // The auto model updates (#851), pinned for real by `models/model-updates.test.ts`:
     // FAKE_MODEL_UPDATES is what it printed, FAKE_MODEL_UPDATES_STATUS a run
     // that failed with a reason on stderr.
     '  *model-updates.ts)',
@@ -981,7 +982,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     '    answer="$(printf \'%s\\n\' "${FAKE_USAGE_STOP:-}" | awk -F"|" -v n="$stops" \'{print $n}\')"',
     '    printf \'%b\\n\' "${answer:-run\\t0\\t-\\tno usage stop}"',
     '    exit 0 ;;',
-    // The account choice, pinned by `claude-account.test.ts`, run for real.
+    // The account choice, pinned by `runners/claude-account.test.ts`, run for real.
     `  *claude-account.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     'esac',
     // Whether the supervisor asked the blocking gate to sweep too (#775).
@@ -998,7 +999,7 @@ function scratchWorktree(): { root: string; home: string; bin: string; argv: () 
     // FAKE_GATE_BROKEN_UNTIL=<n>: the first n gate calls never reach a verdict,
     // the way a spawn failure does not — the message is the one loggd's rafa
     // took on 2026-10-07 — and the (n+1)-th answers normally. Exit 2 is what
-    // `frontier-gate.ts` itself uses for "it threw"; a real `ETXTBSY` is the
+    // `frontier/frontier-gate.ts` itself uses for "it threw"; a real `ETXTBSY` is the
     // shell's own status, and the supervisor treats every non-verdict exit
     // alike, so one stands in for both.
     // FAKE_GATE_BROKEN_EVERY_OTHER breaks every second ask instead, which is
@@ -1129,12 +1130,12 @@ const runSupervisor = (
 };
 
 const gateCalls = (argv: string[]): string[] =>
-  argv.filter((line) => line.includes('frontier-gate.ts'));
+  argv.filter((line) => line.includes('frontier/frontier-gate.ts'));
 
 /**
  * A loop's worktree does not update itself, and a stale one fails as anything
  * but staleness — the second loop's once sat three commits behind with no
- * `frontier-gate.ts` in it, so the gate died on a missing file. These pin the
+ * `frontier/frontier-gate.ts` in it, so the gate died on a missing file. These pin the
  * one state that is refused, and the three that are not.
  */
 describe('the development credential fence', () => {
@@ -1369,7 +1370,7 @@ describe('the ungated supervisor', () => {
     // that has work waiting.
     const run = runSupervisor(scratchWorktree(), ['1'], { FAKE_SIGIL: '<ralph>COMPLETE</ralph>' });
     expect(run.status).toBe(0);
-    expect(gateCalls(run.argv)).toEqual(['ralph/frontier-gate.ts --once --claim']);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim']);
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
   });
 
@@ -1424,8 +1425,8 @@ describe('the gated supervisor', () => {
     const run = runSupervisor(scratchWorktree(), ['2'], { RALPH_WAIT_FOR_WORK: '300' });
     expect(run.status).toBe(0);
     expect(gateCalls(run.argv)).toEqual([
-      'ralph/frontier-gate.ts 300 --claim',
-      'ralph/frontier-gate.ts 300 --claim',
+      'ralph/frontier/frontier-gate.ts 300 --claim',
+      'ralph/frontier/frontier-gate.ts 300 --claim',
     ]);
   });
 
@@ -1453,7 +1454,7 @@ describe('the gated supervisor', () => {
 
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('stopped by an operator — stopped from the dashboard');
-    expect(gateCalls(run.argv)).toEqual(['ralph/frontier-gate.ts 300 --claim']);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts 300 --claim']);
     expect(run.argv.filter((line) => line.startsWith('claude argv='))).toHaveLength(0);
   });
 
@@ -1530,7 +1531,7 @@ describe('the gated supervisor', () => {
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(3);
     // Each empty iteration asked whether the gate's ticket had been taken, and
     // nothing explained it, which is what makes these disagreements count.
-    expect(run.argv.filter((l) => l === 'ralph/claim-race.ts 1')).toHaveLength(3);
+    expect(run.argv.filter((l) => l === 'ralph/claims/claim-race.ts 1')).toHaveLength(3);
     expect(run.stdout).toContain('#1 is not claimed by another loop.');
   });
 
@@ -1616,7 +1617,7 @@ describe('the gated supervisor', () => {
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('disagree persistently');
-    expect(run.argv.filter((l) => l.includes('claim-race.ts'))).toHaveLength(0);
+    expect(run.argv.filter((l) => l.includes('claims/claim-race.ts'))).toHaveLength(0);
   });
 
   it('does not ask about a claim race when the gate already held the claim (#5)', () => {
@@ -1631,7 +1632,7 @@ describe('the gated supervisor', () => {
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('disagree persistently');
-    expect(run.argv.filter((l) => l.includes('claim-race.ts'))).toHaveLength(0);
+    expect(run.argv.filter((l) => l.includes('claims/claim-race.ts'))).toHaveLength(0);
   });
 
   it('still asks about a race when only the title mentions the held-claim marker (#5)', () => {
@@ -1644,7 +1645,7 @@ describe('the gated supervisor', () => {
       FAKE_GATE_OUTPUT: 'frontier-gate: work available — frontier ticket #1 — Document the "claim held by this loop" marker',
     });
     expect(run.status).toBe(0);
-    expect(run.argv.filter((l) => l.includes('claim-race.ts'))).not.toHaveLength(0);
+    expect(run.argv.filter((l) => l.includes('claims/claim-race.ts'))).not.toHaveLength(0);
     expect(run.stdout).not.toContain('disagree persistently');
   }, 30_000);
 
@@ -1655,11 +1656,11 @@ describe('the gated supervisor', () => {
     });
     expect(waiting.status).toBe(0);
     expect(gateCalls(waiting.argv)).not.toHaveLength(0);
-    expect(gateCalls(waiting.argv).every((l) => l === 'ralph/frontier-gate.ts 1 --claim')).toBe(true);
+    expect(gateCalls(waiting.argv).every((l) => l === 'ralph/frontier/frontier-gate.ts 1 --claim')).toBe(true);
 
     const once = runSupervisor(scratchWorktree(), ['1'], { FAKE_SIGIL: '<ralph>COMPLETE</ralph>' });
     expect(once.status).toBe(0);
-    expect(gateCalls(once.argv)).toEqual(['ralph/frontier-gate.ts --once --claim']);
+    expect(gateCalls(once.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim']);
   });
 
   it('resets the disagreement streak when an iteration does work', () => {
@@ -1685,17 +1686,17 @@ describe('the gated supervisor', () => {
     writeFileSync(join(work.root, '.ralph', 'logs', 'gate-verdict.json'), JSON.stringify({ version: 1, ...held }));
   const eventsOf = (argv: string[]): string[] =>
     argv.flatMap((l) => {
-      const m = /^ralph\/loop-state\.ts record --event (\S+)/.exec(l);
+      const m = /^ralph\/loop\/loop-state\.ts record --event (\S+)/.exec(l);
       return m?.[1] ? [m[1]] : [];
     });
   /** The argv lines from the n-th coder gate call (1-based) up to the next one. */
   const afterGate = (argv: string[], n: number): string[] => {
-    const at = argv.map((l, i) => (l.includes('frontier-gate.ts') ? i : -1)).filter((i) => i >= 0);
+    const at = argv.map((l, i) => (l.includes('frontier/frontier-gate.ts') ? i : -1)).filter((i) => i >= 0);
     return argv.slice(at[n - 1], at[n] ?? argv.length);
   };
   /** The argv lines before the n-th coder gate call (1-based), back to the previous one. */
   const beforeGate = (argv: string[], n: number): string[] => {
-    const at = argv.map((l, i) => (l.includes('frontier-gate.ts') ? i : -1)).filter((i) => i >= 0);
+    const at = argv.map((l, i) => (l.includes('frontier/frontier-gate.ts') ? i : -1)).filter((i) => i >= 0);
     return argv.slice(n >= 2 ? at[n - 2] : 0, at[n - 1]);
   };
 
@@ -1723,7 +1724,7 @@ describe('the gated supervisor', () => {
     expect(asked[1]).toContain('"kind":"frontier-ticket","ticket":1,');
     // The gate named #2, so the hold on #1 was cleared before that session.
     const secondRound = afterGate(run.argv, 2);
-    const clearAt = secondRound.findIndex((l) => l.startsWith('ralph/gate-verdict-store.ts clear --keep-if-case frontier ticket #2'));
+    const clearAt = secondRound.findIndex((l) => l.startsWith('ralph/claims/gate-verdict-store.ts clear --keep-if-case frontier ticket #2'));
     const sessionAt = secondRound.findIndex((l) => l.startsWith('claude run-id='));
     expect(clearAt).toBeGreaterThanOrEqual(0);
     expect(clearAt).toBeLessThan(sessionAt);
@@ -1801,8 +1802,8 @@ describe('the gated supervisor', () => {
     expect(asked[1]).toContain('"released":true');
     expect(asked[1]).toContain('"first":"2026-11-01T00:00:00.000Z"');
     expect(afterGate(run.argv, 1).filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
-    expect(afterGate(run.argv, 1)).toContain('ralph/gate-verdict-store.ts release');
-    expect(afterGate(run.argv, 1)).not.toContain('ralph/gate-verdict-store.ts clear');
+    expect(afterGate(run.argv, 1)).toContain('ralph/claims/gate-verdict-store.ts release');
+    expect(afterGate(run.argv, 1)).not.toContain('ralph/claims/gate-verdict-store.ts clear');
   }, 30_000);
 
   const RELEASED_1 = 'frontier-gate: hold released — every frontier candidate is held (#1)';
@@ -1827,7 +1828,7 @@ describe('the gated supervisor', () => {
     expect(first).toBeTruthy();
     // The release spawned nothing; #1's return did, and the record survived it.
     expect(afterGate(run.argv, 2).filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
-    expect(afterGate(run.argv, 2)).toContain('ralph/gate-verdict-store.ts release');
+    expect(afterGate(run.argv, 2)).toContain('ralph/claims/gate-verdict-store.ts release');
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(2);
     // The second refusal re-holds on the original clock: a hold, not a disagreement.
     expect(eventsOf(afterGate(run.argv, 3))).toContain('gate-hold');
@@ -1906,7 +1907,7 @@ describe('the gated supervisor', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('everything remaining is blocked; needs human triage.');
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
-    expect(run.argv.some((l) => l.includes('gate-verdict-store.ts'))).toBe(false);
+    expect(run.argv.some((l) => l.includes('claims/gate-verdict-store.ts'))).toBe(false);
   });
 
   it('refuses to start on a hold budget that is not a positive whole number of hours', () => {
@@ -2217,8 +2218,8 @@ describe('backing off a target that is not moving', () => {
     });
     expect(run.status).toBe(0);
     expect(turns(run)).toHaveLength(2);
-    expect(run.argv.filter((l) => l.includes('ralph/backoff.ts wait'))).toHaveLength(1);
-    expect(run.argv.filter((l) => l.includes('ralph/frontier-gate.ts'))).toHaveLength(3);
+    expect(run.argv.filter((l) => l.includes('ralph/loop/backoff.ts wait'))).toHaveLength(1);
+    expect(run.argv.filter((l) => l.includes('ralph/frontier/frontier-gate.ts'))).toHaveLength(3);
   }, 30_000);
 
   it('refuses backoff knobs that are not whole seconds', () => {
@@ -2234,15 +2235,15 @@ describe('backing off a target that is not moving', () => {
  * about how it ends may reach the loop.
  */
 describe('the park sweep before the gate', () => {
-  const sweeps = (argv: string[]): string[] => argv.filter((l) => l.includes('park-probe.ts'));
+  const sweeps = (argv: string[]): string[] => argv.filter((l) => l.includes('claims/park-probe.ts'));
   const claudeTurns = (argv: string[]): string[] => argv.filter((l) => l.startsWith('claude run-id='));
 
   it('sweeps once before each ask of the gate, ahead of it', () => {
     const run = runSupervisor(scratchWorktree(), ['1']);
     expect(run.status).toBe(0);
-    expect(sweeps(run.argv)).toEqual(['ralph/park-probe.ts sweep']);
-    const sweep = run.argv.indexOf('ralph/park-probe.ts sweep');
-    const gate = run.argv.indexOf('ralph/frontier-gate.ts --once --claim');
+    expect(sweeps(run.argv)).toEqual(['ralph/claims/park-probe.ts sweep']);
+    const sweep = run.argv.indexOf('ralph/claims/park-probe.ts sweep');
+    const gate = run.argv.indexOf('ralph/frontier/frontier-gate.ts --once --claim');
     expect(sweep).toBeGreaterThanOrEqual(0);
     expect(gate).toBeGreaterThan(sweep);
     expect(claudeTurns(run.argv)).toHaveLength(1);
@@ -2269,7 +2270,7 @@ describe('the park sweep before the gate', () => {
     const run = runSupervisor(work, ['2'], env);
     expect(run.status).toBe(0);
     expect(sweeps(run.argv)).toHaveLength(2);
-    expect(gateCalls(run.argv)).toEqual(['ralph/frontier-gate.ts --once --claim', 'ralph/frontier-gate.ts --once --claim']);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim', 'ralph/frontier/frontier-gate.ts --once --claim']);
     expect(claudeTurns(run.argv)).toHaveLength(2);
     const log = readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8');
     expect(log).toMatch(/the park sweep exited \d+; going on to the gate\./);
@@ -2278,8 +2279,8 @@ describe('the park sweep before the gate', () => {
   it('asks the blocking gate to sweep before its polls too, and only that gate', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_WAIT_FOR_WORK: '1' });
     expect(run.status).toBe(0);
-    const asked = run.argv.indexOf('ralph/frontier-gate.ts 1 --claim');
-    expect(asked).toBeGreaterThan(run.argv.indexOf('ralph/park-probe.ts sweep'));
+    const asked = run.argv.indexOf('ralph/frontier/frontier-gate.ts 1 --claim');
+    expect(asked).toBeGreaterThan(run.argv.indexOf('ralph/claims/park-probe.ts sweep'));
     expect(run.argv.slice(asked)).toContain('gate park-sweep-in-gate=1');
 
     const once = runSupervisor(scratchWorktree(), ['1']);
@@ -2291,7 +2292,7 @@ describe('the park sweep before the gate', () => {
  * The ungated supervisor asks the same question the gated one does (`--once`,
  * claiming the ticket it reports for a coder, #5) —
  * once, before each spawn — so an empty frontier costs `gh` calls, not a
- * fresh-context turn. The gate itself is pinned by `frontier-gate.test.ts`;
+ * fresh-context turn. The gate itself is pinned by `frontier/frontier-gate.test.ts`;
  * what matters here is that the ask happens by default and that each answer
  * lands where it should.
  */
@@ -2300,8 +2301,8 @@ describe('the default pre-flight check', () => {
     const run = runSupervisor(scratchWorktree(), ['2']);
     expect(run.status).toBe(0);
     expect(gateCalls(run.argv)).toEqual([
-      'ralph/frontier-gate.ts --once --claim',
-      'ralph/frontier-gate.ts --once --claim',
+      'ralph/frontier/frontier-gate.ts --once --claim',
+      'ralph/frontier/frontier-gate.ts --once --claim',
     ]);
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(2);
   });
@@ -2509,7 +2510,7 @@ describe('a gate that never reached a verdict', () => {
 
 /**
  * The startup preflight, from the supervisor's side. What the checks ARE is
- * `preflight.test.ts`'s subject; what matters here is the wiring:
+ * `loop/preflight.test.ts`'s subject; what matters here is the wiring:
  *
  *   - it runs before the frontier gate and before the first paid turn, so a
  *     worktree missing a prerequisite costs a message rather than an Opus
@@ -2527,11 +2528,11 @@ describe('the startup preflight', () => {
     const run = runSupervisor(work, ['1']);
 
     expect(run.status).toBe(0);
-    const asked = run.argv.filter((l) => l.includes('preflight.ts') || l.includes('frontier-gate.ts'));
-    expect(asked).toEqual(['ralph/preflight.ts', 'ralph/frontier-gate.ts --once --claim']);
+    const asked = run.argv.filter((l) => l.includes('loop/preflight.ts') || l.includes('frontier/frontier-gate.ts'));
+    expect(asked).toEqual(['ralph/loop/preflight.ts', 'ralph/frontier/frontier-gate.ts --once --claim']);
     // Once for the whole run, not once per iteration: it answers about the
     // worktree, and the worktree does not change under a running supervisor.
-    expect(runSupervisor(scratchWorktree(), ['2']).argv.filter((l) => l.includes('preflight.ts'))).toHaveLength(1);
+    expect(runSupervisor(scratchWorktree(), ['2']).argv.filter((l) => l.includes('loop/preflight.ts'))).toHaveLength(1);
   });
 
   it('refuses a denied local requirement, and repeats its remedy', () => {
@@ -2568,8 +2569,8 @@ describe('the startup preflight', () => {
     // would report a drained backlog this loop never actually saw.
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('waiting 1s without claiming work');
-    expect(run.argv.filter((l) => l.includes('preflight.ts'))).toHaveLength(2);
-    expect(gateCalls(run.argv)).toEqual(['ralph/frontier-gate.ts --once --claim']);
+    expect(run.argv.filter((l) => l.includes('loop/preflight.ts'))).toHaveLength(2);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim']);
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
   });
 
@@ -2593,7 +2594,7 @@ describe('the startup preflight', () => {
 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('RALPH_PREFLIGHT_RETRY_SECONDS must be a positive integer');
-    expect(run.argv.filter((l) => l.includes('preflight.ts'))).toHaveLength(0);
+    expect(run.argv.filter((l) => l.includes('loop/preflight.ts'))).toHaveLength(0);
   });
 
   it('waits and re-asks rather than ending the loop', () => {
@@ -2606,7 +2607,7 @@ describe('the startup preflight', () => {
     expect(run.stdout).toContain('the Doppler secrets could not be read');
     expect(run.stdout).toContain('waiting 1s without claiming work');
     // Asked twice: unavailable, then ready — and only then does anything spend.
-    expect(run.argv.filter((l) => l.includes('preflight.ts'))).toHaveLength(2);
+    expect(run.argv.filter((l) => l.includes('loop/preflight.ts'))).toHaveLength(2);
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
   });
 
@@ -2696,7 +2697,7 @@ describe('the startup preflight', () => {
 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('RALPH_PREFLIGHT_ALERT_SECONDS must be a non-negative integer');
-    expect(run.argv.filter((l) => l.includes('preflight.ts'))).toHaveLength(0);
+    expect(run.argv.filter((l) => l.includes('loop/preflight.ts'))).toHaveLength(0);
   });
 
   it('records a failed development environment check as a stop', () => {
@@ -2779,7 +2780,7 @@ describe('the startup preflight', () => {
       expect(run.argv.filter((l) => l.includes('loop-state.ts record') && l.includes('--stop failed'))).toHaveLength(0);
       // The notifier pages on every preflight-broken record; a wait must not.
       expect(run.argv.filter((l) => l.includes('--event preflight-broken'))).toHaveLength(0);
-      expect(run.argv.filter((l) => l.includes('preflight.ts'))).toHaveLength(2);
+      expect(run.argv.filter((l) => l.includes('loop/preflight.ts'))).toHaveLength(2);
       expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
     });
   }
@@ -2927,7 +2928,7 @@ describe('loop identity', () => {
       RALPH_LOOP_NAME: 'nova',
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
-    expect(gateCalls(coder.argv)).toEqual(['ralph/frontier-gate.ts --once --claim']);
+    expect(gateCalls(coder.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim']);
 
     // The doctor's asks Buildkite rather than the backlog, so it is a different
     // command — and it names itself differently on the verdict line, which the
@@ -2994,8 +2995,8 @@ describe('loop identity', () => {
   /**
    * Sigils, phases, secrets, the worktree invariant and the host lease are the
    * supervisor's last per-role behaviours (#140). Each is read off the role
-   * descriptor through `role-behaviour.ts`, so these drive the REAL descriptors
-   * — `roles.test.ts` pins what they say; this pins what `ralph.sh` does with
+   * descriptor through `roles/role-behaviour.ts`, so these drive the REAL descriptors
+   * — `roles/roles.test.ts` pins what they say; this pins what `ralph.sh` does with
    * it — except where a fence needs a credential no role declares yet, which
    * the harness declares for itself below.
    */
@@ -3022,7 +3023,7 @@ describe('loop identity', () => {
       expect(run.stdout).toContain('ended cleanly without a sigil — recovering the missing sigil once');
       expect(run.stdout).toContain('ended without a sigil — stopping for safety');
       // And none of the machinery that sigil names was entered.
-      expect(run.argv.some((line) => line.includes('pr-wait.ts') || line.includes('merge-wait.ts'))).toBe(false);
+      expect(run.argv.some((line) => line.includes('ci/pr-wait.ts') || line.includes('ci/merge-wait.ts'))).toBe(false);
       expect(run.argv.some((line) => line.includes('host-lease.ts acquire'))).toBe(false);
       expect(run.argv.some((line) => line.includes('phase.ts boundary'))).toBe(false);
       // Exactly two model turns: the iteration and its one recovery.
@@ -3083,14 +3084,14 @@ describe('loop identity', () => {
     expect(run.status).toBe(0);
     // No resume probe, no ledger, no boundary — and no ledger directory either,
     // which is what a later iteration would read as an interrupted ticket.
-    expect(run.argv.some((line) => line.includes('phase-prompt.ts'))).toBe(false);
-    expect(run.argv.some((line) => line.includes('phase.ts'))).toBe(false);
+    expect(run.argv.some((line) => line.includes('prompts/phase-prompt.ts'))).toBe(false);
+    expect(run.argv.some((line) => line.includes('loop/phase.ts'))).toBe(false);
     expect(existsSync(join(work.root, '.ralph', 'logs', 'phases'))).toBe(false);
     // And no record claims a phase. This is the assertion that can fail: the
     // fixture has no ledger and no claim, so `phase_resume` would return early
     // whether the guard were there or not — while `--phase` is passed from
     // `ITERATION_PHASE`, which the guard is the only thing that leaves empty.
-    // It is load-bearing too: `loop-state.ts` throws on an empty `--phase` and
+    // It is load-bearing too: `loop/loop-state.ts` throws on an empty `--phase` and
     // `record` swallows it, so a regression here would silently drop a
     // phaseless role's whole timeline.
     const records = (from: Run): string[] => from.argv.filter((line) => line.includes('loop-state.ts record'));
@@ -3140,7 +3141,7 @@ describe('loop identity', () => {
     // `--settings` and it is not the harness file. Claude Code takes the last
     // of two, so handing it both would silently drop one file's rules — which
     // is the whole reason the medic's file repeats them.
-    expect(sessionArgv(medic)[0]).not.toContain('claude-orchestrator-settings.json');
+    expect(sessionArgv(medic)[0]).not.toContain('runners/claude-orchestrator-settings.json');
     expect(sessionArgv(medic)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
 
     for (const [loop, gate] of [
@@ -3153,7 +3154,7 @@ describe('loop identity', () => {
       const run = runSupervisor(roleWork, ['1'], { RALPH_LOOP_NAME: loop, FAKE_GATE_OUTPUT: gate, FAKE_SIGIL: '<ralph>DONE</ralph>' });
       expect(run.status).toBe(0);
       expect(sessionArgv(run)).toHaveLength(1);
-      expect(sessionArgv(run)[0]).toContain(`--settings ${join(roleWork.home, 'claude-orchestrator-settings.json')}`);
+      expect(sessionArgv(run)[0]).toContain(`--settings ${join(roleWork.home, 'runners/claude-orchestrator-settings.json')}`);
       expect(sessionArgv(run)[0]).not.toContain('pr-medic/orchestrator-settings.json');
       expect(sessionArgv(run)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
     }
@@ -3569,7 +3570,7 @@ describe('loop identity', () => {
    * The harness-wide rails (#300): the orchestrator session reads untrusted
    * ticket text and the project's secrets CLI is still authenticated on the
    * host, so every claude orchestrator carries
-   * `claude-orchestrator-settings.json` — on EVERY turn, because a resumed
+   * `runners/claude-orchestrator-settings.json` — on EVERY turn, because a resumed
    * session that dropped the flag would read the next ticket unrailed.
    */
   it('carries the harness orchestrator rails on every turn, a resumed one included', () => {
@@ -3586,7 +3587,7 @@ describe('loop identity', () => {
     expect(argv).toHaveLength(2);
     expect(argv[1]).toContain('--resume');
     for (const turn of argv) {
-      expect(turn).toContain(`--settings ${join(work.home, 'claude-orchestrator-settings.json')}`);
+      expect(turn).toContain(`--settings ${join(work.home, 'runners/claude-orchestrator-settings.json')}`);
     }
   });
 
@@ -3649,7 +3650,7 @@ describe('loop identity', () => {
 
   it('refuses to start a claude orchestrator whose harness rails cannot be read', () => {
     const work = scratchWorktree();
-    rmSync(join(work.home, 'claude-orchestrator-settings.json'));
+    rmSync(join(work.home, 'runners/claude-orchestrator-settings.json'));
     const run = runSupervisor(work, ['1'], { FAKE_SIGIL: '<ralph>DONE</ralph>' });
 
     expect(run.status).toBe(1);
@@ -3665,10 +3666,10 @@ describe('loop identity', () => {
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
-    // `role-behaviour.ts` exports the name EMPTY for a role with none, so the
+    // `roles/role-behaviour.ts` exports the name EMPTY for a role with none, so the
     // operator's value never reaches `--settings`; the coder gets the harness
     // rails, which is not the same thing as the medic's.
-    expect(sessionArgv(run)[0]).toContain(`--settings ${join(work.home, 'claude-orchestrator-settings.json')}`);
+    expect(sessionArgv(run)[0]).toContain(`--settings ${join(work.home, 'runners/claude-orchestrator-settings.json')}`);
     expect(sessionArgv(run)[0]).not.toContain('pr-medic/orchestrator-settings.json');
   });
 
@@ -3685,7 +3686,7 @@ describe('loop identity', () => {
     });
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("refusing to start: the pr-medic role's orchestrator must run under rails");
-    expect(run.argv.some((line) => line.startsWith('claude ') || line.includes('codex-orchestrator.py'))).toBe(false);
+    expect(run.argv.some((line) => line.startsWith('claude ') || line.includes('runners/codex-orchestrator.py'))).toBe(false);
   });
 
   it('keeps the phase machinery for a role that has it', () => {
@@ -3714,7 +3715,7 @@ describe('loop identity', () => {
     expect(run.argv.some((line) => line.startsWith('run '))).toBe(false);
     expect(run.argv).toContain('claude injected=');
     expect(run.argv).toContain('claude buildkite=');
-    expect(run.argv.some((line) => line.includes('bk-log.ts'))).toBe(false);
+    expect(run.argv.some((line) => line.includes('ci/bk-log.ts'))).toBe(false);
     expect(run.stderr).toContain('is given no application environment');
     // And it still ran: no environment is not "no iteration".
     expect(run.argv.filter((line) => line.startsWith('claude run-id='))).toHaveLength(1);
@@ -3723,12 +3724,12 @@ describe('loop identity', () => {
   it("gives a gate secret to the role's gate alone, and never to any iteration", () => {
     // The harness declares a fake gate secret rather than borrowing the
     // doctor's retry token: what is under test is the supervisor's split, not
-    // the descriptor's contents, which `roles.test.ts` pins.
+    // the descriptor's contents, which `roles/roles.test.ts` pins.
     const fake = 'fake-gate-token-0123456789';
     const gated = (work: ReturnType<typeof scratchWorktree>) => {
-      cpSync(join(HARNESS, 'role-behaviour.ts'), join(work.home, 'role-behaviour.real.ts'));
+      cpSync(join(HARNESS, 'roles/role-behaviour.ts'), join(work.home, 'roles', 'role-behaviour.real.ts'));
       writeFileSync(
-        join(work.home, 'role-behaviour.ts'),
+        join(work.home, 'roles/role-behaviour.ts'),
         [
           'import { exportLines } from "./role-behaviour.real";',
           'const role = process.argv[3] ?? "coder";',
@@ -3780,16 +3781,16 @@ describe('loop identity', () => {
     // No role declares `check: null` today — the doctor's retry token was the
     // last one and #161 gave it a checker — but the supervisor's third answer
     // must keep working for the next secret declared ahead of its check, which
-    // is what `preflight.ts`'s `buildkite-retry` warning rests on. Fenced end
+    // is what `loop/preflight.ts`'s `buildkite-retry` warning rests on. Fenced end
     // to end here because the reader's
     // own tests set the lists by hand: without this, narrowing the accumulator
     // to secrets that have a checker would leave the whole suite green while
     // the doctor silently went back to being told to store a token it has.
     const fake = 'fake-gate-token-0123456789';
     const work = scratchWorktree();
-    cpSync(join(HARNESS, 'role-behaviour.ts'), join(work.home, 'role-behaviour.real.ts'));
+    cpSync(join(HARNESS, 'roles/role-behaviour.ts'), join(work.home, 'roles', 'role-behaviour.real.ts'));
     writeFileSync(
-      join(work.home, 'role-behaviour.ts'),
+      join(work.home, 'roles/role-behaviour.ts'),
       [
         'import { exportLines } from "./role-behaviour.real";',
         'const role = process.argv[3] ?? "coder";',
@@ -3928,7 +3929,7 @@ describe('loop identity', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('disagree persistently');
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(2);
-    expect(run.argv.some((l) => l.includes('gate-verdict-store.ts'))).toBe(false);
+    expect(run.argv.some((l) => l.includes('claims/gate-verdict-store.ts'))).toBe(false);
   }, 30_000);
 
   it('never holds a role that runs no local gates behind the host lease', () => {
@@ -3937,7 +3938,7 @@ describe('loop identity', () => {
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(triager.status).toBe(0);
-    expect(triager.argv.some((line) => line.includes('host-lease.ts'))).toBe(false);
+    expect(triager.argv.some((line) => line.includes('claims/host-lease.ts'))).toBe(false);
     // A coder still takes its turn in the queue on every session.
     const coder = runSupervisor(withRole('triager'), ['1'], {
       RALPH_LOOP_NAME: 'nova',
@@ -4047,7 +4048,7 @@ describe('run identity', () => {
  * dashboard's reconciler like any oomd victim. Mid-turn is the case that
  * matters, because the turn is where the supervisor spends its life and bash
  * defers a trap until a foreground command returns. That the record keeps the
- * loop stopped is `controls.test.ts` and `end-to-end.test.ts`; here it is the
+ * loop stopped is `loop/controls.test.ts` and `end-to-end.test.ts`; here it is the
  * supervisor's half: answered at once, the model told, the stop recorded as
  * the owner, and nothing of the kind on an ordinary exit.
  */
@@ -4081,9 +4082,9 @@ describe('ending on a signal', () => {
         const status = await Promise.race([closed, new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 15_000))]);
         expect(status).toBe(code);
         expect(await until(() => !pgrep(`sleep ${delay}`), 5_000)).toBe(true);
-        const recorded = work.argv().filter((line) => line.startsWith('ralph/controls.ts interrupted'));
+        const recorded = work.argv().filter((line) => line.startsWith('ralph/loop/controls.ts interrupted'));
         expect(recorded).toEqual([
-          `ralph/controls.ts interrupted --self ${child.pid} --signal ${signal} --key signal-${work.argv().find((l) => l.startsWith('claude run-id='))?.replace('claude run-id=', '')} --why stopped by ${signal} (a shutdown, a reboot or a kill)`,
+          `ralph/loop/controls.ts interrupted --self ${child.pid} --signal ${signal} --key signal-${work.argv().find((l) => l.startsWith('claude run-id='))?.replace('claude run-id=', '')} --why stopped by ${signal} (a shutdown, a reboot or a kill)`,
         ]);
         // The iteration never got to end: the stop is the trap's, not a sigil's.
         expect(work.argv().some((line) => line.includes('--event iteration-end'))).toBe(false);
@@ -4106,13 +4107,13 @@ describe('ending on a signal', () => {
  *
  * Which model runs which stage used to be spread over four files and a
  * paragraph of prose, so switching one meant editing all of them and hoping
- * the flag and the prose still agreed. `ralph/models.json` is now the only
+ * the flag and the prose still agreed. `ralph/models/models.json` is now the only
  * place it is written down; what this file pins is the supervisor's half of
  * that — that it asks the resolver, refuses to run without an answer, applies
  * the answer to its own `claude` invocation, and renders the subagent models
  * into the prompt rather than leaving them as prose the iteration may ignore.
  * The resolver's own rules (env wins, a loop block is complete, unpriced is a
- * warning) are `models.test.ts`.
+ * warning) are `models/models.test.ts`.
  */
 describe('the model lineup', () => {
   const claudeArgv = (run: Run): string =>
@@ -4124,8 +4125,8 @@ describe('the model lineup', () => {
     const run = runSupervisor(work, ['1'], { FAKE_MODEL_UPDATES: change, FAKE_SIGIL: '<ralph>DONE</ralph>' });
 
     expect(run.status).toBe(0);
-    const updates = run.argv.findIndex((line) => line.startsWith('ralph/model-updates.ts --apply-auto --project '));
-    const lineup = run.argv.findIndex((line) => line.startsWith('ralph/models.ts --export'));
+    const updates = run.argv.findIndex((line) => line.startsWith('ralph/models/model-updates.ts --apply-auto --project '));
+    const lineup = run.argv.findIndex((line) => line.startsWith('ralph/models/models.ts --export'));
     expect(updates).toBeGreaterThanOrEqual(0);
     expect(updates).toBeLessThan(lineup);
     const log = readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8');
@@ -4192,7 +4193,7 @@ describe('the model lineup', () => {
     // models.test.ts; what matters here is that the supervisor asks for it and
     // passes on what came back.
     const work = scratchWorktree();
-    writeFileSync(join(work.home, 'prompt.md'), 'mapper={{RALPH_MODEL_MAPPER}}\n');
+    writeFileSync(join(work.home, 'prompts', 'prompt.md'), 'mapper={{RALPH_MODEL_MAPPER}}\n');
 
     const run = runSupervisor(work, ['1'], { FAKE_SIGIL: '<ralph>DONE</ralph>' });
 
@@ -4202,7 +4203,7 @@ describe('the model lineup', () => {
   });
 
   it("renders the template its ROLE declares, not the coder's", () => {
-    // Which file that is belongs to `roles.ts`; the supervisor's half is to
+    // Which file that is belongs to `roles/roles.ts`; the supervisor's half is to
     // pass the role and hand on what came back.
     const mixed = () => {
       const work = scratchWorktree();
@@ -4458,7 +4459,7 @@ describe('the durable record', () => {
     expect(broken.status).toBe(1);
     expect(records(broken).join('\n')).toContain('--event no-sigil --stop failed');
     // With the iteration log as a FIELD, not only inside the `--why` prose.
-    // `controls.ts` copies a retry's evidence out of `lastEvent.detail`,
+    // `loop/controls.ts` copies a retry's evidence out of `lastEvent.detail`,
     // so a failure stop that named the log only in a sentence left the link's
     // documented `log` empty — which is exactly the attempt a retry follows.
     expect(records(broken).join('\n')).toMatch(
@@ -4634,7 +4635,7 @@ describe('a turn the usage limit rejected', () => {
   }, 30_000);
 
   /**
-   * Two registered accounts and a project rule naming both (`claude-account.ts`).
+   * Two registered accounts and a project rule naming both (`runners/claude-account.ts`).
    * The registry is the scratch one, so a host's real accounts never answer.
    */
   const withAccounts = (work: ReturnType<typeof scratchWorktree>, onLimit: string) => {
@@ -4846,7 +4847,7 @@ describe('a turn the usage limit rejected', () => {
 describe('waiting on a PR without a model', () => {
   const records = (run: Run): string[] => run.argv.filter((line) => line.includes('loop-state.ts record'));
   const turns = (run: Run): string[] => run.argv.filter((line) => line.startsWith('claude argv='));
-  const waits = (run: Run): string[] => run.argv.filter((line) => line.includes('ralph/pr-wait.ts'));
+  const waits = (run: Run): string[] => run.argv.filter((line) => line.includes('ralph/ci/pr-wait.ts'));
 
   it('waits on CI for the pushed head, then resumes in a fresh session with the outcome', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
@@ -4856,7 +4857,7 @@ describe('waiting on a PR without a model', () => {
     });
 
     expect(run.status).toBe(0);
-    expect(waits(run)).toEqual([expect.stringMatching(/^ralph\/pr-wait\.ts 7 --mode ci --head aaaa111$/)]);
+    expect(waits(run)).toEqual([expect.stringMatching(/^ralph\/ci\/pr-wait\.ts 7 --mode ci --head aaaa111$/)]);
     expect(turns(run)).toHaveLength(2);
     const resumed = turns(run)[1]!;
     expect(resumed).toContain('Resuming iteration 1');
@@ -4887,7 +4888,7 @@ describe('waiting on a PR without a model', () => {
       });
 
       expect(run.status, run.stdout).toBe(0);
-      expect(run.argv).toEqual(expect.arrayContaining([expect.stringMatching(/ralph\/await-pr-check\.ts 2694 --mode ci$/)]));
+      expect(run.argv).toEqual(expect.arrayContaining([expect.stringMatching(/ralph\/ci\/await-pr-check\.ts 2694 --mode ci$/)]));
       expect(waits(run)).toEqual([]);
       expect(turns(run)).toHaveLength(2);
       const resumed = turns(run)[1]!;
@@ -4940,7 +4941,7 @@ describe('waiting on a PR without a model', () => {
       expect(waits(run)).toHaveLength(1);
       expect(records(run).some((line) => line.includes('pr-sigil-refused'))).toBe(false);
       // Spent refusals are not asked for at all.
-      expect(run.argv.some((line) => line.includes('await-pr-check.ts'))).toBe(false);
+      expect(run.argv.some((line) => line.includes('ci/await-pr-check.ts'))).toBe(false);
     });
   });
 
@@ -5041,7 +5042,7 @@ describe('waiting on a PR without a model', () => {
     });
 
     expect(run.status).toBe(0);
-    const lease = run.argv.filter((line) => line.includes('ralph/host-lease.ts'));
+    const lease = run.argv.filter((line) => line.includes('ralph/claims/host-lease.ts'));
     const acquireAt = lease.findIndex((line) => / acquire --ticket 1604 /.test(line));
     const releaseAt = lease.findIndex((line) => line.endsWith('host-lease.ts release'));
     expect(acquireAt).toBeGreaterThanOrEqual(0);
@@ -5167,7 +5168,7 @@ describe('waiting on a PR without a model', () => {
     expect(capped.argv.some((line) => /iteration-budget\.ts watch .*--limit 120000000/.test(line))).toBe(true);
 
     const uncapped = runSupervisor(scratchWorktree(), ['1'], { RALPH_ITERATION_TOKEN_CAP: '0' });
-    expect(uncapped.argv.some((line) => line.includes('iteration-budget.ts'))).toBe(false);
+    expect(uncapped.argv.some((line) => line.includes('loop/iteration-budget.ts'))).toBe(false);
   });
 
   it('refuses a cap that is not a number', () => {
@@ -5500,7 +5501,7 @@ describe('phase boundaries', () => {
 
 /**
  * Pause and stop at the next phase boundary. The channel's own rules — which
- * scope applies where, what the record says — are `controls.test.ts`; these
+ * scope applies where, what the record says — are `loop/controls.test.ts`; these
  * pin what the SUPERVISOR does with each answer at a boundary.
  */
 describe('phase control', () => {
@@ -5554,7 +5555,7 @@ describe('phase control', () => {
     const lastPoll = run.argv.map((line) => line.includes('--phase review')).lastIndexOf(true);
     const between = run.argv.slice(firstHold, lastPoll + 1);
     expect(between.some((line) => line.startsWith('claude argv='))).toBe(false);
-    expect(between.some((line) => line.includes('iteration-budget.ts'))).toBe(false);
+    expect(between.some((line) => line.includes('loop/iteration-budget.ts'))).toBe(false);
     // One guard per session, each with the iteration's whole cap: the hold
     // took nothing from it and started no session of its own.
     const guards = run.argv.filter((line) => line.includes('iteration-budget.ts watch'));
@@ -5674,7 +5675,7 @@ describe('phase control', () => {
     expect(run.status, run.stdout).toBe(0);
     expect(turns(run)).toHaveLength(5);
     // The retry is a fresh session, not a resume, on the note before review
-    // over the rendered prompt (cut to review's sections: `phase-prompt.test.ts`).
+    // over the rendered prompt (cut to review's sections: `prompts/phase-prompt.test.ts`).
     const retry = turns(run)[3]!;
     expect(retry).toContain(`--session-id ${SESSION}`);
     expect(retry).not.toContain('--resume');
@@ -5714,7 +5715,7 @@ describe('phase control', () => {
 
   it('resumes the old session into the next phase when the retry prompt cannot be built', () => {
     const work = scratchWorktree();
-    rmSync(join(work.home, 'phase-prompt.ts'));
+    rmSync(join(work.home, 'prompts/phase-prompt.ts'));
     const run = runSupervisor(work, ['1'], {
       FAKE_SIGIL_SEQUENCE: '<ralph>PHASE finish 612</ralph>|<ralph>DONE</ralph>',
       FAKE_PHASE_RETRY: 'select',
@@ -5794,7 +5795,7 @@ describe('phase control', () => {
 /**
  * An iteration cut off between phases is picked up at the phase after the
  * last one that finished, once the ledger agrees with the worktree. What the
- * check accepts is `phase-prompt.test.ts`; these pin what the SUPERVISOR does
+ * check accepts is `prompts/phase-prompt.test.ts`; these pin what the SUPERVISOR does
  * with its answer, and that every other answer is today's path.
  */
 describe('resuming an interrupted ticket', () => {
@@ -5911,7 +5912,7 @@ describe('resuming an interrupted ticket', () => {
   it('falls back, never halts, when the resume check cannot run', () => {
     const work = scratchWorktree();
     interrupted(work, 1);
-    rmSync(join(work.home, 'phase-prompt.ts'));
+    rmSync(join(work.home, 'prompts/phase-prompt.ts'));
     const run = runSupervisor(work, ['1'], { FAKE_OWN_CLAIM: '1', FAKE_BRANCH: BRANCH, FAKE_SIGIL: '<ralph>COMPLETE</ralph>' });
     expect(run.status, run.stdout).toBe(0);
     expect(turns(run)).toHaveLength(1);
@@ -6084,12 +6085,12 @@ describe('the control channel', () => {
     expect(polls(run)).toHaveLength(1);
     // `--supervised` is what lets a stop this supervisor reads be recorded as
     // confirmed rather than as a note left for a process nobody can find. It
-    // is passed here or nowhere: `controls.ts` infers nothing.
+    // is passed here or nowhere: `loop/controls.ts` infers nothing.
     expect(polls(run)[0]).toContain('--supervised');
     // The gate costs a `gh` round trip and the iteration costs money; a loop
     // an operator has stopped should ask neither question.
     const order = run.argv.findIndex((line) => line.includes('controls.ts poll'));
-    const gate = run.argv.findIndex((line) => line.includes('frontier-gate.ts'));
+    const gate = run.argv.findIndex((line) => line.includes('frontier/frontier-gate.ts'));
     expect(order).toBeGreaterThanOrEqual(0);
     expect(order).toBeLessThan(gate);
   });
@@ -6293,7 +6294,7 @@ describe('observing the orchestrator', () => {
   });
 
   it('names the attempt, so a failure is attributable to an iteration', () => {
-    // `RALPH_ITERATION` is exported for `delegate.sh` and `inspect.sh`, which
+    // `RALPH_ITERATION` is exported for `runners/delegate.sh` and `loop/inspect.sh`, which
     // the ITERATION starts — without it an executor failure is attributable to
     // the run but not to the attempt inside it.
     const work = scratchWorktree();
@@ -6466,7 +6467,7 @@ describe('observing the orchestrator', () => {
     // runner it was added to protect is worse than the leak.
     const work = scratchWorktree();
     // The scratch's own copy, which is the one the scratch's redactor reads.
-    writeFileSync(join(work.home, 'runner-signals.json'), '{ broken');
+    writeFileSync(join(work.home, 'runners/runner-signals.json'), '{ broken');
     const secret = 'v-secret-value-that-must-not-survive';
 
     const result = runSupervisor(work, ['1'], { REAL_REDACT: '1', FAKE_INJECTED_VALUE: secret });
@@ -6569,13 +6570,13 @@ describe('the project seam', () => {
     expect(armed.argv).toContain('secrets get RALPH_BUILDKITE_READ_TOKEN --plain -p loggd-web -c dev');
     // The project's withheld BUILDKITE_API_TOKEN is never read.
     expect(armed.argv.some((line) => line.includes('BUILDKITE_API_TOKEN') && !line.includes('-u BUILDKITE_API_TOKEN'))).toBe(false);
-    expect(armed.argv).toContain('ralph/bk-log.ts --check-token');
+    expect(armed.argv).toContain('ralph/ci/bk-log.ts --check-token');
     expect(armed.argv).toContain(`claude buildkite=${secret}`);
     // The role declares the secret and its target, so the line names both
     // (#140); it is still the check's own verdict that decides.
     expect(armed.stdout).toContain('RALPH_BUILDKITE_READ_TOKEN is available to the iteration');
     expect(armed.stdout + armed.stderr).not.toContain(secret);
-    // The supervisor half of the contract `preflight.ts`'s `buildkite-retry`
+    // The supervisor half of the contract `loop/preflight.ts`'s `buildkite-retry`
     // reads. Without this the reader is fenced against a list no test pins,
     // which is how the first draft of that check shipped unable ever to
     // report a configured token as present (#158).
@@ -6600,7 +6601,7 @@ describe('the project seam', () => {
     expect(none.status).toBe(0);
     expect(none.stdout).toContain('no RALPH_BUILDKITE_READ_TOKEN (RALPH_BUILDKITE_READ_TOKEN is not in the secrets scope)');
     expect(none.stdout + none.stderr).not.toContain('Could not find requested secret');
-    expect(none.argv.some((line) => line.includes('bk-log.ts'))).toBe(false);
+    expect(none.argv.some((line) => line.includes('ci/bk-log.ts'))).toBe(false);
     // Nothing in the scope: neither list names it, so the preflight's remedy
     // is the one that tells the operator to store a token.
     expect(none.argv).toContain('claude secrets-available=');
@@ -6771,7 +6772,7 @@ describe('the dotenv secrets runner', () => {
   });
 
   it('waits once, then stops before the turn, when the file is gone at the per-turn probe', () => {
-    // The fixture's `preflight.ts` is a stub that answers ready, so its
+    // The fixture's `loop/preflight.ts` is a stub that answers ready, so its
     // `secrets-file` check never runs here: what refuses is the per-turn
     // probe (`await_secrets_scope`), which runs the real wrapper against a
     // file that no longer exists. The file is there for the startup checks
@@ -6897,7 +6898,7 @@ describe('Codex supervisor dispatch', () => {
 
 /**
  * rafa #1107 (2026-09-23): the orchestrator's Bash tool could not wait longer
- * than 600s, so it wrapped `delegate.sh` in `timeout 590` and stopped waiting
+ * than 600s, so it wrapped `runners/delegate.sh` in `timeout 590` and stopped waiting
  * on an executor whose own budget was 900s. The supervisor now raises the
  * tool's ceiling past the largest budget a brief can declare.
  */
@@ -6927,7 +6928,7 @@ describe("the orchestrator's wait on a delegation", () => {
 });
 
 /**
- * The plan usage stop (`usage-stop.ts`): at a share of the plan the operator
+ * The plan usage stop (`usage/usage-stop.ts`): at a share of the plan the operator
  * chose, a loop drains — no new ticket, only what it already holds — and at
  * the hard threshold, or once nothing held is left, parks until the window
  * resets. Neither is an iteration, so `['1']` still runs the one after.
@@ -6944,7 +6945,7 @@ describe('the plan usage stop', () => {
   it('runs as before when no stop applies', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], FAST);
     expect(run.status).toBe(0);
-    expect(run.argv).toContain('ralph/usage-stop.ts check --loop ralph');
+    expect(run.argv).toContain('ralph/usage/usage-stop.ts check --loop ralph');
     expect(events(run).filter((event) => event.startsWith('usage-'))).toEqual([]);
     expect(turns(run)).toHaveLength(1);
   });
@@ -6961,7 +6962,7 @@ describe('the plan usage stop', () => {
     expect(pushes(run)[0]).not.toContain('--ticket');
     expect(seen.indexOf('usage-stop-cleared')).toBeGreaterThan(seen.indexOf('usage-stop'));
     // The gate is first asked after the park cleared.
-    const firstGate = run.argv.findIndex((line) => line.includes('frontier-gate.ts'));
+    const firstGate = run.argv.findIndex((line) => line.includes('frontier/frontier-gate.ts'));
     const lastCheckParked = run.argv.map((line, at) => (line.includes('usage-stop.ts check') ? at : -1)).filter((at) => at >= 0)[1]!;
     expect(firstGate).toBeGreaterThan(lastCheckParked);
     expect(run.stdout).toContain('plan usage stop — seven_day 96% ≥ 95%');
@@ -6980,7 +6981,7 @@ describe('the plan usage stop', () => {
     // Draining it asked `--once`; once the stop cleared, the blocking gate.
     // The drain's ask claims nothing (#5): it parks on a new frontier ticket,
     // and a claim taken then would sit fenced off until the window resets.
-    expect(gateCalls(run.argv)).toEqual(['ralph/frontier-gate.ts --once', 'ralph/frontier-gate.ts 300 --claim']);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once', 'ralph/frontier/frontier-gate.ts 300 --claim']);
     const seen = events(run);
     expect(seen).toContain('usage-drain');
     expect(seen.indexOf('usage-stop')).toBeGreaterThan(seen.indexOf('usage-drain'));

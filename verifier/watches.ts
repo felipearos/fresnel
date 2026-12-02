@@ -13,7 +13,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { VerifierMode } from "../project-config";
+import type { VerifierMode } from "../loop/project-config";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { AcceptanceResult, DeployedPr, VerdictKind } from "./verdict";
 
@@ -25,7 +25,7 @@ const HOUR_MS = 3_600_000;
 
 /**
  * How long a check-in lease is good for. The supervisor's heartbeat renews it
- * while the session runs (`role-leases.ts`), so a lease past its expiry means
+ * while the session runs (`roles/role-leases.ts`), so a lease past its expiry means
  * the holder is gone, not slow.
  */
 export const CHECK_IN_LEASE_SECONDS = 120;
@@ -365,10 +365,10 @@ export function recordDecision(
  * `ci-doctor/case-lease.ts`'s rules, for `ci-doctor/case-lease.ts`'s reasons:
  * ownership is `run` AND `loop`, a holder's own lease is free to it, and a
  * lease is free once expired or once its holder is gone. The helpers below are
- * copied rather than imported because `case-lease.ts`, `role-leases.ts` and
- * `frontier-gate.ts` all reach `role-leases.ts`, which imports this module to
+ * copied rather than imported because `case-lease.ts`, `roles/role-leases.ts` and
+ * `frontier/frontier-gate.ts` all reach `roles/role-leases.ts`, which imports this module to
  * register the store — and that cycle would leave `CHECK_IN_LEASE_SECONDS`
- * unset when `role-leases.ts` builds its registry.
+ * unset when `roles/role-leases.ts` builds its registry.
  * ----------------------------------------------------------------------- */
 
 /** Who a lease would name. `run` and `loop` together are the owner. */

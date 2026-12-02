@@ -138,7 +138,7 @@ describe('isDeveloping', () => {
  * The pinned copy is run out of a temp directory, so anything it imports has to
  * be fetched and placed there too. It was not: the payload was written alone as
  * a flat file, which held only while it imported nothing but `node:` builtins.
- * #708 gave it `../ralph/claim-lease` (now `../claim-lease`) and `bun run next` began failing outright
+ * #708 gave it `../ralph/claim-lease` (now `../claims/claim-lease`) and `bun run next` began failing outright
  * — while `--local` kept working, so the break was invisible from any branch
  * developing the tool.
  */
@@ -146,7 +146,7 @@ describe('relativeImports', () => {
   it('finds the shapes an import can arrive in', () => {
     const source = [
       'import { readFile } from "node:fs/promises";',
-      'import { claimLease } from "../claim-lease";',
+      'import { claimLease } from "../claims/claim-lease";',
       "import { helper } from './helper';",
       'import "./side-effect";',
       'export { thing } from "../lib/thing";',
@@ -158,7 +158,7 @@ describe('relativeImports', () => {
       './helper',
       './side-effect',
       '../lib/thing',
-      '../claim-lease',
+      '../claims/claim-lease',
     ].sort());
   });
 
@@ -177,13 +177,13 @@ describe('relativeImports', () => {
 
 describe('candidatePaths', () => {
   it('resolves against the importing file, in the order TypeScript would try', () => {
-    // The real case: `frontier/next-tasks.ts` importing `../claim-lease`
-    // has to become `claim-lease.ts`, which is what git can be asked for.
-    expect(candidatePaths('frontier/next-tasks.ts', '../claim-lease')).toEqual([
-      'claim-lease.ts',
-      'claim-lease.tsx',
-      'claim-lease/index.ts',
-      'claim-lease',
+    // The real case: `frontier/next-tasks.ts` importing `../claims/claim-lease`
+    // has to become `claims/claim-lease.ts`, which is what git can be asked for.
+    expect(candidatePaths('frontier/next-tasks.ts', '../claims/claim-lease')).toEqual([
+      'claims/claim-lease.ts',
+      'claims/claim-lease.tsx',
+      'claims/claim-lease/index.ts',
+      'claims/claim-lease',
     ]);
   });
 
@@ -192,8 +192,8 @@ describe('candidatePaths', () => {
   });
 
   it('keeps an explicit extension rather than doubling it', () => {
-    expect(candidatePaths('frontier/next-tasks.ts', '../claim-lease.ts')).toContain(
-      'claim-lease.ts',
+    expect(candidatePaths('frontier/next-tasks.ts', '../claims/claim-lease.ts')).toContain(
+      'claims/claim-lease.ts',
     );
   });
 });
@@ -215,19 +215,19 @@ describe('materialise', () => {
     // The exact break: a flat copy leaves `../ralph/claim-lease` unresolvable,
     // and the layout is what makes the specifier mean the same thing in the
     // temp tree as in the checkout.
-    const payload = 'import { claimLease } from "../claim-lease";\n';
+    const payload = 'import { claimLease } from "../claims/claim-lease";\n';
     const { asked, read } = repo({
-      'claim-lease.ts': 'export const claimLease = () => null;\n',
+      'claims/claim-lease.ts': 'export const claimLease = () => null;\n',
     });
 
     const pinned = await materialise(payload, read);
     try {
       expect(pinned.file).toBe(join(pinned.dir, 'frontier/next-tasks.ts'));
       expect(await readFile(pinned.file, 'utf8')).toBe(payload);
-      expect(await readFile(join(pinned.dir, 'claim-lease.ts'), 'utf8')).toContain(
+      expect(await readFile(join(pinned.dir, 'claims/claim-lease.ts'), 'utf8')).toContain(
         'claimLease',
       );
-      expect(asked).toContain('claim-lease.ts');
+      expect(asked).toContain('claims/claim-lease.ts');
     } finally {
       await rm(pinned.dir, { recursive: true, force: true });
     }
@@ -235,13 +235,13 @@ describe('materialise', () => {
 
   it('follows the closure, not just the first layer', async () => {
     const { read } = repo({
-      'claim-lease.ts': 'import { deep } from "./deep";\nexport { deep };\n',
-      'deep.ts': 'export const deep = 1;\n',
+      'claims/claim-lease.ts': 'import { deep } from "./deep";\nexport { deep };\n',
+      'claims/deep.ts': 'export const deep = 1;\n',
     });
 
-    const pinned = await materialise('import "../claim-lease";\n', read);
+    const pinned = await materialise('import "../claims/claim-lease";\n', read);
     try {
-      expect(await readFile(join(pinned.dir, 'deep.ts'), 'utf8')).toContain('deep');
+      expect(await readFile(join(pinned.dir, 'claims/deep.ts'), 'utf8')).toContain('deep');
     } finally {
       await rm(pinned.dir, { recursive: true, force: true });
     }

@@ -3,7 +3,7 @@
  * The verifier's intake gate: block until a merged pull request needs a look
  * in production, then hand it over (felipearos/ralph#560).
  *
- * Same contract as `frontier-gate.ts`, `ci-doctor/gate.ts` and
+ * Same contract as `frontier/frontier-gate.ts`, `ci-doctor/gate.ts` and
  * `clerk/gate.ts`, and for their reason: a model turn spent learning that
  * nothing merged is a turn the gate could have answered with no model at all.
  * So the gate asks, and the supervisor spawns an iteration only on its
@@ -17,7 +17,7 @@
  * verifier holds (felipearos/ralph#565): it leases it, gathers the evidence —
  * the PR's changed files, the other PRs in the same deploy, Sentry health and
  * traffic — stores it on the check-in, and answers with the case. The gate
- * gathers because the Sentry token is the gate's alone (`roles.ts`): the
+ * gathers because the Sentry token is the gate's alone (`roles/roles.ts`): the
  * session reads what was stored, and never holds the token. The gate reads
  * GitHub, the deploy vendor, Sentry and the tracker, and writes its own watch
  * store. In `report` mode (felipearos/ralph#567) it also does the tracker
@@ -44,12 +44,12 @@ import {
   sleepInSlices,
   supervisorGone,
   supervisorPidFrom,
-} from "../frontier-gate";
-import { hasPendingControl } from "../control-inbox";
-import { push, type PushInput } from "../push-notification";
-import { projectRoot } from "../paths";
-import { currentProjectId } from "../project-id";
-import { createLiveRules, freshestConfig, withLiveRules } from "../live-rules";
+} from "../frontier/frontier-gate";
+import { hasPendingControl } from "../loop/control-inbox";
+import { push, type PushInput } from "../loop/push-notification";
+import { projectRoot } from "../loop/paths";
+import { currentProjectId } from "../loop/project-id";
+import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import {
   loadProjectConfig,
   verifierRules,
@@ -57,11 +57,11 @@ import {
   type RosterEntry,
   type VerifierRules,
   type TrackerConfig,
-} from "../project-config";
-import { roleDescriptor } from "../roles";
+} from "../loop/project-config";
+import { roleDescriptor } from "../roles/roles";
 import { CommandError } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
-import { credentialPath, parseEnvFile } from "../ui-shots";
+import { credentialPath, parseEnvFile } from "../review/ui-shots";
 import { SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "./credentials";
 import { ghContains, githubLandedDeploy, vercelLandedDeploy, type DeploySourceReader, type Gh } from "./deploys";
 import { listMerged, qualify, type Qualified } from "./merged";
@@ -547,7 +547,7 @@ export function waitingLine(
   return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
 }
 
-/** From the role descriptor, as every role's is: `roles.ts` says how long a role's gate waits. */
+/** From the role descriptor, as every role's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("verifier").pollSeconds;
 
 export function pollSeconds(argv: string | undefined): number {
@@ -611,7 +611,7 @@ function shotsEmail(root: string, env: NodeJS.ProcessEnv): string | null {
  * then answers unreachable, and the session records "inconclusive".
  *
  * `config` is the one to wire from: the freshest the gate has (#788), read
- * from origin by `live-rules.ts`; the worktree's when none is given. The
+ * from origin by `loop/live-rules.ts`; the worktree's when none is given. The
  * gate wires again from a new config when its verifier rules change, so a
  * new deploy source or Sentry project takes effect on the next poll as the
  * mode does.

@@ -28,7 +28,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { chatTmpDir, ChatSessions, createChatRunner, type ChatEvent, type ChatMode } from "./chat";
 import { bunPath } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives sandboxed chat turns through the real claude", 300_000);
 

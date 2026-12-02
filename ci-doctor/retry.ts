@@ -35,7 +35,7 @@
  *   code — `RETRY_CEILINGS` may be lowered by a project and never raised.
  * - **Only while the host is idle.** CI here runs on the same desktop the loops
  *   do, and a retry queued behind a coder's own build is the doctor spending
- *   the host its colleagues are waiting for. `host-lease.ts`'s `readCi` answers
+ *   the host its colleagues are waiting for. `claims/host-lease.ts`'s `readCi` answers
  *   it, and an unreadable answer is busy.
  *
  * What a retry then means is already decided elsewhere, and deliberately not
@@ -48,7 +48,7 @@
  * felipearos/ralph#161.
  */
 
-import { RETRY_CEILINGS } from "../project-config";
+import { RETRY_CEILINGS } from "../loop/project-config";
 import { QUEUE_BRANCH } from "./classify";
 import {
   FINISHED_BUILD_STATES,
@@ -192,7 +192,7 @@ export interface Ceilings {
 /**
  * The project's ceilings, never above `RETRY_CEILINGS`.
  *
- * `project-config.ts` already refuses a config that raises them, but this
+ * `loop/project-config.ts` already refuses a config that raises them, but this
  * clamps as well: the config is read leniently here (the gate does the same at
  * `gate.ts:775`), so an unvalidated object must not be able to buy the doctor
  * more writes than the code allows.
@@ -272,7 +272,7 @@ export interface RetryDeps {
   /** `Buildkite.put`, bound to the RETRY token by the caller. */
   put: (path: string) => Promise<void>;
   readCi: () => { busy: boolean; detail: string };
-  /** `gh` calls one `readCi` costs — `host-lease.ts`'s `CI_READ_GH_CALLS`. */
+  /** `gh` calls one `readCi` costs — `claims/host-lease.ts`'s `CI_READ_GH_CALLS`. */
   ciReadCalls: number;
   /** May this attempt spend `calls` GitHub calls of the gate's allowance? */
   afford: (calls: number) => boolean;

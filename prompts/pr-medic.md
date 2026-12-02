@@ -139,7 +139,7 @@ is gh unreadable, which is the same answer.
 
 ## Model routing
 
-The lineup lives in `$RALPH_HOME/models.json`, and `ralph.sh` renders it into
+The lineup lives in `$RALPH_HOME/models/models.json`, and `ralph.sh` renders it into
 the lines below before handing you this prompt. **Use the models named here** —
 they are this run's configuration, not a suggestion. Never substitute your own
 choice, and never change your own model.
@@ -147,7 +147,7 @@ choice, and never change your own model.
 - You are the **orchestrating** agent: **{{RALPH_MODEL_ORCHESTRATOR}}**, effort
   **{{RALPH_MODEL_ORCHESTRATOR_EFFORT}}** — already applied to this session by
   `ralph.sh`. Nothing for you to set.
-- **Code generation is delegated**, not done by you. `"$RALPH_HOME/delegate.sh"`
+- **Code generation is delegated**, not done by you. `"$RALPH_HOME/runners/delegate.sh"`
   runs **{{RALPH_MODEL_EXECUTOR}}** against a brief you write; it owns the
   implementation, you own the brief, the diff review and every gate. The script
   resolves that model itself — never pass a model to it. See §3.
@@ -158,7 +158,7 @@ choice, and never change your own model.
   {{RALPH_HOWTO_REVIEW_SPEC}}; correctness:
   {{RALPH_HOWTO_REVIEW_CORRECTNESS}}.
 
-Where a stage is `"$RALPH_HOME/inspect.sh"`, write the brief to a file under
+Where a stage is `"$RALPH_HOME/loop/inspect.sh"`, write the brief to a file under
 `.ralph/logs/` and pass the path; what the script prints is the stage's report,
 and you own what it concludes. Exit **2** means the runner is unavailable and
 exit **4** that it errored or timed out — in either case follow the next route
@@ -167,7 +167,7 @@ wait for it and read its output rather than starting it again or falling back.
 A partial review is not a review. If every listed route fails, take the
 blocked path (§5.7) rather than dropping the stage.
 
-Switching a stage's model is an edit to `$RALPH_HOME/models.json` between runs,
+Switching a stage's model is an edit to `$RALPH_HOME/models/models.json` between runs,
 never something you decide mid-iteration.
 
 ## Token reporting
@@ -177,7 +177,7 @@ Never write those numbers from memory. Generate the footer immediately before
 posting and paste its output verbatim as the last block of the body:
 
 ```bash
-"$RALPH_HOME/usage.py" --step "<what this step was>" --md
+"$RALPH_HOME/usage/usage.py" --step "<what this step was>" --md
 ```
 
 Each call advances the step baseline, so call it once per comment, in order;
@@ -240,7 +240,7 @@ from `verify` to `finish`. There are no boundaries inside `finish`.
    loop's entries and not just this one's:
 
    ```bash
-   bun "$RALPH_HOME/journal-read.ts" recent --count 8
+   bun "$RALPH_HOME/records/journal-read.ts" recent --count 8
    ```
 
    An entry naming this pull request is an earlier medic's diagnosis: read it,
@@ -322,7 +322,7 @@ coder does, with the same tool, before you rebase, reproduce or change
 anything:
 
 ```bash
-"$RALPH_HOME/bk-log.ts" --pr <pr> | tail -n 120
+"$RALPH_HOME/ci/bk-log.ts" --pr <pr> | tail -n 120
 ```
 
 It prints each failed job, its command, the failing tests with the first lines
@@ -581,7 +581,7 @@ A rebase is yours to run. A fix is a coder's diff, written the coder's way:
 2. **Size it to one executor budget** — 25 minutes by default
    (`RALPH_DELEGATE_TIMEOUT`), at most about five files, and name the test
    files to run rather than a directory.
-3. **Delegate:** `"$RALPH_HOME/delegate.sh" .ralph/logs/brief-<n>-<slice>.md`.
+3. **Delegate:** `"$RALPH_HOME/runners/delegate.sh" .ralph/logs/brief-<n>-<slice>.md`.
    Wait for it in the foreground with your tool call's own time limit set to at
    least the printed wait; never wrap it in `timeout` and never kill it. Exit 2
    means the executor is unavailable — write the fix yourself and note it in
@@ -590,7 +590,7 @@ A rebase is yours to run. A fix is a coder's diff, written the coder's way:
 4. **Review the diff yourself — always.** Read `git diff`, not the summary:
    anything beyond the red, a weakened assertion, an edit to the operator's
    logic, a gate claimed but not run.
-5. **Iterate** with `"$RALPH_HOME/delegate.sh" --continue <new-brief>`. After
+5. **Iterate** with `"$RALPH_HOME/runners/delegate.sh" --continue <new-brief>`. After
    two rounds that still do not satisfy the brief, write it yourself.
 
 Take over directly, without delegating, when the whole difficulty is the
@@ -792,7 +792,7 @@ it is.
 
    ```bash
    bun "$RALPH_HOME/pr-medic/case.ts" blocked <n> --comment-file .ralph/logs/pr-blocked-<n>.md
-   bun "$RALPH_HOME/push-notification.ts" push --kind ticket-blocked \
+   bun "$RALPH_HOME/loop/push-notification.ts" push --kind ticket-blocked \
      --occurrence "ticket-blocked:pr-<n>:${RALPH_SESSION_ID}" \
      --subject "PR #<n> blocked" --body "<the blocked: line>" --priority high
    ```
@@ -832,7 +832,7 @@ One thing is this role's own, and the entry is not complete without it: a
 with its bin and the evidence that put it there, the pushes made against the
 cap, and the push fence's exit codes this iteration met.
 
-End with the plain-text token summary (`"$RALPH_HOME/usage.py" --step journal`).
+End with the plain-text token summary (`"$RALPH_HOME/usage/usage.py" --step journal`).
 The publisher writes the subject itself: `chore(<loop>): journal <project>
 #<n>`, with `<n>` the pull request's number. Do not pass a subject; pass the
 draft and the number:
@@ -844,7 +844,7 @@ mkdir -p .ralph/logs
 cat > "$draft" <<'ENTRY'
 <your entry, per the template>
 ENTRY
-bun "$RALPH_HOME/publish-journal.ts" --draft "$draft" --issue <n>
+bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue <n>
 ```
 
 On any failure the draft stays where it is; report its path, continue to the

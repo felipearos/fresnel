@@ -4,7 +4,7 @@
  *   - `GET /api/agents` — the project's agents its roster does not list yet,
  *     each `pending-merge` or `ready`, with its roster PR and its readiness
  *     items. Read-only.
- *   - `GET /api/agents/guide` — `adding-an-agent.md` and the project's values
+ *   - `GET /api/agents/guide` — `docs/adding-an-agent.md` and the project's values
  *     for its examples, which the Add-agent panel renders. Read-only.
  *   - `GET /api/agents/preflight?name=<name>` — one pending agent's preflight
  *     verdict, as a readiness item. Read-only, and off the agents poll.
@@ -143,7 +143,7 @@ import type { GateRunner } from "./gate-run";
 import type { LifecycleFactory } from "./lifecycle-routes";
 
 export const AGENTS_PATH = "/api/agents";
-/** The guide the Add-agent panel renders, as `adding-an-agent.md`'s own bytes. */
+/** The guide the Add-agent panel renders, as `docs/adding-an-agent.md`'s own bytes. */
 export const AGENTS_GUIDE_PATH = "/api/agents/guide";
 /**
  * One pending agent's preflight verdict. Its own route, and asked for rather

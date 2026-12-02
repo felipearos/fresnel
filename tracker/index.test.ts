@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { scratchDir } from "../test-scratch";
+import { scratchDir } from "../test-support/test-scratch";
 
 import { writeCredential } from "./credentials";
 import { createTracker, TrackerUnavailableError } from "./index";

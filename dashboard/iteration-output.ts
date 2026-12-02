@@ -2,7 +2,7 @@
  * The loop page's live pane: what the loop is printing, as it prints it.
  *
  * The source is the rendered iteration log, `.ralph/logs/iter-<ts>.log` — what
- * `stream-render.py` writes for a human, not the raw event stream. The newest
+ * `runners/stream-render.py` writes for a human, not the raw event stream. The newest
  * one is the pane, so the pane follows the loop into its next iteration and,
  * with no loop running, shows the last one's tail.
  *
@@ -14,7 +14,7 @@
  * terminal or start a loop.
  *
  * REDACTED OR NOTHING. Every byte shown has come out of that filter, the same
- * `runner-signals.json` redaction notifications and failure records use, so
+ * `runners/runner-signals.json` redaction notifications and failure records use, so
  * there is no second copy of the patterns to drift. The filter fails closed —
  * with no patterns it says so on stderr and discards its input — and any
  * stderr, or the filter ending early, withholds the pane with that reason. A
@@ -22,7 +22,7 @@
  * reads is not one to vouch for.
  *
  * The filter strikes secret values from the DASHBOARD's environment, not the
- * loop's. That is the second pass: `stream-render.py` already struck the
+ * loop's. That is the second pass: `runners/stream-render.py` already struck the
  * loop's own values, under the loop's environment, before the log was written.
  *
  * CHEAP WHEN IDLE. A follower stats its one log per poll, lists the directory
@@ -36,7 +36,7 @@ import { join } from "node:path";
 import type { OutputEvent } from "./contracts";
 
 /** The only command this module runs, pinned by `read-only.test.ts`. */
-export const REDACT_COMMAND = { script: "runner-failure.ts", args: ["redact"] } as const;
+export const REDACT_COMMAND = { script: "runners/runner-failure.ts", args: ["redact"] } as const;
 
 const LOGS_DIR = join(".ralph", "logs");
 /** `ralph.sh`'s `iter-${ts}.log`; every sidecar beside it carries a pid or a suffix. */

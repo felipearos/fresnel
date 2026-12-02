@@ -17,10 +17,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { writeInboxCommand } from "../control-inbox";
-import { parseProjectConfig, verifierRules, type VerifierMode, type VerifierRules } from "../project-config";
-import type { PushInput } from "../push-notification";
-import { subprocessSuite } from "../test-timeouts";
+import { writeInboxCommand } from "../loop/control-inbox";
+import { parseProjectConfig, verifierRules, type VerifierMode, type VerifierRules } from "../loop/project-config";
+import type { PushInput } from "../loop/push-notification";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { createFakeTracker, type FakeIssue } from "../tracker/fake";
 import { run as runCheckin } from "./checkin";
 import type { Fetch } from "./credentials";

@@ -3,7 +3,7 @@
  * Dispatch in front of the real control channel.
  *
  * The unit suite fakes the executor; this one does not. Dispatch writes into
- * the loop's local inbox and the real `controls.ts` is spawned to read
+ * the loop's local inbox and the real `loop/controls.ts` is spawned to read
  * it, exactly as the supervisor does at an iteration boundary. So the
  * apply-at-most-once fence, the stop confirmation, and approve/deny releasing
  * only a pending approval hold are asserted through the implementation that
@@ -16,13 +16,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { writeInboxCommand } from "../control-inbox";
+import { writeInboxCommand } from "../loop/control-inbox";
 import { createProcessExecutor } from "./control-adapter";
 import { createRalphControlAdapter } from "./control-adapter";
 import { dispatch, type DispatchDeps } from "./dispatch";
 import { bunPath, writeProjectConfig } from "./fixtures";
-import { claimLease, type LeaseStore } from "../claim-lease";
-import { subprocessSuite } from "../test-timeouts";
+import { claimLease, type LeaseStore } from "../claims/claim-lease";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("applies dispatch through bun CLIs and flock");
 
@@ -149,7 +149,7 @@ function channel(label: string, over: { pid?: number | null; orca?: boolean } = 
     root,
     deps: { adapter, loop: "ralph" },
     poll: (args = [], extra = {}) =>
-      spawnSync(BUN, [join(REPO_ROOT, "controls.ts"), "poll", ...args], {
+      spawnSync(BUN, [join(REPO_ROOT, "loop/controls.ts"), "poll", ...args], {
         encoding: "utf8",
         cwd: root,
         env: { ...process.env, ...env, ...extra },

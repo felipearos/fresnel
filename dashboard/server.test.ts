@@ -24,8 +24,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { bunPath, cleanupFixtures, createFixture, writeLoopState, type Fixture } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
-import { fileScratchDir, scratchDir } from "../test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
+import { fileScratchDir, scratchDir } from "../test-support/test-scratch";
 
 // Every server this suite boots remembers its UsageBar reading under the XDG
 // cache home: point it at a scratch directory, never the operator's own.

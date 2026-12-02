@@ -2,7 +2,7 @@
  * The host's Claude accounts, from the page's side of the process boundary.
  *
  * The page never writes the account registry or the project's override
- * itself: it runs the harness's `claude-account.ts`, which owns both files
+ * itself: it runs the harness's `runners/claude-account.ts`, which owns both files
  * (the registry under ~/.config/ralph, the override in the repo's git common
  * directory), so the loops that read them and the page that sets them cannot
  * disagree about where they live or what they mean. Every change re-reads the
@@ -31,7 +31,7 @@ import {
 } from "./contracts";
 import { guarded, type ExecResult, type Executor } from "./executor";
 
-export const CLAUDE_ACCOUNTS_SCRIPT = "claude-account.ts";
+export const CLAUDE_ACCOUNTS_SCRIPT = "runners/claude-account.ts";
 
 /**
  * Every verb the page runs, one script: the view it reads, the five writes,
@@ -77,7 +77,7 @@ export interface ClaudeAccountsAdapter {
 }
 
 export interface ClaudeAccountsAdapterConfig {
-  /** The harness checkout `claude-account.ts` is run from. */
+  /** The harness checkout `runners/claude-account.ts` is run from. */
   cliDir: string;
   /** The project's registered checkout: the CLI's cwd, whose config and git common dir it reads. */
   root: string;

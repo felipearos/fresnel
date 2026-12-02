@@ -8,7 +8,7 @@
  * `.ralph/` would travel with every clone. Mode 0600 is required rather than
  * advised: a token any local user can read is refused, and the operator fixes
  * the mode, so a loose file cannot quietly become the norm. The executor
- * permission rails deny reading this directory; `tracker.ts` loads it itself,
+ * permission rails deny reading this directory; `tracker/tracker.ts` loads it itself,
  * so the model reaches the tracker only through that CLI.
  *
  * GitHub needs none: `gh` carries its own auth.

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { parseProjectConfig, SENTINEL_RULE_KEYS, sentinelRules } from "../project-config";
+import { parseProjectConfig, SENTINEL_RULE_KEYS, sentinelRules } from "../loop/project-config";
 import { formFromView, formProblems, formValues, type SentinelForm } from "./ui/sentinel-form-model";
 
 /**

@@ -22,7 +22,7 @@ import {
 } from "./control-adapter";
 import { DispatchRequestError, dispatch, type DispatchDeps } from "./dispatch";
 import { createRecordingExecutor } from "./recording-executor";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("builds fixture git repos");
 
@@ -72,7 +72,7 @@ function harness(label: string, over: { run?: string; loop?: string } = {}): Har
   const recorder = createRecordingExecutor({
     rules: [
       {
-        match: (invocation) => invocation.args.some((arg) => arg.endsWith("controls.ts")),
+        match: (invocation) => invocation.args.some((arg) => arg.endsWith("loop/controls.ts")),
         answer: () => ({ status: 0, stdout: record === null ? "null" : JSON.stringify(record), stderr: "" }),
       },
     ],
@@ -145,7 +145,7 @@ describe("mapping an action to the documented inbox command", () => {
       },
     ]);
     // The only subprocess is the record read back; nothing named Orca ran.
-    expect(h.calls.every((call) => call.args.some((arg) => arg.endsWith("controls.ts")))).toBe(true);
+    expect(h.calls.every((call) => call.args.some((arg) => arg.endsWith("loop/controls.ts")))).toBe(true);
   });
 
   it("makes the control directory ignore itself, so a project committing .ralph/ never commits it", async () => {

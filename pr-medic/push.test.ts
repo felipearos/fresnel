@@ -38,8 +38,8 @@ import {
 } from "./push";
 import type { Unattended } from "./adoption";
 import { medicPushes } from "./gate";
-import { fixtureGitEnv } from "../test-git-env";
-import { subprocessSuite } from "../test-timeouts";
+import { fixtureGitEnv } from "../test-support/test-git-env";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("drives git against a scratch remote");
 

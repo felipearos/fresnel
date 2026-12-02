@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * The dashboard's Tracker connector (felipearos/ralph#338), at the HTTP seam:
- * what `tracker.ts` is asked, with what on its stdin, and what the page is
- * told back. The token must reach `tracker.ts` on stdin and nowhere else: not
+ * what `tracker/tracker.ts` is asked, with what on its stdin, and what the page is
+ * told back. The token must reach `tracker/tracker.ts` on stdin and nowhere else: not
  * argv, not a response, not an error message.
  */
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ const TOKEN = "lin_api_SECRET_do_not_echo";
 const PROJECT: ProjectView = { id: "acme-backoffice", path: "/work/acme-backoffice", addedAt: "2026-10-20T00:00:00Z", source: "local" };
 const REGISTRY = { file: "/dev/null", readOnly: false, list: () => [], add: () => ({}), remove: () => false } as unknown as ProjectRegistry;
 
-/** A `tracker.ts` that answers each connect command from `answers`, recording every call. */
+/** A `tracker/tracker.ts` that answers each connect command from `answers`, recording every call. */
 function connector(answers: { test?: object | string; save?: object | string } = {}) {
   const calls: Invocation[] = [];
   const exec = async (invocation: Invocation): Promise<ExecResult> => {
@@ -52,7 +52,7 @@ describe("the Tracker connector", () => {
     expect(response.status).toBe(200);
     expect(JSON.parse(response.text)).toMatchObject({ ok: true, workspace: "exampleorg", states: ["Todo", "In Progress", "Done"] });
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/tracker.ts", "connect-test"], cwd: "/harness" });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/tracker/tracker.ts", "connect-test"], cwd: "/harness" });
     expect(JSON.parse(calls[0]!.input!)).toEqual({ kind: "linear", apiKey: TOKEN, team: "AND" });
     expect(calls[0]!.args.join(" ")).not.toContain(TOKEN);
     expect(response.text).not.toContain(TOKEN);

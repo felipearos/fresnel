@@ -41,15 +41,15 @@ export const HANDBACK_SURFACE = {
   },
   /**
    * The same three, on a project whose tickets live in Linear or Jira (#339):
-   * the project's tracker through `tracker.ts`, the comment on stdin.
+   * the project's tracker through `tracker/tracker.ts`, the comment on stdin.
    */
   tracker: {
-    script: "tracker.ts",
+    script: "tracker/tracker.ts",
     view: ["view"],
     comment: ["comment"],
     unlabel: ["label", "remove"],
   },
-  publish: { script: "publish-journal.ts" },
+  publish: { script: "records/publish-journal.ts" },
   /** Where the publisher requires a draft to be: directly in the project's logs. */
   drafts: join(".ralph", "logs"),
 } as const;
@@ -57,7 +57,7 @@ export const HANDBACK_SURFACE = {
 /**
  * The publisher's own variables, and the ones it must not inherit.
  *
- * `home` is passed EXPLICITLY. Unset, `publish-journal.ts` publishes into the
+ * `home` is passed EXPLICITLY. Unset, `records/publish-journal.ts` publishes into the
  * checkout its own file sits in, and a dashboard run from a worktree of the
  * harness would then refuse: the shared `~/.ralph/journal-wt` is a worktree
  * of `~/ralph`, not of that checkout. `adapter.ts` reads the journal from
@@ -98,7 +98,7 @@ export interface HandbackAdapter {
 }
 
 export interface HandbackAdapterConfig {
-  /** The harness checkout, `$RALPH_HOME`: where `publish-journal.ts` is. */
+  /** The harness checkout, `$RALPH_HOME`: where `records/publish-journal.ts` is. */
   cliDir: string;
   /** The harness repository the journal is published into. Defaults to `cliDir`. */
   journalHome?: string;

@@ -3,7 +3,7 @@
  * Lifecycle dispatch in front of the real `start.sh`, control channel and
  * liveness check.
  *
- * Following `start.test.ts`: the real `start.sh` and `project.sh` are copied
+ * Following `start.test.ts`: the real `start.sh` and `loop/project.sh` are copied
  * into a scratch harness beside a fake `nohup` and a fake `ralph.sh`. The fake
  * supervisor does the one thing restart depends on — it runs the real
  * `controls.ts poll --supervised` between "iterations" and exits on a stop
@@ -34,7 +34,7 @@ import { createProcessExecutor, createRalphControlAdapter } from "./control-adap
 import { bunPath, removeScratchDir, waitForExit, writeProjectConfig } from "./fixtures";
 import { createRalphLifecycleAdapter } from "./lifecycle-adapter";
 import { restartToApply, start, type LifecycleDeps } from "./lifecycle";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("starts and stops real loop processes");
 
@@ -82,7 +82,7 @@ function scratchLoop(label: string): Loop {
     mkdirSync(dir, { recursive: true });
   }
   writeProjectConfig(root);
-  for (const file of ["start.sh", "project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
+  for (const file of ["start.sh", "loop/project.sh"]) cpSync(join(REPO_ROOT, file), join(home, file));
   chmodSync(join(home, "start.sh"), 0o755);
 
   const events = join(root, "events.log");
@@ -122,7 +122,7 @@ function scratchLoop(label: string): Loop {
     // identity the supervisor has not written yet.
     `printf 'start %s\\n' "$run" >> ${JSON.stringify(events)}`,
     "for _ in $(seq 1 400); do",
-    `  RALPH_RUN_ID="$run" ${JSON.stringify(BUN)} ${JSON.stringify(join(REPO_ROOT, "controls.ts"))} poll --supervised >/dev/null 2>&1`,
+    `  RALPH_RUN_ID="$run" ${JSON.stringify(BUN)} ${JSON.stringify(join(REPO_ROOT, "loop/controls.ts"))} poll --supervised >/dev/null 2>&1`,
     '  if [ "$?" -eq 20 ]; then',
     `    printf 'exit %s\\n' "$run" >> ${JSON.stringify(events)}`,
     "    exit 0",

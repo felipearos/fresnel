@@ -10,7 +10,7 @@ Ralph works one backlog item per iteration. The harness is one shared checkout
 project opts in by committing `.ralph/config.json` plus its prompt fragments;
 the harness never carries project-specific knowledge.
 
-[prompt.md](../prompt.md) owns the agent's generic behaviour, the project's
+[prompt.md](../prompts/prompt.md) owns the agent's generic behaviour, the project's
 fragments own its local rules, scripts own execution, and GitHub owns the
 backlog. This guide covers install, per-project setup, observation, recovery,
 and the boundaries an operator must preserve.
@@ -83,7 +83,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `refuseFiles` | files whose presence refuses startup (they would shadow the env) |
 | `envCheck` | argv run inside the project, under the injected env, before every child; `[]` for none |
 | `requiredChecks`, `gates` | the project's merge checks and local gate commands |
-| `merge` | optional; `loop` (default) or `human`. With `human` the loop never merges: a green PR with no open thread is handed to a person (`tracker.ts handoff`: claim off, `ready-for-agent` off, `<loop>-done` on ticket and PR, the ticket moved to `tracker.states.review` when named), and the orchestrator is denied `gh pr merge`. A person takes `<loop>-done` off the PR to hand it back |
+| `merge` | optional; `loop` (default) or `human`. With `human` the loop never merges: a green PR with no open thread is handed to a person (`tracker/tracker.ts handoff`: claim off, `ready-for-agent` off, `<loop>-done` on ticket and PR, the ticket moved to `tracker.states.review` when named), and the orchestrator is denied `gh pr merge`. A person takes `<loop>-done` off the PR to hand it back |
 | `mergeMethod` | optional; how a PR the loop merges lands (#51). `mergify`: the loop comments `@mergifyio queue` (`@mergifyio requeue` to re-queue) and the wait reads Mergify's `queued` label. `github-queue`: GitHub's native merge queue, entered with `gh pr merge <pr>` and read from the PR's `isInMergeQueue`. `direct`: no queue; the loop runs `gh pr merge <pr> --squash` once the required checks are green and the wait returns once it has merged. Absent: today's path, the enqueue and re-queue commands from the prompt fragment's `ENQUEUE`/`REQUEUE` sections and the wait on Mergify's label. A project that declares a method drops those two fragment sections, or the prompt carries the command twice. Exported as `RALPH_MERGE_METHOD` |
 | `configChanges` | optional; `commit` (default) or `pr`. How the dashboard's Sentinel and Verifier sheets save a rules edit: `commit` pushes the validated config straight onto `baseBranch` as a fast-forward (and opens a config PR instead when that push is refused — a protected branch, a race, the network); `pr` always opens a config PR. Roster and Settings edits are PRs either way |
 | `relayEvalPatches` | optional; `false` (default) or `true`. Off: a trial's patch is read on the host only — the bridge pushes no patch and the remote Evals tab offers no Patch link. On: the bridge pushes the newest trials' patches (each cut at 256 KiB, 768 KiB in all; older trials beyond that open only locally) through the scrubber to the hosted store, and the remote page opens them. Turning it off withdraws them only when the bridge next reads the key (minutes while the bridge runs); it does not purge the store. The same flag decides whether the Test set's snapshot carries each case's curation `reason` and `notes` (#856); off, the remote Test set shows titles, tags and grader kinds only. For a project whose code may leave the host |
@@ -149,7 +149,7 @@ otherwise): `--render-prompt --role triager` renders that one, and the
 supervisor passes nothing but the role.
 
 Five parts of the prompt are generated from `loops` rather than written out, so
-they name the project's own roster ([`roster-prompt.ts`](../roster-prompt.ts)): the
+they name the project's own roster ([`models/roster-prompt.ts`](../models/roster-prompt.ts)): the
 "Who you are" section, §1's `git ls-remote` branch globs, and §5.3's provenance
 lines, head-branch globs and `<Loop>` capitalisation example. The "Who you are"
 block lists the **coders**, because it tells the reader who its peers are at
@@ -157,7 +157,7 @@ taking tickets; the other four list **every loop on the roster whatever its
 role**, because they tell the reader whose branch, whose `-wip` and whose
 provenance line are not theirs to touch. So a triager joining the roster does
 change a coder's prompt — in those four lists and nowhere else, which
-`prompt-render.test.ts` holds it to. How many LINES move is a different
+`prompts/prompt-render.test.ts` holds it to. How many LINES move is a different
 question: the provenance list wraps, so a long enough roster spills it onto
 further lines and shifts the paragraphs after it down.
 
@@ -185,7 +185,7 @@ into `.ralph/config.json` through the setup PR:
 A third keyed kind, `local`, keeps a trial sandbox's tickets in one JSON file on
 the host (felipearos/ralph#527): `{ "kind": "local", "key": "SBX", "file":
 "/abs/path/tickets.json" }`. It needs no credential, `file` must be absolute
-(every `tracker.ts` call runs from its caller's directory), and it takes no
+(every `tracker/tracker.ts` call runs from its caller's directory), and it takes no
 `scopeLabel`. `seedLocalTracker` in `tracker/local.ts` writes a ticket into it.
 The dashboard's connector never offers it.
 
@@ -205,12 +205,12 @@ would take a sibling repo's ready work.
 **The credential** is `$XDG_CONFIG_HOME/ralph/trackers/<project-id>.json` (else
 `~/.config/ralph/trackers/…`), mode 0600, never in the repo. A file other users
 can read is refused. The orchestrator's rails deny reading the directory; the
-session reaches the tracker only through `bun "$RALPH_HOME/tracker.ts"`, which
+session reaches the tracker only through `bun "$RALPH_HOME/tracker/tracker.ts"`, which
 loads the file itself. With no credential, preflight refuses to start (pointing
 at the dashboard), and a running loop's gate waits, naming why, until the
 project is connected again; it never halts over it.
 
-**Filing a ticket.** `bun tracker.ts create --title <text> (--body <text> |
+**Filing a ticket.** `bun tracker/tracker.ts create --title <text> (--body <text> |
 --body-file <path|->) [--label <name>]...` opens one issue through the same
 door, on whichever tracker the project uses; use it instead of
 `gh issue create`. It makes any missing label first and opens nothing when a
@@ -218,7 +218,7 @@ label cannot be made, then prints `<ref>\t<url>` on one line.
 
 **Ticket numbers stay integers.** The project is pinned to one team or project,
 so `AND-184` is ticket 184: branches are `<loop>/184-…`, the lease is 184, the
-spec file is `spec-184.md`. `tracker.ts ref 184` prints the tracker's spelling.
+spec file is `spec-184.md`. `tracker/tracker.ts ref 184` prints the tracker's spelling.
 In a Linear or Jira body only `<KEY>-n` is a ticket reference (`## Parent`,
 `## Blocked by`, `plan.md`'s fences); `#73` there is a GitHub pull request. A
 reference with another key is ignored with a warning. The tracker's native
@@ -229,7 +229,7 @@ finishing moves it to the done state, removes every `-wip` and adds
 `<loop>-done`; a stuck ticket gets `<loop>-blocked` and keeps its state. A
 failed state move is a warning: the label is the fence. The tracker cannot see
 GitHub, so an open PR fences its ticket when its branch is `<loop>/<n>-…` or its
-body names `<KEY>-n` outside code, and the PR body carries `tracker.ts pr-ref <n>`'s line
+body names `<KEY>-n` outside code, and the PR body carries `tracker/tracker.ts pr-ref <n>`'s line
 (`Ticket: AND-184 <link>`) instead of `Closes #184`, which would close an
 unrelated GitHub issue. With `--criteria` it also prints the ticket's
 `## Acceptance criteria` section, every ticket reference in it quoted as code,
@@ -264,7 +264,7 @@ ticket.
 A loop whose diff changes what a screen draws photographs each screen it
 touches, as the base draws it and as its head does, looks at both itself
 before the PR, and puts them side by side in the PR body
-([`ui-shots.ts`](../ui-shots.ts)). A person reviewing then sees the change
+([`review/ui-shots.ts`](../review/ui-shots.ts)). A person reviewing then sees the change
 instead of imagining it from JSX, and a broken layout is caught by the loop
 rather than by them. A project opts in with a `screenshots` block:
 
@@ -296,7 +296,7 @@ language.
 `SHOTS_EMAIL` and `SHOTS_PASSWORD` are the test account, every
 other `KEY=value` line goes to the dev server's environment. The orchestrator's
 rails deny the directory. Without the file, or without a chromium in
-Playwright's cache, `ui-shots.ts status` says why and the loop notes in the PR
+Playwright's cache, `review/ui-shots.ts status` says why and the loop notes in the PR
 that it took none; it never blocks a ticket over it.
 
 A route reaches a state no URL does with steps after it, `|`-separated, run
@@ -313,7 +313,7 @@ old PR's images go with it.
 
 ## Roles
 
-Each loop on the roster holds a **role** ([`roles.ts`](../roles.ts)): `coder`,
+Each loop on the roster holds a **role** ([`roles/roles.ts`](../roles/roles.ts)): `coder`,
 `triager`, `ci-doctor`, `pr-medic`, `clerk`, `verifier` or `sentinel`. The role is the one
 place a loop's behaviour is declared — which stages it runs, which prompt it renders, what its intake asks,
 which preflight checks apply, which labels it needs and which verdicts it may
@@ -356,9 +356,9 @@ roster of coders stays spelled the way it always was.
 | Does | takes a ready ticket off the frontier, builds it and shepherds its pull request to merge | reads untriaged issues and makes them ready for a coder, or says why not | watches the base branch's CI and diagnoses, retries or fixes what breaks it | takes a red run on one of the operator's pull requests and gets it back to green | files the settled reports of one Slack channel as Linear issues, and keeps the channel's canvas in step | follows merged pull requests into production and verifies each against its ticket | watches the error reporter and files diagnosed `ready-for-human` tickets for new or regressed production errors |
 | Never does | triages nothing: applies no difficulty label and promotes nothing | writes no code, opens no pull request, waits for no CI | takes nothing off the frontier | merges nothing, and touches an agent loop's own branch only to adopt the red pull request of a loop that is unattended, handing it back when that loop returns | writes nothing from the session: it only classifies, and code makes every Slack and Linear write | writes no code and opens no pull request from the session: act mode's revert is the gate's | writes no code, never writes to Sentry and never labels `ready-for-agent`; the session makes no tracker write — code does |
 | Stages | all six | `orchestrator`, `mapper`, `review.spec` | all six | all six | `orchestrator`, `code-context` | `orchestrator` | `orchestrator` |
-| Intake gate | `frontier-gate.ts` | `frontier-gate.ts` | `ci-doctor/gate.ts` | `pr-medic/gate.ts` | `clerk/gate.ts` | `verifier/gate.ts` | `sentinel/gate.ts` |
+| Intake gate | `frontier/frontier-gate.ts` | `frontier/frontier-gate.ts` | `ci-doctor/gate.ts` | `pr-medic/gate.ts` | `clerk/gate.ts` | `verifier/gate.ts` | `sentinel/gate.ts` |
 | Frontier bucket | READY NOW | the triage buckets | none — a case lease, then the issue by number | none — a red operator pull request, or an unattended loop's adopted one, claimed with `-wip` on the PR | none — settled reports in its Slack channel | none — a due check-in of a watch, leased | none — a qualifying reporter issue, leased |
-| Prompt | [`prompt.md`](../prompt.md) | [`prompts/triager.md`](../prompts/triager.md) | [`prompts/ci-doctor.md`](../prompts/ci-doctor.md) | [`prompts/pr-medic.md`](../prompts/pr-medic.md) | [`prompts/clerk.md`](../prompts/clerk.md) | [`prompts/verifier.md`](../prompts/verifier.md) | [`prompts/sentinel.md`](../prompts/sentinel.md) |
+| Prompt | [`prompt.md`](../prompts/prompt.md) | [`prompts/triager.md`](../prompts/triager.md) | [`prompts/ci-doctor.md`](../prompts/ci-doctor.md) | [`prompts/pr-medic.md`](../prompts/pr-medic.md) | [`prompts/clerk.md`](../prompts/clerk.md) | [`prompts/verifier.md`](../prompts/verifier.md) | [`prompts/sentinel.md`](../prompts/sentinel.md) |
 | Fragment prefix | none (unprefixed) | `TRIAGER` | `CI_DOCTOR` | `PR_MEDIC` | `CLERK` | `VERIFIER` | `SENTINEL` |
 | Poll interval | 300s | 600s | 300s | 300s | 300s | 300s | 300s |
 | Phases | yes | no | yes | yes | no | no | no |
@@ -420,7 +420,7 @@ bun ~/ralph/preflight.ts --labels --loop tria --role triager   # before it is ro
   detaches before resetting so a branch it wrongly created is abandoned rather
   than rewritten, pushes a `role-invariant` notification and carries on. It is
   a repair, so the evidence survives it.
-- **Writes only through `triage-apply.ts`.** It runs no `gh issue edit`,
+- **Writes only through `triage/triage-apply.ts`.** It runs no `gh issue edit`,
   `create` or `close` to carry out a decision: it writes the decision to
   `.ralph/logs/triage-plan-<unit>.json` and hands it over to be validated,
   simulated, ordered, paced and replayed, and a refusal makes no writes at all.
@@ -510,7 +510,7 @@ model turn (see "The second token: the ci-doctor's retry"). The five project fra
 `CI_DOCTOR_GATES` at the head of §4 — render empty for a project that defines
 none of them, and loggd's are a loggd pull request: the five bodies to apply
 there are written out in two comments on felipearos/ralph#164, which owns
-loggd's roster change, and `bun sync-fixtures.ts` refreshes the mirror once
+loggd's roster change, and `bun fixtures/sync-fixtures.ts` refreshes the mirror once
 they are on loggd's `main`.
 
 The three SEAMS between those pieces are covered by
@@ -523,7 +523,7 @@ the doctor may not touch reaching the coders as `priority:urgent`, ahead of a
 backlog that outranks it on every other key the frontier ranks by, losing the
 label again when the regression retires. `case-issue.ts`, `unpark.ts` and
 `revert.ts` run there as real subprocesses; the gate runs in-process, because
-`bk-log.ts`'s `API` is a module constant and cannot be pointed at a fake
+`ci/bk-log.ts`'s `API` is a module constant and cannot be pointed at a fake
 Buildkite across a process boundary. The first criterion is only partly
 executed: the provenance line comes out of the rendered prompt and the gate is
 shown offering a pull request carrying it, but the `doc-done` label and the
@@ -539,7 +539,7 @@ fixed behaviour, with a fixture of exactly that shape. See
 [Jav: difficulty routing](#jav-difficulty-routing).
 
 Loggd's doctor also has its lineup already — `loggd.@ci-doctor` in
-[`models.json`](../models.json), a role default that serves whatever loggd names
+[`models.json`](../models/models.json), a role default that serves whatever loggd names
 the loop — and the five labels a `doc` loop needs (`doc-wip`, `doc-blocked`,
 `doc-done`, `ci-health`, `priority:urgent`) exist on that repository. What is
 still outstanding for loggd itself is the roster pull request above, the two
@@ -568,7 +568,7 @@ RALPH_RUN_ID=$RALPH_RUN_ID RALPH_LOOP_NAME=doc bun ci-doctor/case-issue.ts fix-f
 
 `ensure` exits 0 when the issue is claimed, 3 when another doctor holds the
 case or the claim, 75 when GitHub throttled a write, and 1 on a fault —
-`claim-lease.ts`'s and `frontier/github-rate-limit.ts`'s codes, because
+`claims/claim-lease.ts`'s and `frontier/github-rate-limit.ts`'s codes, because
 neither losing a race nor being throttled is a fault.
 
 Four things about it are worth knowing, because each is a decision rather
@@ -757,7 +757,7 @@ test id back out of the case it would write, and never re-reads a ticket it
 already has a case for, so a malformed key blinds it for good).
 
 A block record written that way now reads as its own `BlockKind`, `ci-flake`
-(`block-reason.ts`), so the triager's rescue bucket skips it — re-specifying a
+(`claims/block-reason.ts`), so the triager's rescue bucket skips it — re-specifying a
 ticket whose test was at fault changes nothing — and the dashboard's stuck
 chips say `flaky test` rather than the loop's own block label, which is how an
 operator tells the doctor's intake from the tickets actually waiting on a
@@ -780,13 +780,13 @@ operator's.
 **What is live is the declaration (felipearos/ralph#245), the push fence
 (felipearos/ralph#247), the intake gate (felipearos/ralph#246) and the
 iteration prompt (felipearos/ralph#248).** The role's descriptor is reachable
-from `roles.ts`, `prMedic` is validated, a `pr-medic` loop's preflight asks for
+from `roles/roles.ts`, `prMedic` is validated, a `pr-medic` loop's preflight asks for
 its claim triple and the read token, `pr-medic/gate.ts` picks and claims a PR,
 and [`prompts/pr-medic.md`](../prompts/pr-medic.md) works it. What is left is a
 project's onboarding (felipearos/ralph#249): its roster entry, its
 `PR_MEDIC_*` prompt sections and a first supervised run.
 
-The iteration diagnoses `RALPH_INTAKE_PR` with `bk-log.ts` and its `known:`
+The iteration diagnoses `RALPH_INTAKE_PR` with `ci/bk-log.ts` and its `known:`
 lines, sorts every failure into one of three bins, and acts on each:
 
 | Bin | What the iteration does |
@@ -847,7 +847,7 @@ job → local command map) in §1's diagnosis, `PR_MEDIC_HOST_FENCE` in §3.1, a
 `PR_MEDIC_GATES` at the head of §4 — render empty for a project that defines
 none of them. A project can reuse its `CI_DOCTOR_JOB_COMMANDS`,
 `CI_DOCTOR_HOST_FENCE` and `CI_DOCTOR_GATES` bodies; loggd's are its own pull
-request (felipearos/ralph#249), mirrored here by `bun sync-fixtures.ts` once on
+request (felipearos/ralph#249), mirrored here by `bun fixtures/sync-fixtures.ts` once on
 its `main`.
 
 The gate takes an open, **ready** PR whose head branch a `prMedic.branches`
@@ -868,7 +868,7 @@ already labelled is resumed without a second claim — including a green one, so
 the iteration can release it.
 
 **Adoption** (felipearos/ralph#425). A roster loop's own pull request has no
-caretaker once that loop dies, so the gate reads `bun loop-state.ts unattended
+caretaker once that loop dies, so the gate reads `bun loop/loop-state.ts unattended
 --json` once per poll and may adopt an **unattended** owner's red or
 conflicting PR — never a green one, a draft, or one inside `quietMinutes` or
 at `maxPushes` — whatever `prMedic.branches` says, since a loop's branch
@@ -877,7 +877,7 @@ first, then the lowest number, and none while the medic already holds one: it
 takes the ticket's claim lease (`<owner>/<n>-…` names the ticket) under its
 own run and the supervisor's pid, so the heartbeat renews exactly that lease,
 and refuses when the owner's lease is still live. The `-wip` on the PR is what
-keeps a returning owner off it (`frontier-gate.ts`'s `adoptedBy`), and one
+keeps a returning owner off it (`frontier/frontier-gate.ts`'s `adoptedBy`), and one
 comment says who adopted it from whom, the owner's stop kind and how long it
 has been down. A failed or unparseable unattended read adopts nothing. The
 iteration ends an adoption as it ends any case (`case.ts done`, `blocked`,
@@ -892,7 +892,7 @@ unattended set cannot be read.
 
 A PR red **only** on confirmed flakes, or on a job with no test failure that an
 open infra incident in the ci-health store has evidence on for that build
-(`pr-medic/known-red.ts`, reading the same `known:` verdicts `bk-log.ts`
+(`pr-medic/known-red.ts`, reading the same `known:` verdicts `ci/bk-log.ts`
 prints), starts no iteration: the gate re-runs its failed jobs once per head
 commit (`ci-doctor/retry.ts`'s `retryHead`) and then leaves it to the doctor.
 That retry spends the **doctor's** daily cap — the same `retries.count` in the
@@ -1062,7 +1062,7 @@ What is live:
   twice (to a person or in a channel) and a missed 09:00 sends late. It needs `im:write`, `chat:write`,
   `channels:read` and `groups:read`; `--check-token` names a missing one as a
   warning, and a refused or failed send is a log note retried at the next poll,
-  never a stop. `bun clerk-kpi.ts --print [--date YYYY-MM-DD] [--members U1,U2]`
+  never a stop. `bun clerk/clerk-kpi.ts --print [--date YYYY-MM-DD] [--members U1,U2]`
   prints the report without calling Slack.
 
 - **The iteration classifies, code applies, in shadow** (felipearos/ralph#318).
@@ -1094,7 +1094,7 @@ What is live:
   nothing twice. Every write goes through one port: in `shadow` it is the
   shadow port, which holds no client at all and records each intended write —
   and each would-be ticket — in the clerk's store. Each applied batch is a
-  journal entry (`publish-journal.ts`, `#none`): what was filed, commented,
+  journal entry (`records/publish-journal.ts`, `#none`): what was filed, commented,
   replied, and every ignored report with its permalink and reason.
 
   The Jira credential is `RALPH_CLERK_JIRA_TOKEN`, written
@@ -1191,7 +1191,7 @@ What is live:
   ticket stays held: flipping the key later does not move it, so move it by
   hand if it should go to the team.
 
-  Quiet data is test data: `bun clerk-metrics.ts --mode live` leaves it out,
+  Quiet data is test data: `bun clerk/clerk-metrics.ts --mode live` leaves it out,
   every summary says how many reports each mode holds, and the dashboard's
   intake page labels the share that is quiet or shadow. `cursor.ts --redo`
   refuses anything but shadow, quiet included.
@@ -1759,7 +1759,7 @@ the gate (`verifier/gate.ts`) finds the merges, waits for their deploys, reads
 Sentry and traffic, computes the verdict (`verifier/verdict.ts`) and makes
 every tracker write and, in act mode, the revert. A project adds one with
 `{ "name": "veri", "role": "verifier" }` on the roster and a `verifier` block
-in `.ralph/config.json`; [`adding-an-agent.md`](../adding-an-agent.md) walks the
+in `.ralph/config.json`; [`docs/adding-an-agent.md`](adding-an-agent.md) walks the
 setup, credentials and preflight: the gate alone holds the Sentry read token
 and, for a Vercel deploy source, the Vercel one, and the session signs in with
 the test account in the `ui-shots` credential store.
@@ -1954,7 +1954,7 @@ reads the reporter, decides what qualifies, files the ticket, dedupes and
 comments on recurrences. A project adds one (run one per project; nothing
 enforces it) with `{ "name": "senti", "role": "sentinel" }` on the roster and
 a `sentinel` block in `.ralph/config.json`;
-[`adding-an-agent.md`](../adding-an-agent.md#a-sentinels-prerequisites) walks the
+[`docs/adding-an-agent.md`](adding-an-agent.md#a-sentinels-prerequisites) walks the
 prerequisites, the read-only Sentry token among them (its variable is named
 in step 10 there). The gate alone holds that token, and reaches the reporter
 through the `Reporter` interface in [`reporter/`](../reporter/) (Sentry today);
@@ -1982,7 +1982,7 @@ records its ticket with
 of at most 200 characters). It writes only the store; the gate files the draft
 on its next poll and adds the markers, the Sentry link and the label. Its rails
 are `sentinel/orchestrator-settings.json`, probed by
-`claude-executor-rails-probe.sh`.
+`runners/claude-executor-rails-probe.sh`.
 
 **`ready-for-human`.** Every ticket the sentinel files carries
 `ready-for-human`, never `ready-for-agent`: it is a model's diagnosis of
@@ -2109,7 +2109,7 @@ An unreachable reporter is the same: one quiet waiting poll, never a spawn and
 never a stuck loop.
 
 Rolling one out on loggd is in
-[`adding-an-agent.md`](../adding-an-agent.md#rolling-out-a-sentinel-on-loggd).
+[`docs/adding-an-agent.md`](adding-an-agent.md#rolling-out-a-sentinel-on-loggd).
 
 ### The ci-doctor's diff guard
 
@@ -2212,7 +2212,7 @@ The guard and the gate still READ the block leniently, each for its own reason:
 `executor-guard/diff-guard.ts` is mounted into the sandbox and may import
 nothing from the harness, and `ci-doctor/gate.ts` may be pointed at a project
 whose config predates the key. Neither diagnoses a config it cannot parse —
-`preflight.ts` has already refused the start by then.
+`loop/preflight.ts` has already refused the start by then.
 
 ## Commands
 
@@ -2231,16 +2231,16 @@ set, which `ralph.sh` exports) a run that is neither `--take-one` nor
 agent that ran it only to look once left every loop of a project waiting on
 tickets the owner never took (#786). Loops claim through `--take-one`, and for
 a coder the supervisor's gate is what runs it (#5): `ralph.sh` calls
-`frontier-gate.ts --claim`, whose polls stay `--dry-run` and which claims a
+`frontier/frontier-gate.ts --claim`, whose polls stay `--dry-run` and which claims a
 frontier ticket with a real `--take-one`, under the run's lease, only at the
 moment it reports it. Its line then ends `claim held by this loop`, and the
 session resumes that claim instead of claiming. A lost race is a no-work poll,
-so no session is spent on it. A hand-run `frontier-gate.ts --once` passes no
+so no session is spent on it. A hand-run `frontier/frontier-gate.ts --once` passes no
 `--claim` and claims nothing; neither does a usage drain. When the gate could
 not read the open PRs or the loop's claim list it does not claim either, and
 the session claims as before. The
 fence covers the iteration's own session; a delegated executor or an
-`inspect.sh` stage runs with a cleared environment that carries no
+`loop/inspect.sh` stage runs with a cleared environment that carries no
 `RALPH_RUN_ID`, and is kept off the tracker by its rails instead.
 
 `start.sh` is idempotent within a worktree and survives terminal closure. Its
@@ -2270,7 +2270,7 @@ directory.
 verdict its iteration already refuted. When an iteration ends `ALL_BLOCKED` or
 `COMPLETE` on a frontier ticket or a closable spec the gate named, the
 supervisor records that verdict in `.ralph/logs/gate-verdict.json`
-(`gate-verdict-store.ts`), and the gate holds on it: it keeps polling, spawns
+(`claims/gate-verdict-store.ts`), and the gate holds on it: it keeps polling, spawns
 nothing, and logs each poll as `holding on an unchanged verdict`. The hold ends
 when the verdict changes: another ticket or another kind is reported as work,
 or a definite "nothing to do" (an empty or fully held frontier) releases it.
@@ -2306,7 +2306,7 @@ supervisor then backs off with no model turn: `RALPH_BACKOFF_BASE_SECONDS`
 (300), doubling to `RALPH_BACKOFF_MAX_SECONDS` (3600), polling the PR every
 `RALPH_BACKOFF_POLL_SECONDS` (60) so a change wakes it early. Once a streak has
 waited `RALPH_BACKOFF_BUDGET_SECONDS` (21600) it stops as blocked for a human.
-A restart clears the backoff. See `backoff.ts`.
+A restart clears the backoff. See `loop/backoff.ts`.
 
 When two or more loops back off on one shared blocker (a `ci:<check>:<step>` or
 `ref:<owner/repo#n>` key, escalated once on the host's blocker store), the wait
@@ -2331,7 +2331,7 @@ reach it. The wait lives in `.ralph/logs/usage-wait.json` and survives a
 restart, which would only hit the same limit (delete the file to retry now); it
 does not spend the iteration cap. Only the Claude runner reports a limit this
 way: the Codex orchestrator emits no `rate_limit_event`, so it stops as before.
-See `usage-limit.ts`.
+See `usage/usage-limit.ts`.
 
 The account's limit only rejects at 100%, by which time the loops have spent
 the week you meant to keep for yourself. A **plan usage stop** draws the line
@@ -2381,7 +2381,7 @@ The override wins over the config, the loop's entry over the project's (`*`).
 Run it from the loop's worktree. The roster `show` gives each reading's age;
 a `run` drawn from one older than an hour reads `unknown (stale reading)`,
 since an idle loop's last number is not today's. A park or drain on an old
-reading stands: usage only rises until the window resets. See `usage-stop.ts`.
+reading stands: usage only rises until the window resets. See `usage/usage-stop.ts`.
 
 A host may have **more than one Claude account** logged in, each in its own
 config directory. The dashboard does all of this: **Settings → Claude
@@ -2428,7 +2428,7 @@ iteration runs (orchestrator, executors, inspector) through `CLAUDE_CONFIG_DIR`.
 The loop that hits a limit marks the account (`<configDir>/.ralph-limit.json`),
 so every other loop on that account, in any project on the host, moves or waits
 at its next checkpoint instead of spending a turn to find out; an account
-router's `.router-full-until` counts the same. `claude-account.ts clear
+router's `.router-full-until` counts the same. `runners/claude-account.ts clear
 --account <name>` forgets a mark, and `show --loop <name>` prints a loop's rule
 and choice. `assign --target <loop|*> --use a,b --on-limit next` (or `--env`)
 and `unassign --target <loop|*>`, run from the project's checkout, write and
@@ -2436,7 +2436,7 @@ drop the host override the dashboard writes. Without the key, an account name th
 any read that fails, the loop runs on the account its environment gives it,
 exactly as before. The plan usage stop above reads the loop's newest
 `rate_limit_event`, which after a switch is the new account's. See
-`claude-account.ts`.
+`runners/claude-account.ts`.
 
 The one block time will not clear by itself is a project host fence that
 refuses a heavy local command while CI is busy, when a hard acceptance
@@ -2444,7 +2444,7 @@ criterion needs that command's output and no CI job produces it (loggd #1604:
 a bundle measurement from two production builds). The loops are what keep the
 host busy, so the session asks the supervisors for a quiet window instead: it
 writes `.ralph/logs/host-lease-request.json` and ends
-`<ralph>AWAIT_HOST <n></ralph>`. `host-lease.ts` queues the request FIFO; at the
+`<ralph>AWAIT_HOST <n></ralph>`. `claims/host-lease.ts` queues the request FIFO; at the
 head it holds every other loop of the project before its next model turn,
 waits until none is inside one and no required check is pending on any open PR
 or the base branch, grants the host for `RALPH_HOST_LEASE_SECONDS` (3600), and
@@ -2498,11 +2498,11 @@ implement, verify, review, finish): it writes a handoff note
 `<ralph>PHASE <next> <n></ralph>`. The supervisor records the phase in the
 loop state, appends the finished one to `.ralph/logs/phases/<n>.jsonl`, and
 resumes the same session. `RALPH_PHASE_YIELDS` (12) bounds the boundaries one
-iteration may take. See `phase.ts`.
+iteration may take. See `loop/phase.ts`.
 
 At every boundary but `select → finish` (the shepherd path, which runs on a
 closed ticket by design), a coder's supervisor first reads the
-ticket's state (`tracker.ts view --json`, bounded by
+ticket's state (`tracker/tracker.ts view --json`, bounded by
 `RALPH_RECOVERY_PROBE_TIMEOUT`). When it was closed outside the loops — a PR
 merged by hand while the loop worked on it — the session does not go on into
 the next phase: it is resumed once with a wrap-up that commits unpushed,
@@ -2517,17 +2517,17 @@ stays the default. A pause holds the loop there with the session intact —
 no model runs and no tokens are spent while held, and the claim lease keeps
 renewing — and resume continues the same session into the next phase. A stop
 there ends the iteration with the claim kept and records the phase it stopped
-before. See `controls.ts`.
+before. See `loop/controls.ts`.
 
 While a loop is held at a phase boundary, `retry-phase` (the dashboard's
 "Retry <phase>") runs the phase that just finished again, in a fresh session
 whose prompt is the previous phase's handoff note plus that phase's sections of
-`prompt.md` (`phase-prompt.ts`, which also builds the PR-wait and budget
+`prompt.md` (`prompts/phase-prompt.ts`, which also builds the PR-wait and budget
 sessions). It is refused, with the reason, anywhere else. The retry spends
 from the iteration's token cap like any other session; its ledger line is the
 next `attempt` of the phase and supersedes the earlier one without removing it.
 
-Before any PR wait starts, `await-pr-check.ts` judges the number in
+Before any PR wait starts, `ci/await-pr-check.ts` judges the number in
 `AWAIT_PR <n>` (#807: a session waited on its issue, 2694, read off its branch
 name, while its PR was 2768). When gh says `<n>` is no pull request at all, no
 wait starts: the SAME session is resumed with the branch's open PR (or, with
@@ -2550,7 +2550,7 @@ An iteration cut off between phases (a phase stop, a gate deny, Stop now, a
 crash, a restart) is resumed from the phase after the last one it finished. Each ledger
 line records the branch and head the phase finished on. When the next
 iteration resumes this loop's claim, or the ticket Stop now interrupted,
-`phase-prompt.ts resume` checks the ledger against the worktree: same branch,
+`prompts/phase-prompt.ts resume` checks the ledger against the worktree: same branch,
 the head still in its history, the handoff note on disk. If it agrees, the
 iteration starts a fresh session at the next phase, and the dashboard shows
 "resuming at `<phase>`". That session enters its phase across the phase's
@@ -2572,7 +2572,7 @@ comment ends with the command to run once the SQL is applied to production by
 hand, with the paths already filled in:
 
 ```bash
-cd /path/to/project-worktree && bun /path/to/ralph/migration-applied.ts 1242
+cd /path/to/project-worktree && bun /path/to/ralph/loop/migration-applied.ts 1242
 ```
 
 Run it from the project's worktree, since it reads the project's tracker and
@@ -2601,7 +2601,7 @@ Exit codes: 0 done or nothing to do; 1 refused, or a write failed; 2 usage;
 it.
 
 Nobody creates the `migration-applied` label by hand: coder preflight creates
-it on the project's tracker (the coder role declares it in `roles.ts`), and
+it on the project's tracker (the coder role declares it in `roles/roles.ts`), and
 the command itself runs `gh label create` on the GitHub repository whenever
 the ticket or the PR still lacks the label, treating "already exists" as done.
 
@@ -2612,7 +2612,7 @@ bun ~/ralph/dashboard/server.ts          # http://127.0.0.1:8791
 ```
 
 A local-only, read-only page showing all four loops at once, with each loop's
-token usage (`usage.py --json --no-record`) and recent journal entries. It binds
+token usage (`usage/usage.py --json --no-record`) and recent journal entries. It binds
 `127.0.0.1`, consumes the same read-only projections as the CLI, and never
 writes loop state. See [dashboard/README.md](../dashboard/README.md) for its
 configuration.
@@ -2651,14 +2651,14 @@ latest, and asks per block:
 
 "Latest" is the installed Claude Code's own `latest_per_family` map (what
 `--model opus` means on this host), read out of the binary even when `claude`
-on `PATH` is a wrapper script; `models.ts` `ALIASES` answers only when no
+on `PATH` is a wrapper script; `models/models.ts` `ALIASES` answers only when no
 binary can be read. Only `claude`-runner stages with a `claude-<family>-<n>`
 id are moved; aliases, other runners and fallback chains are left alone, and
 nothing is ever moved to an older id. A missing `updates` object means
 `ask`; a malformed one is read as `pinned`, so a bad file never changes a model.
 
 A change applies when the loop next starts: `ralph.sh` runs
-`model-updates.ts --apply-auto --project <id>` before it resolves the lineup,
+`models/model-updates.ts --apply-auto --project <id>` before it resolves the lineup,
 moves the project's `auto` blocks, and logs one line per change. That step is
 best effort — if it fails, the loop starts on the lineup as configured and the
 log says why. Nothing here restarts a loop.
@@ -2732,7 +2732,7 @@ the file on every pick, so a change applies without a restart. A broken file is
 reported as the pick's `error`, never read as "off". `bun ~/ralph/jav.ts --json`
 prints this project's block with its problems. `RALPH_JAV` points at a different file.
 Applying the labels is the **triager's** work, not Jav's: one of this same
-`labels` list per ticket, added through `triage-apply.ts` like any other label
+`labels` list per ticket, added through `triage/triage-apply.ts` like any other label
 it sets (see [Roles](#roles) and [The triager's intake](#the-triagers-intake)).
 Jav never applies a difficulty label; it only routes on the ones already there,
 and a project running no triager applies them by hand.
@@ -2865,7 +2865,7 @@ from a local config one without reading the log. A broken check is not
 evidence of readiness, and neither is it evidence of a denial: a preflight
 that could not run at all (the runtime failed to start, as `bun: Text file
 busy` did on 2026-11-10, exit 126 or 127; the preflight crashed; or it exited
-1 without writing a verdict, a `preflight.ts` bun could not load) waits and
+1 without writing a verdict, a `loop/preflight.ts` bun could not load) waits and
 asks again, its wait doubling from the preflight's interval up to ten
 minutes, or the poll interval if longer, and never stops the loop (#767). It
 also checks that the executor can run the tools briefs name (`bunx`, `npm`,
@@ -2914,7 +2914,7 @@ dotenv project's file that is missing, unreadable or malformed at refusals
 spanning at least one retry interval (`RALPH_PREFLIGHT_RETRY_SECONDS`) stops the
 loop too; a shorter run of refusals is waited on, as a file mid-save.
 
-**Which checks run is the loop's role's answer** (`roles.ts`, `preflight`), read
+**Which checks run is the loop's role's answer** (`roles/roles.ts`, `preflight`), read
 off the project's roster and never off `RALPH_LOOP_ROLE`, so a hand-run
 preflight asks the same list the supervisor does. A triager drops
 `executor-tools`, `buildkite-logs`, `actions-logs`, `doppler-scope` and
@@ -2928,7 +2928,7 @@ project's Jav difficulty labels, a ci-doctor's `ci-health` and
 `priority:urgent`, a verifier's `following`, `verified`, `unexercised`,
 `inconclusive` and `needs-human`, a sentinel's `ready-for-human`. Missing ones are DENIED rather than warned about, for the
 reason the claim triple is — a role whose verdict label does not exist writes
-nothing and reports success. The exception is a label in `roles.ts`'s
+nothing and reports success. The exception is a label in `roles/roles.ts`'s
 `CREATED_LABELS` (`migration-applied`, the verifier's five and the sentinel's `ready-for-human`, which a triager's preflight now creates too): a label a release declares
 would otherwise refuse every loop's next start, so preflight creates it with
 `gh label create`, and denies it only if the token may not create labels (a
@@ -2936,7 +2936,7 @@ network failure reads as unavailable). On Linear or Jira the tracker's
 `ensureLabels` creates the labels a loop needs.
 `bun ~/ralph/preflight.ts --labels` prints the whole set for this loop, one per
 line, which is what the Add-agent flow creates from
-(`adding-an-agent.md` §6). The frontier is read-only; the iteration atomically claims work
+(`docs/adding-an-agent.md` §6). The frontier is read-only; the iteration atomically claims work
 when it begins.
 
 `.ralph/plan.md` holds local exclusions, not another backlog; the gate reads it
@@ -2966,7 +2966,7 @@ The streak is per ask, so a gate that recovers starts the next one fresh.
 
 ### Models and harnesses
 
-[`models.json`](../models.json) owns the lineup. Loop blocks nest under their project
+[`models.json`](../models/models.json) owns the lineup. Loop blocks nest under their project
 id, so two projects' `ralph`s run their own lineups; a loop resolves
 `<project>.<loop>`, then `<project>.@<role>`, then `<project>.default`, then the
 top-level `default`, and the environment overrides below still win over all four.
@@ -2974,7 +2974,7 @@ top-level `default`, and the environment overrides below still win over all four
 a second triager with no edit at all — and the `@` keeps such a key from
 colliding with a loop named after its role.
 
-A role also declares WHICH stages it runs ([`roles.ts`](../roles.ts) `stages`):
+A role also declares WHICH stages it runs ([`roles/roles.ts`](../roles/roles.ts) `stages`):
 coders, ci-doctors and pr-medics resolve all six, a triager resolves `orchestrator`,
 `mapper` and `review.spec`, a verifier or a sentinel `orchestrator` alone, and a clerk resolves `orchestrator` and
 `code-context`, a stage no other role has, which a block may leave out
@@ -2991,7 +2991,7 @@ before they are fixed, and each iteration journals the tally. So a triager's lin
 rather than three. A block written FOR a role — its loop's own, or its `@role`
 default — is complete over that role's stages and is refused for naming one
 outside them; the `default` blocks stay complete over all five, because every
-role falls back to them. `--role <role>` on any `models.ts` command resolves as
+role falls back to them. `--role <role>` on any `models/models.ts` command resolves as
 that role; without it, the roster answers for the loop being resolved. The
 dashboard's lineup form sends it on every call it makes — the read, the preview
 and the save — because the roster that declares a loop's role lives in the
@@ -3010,7 +3010,7 @@ bun ~/ralph/models.ts mapper --runner
 bun ~/ralph/models.ts --list --role triager   # as a triager: its stages, its @triager block
 ```
 
-Overrides are resolved by [`models.ts`](../models.ts). Change model and runner
+Overrides are resolved by [`models/models.ts`](../models/models.ts). Change model and runner
 together when moving a stage between providers. The orchestrator supports Claude
 Code and Codex; executors support OpenCode, Claude Code and Codex. Mapping and
 the review stages support all three runners. A runner change must preserve the stage's permissions, not just accept its model ID.
@@ -3044,7 +3044,7 @@ Codex execution and inspection require Linux with working Bubblewrap user namesp
 in `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`). The executor receives
 no project secrets, cannot write Git or loop metadata, has no MCP or web tools,
 and its model-generated commands have no network access. It can edit source and
-run local checks. `delegate.sh --continue` resumes only that run's recorded
+run local checks. `runners/delegate.sh --continue` resumes only that run's recorded
 Codex thread. Missing prerequisites degrade through the existing fallback path.
 
 The Codex orchestrator has the same trusted automation role as the Claude
@@ -3082,7 +3082,7 @@ offer an effort selector. Their optional settings are stored in the stage's
 without an effort uses the CLI default rather than the primary model's effort.
 
 Three additive, machine-readable surfaces let a tool consume the lineup across
-a process boundary without importing `models.ts`:
+a process boundary without importing `models/models.ts`:
 
 ```bash
 bun ~/ralph/models.ts --json [F]   # resolved lineup as JSON (F defaults to models.json)
@@ -3127,8 +3127,8 @@ project.
 
 It is a deny list: new secrets otherwise pass through. Review it when adding
 secrets. The secrets CLI stays authenticated on the host, so a claude
-orchestrator is denied it and its store by `claude-orchestrator-settings.json`
-(a tripwire; the executor has the same in `claude-executor-settings.json`), and
+orchestrator is denied it and its store by `runners/claude-orchestrator-settings.json`
+(a tripwire; the executor has the same in `runners/claude-executor-settings.json`), and
 every role's prompt states the rule — the only fence a codex orchestrator has,
 since no settings file can be handed to one. Refusing `refuseFiles` (Loggd:
 `.env.local`) prevents an accidental local override; do not work around it by
@@ -3180,14 +3180,14 @@ bun ~/ralph/ci-log.ts --pr 12 --rerun                # GitHub Actions only: re-r
 bun ~/ralph/gh-actions-log.ts --check-token --repo <owner/name>
 ```
 
-`ci-log.ts` is what the prompt names for a red check (#50). It hands its
+`ci/ci-log.ts` is what the prompt names for a red check (#50). It hands its
 arguments, unchanged, to the reader of the check's CI provider:
-`gh-actions-log.ts` when the failing check links a GitHub Actions run,
-`bk-log.ts` when it links a Buildkite build, and otherwise by the project's
+`ci/gh-actions-log.ts` when the failing check links a GitHub Actions run,
+`ci/bk-log.ts` when it links a Buildkite build, and otherwise by the project's
 required checks (a `buildkite/…` one means Buildkite). A Buildkite project
-reads exactly what `bk-log.ts` printed before.
+reads exactly what `ci/bk-log.ts` printed before.
 
-`gh-actions-log.ts` prints the same digest as `bk-log.ts` (no `history:` or
+`ci/gh-actions-log.ts` prints the same digest as `ci/bk-log.ts` (no `history:` or
 `known:` lines) and reads through gh, so it needs no token of its own: gh's
 must read Actions on the repository, which the `actions-logs` preflight
 warning checks. `--rerun` re-runs the run's failed jobs once and refuses a
@@ -3205,7 +3205,7 @@ bun ~/ralph/bk-log.ts 3205 --job e2e --grep '^\[step-timing\]'  # any job's log,
 cd ~/loggd && doppler run -- bun ~/ralph/bk-log.ts 2425   # by hand (injects RALPH_BUILDKITE_READ_TOKEN)
 ```
 
-`bk-log.ts` prints a bounded digest of each failed job: its name and step,
+`ci/bk-log.ts` prints a bounded digest of each failed job: its name and step,
 the command it was running, the failing tests with the first lines of their
 error, a `timeout only` marker, the runner's totals and the exit line. The
 prompt makes an iteration read it before any re-run or block, and quote its
@@ -3262,7 +3262,7 @@ its own.
 At startup the supervisor reads it (`doppler secrets get
 RALPH_BUILDKITE_READ_TOKEN` in the configured scope; a `<NAME>_SECRET` variable
 names a differently spelt entry to read in place of `<NAME>`) and exports it only
-after `bk-log.ts --check-token` shows every scope is `read_*`. It is the coder's
+after `ci/bk-log.ts --check-token` shows every scope is `read_*`. It is the coder's
 one named secret: a role declares which credentials the supervisor reads by name,
 what proves each one narrow, and which process gets it.
 A token with any write scope is refused and stripped from the children's
@@ -3287,7 +3287,7 @@ whole of the loops' write access to Buildkite (an Actions project's retry goes t
 | | `RALPH_BUILDKITE_READ_TOKEN` | `RALPH_BUILDKITE_RETRY_TOKEN` |
 | --- | --- | --- |
 | Scopes | `read_builds`, `read_build_logs`, `read_artifacts` | exactly `write_builds`, and nothing else |
-| Proved by | `bk-log.ts --check-token` — every scope is `read_*` | `bk-log.ts --check-retry-token` — the scope list IS `["write_builds"]` |
+| Proved by | `ci/bk-log.ts --check-token` — every scope is `read_*` | `ci/bk-log.ts --check-retry-token` — the scope list IS `["write_builds"]` |
 | Held by | the coder's and the doctor's model sessions, and the doctor's gate | the ci-doctor's **intake gate alone** |
 | Roles | coder, ci-doctor | ci-doctor |
 | Used for | reading a failed job's log and its artifacts | re-running one candidate flake's failed job |
@@ -3296,7 +3296,7 @@ whole of the loops' write access to Buildkite (an Actions project's retry goes t
 doppler secrets set RALPH_BUILDKITE_RETRY_TOKEN -p loggd-web -c dev
 ```
 
-The retry token is declared `targets: ["gate"]` (`roles.ts`), so `ralph.sh`
+The retry token is declared `targets: ["gate"]` (`roles/roles.ts`), so `ralph.sh`
 exports it to `ci-doctor/gate.ts` and strips it from the iteration with
 `RALPH_ENV_FILTER` — whether or not its check passed. **No model turn, of any
 role, is ever handed it.** That is the fence: the doctor's gate can re-run a
@@ -3319,7 +3319,7 @@ raisable) through `ciDoctor.retry` in `.ralph/config.json`; only a `flake`/`cand
 a confirmed one, a regression, an infra failure or a PR-specific one; never a
 `mergify/merge-queue/*` build, an unfinished build, or a PR branch whose head
 has moved off the build's commit; and only while the host is idle —
-`host-lease.ts`'s `readCi` reports no required check pending and no host lease
+`claims/host-lease.ts`'s `readCi` reports no required check pending and no host lease
 is held or queued, with an unreadable answer counting as busy. One retry per
 poll at most.
 
@@ -3358,7 +3358,7 @@ out of its evidence.
 
 A project none of whose required checks is a `buildkite/<slug>` one, and that
 sets no `RALPH_BUILDKITE_PIPELINE`, runs GitHub Actions (#52), and the doctor
-reads that instead — the same rule `ci-log.ts` routes a red log by. Its scan
+reads that instead — the same rule `ci/ci-log.ts` routes a red log by. Its scan
 lists the repository's completed workflow runs created in the last 72 hours,
 reads the jobs (every attempt) of each run updated since the last poll, and
 reads each newly failed job's log once. One run is one build; a job a re-run
@@ -3438,12 +3438,12 @@ bun ~/ralph/speed.ts report --since 2026-10-01 --json
 Every coder loop appends to `<git-common-dir>/ralph/speed/<loop>.jsonl`: the
 frontier's claim, each iteration's start and end (with its sigil and the seconds
 it spent in a PR wait or the host lease), and `handed-off` / `merged` /
-`blocked` / `released` from `tracker.ts`. The report gives, per project and
+`blocked` / `released` from `tracker/tracker.ts`. The report gives, per project and
 loop, the tickets handed off, median and p90 claim-to-hand-off (first claim to
 the hand-off, however many iterations), median active time (iterations only,
 the supervisor's PR waits, host lease and operator holds taken out; a wait the
 model runs inside its own turn still counts as active) and the slowest tickets.
-`tracker.ts done|handoff <n> --pr <url>` carries the PR into the ledger. A write that fails is a line in the
+`tracker/tracker.ts done|handoff <n> --pr <url>` carries the PR into the ledger. A write that fails is a line in the
 supervisor log; it never stops an iteration. `RALPH_SPEED_DIR` moves the
 ledger, which backtest trials use to keep their own: the scorecard's agent arms
 report the same claim-to-hand-off beside the human's open-to-merge.
@@ -3463,7 +3463,7 @@ and 4 an error or timeout; inspect partial work before retrying.
 A runner account's usage limit is remembered for an hour (#78). When a run
 fails with a runner-sourced `usage-limit` signal (the runner's own error, never
 the model's prose or a tool's output), that call still exits 4, and
-[runner-limit.ts](../runner-limit.ts) writes a mark keyed by the runner and its
+[runner-limit.ts](../runners/runner-limit.ts) writes a mark keyed by the runner and its
 account home: `CODEX_HOME` (default `~/.codex`) for codex, `CLAUDE_CONFIG_DIR`
 (default `~/.claude`) for claude, each resolved with `readlink -f`, and the
 runner name alone for opencode. While the mark lasts, `delegate.sh`'s preflight
@@ -3477,25 +3477,25 @@ account serves loops on several projects. A missing, unreadable or malformed
 file, or a mark in the past, means no limit; deleting the file clears every
 mark. The runner's own reset time is not parsed yet.
 
-Each round runs under a time budget ([executor-budget.ts](../executor-budget.ts)):
+Each round runs under a time budget ([executor-budget.ts](../runners/executor-budget.ts)):
 25 minutes by default (`RALPH_DELEGATE_TIMEOUT`, in seconds), or what the
 brief declares on a `Budget: 1800s` / `Budget: 30m` line, held between 2 minutes
 and `RALPH_DELEGATE_MAX_TIMEOUT` (40 minutes by default). The executor is told
 its deadline and a wrap-up point at 80% of it, after which it stops verifying
-and leaves the diff. `delegate.sh` prints the budget, the wait it needs, and a
+and leaves the diff. `runners/delegate.sh` prints the budget, the wait it needs, and a
 done-file (`<log>.exit`) holding its exit code once it ends. On a timeout it
 also saves the partial diff to `<log>.partial.diff` and prints the executor's
 last activity. `ralph.sh` raises the orchestrator's `BASH_MAX_TIMEOUT_MS` above
 the largest budget, so the orchestrator never needs a shorter shell timeout to
 wait on a delegation. The permission
-files and [coder.md](../coder.md) (with the project's coder fragment) define
-executor rails; [inspector.md](../inspector.md) and the read-only harness
+files and [coder.md](../prompts/coder.md) (with the project's coder fragment) define
+executor rails; [inspector.md](../prompts/inspector.md) and the read-only harness
 configuration define inspection rails.
 
 Repo-wide verification is refused to the executor by the harness, not only by
 the brief. `executor-guard/bin` shims `bun`, `bunx`, `node`, `npx`, `npm`,
 `pnpm` and `yarn` first on the executor's PATH (mounted inside Bubblewrap for
-Codex, prepended by `delegate.sh` for the other runners), and
+Codex, prepended by `runners/delegate.sh` for the other runners), and
 [executor-guard/guard.ts](../executor-guard/guard.ts) judges what each command
 would run — expanding package scripts — before the real binary starts. Builds,
 e2e, dev servers and watchers are refused outright; test runners and linters
@@ -3568,7 +3568,7 @@ issue and a coder's `-wip` keeps the triager off. The supervisor exports the
 loop's role as `RALPH_LOOP_ROLE`; `RALPH_PROJECT_LOOPS` stays names only.
 
 A claim has two halves, and both fence a `--take-one`: the `<loop>-wip` label
-GitHub holds, and the durable lease in `claim-lease.ts`'s store. **A dry run
+GitHub holds, and the durable lease in `claims/claim-lease.ts`'s store. **A dry run
 reads the lease too** (felipearos/ralph#328). It used to read only the label, so
 a lease that outlived its label — a loop that parked its ticket `<loop>-blocked`
 while its supervisor kept renewing — left the gate reporting `work available`
@@ -3584,7 +3584,7 @@ loop off every candidate.
 A role also declares its **intake**: which command the supervisor runs to decide
 whether to spend an iteration, and which of the frontier's buckets that
 iteration may claim from. `--intake-gate-of <loop>` prints the first — a coder's
-and a triager's is `frontier-gate.ts`, the ci-doctor's is its own, because its
+and a triager's is `frontier/frontier-gate.ts`, the ci-doctor's is its own, because its
 case is a red build and the backlog cannot see one. For the second,
 `bun ~/ralph/frontier/next.ts --take-one --role <role>` offers a coder the
 frontier's READY NOW picks (the default, and unchanged without the flag) and a
@@ -3647,7 +3647,7 @@ for when it said — which is only when the message carries it, since
 `gh pr list` nor `gh issue list` can be asked for them.
 
 A role finally declares the five behaviours the supervisor used to hold for a
-coder alone (`roles.ts`; `bun ~/ralph/role-behaviour.ts --json <role>` prints
+coder alone (`roles/roles.ts`; `bun ~/ralph/role-behaviour.ts --json <role>` prints
 what a given role answers, and `--export <role>` the shell `ralph.sh` evals):
 
 - **Sigils**, and the recovery text that offers only those. A sigil outside the
@@ -3663,8 +3663,8 @@ what a given role answers, and `--export <role>` the shell `ralph.sh` evals):
   model session; `gate` reaches the role's intake gate alone and is stripped
   from the iteration, which is how a credential that can retry a build stays
   out of every model turn. A declared name must also be listed in
-  `runner-signals.json`'s `never.except`, or the redactor does not know it is a
-  credential; `role-behaviour.test.ts` fails if one is missing. A secret whose check fails — or that has no checker
+  `runners/runner-signals.json`'s `never.except`, or the redactor does not know it is a
+  credential; `roles/role-behaviour.test.ts` fails if one is missing. A secret whose check fails — or that has no checker
   yet — is withheld with a one-line warning, never a stop, and another role's
   declared secrets are stripped by name, because the manager injects the whole
   scope into every child. The triager is given no application environment at
@@ -3788,7 +3788,7 @@ that cannot be parsed counts as awake.
 
 The loop runs, is controlled and reports its state with no plugin at all. A
 plugin is a directory, `plugins/<name>/plugin.ts`, that the host
-(`plugins.ts`) runs as a subprocess on three hooks: `on-event` (every event
+(`plugins/plugins.ts`) runs as a subprocess on three hooks: `on-event` (every event
 the loop recorded durably, and a `pulse` while an iteration runs), `inbox`
 (deliver commands into the local inbox, at every control checkpoint) and
 `notify` (an alert the loop raised and recorded). The host bounds each hook
@@ -3816,8 +3816,8 @@ bun ~/ralph/plugin-doctor.ts         # diagnose each enabled plugin: its checks,
 bun ~/ralph/plugin-doctor.ts --plugin orca --fix-all
 ```
 
-A plugin may also answer `doctor`, outside the loop: `plugin-doctor.ts` runs it
-for an operator (and the dashboard's **Fix** panel runs `plugin-doctor.ts`,
+A plugin may also answer `doctor`, outside the loop: `plugins/plugin-doctor.ts` runs it
+for an operator (and the dashboard's **Fix** panel runs `plugins/plugin-doctor.ts`,
 never a plugin's backend). The plugin names its checks in order, each passed,
 failed or not checked, with the repairs that fit a failed one; `--repair
 <check>:<repair>` applies one it offered, and `--fix-all` applies each failing
@@ -3832,7 +3832,7 @@ Every alert a loop raises — a gate failure, a runner failure, a blocked
 ticket, the run's end — is also written to `.ralph/logs/notifications.jsonl`,
 the local feed the dashboard reads. It is the one delivery that needs nothing
 enabled: one `raised` line (kind, ticket, iteration, time, and the subject and
-body redacted through `runner-signals.json`) before the alert is offered
+body redacted through `runners/runner-signals.json`) before the alert is offered
 anywhere, then one `delivery` line for each plugin's answer and for the ticket
 comment. The feed is written even with pushes switched off
 (`RALPH_PUSH_NOTIFICATIONS=0`) and when the notification record cannot be
@@ -3855,7 +3855,7 @@ orca orchestration send --run <run> --type status --subject 'ralph control: paus
 Its verb allowlists refuse `worker-start`, `dispatch --inject` and
 `terminal send`. `RALPH_ORCA_LIFECYCLE=0` turns the board mirror off and
 `RALPH_ORCA_CONTROLS=0` the mailbox route, with the plugin still enabled. The
-long-lived `observe.ts` process announces itself to plugins, and the Orca
+long-lived `loop/observe.ts` process announces itself to plugins, and the Orca
 plugin binds its terminal as the replaceable mailbox consumer, at a bounded
 interval and immediately when the Run changes. A terminal already bound to
 another Run is never stolen. `--once` and `--json` observations announce
@@ -3941,7 +3941,7 @@ the loop's own poll, with the Orca route off, under the worktree's
 
 A role may hold a lease outside that store — the ci-doctor's case lease, in
 `<git-common-dir>/ralph/ci-health.json`, which expires in 120s. A role
-registers its store in `role-leases.ts`, and the supervisor's heartbeat renews
+registers its store in `roles/role-leases.ts`, and the supervisor's heartbeat renews
 whatever the running loop's role declares on the same pulse that renews the
 claim, for as long as that run holds it. A holder the beat finds gone is
 cleared from that store, under the rule `abandon` follows above — a pid
@@ -4008,26 +4008,26 @@ Separate worktrees isolate files; they do not isolate those services.
 
 ## Editing Ralph
 
-Use [prompt.md](../prompt.md), [models.json](../models.json), and the relevant script as
+Use [prompt.md](../prompts/prompt.md), [models.json](../models/models.json), and the relevant script as
 the source of truth; project rules belong in the project's fragments, never
 here. Update the stage's permission configuration whenever its runner changes.
 Run the focused owning tests; shared lifecycle changes also need
 [end-to-end.test.ts](../end-to-end.test.ts), which exercises multiple loops
-together, and prompt changes need [prompt-render.test.ts](../prompt-render.test.ts),
+together, and prompt changes need [prompt-render.test.ts](../prompts/prompt-render.test.ts),
 which renders against Loggd's fragments in `fixtures/loggd/.ralph/`.
 
 The suite has to pass on a loaded host, since the pre-push hook and a loop's
 `test` gate both run it there. A test file that spawns `bash`, `bun`, `git` or
 another process calls `subprocessSuite("<what it spawns>")` from
-[test-timeouts.ts](../test-timeouts.ts) at the top. That gives it a 30 s budget in
+[test-timeouts.ts](../test-support/test-timeouts.ts) at the top. That gives it a 30 s budget in
 place of Vitest's 5 s, and a hang still fails. Don't raise `testTimeout` in
 `vitest.config.ts`. The worker count follows the host's free cores
-([test-workers.ts](../test-workers.ts)); `RALPH_TEST_MAX_WORKERS=<n>` overrides it.
+([test-workers.ts](../test-support/test-workers.ts)); `RALPH_TEST_MAX_WORKERS=<n>` overrides it.
 
 ## The name guard
 
 This repository is public and the loops push to it unattended, so every clone
-a loop pushes from carries a pre-push hook, [name-guard.ts](../name-guard.ts). It
+a loop pushes from carries a pre-push hook, [name-guard.ts](../tools/name-guard.ts). It
 refuses a push whose new commits add a name the host keeps private: in an
 added line, a path, a commit message or an author. The names are not in the
 repository (that would publish them). They live on the host, one
@@ -4049,7 +4049,7 @@ Removed lines are not scanned, so a commit that deletes a name passes.
 [The journal guide](../journal/README.md) owns naming and format. Journals live in
 **this** repository, under each project's `journal.dir`. An iteration writes its
 entry as a draft in the project (`.ralph/logs/journal-draft-<ts>-<n>-<session>.md`)
-and runs `bun "$RALPH_HOME/publish-journal.ts" --draft <draft> --issue <n>`.
+and runs `bun "$RALPH_HOME/records/publish-journal.ts" --draft <draft> --issue <n>`.
 
 The publisher takes a lock (`~/.ralph/journal.lock`, or `RALPH_JOURNAL_LOCK`,
 waiting up to `RALPH_JOURNAL_LOCK_SECONDS`), works in a harness-owned worktree
@@ -4061,10 +4061,10 @@ rejected push up to five times from a fresh `origin/main`. Every git call is
 bounded by `RALPH_JOURNAL_COMMAND_TIMEOUT_MS`. It then deletes the draft; on
 failure the draft stays for the next iteration. It never touches the project
 checkout. `RALPH_JOURNAL_DIR` overrides the config's journal dir. Readers —
-the prompt's orientation step (`journal-read.ts recent`), `status.sh`,
-`observe.ts`, the dashboard — read `origin/main:<journal.dir>` from the
-harness repo. `observe.ts` keeps what it read in a cache keyed on the
-resolved commit (`journal-cache.ts`, under the repo's git common directory in
+the prompt's orientation step (`records/journal-read.ts recent`), `status.sh`,
+`loop/observe.ts`, the dashboard — read `origin/main:<journal.dir>` from the
+harness repo. `loop/observe.ts` keeps what it read in a cache keyed on the
+resolved commit (`records/journal-cache.ts`, under the repo's git common directory in
 `ralph-journal-cache/`), so the dashboard's one observer per worktree reads
 the journal from git once per commit between them. Deleting that directory
 is always safe. The old `journal/loggd/progress.md` is an archive, not the
@@ -4076,7 +4076,7 @@ A project whose journal should not sit in the harness — a client's, say, when
 the harness is shared with someone — sets `"journal": { "dir": …, "branch":
 "ralph-journal" }`. Its journal entries and its project learnings file then go
 to that branch of the **project's** repository; `learnings/harness.md` stays
-here. `journal-home.ts` resolves the location, and every writer and reader goes
+here. `records/journal-home.ts` resolves the location, and every writer and reader goes
 through it.
 
 - The first publish creates the branch as an orphan (no shared history with
@@ -4120,7 +4120,7 @@ the evidence, current workaround and acceptance criteria. A ready finding with
 no difficulty label remains available to routed coders; an explicit difficulty
 label still controls which coder takes it. Coders use their normal claim,
 implementation, review and merge gates, then retire the learning through
-`publish-journal.ts --close` as before.
+`records/publish-journal.ts --close` as before.
 
 The publisher serialises filing and linking under the journal lock. A marker
 in the ticket body identifies the learning across retries, including a failed
@@ -4139,7 +4139,7 @@ bounded batch before intake, with a 60-second startup ceiling, and coders retry
 at orientation. To reconcile an existing backlog manually:
 
 ```bash
-bun "$RALPH_HOME/findings.ts" reconcile
+bun "$RALPH_HOME/review/findings.ts" reconcile
 ```
 
 Each call handles at most three pending entries with stable learning slugs.
@@ -4149,7 +4149,7 @@ automatic ticket creation. Entries that already name a fix are left alone.
 To file one entry now, whatever its Fix says (the dashboard's **File ticket**):
 
 ```bash
-bun "$RALPH_HOME/findings.ts" file <slug> --scope project|harness
+bun "$RALPH_HOME/review/findings.ts" file <slug> --scope project|harness
 ```
 
 It rewrites the entry's Fix to `no issue yet — <what it said>` and publishes
@@ -4163,7 +4163,7 @@ GitHub refused the issue, which leaves the entry queued for reconciliation.
 
 ## Compare arms on merged work
 
-`experiments.ts eval <plan>` replays merged work against several **arms** and
+`evals/experiments.ts eval <plan>` replays merged work against several **arms** and
 compares them. Each arm runs one real coder iteration in a trial sandbox from
 the work's merge-base, the same way a backtest trial does (below): the frozen
 ticket, the simulated Revisión Claude review rounds up to the real cap, and a
@@ -4173,9 +4173,9 @@ unblinded **analyst** says what to change. The merged PR is the **reference**,
 reported as arm `a`.
 
 ```bash
-bun "$RALPH_HOME/experiments.ts" eval plan.json --dry-run
-bun "$RALPH_HOME/experiments.ts" eval plan.json [--run-dir <dir>]
-bun "$RALPH_HOME/experiments.ts" eval plan.json --rescore [--run-dir <dir>]
+bun "$RALPH_HOME/evals/experiments.ts" eval plan.json --dry-run
+bun "$RALPH_HOME/evals/experiments.ts" eval plan.json [--run-dir <dir>]
+bun "$RALPH_HOME/evals/experiments.ts" eval plan.json --rescore [--run-dir <dir>]
 ```
 
 A plan with a `source` replays the PRs it names: the A/B on one PR.
@@ -4209,7 +4209,7 @@ A plan with a `source` replays the PRs it names: the A/B on one PR.
   dry run and the report say whose work it was.
 - A plan whose `source` is `{ "kind": "set", "tags": [...], "cases": [...] }`
   runs the project's test set (#854), the cases committed under
-  `evals/<project id>/` in ralph's repository (`evals-set.ts`). Both lists are
+  `evals/<project id>/` in ralph's repository (`evals/evals-set.ts`). Both lists are
   optional (at most 200 entries each): no list runs every active and
   saturated case, `tags` keeps a case carrying any of them, `cases` keeps only
   the listed ids. A retired case never runs, the source names no `repo` (each
@@ -4261,7 +4261,7 @@ A plan with a `source` replays the PRs it names: the A/B on one PR.
   guards nothing for that provider; with no reading at all the trial runs.
 
 A plan with `clerk` and `sample` instead of `source` is a clerk backtest;
-`experiments.ts backtest <config>` is the same command under its old name, so
+`evals/experiments.ts backtest <config>` is the same command under its old name, so
 existing configs and the nightly unit keep working.
 
 ### The judge panel and the analyst
@@ -4303,16 +4303,16 @@ whose answer does not parse, or whose call fails, abstains, and the rest still
 answer. The panel's ranking is each arm's mean place across the judges that
 answered; it fills the old `## Judge` section and the ledger.
 
-A Codex judge runs through `judge-codex.sh`: `codex exec` in bubblewrap over
+A Codex judge runs through `evals/judge-codex.sh`: `codex exec` in bubblewrap over
 an empty directory, with an in-memory Codex home holding only `auth.json`.
 Codex cannot run without a shell, and its read-only sandbox does not scope
 reads, so without bubblewrap a judge could read the scoring clone and tell the
 human's diff from the agents'. No `bwrap` or no `auth.json` is that judge
 abstaining, logged in `scoring-logs/judge-<name>.log`.
 
-An OpenCode judge runs the same way through `judge-opencode.sh`: bubblewrap
+An OpenCode judge runs the same way through `evals/judge-opencode.sh`: bubblewrap
 over an empty directory, with only OpenCode's `auth.json` mounted, under the
-deny-every-tool rails in `opencode-judge.jsonc`. Its `model` is
+deny-every-tool rails in `evals/opencode-judge.jsonc`. Its `model` is
 `provider/model`, as OpenCode names it; the config is refused without the
 `/`. Only an API-key credential judges: an OAuth one would refresh inside the
 sandbox and spend the host's token, so it abstains. An OpenCode judge that is
@@ -4338,14 +4338,14 @@ with theirs. The human's merged PRs are arm A, the live lineup is arm B, and an
 optional second lineup is arm C. Every arm's result is scored the same way and
 judged blind, and the batch ends with one summary table.
 
-`experiments.ts backtest` picks the batch a clerk backtest would replay: the
+`evals/experiments.ts backtest` picks the batch a clerk backtest would replay: the
 person tickets the clerk moved to the team board whose work merged as human
 PRs. `--dry-run` only prints that batch; without it the batch runs.
 
 ```bash
-bun "$RALPH_HOME/experiments.ts" backtest backtest.json --dry-run
-bun "$RALPH_HOME/experiments.ts" backtest backtest.json [--run-dir <dir>]
-bun "$RALPH_HOME/experiments.ts" backtest backtest.json --rescore [--run-dir <dir>]
+bun "$RALPH_HOME/evals/experiments.ts" backtest backtest.json --dry-run
+bun "$RALPH_HOME/evals/experiments.ts" backtest backtest.json [--run-dir <dir>]
+bun "$RALPH_HOME/evals/experiments.ts" backtest backtest.json --rescore [--run-dir <dir>]
 ```
 
 ```json
@@ -4447,7 +4447,7 @@ that set `relayEvalPatches` in its config (#825); without it the remote page
 shows no Patch link.
 
 The Evals tab's **Test set** screen (#856) lists the committed cases
-(`evals-set.ts view`) and adds, edits and retires them through `evals-set.ts
+(`evals/evals-set.ts view`) and adds, edits and retires them through `evals-set.ts
 add|edit|retire`, one commit each; both pages can do it, since the three
 writes are relayed commands. The remote store must know the new command
 kinds: run `dashboard/remote/migrations/20261119-eval-set-commands.sql` once,
@@ -4456,7 +4456,7 @@ A case's notes and reason reach the remote page only under
 `relayEvalPatches`; the local edit form reads them from a local-only route.
 
 **Attach check** (#857) gives a case with no objective grader an operator
-check: `evals-set.ts check --case <id> (--test <path> | --command <cmd>)`. A
+check: `evals/evals-set.ts check --case <id> (--test <path> | --command <cmd>)`. A
 `--test` path is read from the case's reference commit and run with
 `scoring.testCommand`; a `--command` runs at the tree's root, exit 0 passing.
 The CLI clones the source, runs the check on the case's base and on its
@@ -4470,7 +4470,7 @@ checkout when it is not the project's; `--timeout <seconds>` bounds each run
 well.
 
 The **Suggestions** screen (#858) ranks the project's last 200 merged PRs by
-how much the loops struggled on them (`evals-set.ts suggest`): a linked ticket
+how much the loops struggled on them (`evals/evals-set.ts suggest`): a linked ticket
 carrying a `<loop>-blocked` label or parked, a revert, review rounds past a
 threshold, a ci-doctor or pr-medic journal entry naming the PR, a slow
 claim-to-hand-off in the speed ledger, or a person finishing a ticket a loop
@@ -4508,8 +4508,8 @@ installed records no test names on the base, and its gates are judged by exit
 code as before. The trial keeps `gates.json`, `base-red.json` (the record)
 and `base-gates.log` under its scratch root. Scoring writes
 `scoring-logs/base-gates.log`, `a-gates.log` and `<arm>-gates.log`. Both run
-`bun base-red.ts record --gates <gates.json> --out <record>` for the base and
-`bun base-red.ts checks --gates <gates.json> --base-red <record>` for a head,
+`bun ci/base-red.ts record --gates <gates.json> --out <record>` for the base and
+`bun ci/base-red.ts checks --gates <gates.json> --base-red <record>` for a head,
 and either command can be run by hand to see how a gate is judged.
 
 A local Revisión Claude reviews each arm's first and
@@ -4652,7 +4652,7 @@ and each run card repeats its gap lines.
 ### Saturated cases (#860)
 
 A case every agent arm passed in each of its last N set runs no longer tells
-arms apart. `evals-set.ts view` flags it per row (`saturation`), and the Test
+arms apart. `evals/evals-set.ts view` flags it per row (`saturation`), and the Test
 set screen shows it **saturated**, suggested for retirement. N is
 `evalsSaturation.runs` (default 3). A run counts when it is a finished set run
 that graded the case; one run in the window that any arm did not pass clears
@@ -4661,8 +4661,8 @@ case when its objective result is `pass` (a pending check is not a pass), and
 a judge-only case when the panel ranked it at or above the reference.
 
 The flag only suggests. A case's stored status changes only through the
-operator: **Retire** (`evals-set.ts retire <id>`), or **Keep**
-(`evals-set.ts keep <id>`), which commits `keptAt` so only set runs started
+operator: **Retire** (`evals/evals-set.ts retire <id>`), or **Keep**
+(`evals/evals-set.ts keep <id>`), which commits `keptAt` so only set runs started
 after it count, and the case is flagged again only after N more full passes.
 Keep is a relayed command like the other writes; the remote store needs
 `dashboard/remote/migrations/20261119-eval-set-keep-command.sql` run once.
@@ -4672,7 +4672,7 @@ case wrong, **I disagree** on any Results case records which of two arms was
 better on one axis, and why:
 
 ```bash
-bun evals-set.ts calibrate --case <id> --arm <a> --arm <b> --axis <axis> --prefer <a|b> --reason "<why>" [--by <name>]
+bun evals/evals-set.ts calibrate --case <id> --arm <a> --arm <b> --axis <axis> --prefer <a|b> --reason "<why>" [--by <name>]
 ```
 
 The verdict is stored on the test-set case (`calibration`), in one commit,
@@ -4750,19 +4750,19 @@ two agent arms get no verdict.
 The inbox is a per-project queue of run plans waiting for the operator, kept
 in `.ralph/logs/experiments/inbox.json` beside the run directories. Each entry
 is a plan as the Run screen builds it, plus who recommended it (an `agent` or
-a `person`), why, and when. `evals-inbox.ts` reads and writes it:
+a `person`), why, and when. `evals/evals-inbox.ts` reads and writes it:
 
 ```bash
-bun evals-inbox.ts list
-bun evals-inbox.ts add --reason "<why>" [--by <name>] [--agent] < plan.json
-bun evals-inbox.ts start <id>
-bun evals-inbox.ts dismiss <id>
+bun evals/evals-inbox.ts list
+bun evals/evals-inbox.ts add --reason "<why>" [--by <name>] [--agent] < plan.json
+bun evals/evals-inbox.ts start <id>
+bun evals/evals-inbox.ts dismiss <id>
 ```
 
 `add` stores a plan only if it passes every check a start makes before it
 launches, and is refused in the plan parser's words otherwise. `start` takes
 the entry out of the inbox, then launches its plan through the same function
-as the Run screen's Start (`startRun`, behind `experiments.ts start`). A
+as the Run screen's Start (`startRun`, behind `evals/experiments.ts start`). A
 second Start of the same entry, from the local or the remote page, finds
 nothing. A refused start puts the entry back. `dismiss`
 removes an entry without running it. Nothing starts an inbox run by itself:
@@ -4785,10 +4785,10 @@ analysis. It is not a roster role: it takes no claims, leases, labels or
 frontier. The operator picks a **goal**, `quality` or `cost`:
 
 ```bash
-bun evals-improve.ts propose --run <id> --goal quality|cost [--project <path>] [--model <id>] [--detach]
+bun evals/evals-improve.ts propose --run <id> --goal quality|cost [--project <path>] [--model <id>] [--detach]
 ```
 
-Its input is built by `improverInput` in `eval-improver.ts`, which is the
+Its input is built by `improverInput` in `evals/eval-improver.ts`, which is the
 overfitting guard. It takes field by field the analyst's improvements, the
 arms' configurations, the live lineup, the arms' own diffs, trial logs and
 review threads (title, priority, answer), the current text of every prompt
@@ -4859,7 +4859,7 @@ passes except the noise-floor ones (`objective-up`, `judge-within-floor`):
 the floor is measured on the whole set, so a few cases say nothing against it.
 A promising subset run earns exactly one full-set run in the inbox (same arms,
 scoring and repeats, `cases: []`), recommended by the agent `improver` the next
-time the proposals are read (`bun evals-proposals.ts list`, which the page and
+time the proposals are read (`bun evals/evals-proposals.ts list`, which the page and
 the bridge call); the proposal file records it as `full`, under a lock, so it
 is never recommended twice, and a dismissed one is not asked again. An
 unpromising subset run marks the proposal `failed` with the conditions that
@@ -4877,7 +4877,7 @@ verdict. The read is `GET /api/evals/proposals`, relayed as the
 A `passed` row has one action, **Open PR**. It is a command request
 (`POST /api/evals/proposals/open-pr {"proposal"}`, relayed as
 `eval-proposal-open-pr`), and the machine runs
-`bun evals-proposals.ts open-pr <prop-id>`, which:
+`bun evals/evals-proposals.ts open-pr <prop-id>`, which:
 
 - recomputes the proposal's status from its runs and refuses anything but
   `passed`, so a stale or forged page cannot open a PR;
@@ -4917,11 +4917,11 @@ that keep it from grading itself up. Five more kinds:
 The judges' and the analyst's opening instructions live in
 `eval-prompts/judge.md` and `eval-prompts/analyst.md`. Every scoring pass reads
 them, so a file there changes all judging. When a file is missing or empty, the
-text built into `eval-panel.ts` and `eval-analyst.ts` is used, which is the
+text built into `evals/eval-panel.ts` and `evals/eval-analyst.ts` is used, which is the
 normal case.
 
 A **prompt proposal** queues no subset run. Instead,
-`bun evals-proposals.ts rejudge <prop-id>` scores the run the improver read
+`bun evals/evals-proposals.ts rejudge <prop-id>` scores the run the improver read
 twice, in scratch copies (the source run is never written), on the cases that
 carry calibration verdicts: once with the current instructions and once with
 the proposed ones. It passes only when judge accuracy against the operators'
@@ -4955,16 +4955,16 @@ no content and no Confirm.
 
 ## Keep the backtest results
 
-`backtest-ledger.ts` keeps one permanent record per clerk project on this
+`backtest/backtest-ledger.ts` keeps one permanent record per clerk project on this
 repository's `main`: `backtests/<project>/RESULTS.md`, rendered from
 `ledger.jsonl` beside it. It publishes under the journal's lock and worktree.
 
 ```bash
-bun "$RALPH_HOME/backtest-ledger.ts" nightly backtest.json
-bun "$RALPH_HOME/backtest-ledger.ts" record <run-dir> --project-id <id>
+bun "$RALPH_HOME/backtest/backtest-ledger.ts" nightly backtest.json
+bun "$RALPH_HOME/backtest/backtest-ledger.ts" record <run-dir> --project-id <id>
 ```
 
-`nightly` takes the same config as `experiments.ts backtest`. It reads the
+`nightly` takes the same config as `evals/experiments.ts backtest`. It reads the
 ledger from a freshly fetched `origin/main`, samples only tickets the ledger
 does not hold and whose human PRs it does not name, runs them in
 `.ralph/logs/experiments/nightly-<day>` and records them. `sample.cap` is how

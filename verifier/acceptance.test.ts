@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { VerifierRules } from "../project-config";
+import type { VerifierRules } from "../loop/project-config";
 import { NO_SQL, run, type AcceptanceDeps, type BrowserDriver, type BrowserSession, type SqlSession } from "./acceptance";
 
 const roots: string[] = [];

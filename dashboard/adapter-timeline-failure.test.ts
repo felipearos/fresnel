@@ -205,10 +205,10 @@ describe("runner failures through the adapter", () => {
   });
 
   it("reads failures and the timeline without writing: status and --json only", () => {
-    expect(COMMAND_SURFACE.timeline).toEqual({ contract: "timeline", script: "timeline.ts", args: ["--json"] });
+    expect(COMMAND_SURFACE.timeline).toEqual({ contract: "timeline", script: "loop/timeline.ts", args: ["--json"] });
     expect(COMMAND_SURFACE.runnerFailure).toEqual({
       contract: "runner-failure",
-      script: "runner-failure.ts",
+      script: "runners/runner-failure.ts",
       args: ["status", "--json"],
     });
   });

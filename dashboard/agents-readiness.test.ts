@@ -7,7 +7,7 @@
  * on demand: a worktree exactly one commit behind, a `models.json` that falls
  * back to a project block, a Jav config with `default` and nothing else, a
  * role that can only be read off an open roster PR's branch. The HTTP test
- * covers the routes against the real `preflight.ts` and `project-config.ts`.
+ * covers the routes against the real `loop/preflight.ts` and `loop/project-config.ts`.
  *
  * The fake answers by argv, so a test says what a command returned and not how
  * the adapter spelled it.
@@ -158,7 +158,7 @@ function deps(answers: Answers, clock: { at: number } = { at: 0 }): { deps: Agen
     hasNodeModules: () => answers.nodeModules ?? true,
     readWorktreeSetup: () => answers.setup ?? null,
     readGuide: () =>
-      answers.guide === null ? { ok: false, why: "/cli/adding-an-agent.md could not be read: ENOENT" } : { ok: true, value: answers.guide ?? "# Adding a new agent (loop)\n" },
+      answers.guide === null ? { ok: false, why: "/cli/docs/adding-an-agent.md could not be read: ENOENT" } : { ok: true, value: answers.guide ?? "# Adding a new agent (loop)\n" },
     readProjectFile: () => ({ ok: false, missing: true, why: "not read in these tests" }),
     renderPrompt: async () => ({ ok: false, why: "not rendered in these tests" }),
   } as unknown as AgentsDeps["agents"];
@@ -512,7 +512,7 @@ describe("the preflight item, on its own route", () => {
 
     const { deps: denied } = deps({
       config: { "@work": CONFIG, "origin/main": onBase },
-      // `preflight.ts`'s real shape, not a flat one invented here: a fake
+      // `loop/preflight.ts`'s real shape, not a flat one invented here: a fake
       // that disagrees with the CLI is a second copy of its contract.
       preflight: {
         verdict: "denied",
@@ -589,6 +589,6 @@ describe("the guide view", () => {
     const { deps: fake } = deps({ config: { "@work": CONFIG, "origin/main": onBase }, guide: null });
     const view = await agentGuide(fake);
     expect(view.markdown).toBe("");
-    expect(view.problem).toContain("adding-an-agent.md");
+    expect(view.problem).toContain("docs/adding-an-agent.md");
   });
 });

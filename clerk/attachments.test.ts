@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, type ClerkMode, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, type ClerkMode, type ClerkRules } from "../loop/project-config";
 import { RETRY_FIRST_MS, backfill, queueAttachments, reportsOnTicket, retryDelayMs, tsOfPermalink, RETRY_MAX_MS } from "./attachments";
 import { batchView } from "./batch";
 import { INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";

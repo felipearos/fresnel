@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { judgeCi, parseSnapshot, relevantChecks } from "../pr-wait";
+import { judgeCi, parseSnapshot, relevantChecks } from "../ci/pr-wait";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER } from "./merged";
 

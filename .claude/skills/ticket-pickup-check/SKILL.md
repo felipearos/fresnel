@@ -24,7 +24,7 @@ explains the answer from the ticket's own body and labels.
   If it does not, stop and ask which project checkout to run from.
 - **Harness**: `RALPH_HOME` if set, else `~/ralph`, else this checkout when it
   is the harness repository itself (it has `frontier/next.ts`). Use the first
-  that has `frontier/next.ts` and `tracker.ts`; if none has, stop and ask.
+  that has `frontier/next.ts` and `tracker/tracker.ts`; if none has, stop and ask.
 
 ## Never
 
@@ -32,7 +32,7 @@ explains the answer from the ticket's own body and labels.
   assigns every READY NOW ticket to the project owner, and the loops then
   treat those tickets as taken by a human and skip them.
 - Never use `--take-one`: that is a loop's claim, and it labels the ticket.
-- Never call `gh issue`. Issue reads go through `tracker.ts` (house rule 2),
+- Never call `gh issue`. Issue reads go through `tracker/tracker.ts` (house rule 2),
   so the same check works on GitHub, Linear and Jira projects.
 - Never change the ticket. Report what should change; the person decides.
 
@@ -49,7 +49,7 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
 1. **Read the ticket through the tracker.**
 
    ```bash
-   bun "$H/tracker.ts" view "$N" --json > "$OUT/issue.json"; echo "exit $?"
+   bun "$H/tracker/tracker.ts" view "$N" --json > "$OUT/issue.json"; echo "exit $?"
    jq '{number,title,state,labels,assignees,pullRequests}' "$OUT/issue.json"
    ```
 
@@ -73,7 +73,7 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
      `RALPH_TRIAGE_SPLIT_CRITERIA` (default 8), or the body naming at least
      `RALPH_TRIAGE_SPLIT_SURFACES` (default 3) of web/mobile/api/db.
    - `## Blocked by` and `## Parent`: first get the reference form with
-     `bun "$H/tracker.ts" ref "$N"`. On GitHub (`#N`) the frontier reads
+     `bun "$H/tracker/tracker.ts" ref "$N"`. On GitHub (`#N`) the frontier reads
      every `#<n>` under those headings as an issue of THIS repository -
      including the number in `owner/other-repo#<n>`. On Linear or Jira
      (`KEY-N`) it reads only `KEY-<n>`: a bare `#<n>` there is ignored, so
@@ -84,7 +84,7 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
 
      ```bash
      for ref in <each n>; do
-       if bun "$H/tracker.ts" view "$ref" --json > "$OUT/ref-$ref.json" 2> "$OUT/ref-$ref.err"; then
+       if bun "$H/tracker/tracker.ts" view "$ref" --json > "$OUT/ref-$ref.json" 2> "$OUT/ref-$ref.err"; then
          printf '#%s ' "$ref"; jq -c '{state, title}' "$OUT/ref-$ref.json"
        else
          printf '#%s lookup failed: ' "$ref"; head -c 200 "$OUT/ref-$ref.err"; echo
@@ -115,11 +115,11 @@ OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
      fence: a ticket carrying it AND `ready-for-agent` can still be offered.
      Report the pair as a conflict and take the verdict from step 4.
    - An assignee reads as "a human has this": loops skip assigned tickets.
-   - Difficulty routing: `bun "$H/jav.ts" --json | jq '.config | {enabled, labels}'`.
+   - Difficulty routing: `bun "$H/models/jav.ts" --json | jq '.config | {enabled, labels}'`.
      If `enabled` is true, a loop is offered the ticket only if it carries a
      label on that loop's route, or carries none of `labels` at all but one
      of the exempt labels `priority:urgent`, `ci-health` or `learning-fix`
-     (`ROUTING_EXEMPT_LABELS` in `jav.ts`).
+     (`ROUTING_EXEMPT_LABELS` in `models/jav.ts`).
    - Scope fence: `git fetch -q origin && git show "origin/$(jq -r '.baseBranch // "main"' .ralph/config.json):$(jq -r '.plan // ".ralph/plan.md"' .ralph/config.json)" | grep -n "#$N\b"`.
      A hit under `## Out of scope` means no loop will ever take it.
 

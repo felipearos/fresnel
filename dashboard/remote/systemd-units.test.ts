@@ -13,8 +13,8 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSyn
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { scratchDir } from "../../test-scratch";
-import { subprocessSuite } from "../../test-timeouts";
+import { scratchDir } from "../../test-support/test-scratch";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("runs install-units.sh and systemd-analyze");
 

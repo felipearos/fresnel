@@ -87,7 +87,7 @@ import type { RecordsAdapter } from "./records-adapter";
  */
 export const RECONCILE_SURFACE = {
   push: {
-    script: "push-notification.ts",
+    script: "loop/push-notification.ts",
     args: ["push"],
     kinds: {
       restarted: "loop-restarted",

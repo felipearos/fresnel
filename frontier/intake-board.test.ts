@@ -16,7 +16,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { javLabelsFor, type JavConfig } from "../jav";
+import { javLabelsFor, type JavConfig } from "../models/jav";
 import { createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
 import {
   buildTickets,

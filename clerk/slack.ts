@@ -17,7 +17,7 @@
  *   loop with the remedy and a notification instead of retrying forever.
  *
  * The token is `RALPH_CLERK_SLACK_TOKEN`, a bot token (`xoxb-…`) of a Slack app
- * made for the clerk. It is a `gate` secret (`roles.ts`): the supervisor hands
+ * made for the clerk. It is a `gate` secret (`roles/roles.ts`): the supervisor hands
  * it to the clerk's gate alone, after `--check-token` has proved it, and no
  * model session ever holds it. Nothing here prints it.
  *
@@ -30,8 +30,8 @@
 import { createWriteStream } from "node:fs";
 import { once } from "node:events";
 
-import { projectRoot } from "../paths";
-import { clerkRules, loadProjectConfig, type ClerkMode } from "../project-config";
+import { projectRoot } from "../loop/paths";
+import { clerkRules, loadProjectConfig, type ClerkMode } from "../loop/project-config";
 
 /** The Web API's base. */
 export const SLACK_API = "https://slack.com/api";

@@ -11,7 +11,7 @@
  * write is either recorded in `watch.reported` the moment it lands or guarded
  * by a marker the next run finds on the tracker; a retry does only the rest.
  */
-import type { PushInput } from "../push-notification";
+import type { PushInput } from "../loop/push-notification";
 import type { Tracker } from "../tracker/types";
 import { actRevert, type ActDeps } from "./act";
 import type { AcceptanceResult } from "./verdict";

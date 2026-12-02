@@ -2,7 +2,7 @@ import { chmodSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { scratchDir } from "../test-scratch";
+import { scratchDir } from "../test-support/test-scratch";
 
 import { credentialPath, readCredential, writeCredential } from "./credentials";
 

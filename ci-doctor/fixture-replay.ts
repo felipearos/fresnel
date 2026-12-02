@@ -17,8 +17,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { API, type Fetcher } from "../bk-log";
-import { RALPH_HOME } from "../paths";
+import { API, type Fetcher } from "../ci/bk-log";
+import { RALPH_HOME } from "../loop/paths";
 import { gitIn, type ApiBuild, type GitRun } from "./scan";
 
 export const FIXTURE_DIR = join(RALPH_HOME, "fixtures", "ci-doctor");

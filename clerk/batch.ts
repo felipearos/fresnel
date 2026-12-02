@@ -19,8 +19,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { projectRoot } from "../paths";
-import { clerkRules, loadProjectConfig } from "../project-config";
+import { projectRoot } from "../loop/paths";
+import { clerkRules, loadProjectConfig } from "../loop/project-config";
 import { planPath, validatePlan, type BatchReport } from "./plan";
 import { localCopies } from "./readable";
 import { clerkStorePath, readClerkStore, type Batch } from "./store";

@@ -3,7 +3,7 @@
  * The pr-medic's intake gate — block until one of the operator's pull requests
  * is red, ready and the medic's to take, then claim it and hand it over.
  *
- * Same contract as `frontier-gate.ts` and `ci-doctor/gate.ts`, and for their
+ * Same contract as `frontier/frontier-gate.ts` and `ci-doctor/gate.ts`, and for their
  * reason: a supervisor that spawns an iteration to be told every operator PR is
  * green, a draft or somebody else's burns a whole fresh-context turn. So this
  * file answers the question without a model, and hands over at most one PR.
@@ -66,18 +66,18 @@ import {
   sleepInSlices,
   supervisorGone,
   supervisorPidFrom,
-} from "../frontier-gate";
-import { hasPendingControl } from "../control-inbox";
-import { projectRoot } from "../paths";
-import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../project-config";
-import { parseCheck, relevantChecks, type Check } from "../pr-wait";
-import { roleDescriptor } from "../roles";
+} from "../frontier/frontier-gate";
+import { hasPendingControl } from "../loop/control-inbox";
+import { projectRoot } from "../loop/paths";
+import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../loop/project-config";
+import { parseCheck, relevantChecks, type Check } from "../ci/pr-wait";
+import { roleDescriptor } from "../roles/roles";
 import { ghRunner, jittered, retryDepsFrom, throttleWaitSeconds, type Gh, type Ran } from "../ci-doctor/gate";
 import { affordable, due, ledgerAt, ledgerOf, spend, type Cadence } from "../ci-doctor/gh-budget";
 import { headRetried, retryHead, type HeadRetryResult, type HeadTarget } from "../ci-doctor/retry";
 import { readStore, storePathFromGit, withStore, type GhLedger } from "../ci-doctor/store";
-import { leaseBlocksClaim, leasePathFromGit, leaseStatus, readLeaseStore } from "../claim-lease";
-import type { UnattendedLoop } from "../loop-state";
+import { leaseBlocksClaim, leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-lease";
+import type { UnattendedLoop } from "../loop/loop-state";
 import {
   adoptComment,
   adoptIdentityFrom,
@@ -190,7 +190,7 @@ export const agentOwner = (branch: string, loops: readonly string[]): string | n
 /**
  * Does a `prMedic.branches` glob match this branch? The executor guard's
  * matcher, because the config validates the globs in that dialect
- * (`project-config.ts`'s `segmentGlob` is pinned to it) and the push fence
+ * (`loop/project-config.ts`'s `segmentGlob` is pinned to it) and the push fence
  * matches with it too: a gate that read a glob one way and a fence another
  * would hand the fence a PR it then refuses.
  */
@@ -199,7 +199,7 @@ export const operatorBranch = (branch: string, globs: readonly string[]): boolea
 
 /**
  * The required checks on the head commit that are red, and the ones that have
- * not finished. `pr-wait.ts`'s reading, so a PR this gate calls red is one
+ * not finished. `ci/pr-wait.ts`'s reading, so a PR this gate calls red is one
  * `AWAIT_PR … ci` would call red: a required check that has not reported yet is
  * pending, and with no `requiredChecks` every check counts.
  */
@@ -643,7 +643,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   } else if (held !== null && named !== undefined && named.isDraft) {
     // An adoption turned into a draft: `assess` skips every draft, so no
     // iteration would ever drop this claim, and its `-wip` is what keeps the
-    // returning owner off its own branch (`frontier-gate.ts`'s `adoptedBy`).
+    // returning owner off its own branch (`frontier/frontier-gate.ts`'s `adoptedBy`).
     // The draft is the operator's call; the medic lets go of it.
     if (deps.dryRun === true) {
       notes.push(`#${named.number} is a draft — would release the adoption`);
@@ -861,7 +861,7 @@ export function waitingLine(
   return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
 }
 
-/** From the role descriptor, as the doctor's is: `roles.ts` says how long a role's gate waits. */
+/** From the role descriptor, as the doctor's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("pr-medic").pollSeconds;
 
 export function pollSeconds(argv: string | undefined): number {

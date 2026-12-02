@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { CLERK_DEFAULTS, CLERK_JIRA_DEFAULTS, type ClerkRules } from "../project-config";
+import { CLERK_DEFAULTS, CLERK_JIRA_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { intakeMarker } from "../triage/handoff";
 import {
   CONFIRM_PER_POLL,

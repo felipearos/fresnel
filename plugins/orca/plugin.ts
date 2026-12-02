@@ -27,8 +27,8 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { projectRoot } from "../../paths";
-import type { PluginEvent } from "../../plugins";
+import { projectRoot } from "../../loop/paths";
+import type { PluginEvent } from "../plugins";
 import { BINDING_VERBS, readAdapterBindingIdentity, readOrcaConsumerBinding, reconcileOrcaConsumerBinding } from "./binding";
 import { invokeOrca } from "./cli";
 import { contextFrom, doctor } from "./doctor";
@@ -84,7 +84,7 @@ function onEvent(root: string, events: PluginEvent[]): Answer {
 
 /**
  * Bind the observer's terminal to the loop's Run, so it can consume the
- * mailbox. Offered by `observe.ts` as an `observer` event from inside the
+ * mailbox. Offered by `loop/observe.ts` as an `observer` event from inside the
  * observer's own pane, whose `ORCA_TERMINAL_HANDLE` is the one to bind.
  */
 function bindObserver(root: string, run: string): void {

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { KPI_REPORT_DEFAULTS, clerkRules, loadProjectConfig, type KpiReportRules } from "../project-config";
+import { KPI_REPORT_DEFAULTS, clerkRules, loadProjectConfig, type KpiReportRules } from "../loop/project-config";
 import { fakeSlack, type FakeSlack } from "./fakes";
 import {
   buildKpi,

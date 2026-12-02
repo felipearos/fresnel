@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { PushInput } from "../push-notification";
+import type { PushInput } from "../loop/push-notification";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { READY_LABEL as FRONTIER_READY_LABEL, URGENT_LABEL as FRONTIER_URGENT_LABEL } from "../frontier/next-tasks";
 import { chainFromBody, chainFromRevertComment, fixMarker, READY_LABEL, reportWatch, revertedLine, URGENT_LABEL, type ReportDeps } from "./report";

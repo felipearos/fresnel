@@ -16,7 +16,7 @@ directory. The harness itself carries no project-specific knowledge.
 ## The crew
 
 Each loop on a project's roster holds one role, and a role is the one place its
-behaviour is declared ([`roles.ts`](roles.ts)).
+behaviour is declared ([`roles/roles.ts`](roles/roles.ts)).
 
 | Role | Does | Never does |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ The cards are a snapshot taken on 1 December 2026, rendered from
 ## Not tied to one model or tool
 
 Every stage (orchestrator, executor, mapper and three review axes) picks its own
-runner and model in [`models.json`](models.json): Claude Code and Codex for
+runner and model in [`models.json`](models/models.json): Claude Code and Codex for
 every stage, and OpenCode for the executor. Tickets can be routed to loops by
 difficulty label ([Jav](docs/operations.md#jav-difficulty-routing)). Issues
 can live in GitHub, Linear or Jira, behind one `Tracker` interface
@@ -123,7 +123,7 @@ repository, the Claude Code CLI (or Codex) signed in, and a project worktree.
 
 [`docs/operations.md`](docs/operations.md#per-project-setup) covers every
 config field, secrets (Doppler or a dotenv file), required checks, and
-recovery. [`adding-an-agent.md`](adding-an-agent.md) walks through adding a
+recovery. [`docs/adding-an-agent.md`](docs/adding-an-agent.md) walks through adding a
 loop in any role.
 
 Optional services, each needing its own account: Buildkite or GitHub Actions
@@ -143,7 +143,7 @@ Optional services, each needing its own account: Buildkite or GitHub Actions
 | --- | --- |
 | [`docs/operations.md`](docs/operations.md) | The operations manual: setup, roles, commands, recovery |
 | [`AGENTS.md`](AGENTS.md) | Where things live, house rules and rules for changes; read before editing |
-| [`adding-an-agent.md`](adding-an-agent.md) | Adding a loop in any role |
+| [`docs/adding-an-agent.md`](docs/adding-an-agent.md) | Adding a loop in any role |
 | [`dashboard/README.md`](dashboard/README.md) | The operator dashboard |
 | [`lineup/README.md`](lineup/README.md) | The lineup editor for `models.json` |
 | [`journal/README.md`](journal/README.md), [`learnings/README.md`](learnings/README.md) | What every iteration records, and how recurring findings become fixes |

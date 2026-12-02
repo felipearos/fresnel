@@ -1,12 +1,12 @@
 /**
  * Jav's runtime adapter: reads and saves one project's block of the harness's
- * `jav.json` by running `jav.ts` for that project, never by importing it — the
- * same process boundary the lineup editor keeps with `models.ts`. The project
+ * `jav.json` by running `models/jav.ts` for that project, never by importing it — the
+ * same process boundary the lineup editor keeps with `models/models.ts`. The project
  * travels as `RALPH_PROJECT` (its root, whose config names its roster) and
  * `RALPH_PROJECT_ID` (the key its block is under).
  *
  * Two argv shapes and nothing else: `--json` to read, `--save` with the
- * candidate on stdin to validate-then-write. Validation is `jav.ts`'s; this
+ * candidate on stdin to validate-then-write. Validation is `models/jav.ts`'s; this
  * file only narrows what it prints. The read goes through the CLI read
  * (`cli-read.ts`) over an injected `Executor`. The save runs the same executor
  * directly: the CLI read is for reads, and the closed surface list built from
@@ -19,8 +19,8 @@ import type { JavConfigView, JavSaveResult, JavView } from "./contracts";
 import { createProcessExecutor, guarded, type Executor } from "./executor";
 
 export const JAV_SURFACE = {
-  read: { script: "jav.ts", args: ["--json"] },
-  save: { script: "jav.ts", args: ["--save"] },
+  read: { script: "models/jav.ts", args: ["--json"] },
+  save: { script: "models/jav.ts", args: ["--save"] },
 } as const;
 
 export class JavError extends Error {

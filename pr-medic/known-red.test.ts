@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Build, Digest } from "../bk-log";
+import type { Build, Digest } from "../ci/bk-log";
 import { emptyStore, withStore, type Case, type CiHealthStore } from "../ci-doctor/store";
 import { confirmedFlake, infraOnBuild, judgeBuild, readKnownRed, type BuildkiteReads, type KnownDeps } from "./known-red";
 
@@ -98,7 +98,7 @@ describe("judgeBuild", () => {
         }),
       });
     expect(judgeBuild(HEAD, build, jobs, infra(4821), null)).toMatchObject({ kind: "known" });
-    // Open somewhere else is what `bk-log.ts` prints, and not enough to decide on.
+    // Open somewhere else is what `ci/bk-log.ts` prints, and not enough to decide on.
     expect(judgeBuild(HEAD, build, jobs, infra(4000), null).kind).toBe("unknown");
     expect(judgeBuild(HEAD, build, jobs, infra(4821, { state: "fixed" }), null).kind).toBe("unknown");
     expect(

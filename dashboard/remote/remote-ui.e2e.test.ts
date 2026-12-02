@@ -23,7 +23,7 @@ import type { JavView, ProjectPromptsView, ProjectSettingsView } from "../contra
 import { SNAPSHOT_SCHEMA } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
-import { subprocessSuite } from "../../test-timeouts";
+import { subprocessSuite } from "../../test-support/test-timeouts";
 
 subprocessSuite("starts the remote preview (a design preview, PGlite and the remote handler) and a headless chromium", 90_000);
 

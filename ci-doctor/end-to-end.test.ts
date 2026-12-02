@@ -18,7 +18,7 @@
  * Two limits, stated so nothing here reads as more than it is.
  *
  * **The gate runs in-process.** `ci-doctor/gate.ts` cannot be driven as a
- * subprocess against a fake Buildkite: `bk-log.ts`'s `API` is a module
+ * subprocess against a fake Buildkite: `ci/bk-log.ts`'s `API` is a module
  * constant, its fetcher is a constructor argument, and `poll` short-circuits on
  * a failed scan before it decides anything. So `poll()` is called directly with
  * an injected `scan` that seeds the store, exactly as `ci-doctor/gate-poll.test.ts`
@@ -51,11 +51,11 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { writeProjectConfig } from "../dashboard/fixtures";
-import { provenance, shepherdable } from "../frontier-gate";
+import { provenance, shepherdable } from "../frontier/frontier-gate";
 import { buildTickets, classify, roleUnits, type RawIssue } from "../frontier/next-tasks";
-import { requiredLabelsFor } from "../preflight";
-import { parseProjectConfig, rosterEntries, validateProjectConfig } from "../project-config";
-import { subprocessSuite } from "../test-timeouts";
+import { requiredLabelsFor } from "../loop/preflight";
+import { parseProjectConfig, rosterEntries, validateProjectConfig } from "../loop/project-config";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { noCache, poll, type Gh, type PollDeps, type Ran } from "./gate";
 import { DEFAULT_FIX_SCOPE, DEFAULT_NEVER_TOUCH } from "../executor-guard/diff-guard";
 import { neverTouchOf } from "./revert";
@@ -129,7 +129,7 @@ const script = (path: string, body: string): void => {
 };
 
 function fixture(): Fixture {
-  // Resolved, because `paths.ts` normalises `RALPH_PROJECT` through
+  // Resolved, because `loop/paths.ts` normalises `RALPH_PROJECT` through
   // `realpathSync` while the fake `git` answers `pwd -P`: an unresolved root
   // would be two strings for one directory on any host whose `TMPDIR` is a
   // symlink.
@@ -393,7 +393,7 @@ describe("a confirmed flake, from the gate's verdict to a claimed ci-health issu
     // triple from the loop's NAME (`next-tasks.ts:184-192`) and the role
     // vocabulary from the ci-doctor descriptor (`roles.ts:567`).
     //
-    // `preflight.test.ts` already covers `roleLabels` and a doctor's whole
+    // `loop/preflight.test.ts` already covers `roleLabels` and a doctor's whole
     // preflight, so this is not new proof of the function — it is the list
     // written down where the onboarding can be read off it. The roster comes
     // out of the fixture's own config for provenance, not for effect:
@@ -415,7 +415,7 @@ describe("a confirmed flake, from the gate's verdict to a claimed ci-health issu
     // `provenance()` — a regex built from the project's roster — is what reads
     // it back. A stamp no gate recognises leaves a green pull request unread
     // for ever, and either half can be reworded on its own.
-    const rendered = repo.cli("models.ts", ["--render-prompt", "--role", "ci-doctor"]);
+    const rendered = repo.cli("models/models.ts", ["--render-prompt", "--role", "ci-doctor"]);
     expect(rendered.status, rendered.stderr).toBe(0);
     const template = rendered.stdout.split("\n").find((line) => line.includes("🤖") && line.includes("loop — run"));
     expect(template, "the rendered ci-doctor prompt no longer asks for a provenance line").toBeDefined();
@@ -453,11 +453,11 @@ describe("a confirmed flake, from the gate's verdict to a claimed ci-health issu
     // `**Case:**` line. Both are the MODEL's steps — no CLI performs them, and
     // nothing in the repo parses a journal — so the only honest check is that
     // the prompt this fixture's doc loop renders still asks for them.
-    // `prompt-render.test.ts` owns the generic render; what is proved here is
+    // `prompts/prompt-render.test.ts` owns the generic render; what is proved here is
     // that the chain reaches a doc loop in a project whose roster was written
     // by `writeProjectConfig`. "Merged" is the one clause nothing here can
     // reach at all.
-    const run = repo.cli("models.ts", ["--render-prompt", "--role", "ci-doctor"]);
+    const run = repo.cli("models/models.ts", ["--render-prompt", "--role", "ci-doctor"]);
     expect(run.status, run.stderr).toBe(0);
     const flat = run.stdout.replace(/\s+/g, " ");
     for (const needle of ["$RALPH_LOOP_NAME-done", "**Case:**"]) {
@@ -471,7 +471,7 @@ describe("a confirmed flake, from the gate's verdict to a claimed ci-health issu
     // nothing in the repo makes a doctor RUN it or parses a journal entry
     // afterwards. So the fence is that the prompt a doc loop renders still
     // names the verb and still asks for the reason.
-    const run = repo.cli("models.ts", ["--render-prompt", "--role", "ci-doctor"]);
+    const run = repo.cli("models/models.ts", ["--render-prompt", "--role", "ci-doctor"]);
     expect(run.status, run.stderr).toBe(0);
     const flat = run.stdout.replace(/\s+/g, " ");
     for (const needle of ['ci-doctor/case-issue.ts" reject', "--reason", "journal the rejection and its reason"]) {
@@ -690,7 +690,7 @@ describe("a regression nothing may revert, filed urgent and offered to a coder f
     const path = join(repo.project, ".ralph", "config.json");
     const config = { ...JSON.parse(readFileSync(path, "utf8")), ciDoctor: CI_DOCTOR_BLOCK };
     // The one part of step 1 this repository can judge without loggd: that the
-    // block the ticket dictates is one `project-config.ts` accepts. `retry`
+    // block the ticket dictates is one `loop/project-config.ts` accepts. `retry`
     // may be lowered and never raised, so 1/6 passing is also the check that
     // the prescribed figures are the ceiling rather than above it.
     expect(validateProjectConfig(config)).toEqual([]);
@@ -845,7 +845,7 @@ describe("a regression nothing may revert, filed urgent and offered to a coder f
     // carries no difficulty label and cannot — `ci-doctor/revert.ts` applies
     // `ci-health`, `ready-for-agent`, `bug` and `priority:urgent`, and the
     // doctor has no way to know whether reverting a culprit is easy work — so
-    // `routeByDifficulty` (`jav.ts`) exempts `priority:urgent` and `ci-health`
+    // `routeByDifficulty` (`models/jav.ts`) exempts `priority:urgent` and `ci-health`
     // from the filter rather than dropping them. Without that exemption the
     // whole lane is the lane no coder is offered, while the ordinary backlog
     // proceeds.

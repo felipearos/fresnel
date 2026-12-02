@@ -30,15 +30,15 @@ import {
   narrowValidation,
 } from "./adapter";
 import type { JsonObject, ResolvedLineup } from "./contracts";
-import { projectView } from "../lineup-editor";
+import { projectView } from "./lineup-editor";
 import { createHandler } from "./server";
 import { block, bunPath, cleanupFixtures, config, rootWith } from "./fixtures";
-import { subprocessSuite } from "../test-timeouts";
+import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs the lineup CLIs under bun");
 
 const RALPH_HOME = join(__dirname, "..");
-const CLI = join(RALPH_HOME, "models.ts");
+const CLI = join(RALPH_HOME, "models/models.ts");
 const BUN = bunPath();
 
 const scratchRoots: string[] = [];
@@ -73,13 +73,13 @@ const resolverRefusal = (path: string): string => {
 describe("the adapter's command surface", () => {
   it("is the models.ts flags, the harness catalogue and the model-updates report and answer", () => {
     expect(Object.values(COMMAND_SURFACE).map((spec) => `${spec.script} ${spec.flag}`).sort()).toEqual([
-      "harness-catalog.ts --json",
-      "model-updates.ts --answer",
-      "model-updates.ts --json",
-      "models.ts --json",
-      "models.ts --migrate",
-      "models.ts --schema",
-      "models.ts --validate",
+      "models/harness-catalog.ts --json",
+      "models/model-updates.ts --answer",
+      "models/model-updates.ts --json",
+      "models/models.ts --json",
+      "models/models.ts --migrate",
+      "models/models.ts --schema",
+      "models/models.ts --validate",
     ]);
   });
 });
@@ -147,7 +147,7 @@ describe("read", () => {
 
   it("surfaces the resolver's own restore guidance for a missing file", async () => {
     const root = rootWith();
-    rmSync(join(root, "models.json"));
+    rmSync(join(root, "models", "models.json"));
     const adapter = adapterFor([root]);
 
     await expect(adapter.read()).rejects.toThrow(LineupRefusedError);
@@ -159,11 +159,11 @@ describe("read", () => {
     // operator to the root whose file is missing, not the first or the harness.
     const good = rootWith();
     const missing = rootWith();
-    rmSync(join(missing, "models.json"));
+    rmSync(join(missing, "models", "models.json"));
     const adapter = adapterFor([good, missing]);
 
     await expect(adapter.read({ root: missing })).rejects.toThrow(
-      new RegExp(`git -C ${missing} checkout -- models.json`),
+      new RegExp(`git -C ${missing}/models checkout -- models.json`),
     );
   });
 
@@ -174,7 +174,7 @@ describe("read", () => {
     ["a file with no default block", '{ "$comment": ["only commentary"] }\n'],
   ])("surfaces the resolver's exact message for %s", async (_label, contents) => {
     const root = contents === null ? rootWith() : rootWith(contents);
-    const path = join(root, "models.json");
+    const path = join(root, "models", "models.json");
     if (contents === null) rmSync(path);
     const adapter = adapterFor([root]);
 
@@ -335,7 +335,7 @@ describe("preview", () => {
     async (loop) => {
       // `--list` reads only the harness's own file, so that file is the shared
       // subject: the preview resolves it as a candidate, `--list` off disk.
-      const live = JSON.parse(readFileSync(join(RALPH_HOME, "models.json"), "utf8")) as JsonObject;
+      const live = JSON.parse(readFileSync(join(RALPH_HOME, "models/models.json"), "utf8")) as JsonObject;
       const adapter = adapterFor([rootWith()]);
       // The candidate is loggd's view of the live file: its loop blocks, merged
       // back under loggd in the fixture root.
@@ -390,16 +390,16 @@ describe("save", () => {
     expect(saved).toEqual({ root, project: "loggd", loop: "ralph", valid: true, problems: [] });
     // A project's form edits that project's keys: its `default` becomes its
     // own, and the file's `default` — every other project's fallback — stays.
-    expect(JSON.parse(readFileSync(join(root, "models.json"), "utf8"))).toMatchObject({
+    expect(JSON.parse(readFileSync(join(root, "models", "models.json"), "utf8"))).toMatchObject({
       default: { executor: { model: "claude-sonnet-5" } },
       loggd: { default: { executor: { model: "claude-haiku-4-5" } } },
     });
-    expect(readFileSync(join(root, "models.json"), "utf8").endsWith("\n")).toBe(true);
+    expect(readFileSync(join(root, "models", "models.json"), "utf8").endsWith("\n")).toBe(true);
   });
 
   it("refuses an invalid candidate and leaves the file untouched", async () => {
     const root = rootWith();
-    const before = readFileSync(join(root, "models.json"), "utf8");
+    const before = readFileSync(join(root, "models", "models.json"), "utf8");
     const adapter = adapterFor([root]);
     const candidate = config();
     (candidate.default as JsonObject).orchestrator = { runner: "opencode", model: "gpt-5.6-terra" };
@@ -407,7 +407,7 @@ describe("save", () => {
     const saved = await adapter.save({ config: candidate });
     expect(saved.valid).toBe(false);
     expect(saved.problems.join("\n")).toMatch(/cannot run 'orchestrator'/);
-    expect(readFileSync(join(root, "models.json"), "utf8")).toBe(before);
+    expect(readFileSync(join(root, "models", "models.json"), "utf8")).toBe(before);
   });
 });
 
@@ -435,14 +435,14 @@ describe("one project's keys", () => {
 
   it("saves only the project's keys, whatever else the candidate carries", async () => {
     const root = keyedRoot();
-    const before = JSON.parse(readFileSync(join(root, "models.json"), "utf8")) as JsonObject;
+    const before = JSON.parse(readFileSync(join(root, "models", "models.json"), "utf8")) as JsonObject;
     const adapter = adapterFor([root]);
     const view = (await adapter.read({ project: "other", loop: "rafa" })).config;
     const edited = await adapter.edit({ project: "other", loop: "rafa", config: view, edit: { kind: "create" } });
     // A page cannot smuggle a write to another project through its candidate.
     const saved = await adapter.save({ project: "other", loop: "rafa", config: { ...edited.config, loggd: block() } });
     expect(saved.valid).toBe(true);
-    const after = JSON.parse(readFileSync(join(root, "models.json"), "utf8")) as JsonObject;
+    const after = JSON.parse(readFileSync(join(root, "models", "models.json"), "utf8")) as JsonObject;
     expect(after.loggd).toEqual(before.loggd);
     expect(after.default).toEqual(before.default);
     expect(Object.keys(after.other as JsonObject)).toEqual(["ralph", "rafa", "loggd"]);
@@ -486,7 +486,7 @@ describe("edit", () => {
 
   it("builds a complete block for a named loop and re-resolves it without writing", async () => {
     const root = rootWith();
-    const before = readFileSync(join(root, "models.json"), "utf8");
+    const before = readFileSync(join(root, "models", "models.json"), "utf8");
     const adapter = adapterFor([root]);
     const candidate = config();
 
@@ -504,7 +504,7 @@ describe("edit", () => {
     expect(edited.resolved?.stages.executor).toMatchObject({ model: "opencode-go/kimi-k3", source: "loop" });
     // The caller's candidate and the file are both untouched.
     expect(candidate).not.toHaveProperty("rafa");
-    expect(readFileSync(join(root, "models.json"), "utf8")).toBe(before);
+    expect(readFileSync(join(root, "models", "models.json"), "utf8")).toBe(before);
   });
 
   it("creates a block from default, and removes one back to default", async () => {
@@ -645,7 +645,7 @@ describe("the narrowers", () => {
  * A role the caller knows and the resolver does not (#147 AC 4).
  *
  * The adapter edits HARNESS checkouts, and a loop's role is declared in the
- * PROJECT's `.ralph/config.json`, so `models.ts` resolving from here cannot
+ * PROJECT's `.ralph/config.json`, so `models/models.ts` resolving from here cannot
  * name it and falls back to the coder's five stages. The dashboard HAS read
  * that roster, so it passes the role in — and that is the whole of the fix.
  */
@@ -826,7 +826,7 @@ describe("model updates (#851)", () => {
       "orchestrator:claude-opus-5-5",
       "executor:claude-sonnet-5-5",
     ]);
-    const file = JSON.parse(readFileSync(join(root, "models.json"), "utf8")) as {
+    const file = JSON.parse(readFileSync(join(root, "models", "models.json"), "utf8")) as {
       default: { orchestrator: { model: string } };
       loggd: Record<string, { orchestrator: { model: string } }>;
     };
