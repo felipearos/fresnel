@@ -6,7 +6,7 @@
  * iteration's real take-one. The iteration then comes back empty, and before
  * #118 that counted towards the halt that stops a loop for a human. These pin
  * the three answers `claimRace` gives, against the frontier's own claim fence,
- * with every read injected. `ralph.test.ts` pins what the supervisor does with
+ * with every read injected. `ralph-gate.test.ts` pins what the supervisor does with
  * each answer.
  */
 import { join, dirname } from "node:path";

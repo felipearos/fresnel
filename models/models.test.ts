@@ -2,7 +2,7 @@
 /**
  * The rules the model lineup resolves by.
  *
- * `ralph.test.ts` pins the supervisor's half — that it asks, refuses without
+ * `ralph-config.test.ts` pins the supervisor's half — that it asks, refuses without
  * an answer, and applies what it gets. This file pins the answer itself, and
  * the three rules that decide it:
  *

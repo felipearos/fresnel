@@ -104,7 +104,9 @@ folder by what it does; tests sit beside their sources.
   factory in the browser (`bun run dashboard:demo`, `bun run demo:build`).
   `lineup/` is the lineup editor for `models/models.json`.
 - `test-support/` — the suite's shared setup: `test-timeouts.ts`
-  (`subprocessSuite`), `test-workers.ts`, the temp-dir and logs guards;
+  (`subprocessSuite`), `test-workers.ts`, the temp-dir and logs guards,
+  `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
+  drive `ralph.sh` against);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
   Code Stop hook in `.claude/settings.json` (reminds an interactive session
@@ -174,7 +176,7 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 - No fixed sleeps where a predicate wait works; the worker count follows the
   host's free cores (`test-support/test-workers.ts`).
 - A wall-clock figure in a test is a floor: `toBeGreaterThanOrEqual(2)`, not
-  `toContain("after 2s")`. The startup-preflight test in `ralph.test.ts` pinned
+  `toContain("after 2s")`. The startup-preflight test in `ralph-preflight.test.ts` pinned
   "after 2s" and failed on the first GitHub-hosted run (#10); to pin an exact
   figure, inject the sleep the way `loop/backoff.test.ts` does.
 - Shared lifecycle changes need `end-to-end.test.ts`; prompt changes need
