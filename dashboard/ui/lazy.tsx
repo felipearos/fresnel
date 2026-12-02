@@ -38,26 +38,50 @@ function ChunkFailed() {
 }
 
 /**
+ * What a dialog or sheet shows when its chunk would not load twice running.
+ * It takes the dialog's place, which sits inline in a card or a rail, so like
+ * {@link DialogLoading} it floats in the corner, only while the dialog is
+ * open, and closes the way the dialog would.
+ */
+function DialogChunkFailed({ open, onOpenChange }: { open?: boolean; onOpenChange?: (open: boolean) => void }) {
+  if (!open) return null;
+  return (
+    <div role="alert" className="fixed right-4 bottom-4 z-50 max-w-sm rounded-md border border-destructive bg-background px-3 py-2 text-sm shadow-md">
+      <p className="font-medium text-destructive">This part of the dashboard did not load</p>
+      <p className="text-muted-foreground">The dashboard may have been updated since this page opened, or the connection dropped.</p>
+      <div className="mt-2 flex gap-2">
+        <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+          Reload
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => onOpenChange?.(false)}>
+          Close
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * A chunk that would not load. Without this, `React.lazy` throws the rejection
  * during render and keeps it, so one stale chunk name after a redeploy took
  * the whole route down until a full reload. The first failure reloads the
  * tab (the new document names the new chunks); a second one soon after is
- * shown in place ({@link chunkFailure}).
+ * shown in place, as `failed` ({@link chunkFailure}).
  */
-function recover(): Promise<{ default: ComponentType<object> }> {
+function recover(failed: ComponentType<object>): Promise<{ default: ComponentType<object> }> {
   let last: string | null = null;
   try {
     last = window.sessionStorage.getItem(CHUNK_RELOAD_KEY);
   } catch {
     // Storage blocked: decide as if this tab had not reloaded yet.
   }
-  if (chunkFailure(Date.now(), last) === "show") return Promise.resolve({ default: ChunkFailed });
+  if (chunkFailure(Date.now(), last) === "show") return Promise.resolve({ default: failed });
   try {
     window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
   } catch {
     // Without storage a second failure cannot be told apart, so show it now
     // rather than risk reloading in a loop.
-    return Promise.resolve({ default: ChunkFailed });
+    return Promise.resolve({ default: failed });
   }
   window.location.reload();
   // Stays suspended, showing the fallback, until the reload replaces the page.
@@ -73,9 +97,24 @@ export function lazyNamed<M extends Record<K, ComponentType<never>>, K extends k
   name: K,
   fallback: ReactNode = <ScreenLoading />,
 ): ComponentType<PropsOf<M[K]>> {
+  return lazyWith(load, name, fallback, ChunkFailed) as ComponentType<PropsOf<M[K]>>;
+}
+
+/** {@link lazyNamed}, showing `failed` when the chunk would not load twice running. */
+function lazyWith<M extends Record<K, ComponentType<never>>, K extends keyof M & string>(
+  load: () => Promise<M>,
+  name: K,
+  fallback: ReactNode,
+  failed: ComponentType<object>,
+): ComponentType<object> {
   // Typed loosely inside: the caller's props pass through untouched, and the
-  // signature below holds them to the exported component's own.
-  const Lazy = lazy(() => load().then((module) => ({ default: module[name] as unknown as ComponentType<object> }), recover));
+  // exported signatures hold them to the exported component's own.
+  const Lazy = lazy(() =>
+    load().then(
+      (module) => ({ default: module[name] as unknown as ComponentType<object> }),
+      () => recover(failed),
+    ),
+  );
   function Loaded(props: object) {
     return (
       <Suspense fallback={fallback}>
@@ -84,7 +123,7 @@ export function lazyNamed<M extends Record<K, ComponentType<never>>, K extends k
     );
   }
   Loaded.displayName = name;
-  return Loaded as ComponentType<PropsOf<M[K]>>;
+  return Loaded;
 }
 
 /**
@@ -109,7 +148,9 @@ export function lazyDialog<M extends Record<K, ComponentType<never>>, K extends 
   name: K,
   fallback: ReactNode = <DialogLoading />,
 ): ComponentType<PropsOf<M[K]> & { open: boolean }> {
-  const Loaded = lazyNamed(load, name, fallback) as ComponentType<{ open: boolean }>;
+  // A failure floats like the loading status and closes with the dialog,
+  // rather than a block alert left inline where the closed dialog sits.
+  const Loaded = lazyWith(load, name, fallback, DialogChunkFailed as ComponentType<object>) as ComponentType<{ open: boolean }>;
   function Dialog(props: { open: boolean }) {
     const [opened, setOpened] = useState(props.open);
     useEffect(() => {
