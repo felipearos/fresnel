@@ -12,7 +12,7 @@
  */
 import { loadProjectConfig, sentinelRules, type SentinelRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
-import { createPostHogReporter } from "../reporter/posthog";
+import { createPostHogReporter, READ_ONLY_SCOPES as POSTHOG_READ_SCOPES } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import type { Fetch, Reporter } from "../reporter/types";
 
@@ -54,7 +54,7 @@ const unproved = (name: string, why: string): CheckResult => ({
 /** Each token kind's variable, name, and the read-only scopes a refusal advises. */
 const KINDS: Record<TokenKind, { env: string; name: string; scopes: string }> = {
   sentry: { env: SENTRY_TOKEN_ENV, name: "Sentry", scopes: "project:read, event:read, org:read" },
-  posthog: { env: POSTHOG_TOKEN_ENV, name: "PostHog", scopes: "error_tracking:read, query:read, project:read" },
+  posthog: { env: POSTHOG_TOKEN_ENV, name: "PostHog", scopes: POSTHOG_READ_SCOPES },
 };
 
 /**

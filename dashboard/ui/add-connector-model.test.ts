@@ -197,7 +197,7 @@ describe("the PostHog form (#163)", () => {
     expect(postHogProblems({ ...good, project: "acme" }, { needsLoop: false }).project).toBe("Use the PostHog project id: digits only.");
     expect(postHogProblems({ ...good, project: "42a" }, { needsLoop: false }).project).toBeDefined();
     expect(postHogProblems({ ...good, host: "https://eu.posthog.com" }, { needsLoop: false })).toEqual({});
-    expect(postHogProblems({ ...good, host: "http://posthog.example.org:8000" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://posthog.example.org:8000" }, { needsLoop: false })).toEqual({});
     expect(postHogProblems({ ...good, host: "https://eu.posthog.com/project/4242" }, { needsLoop: false }).host).toBeDefined();
     expect(postHogProblems({ ...good, host: "ftp://eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
     expect(postHogProblems({ ...good, host: "eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();

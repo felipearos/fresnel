@@ -2249,9 +2249,9 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
 }
 
 /** A PostHog project id: digits only. */
-const POSTHOG_PROJECT_ID = /^[0-9]+$/;
+export const POSTHOG_PROJECT_ID = /^[0-9]+$/;
 
-/** A reporter host: an http(s) URL with nothing past the root path. The host store checks a typed one by the same rule. */
+/** A reporter host: an https URL with nothing past the root path. The host store checks a typed one by the same rule. */
 export function isReporterHost(value: unknown): boolean {
   if (typeof value !== "string") return false;
   let url: URL;
@@ -2260,7 +2260,8 @@ export function isReporterHost(value: unknown): boolean {
   } catch {
     return false;
   }
-  return (url.protocol === "https:" || url.protocol === "http:") && url.pathname === "/" && url.search === "" && url.hash === "";
+  // https only, no credentials: the host is where the key is sent.
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.pathname === "/" && url.search === "" && url.hash === "";
 }
 
 /** Every problem with a `sentinel` block, in document order. `loops` comes in raw, as for `verifierProblems`. */
@@ -2305,7 +2306,7 @@ function sentinelProblems(block: unknown, loops: unknown): string[] {
         problems.push(`'sentinel.reporter.project' must be a PostHog project id (digits); got ${JSON.stringify(reporter.project)}`);
       }
       if ("host" in reporter && !isReporterHost(reporter.host)) {
-        problems.push(`'sentinel.reporter.host' must be an http(s) URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(reporter.host)}`);
+        problems.push(`'sentinel.reporter.host' must be an https URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(reporter.host)}`);
       }
     } else {
       for (const key of ["org", "project"]) {
@@ -3298,17 +3299,17 @@ function connectBlock(text: string, kind: "verifier" | "sentinel", connection: u
   // A connection key that is an object on both sides is merged, not
   // replaced: the form sends `reporter: {kind, org, project}`, and dropping
   // the old block's `reporter.environment` would leave a sentinel kept in
-  // `mode: "act"` filing tickets from every environment. A reporter of
-  // another kind is replaced whole (#163): merging would carry Sentry's `org`
-  // into a PostHog reporter, or PostHog's `host` into a Sentry one, and its
-  // environment named another reporter's.
+  // `mode: "act"` filing tickets from every environment. The reporter keeps
+  // only that `environment` (#163): the form names the rest, and carrying an
+  // old `host` would point a new PostHog project at the old region, or carry
+  // Sentry's `org` into a PostHog reporter.
   const previous = (current ?? {}) as Record<string, unknown>;
-  const sameKind = (key: string, value: Record<string, unknown>, before: Record<string, unknown>): boolean =>
-    key !== "reporter" || (value.kind ?? "sentry") === (before.kind ?? "sentry");
   const merged = Object.fromEntries(
     Object.entries(connection).map(([key, value]) => {
       const before = previous[key];
-      return [key, isObject(value) && isObject(before) && sameKind(key, value, before) ? { ...before, ...value } : value];
+      if (!isObject(value) || !isObject(before)) return [key, value];
+      if (key !== "reporter") return [key, { ...before, ...value }];
+      return [key, { ...("environment" in before ? { environment: before.environment } : {}), ...value }];
     }),
   );
   const block = switchedOff ? { ...previous, ...merged, enabled: true } : connection;

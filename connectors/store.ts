@@ -28,7 +28,7 @@ import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, r
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { isReporterHost, loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
+import { isReporterHost, loadProjectConfig, POSTHOG_PROJECT_ID, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
 import type { Fetch } from "../reporter/types";
 import { checkToken, POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
@@ -249,9 +249,6 @@ type Verb = (typeof VERBS)[number];
 /** A Sentry org or project slug. */
 const SLUG = /^[a-z0-9_-]+$/;
 
-/** A PostHog project id: digits only, as the config takes it. */
-const POSTHOG_PROJECT_ID = /^[0-9]+$/;
-
 /** A Slack conversation id: a channel, a private group or a DM. A `#name` is not one, and the plugin posts by id. */
 const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
 
@@ -455,6 +452,8 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
   } catch (error) {
     ownProblem = `the project's config could not be read: ${firstLine(error)}`;
   }
+  const other = otherReporter(own, "sentry");
+  if (other !== null) return refused(other);
 
   let rules: SentinelRules;
   if (org !== undefined || project !== undefined) {
@@ -486,6 +485,25 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
   return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own, "sentry"), record: { token } };
 }
 
+/** PostHog Cloud US when absent, and a trailing slash ignored: `https://eu.posthog.com/` is the config's `https://eu.posthog.com`. */
+const POSTHOG_DEFAULT_HOST = "https://us.posthog.com";
+/**
+ * Why a key for `kind` is refused while an active sentinel reads the other
+ * reporter, or null. Its setup PR would be refused ("already set up"), so the
+ * key would sit on the host with nothing reading it and no card to remove it.
+ * A switched-off sentinel is not one: connecting re-enables it on the new kind.
+ */
+function otherReporter(own: SentinelRules | null, kind: ReporterKind): string | null {
+  if (own === null || !own.enabled || own.reporter.kind === kind) return null;
+  const names: Record<ReporterKind, string> = { sentry: "Sentry", posthog: "PostHog" };
+  return `the project's sentinel reads ${names[own.reporter.kind]}; disconnect ${names[own.reporter.kind]} first, then connect ${names[kind]}. Nothing was stored`;
+}
+
+function sameHost(a: string | null, b: string | null): boolean {
+  const norm = (host: string | null) => (host ?? POSTHOG_DEFAULT_HOST).replace(/\/+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
 async function checkPostHog(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
   const { token } = input;
   const project = input.project?.trim() === "" ? undefined : input.project?.trim();
@@ -500,16 +518,18 @@ async function checkPostHog(_projectId: string, input: Input, deps: StoreDeps): 
     ownProblem = `the project's config could not be read: ${firstLine(error)}`;
   }
   const configured = configuredFrom(own, "posthog");
+  const other = otherReporter(own, "posthog");
+  if (other !== null) return refused(other);
 
   let rules: SentinelRules;
   if (project !== undefined || host !== undefined) {
     if (project === undefined) return refused("name the PostHog 'project' when naming its 'host'");
     if (!POSTHOG_PROJECT_ID.test(project)) return refused("'project' must be a PostHog project id (digits)");
-    if (host !== undefined && !isReporterHost(host)) return refused("'host' must be an http(s) URL with no path, like 'https://eu.posthog.com'");
+    if (host !== undefined && !isReporterHost(host)) return refused("'host' must be an https URL with no path, like 'https://eu.posthog.com'");
     // A project that already reads PostHog is read where its config says: a
     // token proved against another project or host would be stored, reported
     // as set up, and then withheld by the loop's own check of the real one.
-    if (configured && (own!.reporter.project !== project || (own!.reporter.host ?? null) !== (host ?? null))) {
+    if (configured && (own!.reporter.project !== project || !sameHost(own!.reporter.host, host ?? null))) {
       const where = `project ${own!.reporter.project}${own!.reporter.host !== null ? ` on ${own!.reporter.host}` : ""}`;
       return refused(`the project's sentinel already reads PostHog ${where}; test the token against that, or change the config by hand`);
     }

@@ -255,7 +255,7 @@ export type PostHogField = keyof PostHogForm;
 const POSTHOG_PROJECT = /^[0-9]+$/;
 
 /**
- * Whether `host` is an http(s) URL with no path: a hand-kept copy of
+ * Whether `host` is an https URL with no path: a hand-kept copy of
  * `project-config.ts`'s `isReporterHost`, which the store and the config
  * check again (the page cannot import the harness).
  */
@@ -266,7 +266,7 @@ function reporterHost(host: string): boolean {
   } catch {
     return false;
   }
-  return (url.protocol === "https:" || url.protocol === "http:") && url.pathname === "/" && url.search === "" && url.hash === "";
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.pathname === "/" && url.search === "" && url.hash === "";
 }
 
 /** Each field's problem in plain words; the loop only when `needsLoop`, as for Sentry. An empty host is PostHog Cloud US. */
@@ -275,7 +275,7 @@ export function postHogProblems(form: PostHogForm, { needsLoop }: { needsLoop: b
   if (form.token.trim() === "") out.token = "Paste a PostHog personal API key.";
   if (!POSTHOG_PROJECT.test(form.project.trim())) out.project = "Use the PostHog project id: digits only.";
   const host = form.host.trim();
-  if (host !== "" && !reporterHost(host)) out.host = "Use an http(s) URL with no path, like https://eu.posthog.com, or leave it empty for PostHog Cloud US.";
+  if (host !== "" && !reporterHost(host)) out.host = "Use an https URL with no path, like https://eu.posthog.com, or leave it empty for PostHog Cloud US.";
   if (needsLoop && !LOOP_NAME_SHAPE.test(form.loop.trim())) out.loop = "Name the sentinel loop: one lowercase word (a-z, then a-z or 0-9).";
   return out;
 }

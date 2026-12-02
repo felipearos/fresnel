@@ -48,7 +48,7 @@ export const DEFAULT_POSTHOG_HOST = "https://us.posthog.com";
 /** One PostHog call's budget: a hung socket must not hang an unattended loop. */
 const CALL_TIMEOUT_MS = 20_000;
 const HOUR_MS = 3_600_000;
-const READ_ONLY_SCOPES = "error_tracking:read, query:read, project:read";
+export const READ_ONLY_SCOPES = "error_tracking:read, query:read, project:read";
 /**
  * The event property the environment filter reads. PostHog sets no
  * environment of its own, so it is the super property a project registers
@@ -201,7 +201,8 @@ function parseEvidence(issueId: string, properties: Record<string, unknown>): Ra
 const LATEST_EVENT_HOGQL = (withEnvironment: boolean): string =>
   [
     "SELECT properties, timestamp FROM events",
-    "WHERE event = '$exception' AND properties.$exception_issue_id = {issue_id}",
+    // Bounded, so a large project's history is not scanned past the call's timeout.
+    "WHERE event = '$exception' AND timestamp >= now() - INTERVAL 30 DAY AND properties.$exception_issue_id = {issue_id}",
     withEnvironment ? `AND properties.${ENVIRONMENT_PROPERTY} = {environment}` : "",
     "ORDER BY timestamp DESC LIMIT 1",
   ]
@@ -305,8 +306,15 @@ export function createPostHogReporter(options: PostHogReporterOptions): Reporter
 
         const key = await call("/api/personal_api_keys/@current/", "the key's scopes");
         if (key.status === 401) throw new Refusal("PostHog refused the key: it is an invalid or revoked key");
-        if (key.status < 200 || key.status >= 300) {
+        // PostHog answered for the project a moment ago, so only a busy or
+        // failing PostHog (429, 5xx) is an outage here. Any other answer (a
+        // 403, a self-hosted PostHog with no `@current`) leaves no proof the
+        // key is read-only: refused, never handed over unproved.
+        if (key.status === 429 || key.status >= 500) {
           throw new Failure(`PostHog answered ${key.status} for the key's scopes`);
+        }
+        if (key.status < 200 || key.status >= 300) {
+          throw new Refusal(`PostHog answered ${key.status} when asked for the key's scopes, so nothing proves it is read-only`);
         }
         // Without the scopes there is no proof the key is read-only, so it is refused.
         const scopes = record(key.body).scopes;

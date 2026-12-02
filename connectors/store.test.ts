@@ -299,8 +299,8 @@ describe("connectors/store CLI core", () => {
       expect(output(run)).not.toContain(TOKEN);
     });
 
-    it("tests against a project named on stdin when the sentinel reads Sentry or nothing", async () => {
-      for (const own of [null, OWN]) {
+    it("tests against a project named on stdin when no sentinel, or a switched-off Sentry one, reads anything", async () => {
+      for (const own of [null, { ...OWN, enabled: false }]) {
         const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN, project: "4242" }, { loadRules: () => own }));
         expect(run.code).toBe(0);
         expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, as: "project 4242" });
@@ -357,10 +357,32 @@ describe("connectors/store CLI core", () => {
         expect(output(other)).not.toContain(TOKEN);
       }
       expect(readStoredToken("acme-app", "posthog", env).kind).toBe("not-connected");
-      for (const own of [null, OWN]) {
-        const none = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }, { loadRules: () => own }));
-        expect(none.code).toBe(1);
-        expect(JSON.parse(none.stdout).message).toContain("no PostHog project");
+      const none = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }, { loadRules: () => null }));
+      expect(none.code).toBe(1);
+      expect(JSON.parse(none.stdout).message).toContain("no PostHog project");
+    });
+
+    it("refuses a PostHog key while an active sentinel reads Sentry, storing nothing (#163)", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN, project: "4242" }, { loadRules: () => OWN }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toContain("reads Sentry; disconnect Sentry first, then connect PostHog");
+      expect(readStoredToken("acme-app", "posthog", env).kind).toBe("not-connected");
+    });
+
+    it("refuses a Sentry token while an active sentinel reads PostHog, storing nothing (#163)", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN, org: "acme", project: "web" }, { loadRules: () => OWN_POSTHOG }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toContain("reads PostHog; disconnect PostHog first, then connect Sentry");
+      expect(readStoredToken("acme-app", "sentry", env).kind).toBe("not-connected");
+    });
+
+    it("reads a trailing slash, or the US default spelled out, as the configured host", async () => {
+      const env = scratchEnv();
+      for (const host of ["https://eu.posthog.com/", "https://EU.posthog.com"]) {
+        const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN, project: "4242", host }));
+        expect(run.code).toBe(0);
       }
     });
   });

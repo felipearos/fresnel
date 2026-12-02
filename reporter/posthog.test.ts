@@ -299,6 +299,17 @@ describe("posthog reporter", () => {
     expect(refused(await createPostHogReporter(options(fetcher)).checkAccess())).toContain("did not report its scopes");
   });
 
+  it("refuses a key whose scopes it may not read, rather than handing it over unproved", async () => {
+    for (const status of [400, 403, 404]) {
+      const fetcher = routes(healthy({ [KEY]: () => json({ detail: "no" }, status) }));
+      expect(refused(await createPostHogReporter(options(fetcher)).checkAccess())).toContain("nothing proves it is read-only");
+    }
+    for (const status of [429, 503]) {
+      const fetcher = routes(healthy({ [KEY]: () => json({ detail: "busy" }, status) }));
+      expect(await createPostHogReporter(options(fetcher)).checkAccess()).toMatchObject({ reachable: false });
+    }
+  });
+
   it("refuses on a 401, a 403 and a 404 from the project call", async () => {
     const cases: [number, string][] = [
       [401, "invalid"],

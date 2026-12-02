@@ -1096,17 +1096,24 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
   });
 
-  it("connects a PostHog reporter, and replaces a reporter of another kind whole (#163)", () => {
+  it("connects a PostHog reporter, replacing another kind's keys but keeping the environment (#163)", () => {
     const unblocked = { ...SENTRIED, sentinel: undefined };
     const posthog = { kind: "posthog", project: "4242", host: "https://eu.posthog.com" };
     expect(JSON.parse(connectSentinel(JSON.stringify(unblocked), { reporter: posthog })).sentinel).toEqual({ reporter: posthog });
     const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
     const off = disconnectSentinel(JSON.stringify(withEnvironment));
     const switched = JSON.parse(connectSentinel(off, { reporter: { kind: "posthog", project: "4242" } }));
-    expect(switched.sentinel.reporter).toEqual({ kind: "posthog", project: "4242" });
+    // An act-mode sentinel must not start reading every environment because its reporter changed.
+    expect(switched.sentinel.reporter).toEqual({ kind: "posthog", project: "4242", environment: "production" });
     expect(switched.sentinel.enabled).toBe(true);
     const back = JSON.parse(connectSentinel(disconnectSentinel(JSON.stringify(switched)), { reporter: { kind: "sentry", org: "acme", project: "web" } }));
-    expect(back.sentinel.reporter).toEqual({ kind: "sentry", org: "acme", project: "web" });
+    expect(back.sentinel.reporter).toEqual({ kind: "sentry", org: "acme", project: "web", environment: "production" });
+  });
+
+  it("drops an old PostHog host when connecting again without one (#163)", () => {
+    const eu = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com" } } };
+    const again = JSON.parse(connectSentinel(disconnectSentinel(JSON.stringify(eu)), { reporter: { kind: "posthog", project: "77" } }));
+    expect(again.sentinel.reporter).toEqual({ kind: "posthog", project: "77" });
   });
 
   it("keeps a switched-off reporter's environment when connecting again", () => {
@@ -1938,9 +1945,9 @@ describe("the sentinel block", () => {
     expect(problemsOf({ reporter: { kind: "sentry", org: "acme", project: "web", host: "https://eu.posthog.com" } })).toEqual([
       "unknown key 'sentinel.reporter.host': 'host' is PostHog's alone",
     ]);
-    for (const host of ["eu.posthog.com", "ftp://eu.posthog.com", "https://eu.posthog.com/api", "https://eu.posthog.com/?x=1", 42]) {
+    for (const host of ["eu.posthog.com", "ftp://eu.posthog.com", "http://eu.posthog.com", "https://user:pw@eu.posthog.com", "https://eu.posthog.com/api", "https://eu.posthog.com/?x=1", 42]) {
       expect(problemsOf({ reporter: { kind: "posthog", project: "4242", host } })).toEqual([
-        `'sentinel.reporter.host' must be an http(s) URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(host)}`,
+        `'sentinel.reporter.host' must be an https URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(host)}`,
       ]);
     }
   });
