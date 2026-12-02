@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canonicalZone,
   browserTimeZone,
   effectiveTimeZone,
   isKnownTimeZone,
@@ -23,6 +24,14 @@ describe("effectiveTimeZone", () => {
   it("falls back to the browser zone when the stored zone is unknown", () => {
     expect(effectiveTimeZone("Mars/Olympus_Mons", "Europe/Madrid")).toBe("Europe/Madrid");
     expect(effectiveTimeZone("", "Europe/Madrid")).toBe("Europe/Madrid");
+  });
+});
+
+describe("canonicalZone", () => {
+  it("spells a zone the way the server stores it, and refuses an unknown one", () => {
+    expect(canonicalZone("america/santiago")).toBe("America/Santiago");
+    expect(canonicalZone("Mars/Olympus")).toBeNull();
+    expect(canonicalZone("")).toBeNull();
   });
 });
 

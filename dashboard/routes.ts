@@ -18,11 +18,11 @@ export const SHELL_PAGES: ReadonlySet<string> = new Set(["/", "/factory", "/noti
 export const isShellPath = (pathname: string): boolean => SHELL_PAGES.has(pathname) || pathname.startsWith("/loops/");
 
 /**
- * The pages above any one project: `/` (which opens the last project) and the
- * All projects floor. They are the shell as they are, never redirected into a
- * project, because they belong to none.
+ * The pages above any one project: `/` (which opens the last project), the
+ * All projects floor and the host's own Settings (#134). They are the shell as
+ * they are, never redirected into a project, because they belong to none.
  */
-const TOP_LEVEL_PAGES = new Set(["/", "/factory"]);
+const TOP_LEVEL_PAGES = new Set(["/", "/factory", "/settings"]);
 export const isTopLevelPage = (pathname: string): boolean => TOP_LEVEL_PAGES.has(pathname);
 
 /** Every other project's health, for the switcher. Served at the top level, not per project. */

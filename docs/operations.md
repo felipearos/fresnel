@@ -2395,8 +2395,8 @@ the remote page read the same value; only the local page writes it. See
 `dashboard/README.md`, "Host settings".
 
 A host may have **more than one Claude account** logged in, each in its own
-config directory. The dashboard does all of this: **Settings → Claude
-accounts** lists the accounts it finds in `~/.claude` and `~/.claude-*` (with
+config directory. The dashboard does all of this: **Project settings →
+Claude accounts** lists the accounts it finds in `~/.claude` and `~/.claude-*` (with
 the address each is logged in as) to register with one click, adds a new one,
 shows which are out of usage until when, and has two dropdowns per row — the
 project and each agent — for the account it runs on and what happens when that

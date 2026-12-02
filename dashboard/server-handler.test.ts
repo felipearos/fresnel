@@ -1058,6 +1058,9 @@ describe("projects over HTTP", () => {
       // The All projects floor belongs to no project: it is the shell where it is.
       const floor = await server.fetch(`/factory`, { redirect: "manual" });
       expect(floor.status).toBe(200);
+      // So does the host's own Settings page (#134): a reload stays on it.
+      const hostSettings = await server.fetch(`/settings`, { redirect: "manual" });
+      expect(hostSettings.status).toBe(200);
 
       // Scoped pages are the shell; an unknown project is a 404 on both surfaces.
       expect((await server.fetch(`/p/beta/loops/rafa`)).status).toBe(200);

@@ -1916,9 +1916,7 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
   const hubs = new Map<string, SnapshotHub>();
   return async (request) => {
     const url = new URL(request.url);
-    // Several canned projects. The shell lands on `/p/<id>/` and asks for
-    // every API path under `/api/p/<id>/`; an unscoped path is the default
-    // project's, as it always was.
+    // The host's settings are the machine's, not a project's: unscoped.
     if (url.pathname === HOST_SETTINGS_PATH) {
       if (request.method === "GET") return json(hostSettings);
       if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "GET, POST" } });
@@ -1933,6 +1931,9 @@ export function createPreviewRouter(deps: PreviewRouterDeps): (request: Request)
         throw error;
       }
     }
+    // Several canned projects. The shell lands on `/p/<id>/` and asks for
+    // every API path under `/api/p/<id>/`; an unscoped path is the default
+    // project's, as it always was.
     if (url.pathname === "/api/projects") return json({ projects: WORLDS.map((world) => world.project) } satisfies ProjectsView);
     if (url.pathname === "/api/projects/health") {
       // As the real server: the selected project is left out, its full snapshot is already polled.

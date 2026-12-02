@@ -46,7 +46,9 @@ loop page carries its form. The feed's read mark
 (`records-adapter.ts`'s `markRead`, behind `POST /api/notifications/read`) is
 the one write about a loop beside the observation reads: it records which
 alerts the operator has seen, and nothing about the loop. The project registry
-(`projects.ts`) writes only `projects.json`, outside every checkout. Onboarding
+(`projects.ts`) writes only `projects.json`, outside every checkout, and the
+host settings (`host-settings.ts`, behind `host-settings-routes.ts`) only
+`host-settings.json` beside it, by temp file and rename. Onboarding
 (`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-routes.ts`, in the
 lifecycle shape) clones a new project and opens its setup PR. The agent
 paths (`agents-adapter.ts`, `agents.ts`, `agents-routes.ts`) add and delete an

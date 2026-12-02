@@ -999,6 +999,16 @@ export function createHandler({
     }
     const url = new URL(request.url);
     const { pathname } = url;
+    // The host's settings need no project: answered before the registry is
+    // read, so a malformed projects.json does not take them down with it.
+    if (hostSettingsEnv !== undefined) {
+      try {
+        const routed = await handleHostSettingsRoute(request, pathname, { env: hostSettingsEnv });
+        if (routed !== null) return routed;
+      } catch (error) {
+        return failure(error);
+      }
+    }
     let registered: readonly ProjectScope[];
     try {
       registered = await scopes();
@@ -1021,14 +1031,6 @@ export function createHandler({
     if (shared.onboarding !== undefined) {
       try {
         const routed = await handleProjectsRoute(request, pathname, shared.onboarding);
-        if (routed !== null) return routed;
-      } catch (error) {
-        return failure(error);
-      }
-    }
-    if (hostSettingsEnv !== undefined) {
-      try {
-        const routed = await handleHostSettingsRoute(request, pathname, { env: hostSettingsEnv });
         if (routed !== null) return routed;
       } catch (error) {
         return failure(error);

@@ -27,6 +27,16 @@ export function browserTimeZone(): string {
   }
 }
 
+/** The runtime's spelling of a zone (`america/santiago` → `America/Santiago`), or null when `Intl` rejects it. */
+export function canonicalZone(value: string): string | null {
+  if (value.length === 0) return null;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether `Intl` accepts the zone: its constructor throws a RangeError on an unknown one. */
 export function isKnownTimeZone(value: string): boolean {
   if (value.length === 0) return false;
