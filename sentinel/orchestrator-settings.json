@@ -70,6 +70,8 @@
       "Bash(* ~/.doppler/*)",
       "Read(~/.doppler/**)",
       "Bash(op *)", "Bash(op:*)",
+      "Bash(env op *)", "Bash(env op:*)", "Bash(env * op *)",
+      "Bash(*/op *)", "Bash(*/op)",
       "Bash(* ~/.config/op/*)", "Read(~/.config/op/**)",
       "Bash(bun *secrets/onepassword.ts*)", "Bash(* bun *secrets/onepassword.ts*)",
       "Bash(*secrets/onepassword-run.sh *)", "Bash(*secrets/onepassword-run.sh\" *)",

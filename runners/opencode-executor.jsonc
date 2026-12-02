@@ -66,6 +66,12 @@
       "*bunx supabase*": "deny",
       "*doppler*": "deny",
       "op *": "deny",
+      // `env op`, `/usr/bin/op`: the spellings `op *` misses; a refusing
+      // executor-guard/bin/op on PATH catches the rest (#166).
+      "env op *": "deny",
+      "env * op *": "deny",
+      "*/op *": "deny",
+      "*/op": "deny",
       "*onepassword*": "deny",
 
       // E2E belongs to CI, not to this machine: nobody in the loop runs it,

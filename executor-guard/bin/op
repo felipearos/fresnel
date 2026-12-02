@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The 1Password CLI, refused (#166). `op` runs under the host's sign-in, so an
+# executor that reached it could read back every field `secrets.withhold`
+# removed from its environment. The permission rails deny `op` by spelling;
+# this file sits first on the executor's PATH so that `env op`, `bash -c 'op
+# …'`, `xargs op` or a package script land here instead of the real binary.
+# Not a symlink to shim.sh: there is nothing to hand on to.
+echo "ralph executor guard: refused op — the 1Password CLI is denied to the executor (secrets.withhold, #166)" >&2
+exit 126

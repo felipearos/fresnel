@@ -3369,6 +3369,10 @@ and says why. A Login's or Secure Note's built-in fields (`username`,
 item's custom fields are secrets. Every failed probe of the item waits (with the usual stall
 alert), never stops the loop, at startup too: a desktop app still locked after
 a reboot holds the loop until someone unlocks it.
+No session runs `op`, the exporter or the wrapper itself: the permission rails
+deny them by spelling (`op …`, `env op …`, `/usr/bin/op …`), and the executor
+also finds a refusing `op` ([executor-guard/bin/op](../executor-guard/bin/op))
+first on its PATH, so `env op` and shells cannot reach the host's sign-in.
 
 Migration generation is allowed; SQL execution and migration application remain
 human-owned. The executor receives `env -i` plus its explicit allowlist and no

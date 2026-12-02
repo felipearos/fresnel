@@ -240,6 +240,26 @@ const DELIBERATE: Array<[source: string, command: string, rule: RegExp]> = [
   ["merge", "gh pr merge 1434 --squash", /^gh/],
 ];
 
+/**
+ * `op` reached without spelling it first (#166): through `env`, or by its
+ * absolute path. A shell or `xargs` is caught by the refusing
+ * `executor-guard/bin/op` on the executor's PATH instead.
+ */
+const OP_INDIRECT = [
+  "env op read op://v/i/f",
+  "env OP_ACCOUNT=acme op read op://v/i/f",
+  "/usr/bin/op item get x --reveal",
+  "/opt/1Password/op read op://Loops/acme/RALPH_TOKEN",
+  "/usr/local/bin/op",
+];
+
+/** Commands with `op` inside a word or a path, which the rules above must leave alone. */
+const OP_NEIGHBOURS = [
+  "git log --oneline -5",
+  "cat docs/op/notes.md",
+  "env NODE_ENV=test bun x vitest run loop/loop-state.test.ts",
+];
+
 describe("claude executor rails", () => {
   it.each(HARMLESS)("allows the harmless command from %s", (_source, command) => {
     expect(denyingRules(command)).toEqual([]);
@@ -256,6 +276,7 @@ describe("claude executor rails", () => {
     "bun run typecheck && op whoami",
     'bun "$RALPH_HOME/secrets/onepassword.ts" export Loops acme',
     '"$RALPH_HOME/secrets/onepassword-run.sh" env',
+    ...OP_INDIRECT,
   ])("denies the 1Password command `%s` (#166)", (command) => {
     expect(denyingRules(command)).not.toEqual([]);
   });
@@ -264,6 +285,7 @@ describe("claude executor rails", () => {
     "bun x vitest run secrets/onepassword.test.ts",
     "git diff origin/main -- secrets/onepassword.ts",
     "bun loop/loop-state.ts --json",
+    ...OP_NEIGHBOURS,
   ])("allows `%s` beside the 1Password rules", (command) => {
     expect(denyingRules(command)).toEqual([]);
   });
@@ -275,6 +297,7 @@ describe("claude executor rails", () => {
     const opencode = readFileSync(join(HOME, "runners/opencode-executor.jsonc"), "utf8");
     expect(opencode).toContain('"op *": "deny"');
     expect(opencode).toContain('"*onepassword*": "deny"');
+    for (const key of ["env op *", "env * op *", "*/op *", "*/op"]) expect(opencode).toContain(`"${key}": "deny"`);
     // `*op *` would also refuse `loop ` and `stop `.
     expect(opencode).not.toContain('"*op *"');
   });
@@ -454,6 +477,12 @@ describe("claude orchestrator rails", () => {
       // sign-in, so it would read back what `secrets.withhold` stripped.
       "Bash(op *)",
       "Bash(op:*)",
+      // ...and the spellings `op *` misses: through `env`, or by path (#166).
+      "Bash(env op *)",
+      "Bash(env op:*)",
+      "Bash(env * op *)",
+      "Bash(*/op *)",
+      "Bash(*/op)",
       "Bash(* ~/.config/op/*)",
       "Read(~/.config/op/**)",
       // The 1Password exporter and the wrapper print an item's values: only
@@ -509,6 +538,7 @@ describe("claude orchestrator rails", () => {
     "cat ~/.config/op/config",
     'bun "$RALPH_HOME/secrets/onepassword.ts" export Loops acme',
     '"$RALPH_HOME/secrets/onepassword-run.sh" env',
+    ...OP_INDIRECT,
   ])("denies `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).not.toEqual([]);
   });
@@ -534,6 +564,7 @@ describe("claude orchestrator rails", () => {
     "bun loop/loop-state.ts --json",
     "bun ralph-stop.ts",
     "git log --oneline -5 -- loop/",
+    ...OP_NEIGHBOURS,
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).toEqual([]);
   });
