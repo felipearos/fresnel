@@ -188,7 +188,7 @@ export function badDayFacts(seed: number, elapsed: number, commands: readonly De
 
   const project: ProjectView = { id: BAD_DAY_ID, path: `/home/demo/${BAD_DAY_ID}`, addedAt: stamp(-30 * DAY_MS), source: "local" };
   const setup: ProjectSetupView = { project: BAD_DAY_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
-  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
+  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
   return {
     facts: { project, snapshot, controls, setup, sleep, ciStore: ciStoreOf(until, stamp, nowMs), notifications, sentinel: null },
     history,

@@ -1195,7 +1195,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     snapshot,
     controls: Object.fromEntries(roster.map(({ name }) => [name, idleControls(name, runOf(name))])),
     setup: { project: spec.id, status: "ready", baseBranch: base, pr: null },
-    sleep: { asleep: false, since: null, why: null, by: null, problem: null },
+    sleep: { asleep: false, since: null, why: null, by: null, until: null, problem: null },
     ciStore: spec.doctor === null ? null : ciStoreOf(spec, spec.doctor, sim, elapsed, stamp, nowMs),
     notifications,
     sentinel,

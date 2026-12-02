@@ -1840,12 +1840,12 @@ export interface PreviewRouterDeps {
  * and nothing is written, and a restart wakes the canned project again.
  */
 function cannedSleep(): ProjectSleepAdapter {
-  const awake = { asleep: false, since: null, why: null, by: null, problem: null };
+  const awake = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
   let view: ProjectSleepView = awake;
   return {
     status: async () => view,
     // Idempotent like the CLI: an already-asleep project keeps its first since and why.
-    sleep: async (why) => (view = view.asleep ? view : { asleep: true, since: new Date().toISOString(), why, by: "dashboard", problem: null }),
+    sleep: async (why, until) => (view = view.asleep ? view : { asleep: true, since: new Date().toISOString(), why, by: "dashboard", until, problem: null }),
     wake: async () => (view = awake),
   };
 }

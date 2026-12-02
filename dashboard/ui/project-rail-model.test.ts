@@ -110,7 +110,7 @@ describe("the project rail", () => {
       rest: "/",
       health: [
         health("acme", [agent("ralph", { loopStatus: "running", stage: "iteration", lastEvent: "phase" }), agent("rafa")], {
-          sleep: { since, why: "deploy freeze" },
+          sleep: { since, why: "deploy freeze", until: null },
         }),
         health("dormant", [agent("ralph", dead)], { sleep: null }),
       ],
@@ -121,7 +121,7 @@ describe("the project rail", () => {
     });
     const tile = (id: string) => [...rail.live, ...rail.dormant].find((entry) => entry.id === id)!;
     expect(tile("acme")).toMatchObject({
-      asleep: { since, why: "deploy freeze" },
+      asleep: { since, why: "deploy freeze", until: null },
       lines: ["acme", "Asleep since 14:02 — deploy freeze", "1 still finishing · 1 idle", expect.any(String)],
     });
     expect(tile("loggd")).toMatchObject({ asleep: { since, why: null }, lines: ["loggd", "Asleep since 14:02", "1 still finishing"] });

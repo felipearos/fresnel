@@ -293,7 +293,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       }),
       sleep: {
         status: () => primed(sleepCli.status(), false),
-        sleep: (why: string | null) => primed(sleepCli.sleep(why), true),
+        sleep: (why: string | null, until: string | null) => primed(sleepCli.sleep(why, until), true),
         wake: () => primed(sleepCli.wake(), true),
       },
       // The registry is the host's; the registered checkout gives the roster,

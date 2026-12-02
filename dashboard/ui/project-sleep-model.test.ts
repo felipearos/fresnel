@@ -6,8 +6,8 @@ import { asleepLine, settleToggle, sleepBody, sleepState, WAKE_BODY, whyHint } f
 
 const SINCE = "2026-11-05T03:00:00.000Z";
 const format = (iso: string) => `<${iso}>`;
-const AWAKE: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
-const ASLEEP: ProjectSleepView = { asleep: true, since: SINCE, why: "deploy freeze", by: "dashboard", problem: null };
+const AWAKE: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
+const ASLEEP: ProjectSleepView = { asleep: true, since: SINCE, why: "deploy freeze", by: "dashboard", until: null, problem: null };
 const at = new Date(0);
 
 describe("the sleep state", () => {
