@@ -9,6 +9,7 @@
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
 import { EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
 import type { Read } from "./query-reads";
+import { formatRelative, formatWake, tomorrowAt, wakeIn, zonedTimeToInstant } from "./wake-time";
 
 /** What the confirmation says before a sleep: the one thing an operator must know first. */
 export const SLEEP_EXPLANATION =
@@ -20,40 +21,117 @@ export type SleepState =
   /** The sleep could not be read; no toggle, since its effect would be a guess. */
   | { kind: "unknown"; problem: string }
   | { kind: "awake" }
-  | { kind: "asleep"; since: string; why: string | null; by: string | null; line: string };
+  | { kind: "asleep"; since: string; why: string | null; by: string | null; until: string | null; line: string };
 
 /** How an instant reads in the banner; injected so a test does not depend on the host's locale. */
 export type FormatInstant = (iso: string) => string;
 
 const localTime: FormatInstant = (iso) => new Date(iso).toLocaleString();
 
-/** "Asleep since <time> — <why>", the why left out when none was given. */
-export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant = localTime): string {
-  const since = view.since === null ? "" : ` since ${format(view.since)}`;
-  return `Asleep${since}${view.why === null ? "" : ` — ${view.why}`}`;
+/** The zone a wake time reads in when a caller names none: the host's. Components pass `useTimeZone()`. */
+const hostZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** "wakes Mon 7 Dec, 08:00 · in 3 h 20 m": when a sleep ends by itself, in `zone`. */
+export function wakeLine(until: string, zone: string, now: Date): string {
+  const instant = new Date(until);
+  return `wakes ${formatWake(instant, zone)} · ${formatRelative(instant, now)}`;
 }
 
-function stateOf(view: ProjectSleepView, format: FormatInstant): SleepState {
+/** Whether a sleep's wake time has passed: the server wakes it on its next read, the page need not wait. */
+const expired = (until: string | null | undefined, now: Date): boolean =>
+  until !== null && until !== undefined && new Date(until).getTime() <= now.getTime();
+
+/** "Asleep since <time> — <why> — wakes <when>", the why and the wake left out when not set. */
+export function asleepLine(
+  view: Pick<ProjectSleepView, "since" | "why"> & { until?: string | null },
+  format: FormatInstant = localTime,
+  zone: string = hostZone(),
+  now: Date = new Date(),
+): string {
+  const since = view.since === null ? "" : ` since ${format(view.since)}`;
+  const why = view.why === null ? "" : ` — ${view.why}`;
+  const wake = view.until === null || view.until === undefined ? "" : ` — ${wakeLine(view.until, zone, now)}`;
+  return `Asleep${since}${why}${wake}`;
+}
+
+function stateOf(view: ProjectSleepView, format: FormatInstant, zone: string, now: Date): SleepState {
   if (view.problem !== null) return { kind: "unknown", problem: view.problem };
   if (!view.asleep || view.since === null) return { kind: "awake" };
-  return { kind: "asleep", since: view.since, why: view.why, by: view.by, line: asleepLine(view, format) };
+  // Past its wake time: the next read will agree, so the strip does not linger until then.
+  if (expired(view.until, now)) return { kind: "awake" };
+  return {
+    kind: "asleep",
+    since: view.since,
+    why: view.why,
+    by: view.by,
+    until: view.until ?? null,
+    line: asleepLine(view, format, zone, now),
+  };
 }
 
-export function sleepState(read: Read<ProjectSleepView>, format: FormatInstant = localTime): SleepState {
+export function sleepState(
+  read: Read<ProjectSleepView>,
+  format: FormatInstant = localTime,
+  zone: string = hostZone(),
+  now: Date = new Date(),
+): SleepState {
   if (read.state === "loading") return { kind: "hidden" };
-  if (read.state === "ready") return stateOf(read.data, format);
+  if (read.state === "ready") return stateOf(read.data, format, zone, now);
   // A dashboard older than the route: nothing to offer, and nothing wrong to say.
   if (read.status === 404) return { kind: "hidden" };
   // A failed poll after a good one keeps the last answer: the marker rarely
   // changes, and a blip should not hide an asleep banner.
-  if (read.data !== null) return stateOf(read.data, format);
+  if (read.data !== null) return stateOf(read.data, format, zone, now);
   return { kind: "unknown", problem: read.message };
 }
 
-/** The body a sleep posts; a blank reason is left out rather than sent empty. */
-export function sleepBody(why: string): { asleep: true; why?: string } {
+/** When the dialog's sleep ends by itself: never, after a while, tomorrow morning, or at a typed time. */
+export type WakeChoice =
+  | { kind: "never" }
+  | { kind: "in"; hours: 1 | 4 | 8 }
+  | { kind: "tomorrow" }
+  /** `local` is a datetime-local value, "YYYY-MM-DDTHH:MM", read in the page's zone. */
+  | { kind: "at"; local: string };
+
+const LOCAL_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+/** The instant a wake choice names, read in `zone`; null sleeps until woken. Never throws. */
+export function wakeInstant(
+  choice: WakeChoice,
+  zone: string,
+  now: Date,
+): { ok: true; until: Date | null } | { ok: false; error: string } {
+  if (choice.kind === "never") return { ok: true, until: null };
+  if (choice.kind === "in") return { ok: true, until: wakeIn(choice.hours * 3_600_000, now) };
+  if (choice.kind === "tomorrow") return { ok: true, until: tomorrowAt(8, 0, zone, now) };
+  const match = LOCAL_PATTERN.exec(choice.local.trim());
+  if (match === null) return { ok: false, error: "Pick a date and time to wake at." };
+  const [year, month, day, hour, minute] = match.slice(1).map(Number) as [number, number, number, number, number];
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth || hour > 23 || minute > 59) {
+    return { ok: false, error: "That is not a valid date and time." };
+  }
+  const until = zonedTimeToInstant({ year, month, day, hour, minute }, zone);
+  if (until.getTime() <= now.getTime()) return { ok: false, error: `${formatWake(until, zone)} has already passed.` };
+  return { ok: true, until };
+}
+
+/** What the dialog says the choice means before it is confirmed: the instant, or why it cannot be sent. */
+export function wakePreview(choice: WakeChoice, zone: string, now: Date): string {
+  const wake = wakeInstant(choice, zone, now);
+  if (!wake.ok) return wake.error;
+  if (wake.until === null) return "Sleeps until you wake it";
+  return `Wakes ${formatWake(wake.until, zone)} (${formatRelative(wake.until, now)})`;
+}
+
+/** The body a sleep posts; a blank reason is left out rather than sent empty, and so is a wake time not set. */
+export function sleepBody(why: string, until: Date | null = null): { asleep: true; why?: string; until?: string } {
   const reason = why.trim().replace(/\s+/g, " ");
-  return reason === "" ? { asleep: true } : { asleep: true, why: reason };
+  return {
+    asleep: true,
+    ...(reason === "" ? {} : { why: reason }),
+    ...(until === null ? {} : { until: until.toISOString() }),
+  };
 }
 
 export const WAKE_BODY = { asleep: false } as const;

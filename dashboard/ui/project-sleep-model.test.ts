@@ -2,7 +2,17 @@
 import { describe, expect, it } from "vitest";
 
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
-import { asleepLine, settleToggle, sleepBody, sleepState, WAKE_BODY, whyHint } from "./project-sleep-model";
+import {
+  asleepLine,
+  settleToggle,
+  sleepBody,
+  sleepState,
+  WAKE_BODY,
+  wakeInstant,
+  wakeLine,
+  wakePreview,
+  whyHint,
+} from "./project-sleep-model";
 
 const SINCE = "2026-11-05T03:00:00.000Z";
 const format = (iso: string) => `<${iso}>`;
@@ -23,6 +33,7 @@ describe("the sleep state", () => {
       since: SINCE,
       why: "deploy freeze",
       by: "dashboard",
+      until: null,
       line: `Asleep since <${SINCE}> — deploy freeze`,
     });
   });
@@ -45,10 +56,66 @@ describe("the banner's line", () => {
   });
 });
 
+const ZONE = "America/Santiago";
+// Thu 3 Dec 2026, 04:40 in Santiago (UTC−3 in December).
+const NOW = new Date("2026-12-03T07:40:00.000Z");
+
+describe("a wake time", () => {
+  it("reads each choice as an instant in the zone", () => {
+    expect(wakeInstant({ kind: "never" }, ZONE, NOW)).toEqual({ ok: true, until: null });
+    expect(wakeInstant({ kind: "in", hours: 4 }, ZONE, NOW)).toEqual({ ok: true, until: new Date("2026-12-03T11:40:00.000Z") });
+    expect(wakeInstant({ kind: "tomorrow" }, ZONE, NOW)).toEqual({ ok: true, until: new Date("2026-12-04T11:00:00.000Z") });
+    expect(wakeInstant({ kind: "at", local: "2026-12-07T08:00" }, ZONE, NOW)).toEqual({
+      ok: true,
+      until: new Date("2026-12-07T11:00:00.000Z"),
+    });
+  });
+
+  it("reads a wall time in a spring-forward gap after the clocks move", () => {
+    // Santiago skips 00:00–01:00 on 6 Sep 2026; 00:30 is read as 01:30 −03.
+    const before = new Date("2026-09-01T00:00:00.000Z");
+    expect(wakeInstant({ kind: "at", local: "2026-09-06T00:30" }, ZONE, before)).toEqual({
+      ok: true,
+      until: new Date("2026-09-06T04:30:00.000Z"),
+    });
+  });
+
+  it("refuses an empty, invalid or past time", () => {
+    expect(wakeInstant({ kind: "at", local: "" }, ZONE, NOW)).toMatchObject({ ok: false });
+    expect(wakeInstant({ kind: "at", local: "2026-02-31T08:00" }, ZONE, NOW)).toMatchObject({ ok: false });
+    expect(wakeInstant({ kind: "at", local: "2026-12-03T04:00" }, ZONE, NOW)).toEqual({
+      ok: false,
+      error: "Thu 3 Dec, 04:00 has already passed.",
+    });
+  });
+
+  it("previews the choice before it is confirmed", () => {
+    expect(wakePreview({ kind: "never" }, ZONE, NOW)).toBe("Sleeps until you wake it");
+    expect(wakePreview({ kind: "tomorrow" }, ZONE, NOW)).toBe("Wakes Fri 4 Dec, 08:00 (in 1 d 3 h)");
+    expect(wakePreview({ kind: "at", local: "" }, ZONE, NOW)).toBe("Pick a date and time to wake at.");
+  });
+
+  it("says when an asleep project wakes, and reads it awake once that has passed", () => {
+    const until = "2026-12-03T11:00:00.000Z";
+    expect(wakeLine(until, ZONE, NOW)).toBe("wakes Thu 3 Dec, 08:00 · in 3 h 20 m");
+    expect(asleepLine({ since: SINCE, why: null, until }, format, ZONE, NOW)).toBe(
+      `Asleep since <${SINCE}> — wakes Thu 3 Dec, 08:00 · in 3 h 20 m`,
+    );
+    const data = { ...ASLEEP, until };
+    expect(sleepState({ state: "ready", data, at, snapshotAt: null }, format, ZONE, NOW)).toMatchObject({
+      kind: "asleep",
+      until,
+      line: `Asleep since <${SINCE}> — deploy freeze — wakes Thu 3 Dec, 08:00 · in 3 h 20 m`,
+    });
+    expect(sleepState({ state: "ready", data, at, snapshotAt: null }, format, ZONE, new Date(until))).toEqual({ kind: "awake" });
+  });
+});
+
 describe("the toggle's bodies", () => {
   it("sends a reason folded to one line, and none when blank", () => {
     expect(sleepBody("  release\n day ")).toEqual({ asleep: true, why: "release day" });
     expect(sleepBody("   ")).toEqual({ asleep: true });
+    expect(sleepBody("", new Date("2026-12-07T11:00:00.000Z"))).toEqual({ asleep: true, until: "2026-12-07T11:00:00.000Z" });
     expect(WAKE_BODY).toEqual({ asleep: false });
   });
 

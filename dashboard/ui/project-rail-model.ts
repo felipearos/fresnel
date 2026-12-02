@@ -36,7 +36,7 @@ export interface RailTile {
   /** Hover text, line by line. */
   lines: string[];
   /** Put to sleep from the page or the CLI: the tile wears a moon in place of its health dot. Null while awake or unread. */
-  asleep: { since: string; why: string | null } | null;
+  asleep: { since: string; why: string | null; until?: string | null } | null;
 }
 
 export interface RailView {
@@ -152,6 +152,8 @@ export function railView({
   onFloor,
   selectedSleep = null,
   formatInstant,
+  timeZone,
+  now,
 }: {
   projects: readonly ProjectView[] | null;
   selected: string;
@@ -161,9 +163,13 @@ export function railView({
   selectedLoops: readonly DashboardLoop[] | null;
   onFloor: boolean;
   /** The selected project's own sleep, from the read its banner polls; health leaves that project out. */
-  selectedSleep?: { since: string; why: string | null } | null;
+  selectedSleep?: { since: string; why: string | null; until?: string | null } | null;
   /** How the moon's "since" reads; injected so a test does not depend on the host's locale. */
   formatInstant?: FormatInstant;
+  /** The zone a sleep's wake time reads in: the page's Time zone setting. */
+  timeZone?: string;
+  /** When "in 3 h 20 m" counts from; injected for a test. */
+  now?: Date;
 }): RailView {
   const switcher = switcherView(projects, selected, rest, health);
   const marks = projectMarks(switcher.items.map((item) => item.id));
@@ -190,7 +196,7 @@ export function railView({
       more: Math.max(sorted.length - RAIL_AGENTS, 0),
       lines: [
         item.id,
-        ...(asleep === null ? [] : [asleepLine(asleep, formatInstant)]),
+        ...(asleep === null ? [] : [asleepLine(asleep, formatInstant, timeZone, now)]),
         ...(states === null ? [] : [census(states, asleep !== null)]),
         ...(healthLine === null ? [] : [healthLine]),
       ],

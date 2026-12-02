@@ -129,6 +129,7 @@ import {
   useProjects,
   useProjectsHealth,
   useProjectSleep,
+  useTimeZone,
   useUsage,
 } from "./use-reads";
 import { landingProject, pagePath, parseLocation } from "./project-model";
@@ -1931,9 +1932,10 @@ function AppSidebar({
     : {};
   const onFloor = screen.page === "factory";
   const selectedSleep = useProjectSleeps().of(project) ?? null;
+  const timeZone = useTimeZone();
   // On the host's settings a tile opens that project's agents: `/settings`
   // there is the host's page, and the project's own settings are not its twin.
-  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep });
+  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep, timeZone });
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -2280,7 +2282,7 @@ function ProjectApp({
     () => ({
       of: (id) => {
         if (id === project) {
-          if (ownSleep.kind === "asleep") return { since: ownSleep.since, why: ownSleep.why };
+          if (ownSleep.kind === "asleep") return { since: ownSleep.since, why: ownSleep.why, until: ownSleep.until };
           return ownSleep.kind === "awake" ? null : undefined;
         }
         const entry = health?.find((view) => view.project === id);

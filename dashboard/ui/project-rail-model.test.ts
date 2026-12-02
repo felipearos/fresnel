@@ -129,6 +129,21 @@ describe("the project rail", () => {
     expect(tile("fresh").asleep).toBeNull();
   });
 
+  it("says in a sleeping tile's tooltip when it wakes, in the page's zone", () => {
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [health("acme", [agent("rafa")], { sleep: { since: "2026-12-03T06:00:00Z", why: null, until: "2026-12-03T11:00:00.000Z" } })],
+      selectedLoops: null,
+      onFloor: false,
+      formatInstant: () => "03:00",
+      timeZone: "America/Santiago",
+      now: new Date("2026-12-03T07:40:00.000Z"),
+    });
+    expect(rail.live.find((tile) => tile.id === "acme")!.lines).toContain("Asleep since 03:00 — wakes Thu 3 Dec, 08:00 · in 3 h 20 m");
+  });
+
   it("lights no project on the floor, and opens a project's agents from it", () => {
     const rail = railView({ projects, selected: "loggd", rest: "/factory", health: [], selectedLoops: [], onFloor: true });
     expect([...rail.live, ...rail.dormant].find((tile) => tile.id === "loggd")).toMatchObject({ active: false, href: "/p/loggd/" });

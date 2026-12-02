@@ -17,14 +17,40 @@ import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-m
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
-import { asleepLine, settleToggle, SLEEP_EXPLANATION, sleepBody, sleepState, WAKE_BODY, whyHint } from "./project-sleep-model";
+import {
+  asleepLine,
+  settleToggle,
+  SLEEP_EXPLANATION,
+  sleepBody,
+  sleepState,
+  WAKE_BODY,
+  wakeInstant,
+  wakePreview,
+  whyHint,
+  type WakeChoice,
+} from "./project-sleep-model";
 import { toast } from "./toast";
-import { useProjectSleep } from "./use-reads";
+import { useProjectSleep, useTimeZone } from "./use-reads";
+import { zoneLabel } from "./wake-time";
 
-/** A project's sleep as the rail and the floor know it: asleep since when and why, null awake, undefined unread. */
-export type KnownSleep = { since: string; why: string | null } | null | undefined;
+/** A project's sleep as the rail and the floor know it: asleep since when, why and until when, null awake, undefined unread. */
+export type KnownSleep = { since: string; why: string | null; until: string | null } | null | undefined;
+
+/** The dialog's wake choices, by the Select's value; "at" reveals a date-time field. */
+const WAKE_OPTIONS: { value: string; label: string; choice: (local: string) => WakeChoice }[] = [
+  { value: "never", label: "When I wake it", choice: () => ({ kind: "never" }) },
+  { value: "in-1", label: "In 1 h", choice: () => ({ kind: "in", hours: 1 }) },
+  { value: "in-4", label: "In 4 h", choice: () => ({ kind: "in", hours: 4 }) },
+  { value: "in-8", label: "In 8 h", choice: () => ({ kind: "in", hours: 8 }) },
+  { value: "tomorrow", label: "Tomorrow at 08:00", choice: () => ({ kind: "tomorrow" }) },
+  { value: "at", label: "At…", choice: (local) => ({ kind: "at", local }) },
+];
+
+const wakeChoiceOf = (option: string, local: string): WakeChoice =>
+  (WAKE_OPTIONS.find((entry) => entry.value === option) ?? WAKE_OPTIONS[0]!).choice(local);
 
 /**
  * Every project's sleep for the rail and the floor's cards, from reads the
@@ -68,18 +94,33 @@ export function ProjectSleepDialog({
 }) {
   const { refresh } = useProjectSleep(project);
   const command = useCommand("/api/sleep");
+  const zone = useTimeZone();
   const [why, setWhy] = useState("");
+  const [wakeOption, setWakeOption] = useState("never");
+  const [wakeAt, setWakeAt] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
   const hint = whyHint(why);
+  const choice = wakeChoiceOf(wakeOption, wakeAt);
+  // The preview ticks only on a re-render; the instant sent is computed again at submit.
+  const now = new Date();
+  const wakeValid = wakeInstant(choice, zone, now).ok;
+  const blocked = hint !== null || !wakeValid;
 
   const close = (): void => {
     setFailure(null);
     setWhy("");
+    setWakeOption("never");
+    setWakeAt("");
     onOpenChange(false);
   };
   const submit = async (): Promise<void> => {
     setFailure(null);
-    const result = await command.send<ProjectSleepView>(sleepBody(why), { project });
+    const wake = wakeInstant(choice, zone, new Date());
+    if (!wake.ok) {
+      setFailure(wake.error);
+      return;
+    }
+    const result = await command.send<ProjectSleepView>(sleepBody(why, wake.until), { project });
     // Read again whatever the answer: a failed write may still have landed.
     refresh();
     onSettled?.();
@@ -102,7 +143,7 @@ export function ProjectSleepDialog({
           className="grid gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (hint === null) void submit();
+            if (!blocked) void submit();
           }}
         >
           <Label htmlFor={`project-sleep-why-${project}`}>Reason (optional)</Label>
@@ -113,13 +154,39 @@ export function ProjectSleepDialog({
             onChange={(event) => setWhy(event.target.value)}
           />
           {hint !== null && <span className="text-xs text-status-warn">{hint}</span>}
+          <Label htmlFor={`project-sleep-wake-${project}`} className="mt-2">
+            Wake
+          </Label>
+          <Select value={wakeOption} onValueChange={setWakeOption}>
+            <SelectTrigger id={`project-sleep-wake-${project}`} size="sm" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {WAKE_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {wakeOption === "at" && (
+            <Input
+              type="datetime-local"
+              aria-label="Wake at"
+              value={wakeAt}
+              onChange={(event) => setWakeAt(event.target.value)}
+            />
+          )}
+          <span className="text-xs text-muted-foreground">
+            Times in {zoneLabel(zone, now)}. <span className={wakeValid ? undefined : "text-status-warn"}>{wakePreview(choice, zone, now)}</span>
+          </span>
           {failure !== null && <span className="text-xs text-status-bad">{failure}</span>}
         </form>
         <DialogFooter>
           <Button variant="outline" size="sm" disabled={command.pending} onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" form={`project-sleep-${project}`} size="sm" disabled={command.pending || command.disabled || hint !== null}>
+          <Button type="submit" form={`project-sleep-${project}`} size="sm" disabled={command.pending || command.disabled || blocked}>
             <Moon className="size-3.5" />
             {command.pending ? "Sleeping…" : "Sleep project"}
           </Button>
@@ -214,7 +281,7 @@ export function ProjectSleepMenuItems({
   onWake: (refresh: () => void) => void;
 }) {
   const { read, refresh } = useProjectSleep(project);
-  const state = sleepState(read);
+  const state = sleepState(read, undefined, useTimeZone());
   const { disabled, why } = useCommandAvailability("/api/sleep");
   // The remote page reads nothing here and offers nothing: the route is local only.
   if (disabled) return null;
@@ -251,6 +318,7 @@ export function ProjectSleepMenuItems({
 export function ProjectSleepButton({ project }: { project: string }) {
   const sleeps = useProjectSleeps();
   const known = sleeps.of(project);
+  const zone = useTimeZone();
   const { disabled } = useCommandAvailability("/api/sleep");
   const [confirming, setConfirming] = useState(false);
   const [waking, setWaking] = useState(false);
@@ -258,7 +326,7 @@ export function ProjectSleepButton({ project }: { project: string }) {
   if (known !== null) {
     return (
       <span className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 text-xs text-status-info" title={asleepLine(known)}>
+        <span className="inline-flex items-center gap-1 text-xs text-status-info" title={asleepLine(known, undefined, zone)}>
           <Moon aria-hidden className="size-3" />
           Asleep
         </span>
@@ -291,7 +359,8 @@ export function ProjectSleepButton({ project }: { project: string }) {
 
 /** The strip under the top bar while the project sleeps; nothing otherwise. */
 export function ProjectSleepBanner({ project }: { project: string }) {
-  const state = sleepState(useProjectSleep(project).read);
+  const zone = useTimeZone();
+  const state = sleepState(useProjectSleep(project).read, undefined, zone);
   if (state.kind !== "asleep") return null;
   return (
     <div
