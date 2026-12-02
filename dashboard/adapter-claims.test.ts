@@ -12,6 +12,7 @@ import {
   COMMAND_SURFACE,
   ISSUES_MAX_STALE_MS,
   ISSUES_TTL_MS,
+  LEASE_LABEL_WAIT_MS,
   RalphContractError,
   narrowGithubClaims,
   narrowLeases,
@@ -244,6 +245,53 @@ describe("caching the open-issue list behind the claims", () => {
       .answer("github", after);
     expect((await adapter.read()).claims?.github).toEqual(afterClaims);
     expect(world.callsTo("github")).toHaveLength(2);
+  });
+
+  it("keeps reading afresh until a new lease's label lands, written after the lease", async () => {
+    const world = adapterWorld("claims-cache-lease-before-label")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: TTL });
+    await adapter.read();
+    // rafa's lease is stored; its label is not written yet.
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    world.clock.t += 1;
+    expect((await adapter.read()).claims?.github).toEqual(beforeClaims);
+    expect(world.callsTo("github")).toHaveLength(2);
+    // The label lands: the next poll, well within the TTL, reads it.
+    world.answer("github", after);
+    world.clock.t += 1;
+    expect((await adapter.read()).claims?.github).toEqual(afterClaims);
+    expect(world.callsTo("github")).toHaveLength(3);
+    // Settled: back to the cache.
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(3);
+  });
+
+  it("stops reading afresh for a label that never lands after LEASE_LABEL_WAIT_MS", async () => {
+    const world = adapterWorld("claims-cache-lease-label-never")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    world.answer(
+      "claims",
+      store([leaseRecord({ issue: 5, loop: "ralph" }), leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" })]),
+    );
+    await adapter.read();
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(3);
+    world.clock.t += LEASE_LABEL_WAIT_MS;
+    await adapter.read();
+    const settled = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
   });
 
   it("reads the list afresh after invalidate", async () => {

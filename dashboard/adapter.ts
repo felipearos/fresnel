@@ -195,6 +195,14 @@ export const ISSUES_TTL_MS = 20_000;
 export const ISSUES_MAX_STALE_MS = 5 * 60_000;
 
 /**
+ * How long a new lease's label is read afresh on every poll until it shows:
+ * `writeClaim` stores the lease before the label, so the first read after a
+ * lease moves can miss it. Bounded, so a label that never comes (a loop off
+ * the roster, a failed write) costs a minute of uncached reads, not forever.
+ */
+export const LEASE_LABEL_WAIT_MS = 60_000;
+
+/**
  * `frontier/github-rate-limit.ts:retryPolicy`'s budget. Set to 0 for the
  * dashboard's read, so a throttled census fails at once with its reason.
  */
@@ -1914,9 +1922,11 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
 
   // Each root's leases as last read, so a claim a loop took on its own (no
   // operator write to invalidate the list) is seen as soon as its lease is.
-  const leaseMarks = new Map<string, string>();
-  const leaseMark = (leases: readonly LeaseView[]): string =>
-    leases.map((lease) => `${lease.issue}#${lease.loop}#${lease.run}#${lease.claimedAt}`).sort().join(",");
+  const leaseIds = new Map<string, ReadonlySet<string>>();
+  const leaseId = (lease: LeaseView): string => `${lease.issue}#${lease.loop}#${lease.run}#${lease.claimedAt}`;
+  // Per root, the new leases whose label the list has not shown yet, and
+  // until when to keep reading it afresh for them.
+  const labelWaits = new Map<string, { leases: readonly LeaseView[]; until: number }>();
 
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
@@ -1945,10 +1955,16 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     ]);
     let list = first;
     if (leases !== null) {
-      const mark = leaseMark(leases);
-      const previous = leaseMarks.get(root);
-      leaseMarks.set(root, mark);
-      if (previous !== undefined && previous !== mark) {
+      const ids = new Set(leases.map(leaseId));
+      const previous = leaseIds.get(root);
+      leaseIds.set(root, ids);
+      const fresh = previous === undefined ? [] : leases.filter((lease) => !previous.has(leaseId(lease)));
+      const moved = previous !== undefined && (fresh.length > 0 || previous.size !== ids.size);
+      if (fresh.length > 0) {
+        const waiting = labelWaits.get(root)?.leases.filter((lease) => ids.has(leaseId(lease))) ?? [];
+        labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
+      }
+      if (moved) {
         // A lease appeared or moved since the last read: its label was most
         // likely written with it, and a cached list would show the claim as
         // "leased · no label" for a whole TTL. Read the labels afresh.
@@ -1960,7 +1976,21 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const github = list.issues === null ? null : narrowGithubClaims(list.issues, roster);
     // A kept list after a failed refresh is served, but the failure is still
     // reported, as it was before the cache.
-    return issueLists.failing(list.key) ? { leases, github, githubFailing: true } : { leases, github };
+    const claims: RuntimeClaims = issueLists.failing(list.key) ? { leases, github, githubFailing: true } : { leases, github };
+    const wait = labelWaits.get(root);
+    if (wait !== undefined && github !== null) {
+      const unlabeled = wait.leases.filter(
+        (lease) => !github.some((claim) => claim.issue === lease.issue && claim.loop === lease.loop),
+      );
+      if (unlabeled.length === 0 || now() >= wait.until) labelWaits.delete(root);
+      else {
+        // Read before the label landed: the next poll reads afresh rather
+        // than serving this list for a whole TTL.
+        labelWaits.set(root, { leases: unlabeled, until: wait.until });
+        issueLists.invalidate(list.key);
+      }
+    }
+    return claims;
   };
 
   const frontierTtl = config.frontierTtlMs ?? FRONTIER_TTL_MS;
