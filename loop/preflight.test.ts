@@ -58,6 +58,7 @@ import {
   report,
   requiredLabels,
   requiredLabelsFor,
+  requiredTools,
   resolveLoopName,
   summarize,
   roleFor,
@@ -1128,6 +1129,17 @@ describe("a triager's preflight, end to end", () => {
     // `labels` one, and "difficulty labels are missing" would misdescribe that.
     expect(labels.why).toContain("the labels a triager needs could not be read");
     expect(labels.remedy).toContain("jav.json");
+  });
+
+  it("requires op for a 1password project's manager-wrapped role only (#166)", () => {
+    const config = parseProjectConfig(
+      JSON.stringify({ ...LOGGD_CONFIG, secrets: { runner: "1password", vault: "Acme Vault", item: "acme-secrets", withhold: [] } }),
+    );
+    const names = (role: Parameters<typeof requiredTools>[1]) => requiredTools(config, role).map((tool) => tool.name);
+    expect(names("coder")).toContain("op");
+    expect(names("coder")).not.toContain("doppler");
+    expect(requiredTools(config, "coder").find((tool) => tool.name === "op")!.remedy).toContain("op signin");
+    expect(names("triager")).not.toContain("op");
   });
 
   it("does not require the secrets CLI of a role given no application environment", () => {
