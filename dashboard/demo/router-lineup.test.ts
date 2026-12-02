@@ -213,6 +213,61 @@ describe("the demo's lineup editor", () => {
     expect(editsOf(store)).toEqual([]);
   });
 
+  it("edits a loop as the role the request names, as the live adapter lets the caller's role win", async () => {
+    const router = createDemoRouter({ now: clock().now, store: memoryStore() });
+    const triager = await loopIn(router, "triager");
+    const asCoder = await get<LineupRead>(router, `/api/p/${PROJECT}/lineup?loop=${triager}&role=coder`);
+    expect(asCoder.schema).toEqual(LINEUP_SCHEMAS.coder);
+    expect(asCoder.resolved.role).toBe("coder");
+    const { config } = await read(router, triager);
+    const preview = await post<LineupPreview>(router, `/api/p/${PROJECT}/lineup/preview`, { loop: triager, role: "coder", config });
+    expect(preview.status).toBe(200);
+    expect(preview.body.schema).toEqual(LINEUP_SCHEMAS.coder);
+  });
+
+  it("answers the demo's root by path or index, and refuses any other root as the live adapter does", async () => {
+    const store = memoryStore();
+    const router = createDemoRouter({ now: clock().now, store });
+    const coder = await loopIn(router, "coder");
+    const { root, config } = await read(router, coder);
+    expect((await get<LineupRead>(router, `/api/p/${PROJECT}/lineup?loop=${coder}&root=0`)).root).toBe(root);
+    expect((await get<LineupRead>(router, `/api/p/${PROJECT}/lineup?loop=${coder}&root=${encodeURIComponent(root)}`)).root).toBe(root);
+    const refusal = { error: "LineupRequestError", message: `unknown root '/elsewhere'; configured roots: ${root}` };
+    const response = await router(new Request(`${BASE}/api/p/${PROJECT}/lineup?loop=${coder}&root=/elsewhere`));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(refusal);
+    expect(await post(router, `/api/p/${PROJECT}/lineup/preview`, { root: "/elsewhere", loop: coder, config })).toEqual({ status: 400, body: refusal });
+    const before = editsOf(store);
+    expect(await post(router, `/api/p/${PROJECT}/lineup/save`, { root: "1", loop: coder, config: cheaperOrchestrator(config) })).toEqual({
+      status: 400,
+      body: { ...refusal, message: `unknown root '1'; configured roots: ${root}` },
+    });
+    expect(editsOf(store)).toEqual(before);
+  });
+
+  it("keeps one entry for repeated saves of the same project, so they do not fill the log", async () => {
+    const store = memoryStore();
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store });
+    const coder = await loopIn(router, "coder");
+    const { config } = await read(router, coder);
+    const cheaper = cheaperOrchestrator(config);
+    const save = async (view: JsonObject): Promise<void> => {
+      time.step(MINUTE);
+      expect((await post(router, `/api/p/${PROJECT}/lineup/save`, { loop: coder, config: view })).status).toBe(200);
+    };
+    const lineupEdits = (): number => editsOf(store).filter((edit) => (edit as { kind: string }).kind === "lineup").length;
+    for (const view of [cheaper, cheaper, cheaper]) await save(view);
+    expect(lineupEdits()).toBe(1);
+    expect((await read(router, coder)).config).toEqual(cheaper);
+    expect((await read(createDemoRouter({ now: time.now, store }), coder)).config).toEqual(cheaper);
+    // Back to the inherited default reads differently over a saved block than
+    // over the seed, so that save is kept beside the one before it.
+    await save(config);
+    expect(lineupEdits()).toBe(2);
+    expect((await read(createDemoRouter({ now: time.now, store }), coder)).config).toEqual((await read(router, coder)).config);
+  });
+
   it("keeps the catalogue refused, so the editor falls back to typed ids", async () => {
     const router = createDemoRouter({ now: clock().now, store: memoryStore() });
     expect((await router(new Request(`${BASE}/api/p/${PROJECT}/lineup/catalog`))).status).toBe(501);

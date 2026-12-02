@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { MarkReadResult, NotificationFeed, NotificationsView } from "../contracts";
-import { createDemoRouter, type DemoStore } from "./router";
+import { createDemoRouter, DEMO_MAX_EDITS, type DemoStore } from "./router";
 
 const BASE = "http://demo.local";
 /** A fixed real instant the demo's clock starts from. */
@@ -140,6 +140,33 @@ describe("the demo's mark notifications read", () => {
     expect(unknown).toEqual({ status: 404, body: { error: "UnknownLoop", message: "no loop 'nobody' in the roster" } });
     expect(store.value).toBe(before);
     expect((await feedOf(router, marked.loop)).unread).toBe(marked.unread);
+  });
+
+  it("keeps one entry per loop as its mark moves on, and still moves it with the log full", async () => {
+    const { time, store, router, marked } = await withAlerts();
+    const markEdits = (): { kind: string; loop: string }[] =>
+      (JSON.parse(store.value!) as { edits: { kind: string; loop: string }[] }).edits.filter((edit) => edit.kind === "mark-read");
+    await post(router, MARK, { loop: marked.loop, through: marked.notifications[0]!.at });
+    const covered = (await feedOf(router, marked.loop)).notifications.length;
+    await until(time, 96 * SIM_HOUR, async () => (await feedOf(router, marked.loop)).notifications.length > covered);
+    const newer = await feedOf(router, marked.loop);
+    expect(newer.unread).toBeGreaterThan(0);
+    expect((await post<MarkReadResult>(router, MARK, { loop: marked.loop, through: newer.notifications[0]!.at })).body.recorded).toBe(true);
+    expect(markEdits().filter((edit) => edit.loop === marked.loop)).toHaveLength(1);
+    expect((await feedOf(router, marked.loop)).unread).toBe(0);
+
+    // A log filled by other edits still takes the move: it replaces, it does not add.
+    const stored = JSON.parse(store.value!) as { edits: { at: number }[] };
+    const last = stored.edits.at(-1)!.at;
+    const filler = Array.from({ length: DEMO_MAX_EDITS - stored.edits.length }, (_, at) => ({ kind: "mark-read", at: last, project: "acme-shop", loop: `x${at}`, through: at }));
+    store.value = JSON.stringify({ ...stored, edits: [...stored.edits, ...filler] });
+    const full = createDemoRouter({ now: time.now, store });
+    const seen = (await feedOf(full, marked.loop)).notifications.length;
+    await until(time, 96 * SIM_HOUR, async () => (await feedOf(full, marked.loop)).notifications.length > seen);
+    const latest = await feedOf(full, marked.loop);
+    expect((await post<MarkReadResult>(full, MARK, { loop: marked.loop, through: latest.notifications[0]!.at })).body).toMatchObject({ recorded: true, why: null });
+    expect((await feedOf(full, marked.loop)).unread).toBe(0);
+    expect(JSON.parse(store.value!).edits).toHaveLength(DEMO_MAX_EDITS);
   });
 
   it("is cleared by Reset", async () => {

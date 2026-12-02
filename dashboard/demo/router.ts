@@ -967,6 +967,17 @@ function lineupRole(value: unknown): LoopRole | undefined {
   return named as LoopRole;
 }
 
+/**
+ * The asked root, as the live adapter's `resolveRoot` judges it: absent, the
+ * demo's one root by its path, or its index `0`. Anything else is the live
+ * 400, so a save never lands on a root the live editor would refuse.
+ */
+function lineupRoot(value: unknown): void {
+  const named = lineupSelector(value, "root");
+  if (named === undefined || named === "0" || named.replace(/\/+$/, "") === DEMO_LINEUP_ROOT) return;
+  throw new LineupRefusal(400, `unknown root '${named}'; configured roots: ${DEMO_LINEUP_ROOT}`);
+}
+
 /** A lineup POST's body, as the live server's `parseBody` reads it: JSON, and an object. */
 async function lineupBody(request: Request): Promise<Record<string, unknown>> {
   let raw: string;
@@ -1140,6 +1151,11 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     saveOrigin(store, start);
   };
 
+  const replaceEdit = (index: number, edit: DemoEdit): void => {
+    start = { ...start, edits: start.edits.map((entry, at) => (at === index ? edit : entry)) };
+    saveOrigin(store, start);
+  };
+
   /** The project's notification feeds at `nowMs`, each loop's read mark folded in. */
   const feedsOf = (facts: DemoProjectFacts, generatedAt: string, nowMs: number): NotificationsView =>
     notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), simAt(nowMs), nowMs);
@@ -1176,6 +1192,16 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (standing !== undefined && standing >= simThrough) {
       return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
     }
+    // Only the furthest mark is ever read (`readMarksOf`), so a loop keeps one
+    // entry, moved forward in its slot: the feed's Mark read sends one request
+    // per loop, and appending each would fill the log every other write shares.
+    // In its slot, not re-appended, so the log stays in time order and an
+    // add-agent edit keeps the index its roster PR is numbered from.
+    const slot = start.edits.findIndex((edit) => edit.kind === "mark-read" && edit.project === id && edit.loop === loop);
+    if (slot >= 0) {
+      replaceEdit(slot, { kind: "mark-read", at: start.edits[slot]!.at, project: id, loop, through: simThrough });
+      return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
+    }
     if (start.edits.length >= DEMO_MAX_EDITS) return json({ loop, readThrough: through, recorded: false, why: EDITS_FULL } satisfies MarkReadResult);
     appendEdit({ kind: "mark-read", at: editAt(nowMs), project: id, loop, through: simThrough });
     return json({ loop, readThrough: through, recorded: true, why: null } satisfies MarkReadResult);
@@ -1183,16 +1209,15 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   /**
    * The lineup editor's loop (#105): the one asked for, else `ralph` as the
-   * live adapter's `resolveLoop` defaults, and its role. A loop not on the
-   * roster is a 404, so the role is always the roster's: the role the request
-   * names is judged for shape (`lineupRole`) and otherwise unused, as the
-   * dashboard sends the roster's role anyway.
+   * live adapter's `resolveLoop` defaults, and the role it is edited as. A
+   * loop not on the roster is a 404. The role the request names wins, as the
+   * live adapter's `roleOf` lets the caller's role win; absent, the roster's.
    */
-  const lineupLoopOf = (facts: DemoProjectFacts, asked: string | undefined): { loop: string; role: LoopRole } => {
+  const lineupLoopOf = (facts: DemoProjectFacts, asked: string | undefined, askedRole: LoopRole | undefined): { loop: string; role: LoopRole } => {
     const loop = asked ?? "ralph";
     const entry = facts.snapshot.roster.find((candidate) => candidate.name === loop);
     if (entry === undefined) throw new LineupRefusal(404, `no loop '${loop}' in the roster`);
-    return { loop, role: entry.role };
+    return { loop, role: askedRole ?? entry.role };
   };
 
   /**
@@ -1201,9 +1226,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    * file cannot resolve under falls back to the role-less resolution.
    */
   const lineupReadRow = (facts: DemoProjectFacts, search: URLSearchParams): Response => {
+    lineupRoot(search.get("root"));
     const asked = lineupSelector(search.get("loop"), "loop");
-    lineupRole(search.get("role"));
-    const { loop, role } = lineupLoopOf(facts, asked);
+    const { loop, role } = lineupLoopOf(facts, asked, lineupRole(search.get("role")));
     const project = facts.project.id;
     const file = lineupFileOf(start.edits, project, rolesOf(facts, loop, role));
     let resolved: ResolvedLineup;
@@ -1232,11 +1257,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    */
   const lineupWriteRow = async (facts: DemoProjectFacts, save: boolean, request: Request, nowMs: number): Promise<Response> => {
     const body = await lineupBody(request);
+    lineupRoot(body.root);
     const asked = lineupSelector(body.loop, "loop");
-    lineupRole(body.role);
+    const askedRole = lineupRole(body.role);
     if (!isObject(body.config)) throw new LineupRefusal(400, "'config' must be a JSON object");
     const view = body.config;
-    const { loop, role } = lineupLoopOf(facts, asked);
+    const { loop, role } = lineupLoopOf(facts, asked, askedRole);
     // Reading the body yielded: judge against the store as it stands now, as `markReadRow` does.
     reload(nowMs);
     const project = facts.project.id;
@@ -1260,6 +1286,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     }
     const saved: LineupSave = { root: DEMO_LINEUP_ROOT, project, loop, valid, problems };
     if (!valid) return json({ error: "LineupInvalid", message: "the resolver refused the lineup", ...saved }, 400);
+    // A save replaces the project's newest saved view in its slot when the file
+    // reads the same either way, so re-saving does not fill the log every other
+    // write shares. Only then: a view merges into the file before it
+    // (`demoMergeProjectView` keeps `default` by presence), so dropping an
+    // older one can change what a newer one means.
+    const newest = start.edits.reduce((found, edit, at) => (edit.kind === "lineup" && edit.project === project ? at : found), -1);
+    if (newest >= 0) {
+      const candidate = start.edits.map((edit, at): DemoEdit => (at === newest ? { kind: "lineup", at: edit.at, project, view } : edit));
+      if (JSON.stringify(lineupFileOf(candidate, project, roles)) === JSON.stringify(file)) {
+        replaceEdit(newest, candidate[newest]!);
+        return json(saved);
+      }
+    }
     if (start.edits.length >= DEMO_MAX_EDITS) throw new LineupRefusal(409, EDITS_FULL, "DemoLogFull");
     appendEdit({ kind: "lineup", at: editAt(nowMs), project, view });
     return json(saved);
