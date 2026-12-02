@@ -2067,6 +2067,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return value;
   };
 
+  let uncachedReads = 0;
   /**
    * The stamp of what `usage.py` reads for one run and session: the Claude
    * transcript (and its subagents) where `transcript_path` finds it, the
@@ -2074,7 +2075,6 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * transcript dir is resolved the way `usage.py` does — the cwd, then each
    * parent, slugged under `~/.claude/projects/`, first that exists wins.
    */
-  let uncachedReads = 0;
   const usageStamp = (worktree: string, run: string, session: string): string => {
     // Without HOME, `usage.py` falls back to the password database, which a
     // stat cannot follow: such a read is never reused.
@@ -2104,7 +2104,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       if (parent === dir) break;
       dir = parent;
     }
-    const codexDir = baseEnv.RALPH_LOG_DIR ?? logs;
+    // usage.py resolves a relative (or empty) RALPH_LOG_DIR against its cwd, the worktree.
+    const codexDir = resolve(worktree, baseEnv.RALPH_LOG_DIR ?? logs);
     return [
       run,
       session,

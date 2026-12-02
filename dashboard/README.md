@@ -2602,7 +2602,8 @@ bun x vitest run dashboard
 ```
 
 The runtime adapter suites (`adapter.test.ts`, `adapter-claims.test.ts`,
-`adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`) spawn
+`adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`,
+`adapter-per-loop-cache.test.ts`) spawn
 nothing: `adapter-script.ts` builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test
