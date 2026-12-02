@@ -8,7 +8,7 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/p/(.*)", "destination": "/index.html" },
-    { "source": "/(loops/.*|factory|notifications|usage|backlog|ci|learnings|evals|ownership|reconciliation|labels|connectors|settings|states|intake)", "destination": "/index.html" }
+    { "source": "/(loops/.*|factory|notifications|usage|backlog|ci|learnings|evals|ownership|reconciliation|labels|automations|connectors|settings|states|intake)", "destination": "/index.html" }
   ],
   "headers": [
     {

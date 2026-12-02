@@ -1,6 +1,7 @@
 import {
   AgentsPage,
   App,
+  AutomationsOverviewPage,
   BacklogOverviewPage,
   CiOverviewPage,
   ConnectorsOverviewPage,
@@ -38,6 +39,7 @@ export function createAppRouter(history?: Parameters<typeof createRouterFor>[1])
         ownership: OwnershipOverviewPage,
         reconciliation: ReconciliationOverviewPage,
         labels: LabelsOverviewPage,
+        automations: AutomationsOverviewPage,
         connectors: ConnectorsOverviewPage,
       },
       Settings: SettingsPage,

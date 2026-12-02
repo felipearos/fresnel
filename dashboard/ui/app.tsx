@@ -19,6 +19,7 @@ import {
   Database,
   GitMerge,
   GitPullRequestArrow,
+  CalendarClock,
   HeartPulse,
   FlaskConical,
   Lightbulb,
@@ -172,6 +173,7 @@ const CreateAgentCheckout = lazyNamed(() => import("./agents"), "CreateAgentChec
 const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", null);
 const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
 const EvalsPage = lazyNamed(() => import("./evals"), "EvalsPage");
+const AutomationsPage = lazyNamed(() => import("./automations"), "AutomationsPage");
 const IntakeNotFound = lazyNamed(() => import("./intake"), "IntakeNotFound", null);
 const IntakePage = lazyNamed(() => import("./intake"), "IntakePage");
 const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
@@ -471,6 +473,7 @@ const PAGES = [
   { id: "ownership", title: "Ownership", path: "/ownership", to: "/p/$project/ownership", icon: UserRound },
   { id: "reconciliation", title: "Reconciliation", path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
   { id: "labels", title: "Labels", path: "/labels", to: "/p/$project/labels", icon: Tag },
+  { id: "automations", title: "Automations", path: "/automations", to: "/p/$project/automations", icon: CalendarClock },
   { id: "connectors", title: "Connectors", path: "/connectors", to: "/p/$project/connectors", icon: Cable },
 ] as const;
 
@@ -1025,6 +1028,9 @@ function Overview({
       return data ? <Reconciliation data={data} /> : <Skeleton className="h-64" />;
     case "labels":
       return <LabelsPage />;
+    case "automations":
+      // The machine's automations, opened on this project's and the factory-wide ones.
+      return <AutomationsPage project={project} />;
     case "connectors":
       return <ConnectorsPage />;
   }
@@ -2454,6 +2460,11 @@ export function ReconciliationOverviewPage(): React.ReactNode {
 /** `/p/$project/labels` */
 export function LabelsOverviewPage(): React.ReactNode {
   return <ProjectOverview page="labels" />;
+}
+
+/** `/p/$project/automations`: the machine's automations, filtered to this project first. */
+export function AutomationsOverviewPage(): React.ReactNode {
+  return <ProjectOverview page="automations" />;
 }
 
 /** `/p/$project/connectors` */

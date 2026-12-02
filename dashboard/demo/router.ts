@@ -96,6 +96,7 @@ import { readProjectHealth, unknownHealth } from "../health";
 import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
+import { demoAutomations } from "./automations";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -224,6 +225,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "POST /api/setup/tracker/save",
   "POST /api/setup/secrets/test",
   "POST /api/setup",
+  "GET /api/automations",
 ];
 
 const ANSWERED = new Set(DEMO_ANSWERED);
@@ -1257,6 +1259,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         case "POST /api/projects/pick-folder":
           // A browser has no native folder dialog to open: as if it closed without a choice.
           return json({ path: null } satisfies FolderPickResult);
+        case "GET /api/automations":
+          // Fixed facts beside the clock: the demo runs no timer, and its writes are refused.
+          return json(demoAutomations(all.map((facts) => facts.project.id), nowMs));
       }
     } catch (error) {
       if (error instanceof Refusal) return refusalOf(error);

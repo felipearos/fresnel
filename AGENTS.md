@@ -93,6 +93,10 @@ folder by what it does; tests sit beside their sources.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/` —
   each role's own gate, stores and rails.
 - `plugins/` — the plugin host and `plugin-doctor.ts`.
+- `automations/` — `automations.ts` (scheduled loop actions and agent
+  prompts, per project or across all of them, fired by the
+  `ralph-automations` systemd user timer running `automations.ts tick`) and
+  `schedule.ts` (cron in a timezone).
 - `connectors/` — the Connector catalog (each Connector in the one Slot it
   fills; `GLOSSARY.md`, ADR 0001) and `connectors/connectors.ts`, the
   read-only CLI that says whether each is connected on this host and as whom,
@@ -147,7 +151,10 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 3. **The dashboard only looks.** *Where:* `dashboard/`. It shells out to the
    CLIs and never imports ralph TypeScript (`dashboard/read-only.test.ts` pins
    it). *Why:* the operator page must not be able to change loop state behind
-   the supervisor's back, and a process boundary keeps that true.
+   the supervisor's back, and a process boundary keeps that true. Its writes
+   (sleep, controls, automations) go through a harness CLI that reaches a loop
+   only through the doors an operator uses by hand: the inbox, `start.sh`,
+   the sleep marker.
 4. **Tests survive a loaded host.** *Where:* every `*.test.ts`. A test that
    spawns a process calls `subprocessSuite(...)`; wait on a predicate, never a
    fixed sleep; never raise `testTimeout`; assert a wall-clock figure as a

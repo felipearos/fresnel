@@ -95,6 +95,8 @@ import { outputResponse, type Emit, type Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
 import { handleJavRoute } from "./jav-routes";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
+import type { AutomationsAdapter } from "./automations-adapter";
+import { handleAutomationsRoute } from "./automations-routes";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { handleClaudeAccountsRoute } from "./claude-accounts-routes";
 import type { ConnectorsAdapter } from "./connectors-adapter";
@@ -348,6 +350,12 @@ export interface HandlerOptions {
    * start is not gated on the project being ready.
    */
   onboarding?: Onboarding;
+  /**
+   * Automations (`automations.ts`): the machine's scheduled loop actions and
+   * agent prompts, served at the top level under `/api/automations*`, since
+   * one may reach every project. Absent, those paths are not served.
+   */
+  automations?: AutomationsAdapter;
   /**
    * What agent dispatch runs against for a project. Absent, `/api/agents*` is
    * not served and a start is not gated.
@@ -1037,6 +1045,14 @@ export function createHandler({
     if (shared.onboarding !== undefined) {
       try {
         const routed = await handleProjectsRoute(request, pathname, shared.onboarding);
+        if (routed !== null) return routed;
+      } catch (error) {
+        return failure(error);
+      }
+    }
+    if (shared.automations !== undefined) {
+      try {
+        const routed = await handleAutomationsRoute(request, pathname, shared.automations);
         if (routed !== null) return routed;
       } catch (error) {
         return failure(error);

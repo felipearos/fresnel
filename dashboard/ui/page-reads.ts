@@ -13,6 +13,7 @@
 import type { Screen } from "./route-tree";
 import {
   agentsRead,
+  automationsRead,
   bridgeStatusRead,
   connectorsRead,
   controlsRead,
@@ -80,6 +81,11 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
       return [evalsRead(project), evalSetRead(project)];
     case "settings":
       return [settingsRead(project), promptsRead(project)];
+    case "automations": {
+      // Top level and local only, like the route; the remote page draws "local only".
+      const target = automationsRead(remote);
+      return target === null ? [] : [target];
+    }
     case "labels":
       // The remote does not relay the labels read; its page draws "local only".
       return remote ? [] : [labelsRead(project)];

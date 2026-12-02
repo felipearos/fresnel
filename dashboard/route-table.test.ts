@@ -152,6 +152,11 @@ const EXPECTED: [string, string, string, string][] = [
   ["POST", "/api/projects/pick-folder", "global", "local-only POST /api/projects/pick-folder"],
   ["GET", "/api/github/repos", "global", "local-only GET /api/github/repos"],
   ["GET", "/api/projects/sources", "global", "local-only GET /api/projects/sources"],
+  ["GET", "/api/automations", "global", "local-only GET /api/automations"],
+  ["POST", "/api/automations", "global", "local-only POST /api/automations"],
+  ["POST", "/api/automations/remove", "global", "local-only POST /api/automations/remove"],
+  ["POST", "/api/automations/enabled", "global", "local-only POST /api/automations/enabled"],
+  ["POST", "/api/automations/run", "global", "local-only POST /api/automations/run"],
 ];
 
 const describeRow = (row: RouteRow): string => {

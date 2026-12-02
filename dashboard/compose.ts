@@ -35,6 +35,7 @@ import { createJavAdapter } from "./jav-adapter";
 import { createRalphLifecycleAdapter, readBootTimeMs } from "./lifecycle-adapter";
 import type { InterruptFactory, LifecycleFactory } from "./lifecycle-routes";
 import { createOnboarding } from "./onboarding";
+import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
 import { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
@@ -346,6 +347,15 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     }),
     registry,
   });
+  // Automations are the machine's: one adapter over the harness's CLI, run
+  // from the harness checkout. A save or a Run now returns at once (the run
+  // itself is detached), so a control read's budget is enough.
+  const automationsExecutor = deps.executor(30_000);
+  const automations = createAutomationsAdapter({
+    cliDir: config.cliDir,
+    ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+    exec: automationsExecutor,
+  });
   // One chat registry for the whole server: a chat id is only meaningful to
   // the process that minted it, and each chat is stamped with its project.
   const chats = new ChatSessions(factories.chatRunner({ bunPath: config.bunPath ?? defaultBunPath(), cliDir: config.cliDir }));
@@ -399,6 +409,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     chats,
     handback,
     onboarding,
+    automations,
     agents,
     registry,
     hosts: new Set(config.hosts),

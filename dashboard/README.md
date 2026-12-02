@@ -562,6 +562,30 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
 
+- `GET /api/automations` — `AutomationsView`: every automation (its spec, its
+  next slot as `automations.ts` computes it, its last run), the newest runs
+  (at most `AUTOMATION_RUNS_LISTED`), and whether the systemd user timer that
+  fires them is active, with the command that installs it. Local only; a CLI
+  failure is a view with `problem`. Served at the top level, not per project:
+  an automation reaches one project, or every one when its `project` is null.
+- `POST /api/automations` — an `AutomationSpecView` (`id: null` creates) →
+  `{ automation }`. The route checks the shape, the lengths and the id; the
+  CLI judges the cron line, the timezone and the project, and its refusal is
+  422 `AutomationRefused` with its sentence. The spec reaches the CLI on stdin.
+- `POST /api/automations/remove` `{ id }` → `{ removed: true }`.
+- `POST /api/automations/enabled` `{ id, enabled }` → `{ automation }`: pause
+  or resume it.
+- `POST /api/automations/run` `{ id }` → `{ run }`: run it now, detached; the
+  answer is the run as it starts. Each of these runs one verb of
+  `automations.ts` (`save`, `remove`, `enable` / `disable`, `run`); local only.
+
+The Automations page (`/p/:project/automations`, `ui/automations.tsx`) draws
+them: an Automations tab grouped Active and Paused, a Runs tab with the last
+day's and week's successes and failures, and the dialog that creates or edits
+one, from scratch or a template. It opens on the project shown and the
+factory-wide automations; its filter widens it to every one. The demo answers
+the read with a fixed week of automations and refuses the writes.
+
 ### Agents
 
 - `GET /api/agents` — `{ project, baseBranch, pending, problem }`: the agents

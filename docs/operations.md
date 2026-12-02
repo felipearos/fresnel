@@ -3806,6 +3806,54 @@ is a separate instruction: it outlives a wake, and a `resume` does not wake
 one loop of a sleeping project. A stop still ends a sleeping loop. A marker
 that cannot be parsed counts as awake.
 
+### Automations
+
+```bash
+bun ~/ralph/automations/automations.ts install-timer   # once per host
+bun ~/ralph/automations/automations.ts list
+bun ~/ralph/automations/automations.ts run --id weekday-loop-start
+```
+
+An automation is scheduled work for one project or for every registered
+project: a name, a five-field cron schedule read in a timezone (default: the host's), an
+optional precheck, and one action:
+
+- **Loop action**: `start` runs each loop's `start.sh` (a running loop is left
+  alone); `stop`, `pause` and `resume` drop an inbox command the loop applies
+  at its next boundary, exactly like the dashboard's buttons (a stop is
+  recorded as `completed`, `via: "automation"`); `sleep` and `wake` set or
+  clear the project's sleep marker above. An automation scoped to one project
+  may name loops; empty means every loop of the project, found as the
+  worktrees holding a `.ralph/logs/state.json`.
+- **Prompt**: `claude -p` under `runners/claude-executor-settings.json` (or `codex exec
+  --full-auto`) with the prompt on stdin, in a fresh detached worktree of the
+  project's default branch (or the named base) under
+  `$XDG_DATA_HOME/ralph/automations/<project>/<run>`. A worktree the agent left
+  clean is removed afterwards; one holding work is kept for you to look at.
+  A run is stopped after 180 minutes.
+
+The precheck is a `bash -c` command run in each project's checkout before
+the action reaches it; a non-zero exit skips that project. A run whose
+precheck said no for every project is recorded as `skipped`, with the last
+line the precheck printed as the reason.
+
+What fires them is the `ralph-automations.timer` systemd user timer, which
+runs `automations/automations.ts tick` every minute, so automations fire with the
+dashboard closed. A tick records what is due under a lock and hands each run
+to a detached `automations.ts exec`, so a long prompt never delays the next
+tick. A slot the timer reaches late (the host was off) still runs within the
+automation's grace; past it, the newest late slot is recorded as one `missed`
+run and the earlier ones are dropped, never queued. A slot that falls due
+while the automation's previous run is still going is recorded as `skipped`:
+one automation never runs twice at once. Creating an automation,
+changing its schedule, or resuming a paused one starts its schedule from that
+moment. A run whose `exec` died without an outcome is failed by the next tick.
+
+Definitions live in `$XDG_CONFIG_HOME/ralph/automations.json`; the cursor, run
+records and per-run logs in `$XDG_STATE_HOME/ralph/automations/`. The
+dashboard's **Automations** page lists, edits, pauses and runs them through
+this CLI. `uninstall-timer` removes the timer.
+
 ### Plugins
 
 The loop runs, is controlled and reports its state with no plugin at all. A

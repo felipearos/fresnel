@@ -10,6 +10,7 @@ import {
   fullDashboardRead,
   intakeRead,
   labelsRead,
+  automationsRead,
   connectorsRead,
   loopHistoryRead,
   loopNotificationsRead,
@@ -42,6 +43,8 @@ const BODY: [Screen, string[], string[]?][] = [
   [{ page: "usage" }, ["/api/p/acme-widgets/usage"]],
   // The remote does not relay labels; its page draws "local only".
   [{ page: "labels" }, ["/api/p/acme-widgets/labels"], []],
+  // Top level, not under the project, and local only like labels.
+  [{ page: "automations" }, ["/api/automations"], []],
   // Nor the Connectors.
   [{ page: "connectors" }, ["/api/p/acme-widgets/connectors"], []],
   // The full lists the overview leaves out (#67).
@@ -101,6 +104,7 @@ describe("pageReads", () => {
         fullDashboardRead(P),
         notificationsRead(P),
         labelsRead(P),
+        automationsRead(false),
         connectorsRead(P),
         intakeRead(P),
       ].map((target) => target?.url),
