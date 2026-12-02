@@ -1,7 +1,10 @@
 // @vitest-environment node
 /**
- * The per-loop reads (usage, timeline, runner failures) are kept while the
- * files each CLI reads are unchanged, and read again the moment one moves.
+ * The per-loop reads (usage, timeline, runner failures, the observer's
+ * presence) are kept while the files each CLI reads are unchanged, and read
+ * again the moment one moves. The observer's presence is also read again when
+ * the loop-state report beside it changes, when its time bound passes, and
+ * always for a loop whose supervisor is unknown.
  *
  * Over a scripted runtime: nothing here spawns a process, so the counts are
  * the recorded invocations. Every change below appends rather than rewrites,
@@ -11,6 +14,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 
+import { commonGitDir, PRESENCE_CACHE_TTL_MS } from "./adapter";
 import { adapterWorld, fail, loopReport, loopStateAnswer, type AdapterWorld } from "./adapter-script";
 import { assistantTurn, cleanupFixtures, writeRunnerFailure, writeTranscript } from "./fixtures";
 
@@ -119,4 +123,143 @@ it("does not keep a read that came back unknown", async () => {
   expect([failed?.usage, failed?.timeline, failed?.runnerFailures]).toEqual([null, null, null]);
   await adapter.read();
   expect(counts(world)).toEqual([2, 2, 2]);
+});
+
+/**
+ * One `ralph` loop whose loop-state report the test edits between reads; the
+ * count is the observer spawns only (`isSurface("observe")`).
+ */
+function observedLoop(label: string, options: { git?: boolean } = {}) {
+  const world = adapterWorld(label);
+  const ralph = world.worktree("wt-ralph");
+  if (options.git === true) mkdirSync(join(ralph, ".git"), { recursive: true });
+  const logs = join(ralph, ".ralph", "logs");
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, "state.json"), "{}\n");
+  const report = (over: Record<string, unknown> = {}, run = "run-ralph"): void => {
+    world.answer("loopState", loopStateAnswer([{ ...loopReport(ralph, { loop: "ralph", run }), ...over }]));
+  };
+  report();
+  const adapter = world.adapter();
+  const observes = (): number => world.callsTo("observe").length;
+  return { world, ralph, logs, adapter, report, observes };
+}
+
+it("spawns the observer once across reads whose inputs did not move", async () => {
+  const { adapter, observes } = observedLoop("presence-steady");
+  const first = (await adapter.read()).loops[0];
+  const kept = (await adapter.read()).loops[0];
+  expect(observes()).toBe(1);
+  expect(first?.presence).not.toBeNull();
+  expect(kept?.presence).toEqual(first?.presence);
+});
+
+it("reads presence again when the supervisor's liveness changes", async () => {
+  const { adapter, report, observes } = observedLoop("presence-supervisor");
+  await adapter.read();
+  report({ supervisor: "dead" });
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when the loop status changes", async () => {
+  const { adapter, report, observes } = observedLoop("presence-status");
+  await adapter.read();
+  report({ loopStatus: "blocked" });
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when the branch changes", async () => {
+  const { adapter, report, observes } = observedLoop("presence-branch");
+  await adapter.read();
+  report({ branch: "ralph/920-next" });
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when the loop moves to a new run", async () => {
+  const { adapter, report, observes } = observedLoop("presence-run");
+  await adapter.read();
+  report({}, "run-next");
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when state.json moves", async () => {
+  const { adapter, logs, observes } = observedLoop("presence-state-file");
+  await adapter.read();
+  appendFileSync(join(logs, "state.json"), "\n");
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when runner-failures.jsonl or an iteration events file moves", async () => {
+  const { adapter, logs, observes } = observedLoop("presence-log-files");
+  await adapter.read();
+  appendFileSync(join(logs, "runner-failures.jsonl"), "{}\n");
+  await adapter.read();
+  expect(observes()).toBe(2);
+  writeFileSync(join(logs, "iter-run-ralph-1.events.jsonl"), "{}\n");
+  await adapter.read();
+  expect(observes()).toBe(3);
+});
+
+it("reads presence again when the claim lease file beside a worktree without git moves", async () => {
+  const { adapter, ralph, observes } = observedLoop("presence-lease-plain");
+  expect(commonGitDir(ralph)).toBeNull();
+  await adapter.read();
+  writeFileSync(join(ralph, ".ralph-claim-leases.json"), "{}\n");
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("reads presence again when the claim lease file in the common git dir moves", async () => {
+  const { adapter, ralph, observes } = observedLoop("presence-lease-git", { git: true });
+  const gitDir = commonGitDir(ralph);
+  expect(gitDir).not.toBeNull();
+  await adapter.read();
+  writeFileSync(join(gitDir ?? "", "ralph-claim-leases.json"), "{}\n");
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("keeps presence within its time bound and reads again past it", async () => {
+  const { world, adapter, observes } = observedLoop("presence-ttl");
+  const start = world.clock.t;
+  await adapter.read();
+  world.clock.t = start + PRESENCE_CACHE_TTL_MS - 1;
+  await adapter.read();
+  expect(observes()).toBe(1);
+  world.clock.t = start + PRESENCE_CACHE_TTL_MS + 1;
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("never keeps presence for a loop whose supervisor is unknown", async () => {
+  const { adapter, report, observes } = observedLoop("presence-unknown");
+  report({ supervisor: "unknown" });
+  await adapter.read();
+  await adapter.read();
+  await adapter.read();
+  expect(observes()).toBe(3);
+});
+
+it("does not keep a presence that could not be read", async () => {
+  const { world, adapter, observes } = observedLoop("presence-null");
+  world.answer("observe", fail(1, "observe: boom"));
+  const failed = (await adapter.read()).loops[0];
+  expect(failed?.presence).toBeNull();
+  await adapter.read();
+  expect(observes()).toBe(2);
+});
+
+it("drops a kept presence once the supervisor turns unknown, even if the report flips back", async () => {
+  const { adapter, report, observes } = observedLoop("presence-unknown-flip");
+  await adapter.read();
+  report({ supervisor: "unknown" });
+  await adapter.read();
+  report();
+  await adapter.read();
+  expect(observes()).toBe(3);
 });
