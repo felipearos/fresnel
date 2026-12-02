@@ -306,6 +306,53 @@ describe("the demo clock", () => {
     expect((await feeds(router)).find((entry) => entry.loop === polled.loop)!.unread, "the newer alert stays unread").toBe(1);
   });
 
+  it("marks the newest alert read while paused, however long after the poll the click comes", async () => {
+    type Feed = { loop: string; unread: number; notifications: { at: string }[] };
+    const feeds = async (router: Router): Promise<Feed[]> =>
+      (JSON.parse((await read(router, "/api/p/pocket/notifications")).body) as { loops: Feed[] }).loops;
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    await setClock(router, { speed: 60 });
+    let feed: Feed | undefined;
+    for (let step = 1; step <= 480 && feed === undefined; step += 1) {
+      time.set(T0 + step * 30 * SECOND);
+      feed = (await feeds(router)).find((entry) => entry.unread >= 2);
+    }
+    expect(feed, "two alerts within four real hours").toBeDefined();
+    await setClock(router, { paused: true });
+    time.set(time.now() + 5 * MINUTE);
+    const polled = (await feeds(router)).find((entry) => entry.loop === feed!.loop)!;
+    // The click comes longer after the poll than the gap between the two alerts.
+    const gap = Date.parse(polled.notifications[0]!.at) - Date.parse(polled.notifications[1]!.at);
+    time.set(time.now() + gap + 10 * MINUTE);
+    const answer = await read(router, "/api/p/pocket/notifications/read", {
+      method: "POST",
+      body: JSON.stringify({ loop: polled.loop, through: polled.notifications[0]!.at }),
+    });
+    expect(answer.status).toBe(200);
+    expect((await feeds(router)).find((entry) => entry.loop === polled.loop)!.unread).toBe(0);
+  });
+
+  it("marks an alert read in a world stopped at the simulated cap", async () => {
+    type Feed = { loop: string; unread: number; notifications: { at: string }[] };
+    const feeds = async (router: Router): Promise<Feed[]> =>
+      (JSON.parse((await read(router, "/api/p/pocket/notifications")).body) as { loops: Feed[] }).loops;
+    const time = clock();
+    const router = createDemoRouter({ now: time.now, store: memoryStore() });
+    await setClock(router, { speed: 60 });
+    time.set(T0 + Math.ceil(DEMO_MAX_SIM_MS / 60) + 10 * MINUTE);
+    expect(await getClock(router)).toEqual({ speed: 60, paused: true, elapsedMs: DEMO_MAX_SIM_MS });
+    const polled = (await feeds(router)).find((entry) => entry.unread > 0);
+    expect(polled, "an unread alert at the cap").toBeDefined();
+    time.set(time.now() + 30 * MINUTE);
+    const answer = await read(router, "/api/p/pocket/notifications/read", {
+      method: "POST",
+      body: JSON.stringify({ loop: polled!.loop, through: polled!.notifications[0]!.at }),
+    });
+    expect(answer.status).toBe(200);
+    expect((await feeds(router)).find((entry) => entry.loop === polled!.loop)!.unread).toBe(0);
+  });
+
   it("resets to the default clock, running", async () => {
     const time = clock();
     const store = memoryStore();

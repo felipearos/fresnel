@@ -1165,8 +1165,15 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     }
   };
 
+  /** Paused, or at the simulated cap: either way the world stands still. */
+  const standsStill = (nowMs: number): boolean => start.clock.paused || simAt(nowMs) >= DEMO_MAX_SIM_MS;
+
+  /** The real instant a world standing still stopped at: the pause, or the moment it reached the cap. */
+  const stoppedAt = (nowMs: number): number =>
+    start.clock.paused ? start.clock.anchorReal : Math.min(nowMs, start.clock.anchorReal + Math.ceil(Math.max(0, DEMO_MAX_SIM_MS - start.clock.anchorSim) / start.clock.speed));
+
   // A world at the simulated cap stands still, so it reads as paused.
-  const clockView = (nowMs: number) => ({ speed: start.clock.speed, paused: start.clock.paused || simAt(nowMs) >= DEMO_MAX_SIM_MS, elapsedMs: simAt(nowMs) });
+  const clockView = (nowMs: number) => ({ speed: start.clock.speed, paused: standsStill(nowMs), elapsedMs: simAt(nowMs) });
 
   /**
    * The clock route (#100). A change re-anchors at this instant first, so the
@@ -1304,6 +1311,41 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     notificationsOf(facts, generatedAt, readMarksOf(start.edits, facts.project.id), simAt(nowMs), nowMs);
 
   /**
+   * The feed reads this router served, per project, newest last: the real
+   * instant of each and the world's simulated ms then (#100). A stamp is
+   * `real - (sim - alert)`, so with the read the page took it from, a Mark
+   * read inverts back onto the alert it names exactly, however long the page
+   * waited and whatever the clock did. The router runs in the visitor's tab,
+   * so the page that clicks is the page these reads went to.
+   */
+  const feedReads = new Map<string, { real: number; sim: number }[]>();
+  const FEED_READS_KEPT = 8;
+
+  /** `feedsOf` for a page: the read is remembered for `servedMark`. */
+  const servedFeeds = (facts: DemoProjectFacts, generatedAt: string, nowMs: number): NotificationsView => {
+    const reads = (feedReads.get(facts.project.id) ?? []).filter((read) => read.real !== nowMs);
+    feedReads.set(facts.project.id, [...reads, { real: nowMs, sim: simAt(nowMs) }].slice(-FEED_READS_KEPT));
+    return feedsOf(facts, generatedAt, nowMs);
+  };
+
+  /**
+   * The alert a page's `through` names, by the feed read it came from: the
+   * newest served read under which the stamp lands on one of the loop's alerts
+   * (stamps are ms, so a ms of slack), or null when none does (a page this
+   * router never served, a stamp no alert carries).
+   */
+  const servedMark = (facts: DemoProjectFacts, loop: string, nowMs: number, throughMs: number): number | null => {
+    const feed = feedsOf(facts, new Date(nowMs).toISOString(), nowMs).loops.find((entry) => entry.loop === loop);
+    const alerts = (feed?.notifications ?? []).map((alert) => simAt(nowMs) - (nowMs - Date.parse(alert.at)));
+    for (const read of [...(feedReads.get(facts.project.id) ?? [])].reverse()) {
+      const named = read.sim - (read.real - throughMs);
+      const hit = alerts.find((simMs) => Math.abs(simMs - named) <= 1);
+      if (hit !== undefined) return hit;
+    }
+    return null;
+  };
+
+  /**
    * The simulated instant a paused page's `through` names (#100): the loop's
    * oldest alert at or after the stamp read back as if the page had read it
    * at this click, its earliest possible reading. Stamps are ms, so a ms of
@@ -1311,7 +1353,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
    * from the pause instant, the latest possible reading, as before.
    */
   const pausedMark = (facts: DemoProjectFacts, loop: string, elapsed: number, nowMs: number, throughMs: number): number => {
-    const latest = elapsed - Math.max(0, start.clock.anchorReal - throughMs);
+    const latest = elapsed - Math.max(0, stoppedAt(nowMs) - throughMs);
     const earliest = elapsed - (nowMs - throughMs);
     const feed = feedsOf(facts, new Date(nowMs).toISOString(), nowMs).loops.find((entry) => entry.loop === loop);
     const named = (feed?.notifications ?? [])
@@ -1355,7 +1397,10 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     // while paused, so the alert named is the loop's first at or after the
     // earlier bound, and the mark lands on it exactly.
     const throughMs = Date.parse(through);
-    const simThrough = start.clock.paused ? pausedMark(facts, loop, elapsed, nowMs, throughMs) : elapsed - (nowMs - throughMs);
+    // The read the page took the stamp from settles it exactly (`servedMark`);
+    // the bounds above are for a stamp this router did not serve.
+    const simThrough =
+      servedMark(facts, loop, nowMs, throughMs) ?? (standsStill(nowMs) ? pausedMark(facts, loop, elapsed, nowMs, throughMs) : elapsed - (nowMs - throughMs));
     const standing = readMarksOf(start.edits, id).get(loop);
     if (standing !== undefined && standing >= simThrough) {
       return json({ loop, readThrough: markStampOf(elapsed, nowMs, standing), recorded: true, why: null } satisfies MarkReadResult);
@@ -1832,7 +1877,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         // The live route's shape: the page reads `checkout` off the answer.
         return inRoster ? json({ loop, checkout: checkoutOf(facts, loop) }) : noLoop(loop);
       case "/api/notifications":
-        return json(feedsOf(facts, generatedAt, nowMs));
+        return json(servedFeeds(facts, generatedAt, nowMs));
       case "/api/setup":
         return json(facts.setup satisfies ProjectSetupView);
       case "/api/agents":
@@ -1853,7 +1898,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.
-      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? feedsOf(facts, generatedAt, nowMs) : null;
+      const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? servedFeeds(facts, generatedAt, nowMs) : null;
       if (source === null) return notInDemo();
       const projected = PROJECTIONS[row.projection](source, { loop, search });
       if (projected.found) return json(projected.body);
