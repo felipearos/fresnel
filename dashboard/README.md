@@ -2165,6 +2165,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   A separate chunk, since its Markdown rendering is a few hundred KB the
   page does not need until a chat opens; only `ui/chat.tsx` imports it.
   Its rules are `ui/chat-model.ts`'s, tested without a browser.
+- `ui/lazy.tsx` — `lazyNamed` and `lazyDialog`, which load a module's
+  exported component on demand as its own chunk (#119): settings, evals, the
+  lineup editor, setup, agents, add-project, the states gallery and the intake
+  are fetched the first time they render, behind a `Skeleton`, so the first
+  load carries only the overview and loop pages. `lazyDialog` waits for the
+  dialog's first open. A static import of one of those modules from the shell
+  pulls it back into the entry.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
   out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery
