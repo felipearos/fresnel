@@ -27,6 +27,7 @@ import type {
   ProjectSourcesView,
   GuideView,
   HistoryView,
+  HostSettingsView,
   IntakeMetricsView,
   IntakeSessionView,
   IntakeView,
@@ -56,6 +57,7 @@ import type {
 } from "../contracts";
 import type { HarnessCatalogView, LineupRead, ModelUpdatesView } from "../../lineup/contracts";
 import { isIntakeSurface, isRemote } from "./api";
+import { browserTimeZone, effectiveTimeZone } from "./host-settings-model";
 import { bindLiveStream, type LiveReads, type LiveSource, type LiveStatus, type LiveStream } from "./live-stream";
 import { bindLoopControl, createControlsFallback } from "./loop-control";
 import { pageReads } from "./page-reads";
@@ -103,6 +105,7 @@ import {
   claudeAccountsRead,
   projectsHealthRead,
   projectsRead,
+  hostSettingsRead,
   type ReadTarget,
   sentinelRead,
   evalsRead,
@@ -453,6 +456,24 @@ export function useLiveStream(project: string, loops: readonly string[]): LiveSt
 }
 
 export const useProjects = (): Polled<ProjectsView> => usePolled(projectsRead());
+/**
+ * The host's settings (#134); relayed, so the remote page reads them too.
+ * After a write, call `refresh` so the page sees the new value at once.
+ */
+export const useHostSettings = (): Polled<HostSettingsView> => usePolled(hostSettingsRead());
+
+/**
+ * The EFFECTIVE time zone every timestamp on the page is formatted in (#134):
+ * the host's stored zone, or this browser's own when the setting is Automatic,
+ * not read yet, failed, or names a zone this browser does not know. Format
+ * times with this, never with the raw setting.
+ */
+export function useTimeZone(): string {
+  const { read } = useHostSettings();
+  const stored = read.state === "loading" ? undefined : read.data?.timeZone;
+  return effectiveTimeZone(stored, browserTimeZone());
+}
+
 export const useProjectsHealth = (selected: string): Polled<ProjectsHealthView> => usePolled(projectsHealthRead(selected));
 export const useProjectSetup = (project: string): Polled<ProjectSetupView> => usePolled(projectSetupRead(project));
 /** Local only: the remote page has no sleep route, so it reads nothing. */
