@@ -1,0 +1,475 @@
+// @vitest-environment node
+/**
+ * What the supervisor does with what the gate decided: no verdict, a park, a target that is not moving.
+ *
+ * Drives `ralph.sh` against the scratch worktree in test-support/ralph-fixture.ts;
+ * its header says what these suites guard and how.
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart } from './test-support/ralph-fixture';
+import { subprocessSuite } from './test-support/test-timeouts';
+
+subprocessSuite('runs ralph.sh through bash against fixture repos');
+
+/**
+ * A gate exit that is not a verdict used to stop the loop on the spot, and a
+ * missing file or an unrunnable script still stops it — a few tries later. But
+ * it is also what a transient spawn failure looks like: loggd's rafa took
+ * `ETXTBSY: text file is busy, posix_spawn 'bun'` on 2026-10-07 while idle on
+ * its thirteenth poll, with the self-hosted CI runner writing at the time, and
+ * sat down for 25 minutes over a frontier that was merely empty. So the ask is
+ * retried, a bounded number of times, before the stop it had before.
+ */
+describe('a gate that never reached a verdict', () => {
+  // One second per wait, so the doubling is visible without the test taking it.
+  const RETRY_FAST = { RALPH_GATE_RETRY_SECONDS: '1', RALPH_GATE_RETRY_MAX_SECONDS: '1' };
+
+  it('retries a single spawn failure and keeps going, ungated', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      ...RETRY_FAST,
+      FAKE_GATE_BROKEN_UNTIL: '1',
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('did not reach a verdict (status 2) — retrying in 1s (try 1 of 3)');
+    expect(run.stdout).not.toContain('failed to start');
+    // Asked twice — the failure and the ask that got an answer — and the
+    // iteration the second answer called for was spawned.
+    expect(gateCalls(run.argv)).toHaveLength(2);
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
+  });
+
+  it('retries a single spawn failure and keeps waiting, gated', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      ...RETRY_FAST,
+      RALPH_WAIT_FOR_WORK: '300',
+      FAKE_GATE_BROKEN_UNTIL: '1',
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('did not reach a verdict (status 2)');
+    expect(gateCalls(run.argv)).toHaveLength(2);
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
+  });
+
+  it('records every retry as a gate runner failure', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      ...RETRY_FAST,
+      FAKE_GATE_BROKEN_UNTIL: '2',
+    });
+
+    expect(run.status).toBe(0);
+    const observed = run.argv.filter((l) => l.includes('runner-failure.ts observe --stage gate'));
+    expect(observed).toHaveLength(2);
+    // The spawn error itself travels in the note, because on this path it is
+    // the only error output there is — and it is what says "transient".
+    expect(observed[0]).toContain('--exit 2');
+    expect(observed[0]).toContain('ETXTBSY');
+    expect(observed[1]).toContain('try 2 of 3');
+  });
+
+  it('still stops the loop once the gate has failed RALPH_GATE_RETRY_MAX times', () => {
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      ...RETRY_FAST,
+      RALPH_GATE_RETRY_MAX: '2',
+      FAKE_GATE_BROKEN_UNTIL: '9',
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('the intake gate failed to start; stopping.');
+    // Two asks, one retry between them, and no iteration.
+    expect(gateCalls(run.argv)).toHaveLength(2);
+    expect(run.stdout).toContain('try 1 of 2');
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
+  });
+
+  it('counts the streak per ask, so a recovered gate does not stop the next one', () => {
+    // Broken, recovered, broken, recovered: with a run-long counter and a max
+    // of 2 the second failure would be the last straw. It must not be.
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      ...RETRY_FAST,
+      RALPH_GATE_RETRY_MAX: '2',
+      FAKE_GATE_BROKEN_EVERY_OTHER: '1',
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain('failed to start');
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(2);
+  });
+
+  it('grows the wait and holds it at the ceiling', () => {
+    // The one mechanism the ticket named. Clamped to 1s everywhere else in this
+    // describe, so without this a regression to a flat wait passes the suite.
+    // Base 1, ceiling 2, four asks: 1s, 2s, 2s, then the stop.
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      RALPH_GATE_RETRY_SECONDS: '1',
+      RALPH_GATE_RETRY_MAX_SECONDS: '2',
+      RALPH_GATE_RETRY_MAX: '4',
+      FAKE_GATE_BROKEN_UNTIL: '9',
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('retrying in 1s (try 1 of 4)');
+    expect(run.stdout).toContain('retrying in 2s (try 2 of 4)');
+    expect(run.stdout).toContain('retrying in 2s (try 3 of 4)');
+    expect(run.stdout).toContain('the intake gate failed to start; stopping.');
+  }, 30_000);
+
+  it('never waits longer than the ceiling, even on the first try', () => {
+    // The knobs are validated for shape, not against each other, and try 1
+    // skips the doubling loop entirely — so a base above the ceiling used to
+    // make the first wait the longest one.
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      RALPH_GATE_RETRY_SECONDS: '30',
+      RALPH_GATE_RETRY_MAX_SECONDS: '1',
+      RALPH_GATE_RETRY_MAX: '2',
+      FAKE_GATE_BROKEN_UNTIL: '1',
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('retrying in 1s (try 1 of 2)');
+  });
+
+  it('stops for an operator whose command arrives during the retry wait', () => {
+    // The code's own comment calls sleeping through a stop a worse fault than
+    // the one the retry covers, so the wait polls the inbox.
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      ...RETRY_FAST,
+      REAL_CONTROLS: '1',
+      RALPH_CONTROL_POLL_SECONDS: '1',
+      FAKE_GATE_BROKEN_UNTIL: '9',
+      FAKE_GATE_STOP_ON_BREAK: '1',
+    });
+
+    // The operator's stop, not the gate's streak: one ask, no "failed to start".
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('stopped by an operator — that is enough for tonight');
+    expect(run.stdout).not.toContain('failed to start');
+    expect(gateCalls(run.argv)).toHaveLength(1);
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
+  }, 30_000);
+
+  it('retries, records and finally stops on the gated path too', () => {
+    // The incident's own path, and the one with the PIPESTATUS/tee machinery
+    // around it — every other case here that exhausts the streak is ungated.
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      ...RETRY_FAST,
+      RALPH_WAIT_FOR_WORK: '1',
+      RALPH_GATE_RETRY_MAX: '2',
+      FAKE_GATE_BROKEN_UNTIL: '9',
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('the intake gate failed to start; stopping.');
+    expect(gateCalls(run.argv)).toHaveLength(2);
+    const observed = run.argv.filter((l) => l.includes('runner-failure.ts observe --stage gate'));
+    expect(observed).toHaveLength(2);
+    expect(observed[0]).toContain('ETXTBSY');
+    expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
+  }, 30_000);
+
+  it('refuses a retry knob that is not a positive whole number', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_GATE_RETRY_MAX: '0' });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('RALPH_GATE_RETRY_MAX must be a positive integer');
+    expect(gateCalls(run.argv)).toHaveLength(0);
+  });
+});
+
+/**
+ * The park sweep (#775) runs before the gate is asked, so a ticket it wakes is
+ * one the gate can see. It is harness bookkeeping, not a session, and nothing
+ * about how it ends may reach the loop.
+ */
+describe('the park sweep before the gate', () => {
+  const sweeps = (argv: string[]): string[] => argv.filter((l) => l.includes('claims/park-probe.ts'));
+  const claudeTurns = (argv: string[]): string[] => argv.filter((l) => l.startsWith('claude run-id='));
+
+  it('sweeps once before each ask of the gate, ahead of it', () => {
+    const run = runSupervisor(scratchWorktree(), ['1']);
+    expect(run.status).toBe(0);
+    expect(sweeps(run.argv)).toEqual(['ralph/claims/park-probe.ts sweep']);
+    const sweep = run.argv.indexOf('ralph/claims/park-probe.ts sweep');
+    const gate = run.argv.indexOf('ralph/frontier/frontier-gate.ts --once --claim');
+    expect(sweep).toBeGreaterThanOrEqual(0);
+    expect(gate).toBeGreaterThan(sweep);
+    expect(claudeTurns(run.argv)).toHaveLength(1);
+  });
+
+  it('spawns no model session of its own', () => {
+    // The gate finds nothing, so the only thing between start and stop is the
+    // sweep and the ask: a sweep that started a session would show here.
+    const run = runSupervisor(scratchWorktree(), ['3'], {
+      FAKE_GATE_OUTPUT: 'frontier-gate: nothing to do — the frontier is empty',
+      FAKE_GATE_STATUS: '1',
+    });
+    expect(run.status).toBe(0);
+    expect(sweeps(run.argv)).toHaveLength(1);
+    expect(run.argv.filter((l) => l.startsWith('claude '))).toHaveLength(0);
+  });
+
+  it.each([
+    ['exits non-zero', { FAKE_PARK_SWEEP_STATUS: '3' }],
+    ['crashes on a signal', { FAKE_PARK_SWEEP_CRASH: '1' }],
+    ['is missing', { REAL_PARK_SWEEP: '1' }],
+  ])('changes nothing when the sweep %s', (_how, env) => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['2'], env);
+    expect(run.status).toBe(0);
+    expect(sweeps(run.argv)).toHaveLength(2);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim', 'ralph/frontier/frontier-gate.ts --once --claim']);
+    expect(claudeTurns(run.argv)).toHaveLength(2);
+    const log = readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8');
+    expect(log).toMatch(/the park sweep exited \d+; going on to the gate\./);
+  });
+
+  it('asks the blocking gate to sweep before its polls too, and only that gate', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_WAIT_FOR_WORK: '1' });
+    expect(run.status).toBe(0);
+    const asked = run.argv.indexOf('ralph/frontier/frontier-gate.ts 1 --claim');
+    expect(asked).toBeGreaterThan(run.argv.indexOf('ralph/claims/park-probe.ts sweep'));
+    expect(run.argv.slice(asked)).toContain('gate park-sweep-in-gate=1');
+
+    const once = runSupervisor(scratchWorktree(), ['1']);
+    expect(once.argv).not.toContain('gate park-sweep-in-gate=1');
+  });
+});
+
+/**
+ * A target that is not moving is waited on, not re-spawned into.
+ *
+ * Rafa, 2026-09-23: the gate named the same PR seven times running and seven
+ * Opus sessions ended DONE on it, a minute apart, while Vercel was blocking
+ * every deploy. Only the ninth ended — with NEEDS_TRIAGE, which killed the
+ * loop for the night over an outage. The supervisor now tells "went round
+ * again" from "made progress" by the PR itself, gives an external blocker a
+ * sigil of its own, and backs off both on a growing interval with a budget.
+ */
+
+describe('backing off a target that is not moving', () => {
+  const turns = (run: Run): string[] => run.argv.filter((l) => l.startsWith('claude run-id='));
+  const records = (run: Run): string[] => run.argv.filter((line) => line.includes('loop-state.ts record'));
+  const SHEPHERD = 'frontier-gate: work available — Ralph PR #7 to shepherd';
+  const PR_VIEW = JSON.stringify({
+    state: 'OPEN',
+    mergedAt: null,
+    labels: [{ name: 'dequeued' }],
+    headRefOid: 'HEADSHA',
+    statusCheckRollup: [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS', targetUrl: null }],
+  });
+  // Seconds, not minutes: base 1s, ceiling 1s, poll 1s.
+  const FAST = {
+    RALPH_BACKOFF_BASE_SECONDS: '1',
+    RALPH_BACKOFF_MAX_SECONDS: '1',
+    RALPH_BACKOFF_POLL_SECONDS: '1',
+  };
+
+  it('waits instead of re-spawning when an iteration left its shepherd PR exactly as it found it', () => {
+    const run = runSupervisor(scratchWorktree(), ['5'], {
+      ...FAST,
+      RALPH_BACKOFF_BUDGET_SECONDS: '2',
+      FAKE_GATE_OUTPUT: SHEPHERD,
+      FAKE_PR_VIEW: PR_VIEW,
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+
+    expect(run.status).toBe(0);
+    // Iteration, 1s wait, iteration, 1s wait, iteration, budget spent — not
+    // five back-to-back turns up to the cap.
+    expect(turns(run)).toHaveLength(3);
+    expect(run.stdout).toContain('PR #7 is exactly as the iteration found it');
+    expect(run.stdout).toContain('no model turn while it does');
+    expect(run.stdout).not.toContain('iteration cap (5) reached');
+    expect(run.stdout).toContain('escalating to a human');
+    const written = records(run).join('\n');
+    expect(written).toContain('--event backoff-wait --stage gate');
+    expect(written).toContain('--event backoff-exhausted --stop blocked');
+  }, 30_000);
+
+  it('runs straight on while the shepherd PR keeps moving', () => {
+    const run = runSupervisor(scratchWorktree(), ['3'], {
+      ...FAST,
+      RALPH_BACKOFF_BUDGET_SECONDS: '1',
+      FAKE_GATE_OUTPUT: SHEPHERD,
+      FAKE_PR_VIEW: PR_VIEW,
+      FAKE_PR_VIEW_MOVES: '1',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+
+    expect(run.status).toBe(0);
+    expect(turns(run)).toHaveLength(3);
+    expect(run.stdout).toContain('iteration cap (3) reached');
+    expect(run.stdout).not.toContain('backoff:');
+ }, 30_000);
+
+  it('never backs off frontier work on a DONE — a claimed ticket changes the frontier itself', () => {
+    const run = runSupervisor(scratchWorktree(), ['3'], { ...FAST, RALPH_BACKOFF_BUDGET_SECONDS: '1' });
+    expect(run.status).toBe(0);
+    expect(turns(run)).toHaveLength(3);
+    expect(run.stdout).not.toContain('backoff:');
+  });
+
+  it.each([
+    ['ungated', {}],
+    ['gated', { RALPH_WAIT_FOR_WORK: '1' }],
+  ] as [string, Record<string, string>][])('backs off on RETRY_LATER instead of halting (%s)', (_mode, env) => {
+    const run = runSupervisor(scratchWorktree(), ['4'], {
+      ...FAST,
+      ...env,
+      RALPH_BACKOFF_BUDGET_SECONDS: '1',
+      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+    });
+    expect(run.status).toBe(0);
+    // Strike, one 1s wait, a re-check iteration, then the budget is spent.
+    expect(turns(run)).toHaveLength(2);
+    expect(run.stdout).toContain('blocked on something external');
+    expect(run.stdout).not.toContain('halting for repair');
+    expect(run.stdout).not.toContain('without a sigil');
+    expect(run.stdout).toContain('escalating to a human');
+    expect(records(run).join('\n')).toContain('--event backoff-exhausted --stop blocked');
+  }, 30_000);
+
+  describe('a spent shared episode (#431)', () => {
+    const TODAY = '--event backoff-exhausted --stop blocked --why backed off for 1s on a target no iteration could move; needs human triage';
+    const exhaust = (record: string): Run =>
+      runSupervisor(scratchWorktree(), ['4'], {
+        ...FAST,
+        RALPH_BACKOFF_BUDGET_SECONDS: '1',
+        FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+        FAKE_BACKOFF_EXHAUSTED: record,
+      });
+
+    it('records the escalation the loop claimed, naming every waiting loop', () => {
+      const why = 'shared blocker ci:buildkite/loggd:unit did not clear in 1s; waiting loops: rafa, ralph; needs human triage';
+      const run = exhaust(JSON.stringify({ event: 'backoff-exhausted', why }));
+      expect(run.status).toBe(0);
+      const written = records(run).join('\n');
+      expect(written).toContain(`--event backoff-exhausted --stop blocked --why ${why}`);
+      expect(written).not.toContain(TODAY);
+    }, 30_000);
+
+    it('records a -shared exhaustion for every other loop on the episode', () => {
+      const why = 'shared blocker ci:buildkite/loggd:unit did not clear in 1s; already escalated on this host';
+      const run = exhaust(JSON.stringify({ event: 'backoff-exhausted-shared', why }));
+      expect(run.status).toBe(0);
+      const written = records(run).join('\n');
+      expect(written).toContain(`--event backoff-exhausted-shared --stop blocked --why ${why}`);
+      expect(written).not.toContain('--event backoff-exhausted --stop');
+    }, 30_000);
+
+    it.each([
+      ['unparseable', 'not json'],
+      ['an unknown event', JSON.stringify({ event: 'stop', why: 'something else' })],
+      ['an empty why', JSON.stringify({ event: 'backoff-exhausted-shared', why: '' })],
+    ])('falls back to today\'s record on %s', (_case, record) => {
+      const run = exhaust(record);
+      expect(run.status).toBe(0);
+      expect(records(run).join('\n')).toContain(TODAY);
+    }, 30_000);
+
+    it('drops a record a previous run left behind', () => {
+      const work = scratchWorktree();
+      const stale = join(work.root, '.ralph', 'logs', 'backoff-exhausted.json');
+      writeFileSync(stale, JSON.stringify({ event: 'backoff-exhausted-shared', why: 'from another night' }));
+      const run = runSupervisor(work, ['1'], FAST);
+      expect(run.status).toBe(0);
+      expect(existsSync(stale)).toBe(false);
+    });
+  });
+
+  it('lets a fault outrank RETRY_LATER when the final message carries both', () => {
+    const run = runSupervisor(scratchWorktree(), ['3'], {
+      ...FAST,
+      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph> <ralph>NEEDS_TRIAGE</ralph>',
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('halting for repair');
+  });
+
+  it('starts every run with a clean slate — a restart is an operator saying try now', () => {
+    const work = scratchWorktree();
+    writeFileSync(
+      join(work.root, '.ralph', 'logs', 'backoff.json'),
+      JSON.stringify({ version: 1, reason: 'external', pr: null, fingerprint: null, strikes: 9, waitedSeconds: 99999, since: '2026-09-23T03:00:00Z' }),
+    );
+    const run = runSupervisor(work, ['1'], FAST);
+    expect(run.status).toBe(0);
+    expect(turns(run)).toHaveLength(1);
+    expect(run.stdout).not.toContain('escalating');
+  });
+
+  it('clears a blocker a killed run left behind before the first iteration', () => {
+    const work = scratchWorktree();
+    const stale = join(work.root, '.ralph', 'logs', 'retry-blocker.json');
+    writeFileSync(stale, JSON.stringify({ key: 'pr-red:7', summary: 'a blocker from another night' }));
+    const run = runSupervisor(work, ['1'], FAST);
+    expect(run.status).toBe(0);
+    expect(existsSync(stale)).toBe(false);
+    expect(run.stdout).not.toContain('a blocker from another night');
+  });
+
+  it('hands the iteration\'s blocker to the backoff, then drops it', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], {
+      ...FAST,
+      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+      FAKE_SESSION_BLOCKER: JSON.stringify({ key: 'migration:0042', summary: 'prod is ahead of main on migration 0042' }),
+    });
+    expect(run.status).toBe(0);
+    expect(
+      run.argv.some((l) => l.includes('backoff.ts settle') && l.includes('--blocker-file .ralph/logs/retry-blocker.json')),
+    ).toBe(true);
+    expect(run.stdout).toContain('waiting on: prod is ahead of main on migration 0042');
+    const state = JSON.parse(readFileSync(join(work.root, '.ralph', 'logs', 'backoff.json'), 'utf8'));
+    expect(state.blocker).toMatchObject({ summary: 'prod is ahead of main on migration 0042' });
+    expect(existsSync(join(work.root, '.ralph', 'logs', 'retry-blocker.json'))).toBe(false);
+  });
+
+  it('clears a park hand-off a killed run left behind before the first iteration (#776)', () => {
+    const work = scratchWorktree();
+    const stale = join(work.root, '.ralph', 'logs', 'block-park.json');
+    writeFileSync(stale, JSON.stringify({ ticket: 7, condition: { kind: 'reference', ref: '#6' }, summary: 'from another night' }));
+    const run = runSupervisor(work, ['1'], FAST);
+    expect(run.status).toBe(0);
+    expect(parkAtStart(run)).toEqual(['absent']);
+    expect(existsSync(stale)).toBe(false);
+  });
+
+  it('drops an iteration\'s unread park hand-off before the next iteration (#776)', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['2'], {
+      ...FAST,
+      FAKE_SESSION_BLOCK_PARK: JSON.stringify({ ticket: 7, condition: { kind: 'reference', ref: '#6' }, summary: 'never read' }),
+    });
+    expect(run.status).toBe(0);
+    expect(parkAtStart(run)).toEqual(['absent', 'absent']);
+    expect(existsSync(join(work.root, '.ralph', 'logs', 'block-park.json'))).toBe(false);
+  });
+
+  it('does not wait the backoff again for a re-gate after a secret re-read hand-back (#759)', () => {
+    // Iteration 1 leaves a backoff; the next ask waits it once, the gate hands
+    // back for a re-read, and the re-gate goes straight to the gate again.
+    // Waiting it on every hand-back would add a backoff per poll and spend the
+    // budget until the loop stopped blocked.
+    const run = runSupervisor(scratchWorktree(), ['2'], {
+      ...FAST,
+      RALPH_WAIT_FOR_WORK: '1',
+      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
+      FAKE_GATE_NTH: '2',
+      FAKE_GATE_NTH_OUTPUT: 'frontier-gate: secret re-read due — handing back to the supervisor — poll again in 0s',
+    });
+    expect(run.status).toBe(0);
+    expect(turns(run)).toHaveLength(2);
+    expect(run.argv.filter((l) => l.includes('ralph/loop/backoff.ts wait'))).toHaveLength(1);
+    expect(run.argv.filter((l) => l.includes('ralph/frontier/frontier-gate.ts'))).toHaveLength(3);
+  }, 30_000);
+
+  it('refuses backoff knobs that are not whole seconds', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], { RALPH_BACKOFF_BUDGET_SECONDS: 'overnight' });
+    expect(run.status).toBe(1);
+    expect(turns(run)).toHaveLength(0);
+  });
+});

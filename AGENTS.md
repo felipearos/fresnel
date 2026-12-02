@@ -167,7 +167,7 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 - No fixed sleeps where a predicate wait works; the worker count follows the
   host's free cores (`test-support/test-workers.ts`).
 - A wall-clock figure in a test is a floor: `toBeGreaterThanOrEqual(2)`, not
-  `toContain("after 2s")`. The startup-preflight test in `ralph.test.ts` pinned
+  `toContain("after 2s")`. The startup-preflight test in `ralph-preflight.test.ts` pinned
   "after 2s" and failed on the first GitHub-hosted run (#10); to pin an exact
   figure, inject the sleep the way `loop/backoff.test.ts` does.
 - Shared lifecycle changes need `end-to-end.test.ts`; prompt changes need

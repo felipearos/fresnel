@@ -2824,7 +2824,7 @@ function overlapsLoopPrefix(glob: string, loop: string): boolean {
  *
  * Translated here rather than through `executor-guard/diff-guard.ts`'s
  * `matchesGlob`, which is the same dialect and the obvious thing to import. Two
- * scratch harnesses — `ralph.test.ts` and `start.test.ts` — copy this module's
+ * scratch harnesses — `test-support/ralph-fixture.ts` and `start.test.ts` — copy this module's
  * import closure in BY HAND and `cpSync` it FLAT into one directory, so a
  * nested `executor-guard/diff-guard.ts` needs an `mkdirSync` in each as well as
  * an entry; and that module cannot move to a shared leaf at the root, because it
