@@ -16,11 +16,12 @@ import { cn } from "@/lib/utils";
 import { followingPanel } from "./following-model";
 import { issueHref } from "./issue-link";
 import { PullLink, Quiet } from "./label";
+import { PanelLink } from "./panel-link";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
   <div className="space-y-2">
-    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <p className="text-xs font-medium text-muted-foreground">
       {title} · <span className="tabular-nums">{count}</span>
     </p>
     {count === 0 ? <Quiet>None.</Quiet> : children}
@@ -36,9 +37,9 @@ function Ticket({ repoUrl, ticket, ticketRef }: { repoUrl: string | null; ticket
   const href = issueHref(repoUrl, ticket);
   if (href === null) return <>{ticketRef}</>;
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">
+    <PanelLink href={href} tab={{ kind: "ticket", number: ticket }} className="underline-offset-4 hover:underline">
       {ticketRef}
-    </a>
+    </PanelLink>
   );
 }
 
@@ -62,6 +63,12 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
         )}
       </CardHeader>
       <CardContent className="space-y-5 px-5">
+        {panel.stale !== null && panel.readAt !== null && (
+          <p className="flex items-center gap-1.5 text-xs text-status-warn" title={panel.stale}>
+            <CircleAlert className="size-3.5" />
+            Stale since {new Date(panel.readAt).toLocaleTimeString()}: the latest read failed — {panel.stale}
+          </p>
+        )}
         {panel.problem !== null ? (
           <Alert className="bg-transparent">
             <CircleAlert className="text-status-warn" />
@@ -82,7 +89,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
                       <Ticket repoUrl={repoUrl} ticket={row.ticket} ticketRef={row.ticketRef} /> ·{" "}
                       <PullLink repoUrl={repoUrl} pr={row.pr} />
                     </span>
-                    <Badge variant="outline" className="text-[10px] uppercase">
+                    <Badge variant="outline" className="text-xs">
                       {row.mode}
                     </Badge>
                     <span className="text-xs text-muted-foreground">round {row.round}</span>
@@ -124,7 +131,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
                       <Ticket repoUrl={repoUrl} ticket={row.ticket} ticketRef={row.ticketRef} /> ·{" "}
                       <PullLink repoUrl={repoUrl} pr={row.pr} />
                     </span>
-                    <Badge variant="outline" className="text-[10px] uppercase">
+                    <Badge variant="outline" className="text-xs">
                       {row.verdict}
                     </Badge>
                     <span className="text-muted-foreground">{row.reason}</span>

@@ -306,7 +306,7 @@ function Fold({ title, status, statusClass, defaultOpen = false, children }: { t
     <Collapsible defaultOpen={defaultOpen} className="space-y-2">
       <CollapsibleTrigger className="group flex items-center gap-1.5 text-xs">
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-        <span className="font-medium uppercase tracking-wide text-muted-foreground">{title}</span>
+        <span className="font-medium text-muted-foreground">{title}</span>
         {status != null && <span className={cn("normal-case", statusClass ?? "text-muted-foreground")}>{status}</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-1">{children}</CollapsibleContent>

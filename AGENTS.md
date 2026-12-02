@@ -22,9 +22,10 @@ and commit messages refer to the private repository this public one replaced on
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
 | Render a prompt | `bun models/models.ts --render-prompt prompts/prompt.md` | run from a project worktree |
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint and test on a
-GitHub-hosted runner. A loop's own `test` gate runs the same suite on the host
-of the live loops, so it must also pass on a loaded machine.
+CI is Buildkite (`.buildkite/pipeline.yml`, required check
+`buildkite/software-factory`): typecheck, lint and test on a local agent
+(`ops/buildkite`) on the host of the live loops, so the suite must pass on a
+loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
 
 ## Where things live
 
@@ -59,8 +60,9 @@ folder by what it does; tests sit beside their sources.
 - `tracker/` — the `Tracker` interface every issue read and write goes through
   (GitHub today; Linear and Jira per #330), its in-memory fake and shared
   contract suite, and `tracker/tracker.ts`, the CLI bash and the prompts call
-  instead of `gh issue`. Linear/Jira credentials live on the host, never in
-  `.ralph/`.
+  instead of `gh issue`. `tracker/closed-census.ts` caches GitHub's
+  closed-issue census in git's common directory and refreshes it by delta
+  (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
 - `ci/` — `ci-log.ts` reads a red check's log: routes to `bk-log.ts`
   (Buildkite) or `gh-actions-log.ts` (GitHub Actions, with a one-time
   `--rerun`); also `pr-wait.ts`, `merge-wait.ts`, `ci-queue.ts`, `base-red.ts`.
@@ -68,14 +70,18 @@ folder by what it does; tests sit beside their sources.
   `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.
 - `runners/` — what runs a model: `delegate.sh`, `codex-executor.sh`,
   `opencode-run.sh`, the stream renderers, `claude-account.ts` (which Claude
-  account a loop runs on, and what a spent limit does), `runner-failure.ts`
+  account a loop runs on, and what a spent limit does), `runner-limit.ts`
+  (the per-host mark of a runner account's usage limit that makes
+  `delegate.sh` exit 2 for an hour, #78), `runner-failure.ts`
   with `runner-signals.json`, and the permission rails
   (`claude-executor-settings.json`, `claude-orchestrator-settings.json`).
 - `usage/` — `usage.py` and the usage-limit guards.
 - `evals/`, `backtest/` — the eval CLI (`evals/experiments.ts`) and its parts;
   backtests replay merged work in a sandboxed trial.
 - `records/` — `publish-journal.ts`, `learnings.ts`: what every iteration
-  records into `journal/` and `learnings/`, pushed to this repository's `main`.
+  records into `journal/` and `learnings/`, pushed to this repository's `main`;
+  `journal-cache.ts`, the observer's on-disk journal cache keyed on the
+  resolved commit, so one read per commit serves every worktree's observer.
 - `reporter/` — the `Reporter` interface the sentinel (#678) reads error
   reporters through (Sentry today), shaped like `tracker/`: its in-memory fake,
   shared contract suite and the Sentry adapter, tested over an emulated API.

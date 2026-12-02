@@ -162,6 +162,7 @@ it sends back. It is live since 2026-11-10:
 | Web app | Vercel project `ralph-dashboard` (team `felipearosrs-projects`), <https://ralph-dashboard-chi.vercel.app>, region `gru1` |
 | Store | Supabase project `ralph-dashboard` (org `felipe-personal`), `sa-east-1` |
 | Bridge | `ralph-bridge.service` on the host (see "Running as services") |
+| Caching | `vercel.json`'s `headers` give every content-hashed build artifact (the entry and each screen's chunk, #119) `Cache-Control: public, max-age=31536000, immutable`, as the local server does; the document is not cached |
 | Secrets | Doppler project `software-factory` (Personal workspace): config `bridge` (the bridge's six values), `web` (`RALPH_WEB_DATABASE_URL`, copied into Vercel), `admin` (`RALPH_SUPABASE_OWNER_URL`, for schema changes only) |
 
 **What must stay true.** Each of these was checked at go-live; recheck after
@@ -260,15 +261,20 @@ when that read started, so `/api/controls` after `/api/loops` runs no second
 `loop-state status` (#66). A write (any non-GET) drops the kept snapshot, the
 change stream's recompute always reads fresh, and the preview turns reuse off
 (`runtimeReuseMs: 0`). GitHub claim reads overlap local loop reads, and the frontier retains
-its separate 60-second cache. Within each frontier refresh, the open-issue,
+its separate 60-second cache; past it the last census is served at once while
+one background census refreshes it, so only a root with nothing cached waits
+on the ~11 s read (#114). The refreshed census reaches a page on the change
+stream at that stream's next recompute (a file event or its 30 s fallback). Within each frontier refresh, the open-issue,
 closed-issue, and open-PR censuses overlap; native blocker reads start as soon
 as the open issues arrive, with the existing concurrency limit.
 
 Each observer reconciles only its selected worktree from the Git registry and
 reuses that worktree's timeline for presence, avoiding peer-log reads. Published
 journal history uses one listing and one `git cat-file --batch` call for up to
-200 entries. Reads stay bounded; an output-limit failure preserves complete
-entries captured before the limit.
+200 entries, once per journal commit across every observer: the first to see a
+commit caches what it read (`records/journal-cache.ts`), and the others pay one
+`git rev-parse` to find that cache. Reads stay bounded; an output-limit failure
+preserves complete entries captured before the limit.
 
 ## Projects
 
@@ -1317,7 +1323,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `failedAt` when, and the Backlog panel marks it stale. The census runs with
   `RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS=0`, so a GitHub throttle fails at
   once with its reason instead of sleeping past the adapter's timeout; the
-  TTL retries it. `untriaged` lists
+  next read past the TTL retries it. Past the TTL the kept census is served at
+  once while one background census refreshes it; only the first read, with
+  nothing cached, waits for the census (#114). `untriaged` lists
   the ready tickets carrying none of the project's Jav labels, which no loop
   takes while routing is on — a second view of tickets already in `ready` or
   `occupied`, not a bucket of its own, and empty when the project configures no
@@ -1352,6 +1360,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
   Linear or Jira project the panel shows the two lists without linking them.
   A PR's diff is not read yet: the PR tab links out to GitHub's Files view.
+  A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
+  opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
+  tracker's or GitHub's page, and a right click offers both with their keys.
+  A number the panel holds no row for (closed, merged) opens a tab that still
+  links out. Where the panel cannot show, the number is a plain link out.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, in four groups:
@@ -1366,11 +1379,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   you list under "park ran out", naming the condition that never held. A live
   park keeps a ticket out of both lists whatever its block reason says.
 - On a project whose roster names a verifier, the snapshot also carries
-  `following` — `{ readAt, view, problem }`, the verifier's watch store as
-  `verifier/following.ts --json` prints it (#569), on the frontier's TTL. A
+  `following` — `{ readAt, view, problem, failedAt }`, the verifier's watch store as
+  `verifier/following.ts --json` prints it (#569), on the frontier's TTL and,
+  like it, served stale while one background read refreshes it past the TTL. A
   missing store is an empty `view.watches`; an unreadable store, a failed run
   or output this dashboard does not know is `view: null` with the reason in
-  `problem`, never an error for the snapshot. The project page draws it as the
+  `problem`, never an error for the snapshot. Once a view has read, a refresh
+  that fails keeps serving it with the reason in `problem` and `failedAt`
+  saying when, until a later read succeeds. The project page draws it as the
   **Following** panel: watches in progress with their next check-in, finished
   verdicts (with what the watch's mode did to them), what observe mode held
   back, and the criteria marked not verifiable live. Without a verifier the
@@ -1635,10 +1651,18 @@ the panel says.
 
 The overview adds claim chips and a runner-failure line to each loop card, the
 machine-wide **Ownership** table (contested tickets are also counted in the
-summary), and unattributed loop records under Reconciliation. The loop page adds
-**Claims**, **Tokens**, **Journal** and **Control record** sections, shows a
-recorded runner failure beside the stop reason, and falls back to the run's
-`timeline` when observe's presence cannot be attributed to the loop.
+summary), and unattributed loop records under Reconciliation. The loop page is
+built for a glance: its header and controls, any alert that needs the
+operator (stop reason, runner failure, state problem), the current phase, four
+numbers (iteration, this ticket's cost, the last 7 days' cost, context used)
+and the **Issues** table. Everything else sits under **Details**, one row per
+topic, each closed until opened (the choice is remembered per browser):
+**Activity** (agents and the step feed), **Raw log** (the live iteration log,
+whose stream opens only while the row is open), **Notifications**, **Control
+history** (control record and audit history), **Run** (progress, tokens,
+identity, live presence, claims, journal, worktree actions, raw record) and
+**Cost**. The page falls back to the run's `timeline` when observe's presence
+cannot be attributed to the loop.
 
 A roster loop with no discoverable checkout is reported as `unknown`, not as a
 healthy loop. Orphaned/prunable checkouts are reported under `reconciliation`,
@@ -1771,7 +1795,24 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
   worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage/usage.py --json
   --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and
-  `RALPH_SESSION_ID`). Once per root it resolves the journal dir
+  `RALPH_SESSION_ID`). That usage read, and the per-loop `timeline.ts --json`
+  and `runner-failure.ts status --json` reads, are each kept per worktree while
+  the files that CLI reads are unchanged (a stat stamp of the transcript and
+  its subagents, the usage ledger and state, the `iter-*.events.jsonl`, the
+  runner-failure ledger and `signals-*.jsonl`, plus the run and session), and
+  rerun when one moves; a read that came back unknown is not kept (#118).
+  The observer read is kept the same way (#125): its stamp is the loop's
+  whole `loop-state` report from the same read (supervisor liveness, status,
+  branch, run) plus a stat stamp of the files `observe.ts` reads, named one
+  by one (`state.json`, the `iter-*.events.jsonl`, the runner-failure ledger
+  and, from the claim lease file in git's common directory — or
+  `.ralph-claim-leases.json` in a worktree outside git — only the leases of
+  the loop's run, since every loop's heartbeat rewrites that file), and an
+  entry expires after `PRESENCE_CACHE_TTL_MS` (30 s), since part of presence
+  comes from the clock, the journal, the roster and the project config. A
+  presence is never kept when the report or the presence itself says
+  `supervisor: "unknown"`, nor when the observer read failed (null).
+  Once per root it resolves the journal dir
   (`RALPH_JOURNAL_DIR`, else `project-config --json`) and reads the newest
   entries from the harness checkout's `origin/main` with `git ls-tree` and one
   `git cat-file --batch`; it never fetches. It narrows and validates the JSON,
@@ -1897,7 +1938,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   cache, `server-handler.test.ts` the route over a two-project scratch machine.
 - `build.ts` + `ui/` — the shell. `ui/` is a small React app styled with
   Tailwind v4 and [shadcn](https://ui.shadcn.com) components (`ui/components/ui`,
-  managed by `components.json` at the repo root). `build.ts` bundles it with
+  managed by `components.json` at the repo root, in shadcn's default
+  `radix-vega` style: rounded, sentence case, the neutral palette).
+  `build.ts` bundles it with
   Vite (config in `vite-config.ts`: React and Tailwind plugins, the `@/`
   alias) once at server start and keeps the artifacts in memory; nothing
   is checked in or written to disk. Assets are emitted at the top level with
@@ -1907,7 +1950,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   inherit it. The UI reads `contracts.ts` types only; the
   write routes' answers and the control view are mirrored there as wire types,
   and each route checks what it serializes against them with `satisfies`.
-- `iteration-output.ts` — the loop page's **Live output** pane: follows a
+- `iteration-output.ts` — the loop page's **Raw log** row: follows a
   worktree's newest iteration log and pipes whole lines through the
   harness's redactor, the one process it runs (without `--done`, so it writes
   nothing). `read-only.test.ts` pins that surface.
@@ -1975,23 +2018,74 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   state, the stale snapshot stamp, the control lock, a relayed command's
   queued answer, and the local-only affordances.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
-  simulated factory (one project, `tiny-cli`, with one coder) that runs
-  entirely in the browser, with no server. `world.ts` is the simulation: its
-  seed and elapsed simulated time, replayed into raw facts in the live CLIs'
-  shapes. `router.ts` answers the shell's `/api` reads from it, every view
+  simulated factory that runs entirely in the browser, with no server.
+  `world.ts` is the simulation: its seed and elapsed simulated time, replayed
+  into raw facts in the live CLIs' shapes, for seven projects — `tiny-cli`
+  with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
+  each (one or more coders sharing one open backlog, and whichever of
+  pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
+  their raw ci-doctor stores, notification feeds, sentinel stores and
+  verifier watches: `acme-shop` (#101) with one coder and the whole crew,
+  and the fleet at scale in `fleet.ts` (#102) — `storefront` (GitHub, five
+  coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira) —
+  then `legacy-portal` (#103), the bad day the operator practises the
+  loop controls on (main red, rex held at a decision gate, rosa failed
+  holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
+  engine, replaying the day with the operator's command log applied, and
+  `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
+  History (from the replayed log) and its checkout. After it comes
+  `new-docs` (#104, `demo/onboarding.ts`), a project not set up yet: it runs no
+  loops and reads `needs-setup`, its health the live not-set-up answer,
+  until its setup, and from then on the crew engine runs it from a small
+  `CrewSpec`, simulated from the setup time; a project the operator adds
+  joins the rail after it the same way. The world's edit log (add, start and
+  remove agent, add project, setup) is replayed like the commands: an added
+  coder is pending until Start, then joins its project's shared backlog on a
+  random stream of its own, and a removed one drops the ticket it held back
+  on the ready set, the history before the edit unchanged. The crew
+  engine caps the lists a long visit would grow (finished watches, sentinel
+  rows, a CI case's evidence, each loop's notifications, the frontier's
+  merged PRs), so a poll of the busy project stays small, and a read
+  scoped to one project replays only that project. `sim.ts` holds
+  what the simulations share (seeded streams, jitter, the loop and control
+  builders). `router.ts` answers the shell's `/api` reads from it, every view
   derived by the live dashboard's own pure functions (`aggregateDashboard`,
   the route table's projections, `composeControlViews`,
-  `readProjectHealth`, `mergeFeeds`, `historyView`), and refuses every other
-  route with `501 NotInDemo`. `index.html` loads `boot.ts` before
+  `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the
+  pure fold lives in `ci-health-fold.ts` so the browser can import it;
+  `ci-health.ts` keeps the disk read and re-exports it),
+  `notificationFeed` and `mergeFeeds` over each loop's raw feed,
+  `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
+  answers it, built in the router since the live one needs a filesystem). It
+  also answers the five loop-control routes (`/api/control`, `/api/start`,
+  `/api/restart`, `/api/stop-now`, `/api/resume-work`) and
+  `GET /api/loops/<loop>/checkout`: a control body is judged by the live
+  parser, and on `legacy-portal` it joins the command log at the current
+  simulated instant and is answered from the replay in the route's own
+  result shape; on any other project it is answered `refused`, saying
+  controls act on legacy-portal, and recorded nowhere. It answers the
+  roster and onboarding writes (#104) too: Add agent (`POST /api/agents`,
+  then its pending card, preflight and `POST /api/agents/start`) and Delete
+  agent on a crew project or one set up in the demo (coders only; `tiny-cli`
+  and `legacy-portal` keep their crews), Add project with what its dialog
+  reads (sources, GitHub repos, a folder picker that picks nothing), and the
+  setup form with its tracker and secrets connectors: each write joins the
+  edit log, and what the live flow does through a PR (the roster PR, the
+  setup PR) reads as merged at once. Every other route
+  is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
-  shell polls and the loop page's Live output shows it unconnected, and adds
+  shell polls and the loop page's Raw log shows it unconnected, and adds
   a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
-  world's origin is kept in `localStorage` `software-factory.demo`; blocked
-  storage, an origin in the future or one older than a day starts a fresh
-  world, since every read replays from the origin.
+  world's origin is kept in `localStorage` `software-factory.demo`, with the
+  operator's commands and edits beside it (500 of each at most, since every
+  read replays them: past that a write is refused until **Reset demo**; a malformed
+  entry is dropped; every request reads the store again, so tabs share one
+  world and a reset in one shows in the others); blocked storage, an origin in
+  the future or one older than a day starts a fresh world with no commands,
+  since every read replays from the origin, and so does **Reset demo**.
   `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
   `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
   fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static
@@ -2002,7 +2096,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   earlier demo build, and the demo's own folder or any folder holding it.
   `world.test.ts` pins the simulation through the
   aggregate, `router.test.ts` drives the router with an injected clock and
-  store, `parity.test.ts` decides every route-table row once (answered or
+  store, `router-controls.test.ts` POSTs every loop control to
+  `legacy-portal` as the page does and reads the effect back through the GET
+  views and History (and across a reload), `router-onboarding.test.ts`
+  adds, starts and removes agents and adds and sets up projects through the
+  router, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
@@ -2038,6 +2136,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   pages are injected so `route-tree.test.ts` builds the real tree in node;
   `router.tsx` passes the real ones and registers the router's type. The
   project chrome is keyed by project id, so a switch rebuilds the screen.
+- `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
+  with the right-click menu; `PanelOpenerContext` is provided by the project shell.
 - `ui/in-app-link.tsx` — an anchor the router follows in place, for the
   floor's links, whose hrefs are strings its models build.
 - `ui/screen-project.ts` — the project on screen, which `api()`, `page()`, the
@@ -2131,9 +2231,24 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project to the per-loop route for the rest of the session.
 - `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards and on
   the backlog's stuck-ticket rows (targeting the loop whose `<loop>-blocked`
-  label the ticket wears), and the chat sheet: source header, Ask/Fix pill,
+  label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
+  loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
+- `ui/chat-sheet.tsx` — the chat sheet: source header, Ask/Fix pill,
   Stop & fix, the transcript, and Unblock & resume's draft → edit → confirm.
+  A separate chunk, since its Markdown rendering is a few hundred KB the
+  page does not need until a chat opens; only `ui/chat.tsx` imports it.
   Its rules are `ui/chat-model.ts`'s, tested without a browser.
+- `ui/lazy.tsx` — `lazyNamed` and `lazyDialog`, which load a module's
+  exported component on demand as its own chunk (#119): settings, evals, the
+  lineup editor, setup, agents, add-project, the states gallery and the intake
+  are fetched the first time they render, behind a `Skeleton`, so the first
+  load carries only the overview and loop pages. `lazyDialog` waits for the
+  dialog's first open. A static import of one of those modules from the shell
+  pulls it back into the entry; `remote/vercel-config.test.ts` builds the
+  shell and fails if one does. A chunk that will not load (its hashed name
+  gone after a redeploy under an open tab) reloads the page once, then shows
+  a Reload notice in place instead of taking the route down; the rule is
+  `ui/lazy-model.ts`'s.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
   out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery
@@ -2569,7 +2684,8 @@ bun x vitest run dashboard
 ```
 
 The runtime adapter suites (`adapter.test.ts`, `adapter-claims.test.ts`,
-`adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`) spawn
+`adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`,
+`adapter-per-loop-cache.test.ts`) spawn
 nothing: `adapter-script.ts` builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test

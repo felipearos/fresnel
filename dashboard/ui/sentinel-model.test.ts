@@ -121,16 +121,16 @@ describe("sentinelPanel", () => {
     );
     const filed = panel?.groups.find((group) => group.state === "filed")?.rows ?? [];
     expect(filed[0]?.sentryUrl).toBe("https://sentry.io/issues/3/");
-    expect(filed[0]?.ticket).toEqual({ label: "#40", href: `${REPO}/issues/40` });
+    expect(filed[0]?.ticket).toEqual({ label: "#40", href: `${REPO}/issues/40`, number: 40 });
     expect(filed[1]?.sentryUrl).toBeNull();
-    expect(filed[1]?.ticket).toEqual({ label: "https://linear.app/acme/issue/AND-7", href: "https://linear.app/acme/issue/AND-7" });
+    expect(filed[1]?.ticket).toEqual({ label: "https://linear.app/acme/issue/AND-7", href: "https://linear.app/acme/issue/AND-7", number: null });
     expect(panel?.groups.find((group) => group.state === "observed")?.rows[0]?.ticket).toBeNull();
   });
 
   it("links a ticket through the project's tracker, and not at all where it has no link", () => {
     setTrackerLinks({ kind: "linear", prefix: "AND-", link: null });
     const panel = sentinelPanel(view([issue("3", { state: "filed", ticket: "AND-40", ticketNumber: 40 })]), NOW, REPO);
-    expect(panel?.groups[0]?.rows[0]?.ticket).toEqual({ label: "AND-40", href: null });
+    expect(panel?.groups[0]?.rows[0]?.ticket).toEqual({ label: "AND-40", href: null, number: 40 });
   });
 
   it("lists what observe mode would have filed, and not a file-mode draft", () => {

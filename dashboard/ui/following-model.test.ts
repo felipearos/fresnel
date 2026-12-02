@@ -110,6 +110,15 @@ describe("the Following panel", () => {
     expect(followingPanel(dashboard(verifier, { ...failed, problem: null }), NOW)?.problem).toBe("no reason was reported");
   });
 
+  it("marks a kept view stale, with the failed refresh's reason, and still lists its watches", () => {
+    const kept: FollowingRead = { ...read([watch()]), problem: "following.ts exited 1", failedAt: "2026-10-29T12:05:00.000Z" };
+    const panel = followingPanel(dashboard(verifier, kept), NOW);
+    expect(panel?.problem).toBeNull();
+    expect(panel?.stale).toBe("following.ts exited 1");
+    expect(panel?.inProgress).toHaveLength(1);
+    expect(followingPanel(dashboard(verifier, read([watch()])), NOW)?.stale).toBeNull();
+  });
+
   it("treats an empty store as nothing followed, not as an error", () => {
     const panel = followingPanel(dashboard(verifier, read([])), NOW);
     expect(panel).toMatchObject({ problem: null, empty: "nothing is being followed", readAt: "2026-10-29T11:59:00.000Z" });

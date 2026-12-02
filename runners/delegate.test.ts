@@ -18,7 +18,7 @@
  * `runners/runner-failure.ts` are all real.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -48,7 +48,11 @@ const dir = (prefix: string): string => {
  * rail worth keeping, and means a fake that only handles `run` degrades at the
  * preflight instead of reaching the renderer.
  */
-function fakeOpencode(events: string[], databaseLog?: string): string {
+function fakeOpencode(
+  events: string[],
+  databaseLog?: string,
+  options: { exitCode?: number; execMarker?: string } = {},
+): string {
   const bin = dir('delegate-bin-');
   // A LOUD `claude` beside the fake opencode: a test that resolves the executor
   // to the claude runner by mistake must fail here, not spend real tokens on
@@ -62,8 +66,9 @@ function fakeOpencode(events: string[], databaseLog?: string): string {
       '#!/usr/bin/env bash',
       '[ "$1" = "auth" ] && { echo "OpenCode Go"; exit 0; }',
       ...(databaseLog ? [`printf '%s\\n' "$OPENCODE_DB" >> ${JSON.stringify(databaseLog)}`] : []),
+      ...(options.execMarker ? [`echo run >> ${JSON.stringify(options.execMarker)}`] : []),
       ...events.map((event) => `printf '%s\\n' ${JSON.stringify(event)}`),
-      'exit 0',
+      `exit ${options.exitCode ?? 0}`,
     ].join('\n'),
   );
   chmodSync(join(bin, 'opencode'), 0o755);
@@ -116,6 +121,9 @@ function delegate(bin: string, env: Record<string, string> = {}, continuation = 
       RALPH_ITERATION: '2',
       RALPH_LOG_DIR: logDir,
       RALPH_PROJECT: projectRoot,
+      // Never the host's real mark file (#78): a test must neither read a live
+      // limit and degrade nor leave one behind for the loops.
+      RALPH_RUNNER_LIMIT_FILE: join(dir('delegate-limit-'), 'runner-limits.json'),
       ...env,
     },
   });
@@ -291,7 +299,10 @@ describe('an executor that was never going to run', () => {
  * name a session on the first round and resume THAT session on a `--continue`,
  * and must start the process with the rails flag and with no MCP server.
  */
-function fakeClaude(events: string[], options: { loggedIn?: boolean; argvLog?: string } = {}): string {
+function fakeClaude(
+  events: string[],
+  options: { loggedIn?: boolean; argvLog?: string; execMarker?: string } = {},
+): string {
   const bin = dir('delegate-claude-bin-');
   const loggedIn = options.loggedIn ?? true;
   writeFileSync(
@@ -305,6 +316,7 @@ function fakeClaude(events: string[], options: { loggedIn?: boolean; argvLog?: s
             `printf 'ENV OPENCODE_CONFIG=%s OPENCODE_DB=%s RALPH_MODEL_EXECUTOR=%s CANARY_SECRET_TOKEN=%s HOME=%s\\n' "\${OPENCODE_CONFIG:-unset}" "\${OPENCODE_DB:-unset}" "\${RALPH_MODEL_EXECUTOR:-unset}" "\${CANARY_SECRET_TOKEN:-unset}" "\${HOME:-unset}" >> ${JSON.stringify(options.argvLog)}`,
           ]
         : []),
+      ...(options.execMarker ? [`echo run >> ${JSON.stringify(options.execMarker)}`] : []),
       ...events.map((event) => `printf '%s\\n' ${JSON.stringify(event)}`),
       'exit 0',
     ].join('\n'),
@@ -446,6 +458,137 @@ describe('the claude runner', () => {
 });
 
 /**
+ * A runner account's usage limit (#78). The call that hits it exits 4 and
+ * marks the account for an hour; delegations in that hour degrade (exit 2)
+ * at the preflight without starting the runner. The mark is per runner
+ * ACCOUNT: another account of the same runner still runs.
+ */
+describe('a runner usage limit', () => {
+  const limitFile = (): string => join(dir('delegate-limit-test-'), 'runner-limits.json');
+  const inMinutes = (minutes: number): string => new Date(Date.now() + minutes * 60_000).toISOString();
+  const done = JSON.stringify({ type: 'text', part: { text: 'Done.' } });
+
+  it('marks the runner for an hour when the runner itself reports the limit', () => {
+    const file = limitFile();
+    const before = Date.now();
+    const run = delegate(
+      fakeOpencode([JSON.stringify({ type: 'error', error: { message: 'You have hit your usage limit.' } })], undefined, {
+        exitCode: 1,
+      }),
+      { RALPH_RUNNER_LIMIT_FILE: file },
+    );
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain('delegate: opencode hit its usage limit; delegations degrade (exit 2) until');
+    const store = JSON.parse(readFileSync(file, 'utf8')) as Record<string, { runner: string; account: string; until: string }>;
+    expect(Object.keys(store)).toEqual(['opencode']);
+    expect(store.opencode).toMatchObject({ runner: 'opencode', account: '' });
+    const until = Date.parse(store.opencode!.until);
+    expect(until).toBeGreaterThanOrEqual(before + 55 * 60_000);
+    expect(until).toBeLessThanOrEqual(before + 65 * 60_000);
+  });
+
+  it('writes no mark for a run that finished, whatever it said', () => {
+    // A warning on a clean run is not a refusal: only a failed run marks.
+    const file = limitFile();
+    const run = delegate(
+      fakeOpencode([JSON.stringify({ type: 'error', error: { message: 'You have hit your usage limit.' } })]),
+      { RALPH_RUNNER_LIMIT_FILE: file },
+    );
+
+    expect(run.status).toBe(0);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('writes no mark when only the assistant or a tool mentions a usage limit', () => {
+    const file = limitFile();
+    const run = delegate(
+      fakeOpencode(
+        [
+          JSON.stringify({ type: 'text', part: { text: 'I hit a usage limit' } }),
+          toolUse('c1', 'bash', { status: 'error', output: 'usage limit reached' }),
+        ],
+        undefined,
+        { exitCode: 1 },
+      ),
+      { RALPH_RUNNER_LIMIT_FILE: file },
+    );
+
+    expect(run.status).toBe(4);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('writes no mark for a failed run that said nothing', () => {
+    const file = limitFile();
+    const run = delegate(fakeOpencode([], undefined, { exitCode: 1 }), { RALPH_RUNNER_LIMIT_FILE: file });
+
+    expect(run.status).toBe(4);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('degrades without starting the runner while the mark is live', () => {
+    const file = limitFile();
+    writeFileSync(file, JSON.stringify({ opencode: { runner: 'opencode', account: '', until: inMinutes(30), evidence: 'x' } }));
+    const marker = join(dir('delegate-limit-marker-'), 'ran');
+    const run = delegate(fakeOpencode([done], undefined, { execMarker: marker }), { RALPH_RUNNER_LIMIT_FILE: file });
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('delegate: opencode usage limit until');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('degrades a claude delegation whose own account is marked', () => {
+    const file = limitFile();
+    const configDir = dir('delegate-limit-claude-');
+    writeFileSync(
+      file,
+      JSON.stringify({ [`claude:${realpathSync(configDir)}`]: { runner: 'claude', account: realpathSync(configDir), until: inMinutes(30), evidence: 'x' } }),
+    );
+    const marker = join(dir('delegate-limit-marker-'), 'ran');
+    const run = delegate(fakeClaude([claudeResult()], { execMarker: marker }), {
+      ...claudeEnv,
+      CLAUDE_CONFIG_DIR: configDir,
+      RALPH_RUNNER_LIMIT_FILE: file,
+    });
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('delegate: claude usage limit until');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('still runs claude on an account other than the marked one', () => {
+    const file = limitFile();
+    writeFileSync(
+      file,
+      JSON.stringify({ 'claude:/other/dir': { runner: 'claude', account: '/other/dir', until: inMinutes(30), evidence: 'x' } }),
+    );
+    const marker = join(dir('delegate-limit-marker-'), 'ran');
+    const run = delegate(fakeClaude([claudeResult()], { execMarker: marker }), {
+      ...claudeEnv,
+      CLAUDE_CONFIG_DIR: dir('delegate-limit-claude-'),
+      RALPH_RUNNER_LIMIT_FILE: file,
+    });
+
+    expect(run.status).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it.each([
+    ['a past mark', (file: string) => writeFileSync(file, JSON.stringify({ opencode: { runner: 'opencode', account: '', until: inMinutes(-5), evidence: 'x' } }))],
+    ['invalid JSON', (file: string) => writeFileSync(file, '{not json')],
+    ['a missing file', () => {}],
+  ])('runs opencode as before with %s', (_label, setup) => {
+    const file = limitFile();
+    setup(file);
+    const marker = join(dir('delegate-limit-marker-'), 'ran');
+    const run = delegate(fakeOpencode([done], undefined, { execMarker: marker }), { RALPH_RUNNER_LIMIT_FILE: file });
+
+    expect(run.status).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+  });
+});
+
+/**
  * The executor's time budget.
  *
  * On 2026-09-23 five Codex executor runs were killed at a flat 900s while they
@@ -457,7 +600,7 @@ describe('the claude runner', () => {
  */
 describe("the executor's time budget", () => {
   /** A fake opencode that records the message it was given, edits a file, then optionally hangs. */
-  function recordingOpencode(messageLog: string, hangSeconds = 0): string {
+  function recordingOpencode(messageLog: string, hangSeconds = 0, extraEvents: string[] = []): string {
     const bin = dir('delegate-budget-bin-');
     writeFileSync(join(bin, 'claude'), '#!/usr/bin/env bash\necho "fake opencode test reached claude" >&2; exit 99\n');
     chmodSync(join(bin, 'claude'), 0o755);
@@ -469,6 +612,7 @@ describe("the executor's time budget", () => {
         `for last; do :; done; printf '%s' "$last" > ${JSON.stringify(messageLog)}`,
         'printf "half done\\n" >> tracked.txt',
         `printf '%s\\n' ${JSON.stringify(JSON.stringify({ type: 'text', part: { text: 'editing tracked.txt' } }))}`,
+        ...extraEvents.map((event) => `printf '%s\\n' ${JSON.stringify(event)}`),
         ...(hangSeconds > 0 ? [`exec sleep ${hangSeconds}`] : []),
         'exit 0',
       ].join('\n'),
@@ -505,6 +649,7 @@ describe("the executor's time budget", () => {
         RALPH_PROJECT: projectRoot,
         RALPH_DELEGATE_TIMEOUT: '',
         RALPH_DELEGATE_MAX_TIMEOUT: '',
+        RALPH_RUNNER_LIMIT_FILE: join(dir('delegate-budget-limit-'), 'runner-limits.json'),
         ...env,
       },
     });
@@ -553,5 +698,25 @@ describe("the executor's time budget", () => {
     expect(run.stderr).toMatch(/editing tracked\.txt/);
     const doneFile = /done-file: (\S+)/.exec(run.stdout)?.[1] ?? '';
     expect(readFileSync(doneFile, 'utf8').trim()).toBe('4');
+  }, 60_000);
+
+  it('marks a usage limit the runner reported before it was killed at its timeout', () => {
+    // A limit signal followed by a hang still reaches the signals file once the
+    // renderer sees EOF; the timeout branch must mark it as the failure branch does.
+    const messageLog = join(dir('delegate-budget-msg-'), 'message.txt');
+    const limitFile = join(dir('delegate-budget-limit-'), 'runner-limits.json');
+    const before = Date.now();
+    const run = delegateBrief(
+      recordingOpencode(messageLog, 30, [JSON.stringify({ type: 'error', error: { message: 'You have hit your usage limit.' } })]),
+      '# Round\n',
+      { RALPH_DELEGATE_TIMEOUT: '3', RALPH_RUNNER_LIMIT_FILE: limitFile },
+    );
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).toMatch(/TIMED OUT after 3s/);
+    expect(run.stderr).toContain('delegate: opencode hit its usage limit; delegations degrade (exit 2) until');
+    const store = JSON.parse(readFileSync(limitFile, 'utf8')) as Record<string, { until: string }>;
+    expect(Object.keys(store)).toEqual(['opencode']);
+    expect(Date.parse(store.opencode!.until)).toBeGreaterThanOrEqual(before + 55 * 60_000);
   }, 60_000);
 });

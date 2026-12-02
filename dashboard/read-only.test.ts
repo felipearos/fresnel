@@ -228,7 +228,11 @@ const ALLOWED: Record<string, string[]> = {
   // resolves the git common directory by reading `.git` rather than by
   // spawning `git rev-parse`, which is the whole reason it is not
   // `ci-doctor/store.ts`'s own reader.
-  "ci-health.ts": ["node:fs", "node:path", "./contracts"],
+  "ci-health.ts": ["node:fs", "node:path", "./contracts", "./ci-health-fold"],
+  // The pure fold of that store, shared with the browser demo (#101): it
+  // imports nothing but the contracts, so a bundle for the visitor's browser
+  // can build the same picture without a filesystem.
+  "ci-health-fold.ts": ["./contracts"],
   // Project health: a pure fold over reads it is handed (the adapter's local
   // read and `controls status`). No subprocess, no filesystem, no `gh`.
   "health.ts": ["./contracts", "./control-adapter"],

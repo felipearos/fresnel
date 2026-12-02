@@ -97,6 +97,29 @@ describe("token usage through the adapter", () => {
     expect(existsSync(join(ralph, ".ralph", "logs", "usage-state-sess-1.json"))).toBe(false);
   });
 
+  it("keeps a real usage.py read equal to a fresh one, and follows the transcript it reads (#118)", async () => {
+    // Over the real CLI, so the transcript the cache stamps is the one usage.py
+    // finds: a turn appended to it must reach the next snapshot.
+    const f = createFixture("usage-kept");
+    const ralph = f.worktree("wt-ralph");
+    writeLoopState(ralph, { loop: "ralph", run: "run-ralph", detail: "session sess-1" });
+    const home = join(f.root, "home");
+    writeTranscript(home, ralph, "sess-1", [turn()]);
+    writeFileSync(join(ralph, ".ralph", "logs", "usage-ledger.tsv"), LEDGER_HEADER);
+    f.registry([ralph]);
+
+    const adapter = adapterFor(f);
+    const first = (await adapter.read()).loops[0]?.usage;
+    expect(first?.iteration.turns).toBe(1);
+    expect((await adapter.read()).loops[0]?.usage).toEqual(first);
+    expect((await adapterFor(f).read()).loops[0]?.usage).toEqual(first);
+
+    writeTranscript(home, ralph, "sess-1", [turn(), assistantTurn("message-2", "claude-opus-5", { input_tokens: 7 })]);
+    const grown = (await adapter.read()).loops[0]?.usage;
+    expect(grown?.iteration.turns).toBe(2);
+    expect(grown).toEqual((await adapterFor(f).read()).loops[0]?.usage);
+  });
+
   it("takes the session the record kept once the state has moved past iteration-start", async () => {
     const f = createFixture("usage-kept-session");
     const ralph = f.worktree("wt-ralph");

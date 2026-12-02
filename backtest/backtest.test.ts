@@ -417,6 +417,10 @@ describe("parseBacktest", () => {
       { name: "gpt", runner: "codex", model: "gpt-x" },
     ]);
   });
+  it("takes an OpenCode judge whose model is provider/model (#8)", () => {
+    const judge = parseBacktest({ ...base, scoring: { judge: { panel: [{ runner: "opencode", model: "moonshotai/kimi-k2", name: "kimi" }] } } }).scoring.judge!;
+    expect(judgeSpecs(judge)).toEqual([{ name: "kimi", runner: "opencode", model: "moonshotai/kimi-k2" }]);
+  });
   it("judges with Opus and the Codex model when a config names no judge model or panel, and one judge on a named model (#817)", () => {
     const opusAndGpt = [{ name: "opus", runner: "claude", model: "claude-opus-5-5" }, { name: "gpt", runner: "codex", model: "gpt-x" }];
     for (const judge of [undefined, {}, { seed: "s" }]) {
@@ -538,7 +542,9 @@ describe("parseBacktest", () => {
     [{ ...base, usageGuard: "90" }, "usageGuard must be a usage percentage from 1 to 100, or false"],
     [{ ...base, repeats: 1.5 }, "repeats must be an integer from 0 to 3"],
     [{ ...base, scoring: { analyst: { model: "" } } }, "scoring.analyst.model must be a model id"],
-    [{ ...base, scoring: { judge: { panel: [{ runner: "gemini", model: "g" }] } } }, "scoring.judge.panel[0].runner must be claude or codex"],
+    [{ ...base, scoring: { judge: { panel: [{ runner: "gemini", model: "g" }] } } }, "scoring.judge.panel[0].runner must be one of the runners models.json defines: claude, opencode, codex"],
+    [{ ...base, scoring: { judge: { panel: [{ runner: "opencode", model: "kimi-k2" }] } } }, "scoring.judge.panel[0].model must be provider/model for an opencode judge"],
+    [{ ...base, scoring: { judge: { panel: [{ runner: "opencode", model: "moonshotai/" }] } } }, "scoring.judge.panel[0].model must be provider/model for an opencode judge"],
     [{ ...base, scoring: { judge: { panel: [{ runner: "claude", model: "m" }, { runner: "claude", model: "m" }] } } }, "scoring.judge.panel[1] is a second judge named m"],
     [{ ...base, lineup: null, arms: [] }, "arms must be a non-empty list"],
     [{ ...base, scoring: { judge: { contested: "spread" } } }, "scoring.judge.contested must be \"inversion\" or { spread: <points above 0, at most 4> }"],

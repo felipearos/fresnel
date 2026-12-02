@@ -28,7 +28,7 @@ import { SpendPanel } from "./spend-panel";
 import { ProviderMark, Segmented, Tile } from "./usage-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
-import { issueHref, issueRef } from "./issue-link";
+import { IssueLink } from "./label";
 
 export { compactTokens, usd } from "./usage-format";
 
@@ -65,7 +65,7 @@ function CodexUsage({ models }: { models: ModelSpendView[] }) {
   const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
   return (
     <section aria-label="Codex token usage" className="space-y-3">
-      <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Codex tokens</h3>
+      <h3 className="text-xs font-medium text-muted-foreground">Codex tokens</h3>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Total" value={compactTokens(total)} />
         <Tile label="Input (uncached)" value={compactTokens(tokens.input)} />
@@ -240,18 +240,10 @@ function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | nu
       </span>
     );
   }
-  const href = issueHref(repoUrl, task.issue);
-  return href ? (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="font-mono underline-offset-4 hover:underline"
-    >
-      {issueRef(task.issue)}
-    </a>
-  ) : (
-    <span className="font-mono">{issueRef(task.issue)}</span>
+  return (
+    <span className="font-mono">
+      <IssueLink repoUrl={repoUrl} issue={task.issue} />
+    </span>
   );
 }
 
@@ -473,7 +465,7 @@ function AccountPlan({ account, nowMs, codexElsewhere }: { account: AccountUsage
   return (
     <section className="space-y-3" aria-labelledby="account-plan-heading">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3 id="account-plan-heading" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        <h3 id="account-plan-heading" className="text-xs font-medium text-muted-foreground">
           Plan limits
         </h3>
         <Badge variant="secondary">all projects</Badge>
@@ -653,7 +645,7 @@ function UsageBarSection({ view, nowMs }: { view: UsageBarView; nowMs: number })
   return (
     <section className="space-y-3" aria-labelledby="usagebar-heading">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3 id="usagebar-heading" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        <h3 id="usagebar-heading" className="text-xs font-medium text-muted-foreground">
           UsageBar
         </h3>
         <Badge variant="secondary">this machine</Badge>
@@ -838,7 +830,7 @@ export function UsageOverview({
 
       {(account !== undefined || machineSpend !== undefined) && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          <h3 className="text-xs font-medium text-muted-foreground">
             {machine ? "Every session on this machine" : all ? "Every project's loops" : "This project's loops"}
           </h3>
           <ScopeSwitch scope={scope} onScope={setScope} projects={account !== undefined} machine={machineSpend !== undefined} />
@@ -915,11 +907,11 @@ export function LoopUsage({ report, loop, repoUrl }: { report: UsageReport; loop
         </div>
         <CodexUsage models={spend?.models ?? []} />
         <div className="space-y-2">
-          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Cost per task</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">Cost per task</h3>
           <TaskTable tasks={tasks} repoUrls={{ [loop]: repoUrl }} showLoop={false} nowMs={nowMs} />
         </div>
         <div className="space-y-2">
-          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">By model</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">By model</h3>
           <ModelTable models={spend?.models ?? []} />
         </div>
       </CardContent>

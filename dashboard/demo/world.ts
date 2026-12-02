@@ -1,6 +1,14 @@
 /**
- * The demo world (#99): one fictional project, `tiny-cli`, worked by one coder
- * loop, `ralph`, simulated from a seed.
+ * The demo world (#99): seven fictional projects. `tiny-cli`, worked by one coder
+ * loop, `ralph`, simulated from a seed — and beside it four projects the crew
+ * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by the
+ * whole crew (#101), then the fleet at scale (`fleet.ts`, #102): `storefront`
+ * (five coders on GitHub), `pocket` (Linear) and `ledger-api` (Jira). Then
+ * `legacy-portal` (#103), the bad day the operator practises the loop controls
+ * on: `bad-day.ts` replays it with the operator's commands applied, and
+ * `bad-day-facts.ts` turns that replay into raw facts. Last `new-docs`
+ * (#104), a project not set up yet, and any project the operator adds
+ * (`onboarding.ts`): each runs nothing until its setup.
  *
  * It answers with RAW FACTS in the shapes the live dashboard's CLIs produce —
  * a `RuntimeSnapshot` and each loop's control read — and never with views: the
@@ -8,13 +16,16 @@
  * `projectHealth`) build those from these facts, so the demo shows exactly
  * what the real page would.
  *
- * Browser-safe on purpose: it imports only `../contracts` (plus erased types),
- * and never reads a clock or `Math.random`. The world is its seed and how much
- * simulated time has passed; every fact is replayed from those two, which is
- * what makes one big step and many small ones land on the same world.
+ * Browser-safe on purpose: it imports only `../contracts`, erased types and
+ * the demo's own browser-safe modules, and never reads a clock or
+ * `Math.random`. The world is its seed, how much simulated time has passed,
+ * and the operator's commands and edits, each stamped with the simulated ms
+ * it was issued at; every fact is replayed from those, which is what makes one
+ * big step and many small ones land on the same world.
  */
 import {
   PHASES,
+  type CheckoutReport,
   type FrontierView,
   type IssueHistoryView,
   type JournalEntryView,
@@ -25,8 +36,36 @@ import {
   type PullStatusView,
   type RuntimeLoop,
   type RuntimeSnapshot,
+  type SentinelIssuesView,
+  type SentinelRules,
 } from "../contracts";
 import type { ControlStatusRead } from "../control-adapter";
+import type { RawHistory } from "../records";
+import { BAD_DAY_ID, type DemoCommand } from "./bad-day";
+import { badDayFacts } from "./bad-day-facts";
+import { ACME_SHOP, crewFacts, type CrewSpec, type RosterChange } from "./crew";
+import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
+import { NEW_DOCS, NEW_DOCS_ID, addedSpec, needsSetupFacts } from "./onboarding";
+import {
+  HISTORY_LIMIT,
+  HOST,
+  IDLE_MS,
+  JOURNAL_WINDOW,
+  LEASE_MS,
+  MINUTE,
+  NAME_EPOCH_MS,
+  PHASE_LABELS,
+  PHASE_MS,
+  idleControls,
+  jitter,
+  journalName,
+  mulberry32,
+  notificationText,
+  orchestratorActor,
+  runningLoop,
+  slugOf,
+  stamperOf,
+} from "./sim";
 
 /** The seed the demo starts from when nobody picks one. */
 export const DEMO_SEED = 1;
@@ -38,7 +77,22 @@ export interface DemoWorld {
   readonly seed: number;
   /** Simulated ms since the world was created. */
   readonly elapsedMs: number;
+  /** The operator's commands, in the order they were issued; only `legacy-portal` acts on them. */
+  readonly commands: readonly DemoCommand[];
+  /** The operator's roster and onboarding edits (#104), in the order they were issued. */
+  readonly edits: readonly DemoEdit[];
 }
+
+/**
+ * One operator edit to the projects (#104), stamped with the simulated ms it
+ * was issued at. An edit naming a project it cannot apply to is ignored.
+ */
+export type DemoEdit =
+  | { kind: "add-agent"; at: number; project: string; name: string }
+  | { kind: "remove-agent"; at: number; project: string; name: string }
+  | { kind: "start-agent"; at: number; project: string; name: string }
+  | { kind: "add-project"; at: number; project: string; path: string; repo: string | null }
+  | { kind: "setup"; at: number; project: string };
 
 export interface DemoProjectFacts {
   project: ProjectView;
@@ -48,6 +102,16 @@ export interface DemoProjectFacts {
   setup: ProjectSetupView;
   /** The project's sleep as the sleep CLI reports it: the demo never sleeps. */
   sleep: ProjectSleepView;
+  /** The ci-doctor's raw ci-health store, as `foldCiHealth` reads it; null where no doctor runs. */
+  ciStore: unknown | null;
+  /** Each roster loop's raw `.ralph/logs/notifications.jsonl` text, "" for a loop that raised nothing. */
+  notifications: Record<string, string>;
+  /** The sentinel's rules and issue store as its CLI prints them; null where no sentinel runs. */
+  sentinel: { rules: SentinelRules; issues: SentinelIssuesView } | null;
+  /** Each roster loop's raw operator history; absent where no command can reach the project (it reads as no records). */
+  history?: Record<string, RawHistory>;
+  /** Each roster loop's checkout; absent where the demo reports every checkout clean. */
+  checkouts?: Record<string, CheckoutReport>;
 }
 
 const PROJECT_ID = "tiny-cli";
@@ -56,8 +120,6 @@ const REPO_URL = "https://github.com/example-org/tiny-cli";
 const LOOP = "ralph";
 const RUN = `run-${LOOP}-01`;
 const WORKTREE = "/home/demo/worktrees/ralph-loop";
-const HOST = "demo-host";
-const MINUTE = 60_000;
 
 /** Issue numbers start here; PR numbers from `FIRST_PR`, so the two never collide in the demo. */
 const FIRST_ISSUE = 101;
@@ -66,34 +128,6 @@ const FIRST_PR = 201;
 const INITIAL_BACKLOG = 5;
 /** A new issue arrives each time a claim would leave fewer than this many ready. */
 const READY_FLOOR = 4;
-/** How long a lease reads as held past now: well beyond one phase. */
-const LEASE_MS = 25 * MINUTE;
-/** How many journal entries the facts carry: the live adapter's window (`JOURNAL_WINDOW` in adapter.ts). */
-const JOURNAL_WINDOW = 100;
-/** Where journal file names count simulated time from, so a merged ticket's file name never changes. */
-const NAME_EPOCH_MS = Date.UTC(2026, 0, 1);
-/** How many past outcomes the presence keeps, like observe's own short history. */
-const HISTORY_LIMIT = 8;
-
-/** Nominal simulated durations; each is jittered ±20% per ticket. */
-const IDLE_MS = 1 * MINUTE;
-const PHASE_MS: Record<Phase, number> = {
-  select: 2 * MINUTE,
-  implement: 8 * MINUTE,
-  verify: 4 * MINUTE,
-  review: 3 * MINUTE,
-  // The finish phase is the PR's CI wait; the merge ends it.
-  finish: 5 * MINUTE,
-};
-
-const PHASE_LABELS: Record<Phase, string> = {
-  select: "Select",
-  implement: "Implement",
-  verify: "Verify",
-  review: "Review",
-  finish: "Finish",
-};
-
 /** Made-up work on a small CLI. Fictional by house rule 5: no real repo, person or company. */
 const TITLES: readonly string[] = [
   "Add a --json flag to `tiny list`",
@@ -113,21 +147,6 @@ const TITLES: readonly string[] = [
   "Warn when the config file has an unknown key",
   "Trim trailing whitespace in `tiny fmt`",
 ];
-
-/** mulberry32: a tiny seeded PRNG, so the same seed always tells the same story. */
-function mulberry32(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
-
-/** ±20% around `nominal`, whole ms so sums stay exact. */
-const jitter = (nominal: number, random: () => number): number => Math.round(nominal * (0.8 + 0.4 * random()));
 
 /**
  * Issue `index`'s title. Titles come in shuffled cycles of the pool, each cycle
@@ -202,44 +221,170 @@ function filedAt(index: number, runs: readonly TicketRun[]): number | null {
   return trigger === undefined ? null : trigger.claimAt;
 }
 
-export function createWorld(seed: number): DemoWorld {
-  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0 };
+export function createWorld(seed: number, commands: readonly DemoCommand[] = [], edits: readonly DemoEdit[] = []): DemoWorld {
+  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0, commands, edits };
 }
 
 /** The world `simMs` later. Pure; a negative or non-finite step is no step, since time never runs back. */
 export function advance(world: DemoWorld, simMs: number): DemoWorld {
   const step = Number.isFinite(simMs) && simMs > 0 ? simMs : 0;
-  return { seed: world.seed, elapsedMs: world.elapsedMs + step };
+  return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands, edits: world.edits };
 }
 
 export function elapsedOf(world: DemoWorld): number {
   return world.elapsedMs;
 }
 
-const slugOf = (title: string): string =>
-  title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
+/** The crew engine's projects, in rail order after `tiny-cli`. */
+const CREW_SPECS = [ACME_SHOP, STOREFRONT, POCKET, LEDGER_API] as const;
 
-const pad = (value: number): string => String(value).padStart(2, "0");
+/** Every demo project's id, in rail order, without replaying any of them. */
+export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID, NEW_DOCS_ID];
 
-/** A journal file name the way loops write them: dated, then the issue, so names sort newest last. */
-function journalName(atMs: number, issue: number): string {
-  const date = new Date(atMs);
-  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}-${issue}.md`;
+/** A project that starts unset (#104): `new-docs` or one the operator added, with when it was added and how. */
+interface Onboarded {
+  spec: CrewSpec;
+  source: ProjectView["source"];
+  /** Simulated ms the project was added at: 0 for the seeded `new-docs`. */
+  addedAt: number;
+}
+
+/** The edits whose time has come: an edit stamped past the world's age has not happened yet. */
+const pastEdits = (world: DemoWorld): DemoEdit[] => world.edits.filter((edit) => edit.at <= world.elapsedMs);
+
+/** The most projects an operator adds to one demo world: each set-up one is a crew every global poll replays. */
+export const DEMO_MAX_ADDED_PROJECTS = 5;
+
+/** The projects the operator added, in add order: an id already taken, or one past the cap, is ignored. */
+function addedProjects(world: DemoWorld): Onboarded[] {
+  const taken = new Set(DEMO_PROJECT_IDS);
+  const added: Onboarded[] = [];
+  for (const edit of pastEdits(world)) {
+    if (added.length >= DEMO_MAX_ADDED_PROJECTS) break;
+    if (edit.kind !== "add-project" || edit.project === "" || taken.has(edit.project)) continue;
+    taken.add(edit.project);
+    added.push({ spec: addedSpec(edit.project, edit.path, edit.repo), source: edit.repo === null ? "local" : "github", addedAt: edit.at });
+  }
+  return added;
+}
+
+/** Every onboarding project: `new-docs`, then the added ones. */
+const onboardedOf = (world: DemoWorld): Onboarded[] => [{ spec: NEW_DOCS, source: "local", addedAt: 0 }, ...addedProjects(world)];
+
+/** When the project's first setup since it was added took effect, or null while it still needs setup. */
+function setupAtOf(world: DemoWorld, project: Onboarded): number | null {
+  const setup = pastEdits(world).find((edit) => edit.kind === "setup" && edit.project === project.spec.id && edit.at >= project.addedAt);
+  return setup?.at ?? null;
+}
+
+/** Every project id in rail order: the seeded ones, then those the operator added. */
+export function projectIdsOf(world: DemoWorld): string[] {
+  return [...DEMO_PROJECT_IDS, ...addedProjects(world).map((project) => project.spec.id)];
 }
 
 /**
- * The project as the dashboard's adapter would read it at real time `nowMs`.
- * Every timestamp is stamped `nowMs - (elapsed - eventSimMs)`, so an event's
- * age reads in simulated time while the clock stays the caller's.
+ * Whether the project takes add-agent and remove-agent edits now: the crew
+ * projects always, an onboarding project once set up, `tiny-cli` and
+ * `legacy-portal` (and an unknown id) never.
  */
-export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
+export function rosterEditable(world: DemoWorld, projectId: string): boolean {
+  if (CREW_SPECS.some((spec) => spec.id === projectId)) return true;
+  const project = onboardedOf(world).find((entry) => entry.spec.id === projectId);
+  return project !== undefined && setupAtOf(world, project) !== null;
+}
+
+/**
+ * The project's agent edits from `from` on, walked in log order as the Add
+ * agent dialog walks them: an add makes the agent pending (on no roster,
+ * claiming nothing), a start puts a pending agent on the roster from that
+ * moment, and a remove takes a pending agent out of pending or a rostered
+ * coder off the roster. A start of a name that is not pending is ignored.
+ */
+function agentEditsOf(edits: readonly DemoEdit[], projectId: string, from: number): { changes: RosterChange[]; pending: string[] } {
+  const changes: RosterChange[] = [];
+  const pending: string[] = [];
+  for (const edit of edits) {
+    if (edit.project !== projectId || edit.at < from || !("name" in edit)) continue;
+    const waiting = pending.indexOf(edit.name);
+    switch (edit.kind) {
+      case "add-agent":
+        if (waiting < 0) pending.push(edit.name);
+        break;
+      case "start-agent":
+        if (waiting < 0) break;
+        pending.splice(waiting, 1);
+        changes.push({ at: edit.at, name: edit.name, change: "add" });
+        break;
+      case "remove-agent":
+        if (waiting >= 0) pending.splice(waiting, 1);
+        else changes.push({ at: edit.at, name: edit.name, change: "remove" });
+        break;
+    }
+  }
+  return { changes, pending };
+}
+
+/** The project's started and removed agents as the crew engine's roster changes, from `from` on. */
+const rosterChangesOf = (world: DemoWorld, projectId: string, from = 0): RosterChange[] => agentEditsOf(world.edits, projectId, from).changes;
+
+/**
+ * The project's pending agents now (#104): added and not started, nor
+ * removed since, in add order. None on a project that takes no roster edits
+ * — `tiny-cli`, `legacy-portal`, one not set up, an unknown id — and, on an
+ * onboarded project, none added before its setup.
+ */
+export function pendingAgentsOf(world: DemoWorld, projectId: string): string[] {
+  if (CREW_SPECS.some((spec) => spec.id === projectId)) return agentEditsOf(pastEdits(world), projectId, 0).pending;
+  const project = onboardedOf(world).find((entry) => entry.spec.id === projectId);
+  const setupAt = project === undefined ? null : setupAtOf(world, project);
+  return setupAt === null ? [] : agentEditsOf(pastEdits(world), projectId, setupAt).pending;
+}
+
+/**
+ * An onboarding project's facts: the empty needs-setup read until its setup,
+ * then the crew engine simulating it from the setup time on, its added time
+ * kept as the project's.
+ */
+function onboardedFacts(world: DemoWorld, project: Onboarded, nowMs: number): DemoProjectFacts {
   const elapsed = world.elapsedMs;
-  const stamp = (simMs: number): string => new Date(nowMs - (elapsed - simMs)).toISOString();
+  const setupAt = setupAtOf(world, project);
+  if (setupAt === null) return needsSetupFacts(project.spec, project.source, project.addedAt, elapsed, nowMs);
+  // Shifted onto the setup time: the stamper maps sim ms relative to elapsed, so stamps stay on the world's clock.
+  const changes = rosterChangesOf(world, project.spec.id, setupAt).map((change) => ({ ...change, at: change.at - setupAt }));
+  const facts = crewFacts(project.spec, world.seed, elapsed - setupAt, nowMs, changes);
+  return { ...facts, project: { ...facts.project, addedAt: stamperOf(elapsed, nowMs)(project.addedAt), source: project.source } };
+}
+
+/**
+ * The projects as the dashboard's adapter would read them at real time
+ * `nowMs`. Every timestamp is stamped `nowMs - (elapsed - eventSimMs)`, so an
+ * event's age reads in simulated time while the clock stays the caller's.
+ *
+ * `only` replays just the project with that id (none for an unknown id): a
+ * read scoped to one project must not pay for replaying the busy
+ * `storefront`, which at the age cap costs more than all the others together.
+ */
+export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoProjectFacts[] {
+  const wanted = (id: string): boolean => only === undefined || id === only;
+  const crew = CREW_SPECS.filter((spec) => wanted(spec.id)).map((spec) =>
+    crewFacts(spec, world.seed, world.elapsedMs, nowMs, rosterChangesOf(world, spec.id)),
+  );
+  const badDay = wanted(BAD_DAY_ID) ? [legacyFacts(world, nowMs)] : [];
+  const onboarded = onboardedOf(world).filter((project) => wanted(project.spec.id)).map((project) => onboardedFacts(world, project, nowMs));
+  const tiny = wanted(PROJECT_ID) ? [tinyFacts(world, nowMs)] : [];
+  return [...tiny, ...crew, ...badDay, ...onboarded];
+}
+
+/** `legacy-portal`'s facts: the bad day replayed with the operator's commands, its history and checkouts beside them. */
+function legacyFacts(world: DemoWorld, nowMs: number): DemoProjectFacts {
+  const { facts, history, checkouts } = badDayFacts(world.seed, world.elapsedMs, world.commands, nowMs);
+  return { ...facts, history, checkouts };
+}
+
+/** `tiny-cli`'s facts: one coder, replayed from its schedule. */
+function tinyFacts(world: DemoWorld, nowMs: number): DemoProjectFacts {
+  const elapsed = world.elapsedMs;
+  const stamp = stamperOf(elapsed, nowMs);
   const now = stamp(elapsed);
   const runs = schedule(world.seed, elapsed);
   const last = runs.at(-1);
@@ -300,70 +445,40 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
   const branch = active === null ? null : `${LOOP}/${active.issue}-${slugOf(active.title)}`;
   const iteration = { index: runs.length === 0 ? 1 : active === null ? runs.length + 1 : runs.length, max: null };
 
-  const loop: RuntimeLoop = {
+  const loop: RuntimeLoop = runningLoop({
+    name: LOOP,
+    run: RUN,
     worktree: WORKTREE,
-    identity: LOOP,
-    loopStatus: "running",
-    worktreeStatus: "live",
-    branch,
-    state: {
-      version: 1,
-      run: RUN,
-      owner: { loop: LOOP, pid: 4242, host: HOST },
-      worktree: WORKTREE,
-      branch,
-      // Between tickets the supervisor sits at its gate, choosing the next one.
-      stage: active === null ? "gate" : "iteration",
-      iteration,
-      // Now, so the aggregate's liveness reads the supervisor as alive.
-      heartbeat: now,
-      lastEvent,
-      stopReason: null,
-      ...(phase === null ? {} : { phase }),
-      ...(merged.length === 0 ? {} : { lastIterationEndAt: stamp(merged.at(-1)!.mergeAt) }),
-    },
-    stateProblem: null,
-    supervisor: "alive",
-    presence: {
-      loop: LOOP,
-      run: RUN,
-      status: "running",
-      supervisor: "alive",
-      issue: active?.issue ?? null,
-      branch,
-      iteration,
-      observedAt: now,
-      issues: history,
-      actors:
-        active === null
-          ? []
-          : [
-              {
-                stage: "orchestrator",
-                state: "running",
-                invocation: `inv-${active.issue}`,
-                runner: "claude",
-                model: "claude-opus-5-5",
-                startedAt: stamp(active.claimAt),
-                endedAt: null,
-                lastAction: phase === "finish" ? "waiting on CI" : `${PHASE_LABELS[phase!].toLowerCase()} #${active.issue}`,
-                activityAt: now,
-              },
-            ],
-      recent: [{ stage: "orchestrator", label: lastEvent.name, at: lastEvent.at, iteration: iteration.index, run: RUN }],
-      failureReason: null,
-      step: active === null ? null : { stage: "orchestrator", action: PHASE_LABELS[phase!] },
-      phase:
-        phase === null
-          ? { index: 0, total: PHASES.length, label: "Waiting" }
-          : { index: PHASES.indexOf(phase) + 1, total: PHASES.length, label: PHASE_LABELS[phase] },
-      warning: null,
-    },
     repoUrl: REPO_URL,
+    now,
+    branch,
+    // Between tickets the supervisor sits at its gate, choosing the next one.
+    stage: active === null ? "gate" : "iteration",
+    iteration,
+    lastEvent,
+    phase,
+    lastIterationEndAt: merged.length === 0 ? null : stamp(merged.at(-1)!.mergeAt),
+    issue: active?.issue ?? null,
+    history,
+    actors:
+      active === null
+        ? []
+        : [
+            orchestratorActor({
+              invocation: `inv-${active.issue}`,
+              startedAt: stamp(active.claimAt),
+              lastAction: phase === "finish" ? "waiting on CI" : `${PHASE_LABELS[phase!].toLowerCase()} #${active.issue}`,
+              now,
+            }),
+          ],
+    step: active === null ? null : { stage: "orchestrator", action: PHASE_LABELS[phase!] },
+    phaseView:
+      phase === null
+        ? { index: 0, total: PHASES.length, label: "Waiting" }
+        : { index: PHASES.indexOf(phase) + 1, total: PHASES.length, label: PHASE_LABELS[phase] },
     journal,
     triage: null,
-    runnerFailures: { settled: [] },
-  };
+  });
 
   const snapshot: RuntimeSnapshot = {
     roster: [{ name: LOOP, role: "coder" }],
@@ -395,28 +510,23 @@ export function factsOf(world: DemoWorld, nowMs: number): DemoProjectFacts[] {
     plugins: [],
   };
 
-  const controls: Record<string, ControlStatusRead> = {
-    [LOOP]: {
-      kind: "record",
-      record: {
-        ralphRun: RUN,
-        loop: LOOP,
-        hold: null,
-        gates: [],
-        stop: null,
-        applied: [],
-        deferrals: [],
-        degraded: null,
-        gateQuestion: null,
-        givenUp: [],
-      },
-    },
-  };
+  const controls: Record<string, ControlStatusRead> = { [LOOP]: idleControls(LOOP, RUN) };
+
+  // The PR opens as the finish phase starts and lands at the merge, each an alert on the coder.
+  const alerts = runs.flatMap((run) => [
+    ...(run.phaseAt.finish <= elapsed
+      ? [{ at: run.phaseAt.finish, kind: "pr-opened", subject: `PR #${run.pr} opened`, body: `PR #${run.pr} for #${run.issue}: ${run.title}`, priority: "normal" as const, ticket: run.issue, iteration: run.index + 1 }]
+      : []),
+    ...(run.mergeAt <= elapsed
+      ? [{ at: run.mergeAt, kind: "pr-merged", subject: `PR #${run.pr} merged`, body: `PR #${run.pr} for #${run.issue} landed on ${BASE_BRANCH}.`, priority: "normal" as const, ticket: run.issue, iteration: run.index + 1 }]
+      : []),
+  ]);
+  const notifications = { [LOOP]: notificationText(RUN, alerts, stamp) };
 
   const project: ProjectView = { id: PROJECT_ID, path: "/home/demo/tiny-cli", addedAt: stamp(0), source: "local" };
   const setup: ProjectSetupView = { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
-  return [{ project, snapshot, controls, setup, sleep }];
+  return { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null };
 }
 
 /**

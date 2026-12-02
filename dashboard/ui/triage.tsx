@@ -87,7 +87,7 @@ export function TriagePanel({ data, repoUrls }: { data: DashboardOverview; repoU
                   </span>
                   <span className="text-sm text-muted-foreground">{row.bucket}</span>
                   {row.next && (
-                    <Badge variant="outline" className="text-[10px] uppercase">
+                    <Badge variant="outline" className="text-xs">
                       next
                     </Badge>
                   )}

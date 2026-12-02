@@ -1,0 +1,43 @@
+# Buildkite agent for felipearos/software-factory, queue `software-factory`.
+#
+# Runs on the host as the operator, not in a container: the suite exercises
+# bubblewrap, systemd units and file permissions, and the loops' own `test`
+# gates already run it here, so CI sees the same machine they do. In Docker as
+# root, 37 tests failed for reasons that exist only in the container.
+#
+# It shares nothing with other projects' agents but the cluster token. The
+# pipeline must keep fork builds OFF (see .buildkite/pipeline.yml): every job
+# runs with the operator's home directory.
+#
+# Install: ops/buildkite/README.md.
+[Unit]
+Description=Buildkite agent for felipearos/software-factory (queue software-factory)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# BUILDKITE_AGENT_TOKEN=<the cluster's agent token>, mode 600.
+EnvironmentFile=%h/.config/software-factory-buildkite/env
+# A user manager's PATH has no ~/.bun or ~/.local.
+Environment=PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+Environment=BUILDKITE_AGENT_NAME=software-factory-%%spawn
+Environment=BUILDKITE_AGENT_TAGS=queue=software-factory,os=linux,arch=x86_64
+Environment=BUILDKITE_AGENT_SPAWN=1
+Environment=BUILDKITE_BUILD_PATH=%h/.local/share/software-factory-buildkite/builds
+Environment=BUILDKITE_GIT_MIRRORS_PATH=%h/.local/share/software-factory-buildkite/git-mirrors
+# Keep node_modules between jobs; `bun install --frozen-lockfile` reconciles it.
+Environment="BUILDKITE_GIT_CLEAN_FLAGS=-ffxdq -e node_modules"
+# The pipeline names no plugin, and a plugin is code fetched from elsewhere.
+Environment=BUILDKITE_NO_PLUGINS=true
+ExecStart=%h/.local/bin/buildkite-agent start
+Restart=always
+RestartSec=10
+# Yield to the desktop and the loops: CI slows down under pressure rather
+# than taking the session with it.
+Nice=10
+CPUWeight=50
+MemoryHigh=10G
+MemoryMax=16G
+
+[Install]
+WantedBy=default.target

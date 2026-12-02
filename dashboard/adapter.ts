@@ -26,8 +26,8 @@
  * executor, so parsing, failure classification and the degrade policy are
  * decided there once rather than at each call site.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { readCiHealth } from "./ci-health";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
@@ -186,6 +186,15 @@ export const COMMAND_SURFACE = {
 
 /** How long one frontier read is served before the tracker is asked again. */
 export const FRONTIER_TTL_MS = 60_000;
+
+/**
+ * How long one loop's observer presence is served while its stamp holds.
+ * `observe.ts` derives part of presence from the clock (the five-minute
+ * rate-limit warning window, lease expiry, `observedAt`) and reads the
+ * published journal and the roster, none of which a file stamp covers; this
+ * bounds how stale those parts can get.
+ */
+export const PRESENCE_CACHE_TTL_MS = 30_000;
 
 /**
  * `frontier/github-rate-limit.ts:retryPolicy`'s budget. Set to 0 for the
@@ -1637,6 +1646,27 @@ function statStamp(path: string): string {
   }
 }
 
+/** A loop's own log directory, relative to its worktree: what the per-loop CLIs read. */
+const LOOP_LOGS = join(".ralph", "logs");
+/** The iteration event files `timeline.ts` reads. */
+const TIMELINE_EVENTS = /^iter-.*\.events\.jsonl$/;
+/** The per-iteration signals files `runner-failure.ts` reads. */
+const RUNNER_SIGNALS = /^signals-.*\.jsonl$/;
+
+/**
+ * The sorted `name=stamp` of every entry in `dir` that `keep` accepts, or
+ * `unreadable` (or `missing`, when given) when the directory cannot be read.
+ */
+function entriesStamp(dir: string, keep: (name: string) => boolean, missing = "unreadable"): string {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter(keep).sort();
+  } catch {
+    return missing;
+  }
+  return names.map((name) => `${name}=${statStamp(join(dir, name))}`).join(",");
+}
+
 /**
  * Whether `origin/<base>` exists in a git dir, as a loose ref or in
  * `packed-refs`, where a fresh clone keeps its remote refs.
@@ -1661,8 +1691,9 @@ function pushUnique(target: string[], value: string): void {
  * Build an adapter over the configured runtime.
  *
  * Overlapping callers share one in-flight snapshot. Once it settles, the next
- * read gathers fresh loop state; only the frontier, and the Following view on
- * the same TTL, have a time-based cache.
+ * read gathers fresh loop state; only the frontier, the Following view on
+ * the same TTL, and each loop's observer presence (on its own, shorter
+ * bound) have a time-based cache.
  * Each adapter observes one project, so its frontier cache and its `gh` reads
  * are that project's: two projects never share or evict each other's census.
  */
@@ -1859,10 +1890,6 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const loopStateFor = (root: string) =>
     reader.read(loopStateSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } });
 
-  /** A worktree whose observer could not run has no presence (null); drift stays loud. */
-  const presenceFor = (worktree: string): Promise<PresenceView | null> =>
-    reader.read(observeSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.observerRoot]: worktree } });
-
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
     const [leases, github] = await Promise.all([
@@ -1898,6 +1925,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     narrow: narrowFollowing,
     degrade: "any",
     ttlMs: frontierTtl,
+    staleWhileRevalidate: true,
   };
   // Narrowed together by `narrowPullStatuses`, so each list passes through as is.
   const pullsOpenSurface: CliSurface<unknown> = { ...COMMAND_SURFACE.pullsOpen, narrow: (value) => value, degrade: "any" };
@@ -1930,11 +1958,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * the same repository, so any root's answer is the project's — and kept for
    * `frontierTtl` so the shell's polling never queues a census behind another.
    * A read in progress is shared by every caller that arrives before it
-   * settles; a failed read is reported as unknown, with its reason, and is
-   * retried on the next call after the TTL like any other. Drift rejects and
-   * is not kept.
+   * settles. Past the TTL the last census is served at once and one
+   * background census refreshes it — the census takes ~11 s and the page
+   * must not stall on it each minute; only a root with nothing cached waits.
+   * A failed read is reported as unknown (or as the last good census, stale,
+   * below), with its reason, and is retried on the next read past the TTL.
+   * Drift rejects and is not kept: a rejected background refresh drops the
+   * cached census, so the next read loads in the foreground and throws.
    */
-  const frontierCache = createTtlCache<FrontierRead>({ ttlMs: frontierTtl, now });
+  const frontierCache = createTtlCache<FrontierRead>({ ttlMs: frontierTtl, now, staleWhileRevalidate: true });
   /**
    * The last census that read, per root. A refresh that fails — most often a
    * GitHub rate limit that lifts on its own — serves it again, marked stale
@@ -1971,14 +2003,28 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
 
   /**
    * The verifier's Following view, on the frontier's TTL and with the same
-   * in-flight sharing: the shell polls every few seconds and the store only
-   * moves at check-ins hours apart. Unlike the frontier, EVERY failure
-   * degrades, drift included — the panel is one corner of the project page,
-   * and a CLI that fails or prints a shape this dashboard does not know must
-   * cost that panel, with its reason, never the whole snapshot.
+   * in-flight sharing and stale-while-revalidate: the shell polls every few
+   * seconds and the store only moves at check-ins hours apart, so past the
+   * TTL the last view is served while one background read refreshes it.
+   * Unlike the frontier, EVERY failure degrades, drift included — the panel
+   * is one corner of the project page, and a CLI that fails or prints a shape this dashboard does not know must
+   * cost that panel, with its reason, never the whole snapshot. Like the
+   * frontier, a refresh that fails serves the last view that read, marked
+   * stale with the failure's reason, rather than blanking the panel.
    */
-  const followingFor = (root: string): Promise<FollowingRead> =>
-    reader.view(followingSurface, { cwd: root, env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root) } });
+  const lastGoodFollowing = new Map<string, FollowingRead>();
+  const followingFor = async (root: string): Promise<FollowingRead> => {
+    const read = await reader.view(followingSurface, {
+      cwd: root,
+      env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root) },
+    });
+    if (read.view !== null) {
+      lastGoodFollowing.set(root, read);
+      return read;
+    }
+    const last = lastGoodFollowing.get(root);
+    return last === undefined ? read : { ...last, problem: read.problem, failedAt: read.readAt };
+  };
 
   /** Across roots, one unreadable source makes that source unknown as a whole. */
   const mergeClaims = (all: RuntimeClaims[]): RuntimeClaims => {
@@ -1988,6 +2034,111 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       leases: merge(all.map((claims) => claims.leases)),
       github: merge(all.map((claims) => claims.github)),
     };
+  };
+
+  /**
+   * The per-loop reads (usage, timeline, runner failures), each kept while the
+   * files its CLI reads are unchanged, keyed on the resolved worktree.
+   *
+   * Every snapshot (every few seconds) spawns these three per loop — 42
+   * processes per loggd read — yet their inputs are the loop's own log files
+   * and transcript, which sit still between iterations. A stamp of exactly
+   * those files is a few `stat`s and one `readdir`; it is taken BEFORE the
+   * spawn, so a file that moves during the read makes the next snapshot read
+   * again. The promise is stored so concurrent snapshots share one read. A
+   * read that came back null (unavailable) or failed is not kept: the next
+   * snapshot asks again. Correctness wins over the cache: if in doubt, rerun.
+   */
+  type PerLoopCache<T> = Map<string, { stamp: string; value: Promise<T | null>; at: number }>;
+  const usageCache: PerLoopCache<UsageView> = new Map();
+  const timelineCache: PerLoopCache<TimelineView> = new Map();
+  const runnerFailureCache: PerLoopCache<RunnerFailuresView> = new Map();
+  const presenceCache: PerLoopCache<PresenceView> = new Map();
+  /**
+   * `ttlMs`, when given, also expires an entry that old on the adapter's
+   * clock; a clock that stepped back expires it too. `keep`, when given,
+   * drops a read it refuses once it arrives, as a null read is dropped.
+   */
+  const cachedPerLoop = <T>(
+    cache: PerLoopCache<T>,
+    worktree: string,
+    stamp: string,
+    read: () => Promise<T | null>,
+    ttlMs?: number,
+    keep: (value: T) => boolean = () => true,
+  ): Promise<T | null> => {
+    const key = resolve(worktree);
+    const cached = cache.get(key);
+    const at = now();
+    if (cached !== undefined && cached.stamp === stamp && (ttlMs === undefined || (at >= cached.at && at - cached.at < ttlMs))) {
+      return cached.value;
+    }
+    const value = read();
+    const entry = { stamp, value, at };
+    cache.set(key, entry);
+    const forget = (): void => {
+      if (cache.get(key) === entry) cache.delete(key);
+    };
+    value.then((result) => {
+      if (result === null || !keep(result)) forget();
+    }, forget);
+    return value;
+  };
+
+  let uncachedReads = 0;
+  /**
+   * The stamp of what `usage.py` reads for one run and session: the Claude
+   * transcript (and its subagents) where `transcript_path` finds it, the
+   * ledger, the session's state file (each with the legacy `cost-*` name it
+   * adopts) and a Codex orchestrator log. The
+   * transcript dir is resolved the way `usage.py` does — the cwd, then each
+   * parent, slugged under `~/.claude/projects/`, first that exists wins.
+   */
+  const usageStamp = (worktree: string, run: string, session: string): string => {
+    // Without HOME, `usage.py` falls back to the password database, which a
+    // stat cannot follow: such a read is never reused.
+    const home = baseEnv.HOME;
+    if (home === undefined || home === "") return `uncached:${(uncachedReads += 1)}`;
+    const logs = join(worktree, LOOP_LOGS);
+    const projects = join(home, ".claude", "projects");
+    let dir: string;
+    try {
+      // usage.py runs with the worktree as cwd, and Python's cwd is the real path.
+      dir = realpathSync(worktree);
+    } catch {
+      dir = resolve(worktree);
+    }
+    let proj: string | null = null;
+    for (;;) {
+      const candidate = join(projects, dir.replace(/[/._]/g, "-"));
+      try {
+        if (statSync(candidate).isDirectory()) {
+          proj = candidate;
+          break;
+        }
+      } catch {
+        // Not this one; try the parent.
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    // usage.py resolves a relative (or empty) RALPH_LOG_DIR against its cwd, the worktree.
+    const codexDir = resolve(worktree, baseEnv.RALPH_LOG_DIR ?? logs);
+    return [
+      run,
+      session,
+      proj ?? "no-transcript-dir",
+      proj === null ? "-" : statStamp(join(proj, `${session}.jsonl`)),
+      proj === null ? "-" : entriesStamp(join(proj, session, "subagents"), (name) => name.endsWith(".jsonl"), "none"),
+      statStamp(join(worktree, RECORD_PATHS.ledger)),
+      statStamp(join(logs, `usage-state-${session}.json`)),
+      // usage.py adopts the legacy names when the current ones are absent, so
+      // one appearing after a cached read is an input that moved too.
+      statStamp(join(logs, "cost-ledger.tsv")),
+      statStamp(join(logs, `cost-state-${session}.json`)),
+      statStamp(join(codexDir, `codex-orchestrator-${session}.jsonl`)),
+    ].join("|");
   };
 
   /**
@@ -2001,15 +2152,17 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     if (state === null) return null;
     const session = recordedSession(state);
     if (session === null) return null;
-    const usage = await reader.read(usageSurface, {
-      cwd: worktree,
-      env: {
-        ...baseEnv,
-        [ADAPTER_ENV.project]: worktree,
-        [ADAPTER_ENV.runId]: state.run,
-        [ADAPTER_ENV.session]: session,
-      },
-    });
+    const usage = await cachedPerLoop(usageCache, worktree, usageStamp(worktree, state.run, session), () =>
+      reader.read(usageSurface, {
+        cwd: worktree,
+        env: {
+          ...baseEnv,
+          [ADAPTER_ENV.project]: worktree,
+          [ADAPTER_ENV.runId]: state.run,
+          [ADAPTER_ENV.session]: session,
+        },
+      }),
+    );
     if (usage === null) return null;
     return existsSync(join(worktree, RECORD_PATHS.ledger)) ? usage : { ...usage, run: null };
   };
@@ -2103,11 +2256,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    */
   const timelineFor = async (worktree: string, state: LoopStateView | null): Promise<TimelineView | null> => {
     if (state === null) return null;
-    return reader.read(timelineSurface, {
-      cwd: cliDir,
-      env: { ...baseEnv, [ADAPTER_ENV.timelineRoot]: worktree },
-      args: [RUN_FLAG, state.run],
-    });
+    const logs = join(worktree, LOOP_LOGS);
+    const stamp = [state.run, entriesStamp(logs, (name) => TIMELINE_EVENTS.test(name))].join("|");
+    return cachedPerLoop(timelineCache, worktree, stamp, () =>
+      reader.read(timelineSurface, {
+        cwd: cliDir,
+        env: { ...baseEnv, [ADAPTER_ENV.timelineRoot]: worktree },
+        args: [RUN_FLAG, state.run],
+      }),
+    );
   };
 
   /**
@@ -2124,7 +2281,81 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     if (state === null) return null;
     const env: Env = { ...baseEnv, [ADAPTER_ENV.project]: worktree };
     delete env[ADAPTER_ENV.failureLog];
-    return reader.read(runnerFailureSurface, { cwd: cliDir, env, args: [RUN_FLAG, state.run] });
+    // `runner-failure.ts status` also reports in-flight failures off a
+    // wall-clock window over the signals, but `narrowRunnerFailures` keeps
+    // only `settled`, a pure function of the ledger: no time term is needed.
+    // The signals files are stamped anyway — if in doubt, rerun.
+    const logs = join(worktree, LOOP_LOGS);
+    const stamp = [
+      state.run,
+      statStamp(join(logs, "runner-failures.jsonl")),
+      entriesStamp(logs, (name) => RUNNER_SIGNALS.test(name)),
+    ].join("|");
+    return cachedPerLoop(runnerFailureCache, worktree, stamp, () =>
+      reader.read(runnerFailureSurface, { cwd: cliDir, env, args: [RUN_FLAG, state.run] }),
+    );
+  };
+
+  /**
+   * The part of the host's shared claim-lease file that `observe.ts` reads
+   * for `run` (`runner-failure.ts:leaseForRun`, copied): each of the run's
+   * leases as its issue, claim time and whether it is live now. Every
+   * working loop's heartbeat rewrites that file about every 30 s, so a stat
+   * stamp of it would move every loop's presence stamp whenever any loop
+   * renews. A file that cannot be parsed falls back to its stat stamp.
+   */
+  const runLeaseStamp = (path: string, run: string | null): string => {
+    if (run === null) return "no-run";
+    let store: unknown;
+    try {
+      store = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      return statStamp(path);
+    }
+    const leases = (store as { leases?: unknown } | null)?.leases;
+    if (leases === null || typeof leases !== "object") return statStamp(path);
+    const at = now();
+    return Object.values(leases)
+      .filter((lease): lease is Record<string, unknown> =>
+        lease !== null && typeof lease === "object" && (lease as Record<string, unknown>).run === run)
+      .map((lease) => `${String(lease.issue)}:${String(lease.claimedAt)}:${Date.parse(String(lease.expiresAt)) > at}`)
+      .sort()
+      .join(",");
+  };
+
+  /**
+   * A worktree whose observer could not run has no presence (null); drift
+   * stays loud. The observer is the heaviest per-loop spawn of a snapshot,
+   * so its presence is kept while the loop-state report it was read beside
+   * and the files `observe.ts` reads (named one by one, not the whole log
+   * dir) are unchanged, for at most {@link PRESENCE_CACHE_TTL_MS}: part of
+   * presence comes from the clock and from inputs no stamp covers. A loop
+   * whose supervisor is unknown, in the report or in the presence the
+   * observer worked out for itself, is never kept: there is nothing to trust.
+   */
+  const presenceFor = (report: RawLoopReport): Promise<PresenceView | null> => {
+    const worktree = report.worktree;
+    const read = (): Promise<PresenceView | null> =>
+      reader.read(observeSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.observerRoot]: worktree } });
+    if (report.supervisor === "unknown") {
+      // Drop what an earlier report left too, so a flip back to the same
+      // report cannot serve a presence read before liveness was lost.
+      presenceCache.delete(resolve(worktree));
+      return read();
+    }
+    const logs = join(worktree, LOOP_LOGS);
+    const gitDir = commonGitDir(worktree);
+    const stamp = [
+      JSON.stringify(report),
+      statStamp(join(logs, "state.json")),
+      entriesStamp(logs, (name) => TIMELINE_EVENTS.test(name)),
+      statStamp(join(logs, "runner-failures.jsonl")),
+      runLeaseStamp(
+        gitDir === null ? join(worktree, ".ralph-claim-leases.json") : join(gitDir, "ralph-claim-leases.json"),
+        report.state?.run ?? null,
+      ),
+    ].join("|");
+    return cachedPerLoop(presenceCache, worktree, stamp, read, PRESENCE_CACHE_TTL_MS, (presence) => presence.supervisor !== "unknown");
   };
 
   /**
@@ -2281,7 +2512,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
                 const [presence, usage, timeline, runnerFailures, entries] = identity === null
                   ? [null, null, null, null, null] as const
                   : await Promise.all([
-                      presenceFor(report.worktree),
+                      presenceFor(report),
                       usageFor(report.worktree, report.state),
                       timelineFor(report.worktree, report.state),
                       runnerFailuresFor(report.worktree, report.state),

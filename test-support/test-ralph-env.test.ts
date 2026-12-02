@@ -19,10 +19,16 @@ const ROOT = dirname(import.meta.dirname);
 
 describe("the harness environment", () => {
   it("is gone from every test process, except the suite's own RALPH_TEST_* settings", () => {
-    // The setup sets two back: its own scratch findings record, and the switch
-    // that keeps the real start.sh from creating systemd units on this host.
-    expect(Object.keys(process.env).filter(isHarnessEnv).sort()).toEqual(["RALPH_FINDINGS_RECORD", "RALPH_LOOP_SCOPE"]);
+    // The setup sets three back: its own scratch findings record, the switch
+    // that keeps the real start.sh from creating systemd units on this host,
+    // and a scratch runner usage-limit file (#78).
+    expect(Object.keys(process.env).filter(isHarnessEnv).sort()).toEqual([
+      "RALPH_FINDINGS_RECORD",
+      "RALPH_LOOP_SCOPE",
+      "RALPH_RUNNER_LIMIT_FILE",
+    ]);
     expect(process.env.RALPH_FINDINGS_RECORD).toContain("ralph-test-findings-");
+    expect(process.env.RALPH_RUNNER_LIMIT_FILE).toContain("ralph-test-state-");
     expect(process.env.RALPH_LOOP_SCOPE).toBe("off");
   });
 

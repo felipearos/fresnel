@@ -2474,6 +2474,24 @@ gate logs "GitHub rate-limited the frontier read" and waits its poll interval,
 doubling per throttled poll up to `RALPH_GATE_RATE_LIMIT_MAX_SECONDS` (1800),
 with ±25% jitter. See `frontier/github-rate-limit.ts`.
 
+The closed issues (the census that resolves a parent spec's children and
+whether a blocker is closed) are cached in
+`<git-common-dir>/ralph-closed-census.json`, one file every worktree and loop
+of the project shares (#115). A warm read asks GitHub's REST issue listing
+(not search, whose index lags a close) only for the issues updated since the
+last sync, minus a ten-minute margin, merges the ones closed or edited and
+drops the ones reopened; the full 1000-issue read took 8.7 s of
+a 9.7 s frontier read on a large repo, and `--take-one` reads this census too.
+The listing is read a page at a time and stops at the bound rather than
+reading every page first. The cache is scoped to the repository: an unpinned
+read under another `GH_REPO` reads in full. A missing, unreadable or
+malformed cache (a delta row whose state is neither open nor closed
+included), a failed delta, a delta that reaches the 1000-row bound, a reopen that leaves a full census one short, a
+timestamp from the future, or a last full read six hours old all fall back to the
+full read and rewrite the file (write-then-rename, so concurrent loops never
+leave a torn one). Deleting the file is always safe. Linear and Jira projects
+read their closed issues as before. See `tracker/closed-census.ts`.
+
 An iteration yields at each boundary between its five phases (select,
 implement, verify, review, finish): it writes a handoff note
 (`.ralph/logs/phase-<n>-<phase>.md`) and ends with
@@ -3442,6 +3460,23 @@ A successful executor exit does not prove its changes correct: review the diff
 and run appropriate checks. Exit 2 means unavailable, 3 invalid usage/lineup,
 and 4 an error or timeout; inspect partial work before retrying.
 
+A runner account's usage limit is remembered for an hour (#78). When a run
+fails with a runner-sourced `usage-limit` signal (the runner's own error, never
+the model's prose or a tool's output), that call still exits 4, and
+[runner-limit.ts](../runners/runner-limit.ts) writes a mark keyed by the runner and its
+account home: `CODEX_HOME` (default `~/.codex`) for codex, `CLAUDE_CONFIG_DIR`
+(default `~/.claude`) for claude, each resolved with `readlink -f`, and the
+runner name alone for opencode. While the mark lasts, `delegate.sh`'s preflight
+prints `delegate: <runner> usage limit until <time>` and exits 2 without
+starting the executor, so a limit that lasts weeks costs one failed call an
+hour instead of one per slice. Another account of the same runner is not
+affected. The marks live in one per-host JSON file,
+`RALPH_RUNNER_LIMIT_FILE` (default
+`${XDG_STATE_HOME:-~/.local/state}/ralph/runner-limits.json`), because one
+account serves loops on several projects. A missing, unreadable or malformed
+file, or a mark in the past, means no limit; deleting the file clears every
+mark. The runner's own reset time is not parsed yet.
+
 Each round runs under a time budget ([executor-budget.ts](../runners/executor-budget.ts)):
 25 minutes by default (`RALPH_DELEGATE_TIMEOUT`, in seconds), or what the
 brief declares on a `Budget: 1800s` / `Budget: 30m` line, held between 2 minutes
@@ -4028,7 +4063,11 @@ failure the draft stays for the next iteration. It never touches the project
 checkout. `RALPH_JOURNAL_DIR` overrides the config's journal dir. Readers —
 the prompt's orientation step (`records/journal-read.ts recent`), `status.sh`,
 `loop/observe.ts`, the dashboard — read `origin/main:<journal.dir>` from the
-harness repo. The old `journal/loggd/progress.md` is an archive, not the
+harness repo. `loop/observe.ts` keeps what it read in a cache keyed on the
+resolved commit (`records/journal-cache.ts`, under the repo's git common directory in
+`ralph-journal-cache/`), so the dashboard's one observer per worktree reads
+the journal from git once per commit between them. Deleting that directory
+is always safe. The old `journal/loggd/progress.md` is an archive, not the
 active journal.
 
 ### A journal in the project's repository (`journal.branch`)
@@ -4227,8 +4266,10 @@ existing configs and the nightly unit keep working.
 
 ### The judge panel and the analyst
 
-`scoring.judge.panel` lists the judges, each a `runner` (`claude` or `codex`)
-and a `model`, with a `name` when two share a model. A config that names
+`scoring.judge.panel` lists the judges, each a `runner` (any runner
+`models.json` defines whose judge can be sandboxed: `claude`, `opencode` or
+`codex`; the Run screen lists them) and a `model`, with a `name` when two
+share a model. A config that names
 neither a panel nor `scoring.judge.model` (no `judge` block, or one with only a
 `seed`) is judged by the default panel: `opus` (Claude, `claude-opus-5-5`) and
 `gpt` (Codex, the first `codex` model the harness's `models.json` names) — the
@@ -4268,6 +4309,17 @@ Codex cannot run without a shell, and its read-only sandbox does not scope
 reads, so without bubblewrap a judge could read the scoring clone and tell the
 human's diff from the agents'. No `bwrap` or no `auth.json` is that judge
 abstaining, logged in `scoring-logs/judge-<name>.log`.
+
+An OpenCode judge runs the same way through `evals/judge-opencode.sh`: bubblewrap
+over an empty directory, with only OpenCode's `auth.json` mounted, under the
+deny-every-tool rails in `evals/opencode-judge.jsonc`. Its `model` is
+`provider/model`, as OpenCode names it; the config is refused without the
+`/`. Only an API-key credential judges: an OAuth one would refresh inside the
+sandbox and spend the host's token, so it abstains. An OpenCode judge that is
+not logged in, or whose key is refused, abstains too, and the report gives the
+script's reason. `RALPH_OPENCODE_BIN` (like `RALPH_CODEX_BIN` for the Codex
+judge) points the script at another binary; the tests use it for a stub. A runner `models.json` adds with no sandboxed judge is
+refused when the config is parsed, never at judging time.
 
 The **analyst** runs once after the panel (`scoring.analyst`, on by default on
 `claude-opus-5-5`; `false` turns it off). Unlike the judges it is told which

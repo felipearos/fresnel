@@ -12,13 +12,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Quiet } from "./label";
+import { PanelLink } from "./panel-link";
 import { sentinelPanel, type SentinelRow } from "./sentinel-model";
 import { useSentinelPanel } from "./use-reads";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
   <div className="space-y-2">
-    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <p className="text-xs font-medium text-muted-foreground">
       {title} · <span className="tabular-nums">{count}</span>
     </p>
     {count === 0 ? <Quiet>None.</Quiet> : children}
@@ -40,7 +41,15 @@ function IssueLine({ row }: { row: SentinelRow }) {
       <span className="text-xs tabular-nums text-muted-foreground">{row.counts}</span>
       {row.ticket !== null && (
         <span className="font-mono text-xs">
-          {row.ticket.href !== null ? <External href={row.ticket.href}>{row.ticket.label}</External> : row.ticket.label}
+          {row.ticket.href === null ? (
+            row.ticket.label
+          ) : row.ticket.number === null ? (
+            <External href={row.ticket.href}>{row.ticket.label}</External>
+          ) : (
+            <PanelLink href={row.ticket.href} tab={{ kind: "ticket", number: row.ticket.number }} className="underline-offset-4 hover:underline">
+              {row.ticket.label}
+            </PanelLink>
+          )}
         </span>
       )}
       {row.attempts !== null && <span className="text-xs text-status-warn">{row.attempts}</span>}

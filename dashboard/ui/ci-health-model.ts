@@ -67,7 +67,7 @@ export interface CiHealthPanelView {
  * main would read as healthy CI rather than as a question nobody is asking.
  *
  * A project that DOES staff one and has no store on disk gets the empty panel.
- * That is the acceptance criterion, and `dashboard/ci-health.ts` already folds
+ * That is the acceptance criterion, and `dashboard/ci-health-fold.ts` already folds
  * a missing, truncated or wrong-version store to an empty view, so the whole
  * of the work here is not second-guessing it.
  */

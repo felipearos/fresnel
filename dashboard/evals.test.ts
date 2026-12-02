@@ -7,7 +7,7 @@ import {
 import { handleEvalsRoute } from "./evals-routes";
 import type { Invocation } from "./executor";
 
-const view = { version: 1, runs: [{ id: "eval-1", cases: [], dir: "eval-1" }], lineups: ["sonnet-coder"], clerks: ["clara", 7, "beta-intake"], clerkRepos: ["acme/app", null, "acme/web"], defaults: { panel: [{ name: "opus", runner: "claude", model: "o" }, { name: "x", runner: "gemini", model: "g" }], trialMinutes: 60, repeats: 1, noiseFloorArms: 4 }, history: { trialSeconds: 900, trialTokens: null, trials: 4 } };
+const view = { version: 1, runs: [{ id: "eval-1", cases: [], dir: "eval-1" }], lineups: ["sonnet-coder"], clerks: ["clara", 7, "beta-intake"], clerkRepos: ["acme/app", null, "acme/web"], defaults: { panel: [{ name: "opus", runner: "claude", model: "o" }, { name: "oc", runner: "opencode", model: "openai/gpt-5.5" }, { name: "x", runner: "", model: "g" }, { name: "y", runner: 3, model: "g" }], trialMinutes: 60, repeats: 1, noiseFloorArms: 4, judgeRunners: ["claude", "opencode", 7, "", "codex"] }, history: { trialSeconds: 900, trialTokens: null, trials: 4 } };
 
 const row = {
   id: "acme-app-12", repo: "acme/app", prs: [12], title: "Fix the login", tags: ["auth"], graders: ["held-out tests", "rubric", "gates"],
@@ -45,11 +45,14 @@ function adapter(answers: Partial<Record<string, { status: number | null; stdout
 }
 
 describe("parseEvalsOutput", () => {
-  it("keeps the runs and the Run screen's defaults, dropping a judge of a family the harness cannot run", () => {
+  it("keeps the runs and the Run screen's defaults, dropping a judge with no runner", () => {
     const parsed = parseEvalsOutput({ status: 0, stdout: JSON.stringify(view), stderr: "" });
     expect(parsed).toMatchObject({ problem: null, lineups: ["sonnet-coder"], history: { trialSeconds: 900, trialTokens: null, trials: 4 } });
     expect(parsed.runs.map((run) => run.id)).toEqual(["eval-1"]);
-    expect(parsed.defaults).toEqual({ panel: [{ name: "opus", runner: "claude", model: "o" }], trialMinutes: 60, repeats: 1, noiseFloorArms: 4 });
+    expect(parsed.defaults).toEqual({
+      panel: [{ name: "opus", runner: "claude", model: "o" }, { name: "oc", runner: "opencode", model: "openai/gpt-5.5" }],
+      trialMinutes: 60, repeats: 1, noiseFloorArms: 4, judgeRunners: ["claude", "opencode", "codex"],
+    });
   });
   it("copies a run's guardrail verdict field by field, and reads one missing or that does not parse as none (#871)", () => {
     const verdict = {
@@ -106,6 +109,11 @@ describe("parseEvalsOutput", () => {
     const older = { ...view, defaults: { panel: [], trialMinutes: 60, repeats: 1 } };
     expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(older), stderr: "" }).defaults.noiseFloorArms).toBe(3);
     expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).defaults.noiseFloorArms).toBe(3);
+  });
+  it("offers an older harness's two judge runners when it never prints judgeRunners (#8)", () => {
+    const older = { ...view, defaults: { panel: [], trialMinutes: 60, repeats: 1 } };
+    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(older), stderr: "" }).defaults.judgeRunners).toEqual(["claude", "codex"]);
+    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).defaults.judgeRunners).toEqual(["claude", "codex"]);
   });
   it("reads the roster's clerks as names only, and none when the print lists none", () => {
     expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(view), stderr: "" }).clerks).toEqual(["clara", "beta-intake"]);

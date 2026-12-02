@@ -77,7 +77,7 @@ import {
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { IssueLink } from "./label";
-import { LineupEditor } from "./lineup";
+import { lazyNamed } from "./lazy";
 import { keepLineupRestart, useLineupDraftCount, useLineupRestart } from "./lineup-drafts";
 import { HelpTip } from "./help-tip";
 import { expiry } from "./records";
@@ -96,6 +96,10 @@ import {
   RoleBadge,
   ageOf,
 } from "./shell-parts";
+
+// The lineup editor is its own chunk, fetched when first shown (#119):
+// a static import of `./lineup` would pull it into the entry.
+const LineupEditor = lazyNamed(() => import("./lineup"), "LineupEditor");
 
 /* -------------------------------------------------------------- controls */
 
@@ -894,12 +898,13 @@ export function Controls({
   const continueAndStopAsking = (phase: Phase) => void sendChain([["approve", {}], ["disarm-gate", { phase }]]);
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    // On a card (contextMenu) the wrapper fills its grid cell, so every card in a row ends level.
+    <div className={contextMenu ? "flex h-full flex-col gap-3" : "space-y-3"}>
+      <div className={cn("flex flex-wrap items-start justify-between gap-4", contextMenu && "flex-1")}>
         {contextMenu ? (
           <ContextMenu>
             <ContextMenuTrigger asChild>
-              <div ref={menuTrigger} className="w-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" tabIndex={0} aria-label={`${entry.loop} actions`}>
+              <div ref={menuTrigger} className="w-full self-stretch rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" tabIndex={0} aria-label={`${entry.loop} actions`}>
                 {children}
               </div>
             </ContextMenuTrigger>

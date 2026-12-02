@@ -42,7 +42,7 @@ export const EVAL_AXIS_LABELS: Record<EvalAxis, string> = {
 };
 
 export interface ArmForm { name: string; lineup: string; overlay: string }
-export interface JudgeForm { name: string; runner: "claude" | "codex"; model: string }
+export interface JudgeForm { name: string; runner: string; model: string }
 export interface RunForm {
   /** Where the cases come from: merged PRs, a clerk's person tickets (a backtest), or the project's test set. */
   source: "pr" | "clerk" | "set";
@@ -126,7 +126,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
 const isArm = (value: unknown): value is ArmForm => isRecord(value) && typeof value.name === "string" && typeof value.lineup === "string" && typeof value.overlay === "string";
 const isJudge = (value: unknown): value is JudgeForm =>
-  isRecord(value) && typeof value.name === "string" && (value.runner === "claude" || value.runner === "codex") && typeof value.model === "string";
+  isRecord(value) && typeof value.name === "string" && typeof value.runner === "string" && value.runner !== "" && typeof value.model === "string";
 
 /**
  * A stored form merged over the fallback field by field: a field of the
@@ -166,6 +166,9 @@ export function parsePrs(text: string): number[] | null {
   if (parts.length === 0 || parts.some((part) => !/^[1-9]\d*$/.test(part))) return null;
   return [...new Set(parts.map(Number))];
 }
+
+/** An OpenCode model id: `provider/model`, the form the harness's panel parser takes. */
+const OPENCODE_MODEL = /^[^/\s]+\/\S+$/;
 
 /**
  * The plan the form sends, or the first thing wrong with it. Only what the
@@ -248,6 +251,8 @@ function sharedPlan(form: RunForm): { ok: true; plan: Record<string, unknown> } 
   for (const judge of form.judges) {
     if (judge.model.trim() === "") return { ok: false, why: "Every judge names a model." };
     const name = judge.name.trim() || judge.model.trim();
+    // The harness refuses it too; refused here so neither Start nor the Inbox sends a plan it would reject.
+    if (judge.runner === "opencode" && !OPENCODE_MODEL.test(judge.model.trim())) return { ok: false, why: `Judge ${name}: OpenCode names a model provider/model.` };
     if (judges.has(name)) return { ok: false, why: `Two judges are named ${name}; name one.` };
     judges.add(name);
   }
@@ -963,13 +968,21 @@ export function armProblems(arms: readonly ArmForm[]): { name?: string; overlay?
   });
 }
 
-/** Each judge's own problems: a model, and a name (or, unnamed, a model) no earlier judge has. */
-export function judgeProblems(judges: readonly JudgeForm[]): { model?: string; name?: string }[] {
+/**
+ * Each judge's own problems: a family the harness can judge on (when its
+ * `judgeRunners` are known), a model, and a name (or, unnamed, a model) no
+ * earlier judge has. A judge restored from an older form may be on a runner
+ * this harness does not offer: it stays in the picker, marked, until changed.
+ */
+export function judgeProblems(judges: readonly JudgeForm[], judgeRunners: readonly string[] | null = null): { runner?: string; model?: string; name?: string }[] {
   const seen = new Set<string>();
   return judges.map((judge) => {
-    const problems: { model?: string; name?: string } = {};
+    const problems: { runner?: string; model?: string; name?: string } = {};
+    if (judgeRunners !== null && !judgeRunners.includes(judge.runner)) problems.runner = "This harness cannot judge on it; pick another";
     const model = judge.model.trim();
     if (model === "") problems.model = "Name a model";
+    // The harness refuses it too; said here so the form does not wait for the start to find out.
+    else if (judge.runner === "opencode" && !OPENCODE_MODEL.test(model)) problems.model = "OpenCode names a model provider/model";
     const name = judge.name.trim() || model;
     if (name !== "" && seen.has(name)) problems.name = `Another judge is named ${name}; name this one`;
     if (name !== "") seen.add(name);
@@ -1000,6 +1013,18 @@ export const hasFieldProblems = (problems: readonly object[]): boolean => proble
 export function knownJudgeModels(view: Pick<EvalsView, "runs" | "defaults"> | null): string[] {
   const models = [...(view?.defaults.panel ?? []), ...(view?.runs ?? []).flatMap((run) => run.panel)].map((judge) => judge.model.trim());
   return [...new Set(models.filter((model) => model !== ""))];
+}
+
+/** The display names of the runners the page knows; any other shows as the harness names it. */
+const JUDGE_FAMILY_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode" };
+
+/**
+ * The judge Family picker's items: the harness's `judgeRunners` in its order,
+ * plus the judge's current runner when the list lacks it, so the picker is never blank.
+ */
+export function judgeFamilies(judgeRunners: readonly string[], current: string): { value: string; label: string }[] {
+  const runners = judgeRunners.includes(current) || current === "" ? [...judgeRunners] : [...judgeRunners, current];
+  return [...new Set(runners)].map((value) => ({ value, label: JUDGE_FAMILY_LABELS[value] ?? value }));
 }
 
 /** The folded Judging & limits section's one line: `opus · 2 repeats · 90-min cap`. */

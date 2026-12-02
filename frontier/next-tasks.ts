@@ -103,6 +103,7 @@ import {
 import { branchClaimMaxAgeMs, readBranchClaims, type BranchClaim } from "./branch-claims";
 import { CommandError, run } from "../tracker/command";
 import { classifyDependencyFailure, classifyGhFailure, createGithubTracker, readOpenIssuesWithBlockers } from "../tracker/github";
+import { closedCensusPath, fileClosedCensusStore, type ClosedCensusStore } from "../tracker/closed-census";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
 import { withoutCode } from "../prompts/markdown-code";
@@ -4290,7 +4291,9 @@ export async function readFrontierInputs(
   io: {
     gh(args: string[]): Promise<string>;
     nativeBlockers(number: number): Promise<BlockerRef[]>;
-  } = { gh: readGh, nativeBlockers },
+    /** Where the closed census is cached; absent, every read is the full one. */
+    closedCensus?: ClosedCensusStore;
+  } = { gh: readGh, nativeBlockers, closedCensus: fileClosedCensusStore(closedCensusPath()) },
 ): Promise<{ raw: RawIssue[]; closed: ClosedIssue[]; openPrs: OpenPullRequest[]; natives: BlockerRef[][] }> {
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
   const openIssues = readOpenIssuesWithBlockers(io);
@@ -4298,8 +4301,19 @@ export async function readFrontierInputs(
   // The census is bounded by this limit: past 1000 closed issues the oldest
   // children fall out of it, and a spec could flip back to staffable — and be
   // assigned — at exactly the moment the census exists to prevent that.
-  // Through the GitHub adapter, unpinned: the same `issue list` it always was.
-  const closedIssues = createGithubTracker({ repo: "", owner: "", pinned: false, gh: io.gh, read: io.gh }).closedIssues();
+  // Through the GitHub adapter, unpinned: the same `issue list` it always was
+  // on a cold cache. Warm, it asks only for issues updated since the last
+  // read (#115), cached in git's common dir so every loop of the project
+  // shares one copy; that is 8.7 s of a 9.7 s read on a big repo, and the
+  // `--take-one` claim reads this same census.
+  const closedIssues = createGithubTracker({
+    repo: "",
+    owner: "",
+    pinned: false,
+    gh: io.gh,
+    read: io.gh,
+    ...(io.closedCensus === undefined ? {} : { closedCensus: io.closedCensus }),
+  }).closedIssues();
 
   // One bulk call for the whole census, never one per ticket. Drafts are
   // included: a draft PR claims the ticket exactly as a ready one does.

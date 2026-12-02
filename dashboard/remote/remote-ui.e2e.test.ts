@@ -115,7 +115,8 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.goto(`${origin}/p/preview/loops/rafa`);
     await page.getByRole("heading", { name: "rafa" }).first().waitFor();
     await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
-    // Live output is not relayed: the pane says so instead of streaming.
+    // Live output is not relayed: the pane, behind the closed Raw log row, says so instead of streaming.
+    await page.getByRole("button", { name: /^Raw log/ }).click();
     await page.getByText("Live output is not relayed to the remote dashboard").waitFor();
     await page.context().close();
   });
@@ -348,6 +349,8 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
 
     // Retire, on a stopped loop's page, where only the remote page holds it back.
     await page.goto(`${origin}/p/preview/loops/remo`);
+    // The worktree actions sit in the Run row of the page's Details, closed by default.
+    await page.getByRole("button", { name: /^Run\b/ }).click();
     const retire = page.getByRole("button", { name: "Retire remo…" });
     await retire.waitFor();
     expect(await retire.isDisabled()).toBe(true);

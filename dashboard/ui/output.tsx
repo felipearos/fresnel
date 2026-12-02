@@ -45,7 +45,7 @@ export function LiveOutput({ loop, className }: { loop: string; className?: stri
   return (
     <Card className={cn("gap-4 py-5 shadow-none", className)}>
       <CardHeader className="px-5">
-        <CardTitle className="text-sm">Live output</CardTitle>
+        <CardTitle className="text-sm">Raw log</CardTitle>
         <CardAction className="flex items-center gap-2 text-xs text-muted-foreground">
           {state.log && <span className="font-mono">{state.log}</span>}
           <span className="inline-flex items-center gap-1.5">

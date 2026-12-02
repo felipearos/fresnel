@@ -10,8 +10,9 @@
   "refuseFiles": [],
   "envCheck": [],
   "requiredChecks": [
-    "test"
+    "buildkite/software-factory"
   ],
+  "mergeMethod": "mergify",
   "gates": {
     "test": "bun run test",
     "typecheck": "bun run typecheck",

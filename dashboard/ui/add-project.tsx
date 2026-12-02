@@ -113,7 +113,7 @@ function RepoList({
   const shown = repos.state === "ready" ? filterRepos(repos.data.repos, query) : [];
   return (
     <div className="border">
-      <div className="flex justify-between border-b px-3 py-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+      <div className="flex justify-between border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground">
         <span>Your repositories</span>
         <span aria-live="polite">
           {total === null ? (
@@ -166,7 +166,7 @@ function RepoList({
                     </span>
                     <span className="flex items-center gap-2">
                       {entry.isPrivate && (
-                        <span className="flex items-center gap-1 border px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-muted-foreground uppercase">
+                        <span className="flex items-center gap-1 border px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">
                           <Lock aria-hidden className="size-2.5" />
                           Private
                         </span>
@@ -200,7 +200,7 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
   const free = checkouts.filter((checkout) => checkout.registered === null).length;
   return (
     <div className="border">
-      <div className="flex justify-between border-b px-3 py-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+      <div className="flex justify-between border-b px-3 py-1.5 text-xs font-semibold text-muted-foreground">
         <span>Found on this machine</span>
         <span aria-live="polite" className="text-foreground">
           {sources.state === "loading" ? "…" : free}

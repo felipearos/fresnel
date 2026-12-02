@@ -378,6 +378,18 @@ describe('screenshots of a UI change', () => {
   });
 });
 
+describe('a runner usage limit in the delegate step (#78)', () => {
+  it('tells the coder a marked limit is exit 2 for its hour and is not retried', () => {
+    const out = render('prompts/prompt.md', loggdProject()).stdout.replace(/\s+/g, ' ');
+    const start = out.indexOf('2. **Delegate:**');
+    const step = out.slice(start, out.indexOf('Exit 4 means', start));
+    expect(start).toBeGreaterThan(-1);
+    expect(step).toContain(
+      'A runner account that hit its usage limit is reported as exit 2 for the hour its mark lasts, so that slice is yours too and nobody retries the delegation.',
+    );
+  });
+});
+
 describe('review threads under a GitHub throttle (#658)', () => {
   it('hands an exit 75 from review-threads.ts to RETRY_LATER without a re-run, in the merge step', () => {
     const out = render('prompts/prompt.md', loggdProject()).stdout;

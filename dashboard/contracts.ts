@@ -1313,7 +1313,7 @@ export interface LearningFiledView {
  * Every union below is a hand-kept copy of `ci-doctor/store.ts`'s, for the
  * reason the top of this file gives, and `dashboard/contract-parity.test.ts`
  * is the fence. The ORDER is part of the contract: the lists are compared as
- * arrays, and `dashboard/ci-health.ts` validates a store's JSON against the
+ * arrays, and `dashboard/ci-health-fold.ts` validates a store's JSON against the
  * same list the type is built from.
  */
 
@@ -1724,10 +1724,19 @@ export interface FollowingView {
  * followed"; `problem` then says why. A missing store is an empty `view`.
  */
 export interface FollowingRead {
+  /** When `view` was read: on a stale read, the last view that succeeded. */
   readAt: string;
   view: FollowingView | null;
-  /** Why `view` is null, when it is. Null whenever `view` is not. */
+  /**
+   * Why the latest read failed: with a null `view`, why there is nothing to
+   * show; with a view, why it is stale (see `failedAt`).
+   */
   problem: string | null;
+  /**
+   * When the latest refresh failed while `view` is the last good view kept
+   * from an earlier one. Absent or null: `view`, when present, is fresh.
+   */
+  failedAt?: string | null;
 }
 
 /* ---------------------------------------------------------------- usage */
@@ -3664,7 +3673,8 @@ export const EVAL_AXES = ["correctness", "scope", "tests", "maintainability", "r
 export type EvalAxis = (typeof EVAL_AXES)[number];
 
 export interface EvalArmConfigView { name: string; lineup: string; overlay: string | null }
-export interface EvalJudgeView { name: string; runner: "claude" | "codex"; model: string }
+/** `runner` is any runner the harness can sandbox a judge on (`defaults.judgeRunners`); the harness owns the list. */
+export interface EvalJudgeView { name: string; runner: string; model: string }
 
 /** One arm on one case: its trial's numbers and every judge's scores. The reference is arm `a`. */
 export interface EvalCaseArmView {
@@ -3817,8 +3827,11 @@ export interface EvalsView {
    * so the Run card asks a checkout path for every one.
    */
   clerkRepos: string[];
-  /** `noiseFloorArms`: the identical arms a noise-floor run uses (#859). */
-  defaults: { panel: EvalJudgeView[]; trialMinutes: number; repeats: number; noiseFloorArms: number };
+  /**
+   * `noiseFloorArms`: the identical arms a noise-floor run uses (#859).
+   * `judgeRunners`: the runners a panel judge may be on, in the harness's order (#8).
+   */
+  defaults: { panel: EvalJudgeView[]; trialMinutes: number; repeats: number; noiseFloorArms: number; judgeRunners: string[] };
   history: { trialSeconds: number | null; trialTokens: number | null; trials: number };
   /** Whether the remote page may open a trial's patch: the project's `relayEvalPatches` opt-in (#825). */
   relayPatches: boolean;
