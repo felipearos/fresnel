@@ -4,7 +4,9 @@
   "baseBranch": "main",
   "displayName": "Fresnel",
   "secrets": {
-    "runner": "none",
+    "runner": "doppler",
+    "project": "fresnel",
+    "config": "dev",
     "withhold": []
   },
   "refuseFiles": [],
