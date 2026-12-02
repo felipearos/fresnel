@@ -144,6 +144,15 @@ describe("1password secret source", () => {
     expect(calls).toEqual([]);
   });
 
+  it("answers absent for a built-in field's label, running nothing, as the exporter skips it", async () => {
+    const calls: string[][] = [];
+    const source = onePasswordSource({ vault: "v", item: "i", run: fakeRunner(() => ok("leak"), calls) });
+    for (const name of ["password", "username", "notesPlain"]) {
+      expect(await source.read(name)).toEqual({ kind: "absent" });
+    }
+    expect(calls).toEqual([]);
+  });
+
   it("is the source the 1password runner reads through, vault and item from the environment", async () => {
     const source = secretSourceFor("1password", { RALPH_SECRETS_VAULT: "v", RALPH_SECRETS_ITEM: "i" });
     expect(source.kind).toBe("1password");
@@ -203,6 +212,24 @@ describe("bun secrets/onepassword.ts export", () => {
 
   it("keeps env-named, non-empty fields, the first of a repeated label winning", () => {
     expect(exportRecords(JSON.stringify(FIXTURE_ITEM))).toBe(EXPECTED);
+  });
+
+  it("never exports a Login's or a Secure Note's built-in fields, only the custom ones", () => {
+    // Shaped as `op item get --format json --reveal` prints a Login item.
+    const login = {
+      id: "abc123",
+      title: "acme",
+      category: "LOGIN",
+      fields: [
+        { id: "username", type: "STRING", purpose: "USERNAME", label: "username", value: "acme-bot" },
+        { id: "password", type: "CONCEALED", purpose: "PASSWORD", label: "password", value: "hunter2" },
+        { id: "notesPlain", type: "STRING", purpose: "NOTES", label: "notesPlain", value: "remember me" },
+        { id: "k3x", type: "CONCEALED", label: "RALPH_TOKEN", value: "tok_ralph" },
+      ],
+    };
+    expect(exportRecords(JSON.stringify(login))).toBe("RALPH_TOKEN=tok_ralph\0");
+    // An older CLI may leave `purpose` off the note: its id still marks it.
+    expect(exportRecords(JSON.stringify({ fields: [{ id: "notesPlain", label: "notesPlain", value: "n" }] }))).toBe("");
   });
 
   it("refuses JSON that is not an item with fields", () => {

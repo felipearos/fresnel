@@ -18,6 +18,16 @@ import { MAX_WHY_CHARS, runProcess, type ProcessRunner, type RunResult, type Sec
 /** An environment variable name: the only labels a field is read or exported by. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * The labels `op` gives an item's built-in fields: a Login's username and
+ * password, a Secure Note's text. `op read op://v/i/<label>` resolves them by
+ * label like any custom field, and they are an item's own, never a project's
+ * secret, so neither door hands one out: the exporter skips a built-in field
+ * (`exportRecords`) and `read` answers absent for these names without running
+ * anything, so the two doors agree on what the item holds.
+ */
+export const BUILT_IN_LABELS: ReadonlySet<string> = new Set(["username", "password", "notesPlain"]);
+
 /** `op`'s answer for a label the item does not hold — the one error that means absent. */
 const NOT_A_FIELD = /isn't a field/i;
 
@@ -44,6 +54,8 @@ export interface OnePasswordSourceOptions {
  * wrong one either drops a token for the run or re-reads forever:
  * - a name that is not an environment variable name is absent, and nothing
  *   runs: a `/` or `?` in it would change what the `op://` reference means.
+ *   So is a built-in field's label (`BUILT_IN_LABELS`), which the exporter
+ *   never exports either.
  * - exit 0: the value is stdout ONLY, verbatim. `--no-newline` means there is
  *   no newline of `op`'s to strip, so any edge whitespace is the value's own;
  *   an empty value is absent.
@@ -64,7 +76,7 @@ export function onePasswordSource(options: OnePasswordSourceOptions): SecretSour
   return {
     kind: "1password",
     async read(name) {
-      if (!ENV_NAME.test(name)) return { kind: "absent" };
+      if (!ENV_NAME.test(name) || BUILT_IN_LABELS.has(name)) return { kind: "absent" };
       let result: RunResult;
       try {
         result = await run(["op", "read", "--no-newline", `op://${options.vault}/${options.item}/${name}`], timeoutMs);
@@ -83,11 +95,13 @@ export function onePasswordSource(options: OnePasswordSourceOptions): SecretSour
 
 /**
  * The `KEY=value` records of an item, from `op item get --format json`:
- * every field whose label is an environment variable name and whose value a
- * non-empty string, the first of a repeated label winning. Other fields are
- * skipped silently (a note, a password field's built-in label), as is a value
- * holding a NUL, which would split its record in two. Null when `json` is not
- * an object with a `fields` array.
+ * every custom field whose label is an environment variable name and whose
+ * value a non-empty string, the first of a repeated label winning. A built-in
+ * field is never exported: one whose `purpose` is a non-empty string (`op`
+ * sets USERNAME, PASSWORD or NOTES on a Login's or a Secure Note's own fields)
+ * or whose `id` is `notesPlain`. Other fields are skipped silently too, as is
+ * a value holding a NUL, which would split its record in two. Null when
+ * `json` is not an object with a `fields` array.
  */
 export function exportRecords(json: string): string | null {
   let item: unknown;
@@ -102,7 +116,8 @@ export function exportRecords(json: string): string | null {
   const vars = new Map<string, string>();
   for (const field of fields) {
     if (typeof field !== "object" || field === null) continue;
-    const { label, value } = field as { label?: unknown; value?: unknown };
+    const { label, value, purpose, id } = field as { label?: unknown; value?: unknown; purpose?: unknown; id?: unknown };
+    if ((typeof purpose === "string" && purpose !== "") || id === "notesPlain") continue;
     if (typeof label !== "string" || !ENV_NAME.test(label) || vars.has(label)) continue;
     if (typeof value !== "string" || value === "" || value.includes("\0")) continue;
     vars.set(label, value);

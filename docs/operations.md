@@ -3364,7 +3364,9 @@ variable name with the shell builtin and execs the command, as
 reads (`secrets/read.ts`) is one `op read --no-newline
 op://<vault>/<item>/<NAME>`: a missing field is absent, while a missing item
 or vault and a signed-out or locked `op` are unread, so the supervisor waits
-and says why. Every failed probe of the item waits (with the usual stall
+and says why. A Login's or Secure Note's built-in fields (`username`,
+`password`, `notesPlain`) are never exported nor read by name: only the
+item's custom fields are secrets. Every failed probe of the item waits (with the usual stall
 alert), never stops the loop, at startup too: a desktop app still locked after
 a reboot holds the loop until someone unlocks it.
 
