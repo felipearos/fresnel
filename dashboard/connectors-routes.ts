@@ -30,7 +30,7 @@ export const CONNECTOR_REMOVE_PATH = "/api/connectors/remove";
 
 /** Longer than any vendor token; a bound so the page cannot pipe megabytes into the CLI. */
 const MAX_TOKEN_LENGTH = 4096;
-/** A Slack channel id or #name; anything longer is not one. */
+/** Longer than any Slack channel id; the store CLI judges the id itself. */
 const MAX_CHANNEL_LENGTH = 64;
 
 const WRITE_PATHS = new Set([CONNECTOR_TEST_PATH, CONNECTOR_SAVE_PATH, CONNECTOR_REMOVE_PATH]);
@@ -60,8 +60,8 @@ function tokenRequestOf(body: Record<string, unknown>): ConnectorTokenRequest {
   const narrowedProject = optional(project);
   const narrowedRetryToken = optional(retryToken);
   const narrowedChannel = optional(channel);
-  // A Slack channel is an id or a #name, never long; the cap keeps a pasted
-  // token or message out of the config the CLI writes.
+  // A Slack channel id is short; the cap keeps a pasted token or message out
+  // of the settings the CLI writes. Its shape (C…) is the CLI's to refuse.
   if (narrowedChannel !== undefined && narrowedChannel.length > MAX_CHANNEL_LENGTH) throw invalid(`'channel' is longer than ${MAX_CHANNEL_LENGTH} characters`);
   return {
     token: token.trim(),

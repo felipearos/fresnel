@@ -98,6 +98,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `journal.branch` | optional: publish this project's journal and project learnings to this branch of the project's own repo instead (see [The journal](#the-journal)) |
 | `loops` | the roster: each entry a loop name (a coder) or `{ "name": "tria", "role": "triager" }` — see [GitHub side](#github-side) |
 | `plugins` | optional; plugins to turn on, by name (e.g. `["orca"]`). Off by default — see [Plugins](#plugins) |
+| `qodo` | optional; `{ "enabled": false }` turns Qodo's review wait off (`review/qodo-review.ts` answers "nothing to wait for"). Absent is on. The Connectors page's Qodo card switches it through a config PR (#162) |
 | `executorGuard` | optional; `{ "refuse": [...], "requireTargets": [...] }` — project commands the executor may not run at all, or only with file targets, on top of the built-in ones (see [Delegated code generation](#delegated-code-generation)) |
 | `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)) |
 | `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
@@ -129,7 +130,9 @@ reach. The Connectors page changes them through `--set-connector` instead
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
 `file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
 sets `withhold` itself is refused); `null` removes
-the tracker block. It too lands only as a config PR a person merges.
+the tracker block. It also takes `{ "slack": true | false }`, which adds or
+removes `"slack"` in `plugins`, and `{ "qodo": true | false }`, which removes
+the `qodo` block or writes `{ "enabled": false }` (#162). It too lands only as a config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
