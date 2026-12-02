@@ -2235,6 +2235,22 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   or stopped) and answer "why / stuck", "next" or "what / status", else a
   generic line. Chats live in memory per page, as live chats end with a
   dashboard restart; Fix, Stop & fix and Unblock & resume stay refused.
+  The lineup editor (#105) is answered on every project: `GET /api/lineup`,
+  `POST /api/lineup/preview` and `POST /api/lineup/save` return the live
+  `LineupRead`, `LineupPreview` and `LineupSave` over the demo's own
+  `models.json` (`DEMO_MODELS_JSON` in `demo/router.ts`: a complete coder
+  `default` on Claude and no project blocks). The loop's role is the
+  roster's, so a triager reads the triager's stages; a loop off the roster
+  is a 404. A candidate is judged as the live preview judges it, the project
+  view merged into the file and then validated and resolved, by
+  `demo/lineup.ts` and `demo/lineup-rules.ts`, browser-safe ports of
+  `models.ts`'s validator and resolver, `lineup-editor.ts`'s project view and
+  merge and `lineup/contracts.ts`'s `lineupIssues`, which `demo/lineup.test.ts`
+  pins to the live ones over a corpus of configs. A valid save joins the edit
+  log as the project's view (the newest per project is what it reads, and
+  the crew ignores it); a refused one is the live `400 LineupInvalid` and
+  nothing is kept. The catalogue, the edit route and the model updates stay
+  refused, so the editor takes typed model ids.
   Every other route is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
@@ -2264,7 +2280,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   views and History (and across a reload), `router-onboarding.test.ts`
   adds, starts and removes agents and adds and sets up projects through the
   router, `router-chat.test.ts` starts, talks to and closes chats on two
-  projects, `parity.test.ts` decides every route-table row once (answered or
+  projects, `router-lineup.test.ts` reads, previews, saves and resets a
+  lineup, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the

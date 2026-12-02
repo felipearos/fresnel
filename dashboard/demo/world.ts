@@ -99,7 +99,13 @@ export type DemoEdit =
    * clock, so a stored ISO would drift off the alerts it covered. The world
    * itself ignores it; the router folds it into the notification feeds.
    */
-  | { kind: "mark-read"; at: number; project: string; loop: string; through: number };
+  | { kind: "mark-read"; at: number; project: string; loop: string; through: number }
+  /**
+   * The operator saved `project`'s lineup (#105): `view` is the project's view
+   * of `models.json` as the editor sent it. The crew ignores it; the router
+   * merges each project's views into the demo's seeded file at every read.
+   */
+  | { kind: "lineup"; at: number; project: string; view: Record<string, unknown> };
 
 export interface DemoProjectFacts {
   project: ProjectView;

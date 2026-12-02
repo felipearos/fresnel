@@ -13,10 +13,11 @@
  * (`RALPH_MODEL_<STAGE>`, `RALPH_RUNNER_<STAGE>`) and the on-disk migration of
  * a pre-project file (`loadConfig`).
  *
- * Browser-safe: it imports only `../contracts`, erased types and `./lineup-rules`.
+ * Browser-safe: it imports only `../contracts`, erased types and `./lineup-rules`;
+ * `lineupIssues` is ported (`demoLineupIssues`) rather than imported for that reason.
  */
 import { LOOP_ROLES, type LoopRole } from "../contracts";
-import type { JsonObject, ResolvedLineup, ResolvedStage } from "../../lineup/contracts";
+import type { JsonObject, LineupIssue, ResolvedLineup, ResolvedStage } from "../../lineup/contracts";
 import { ALL_STAGES, BUILT_IN_STAGES, DEFAULT_ROLE, EFFORT_RUNNERS_FOR_ALL, LEGACY_PROJECT, LINEUP_SCHEMAS, PROJECT_ID, RUNNERS_FOR_ALL } from "./lineup-rules";
 
 type Role = LoopRole;
@@ -422,4 +423,59 @@ export function demoMergeProjectView(file: JsonObject, project: string, view: Js
   if (Object.keys(block).length === 0) delete next[project];
   else next[project] = block;
   return next;
+}
+
+/**
+ * `readsBlock` in lineup/adapter.ts: the block a loop resolves from in `file`,
+ * named as the resolver's problems name it — its own, else its role's
+ * `@<role>`, else the project's `default`, else the file's.
+ */
+export function demoReadsBlock(file: JsonObject, project: string, loop: string, role?: string): string {
+  const block = isPlainObject(file[project]) ? file[project] : {};
+  if (isPlainObject(block[loop])) return `${project}.${loop}`;
+  if (role !== undefined && isPlainObject(block[`@${role}`])) return `${project}.@${role}`;
+  if (isPlainObject(block.default)) return `${project}.default`;
+  return "default";
+}
+
+const ISSUE_FIELDS: Record<string, string> = {
+  runner: "Harness",
+  model: "Model",
+  effort: "Effort",
+  fallback: "Fallback",
+  fallbackEfforts: "Fallback effort",
+};
+
+/**
+ * `lineupIssues` in lineup/contracts.ts, which the demo cannot import (it is
+ * outside `dashboard/`): each problem tied to one of `stages` when it is about
+ * the block the loop reads, else left whole and unplaced.
+ */
+export function demoLineupIssues(problems: readonly string[], stages: readonly string[], scope: { reads: string }): LineupIssue[] {
+  // Longest first, so `fallbackEfforts` is not read as `fallback` plus a stray suffix.
+  const fields = Object.keys(ISSUE_FIELDS).sort((left, right) => right.length - left.length).join("|");
+  const fieldPattern = new RegExp(`^'([^']+)\\.(${fields})' (.*)$`, "s");
+  return problems.map((problem): LineupIssue => {
+    const unplaced: LineupIssue = { stage: null, field: null, message: problem, problem };
+    const block = /^models\.json '([^']+)' (.*)$/s.exec(problem);
+    if (!block || block[1] !== scope.reads) return unplaced;
+    const rest = block[2]!;
+    const field = fieldPattern.exec(rest);
+    if (field && stages.includes(field[1]!)) {
+      return { stage: field[1]!, field: field[2]!, message: `${ISSUE_FIELDS[field[2]!]} ${field[3]!}`, problem };
+    }
+    const sets = /^sets '([A-Za-z]+)' on '([^']+)'/.exec(rest);
+    if (sets && sets[1]! in ISSUE_FIELDS && stages.includes(sets[2]!)) {
+      return { stage: sets[2]!, field: sets[1]!, message: rest.replace(/^s/, "S"), problem };
+    }
+    const missing = /^is missing '([^']+)'/.exec(rest);
+    if (missing && stages.includes(missing[1]!)) {
+      return { stage: missing[1]!, field: null, message: "This stage is not set in the lineup.", problem };
+    }
+    const extra = /^names '([^']+)', which an? ([\w-]+) loop does not run/.exec(rest);
+    if (extra && stages.includes(extra[1]!)) {
+      return { stage: extra[1]!, field: null, message: `A ${extra[2]!} loop does not run this stage.`, problem };
+    }
+    return unplaced;
+  });
 }

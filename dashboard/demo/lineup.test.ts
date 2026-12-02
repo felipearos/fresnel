@@ -17,7 +17,8 @@ import { ROLES, STAGES, type Role } from "../../roles";
 import { LEGACY_PROJECT as LIVE_LEGACY_PROJECT, PROJECT_ID as LIVE_PROJECT_ID } from "../../project-id";
 import { projectView, mergeProjectView } from "../../lineup-editor";
 import { LOOP_ROLES } from "../contracts";
-import { demoLineupProblems, demoMergeProjectView, demoProjectView, demoResolveLineup } from "./lineup";
+import { lineupIssues } from "../../lineup/contracts";
+import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
 import { ALL_STAGES, DEFAULT_ROLE, LEGACY_PROJECT, LINEUP_SCHEMAS, PROJECT_ID } from "./lineup-rules";
 
 type Json = Record<string, unknown>;
@@ -205,4 +206,28 @@ describe("the demo lineup rules are models.ts's", () => {
       }
     },
   );
+
+  it.each(CORPUS.filter(({ config, roles }) => collectProblems(config, roles).length > 0))(
+    "places the problems on stages as lineupIssues does for $name",
+    ({ config, roles }) => {
+      const problems = collectProblems(config, roles);
+      const file = (config !== null && typeof config === "object" && !Array.isArray(config) ? config : {}) as Json;
+      for (const project of ["acme-shop", "tiny-cli", "nowhere"]) {
+        for (const loop of ["ralph", "rafa", "tria", "clara"]) {
+          for (const role of ROLES) {
+            const reads = demoReadsBlock(file, project, loop, role);
+            const stages = LINEUP_SCHEMAS[role].stages;
+            expect(demoLineupIssues(problems, stages, { reads }), `${project}/${loop}/${role}`).toEqual(lineupIssues(problems, stages, { reads }));
+          }
+        }
+      }
+    },
+  );
+
+  it("names the block a loop reads as the adapter's readsBlock does", () => {
+    expect(demoReadsBlock(base(), "acme-shop", "rafa", "coder")).toBe("acme-shop.rafa");
+    expect(demoReadsBlock(base(), "acme-shop", "tria", "triager")).toBe("acme-shop.@triager");
+    expect(demoReadsBlock(base(), "tiny-cli", "ralph", "coder")).toBe("tiny-cli.default");
+    expect(demoReadsBlock(base(), "nowhere", "ralph", "coder")).toBe("default");
+  });
 });
