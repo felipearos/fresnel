@@ -1918,6 +1918,28 @@ describe("the connectors config (#161)", () => {
     expect(prCreates(m)).toEqual([]);
   });
 
+  it("refuses reconnecting the tracker main reads when the form adds nothing, keeping hand-set keys", async () => {
+    // Main's block carries keys the Connectors form never edits.
+    const HAND_SET = { ...LINEAR, scopeLabel: "acme-scope", states: { claimed: "Doing", done: "Done", review: "In Review" } };
+    const m = machine(CONFIG.loops, { tracker: HAND_SET });
+    const same = (await (await post(m, PATH, { tracker: { ...LINEAR, states: { claimed: "Doing", done: "Done" } } })).json()) as ProposeProjectResult;
+    expect(same).toEqual({ outcome: "refused", why: expect.stringContaining("nothing to change") });
+    expect(pushes(m)).toEqual([]);
+
+    // A new team merges onto the block: the hand-set scope label and review state survive.
+    const moved = (await (await post(m, PATH, { tracker: { ...LINEAR, team: "OPS" } })).json()) as ProposeProjectResult;
+    expect(moved.outcome).toBe("proposed");
+    const BRANCH = moved.outcome === "proposed" ? moved.pr.branch : "";
+    expect((configAt(m, `refs/heads/${BRANCH}`) as unknown as Record<string, unknown>).tracker).toEqual({ ...HAND_SET, team: "OPS" });
+  });
+
+  it("refuses taking a tracker out of a project on the local tracker", async () => {
+    const m = machine(CONFIG.loops, { tracker: { kind: "local", key: "SBX", file: "/srv/sandbox/tickets.json" } });
+    const result = (await (await post(m, PATH, { tracker: null })).json()) as ProposeProjectResult;
+    expect(result).toEqual({ outcome: "refused", why: expect.stringContaining("nothing to change") });
+    expect(pushes(m)).toEqual([]);
+  });
+
   it("refuses a tracker block project-config rejects, in its words", async () => {
     const m = machine();
     const result = (await (await post(m, PATH, { tracker: { kind: "trello" } })).json()) as ProposeProjectResult;

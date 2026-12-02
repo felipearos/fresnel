@@ -3295,8 +3295,9 @@ export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets"];
 /**
  * The config file with the `tracker` and/or `secrets` block set from
  * `values`. `tracker: null` removes the key, so the project falls back to
- * GitHub issues; a tracker object replaces the whole block, in its place when
- * there was one, at the end otherwise. A `secrets` value names the runner and
+ * GitHub issues; a tracker object of the existing block's kind merges onto it
+ * (states too), one of another kind replaces the whole block, in its place
+ * when there was one, at the end otherwise. A `secrets` value names the runner and
  * its own keys; the existing block's `withhold` is carried over (the
  * Connectors page switches the manager, not which secrets the model never
  * sees), and the old runner's keys the new one does not allow are dropped.
@@ -3321,7 +3322,25 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
       const { tracker: _removed, ...rest } = next;
       next = rest;
     } else {
-      next.tracker = values.tracker;
+      // Re-adding the tracker the project already reads merges onto the block:
+      // the Connectors form edits only the kind, team/project, workspace/site,
+      // states.claimed/done and scopeLabel, so a hand-set `scopeLabel`,
+      // `states.review` or `states.canceled` must survive a reconnect. A
+      // different kind is a new tracker and replaces the block whole.
+      const existing = raw.tracker;
+      const incoming = values.tracker;
+      if (isObject(existing) && isObject(incoming) && existing.kind === incoming.kind) {
+        const merged: Record<string, unknown> = { ...existing, ...incoming };
+        if (isObject(existing.states) || isObject(incoming.states)) {
+          merged.states = {
+            ...(isObject(existing.states) ? existing.states : {}),
+            ...(isObject(incoming.states) ? incoming.states : {}),
+          };
+        }
+        next.tracker = merged;
+      } else {
+        next.tracker = incoming;
+      }
     }
   }
   if ("secrets" in values) {

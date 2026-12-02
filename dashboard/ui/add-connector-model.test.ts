@@ -17,8 +17,10 @@ import {
   dopplerConnectBody,
   dopplerDisconnectNotice,
   trackerConnectBody,
+  trackerCredentialFree,
   trackerDisconnectNotice,
-  trackerTakenOut,
+  chosen,
+  configSettled,
   trackerSwitchHold,
   NOT_ADDABLE,
   ALREADY_CONFIGURED,
@@ -60,7 +62,7 @@ const VIEW: ConnectorsView = {
       title: "Issue tracker",
       connectors: [
         connector("github-issues", "issue-tracker", { name: "GitHub issues", builtin: true, state: "connected", as: "acme-bot" }),
-        connector("linear", "issue-tracker", { name: "Linear" }),
+        connector("linear", "issue-tracker", { name: "Linear", detail: "not chosen: the project tracks issues on github" }),
       ],
     },
     { id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", { name: "Sentry" })] },
@@ -230,9 +232,35 @@ describe("Linear, Jira and Doppler", () => {
   it("offers Disconnect on a connected Linear, Jira or Doppler card, whoever reads it", () => {
     for (const id of CONFIG_CONNECTOR_IDS) {
       expect(card(id, { state: "connected", as: "me" }).disconnectable).toBe(true);
-      expect(card(id, { state: "not-connected" }).disconnectable).toBe(false);
+      expect(card(id, { state: "not-connected", detail: "not chosen: the project tracks issues on github" }).disconnectable).toBe(false);
     }
     expect(card("buildkite", { state: "connected", as: "me" }).disconnectable).toBe(false);
+  });
+
+  it("offers Disconnect and Add on a chosen card that is not connected", () => {
+    for (const id of CONFIG_CONNECTOR_IDS) {
+      const missing = card(id, { state: "not-connected", detail: "no credential stored on this host" });
+      expect(missing).toMatchObject({ disconnectable: true, action: "add" });
+    }
+    // Doppler signed out, or a credential the tracker refused, is still chosen.
+    expect(card("doppler", { state: "not-connected", detail: "doppler is not signed in" }).disconnectable).toBe(true);
+    expect(card("linear", { state: "unknown", detail: "the key was refused" }).disconnectable).toBe(true);
+    // Sentry is not a config Connector: never disconnectable unless connected.
+    expect(card("sentry", { state: "not-connected", detail: "no token" }).disconnectable).toBe(false);
+  });
+
+  it("calls a card chosen when connected or when its detail is not the not-chosen one", () => {
+    expect(chosen({ state: "connected", detail: "not chosen: stored but unused" })).toBe(true);
+    expect(chosen({ state: "not-connected", detail: "no credential stored" })).toBe(true);
+    expect(chosen({ state: "not-connected", detail: "not chosen: the project tracks issues on github" })).toBe(false);
+  });
+
+  it("settles a connect on an opened, open or unneeded PR, never on a refusal or an unopened PR", () => {
+    expect(configSettled(proposed)).toBe(true);
+    expect(configSettled(reused)).toBe(true);
+    expect(configSettled(nothing)).toBe(true);
+    expect(configSettled(refused)).toBe(false);
+    expect(configSettled(failed)).toBe(false);
   });
 
   it("builds the tracker block body from the draft", () => {
@@ -272,13 +300,14 @@ describe("Linear, Jira and Doppler", () => {
     expect(configNotice("Linear", failed, { stored: true })).toMatchObject({ tone: "warn", text: expect.stringContaining(failed.why) });
   });
 
-  it("removes a tracker credential only once the PR taking it out is open", () => {
-    expect(trackerTakenOut(proposed)).toBe(true);
-    expect(trackerTakenOut(reused)).toBe(true);
-    expect(trackerTakenOut(nothing)).toBe(false);
-    expect(trackerTakenOut(refused)).toBe(false);
-    expect(trackerTakenOut(failed)).toBe(false);
-    expect(trackerTakenOut(null)).toBe(false);
+  it("frees a tracker credential only once the base branch reads no Linear or Jira tracker", () => {
+    expect(trackerCredentialFree(nothing)).toBe(true);
+    // An open PR means a running loop still reads the tracker: the credential stays.
+    expect(trackerCredentialFree(proposed)).toBe(false);
+    expect(trackerCredentialFree(reused)).toBe(false);
+    expect(trackerCredentialFree(refused)).toBe(false);
+    expect(trackerCredentialFree(failed)).toBe(false);
+    expect(trackerCredentialFree(null)).toBe(false);
   });
 
   it("says the credential is kept when the PR did not open", () => {
@@ -287,12 +316,23 @@ describe("Linear, Jira and Doppler", () => {
     expect(trackerDisconnectNotice("Jira", null, null, "Network down").text).toContain("Network down");
   });
 
-  it("links the PR, and says the loops cannot read the tracker until it merges once the token is gone", () => {
-    const gone = trackerDisconnectNotice("Linear", proposed, { removed: true });
-    expect(gone).toMatchObject({ tone: "warn", url: PR.url });
-    expect(gone.text).toContain("the loops cannot read Linear from now until the PR merges and they restart");
-    expect(trackerDisconnectNotice("Jira", reused, { removed: false })).toMatchObject({ tone: "warn", url: PR.url, text: expect.stringContaining("No stored credential") });
-    expect(trackerDisconnectNotice("Jira", proposed, null, "timed out")).toMatchObject({ tone: "bad", url: PR.url, text: expect.stringContaining("timed out") });
+  it("links the PR and keeps the credential until it merges and the loops restart", () => {
+    expect(trackerDisconnectNotice("Linear", proposed, null)).toEqual({
+      tone: "warn",
+      text: "Opened the PR taking Linear out. The stored credential stays until it merges: then restart the loops and Disconnect again to remove it.",
+      url: PR.url,
+    });
+    expect(trackerDisconnectNotice("Jira", reused, null)).toEqual({
+      tone: "warn",
+      text: "The PR taking Jira out is already open. The stored credential stays until it merges: then restart the loops and Disconnect again to remove it.",
+      url: PR.url,
+    });
+  });
+
+  it("says what became of the credential once the base branch is already off the tracker", () => {
+    expect(trackerDisconnectNotice("Linear", nothing, { removed: true })).toEqual({ tone: "good", text: "Linear is already out of the project config. Removed the stored credential." });
+    expect(trackerDisconnectNotice("Jira", nothing, { removed: false })).toEqual({ tone: "good", text: "Jira is already out of the project config. No stored credential to remove." });
+    expect(trackerDisconnectNotice("Jira", nothing, null, "timed out")).toMatchObject({ tone: "bad", text: expect.stringContaining("timed out") });
   });
 
   it("says what a Doppler disconnect's PR came to", () => {

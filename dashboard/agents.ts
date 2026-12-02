@@ -40,6 +40,7 @@ import type {
   RetryRosterPrResult,
   AgentPreflightView,
   AgentsView,
+  ConnectorConfigEdit,
   CreateCheckoutResult,
   DeleteAgentResult,
   GuideView,
@@ -48,7 +49,6 @@ import type {
   LoopRole,
   PendingAgentView,
   ProjectEdit,
-  ConnectorConfigEdit,
   ProjectLabelView,
   ProposeProjectResult,
   ProposeSentinelResult,
@@ -72,7 +72,7 @@ import type {
   WorktreeSetupStepConfig,
   WorktreeSetupStepView,
 } from "./contracts";
-import { CODER_FRONTIER_LABELS, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
+import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
 import {
   LABEL_LIST_LIMIT,
   SETUP_DEFAULT_TIMEOUT_SECONDS,
@@ -1784,7 +1784,7 @@ export async function proposeProject(deps: AgentsDeps, values: ProjectEdit): Pro
     changed.worktreeSetup = values.worktreeSetup;
   }
   const keys = changedProjectKeys(changed);
-  if (keys.length === 0) return refused(`nothing to change: ${base.value.baseBranch} already has these settings`);
+  if (keys.length === 0) return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has these settings`);
 
   // Validated first, so a malformed value is refused in the config's words
   // rather than as a branch origin lacks. Run even when the gate names
@@ -1903,6 +1903,23 @@ const resolvedTracker = (block: Record<string, unknown> | null): Record<string, 
   return { ...TRACKER_BLOCK_DEFAULTS, ...block, states: { ...TRACKER_BLOCK_DEFAULTS.states, ...states } };
 };
 
+/**
+ * Whether a tracker edit leaves the base branch's resolved block as it is.
+ * `null` is the Disconnect of Linear or Jira: unchanged when the base reads
+ * neither, so a project on GitHub issues or the local tracker never gets a PR
+ * taking out a block it does not have. An edit of the base's own kind is
+ * compared with the merge `editConnectors` applies (hand-set keys and states
+ * kept), so reconnecting the same team with nothing new opens no PR.
+ */
+function trackerUnchanged(edit: Record<string, unknown> | null, base: Record<string, unknown>): boolean {
+  if (edit === null) return base.kind !== "linear" && base.kind !== "jira";
+  if (edit.kind !== base.kind) return canonicalJson(resolvedTracker(edit)) === canonicalJson(base);
+  const states = (block: Record<string, unknown>): Record<string, unknown> =>
+    block.states !== null && typeof block.states === "object" ? (block.states as Record<string, unknown>) : {};
+  const merged = { ...base, ...edit, states: { ...states(base), ...states(edit) } };
+  return canonicalJson(resolvedTracker(merged)) === canonicalJson(base);
+}
+
 /** The tracker or secrets manager a connector edit names, in a PR title's words. */
 function connectorWords(edit: ConnectorConfigEdit): string {
   if ("tracker" in edit) {
@@ -1938,10 +1955,10 @@ export async function proposeConnector(deps: AgentsDeps, edit: ConnectorConfigEd
   const key = "tracker" in edit ? "tracker" : "secrets";
   const unchanged =
     "tracker" in edit
-      ? base.value.tracker != null && canonicalJson(resolvedTracker(edit.tracker)) === canonicalJson(base.value.tracker)
+      ? base.value.tracker != null && trackerUnchanged(edit.tracker, base.value.tracker)
       : base.value.secrets != null &&
         canonicalJson(edit.secrets) === canonicalJson(Object.fromEntries(Object.entries(base.value.secrets).filter(([name]) => name !== "withhold")));
-  if (unchanged) return refused(`nothing to change: ${base.value.baseBranch} already has this ${key === "tracker" ? "issue tracker" : "secrets manager"}`);
+  if (unchanged) return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has this ${key === "tracker" ? "issue tracker" : "secrets manager"}`);
 
   const edited = await agents.editConnectors(edit, baseRef(base.value));
   if (!edited.ok) return refused(edited.why);

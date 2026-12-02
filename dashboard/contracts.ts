@@ -2624,6 +2624,13 @@ export interface ConnectorsView {
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
+/**
+ * How `connectors/status.ts` starts the detail of a Connector the project
+ * config does not choose (`NOT_CHOSEN_PREFIX` there; the UI cannot import
+ * harness code, so `contract-parity.test.ts` pins the two equal).
+ */
+export const NOT_CHOSEN_PREFIX = "not chosen: ";
+
 export const STORABLE_CONNECTOR_IDS = ["sentry"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
@@ -3717,6 +3724,12 @@ export interface ProjectEdit {
  * `withhold` list is carried over by `project-config`, never sent. Its result
  * is a `ProposeProjectResult`.
  */
+/**
+ * How a settings or connectors config PR refusal starts when the base branch
+ * already has the edit: the UI reads it as settled, not failed.
+ */
+export const NOTHING_TO_CHANGE = "nothing to change";
+
 export type ConnectorConfigEdit =
   | { tracker: Record<string, unknown> | null }
   | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } | { runner: "none" } };

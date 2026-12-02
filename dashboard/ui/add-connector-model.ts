@@ -11,6 +11,8 @@
  * token or writes a bad block.
  */
 import {
+  NOT_CHOSEN_PREFIX,
+  NOTHING_TO_CHANGE,
   STORABLE_CONNECTOR_IDS,
   type ConnectorRemoveResult,
   type ConnectorSaveResult,
@@ -41,10 +43,12 @@ export interface AppCard {
   /** Why an `unavailable` card cannot be added, shown on its disabled Add. */
   reason: string;
   /**
-   * A connected Connector this modal can disconnect: Sentry read by the
+   * A Connector this modal can disconnect: a connected Sentry read by the
    * sentinel, the one role its Disconnect switches off (one the verifier
    * alone reads is not: that would switch off a sentinel that is not using
-   * it), and Linear, Jira or Doppler, which a config PR takes back out.
+   * it), and a connected or chosen Linear, Jira or Doppler, which a config
+   * PR takes back out. A chosen one that is not connected (its credential
+   * missing, Doppler signed out) keeps its Add too, to store the credential.
    */
   disconnectable: boolean;
 }
@@ -76,10 +80,19 @@ export function cardAction(connector: { id: string; builtin: boolean; state: Con
   return "unavailable";
 }
 
-function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; via?: string }): boolean {
-  if (connector.state !== "connected" || connector.builtin) return false;
-  if (isConfigConnector(connector.id)) return true;
-  return storable(connector.id) && connector.via === "sentinel";
+/**
+ * Whether the project config names this Connector: connected, or its detail
+ * is not the not-chosen one `connectors/status.ts` gives a Connector the
+ * config does not choose.
+ */
+export const chosen = (connector: { state: ConnectorState; detail: string }): boolean =>
+  connector.state === "connected" || !connector.detail.startsWith(NOT_CHOSEN_PREFIX);
+
+function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string }): boolean {
+  if (connector.builtin) return false;
+  // A chosen Linear, Jira or Doppler whose credential is gone is still read by the loops' config: taking it out is the way back.
+  if (isConfigConnector(connector.id)) return chosen(connector);
+  return connector.state === "connected" && storable(connector.id) && connector.via === "sentinel";
 }
 
 /**
@@ -285,28 +298,35 @@ export function configNotice(name: string, result: ProposeProjectResult, { store
     case "reused":
       return { tone: "warn", text: `${lead}The setup PR is already open: ${name} is read once it merges and the loops restart.`, url: result.pr.url };
     case "refused":
-      if (result.why.startsWith("nothing to change")) return { tone: "good", text: `${lead}${name} is already set up in the project config.` };
+      if (result.why.startsWith(NOTHING_TO_CHANGE)) return { tone: "good", text: `${lead}${name} is already set up in the project config.` };
       return { tone: "bad", text: `${lead}The setup PR was refused: ${result.why}` };
     case "pr-failed":
       return { tone: "warn", text: `${lead}The setup branch may be pushed, but the PR was not opened: ${result.why}` };
   }
 }
 
-/** A tracker's config PR that went far enough for the stored credential to go. */
-export type TrackerOff = Extract<ProposeProjectResult, { outcome: "proposed" | "reused" }>;
-
 /**
- * Whether the config PR taking the tracker out went through. Disconnect
- * opens it first and removes the stored credential only after this, as
- * Sentry's does: a refused or unopened PR would otherwise leave a project
- * reading a tracker whose credential is gone.
+ * Whether a connect's config PR settled what the form asked for: opened,
+ * already open, or nothing to change because the base branch already has it.
+ * The form closes then; a refusal or an unopened PR leaves it up to retry.
  */
-export const trackerTakenOut = (result: ProposeProjectResult | null): result is TrackerOff =>
-  result !== null && (result.outcome === "proposed" || result.outcome === "reused");
+export const configSettled = (result: ProposeProjectResult): boolean =>
+  result.outcome === "proposed" || result.outcome === "reused" || (result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE));
 
 /**
- * What a Linear or Jira disconnect says: the PR and what became of the
- * stored credential, or why the PR did not open and the credential is kept.
+ * Whether the stored Linear or Jira credential may go now: only when the base
+ * branch already reads no Linear or Jira tracker (the PR taking it out was
+ * refused as nothing to change). While that PR is open, or merged but the
+ * loops not restarted, a running loop still reads the tracker and would lose
+ * it mid-claim, so an opened or reused PR keeps the credential.
+ */
+export const trackerCredentialFree = (result: ProposeProjectResult | null): boolean =>
+  result !== null && result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE);
+
+/**
+ * What a Linear or Jira disconnect says: the PR taking it out, which keeps
+ * the stored credential until it merges, or, when the base branch is already
+ * off it, what became of the credential; else why nothing changed.
  */
 export function trackerDisconnectNotice(
   name: string,
@@ -315,18 +335,22 @@ export function trackerDisconnectNotice(
   failure: string | null = null,
 ): SaveNotice {
   const kept = "so the stored credential is kept.";
-  if (!trackerTakenOut(result)) {
-    if (result === null) return { tone: "bad", text: `The PR taking ${name} out could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
-    if (result.outcome === "pr-failed") return { tone: "warn", text: `The branch may be pushed, but the PR taking ${name} out was not opened (${result.why}), ${kept}` };
-    return { tone: "bad", text: `The PR taking ${name} out was refused (${result.why}), ${kept}` };
+  const stays = "The stored credential stays until it merges: then restart the loops and Disconnect again to remove it.";
+  if (result === null) return { tone: "bad", text: `The PR taking ${name} out could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
+  switch (result.outcome) {
+    case "proposed":
+      return { tone: "warn", text: `Opened the PR taking ${name} out. ${stays}`, url: result.pr.url };
+    case "reused":
+      return { tone: "warn", text: `The PR taking ${name} out is already open. ${stays}`, url: result.pr.url };
+    case "pr-failed":
+      return { tone: "warn", text: `The branch may be pushed, but the PR taking ${name} out was not opened (${result.why}), ${kept}` };
+    case "refused": {
+      if (!trackerCredentialFree(result)) return { tone: "bad", text: `The PR taking ${name} out was refused (${result.why}), ${kept}` };
+      const lead = `${name} is already out of the project config.`;
+      if (removal === null) return { tone: "bad", text: `${lead} The stored credential was not removed: ${failure ?? "the server answered nothing"}` };
+      return { tone: "good", text: `${lead} ${removal.removed ? "Removed the stored credential." : "No stored credential to remove."}` };
+    }
   }
-  const lead = result.outcome === "proposed" ? `Opened the PR taking ${name} out.` : `The PR taking ${name} out is already open.`;
-  const url = { url: result.pr.url };
-  if (removal === null) return { tone: "bad", text: `${lead} The stored credential was not removed: ${failure ?? "the server answered nothing"}`, ...url };
-  const tail = removal.removed
-    ? `Removed the stored credential: the loops cannot read ${name} from now until the PR merges and they restart.`
-    : "No stored credential to remove.";
-  return { tone: "warn", text: `${lead} ${tail}`, ...url };
 }
 
 /** What a Doppler disconnect says: the PR alone, there is no token. */
@@ -338,7 +362,7 @@ export function dopplerDisconnectNotice(result: ProposeProjectResult | null, fai
     case "reused":
       return { tone: "warn", text: "The PR taking Doppler out is already open: the loops stop running under it once it merges and they restart.", url: result.pr.url };
     case "refused":
-      if (result.why.startsWith("nothing to change")) return { tone: "good", text: "Doppler is already out of the project config." };
+      if (result.why.startsWith(NOTHING_TO_CHANGE)) return { tone: "good", text: "Doppler is already out of the project config." };
       return { tone: "bad", text: `The PR taking Doppler out was refused: ${result.why}` };
     case "pr-failed":
       return { tone: "warn", text: `The branch may be pushed, but the PR taking Doppler out was not opened: ${result.why}` };

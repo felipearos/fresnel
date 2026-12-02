@@ -18,7 +18,7 @@
  * ignores each. The view logic is in `onboarding-model.ts`.
  */
 import { CheckCircle2, ChevronRight, Loader2, TriangleAlert } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -100,6 +100,16 @@ export function TrackerConnect({
   const picks = useRef(0);
   // Each Connect's turn: a new tracker, token or Change makes an answer still on its way stale.
   const connects = useRef(0);
+  // Gone means every answer is stale: setup swaps this form out when the
+  // operator picks another card, and a Connect or pick still on its way must
+  // not call onSaved or onDraft into the choice that replaced it.
+  useEffect(
+    () => () => {
+      connects.current += 1;
+      picks.current += 1;
+    },
+    [],
+  );
 
   // A new tracker or token invalidates what was connected; a pick from the
   // connected lists (team, states, scope) is config, not credential, and keeps it.
@@ -205,170 +215,170 @@ export function TrackerConnect({
 
   return (
     <div className="grid content-start gap-3">
-        {connected ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2 border px-3 py-2 text-sm">
-              <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
-              <span>
-                {name} · {ok.user}
-                {ok.workspace ? (
-                  <>
-                    {" "}
-                    in <span className="font-medium">{ok.workspace}</span>
-                  </>
-                ) : null}
-              </span>
-              <span className="text-xs text-muted-foreground">· key saved on this machine</span>
-              <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={disconnect}>
-                Change
-              </Button>
-            </div>
+      {connected ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2 border px-3 py-2 text-sm">
+            <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
+            <span>
+              {name} · {ok.user}
+              {ok.workspace ? (
+                <>
+                  {" "}
+                  in <span className="font-medium">{ok.workspace}</span>
+                </>
+              ) : null}
+            </span>
+            <span className="text-xs text-muted-foreground">· key saved on this machine</span>
+            <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={disconnect}>
+              Change
+            </Button>
+          </div>
 
-            <div className="grid gap-1.5">
-              <Label htmlFor="tracker-key">{kind === "linear" ? "Team" : "Project"}</Label>
-              {/* Radix forbids an empty item, so "" (nothing picked yet) shows the placeholder instead of an option. */}
-              <Select value={draft.key} onValueChange={(key) => void pick({ ...draft, key, claimed: "", done: "" })}>
-                <SelectTrigger id="tracker-key" className="w-full">
-                  <SelectValue placeholder={`Pick a ${noun}…`} />
-                </SelectTrigger>
-                <SelectContent>
-                  {ok.options.map((option) => (
-                    <SelectItem key={option.key} value={option.key}>
-                      {option.key} — {option.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {ok.options.length === 1 && draft.key === ok.options[0]!.key && (
-                <p className="text-xs text-muted-foreground">The only {noun} this key can see, so it was picked for you.</p>
-              )}
-              {pickFailure !== null && <p className="text-xs text-destructive">Couldn't read this {noun}'s states: {pickFailure}</p>}
-            </div>
-
-            {busy === "states" ? (
-              <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 aria-hidden className="size-3.5 animate-spin" />
-                Reading the {noun}'s states…
-              </p>
-            ) : (
-              draft.key !== "" &&
-              ok.states !== undefined && (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  {(["claimed", "done"] as const).map((which) => (
-                    <div key={which} className="grid gap-1.5">
-                      <Label htmlFor={`tracker-${which}`}>{which === "claimed" ? "Claimed moves to" : "Finished moves to"}</Label>
-                      <Select value={draft[which]} onValueChange={(state) => change({ [which]: state })}>
-                        <SelectTrigger id={`tracker-${which}`} className="w-full">
-                          <SelectValue placeholder="Pick a state…" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {ok.states!.map((state) => (
-                            <SelectItem key={state} value={state}>
-                              {state}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ))}
-                </div>
-              )
+          <div className="grid gap-1.5">
+            <Label htmlFor="tracker-key">{kind === "linear" ? "Team" : "Project"}</Label>
+            {/* Radix forbids an empty item, so "" (nothing picked yet) shows the placeholder instead of an option. */}
+            <Select value={draft.key} onValueChange={(key) => void pick({ ...draft, key, claimed: "", done: "" })}>
+              <SelectTrigger id="tracker-key" className="w-full">
+                <SelectValue placeholder={`Pick a ${noun}…`} />
+              </SelectTrigger>
+              <SelectContent>
+                {ok.options.map((option) => (
+                  <SelectItem key={option.key} value={option.key}>
+                    {option.key} — {option.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {ok.options.length === 1 && draft.key === ok.options[0]!.key && (
+              <p className="text-xs text-muted-foreground">The only {noun} this key can see, so it was picked for you.</p>
             )}
+            {pickFailure !== null && <p className="text-xs text-destructive">Couldn't read this {noun}'s states: {pickFailure}</p>}
+          </div>
 
-            <Collapsible defaultOpen={draft.scopeLabel !== ""}>
-              <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-                Scope label (optional)
-              </CollapsibleTrigger>
-              <CollapsibleContent className="mt-2 grid gap-1.5">
-                <Label htmlFor="tracker-scope" className="sr-only">
-                  Scope label
-                </Label>
+          {busy === "states" ? (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 aria-hidden className="size-3.5 animate-spin" />
+              Reading the {noun}'s states…
+            </p>
+          ) : (
+            draft.key !== "" &&
+            ok.states !== undefined && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {(["claimed", "done"] as const).map((which) => (
+                  <div key={which} className="grid gap-1.5">
+                    <Label htmlFor={`tracker-${which}`}>{which === "claimed" ? "Claimed moves to" : "Finished moves to"}</Label>
+                    <Select value={draft[which]} onValueChange={(state) => change({ [which]: state })}>
+                      <SelectTrigger id={`tracker-${which}`} className="w-full">
+                        <SelectValue placeholder="Pick a state…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ok.states!.map((state) => (
+                          <SelectItem key={state} value={state}>
+                            {state}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
+              </div>
+            )
+          )}
+
+          <Collapsible defaultOpen={draft.scopeLabel !== ""}>
+            <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+              <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+              Scope label (optional)
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2 grid gap-1.5">
+              <Label htmlFor="tracker-scope" className="sr-only">
+                Scope label
+              </Label>
+              <Input
+                id="tracker-scope"
+                className="font-mono"
+                value={draft.scopeLabel}
+                list="tracker-labels"
+                onChange={(event) => change({ scopeLabel: event.target.value })}
+              />
+              <datalist id="tracker-labels">
+                {(ok.labels ?? []).map((label) => (
+                  <option key={label} value={label} />
+                ))}
+              </datalist>
+              <p className="text-xs text-muted-foreground">
+                When the {noun} holds other repositories' tickets too, only those carrying this label are this project's.
+              </p>
+            </CollapsibleContent>
+          </Collapsible>
+        </>
+      ) : (
+        <>
+          {kind === "linear" ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="tracker-api-key">Linear API key</Label>
+              <div className="flex gap-2">
                 <Input
-                  id="tracker-scope"
+                  id="tracker-api-key"
+                  type="password"
+                  autoComplete="off"
                   className="font-mono"
-                  value={draft.scopeLabel}
-                  list="tracker-labels"
-                  onChange={(event) => change({ scopeLabel: event.target.value })}
+                  value={draft.apiKey}
+                  onChange={(event) => change({ apiKey: event.target.value, key: "" })}
                 />
-                <datalist id="tracker-labels">
-                  {(ok.labels ?? []).map((label) => (
-                    <option key={label} value={label} />
-                  ))}
-                </datalist>
-                <p className="text-xs text-muted-foreground">
-                  When the {noun} holds other repositories' tickets too, only those carrying this label are this project's.
-                </p>
-              </CollapsibleContent>
-            </Collapsible>
-          </>
-        ) : (
-          <>
-            {kind === "linear" ? (
-              <div className="grid gap-1.5">
-                <Label htmlFor="tracker-api-key">Linear API key</Label>
-                <div className="flex gap-2">
+                <ConnectButton busy={busy === "connect"} disabled={busy !== null || connectRequest(draft) === null} onClick={() => void connect()} />
+              </div>
+              <p className="text-xs text-muted-foreground">A personal key from Linear's Settings → API. Stored on this machine only, never in the repo.</p>
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="tracker-site">Jira site</Label>
+                  <Input id="tracker-site" className="font-mono" placeholder="acme.atlassian.net" value={draft.site} onChange={(event) => change({ site: event.target.value, key: "" })} />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="tracker-email">Account email</Label>
+                  <Input id="tracker-email" value={draft.email} onChange={(event) => change({ email: event.target.value, key: "" })} />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="tracker-token">API token</Label>
                   <Input
-                    id="tracker-api-key"
+                    id="tracker-token"
                     type="password"
                     autoComplete="off"
                     className="font-mono"
-                    value={draft.apiKey}
-                    onChange={(event) => change({ apiKey: event.target.value, key: "" })}
+                    value={draft.apiToken}
+                    onChange={(event) => change({ apiToken: event.target.value, key: "" })}
                   />
-                  <ConnectButton busy={busy === "connect"} disabled={busy !== null || connectRequest(draft) === null} onClick={() => void connect()} />
                 </div>
-                <p className="text-xs text-muted-foreground">A personal key from Linear's Settings → API. Stored on this machine only, never in the repo.</p>
               </div>
-            ) : (
-              <>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="tracker-site">Jira site</Label>
-                    <Input id="tracker-site" className="font-mono" placeholder="acme.atlassian.net" value={draft.site} onChange={(event) => change({ site: event.target.value, key: "" })} />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="tracker-email">Account email</Label>
-                    <Input id="tracker-email" value={draft.email} onChange={(event) => change({ email: event.target.value, key: "" })} />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="tracker-token">API token</Label>
-                    <Input
-                      id="tracker-token"
-                      type="password"
-                      autoComplete="off"
-                      className="font-mono"
-                      value={draft.apiToken}
-                      onChange={(event) => change({ apiToken: event.target.value, key: "" })}
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <ConnectButton busy={busy === "connect"} disabled={busy !== null || connectRequest(draft) === null} onClick={() => void connect()} />
-                  <span className="text-xs text-muted-foreground">The token is stored on this machine only, never in the repo.</span>
-                </div>
-              </>
-            )}
-
-            {report !== null && !report.ok && (
-              <Alert variant="destructive">
-                <AlertTitle>{name} did not accept this</AlertTitle>
-                <AlertDescription>{report.message}</AlertDescription>
-              </Alert>
-            )}
-          </>
-        )}
-
-        {failure !== null && (
-          <Alert variant="destructive">
-            <AlertTitle>The connector could not finish</AlertTitle>
-            <AlertDescription className="whitespace-pre-wrap break-words">
-              <div>
-                <CommandNotice error={failure} />
+              <div className="flex flex-wrap items-center gap-2">
+                <ConnectButton busy={busy === "connect"} disabled={busy !== null || connectRequest(draft) === null} onClick={() => void connect()} />
+                <span className="text-xs text-muted-foreground">The token is stored on this machine only, never in the repo.</span>
               </div>
-            </AlertDescription>
-          </Alert>
-        )}
+            </>
+          )}
+
+          {report !== null && !report.ok && (
+            <Alert variant="destructive">
+              <AlertTitle>{name} did not accept this</AlertTitle>
+              <AlertDescription>{report.message}</AlertDescription>
+            </Alert>
+          )}
+        </>
+      )}
+
+      {failure !== null && (
+        <Alert variant="destructive">
+          <AlertTitle>The connector could not finish</AlertTitle>
+          <AlertDescription className="whitespace-pre-wrap break-words">
+            <div>
+              <CommandNotice error={failure} />
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
     </div>
   );
 }

@@ -1218,6 +1218,35 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(Object.keys(replaced)).toEqual(Object.keys(JSON.parse(added)));
   });
 
+  it("editConnectors merges a tracker of the same kind, keeping hand-set keys and states", () => {
+    const handSet = {
+      kind: "linear",
+      team: "AND",
+      workspace: "exampleorg",
+      scopeLabel: "acme-scope",
+      states: { claimed: "In Progress", done: "Done", review: "In Review", canceled: "Canceled" },
+    };
+    const text = `${JSON.stringify({ ...LOGGD, tracker: handSet }, null, 2)}\n`;
+    const merged = JSON.parse(editConnectors(text, { tracker: { kind: "linear", team: "OPS", workspace: "exampleorg", states: { claimed: "Doing", done: "Shipped" } } }));
+    expect(merged.tracker).toEqual({
+      kind: "linear",
+      team: "OPS",
+      workspace: "exampleorg",
+      scopeLabel: "acme-scope",
+      states: { claimed: "Doing", done: "Shipped", review: "In Review", canceled: "Canceled" },
+    });
+    // No states in either block: none appear.
+    const bare = `${JSON.stringify({ ...LOGGD, tracker: { kind: "linear", team: "AND", workspace: "exampleorg" } }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(bare, { tracker: { kind: "linear", team: "OPS", workspace: "exampleorg" } })).tracker).toEqual({
+      kind: "linear",
+      team: "OPS",
+      workspace: "exampleorg",
+    });
+    // Another kind is a new tracker: the hand-set keys go with the old one.
+    const jira = { kind: "jira", site: "example.atlassian.net", project: "OA" };
+    expect(JSON.parse(editConnectors(text, { tracker: jira })).tracker).toEqual(jira);
+  });
+
   it("editConnectors removes the tracker block on null, falling back to GitHub issues", () => {
     const withTracker = `${JSON.stringify({ ...LOGGD, tracker: { kind: "linear", team: "AND", workspace: "exampleorg" } }, null, 2)}\n`;
     const removed = editConnectors(withTracker, { tracker: null });

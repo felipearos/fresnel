@@ -9,13 +9,16 @@
  * project setup draws (`connector-forms.tsx`): Linear and Jira store their
  * credential on Connect, then open the setup PR writing the tracker block;
  * Doppler opens the PR writing the secrets runner. Their Disconnect opens the
- * PR taking the block back out and, for Linear and Jira, removes the stored
- * credential only once that PR is open. Every decision is in
+ * PR taking the block back out; for Linear and Jira the stored credential
+ * stays while the loops may still read it, and is removed by a Disconnect
+ * once the base branch reads no Linear or Jira tracker. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *
- * A token lives in its form's state only: it is cleared after a successful
- * save and when the dialog closes, and never drawn back into the page except
- * as the password input's value.
+ * A token lives in its form's state only, never drawn back into the page
+ * except as the password input's value. Sentry's is cleared after a
+ * successful save; a Linear or Jira token stays in the form's draft until the
+ * dialog closes, since a team pick re-tests with it, and is sent nowhere but
+ * the tracker test and save routes.
  */
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
@@ -44,8 +47,9 @@ import {
   dopplerConnectBody,
   dopplerDisconnectNotice,
   trackerConnectBody,
+  trackerCredentialFree,
   trackerDisconnectNotice,
-  trackerTakenOut,
+  configSettled,
   SENTINEL_DISCONNECT_BODY,
   addedCount,
   afterSave,
@@ -300,7 +304,7 @@ function TrackerAdd({ kind, name, onBack, onChanged }: { kind: "linear" | "jira"
       return;
     }
     setNotice(configNotice(name, result.value, { stored: true }));
-    if (result.value.outcome !== "refused" || result.value.why.startsWith("nothing to change")) setDone(true);
+    if (configSettled(result.value)) setDone(true);
     onChanged();
   };
 
@@ -340,7 +344,7 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
       return;
     }
     setNotice(configNotice("Doppler", result.value, { stored: false }));
-    if (result.value.outcome !== "refused" || result.value.why.startsWith("nothing to change")) setDone(true);
+    if (configSettled(result.value)) setDone(true);
     onChanged();
   };
 
@@ -371,8 +375,8 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
 /** What the inline confirm asks before each Disconnect. */
 const CONFIRM: Record<string, string> = {
   sentry: "Remove the token and switch the sentinel off?",
-  linear: "Open the PR taking Linear out and remove its stored key?",
-  jira: "Open the PR taking Jira out and remove its stored token?",
+  linear: "Open the PR taking Linear out?",
+  jira: "Open the PR taking Jira out?",
   doppler: "Open the PR taking Doppler out of the project config?",
 };
 
@@ -380,9 +384,10 @@ const CONFIRM: Record<string, string> = {
  * A connected card's Disconnect, confirmed inline. Sentry: the sentinel
  * switched off and, only once that PR is opened, the stored token removed; a
  * refused switch-off keeps the token, so an enabled sentinel never loses it.
- * Linear and Jira: the config PR taking the tracker out, then, only once it
- * is open, the stored credential removed. Doppler: the PR alone, there is no
- * token.
+ * Linear and Jira: the config PR taking the tracker out, keeping the stored
+ * credential while it is open; only when the base branch already reads no
+ * Linear or Jira tracker is the credential removed. Doppler: the PR alone,
+ * there is no token.
  */
 function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
@@ -400,7 +405,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   const tracker = async () => {
     const out = await remove.send<ProposeProjectResult>(TRACKER_DISCONNECT_BODY, {}, CONNECTOR_ROUTE);
     const result = out.ok ? out.value : null;
-    if (!trackerTakenOut(result)) {
+    if (!trackerCredentialFree(result)) {
       onNotice(trackerDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
       return;
     }
@@ -451,7 +456,7 @@ function CardRow({ card, onAdd, onChanged, onNotice }: { card: AppCard; onAdd: (
               Added
             </Badge>
           )}
-          {card.action === "added" && card.disconnectable && <Disconnect card={card} onChanged={onChanged} onNotice={onNotice} />}
+          {card.disconnectable && <Disconnect card={card} onChanged={onChanged} onNotice={onNotice} />}
           {card.action === "builtin" && (
             <Badge variant="outline" className="text-[11px]">
               Built in
@@ -482,7 +487,9 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
   const [search, setSearch] = useState("");
   const [slot, setSlot] = useState(ALL_SLOTS);
   // Which form shows in place of the cards; remounted on each open so a closed dialog keeps no token.
-  const [adding, setAdding] = useState<string | null>(null);
+  // The card's name rides along, so a form titles itself from the catalog, not a guess.
+  const [adding, setAdding] = useState<{ id: string; name: string } | null>(null);
+  const trackerKind = adding?.id === "linear" ? "linear" : adding?.id === "jira" ? "jira" : null;
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const cards = filterCards(appCards(view), search, slot);
   const chips = slotChips(view);
@@ -507,11 +514,11 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
           </DialogTitle>
           <DialogDescription>A Connector's token is stored on this host; its project settings land through a setup PR.</DialogDescription>
         </DialogHeader>
-        {adding === "sentry" ? (
+        {adding?.id === "sentry" ? (
           <SentryConnect onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding === "linear" || adding === "jira" ? (
-          <TrackerAdd key={adding} kind={adding} name={adding === "linear" ? "Linear" : "Jira"} onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding === "doppler" ? (
+        ) : adding !== null && trackerKind !== null ? (
+          <TrackerAdd key={trackerKind} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "doppler" ? (
           <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : (
           <div className="space-y-4">
@@ -532,7 +539,7 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
             ) : (
               <ul className="space-y-2">
                 {cards.map((card) => (
-                  <CardRow key={`${card.slot}/${card.id}`} card={card} onAdd={() => setAdding(card.id)} onChanged={refresh} onNotice={setNotice} />
+                  <CardRow key={`${card.slot}/${card.id}`} card={card} onAdd={() => setAdding({ id: card.id, name: card.name })} onChanged={refresh} onNotice={setNotice} />
                 ))}
               </ul>
             )}

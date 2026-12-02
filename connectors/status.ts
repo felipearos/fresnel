@@ -301,7 +301,14 @@ class Reads {
 /** A role block that is switched off reads as no block: its gate never runs. */
 const activeRole = <T extends { enabled: boolean }>(rules: T | null): T | null => (rules !== null && rules.enabled ? rules : null);
 
-const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: null, detail: `not chosen: ${detail}` });
+/**
+ * How a not-chosen Connector's detail starts: the dashboard's copy
+ * (`dashboard/contracts.ts`) tells a chosen-but-unconnected card, which it
+ * lets Disconnect, from one the config never names.
+ */
+export const NOT_CHOSEN_PREFIX = "not chosen: ";
+
+const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: null, detail: `${NOT_CHOSEN_PREFIX}${detail}` });
 
 /** A Connector that is chosen and needs one token: connected, missing or unreadable. */
 async function byToken(reads: Reads, name: string, as: string | null, connected: string, missing: string): Promise<Judgement> {

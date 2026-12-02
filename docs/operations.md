@@ -187,11 +187,17 @@ state a finished ticket moves to (preselected to `In Progress` and `Done` when
 the tracker has them), and an optional scope label; the `tracker` block goes
 into `.ralph/config.json` through the setup PR. On a project already set up,
 the Connectors page connects Linear or Jira the same way and opens a config PR
-(`ralph-roster/project-settings-*`) writing only the `tracker` block; its
-Disconnect opens the PR removing the block (back to GitHub issues) and then
-deletes the stored credential (`tracker/tracker.ts connect-remove --project
-<id>`). A project keeps one tracker credential, so switching between Linear
-and Jira means disconnecting the one first:
+(`ralph-roster/project-settings-*`) writing only the `tracker` block;
+reconnecting the tracker the project already reads merges onto its block, so
+a hand-set `scopeLabel`, `states.review` or `states.canceled` survives. Its
+Disconnect opens the PR removing the block (back to GitHub issues) and keeps
+the stored credential while that PR is open, since running loops still read
+the tracker: once it merges, restart the loops and Disconnect again, and with
+the base branch already off Linear and Jira it deletes the credential
+(`tracker/tracker.ts connect-remove --project <id>`). A chosen card whose
+credential is missing offers Disconnect as well as Add. A project keeps one
+tracker credential, so switching between Linear and Jira means disconnecting
+the one first:
 
 ```json
 "tracker": { "kind": "linear", "team": "AND", "workspace": "exampleorg", "scopeLabel": "acme-backoffice" }
@@ -2680,8 +2686,10 @@ setup form's own tracker form (the credential stored on Connect), then open
 the config PR writing the `tracker` block (`POST /api/settings/connector`);
 Doppler connects through the host's `doppler login`, never a pasted token, and
 opens the PR writing the `secrets` runner. Their Disconnect opens the PR
-taking the block out and, for Linear and Jira, then removes the stored
-credential (`POST /api/setup/tracker/remove`). A credential stored before
+taking the block out; for Linear and Jira the stored credential stays while
+the loops may still read it, and a Disconnect once the base branch reads no
+Linear or Jira tracker removes it (`POST /api/setup/tracker/remove`). A card
+the config chooses but that is not connected shows Disconnect beside Add. A credential stored before
 #161 keeps working: it is the same file. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.

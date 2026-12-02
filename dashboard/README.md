@@ -379,7 +379,10 @@ the fix. Loops & merging groups what runs before a loop opens its PR (the
 gates, as chips with an editor behind **Edit**) and before it merges: **Wait
 for CI checks**, a tick list of the checks the base branch reported, or
 **Merge when the gates pass**, which is the acknowledgement an empty
-`requiredChecks` needs. Linear and Jira **Connect** in one step (tested, then
+`requiredChecks` needs. Tracker and Secrets are lists of connector cards
+(`ui/setup-connectors.tsx`); the chosen card opens the same form the Add
+connector modal draws (`ui/connector-forms.tsx`), and Local is shown, never
+chosen. Linear and Jira **Connect** in one step (tested, then
 the token saved on this host); a single team or project is picked for you.
 Secrets offers the root's dotenv files, marked by whether git ignores them, or
 Doppler, through the host's own `doppler login`. The candidate is checked a
@@ -593,9 +596,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
   credential on Connect, then open the setup PR writing the tracker block;
   Doppler opens the PR writing the secrets runner. Disconnect opens the PR
-  taking the block out (`{ tracker: null }` or `{ secrets: { runner: "none" } }`)
-  and, for Linear and Jira, removes the stored credential only once that PR is
-  opened or already open, so a refused PR keeps it.
+  taking the block out (`{ tracker: null }` or `{ secrets: { runner: "none" } }`).
+  For Linear and Jira an opened or already open PR keeps the stored
+  credential, since running loops still read the tracker until it merges and
+  they restart; only when that PR is refused as nothing to change (the base
+  branch reads no Linear or Jira tracker) does Disconnect remove the
+  credential. Any other refusal or failure keeps it. A chosen card that is not
+  connected (credential missing, Doppler signed out) shows Disconnect beside
+  Add.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
