@@ -2012,7 +2012,16 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
   engine, replaying the day with the operator's command log applied, and
   `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
-  History (from the replayed log) and its checkout. The crew
+  History (from the replayed log) and its checkout. After it comes
+  `new-docs` (#104, `onboarding.ts`), a project not set up yet: it runs no
+  loops and reads `needs-setup`, its health the live not-set-up answer,
+  until its setup, and from then on the crew engine runs it from a small
+  `CrewSpec`, simulated from the setup time; a project the operator adds
+  joins the rail after it the same way. The world's edit log (add, start and
+  remove agent, add project, setup) is replayed like the commands: an added
+  coder is pending until Start, then joins its project's shared backlog on a
+  random stream of its own, and a removed one drops the ticket it held back
+  on the ready set, the history before the edit unchanged. The crew
   engine caps the lists a long visit would grow (finished watches, sentinel
   rows, a CI case's evidence, each loop's notifications, the frontier's
   merged PRs), so a poll of the busy project stays small, and a read
@@ -2033,7 +2042,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   parser, and on `legacy-portal` it joins the command log at the current
   simulated instant and is answered from the replay in the route's own
   result shape; on any other project it is answered `refused`, saying
-  controls act on legacy-portal, and recorded nowhere. Every other route
+  controls act on legacy-portal, and recorded nowhere. It answers the
+  roster and onboarding writes (#104) too: Add agent (`POST /api/agents`,
+  then its pending card, preflight and `POST /api/agents/start`) and Delete
+  agent on a crew project or one set up in the demo (coders only; `tiny-cli`
+  and `legacy-portal` keep their crews), Add project with what its dialog
+  reads (sources, GitHub repos, a folder picker that picks nothing), and the
+  setup form with its tracker and secrets connectors: each write joins the
+  edit log, and what the live flow does through a PR (the roster PR, the
+  setup PR) reads as merged at once. Every other route
   is refused with `501 NotInDemo`. `index.html` loads `boot.ts` before
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
@@ -2042,8 +2059,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
   world's origin is kept in `localStorage` `software-factory.demo`, with the
-  operator's commands beside it (500 at most, since every read replays
-  them: past that a command is refused until **Reset demo**; a malformed
+  operator's commands and edits beside it (500 of each at most, since every
+  read replays them: past that a write is refused until **Reset demo**; a malformed
   entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
   the future or one older than a day starts a fresh world with no commands,
@@ -2060,7 +2077,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   aggregate, `router.test.ts` drives the router with an injected clock and
   store, `router-controls.test.ts` POSTs every loop control to
   `legacy-portal` as the page does and reads the effect back through the GET
-  views and History (and across a reload), `parity.test.ts` decides every route-table row once (answered or
+  views and History (and across a reload), `router-onboarding.test.ts`
+  adds, starts and removes agents and adds and sets up projects through the
+  router, `parity.test.ts` decides every route-table row once (answered or
   `NotInDemo`), so a new row fails until someone decides,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
