@@ -904,14 +904,15 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
 /**
- * A 1Password vault or item name that survives being one segment of an
- * `op://<vault>/<item>/<NAME>` reference: no `/`, `?` or `#`, no control
- * character, no leading or trailing whitespace.
+ * A 1Password vault or item name that `op read` takes as one segment of an
+ * `op://<vault>/<item>/<NAME>` reference: only letters, digits, spaces, `.`,
+ * `_` and `-` (`op read` refuses any other character, though `op item get`
+ * takes it, so such a name would load the environment and fail every named
+ * read), no leading or trailing space, and no leading `-` (`op` would take
+ * it for a flag). A name with other characters is given by its id.
  */
 const isOnePasswordName = (value: unknown): value is string =>
-  isText(value) &&
-  value.trim() === value &&
-  ![...value].some((char) => "/?#".includes(char) || char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+  typeof value === "string" && /^[A-Za-z0-9._ -]+$/.test(value) && value.trim() === value && !value.startsWith("-");
 
 /** A newline in a value that becomes one line of a report or one shell word. */
 const ONE_LINE_BREAK = /[\n\r]/;
@@ -1009,14 +1010,14 @@ export function validateProjectConfig(raw: unknown): string[] {
           );
         }
       }
-      // Joined into `op://<vault>/<item>/<NAME>`: a `/` would split a segment
-      // and a `?` start the query options; a control character or edge
-      // whitespace cannot be a name an operator meant. Inner spaces are fine.
+      // Joined into `op://<vault>/<item>/<NAME>`, which `op read` accepts only
+      // in letters, digits, spaces, `.`, `_` and `-`; any other name is given
+      // by its id. Inner spaces are fine.
       if (runner === "1password") {
         for (const key of ["vault", "item"] as const) {
           const value = secrets[key];
           if (!isOnePasswordName(value)) {
-            problems.push(`'secrets.${key}' must be a 1Password ${key} name`);
+            problems.push(`'secrets.${key}' must be a 1Password ${key} name or id (letters, digits, spaces, '.', '_' and '-')`);
           }
         }
       }

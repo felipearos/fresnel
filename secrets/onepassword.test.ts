@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { secretSourceContract } from "./contract";
-import { FIXTURE_ITEM, FIXTURE_VALUE, writeFakeOp } from "./onepassword-fixture";
+import { FIXTURE_ITEM, FIXTURE_VALUE, writeFakeOp, writeStoreOp } from "./onepassword-fixture";
 import { EXIT_UNREADABLE, EXIT_USAGE, exportRecords, main, onePasswordSource } from "./onepassword";
 import { MAX_WHY_CHARS, secretSourceFor, type ProcessRunner, type RunResult } from "./source";
 
@@ -41,6 +41,22 @@ secretSourceContract("1password, through a fake process", {
         return failed(notAField(name));
       }),
     }),
+});
+
+// The same contract through the real process path: `runProcess` spawns the
+// `op` first on PATH, a script answering from the arrangement's store.
+describe("1password secret source, the contract through a fake op on PATH", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  secretSourceContract("1password, through a fake op on PATH", {
+    kind: "1password",
+    supportsUnread: true,
+    make: (arrangement) => {
+      vi.stubEnv("PATH", `${writeStoreOp(scratchDir("ralph-store-op-"), arrangement)}:${process.env.PATH ?? ""}`);
+      return onePasswordSource({ vault: "V", item: "I" });
+    },
+  });
 });
 
 describe("1password secret source", () => {

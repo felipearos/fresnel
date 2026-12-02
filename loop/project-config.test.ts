@@ -122,11 +122,16 @@ describe("validating .ralph/config.json", () => {
     const onePassword = (secrets: object) =>
       validateProjectConfig({ ...LOGGD, secrets: { runner: "1password", vault: "Acme Vault", item: "acme secrets", withhold: [], ...secrets } });
     expect(onePassword({})).toEqual([]);
-    for (const bad of [undefined, "", "   ", "a/b", "a?b", "a#b", "a\nb", "a\0b", "a\tb", "a\u007fb", " lead", "trail "]) {
-      expect(onePassword({ vault: bad })).toContain("'secrets.vault' must be a 1Password vault name");
-      expect(onePassword({ item: bad })).toContain("'secrets.item' must be a 1Password item name");
+    for (const good of ["Acme Loops", "acme-app.v2", "kz3l4abcdxyz7", "acme_ops"]) {
+      expect(onePassword({ vault: good, item: good })).toEqual([]);
     }
-    expect(onePassword({ vault: 7 })).toContain("'secrets.vault' must be a 1Password vault name");
+    // `op read` takes only letters, digits, spaces, `.`, `_` and `-` in a
+    // segment, and a leading `-` would be a flag to `op`.
+    for (const bad of [undefined, "", "   ", "a/b", "a?b", "a#b", "a\nb", "a\0b", "a\tb", "a\u007fb", " lead", "trail ", "acme (prod)", "a:b", "-prod"]) {
+      expect(onePassword({ vault: bad })).toContain("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')");
+      expect(onePassword({ item: bad })).toContain("'secrets.item' must be a 1Password item name or id (letters, digits, spaces, '.', '_' and '-')");
+    }
+    expect(onePassword({ vault: 7 })).toContain("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')");
     expect(onePassword({ project: "p" })).toContain("unknown key 'secrets.project' for runner '1password'");
     expect(onePassword({ file: "x.env" })).toContain("unknown key 'secrets.file' for runner '1password'");
   });
@@ -540,7 +545,7 @@ describe("the exports ralph.sh evals", () => {
         exportLines(parseProjectConfig(JSON.stringify({ ...LOGGD, secrets })), "/work/acme", "acme"),
         'printf "%s|%s|%s" "$RALPH_SECRETS_RUNNER" "$RALPH_SECRETS_VAULT" "$RALPH_SECRETS_ITEM"',
       );
-    expect(scope({ runner: "1password", vault: "Acme Vault", item: "acme's secrets", withhold: [] })).toBe("1password|Acme Vault|acme's secrets");
+    expect(scope({ runner: "1password", vault: "Acme Vault", item: "acme app.v2 secrets", withhold: [] })).toBe("1password|Acme Vault|acme app.v2 secrets");
     expect(scope({ runner: "dotenv", file: "x.env", withhold: [] })).toBe("dotenv||");
     expect(scope({ runner: "none", withhold: [] })).toBe("none||");
     expect(scope(LOGGD.secrets)).toBe("doppler||");

@@ -2733,7 +2733,9 @@ monitoring, deploys, CI, chat and notifications, secrets, code review — each
 `.ralph/config.json` and what this host holds, reusing the existing readers:
 the tracker credential under `~/.config/ralph/trackers/`, the secrets runner
 (a named secret is read only to learn that it exists), the Slack plugin's
-settings, and the `gh` and `doppler` sign-ins. `unknown` means a read failed,
+settings, and the `gh`, `doppler` and `op` sign-ins (`op whoami`, then `op
+vault list` when whoami says signed out, as the 1Password desktop app's
+integration does before a command has authorised the process). `unknown` means a read failed,
 never that the Connector is absent. A project with no secrets runner reads its
 token-backed Connectors as `unknown`: their tokens ride in the loops' own
 launch environment, which the dashboard cannot see. Its **Add connector**
@@ -2749,7 +2751,9 @@ switch-off keeps the token. Linear and Jira (#161) connect through the
 setup form's own tracker form (the credential stored on Connect), then open
 the config PR writing the `tracker` block (`POST /api/settings/connector`);
 Doppler connects through the host's `doppler login`, never a pasted token, and
-opens the PR writing the `secrets` runner. Their Disconnect opens the PR
+opens the PR writing the `secrets` runner; 1Password connects the same way
+through the host's `op` sign-in (`op whoami`, `op vault list`), the vault
+picked and the item typed, and opens the same PR. Their Disconnect opens the PR
 taking the block out, naming the card clicked (`from`) so a card the base
 branch has moved past is refused instead of taking out the new tracker or
 runner; for Linear and Jira the stored credential stays while the loops may
@@ -3344,8 +3348,12 @@ It reads through the host's own `op` sign-in (`op signin`, or the desktop
 app's CLI integration), the way Doppler uses `doppler login`: no token is
 ever configured, and the dashboard's 1Password card connects by asking `op
 whoami` and `op vault list`, then takes the vault picked and the item typed.
-`vault` and `item` are names (or ids) with no `/`, `?` or `#`, since they
-become `op://<vault>/<item>/<NAME>`. The preflight requires `op` on PATH, and
+`vault` and `item` are names (or ids) of letters, digits, spaces, `.`, `_`
+and `-`, with no leading or trailing space and no leading `-`, since they
+become `op://<vault>/<item>/<NAME>` and `op read` accepts nothing else in a
+segment; a vault or item whose name has other characters (`acme (prod)`) is
+given by its id. A whoami that says signed out while `op vault list`
+answers is the desktop app's integration, and connects with no account named. The preflight requires `op` on PATH, and
 `ralph.sh` exports `RALPH_SECRETS_VAULT` and `RALPH_SECRETS_ITEM`.
 
 Every child runs under `secrets/onepassword-run.sh <vault> <item> --`, which

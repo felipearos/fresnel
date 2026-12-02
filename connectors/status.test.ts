@@ -23,7 +23,8 @@ interface Fakes {
   secrets?: Record<string, SecretRead>;
   gh?: RunResult | Error;
   doppler?: RunResult;
-  op?: RunResult;
+  /** One answer for every op command, or one per argv. */
+  op?: RunResult | ((argv: string[]) => RunResult);
   workflows?: string[] | Error;
   fragment?: string;
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
@@ -78,7 +79,10 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][]; sourceEn
         if (gh instanceof Error) throw gh;
         return gh;
       }
-      if (argv[0] === "op") return fakes.op ?? { code: 1, stdout: "", stderr: "op: not found", timedOut: false };
+      if (argv[0] === "op") {
+        if (typeof fakes.op === "function") return fakes.op(argv);
+        return fakes.op ?? { code: 1, stdout: "", stderr: "op: not found", timedOut: false };
+      }
       return fakes.doppler ?? { code: 1, stdout: "", stderr: "doppler: not found", timedOut: false };
     },
     listWorkflows: () => {
@@ -524,6 +528,28 @@ describe("connectorStatuses", () => {
       expect(find(report, "1password").detail).toBe("the project's secrets come from 1Password (acme-vault/acme-app) and op is signed in");
       expect(fake.calls.filter((argv) => argv[0] === "op")).toEqual([["op", "whoami", "--format", "json"]]);
       expect(find(report, "doppler").state).toBe("not-connected");
+    });
+
+    it("connects 1Password through the desktop app when whoami says signed out but the vault list answers", async () => {
+      const signedOut = { code: 1, stdout: "", stderr: "[ERROR] account is not signed in", timedOut: false };
+      const fake = deps({
+        config: onePassword,
+        op: (argv) => (argv[1] === "vault" ? ok(JSON.stringify([{ id: "v1", name: "acme-vault" }])) : signedOut),
+      });
+      const report = await connectorStatuses({ root: ROOT }, fake);
+      expect(find(report, "1password")).toMatchObject({ state: "connected", as: null });
+      expect(find(report, "1password").detail).toBe("the project's secrets come from 1Password (acme-vault/acme-app) and op answers through the desktop app");
+      expect(fake.calls.filter((argv) => argv[0] === "op")).toEqual([
+        ["op", "whoami", "--format", "json"],
+        ["op", "vault", "list", "--format", "json"],
+      ]);
+      // Both refused: still signed out, and nothing else is asked.
+      const neither = deps({ config: onePassword, op: signedOut });
+      expect(find(await connectorStatuses({ root: ROOT }, neither), "1password").state).toBe("not-connected");
+      expect(neither.calls.filter((argv) => argv[0] === "op")).toEqual([
+        ["op", "whoami", "--format", "json"],
+        ["op", "vault", "list", "--format", "json"],
+      ]);
     });
 
     it("reads a signed-out op as not connected, any other failure and bad JSON as unknown", async () => {

@@ -765,16 +765,15 @@ const SECRETS_RUNNER_KEYS: Record<string, readonly string[]> = {
 };
 
 /**
- * A 1Password vault or item name that fits one segment of an
- * `op://<vault>/<item>/<NAME>` reference: non-empty, no `/`, `?` or `#`, no
- * control character, no leading or trailing whitespace. The harness's own
- * rule (`isOnePasswordName` in `loop/project-config.ts`), copied because the
- * dashboard never imports ralph TypeScript.
+ * A 1Password vault or item name that `op read` takes as one segment of an
+ * `op://<vault>/<item>/<NAME>` reference: non-empty, only letters, digits,
+ * spaces, `.`, `_` and `-`, no leading or trailing space, no leading `-` (a
+ * flag to `op`); a name with other characters is given by its id. The
+ * harness's own rule (`isOnePasswordName` in `loop/project-config.ts`),
+ * copied because the dashboard never imports ralph TypeScript.
  */
 const isOnePasswordName = (value: string): boolean =>
-  value.trim() !== "" &&
-  value.trim() === value &&
-  ![...value].some((char) => "/?#".includes(char) || char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+  /^[A-Za-z0-9._ -]+$/.test(value) && value.trim() === value && !value.startsWith("-");
 
 /**
  * The shape of a Connectors edit (`POST /api/settings/connector`, #161), and
@@ -825,7 +824,7 @@ export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
   if (runner === "dotenv") return { secrets: { runner, file: secrets.file as string } };
   if (runner === "1password") {
     for (const key of own) {
-      if (!isOnePasswordName(secrets[key] as string)) throw invalid(`'secrets.${key}' must be a 1Password ${key} name`);
+      if (!isOnePasswordName(secrets[key] as string)) throw invalid(`'secrets.${key}' must be a 1Password ${key} name or id (letters, digits, spaces, '.', '_' and '-')`);
     }
     return { secrets: { runner, vault: secrets.vault as string, item: secrets.item as string } };
   }

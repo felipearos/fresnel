@@ -81,10 +81,10 @@ describe("where a problem belongs, in plain words", () => {
     expect(problemText("'.ralph/plan.md' is ignored by .gitignore:3 ('plan.md'), so setup could not commit it; un-ignore it on main first")).toBe(
       ".ralph/plan.md is git-ignored (.gitignore:3), so setup can't commit it. Un-ignore it on main first.",
     );
-    expect(problemText("'secrets.vault' must be a 1Password vault name")).toBe("Pick the 1Password vault.");
-    expect(problemText("'secrets.item' must be a 1Password item name")).toBe("Name the 1Password item.");
-    expect(problemSection("'secrets.vault' must be a 1Password vault name")).toBe("secrets");
-    expect(problemSection("'secrets.item' must be a 1Password item name")).toBe("secrets");
+    expect(problemText("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("Pick the 1Password vault.");
+    expect(problemText("'secrets.item' must be a 1Password item name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("Name the 1Password item.");
+    expect(problemSection("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("secrets");
+    expect(problemSection("'secrets.item' must be a 1Password item name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("secrets");
     expect(problemText("something new")).toBe("something new");
   });
 });

@@ -158,8 +158,8 @@ const PLAIN: readonly [RegExp, (...groups: string[]) => string][] = [
   [/^'gates\.([^']+)' must be a one-line command$/, (name) => `Gate ${name} needs a one-line command.`],
   [/^gate name '([^']+)' must be lowercase kebab-case$/, (name) => `Gate name ${name} must be lowercase-with-dashes.`],
   [/^'secrets\.file' must be the path of the dotenv file$/, () => "Name the dotenv file."],
-  [/^'secrets\.vault' must be a 1Password vault name$/, () => "Pick the 1Password vault."],
-  [/^'secrets\.item' must be a 1Password item name$/, () => "Name the 1Password item."],
+  [/^'secrets\.vault' must be a 1Password vault name or id \(letters, digits, spaces, '\.', '_' and '-'\)$/, () => "Pick the 1Password vault."],
+  [/^'secrets\.item' must be a 1Password item name or id \(letters, digits, spaces, '\.', '_' and '-'\)$/, () => "Name the 1Password item."],
   [
     /^'(.+)' is ignored by (.+):(\d+) \('(.+)'\), so setup could not commit it; un-ignore it on (.+) first$/,
     (path, source, line, _pattern, base) => `${path} is git-ignored (${source}:${line}), so setup can't commit it. Un-ignore it on ${base} first.`,

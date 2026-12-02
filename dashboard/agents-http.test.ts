@@ -1941,6 +1941,14 @@ describe("the connectors config (#161)", () => {
     expect(prCreates(m)[0]![prCreates(m)[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: secrets → 1Password");
   });
 
+  it("takes a 1Password name or id that op read accepts as one op:// segment", async () => {
+    for (const [vault, item] of [["Acme Loops", "acme-app.v2"], ["kz3l4abcdxyz7", "acme_ops"]] as const) {
+      const m = machine();
+      const result = (await (await post(m, PATH, { secrets: { runner: "1password", vault, item } })).json()) as ProposeProjectResult;
+      expect(result.outcome).toBe("proposed");
+    }
+  });
+
   it("disconnects 1Password from a 1Password base", async () => {
     const m = machine(CONFIG.loops, { secrets: { runner: "1password", vault: "Acme", item: "dev", withhold: [] } });
     const result = (await (await post(m, PATH, { secrets: { runner: "none" }, from: "1password" })).json()) as ProposeProjectResult;
@@ -2053,6 +2061,10 @@ describe("the connectors config (#161)", () => {
       { secrets: { runner: "1password", vault: "Acme/Shared", item: "dev" } },
       { secrets: { runner: "1password", vault: " Acme", item: "dev" } },
       { secrets: { runner: "1password", vault: "Acme", item: "" } },
+      // `op read` refuses these in a segment; `-prod` would be a flag to op.
+      { secrets: { runner: "1password", vault: "acme (prod)", item: "dev" } },
+      { secrets: { runner: "1password", vault: "Acme", item: "a:b" } },
+      { secrets: { runner: "1password", vault: "-prod", item: "dev" } },
       { secrets: { runner: "1password", vault: "Acme", item: "dev" }, from: "1password" },
       { tracker: LINEAR, from: "linear" },
       { tracker: null, from: "doppler" },

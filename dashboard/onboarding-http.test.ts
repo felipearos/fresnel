@@ -152,13 +152,20 @@ function machine(
   );
   chmodSync(join(bin, "doppler"), 0o755);
   // A fake 1Password CLI, signed in until `op-signed-out` exists; it answers
-  // whoami and vault list and nothing else.
+  // whoami and vault list and nothing else. With `op-desktop-app`, whoami
+  // says signed out while vault list answers, as the desktop app's
+  // integration does before a command has authorised the process. Every
+  // call is logged to `op-calls`, one line each.
   const opOut = join(root, "op-signed-out");
+  const opDesktop = join(root, "op-desktop-app");
+  const opCalls = join(root, "op-calls");
   writeFileSync(
     join(bin, "op"),
     [
       "#!/usr/bin/env bash",
+      `echo "$*" >> ${JSON.stringify(opCalls)}`,
       `if [ -e ${JSON.stringify(opOut)} ]; then echo "[ERROR] 2026/12/02 10:00:00 account is not signed in" >&2; exit 1; fi`,
+      `if [ -e ${JSON.stringify(opDesktop)} ] && [ "$1" = whoami ]; then echo "[ERROR] 2026/12/02 10:00:00 account is not signed in" >&2; exit 1; fi`,
       'case "$1 $2" in',
       "  'whoami --format') echo '{\"email\":\"operator@example.org\",\"url\":\"example.1password.com\"}' ;;",
       "  'vault list') echo '[{\"id\":\"v1\",\"name\":\"Widget\"},{\"id\":\"v2\",\"name\":\"Shared\"}]' ;;",
@@ -329,8 +336,10 @@ function machine(
   /** Sign the fake Doppler CLI out, or back in. */
   const dopplerSignedIn = (signedIn: boolean): void => (signedIn ? rmSync(dopplerOut, { force: true }) : writeFileSync(dopplerOut, ""));
   const opSignedIn = (signedIn: boolean): void => (signedIn ? rmSync(opOut, { force: true }) : writeFileSync(opOut, ""));
+  const opDesktopApp = (): void => writeFileSync(opDesktop, "");
+  const opCallLog = (): string[] => (existsSync(opCalls) ? readFileSync(opCalls, "utf8").split("\n").filter((line) => line !== "") : []);
 
-  return { root, home, origin, registry, request, ghCalls, localClone, mergeSetup, started, failNextPrCreate, ghOutage, dopplerSignedIn, opSignedIn };
+  return { root, home, origin, registry, request, ghCalls, localClone, mergeSetup, started, failNextPrCreate, ghOutage, dopplerSignedIn, opSignedIn, opDesktopApp, opCallLog };
 }
 
 describe("adding a local project", () => {
@@ -619,6 +628,15 @@ describe("setting a project up", () => {
     expect(out.body).toMatchObject({ ok: false, reason: "signed-out" });
     expect(out.body.message).toContain("run op signin");
     expect(out.body.message).toContain("account is not signed in");
+  });
+
+  it("takes the desktop app's sign-in when whoami says signed out but op lists the vaults, running no other op command", async () => {
+    const m = machine("setup-1password-desktop");
+    await m.request("POST", "/api/projects", { source: "local", path: m.localClone("widget") });
+    m.opDesktopApp();
+    const listed = await m.request("POST", "/api/p/widget/setup/secrets/test", { runner: "1password" });
+    expect(listed.body).toEqual({ ok: true, runner: "1password", account: "", vaults: ["Widget", "Shared"] });
+    expect(m.opCallLog()).toEqual(["whoami --format json", "vault list --format json"]);
   });
 
   it("shows every problem project-config finds, at once", async () => {

@@ -387,8 +387,9 @@ for CI checks**, a tick list of the checks the base branch reported, or
 connector modal draws (`ui/connector-forms.tsx`), and Local is shown, never
 chosen. Linear and Jira **Connect** in one step (tested, then
 the token saved on this host); a single team or project is picked for you.
-Secrets offers the root's dotenv files, marked by whether git ignores them, or
-Doppler, through the host's own `doppler login`. The candidate is checked a
+Secrets offers the root's dotenv files, marked by whether git ignores them,
+Doppler, through the host's own `doppler login`, or 1Password, through the
+host's own `op` sign-in (the vault picked, the item typed). The candidate is checked a
 moment after each edit by running `project-config --json` against it in a
 scratch root, and each problem shows under its section in plain words; one
 button opens the PR. While the PR is open the card follows it: opened, CI (its
@@ -555,7 +556,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok, workplace, projects, configs?, configsError? }` or `{ ok: false, reason, message }`:
   what the host's `doppler` CLI is signed in to. `{ runner: "1password" }` →
   `{ ok, account, vaults }`: who the host's `op` is signed in as and the vaults
-  it sees (`op whoami`, `op vault list`; never an item or a value, #166).
+  it sees (`op whoami`, `op vault list`; never an item or a value, #166). A
+  whoami that says signed out while the vault list answers is the desktop
+  app's integration: `ok`, with an empty `account`.
   Local only; no token crosses it.
 - `POST /api/setup/validate` — `{ config }` → `{ valid, problems }`.
 - `POST /api/setup` — `{ config }` → `{ project, branch, files, pr: { url } }`;

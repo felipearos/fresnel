@@ -832,6 +832,8 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
   /**
    * `op whoami` and `op vault list`, nothing more: the test names the
    * signed-in account and its vaults, and never asks for an item or a value.
+   * A signed-out whoami is checked against the vault list, which the desktop
+   * app's integration answers before whoami does.
    */
   const testOnePassword = async (): Promise<SecretsConnectReport> => {
     const me = await adapter.onepassword(SURFACE.onepassword.whoami);
@@ -847,9 +849,16 @@ export function createOnboarding({ adapter, registry, statusTtlMs = 15_000, now 
       // op says "account is not signed in" (or a session expired) when
       // nobody ran `op signin`; anything else is not fixed by signing in.
       const why = failureOf(me, "op whoami");
-      return /not (currently )?signed in|signin|sign in|session expired|unauthori[sz]ed|authenticat/i.test(why)
-        ? { ok: false, reason: "signed-out", message: `1Password is not signed in on this host: run op signin, then connect again. (${why})` }
-        : { ok: false, reason: "unreachable", message: `op whoami: ${why}` };
+      if (!/not (currently )?signed in|signin|sign in|session expired|unauthori[sz]ed|authenticat/i.test(why)) {
+        return { ok: false, reason: "unreachable", message: `op whoami: ${why}` };
+      }
+      // Through the desktop app's CLI integration whoami says "not signed in"
+      // until another command has authorised the process, while `op vault
+      // list` answers: a listing means op is signed in, under no named account.
+      const vaults = await adapter.onepassword(SURFACE.onepassword.vaults);
+      const names = succeeded(vaults) ? parseOpVaults(vaults.stdout) : null;
+      if (names !== null) return { ok: true, runner: "1password", account: "", vaults: names };
+      return { ok: false, reason: "signed-out", message: `1Password is not signed in on this host: run op signin, then connect again. (${why})` };
     }
     const vaults = await adapter.onepassword(SURFACE.onepassword.vaults);
     const names = succeeded(vaults) ? parseOpVaults(vaults.stdout) : null;

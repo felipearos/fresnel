@@ -579,13 +579,21 @@ export const QODO_NO_STEP = "does not mention qodo-review.ts";
 async function onePasswordCheck(reads: Reads): Promise<Judgement> {
   const secrets = reads.config.secrets;
   if (secrets.runner !== "1password") return notChosen(`the project's secrets runner is ${secrets.runner}`);
-  // whoami only: it names the signed-in account and returns no secret value.
+  // whoami (and, when it says signed out, the vault list): neither returns a secret value.
   const me = await runBounded(reads.deps.run, ["op", "whoami", "--format", "json"], OP_TIMEOUT_MS);
   if (!me.ok) {
     // op says "You are not currently signed in" (or that the session expired)
     // when nobody is signed in on this host; anything else is not fixed by
     // signing in, so it stays unknown.
     if (/not (currently )?signed in|signin|sign in|session expired|unauthori[sz]ed|authenticat/i.test(me.why)) {
+      // Through the desktop app's CLI integration whoami says "not signed
+      // in" until another command has authorised the process, while `op
+      // vault list` answers (names only, no secret value): a listing means
+      // op is signed in, under no account it names.
+      const vaults = await runBounded(reads.deps.run, ["op", "vault", "list", "--format", "json"], OP_TIMEOUT_MS);
+      if (vaults.ok) {
+        return { state: "connected", as: null, detail: `the project's secrets come from 1Password (${secrets.vault}/${secrets.item}) and op answers through the desktop app` };
+      }
       return { state: "not-connected", as: null, detail: `1Password is not signed in on this host (${me.why})` };
     }
     return { state: "unknown", as: null, detail: `op whoami failed: ${me.why}` };
