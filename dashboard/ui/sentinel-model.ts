@@ -22,7 +22,7 @@ export interface SentinelRow {
   /** The reporter's page for the issue, or null when the candidate carried none. */
   sentryUrl: string | null;
   /** The filed ticket, or null before one is filed. `href` is null where the tracker gives nowhere to link. */
-  ticket: { label: string; href: string | null } | null;
+  ticket: { label: string; href: string | null; number: number | null } | null;
   /** `regressed after #12`, or null for an issue on its first cycle. */
   regressed: string | null;
   /** `updated 3h ago`, or `updated at an unknown time`. */
@@ -77,11 +77,11 @@ const plural = (count: number, one: string, many: string): string => `${count} $
  * that is already a URL (a tracker with no short form) links to itself.
  */
 function ticketLink(issue: SentinelIssueRow, repoUrl: string | null): SentinelRow["ticket"] {
-  if (issue.ticket !== null && /^https?:\/\//.test(issue.ticket)) return { label: issue.ticket, href: issue.ticket };
+  if (issue.ticket !== null && /^https?:\/\//.test(issue.ticket)) return { label: issue.ticket, href: issue.ticket, number: null };
   if (issue.ticketNumber !== null) {
-    return { label: issue.ticket ?? issueRef(issue.ticketNumber), href: issueHref(repoUrl, issue.ticketNumber) };
+    return { label: issue.ticket ?? issueRef(issue.ticketNumber), href: issueHref(repoUrl, issue.ticketNumber), number: issue.ticketNumber };
   }
-  return issue.ticket === null ? null : { label: issue.ticket, href: null };
+  return issue.ticket === null ? null : { label: issue.ticket, href: null, number: null };
 }
 
 /** Cycle 0 is the first sighting; a later cycle names the closed ticket it came back after. */

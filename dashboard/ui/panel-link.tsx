@@ -14,6 +14,7 @@ import { ExternalLink, MousePointerClick, PanelRight } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { isPlainClick } from "./in-app-link";
+import { trackerKind } from "./issue-link";
 import type { PanelTab } from "./side-panel-model";
 
 /** Opens a ticket or PR tab in the side panel; null where the page cannot show the panel. */
@@ -23,6 +24,11 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 
 /** The modifier that opens a link out: ⌘ on a Mac, Ctrl elsewhere. */
 export const OPEN_OUT_KEY = isMac ? "⌘" : "Ctrl";
+
+const TRACKER_WORD = { github: "GitHub", linear: "Linear", jira: "Jira", local: "the tracker" } as const;
+
+/** Where the page's ticket links lead, for the menu's "Open in …". */
+export const trackerWord = (): string => TRACKER_WORD[trackerKind()];
 
 export function PanelLink({
   href,

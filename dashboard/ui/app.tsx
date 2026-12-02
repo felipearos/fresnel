@@ -141,7 +141,7 @@ import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
-import { PanelOpenerContext } from "./panel-link";
+import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
 import { openTab, PAGE_MIN_SIZE, PANEL_SIZE, type PanelTab } from "./side-panel-model";
 import {
@@ -153,7 +153,6 @@ import {
   Dot,
   StatusBadge,
   Absent,
-  RepoLink,
   RoleBadge,
   Reading,
   ageOf,
@@ -709,7 +708,7 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                           className={cn("font-mono", TONE_TINT[claim.status === "active" ? "good" : "warn"])}
                           title={claim.title ?? undefined}
                         >
-                          #{claim.issue} {claim.status}
+                          <IssueLink repoUrl={entry.repoUrl} issue={claim.issue} /> {claim.status}
                         </Badge>
                       ))}
                       {expiredClaims.length > 0 && (
@@ -1293,9 +1292,13 @@ function LoopDetail({
                               <TableCell className="font-mono text-xs whitespace-nowrap">
                                 {issue.pr !== null ? (
                                   <>
-                                    <RepoLink repoUrl={entry.repoUrl} path={`pull/${issue.pr}`}>
-                                      #{issue.pr}
-                                    </RepoLink>
+                                    {entry.repoUrl === null ? (
+                                      <>#{issue.pr}</>
+                                    ) : (
+                                      <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} where="GitHub" className="underline-offset-4 hover:underline">
+                                        #{issue.pr}
+                                      </PanelLink>
+                                    )}
                                     {issue.draft && <span className="ml-1.5 text-muted-foreground">draft</span>}
                                   </>
                                 ) : (

@@ -12,6 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Quiet } from "./label";
+import { PanelLink, trackerWord } from "./panel-link";
 import { sentinelPanel, type SentinelRow } from "./sentinel-model";
 import { useSentinelPanel } from "./use-reads";
 
@@ -40,7 +41,15 @@ function IssueLine({ row }: { row: SentinelRow }) {
       <span className="text-xs tabular-nums text-muted-foreground">{row.counts}</span>
       {row.ticket !== null && (
         <span className="font-mono text-xs">
-          {row.ticket.href !== null ? <External href={row.ticket.href}>{row.ticket.label}</External> : row.ticket.label}
+          {row.ticket.href === null ? (
+            row.ticket.label
+          ) : row.ticket.number === null ? (
+            <External href={row.ticket.href}>{row.ticket.label}</External>
+          ) : (
+            <PanelLink href={row.ticket.href} tab={{ kind: "ticket", number: row.ticket.number }} where={trackerWord()} className="underline-offset-4 hover:underline">
+              {row.ticket.label}
+            </PanelLink>
+          )}
         </span>
       )}
       {row.attempts !== null && <span className="text-xs text-status-warn">{row.attempts}</span>}

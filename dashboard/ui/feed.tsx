@@ -29,7 +29,7 @@ import {
 import { CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { RELAY_QUEUED } from "./remote-model";
-import { issueHref, issueRef } from "./issue-link";
+import { IssueLink } from "./label";
 import { useLoopHistory, useLoopNotifications, useNotifications, type Polled } from "./use-reads";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -164,13 +164,7 @@ function AlertRow({
         <span className={cn("min-w-0 flex-1 break-words", alert.read ? "text-muted-foreground" : "font-medium")}>{alert.subject}</span>
         <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           {alert.ticket !== null &&
-            (issueHref(repoUrl, alert.ticket) === null ? (
-              <span>{issueRef(alert.ticket)}</span>
-            ) : (
-              <a href={issueHref(repoUrl, alert.ticket)!} target="_blank" rel="noreferrer" className="hover:underline">
-                {issueRef(alert.ticket)}
-              </a>
-            ))}
+<IssueLink repoUrl={repoUrl} issue={alert.ticket} />}
           <span>{alert.iteration === null ? "no iteration" : `iteration ${alert.iteration}`}</span>
           <When iso={alert.at} />
         </span>

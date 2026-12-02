@@ -28,7 +28,7 @@ import { SpendPanel } from "./spend-panel";
 import { ProviderMark, Segmented, Tile } from "./usage-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
-import { issueHref, issueRef } from "./issue-link";
+import { IssueLink } from "./label";
 
 export { compactTokens, usd } from "./usage-format";
 
@@ -240,18 +240,10 @@ function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | nu
       </span>
     );
   }
-  const href = issueHref(repoUrl, task.issue);
-  return href ? (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="font-mono underline-offset-4 hover:underline"
-    >
-      {issueRef(task.issue)}
-    </a>
-  ) : (
-    <span className="font-mono">{issueRef(task.issue)}</span>
+  return (
+    <span className="font-mono">
+      <IssueLink repoUrl={repoUrl} issue={task.issue} />
+    </span>
   );
 }
 
