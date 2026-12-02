@@ -516,18 +516,33 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     expect(output(run)).not.toContain(RETRY);
     expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
 
-    // Thrown rather than answered (Buildkite unreachable for it): dropped the same way.
-    writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
-    const unreachable = async (url: string, init: RequestInit): Promise<Response> => {
-      const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
-      if (bearer === RETRY) throw new Error(`connect ECONNREFUSED for ${RETRY}`);
-      return revokedRetry(url, init);
-    };
-    const thrown = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher: unreachable }));
-    expect(thrown.code).toBe(0);
-    expect(JSON.parse(thrown.stdout).message).toContain("and was dropped");
-    expect(output(thrown)).not.toContain(RETRY);
-    expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN } });
+  });
+
+  it("keeps a carried-over retry token whose check fails on an outage, a timeout or a server error", async () => {
+    const env = scratchEnv();
+    const failures: Array<() => Promise<Response>> = [
+      async () => {
+        throw new Error(`connect ECONNREFUSED for ${RETRY}`);
+      },
+      async () => Response.json({ message: `upstream down for ${RETRY}` }, { status: 503 }),
+      async () => Response.json({ message: "slow down" }, { status: 429 }),
+    ];
+    for (const fail of failures) {
+      writeStored("acme-app", "buildkite", { token: "bkua_old_read", retryToken: RETRY }, env);
+      const fetcher = async (_url: string, init: RequestInit): Promise<Response> => {
+        const bearer = String((init.headers as Record<string, string>).Authorization ?? "").replace(/^Bearer /, "");
+        if (bearer === RETRY) return fail();
+        return Response.json({ scopes: ["read_builds", "read_build_logs", "read_artifacts"] });
+      };
+      const run = await runStore(["save", "buildkite", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher }));
+      expect(run.code).toBe(0);
+      const saved = JSON.parse(run.stdout);
+      expect(saved).toMatchObject({ saved: true });
+      expect(saved.message).toContain("the stored retry token could not be checked (");
+      expect(saved.message).toContain("and was kept");
+      expect(output(run)).not.toContain(RETRY);
+      expect(readStoredFile("acme-app", "buildkite", env)).toEqual({ kind: "ok", record: { token: TOKEN, retryToken: RETRY } });
+    }
   });
 
   it("still refuses a pasted retry token that does not pass, storing nothing", async () => {
@@ -540,7 +555,7 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     expect(existsSync(storedTokenPath("acme-app", "buildkite", env))).toBe(false);
   });
 
-  it("refuses a Slack token whose scopes leave out chat:write, and accepts one with it or with no scope header", async () => {
+  it("refuses a Slack token whose scopes leave out chat:write, and accepts one with it, with the legacy bot scope or with no scope header", async () => {
     const env = scratchEnv();
     const withScopes = (scopes: string | null) => async (): Promise<Response> =>
       Response.json({ ok: true, team: "Acme" }, scopes === null ? {} : { headers: { "x-oauth-scopes": scopes } });
@@ -552,7 +567,8 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     expect(JSON.parse(lacking.stdout).message).toBe("the token lacks the chat:write scope, so it cannot post");
     expect(existsSync(storedTokenPath("acme-app", "slack", env))).toBe(false);
 
-    for (const scopes of ["channels:read, chat:write", null]) {
+    // A legacy bot token's umbrella `bot` scope posts too.
+    for (const scopes of ["channels:read, chat:write", "bot,incoming-webhook", null]) {
       const run = await runStore(["test", "slack", "--project", "acme-app"], deps(env, { token: TOKEN, channel: "C0ACME123" }, { fetcher: withScopes(scopes) }));
       expect(run.code).toBe(0);
       expect(JSON.parse(run.stdout)).toMatchObject({ ok: true });

@@ -543,7 +543,11 @@ async function checkBuildkite(projectId: string, input: Input, deps: StoreDeps):
       }
     } catch (error) {
       if (!carried) return refused(`the retry token could not be checked: ${firstLine(error)}`);
-      dropCarried(firstLine(error));
+      // Only Buildkite refusing the token (401/403) proves it unusable. An
+      // outage, a timeout or a 5xx proves nothing, and dropping on one would
+      // cost the unattended CI doctor its retries: keep it, and say so.
+      if (/^Buildkite 40[13] /.test(firstLine(error))) dropCarried(firstLine(error));
+      else messages.push(`the stored retry token could not be checked (${hideCarried(firstLine(error))}) and was kept`);
     }
   }
   let pipeline: string | null = null;
@@ -580,7 +584,9 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
   // `auth.test` names the token's scopes in this header. Without chat:write
   // the plugin's every post fails, so the token is refused here, not at the
   // first alert. No header (a proxy, an older API) proves nothing: accept.
-  if (scopes !== null && !scopes.split(",").map((scope) => scope.trim()).includes("chat:write")) {
+  // A legacy bot token carries the umbrella `bot` scope instead, and posts.
+  const granted = scopes === null ? [] : scopes.split(",").map((scope) => scope.trim());
+  if (scopes !== null && !granted.includes("chat:write") && !granted.includes("bot")) {
     return refused("the token lacks the chat:write scope, so it cannot post");
   }
   const team = typeof body.team === "string" && body.team.trim() !== "" ? body.team.trim() : null;

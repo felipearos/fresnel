@@ -2711,10 +2711,12 @@ for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
 `save` keeps it: Sentry with the sentinel's own check (refusing one that can
 write), Vercel against the verifier's Vercel project (refused when the
 verifier does not read Vercel), Buildkite with `bk-log.ts`'s read-only and
-retry-scope checks (a stored retry token a save carries over that no longer
-passes is dropped with a note, not a refusal; a pasted one is refused), Slack
-with `auth.test` (refused when its `x-oauth-scopes` header leaves out
-`chat:write`) and a channel id. It prints one
+retry-scope checks (a stored retry token a save carries over that Buildkite
+refuses or that has the wrong scopes is dropped with a note, not a refusal;
+one whose check fails on an outage, a timeout or a 5xx is kept with a note; a
+pasted one is refused), Slack with `auth.test` (refused when its
+`x-oauth-scopes` header has neither `chat:write` nor a legacy bot token's
+`bot`) and a channel id. It prints one
 JSON line and never prints a token. When a loop starts,
 `secrets/read.ts` hands the stored token over only when the secrets manager
 answers that it has no entry: a manager entry wins, and an unreadable manager
