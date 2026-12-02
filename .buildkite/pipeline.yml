@@ -1,0 +1,35 @@
+# Required check `buildkite/software-factory`. Runs on the `software-factory`
+# queue, served by the agent in ops/buildkite on the host of the live loops.
+#
+# The commands mirror .github/workflows/ci.yml, which stays as a manual-only
+# fallback. Change one, change the other.
+#
+# The repository is public. The pipeline must keep "Build pull requests from
+# third-party forked repositories" OFF in Buildkite's GitHub settings: a fork's
+# code would otherwise run on the machine that runs the loops.
+#
+# `$$VAR` defers a variable to the job: a bare `$VAR` is interpolated at upload.
+steps:
+  - label: ":test_tube: typecheck, lint, test"
+    key: test
+    agents:
+      queue: software-factory
+    # One job at a time: the suite is sized for the whole host, and the loops'
+    # own `test` gates run beside it.
+    concurrency: 1
+    concurrency_group: software-factory/test
+    timeout_in_minutes: 20
+    command:
+      # The loops push their journal and learnings straight to main, dozens of
+      # times a day (ci.yml's old paths-ignore). Markdown no test reads cannot
+      # change the result, so such a push to main passes without the suite.
+      - |
+        if [ "$$BUILDKITE_PULL_REQUEST" = "false" ] && [ "$$BUILDKITE_BRANCH" = "main" ] \
+          && ! git diff --name-only HEAD~1 HEAD | grep -qvE '^(journal|learnings)/'; then
+          echo "journal/learnings-only push to main: nothing to test"
+          exit 0
+        fi
+        bun install --frozen-lockfile
+        bun run typecheck
+        bun run lint
+        bun run test

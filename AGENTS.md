@@ -22,9 +22,10 @@ and commit messages refer to the private repository this public one replaced on
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
 | Render a prompt | `bun models.ts --render-prompt prompt.md` | run from a project worktree |
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint and test on a
-GitHub-hosted runner. A loop's own `test` gate runs the same suite on the host
-of the live loops, so it must also pass on a loaded machine.
+CI is Buildkite (`.buildkite/pipeline.yml`, required check
+`buildkite/software-factory`): typecheck, lint and test on a local agent
+(`ops/buildkite`) on the host of the live loops, so the suite must pass on a
+loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
 
 ## Where things live
 
