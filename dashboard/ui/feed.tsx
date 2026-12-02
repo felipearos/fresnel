@@ -30,7 +30,7 @@ import { CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
-import { useLoopHistory, useLoopNotifications, useNotifications, type Polled } from "./use-reads";
+import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
 
 const TONE_TEXT: Record<Tone, string> = {
   good: "text-status-good",
@@ -68,8 +68,9 @@ function ageOf(iso: string, nowMs: number): string {
 }
 
 function When({ iso }: { iso: string }) {
+  const tf = useTimeFormat();
   return (
-    <time dateTime={iso} className="tabular-nums" title={new Date(iso).toLocaleString()}>
+    <time dateTime={iso} className="tabular-nums" title={tf.stamp(iso)}>
       {ageOf(iso, Date.now())}
     </time>
   );
