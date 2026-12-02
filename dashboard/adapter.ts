@@ -32,6 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { readCiHealth } from "./ci-health";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
+import { createIssueListCache } from "./issue-list-cache";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
 import {
   ACTOR_STAGES,
@@ -187,6 +188,20 @@ export const COMMAND_SURFACE = {
 /** How long one frontier read is served before the tracker is asked again. */
 export const FRONTIER_TTL_MS = 60_000;
 
+/** How long the open-issue list is served before it is asked again: it cost ~0.8 s of every 5 s poll. */
+export const ISSUES_TTL_MS = 20_000;
+
+/** The oldest open-issue list served, stale or through an outage, before claims show unavailable. */
+export const ISSUES_MAX_STALE_MS = 5 * 60_000;
+
+/**
+ * How long a new lease's label is read afresh on every poll until it shows:
+ * `writeClaim` stores the lease before the label, so the first read after a
+ * lease moves can miss it. Bounded, so a label that never comes (a loop off
+ * the roster, a failed write) costs a minute of uncached reads, not forever.
+ */
+export const LEASE_LABEL_WAIT_MS = 60_000;
+
 /**
  * How long one loop's observer presence is served while its stamp holds.
  * `observe.ts` derives part of presence from the clock (the five-minute
@@ -308,6 +323,12 @@ export interface RalphAdapterConfig {
    */
   frontierTtlMs?: number;
   /**
+   * How long the open-issue list behind the claims is served from memory, in
+   * milliseconds. Past it the last list is still served while one background
+   * read refreshes it (up to `ISSUES_MAX_STALE_MS`). Defaults to `ISSUES_TTL_MS`.
+   */
+  issuesTtlMs?: number;
+  /**
    * Runs the frontier, Following and PR-status reads. Tests inject a recording
    * executor; production defaults to the process executor, so wiring is unchanged.
    */
@@ -321,6 +342,12 @@ export interface RalphAdapterConfig {
 
 export interface RalphAdapter {
   read(): Promise<RuntimeSnapshot>;
+  /**
+   * An operator write (claim, release, block, …) may change labels, so the
+   * next read must not show the old label for a whole TTL. Optional: an
+   * adapter that caches nothing has nothing to drop.
+   */
+  invalidate?(): void;
 }
 
 /**
@@ -1697,7 +1724,7 @@ function pushUnique(target: string[], value: string): void {
  * Each adapter observes one project, so its frontier cache and its `gh` reads
  * are that project's: two projects never share or evict each other's census.
  */
-export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & LocalReader {
+export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & LocalReader & { invalidate(): void } {
   const cliDir = resolve(config.cliDir);
   const roots = config.roots.map((root) => resolve(root));
   const bunPath = config.bunPath ?? defaultBunPath();
@@ -1890,25 +1917,86 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const loopStateFor = (root: string) =>
     reader.read(loopStateSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } });
 
+  // One per adapter, raw values keyed by tracker kind and root: the list is
+  // narrowed per call against the roster, and a project that switches tracker
+  // never serves the other kind's list.
+  const issueLists = createIssueListCache<unknown>({
+    ttlMs: config.issuesTtlMs ?? ISSUES_TTL_MS,
+    maxStaleMs: ISSUES_MAX_STALE_MS,
+    now,
+  });
+
+  // Each root's leases as last read, so a claim a loop took on its own (no
+  // operator write to invalidate the list) is seen as soon as its lease is.
+  const leaseIds = new Map<string, ReadonlySet<string>>();
+  const leaseId = (lease: LeaseView): string => `${lease.issue}#${lease.loop}#${lease.run}#${lease.claimedAt}`;
+  // Per root, the new leases whose label the list has not shown yet, and
+  // until when to keep reading it afresh for them.
+  const labelWaits = new Map<string, { leases: readonly LeaseView[]; until: number }>();
+
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
   const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
-    const [leases, github] = await Promise.all([
+    const listFor = async (): Promise<{ key: string; issues: unknown }> => {
+      // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
+      const kind = trackerKindOf(await projectConfigFor(root).catch(() => null));
+      const key = `${kind}:${root}`;
+      const issues = await issueLists.get(key, async () => {
+        const value = await (kind !== "github"
+          ? reader.read(trackerIssuesSurface, {
+              cwd: cliDir,
+              env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
+            })
+          : reader.read(githubSurface, { cwd: root, env: baseEnv }));
+        // Checked before the cache keeps it: a malformed list is a rejected
+        // load, never a kept value that replaces a good one. The roster only
+        // filters, so an empty one checks every entry.
+        if (value !== null) narrowGithubClaims(value, []);
+        return value;
+      });
+      return { key, issues };
+    };
+    const [leases, first] = await Promise.all([
       reader.read(leasesSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } }),
-      (async () => {
-        // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
-        const kind = trackerKindOf(await projectConfigFor(root).catch(() => null));
-        const issues =
-          kind !== "github"
-            ? await reader.read(trackerIssuesSurface, {
-                cwd: cliDir,
-                env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
-              })
-            : await reader.read(githubSurface, { cwd: root, env: baseEnv });
-        // Narrowed against the roster here, outside the read: its drift throws.
-        return issues === null ? null : narrowGithubClaims(issues, roster);
-      })(),
+      listFor(),
     ]);
-    return { leases, github };
+    let list = first;
+    if (leases !== null) {
+      const ids = new Set(leases.map(leaseId));
+      const previous = leaseIds.get(root);
+      leaseIds.set(root, ids);
+      const fresh = previous === undefined ? [] : leases.filter((lease) => !previous.has(leaseId(lease)));
+      const moved = previous !== undefined && (fresh.length > 0 || previous.size !== ids.size);
+      if (fresh.length > 0) {
+        const waiting = labelWaits.get(root)?.leases.filter((lease) => ids.has(leaseId(lease))) ?? [];
+        labelWaits.set(root, { leases: [...waiting, ...fresh], until: now() + LEASE_LABEL_WAIT_MS });
+      }
+      if (moved) {
+        // A lease appeared or moved since the last read: its label was most
+        // likely written with it, and a cached list would show the claim as
+        // "leased · no label" for a whole TTL. Read the labels afresh.
+        issueLists.invalidate(list.key);
+        list = await listFor();
+      }
+    }
+    // Narrowed against the roster here, outside the read: its drift throws.
+    const github = list.issues === null ? null : narrowGithubClaims(list.issues, roster);
+    // A kept list after a failed refresh is served, but the failure is still
+    // reported, as it was before the cache.
+    const claims: RuntimeClaims = issueLists.failing(list.key) ? { leases, github, githubFailing: true } : { leases, github };
+    const wait = labelWaits.get(root);
+    if (wait !== undefined && github !== null) {
+      const unlabeled = wait.leases.filter(
+        (lease) => !github.some((claim) => claim.issue === lease.issue && claim.loop === lease.loop),
+      );
+      if (unlabeled.length === 0 || now() >= wait.until) labelWaits.delete(root);
+      else {
+        // Read before the label landed: the next poll reads afresh rather
+        // than serving this list for a whole TTL.
+        labelWaits.set(root, { leases: unlabeled, until: wait.until });
+        issueLists.invalidate(list.key);
+      }
+    }
+    return claims;
   };
 
   const frontierTtl = config.frontierTtlMs ?? FRONTIER_TTL_MS;
@@ -2033,6 +2121,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return {
       leases: merge(all.map((claims) => claims.leases)),
       github: merge(all.map((claims) => claims.github)),
+      ...(all.some((claims) => claims.githubFailing === true) ? { githubFailing: true } : {}),
     };
   };
 
@@ -2632,6 +2721,9 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     readLocal(): Promise<LocalSnapshot> {
       pendingLocal ??= readLocal().finally(() => { pendingLocal = null; });
       return pendingLocal;
+    },
+    invalidate(): void {
+      issueLists.invalidate();
     },
   };
 }

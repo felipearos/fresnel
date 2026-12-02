@@ -397,7 +397,7 @@ function ownershipOf(runtime: RuntimeSnapshot, loops: DashboardLoop[], claims: C
     contested: issues.filter((entry) => entry.status === "contested").map((entry) => entry.issue),
     sources: {
       leases: runtime.claims?.leases ? "ok" : "unavailable",
-      github: runtime.claims?.github ? "ok" : "unavailable",
+      github: runtime.claims?.github && runtime.claims.githubFailing !== true ? "ok" : "unavailable",
     },
   };
 }
