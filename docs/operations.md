@@ -122,6 +122,13 @@ echo '{ "baseBranch": "dev" }' |
   bun ~/ralph/project-config.ts --set-project --at origin/main
 ```
 
+`tracker` and `secrets` are not among them: they decide what a loop can
+reach. The Connectors page changes them through `--set-connector` instead
+(#161), which reads `{ "tracker": <block> | null }` and/or `{ "secrets": {
+"runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
+`file`, or `none`) and keeps the existing `secrets.withhold`; `null` removes
+the tracker block. It too lands only as a config PR a person merges.
+
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
 its worktree, start it). The sentinel's and the verifier's rules are the
@@ -169,13 +176,22 @@ one Jira project (felipearos/ralph#330). Pull requests, checks and branches stay
 on GitHub whatever the tracker; only the tickets move.
 
 **Connect it from the dashboard.** In the project's setup form, the Tracker
-section takes the token (a Linear personal API key, or a Jira site, account
+section lists the issue tracker's connector cards (GitHub issues, Linear,
+Jira, and Local shown but not chosen); choosing Linear or Jira opens its form,
+the same one the Connectors page's Add connector modal draws (#161). It takes
+the token (a Linear personal API key, or a Jira site, account
 email and API token). **Connect** tests it and, once the tracker accepts it,
 stores it on this machine in the same step. Pick the team or project (the only
 one the token sees is picked for you), the state a claim moves to and the
 state a finished ticket moves to (preselected to `In Progress` and `Done` when
 the tracker has them), and an optional scope label; the `tracker` block goes
-into `.ralph/config.json` through the setup PR:
+into `.ralph/config.json` through the setup PR. On a project already set up,
+the Connectors page connects Linear or Jira the same way and opens a config PR
+(`ralph-roster/project-settings-*`) writing only the `tracker` block; its
+Disconnect opens the PR removing the block (back to GitHub issues) and then
+deletes the stored credential (`tracker/tracker.ts connect-remove --project
+<id>`). A project keeps one tracker credential, so switching between Linear
+and Jira means disconnecting the one first:
 
 ```json
 "tracker": { "kind": "linear", "team": "AND", "workspace": "exampleorg", "scopeLabel": "acme-backoffice" }
@@ -2659,7 +2675,14 @@ still open it stores nothing and asks for that PR to merge or close first. A
 Sentry card the sentinel reads offers Disconnect (one only the verifier reads
 does not): it opens the PR switching the sentinel off and, once that PR is
 open, removes the stored token (`/api/connectors/remove`); a refused
-switch-off keeps the token. The catalog is
+switch-off keeps the token. Linear and Jira (#161) connect through the
+setup form's own tracker form (the credential stored on Connect), then open
+the config PR writing the `tracker` block (`POST /api/settings/connector`);
+Doppler connects through the host's `doppler login`, never a pasted token, and
+opens the PR writing the `secrets` runner. Their Disconnect opens the PR
+taking the block out and, for Linear and Jira, then removes the stored
+credential (`POST /api/setup/tracker/remove`). A credential stored before
+#161 keeps working: it is the same file. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 
