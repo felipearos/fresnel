@@ -44,7 +44,7 @@ export interface DopplerScope {
  * One connector's row: its mark, name and Slot, with `action` (badges,
  * buttons) on the right, and `children` under the row when it is open.
  */
-export function ConnectorCard({
+export function ConnectorTile({
   id,
   name,
   slotTitle,

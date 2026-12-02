@@ -10,7 +10,7 @@ import { Ban, CheckCircle2, KeyRound, Ticket } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { SetupDefaultsView } from "../contracts";
-import { ConnectorCard, DopplerConnect, DotenvPicker, TrackerConnect } from "./connector-forms";
+import { ConnectorTile, DopplerConnect, DotenvPicker, TrackerConnect } from "./connector-forms";
 import { chooseSecrets, chooseTracker, SECRETS_CARDS, secretsChoice, TRACKER_CARDS, trackerChoice } from "./connector-cards-model";
 import { FormSection } from "./form-section";
 import type { SetupForm, TrackerDraft } from "./onboarding-model";
@@ -74,7 +74,7 @@ export function TrackerSlotSection({
           {TRACKER_CARDS.map((card) => {
             const on = card.choice !== null && card.choice === chosen;
             return (
-              <ConnectorCard
+              <ConnectorTile
                 key={card.id}
                 id={card.id}
                 name={card.name}
@@ -94,7 +94,7 @@ export function TrackerSlotSection({
                 {on && (card.choice === "linear" || card.choice === "jira") && (
                   <TrackerConnect key={card.choice} kind={card.choice} draft={draft} onDraft={onDraft} saved={saved} onSaved={onSaved} />
                 )}
-              </ConnectorCard>
+              </ConnectorTile>
             );
           })}
         </ul>
@@ -130,7 +130,7 @@ export function SecretsSlotSection({
           {SECRETS_CARDS.map((card) => {
             const on = card.choice !== null && card.choice === chosen;
             return (
-              <ConnectorCard
+              <ConnectorTile
                 key={card.id}
                 id={card.id}
                 name={card.name}
@@ -153,7 +153,7 @@ export function SecretsSlotSection({
                     }
                   />
                 )}
-              </ConnectorCard>
+              </ConnectorTile>
             );
           })}
         </ul>

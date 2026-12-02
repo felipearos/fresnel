@@ -67,7 +67,7 @@ import {
 } from "./add-connector-model";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
-import { ConnectorCard, DopplerConnect, TrackerConnect, type DopplerScope } from "./connector-forms";
+import { ConnectorTile, DopplerConnect, TrackerConnect, type DopplerScope } from "./connector-forms";
 import { ConnectorMark } from "./connector-marks";
 import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
 import type { SaveNotice } from "./rules-save-model";
@@ -440,7 +440,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
 
 function CardRow({ card, onAdd, onChanged, onNotice }: { card: AppCard; onAdd: () => void; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   return (
-    <ConnectorCard
+    <ConnectorTile
       id={card.id}
       name={card.name}
       slotTitle={card.slotTitle}
