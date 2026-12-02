@@ -10,7 +10,7 @@
  *     path reaches it through `currentLoop`, and every role's gate loads it. A
  *     parser living above it would invert that, which is not academic — it
  *     made `runners/runner-failure.ts` pull in the whole triage write engine, and the
- *     scratch harness in `test-support/ralph-fixture.ts` stopped being able to redact stderr.
+ *     scratch harness in `test-support/test-ralph-fixture.ts` stopped being able to redact stderr.
  *   - `triage/body.ts` REWRITES a section, and `triage/validate.ts` asks what
  *     text a rescue is replacing so it can insist the triager quotes it
  *     (felipearos/ralph#150). Those two must agree to the character: one of

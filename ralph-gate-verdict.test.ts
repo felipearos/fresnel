@@ -2,13 +2,13 @@
 /**
  * What the supervisor does with what the gate decided: no verdict, a park, a target that is not moving.
  *
- * Drives `ralph.sh` against the scratch worktree in test-support/ralph-fixture.ts;
+ * Drives `ralph.sh` against the scratch worktree in test-support/test-ralph-fixture.ts;
  * its header says what these suites guard and how.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart } from './test-support/ralph-fixture';
+import { scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');

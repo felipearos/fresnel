@@ -1,15 +1,16 @@
 // @vitest-environment node
 /**
- * Loop and run identity, the durable record, and ending on a signal.
+ * Loop identity and what each role gets with it (rails, secrets, the claim
+ * race), run identity, the durable record, and ending on a signal.
  *
- * Drives `ralph.sh` against the scratch worktree in test-support/ralph-fixture.ts;
+ * Drives `ralph.sh` against the scratch worktree in test-support/test-ralph-fixture.ts;
  * its header says what these suites guard and how.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { HARNESS, writeExecutable, FIXTURE_CONFIG, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/ralph-fixture';
+import { HARNESS, writeExecutable, FIXTURE_CONFIG, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');

@@ -2,13 +2,13 @@
 /**
  * What the supervisor reads from its configuration: the model lineup, plugins, the project seam.
  *
- * Drives `ralph.sh` against the scratch worktree in test-support/ralph-fixture.ts;
+ * Drives `ralph.sh` against the scratch worktree in test-support/test-ralph-fixture.ts;
  * its header says what these suites guard and how.
  */
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor } from './test-support/ralph-fixture';
+import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');

@@ -2,7 +2,7 @@
 /**
  * The orchestrator: observing it, the control channel, waiting on a PR or a delegation, Codex dispatch.
  *
- * Drives `ralph.sh` against the scratch worktree in test-support/ralph-fixture.ts;
+ * Drives `ralph.sh` against the scratch worktree in test-support/test-ralph-fixture.ts;
  * its header says what these suites guard and how.
  */
 import { spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WAIT_RESULT } from './dashboard/ci-health';
-import { writeExecutable, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/ralph-fixture';
+import { writeExecutable, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');

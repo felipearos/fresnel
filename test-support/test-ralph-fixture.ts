@@ -3,7 +3,9 @@
  *
  * Those suites were one `ralph.test.ts` until it took 300 s of a 304 s CI run:
  * vitest runs files in parallel but a file's tests in series. Split by what
- * they cover, they share this fixture. What they cover, together:
+ * they cover, they share this fixture. Each importing file gets its own copy
+ * of it (vitest's default per-file isolation), so its own `afterAll` removes
+ * the worktrees that file made. What they cover, together:
  *
  * `ralph.sh` spends almost all of its wall-clock time inside one `claude -p`
  * call, and nothing about that call is testable. Everything around it is, and
@@ -43,7 +45,6 @@ import { join } from 'node:path';
 import { afterAll } from 'vitest';
 import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from '../claims/host-lease';
 
-
 export const HARNESS = join(__dirname, '..');
 
 /**
@@ -55,9 +56,9 @@ export const HARNESS = join(__dirname, '..');
  * That is the failure mode worth naming: a redaction test that asserts a
  * secret is ABSENT passes perfectly when nothing was written at all.
  */
-export const REAL_BUN = spawnSync('command', ['-v', 'bun'], { shell: true, encoding: 'utf8' }).stdout.trim();
+const REAL_BUN = spawnSync('command', ['-v', 'bun'], { shell: true, encoding: 'utf8' }).stdout.trim();
 
-export const scratchRoots: string[] = [];
+const scratchRoots: string[] = [];
 afterAll(() => scratchRoots.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 export const writeExecutable = (path: string, lines: string[]): void => {
@@ -74,7 +75,7 @@ export const writeExecutable = (path: string, lines: string[]): void => {
  * it passes on the development project and fails, without printing the value,
  * on anything else.
  */
-export const FIXTURE_ENV_CHECK = [
+const FIXTURE_ENV_CHECK = [
   "const DEV = 'ovboxcgaezdrluuepdmg';",
   "const hostOk = (value: string): boolean => {",
   "  try { const url = new URL(value); return url.hostname === `db.${DEV}.supabase.co` || (url.hostname.endsWith('.pooler.supabase.com') && decodeURIComponent(url.username).endsWith(`.${DEV}`)); } catch { return false; }",
@@ -123,7 +124,7 @@ export const FIXTURE_CONFIG = {
 };
 
 /** Where `ralph.sh` looks for a project's sleep marker, as a bash statement setting `$marker`. */
-export const SLEEP_MARKER =
+const SLEEP_MARKER =
   'common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); marker="${common:+$common/ralph-sleep.json}"; marker="${marker:-$PWD/.ralph-sleep.json}"';
 
 /**
@@ -850,7 +851,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // durable record, makes no call to it at all when no plugin is enabled,
     // and that a host which cannot run never reaches the loop.
     '  *plugins.ts)',
-    '    [ "$2" = "status" ] && printf \'%s\\n\' "${FAKE_PLUGIN_LINE:-Plugins: orca ok}"',
+    '    [ "$2" = "status" ] && printf \'%s\\n\' "${FAKE_PLUGIN_LINE:-Plugins: none}"',
     '    exit ${FAKE_PLUGIN_STATUS:-0} ;;',
     // The real lease tool only when a test asks for it: every `record` pulses
     // it, and the rest of this file has no lease to renew.
