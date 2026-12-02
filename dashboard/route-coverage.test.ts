@@ -10,6 +10,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import * as agentsRoutes from "./agents-routes";
+import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import * as chatRoutes from "./chat-routes";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
@@ -122,6 +123,7 @@ function machine() {
     onboarding: stub({ status: async () => ({ status: "ready" }) }),
     agents: () => stub({ agents: stub(), exec: async () => ({ status: 1, stdout: "", stderr: "not in this test" }) }),
     registry: stub(),
+    automations: stub(),
   });
 }
 
@@ -186,6 +188,7 @@ describe("every table row is answered by the local server", () => {
  */
 const MODULES = {
   agentsRoutes,
+  automationsRoutes,
   chatRoutes,
   controlRoutes,
   doctorRoutes,
