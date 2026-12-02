@@ -7,8 +7,6 @@
  * dashboard, whose page has no `ralph-remote` flag (`isRemote` in `api.ts`).
  */
 import type { BridgeStatusView, RelayAccepted, RelayedCommandView } from "../contracts";
-import { browserTimeZone } from "./host-settings-model";
-import { timeFormat, type TimeFormat } from "./time-format";
 
 /** What a local-only affordance says on the remote page. */
 export const LOCAL_ONLY = "Local dashboard only";
@@ -35,13 +33,6 @@ export interface BannerLine {
   text: string;
 }
 
-// The fallback when the page passes no formatter: the browser's own zone,
-// through the one formatter (#135). The app always passes the banner's
-// global-zone `tf.time`; this serves only a caller that does not. Built once,
-// on first use rather than at import, so importing never touches Intl.
-let cached: TimeFormat | null = null;
-const clock = (at: Date): string => (cached ??= timeFormat(browserTimeZone())).time(at);
-
 /**
  * The banner's lines, most important first. Offline says everything: the rest
  * describes a machine that is not there. Live, the first line is the
@@ -51,7 +42,7 @@ const clock = (at: Date): string => (cached ??= timeFormat(browserTimeZone())).t
  */
 export function bridgeBanner(
   view: BridgeStatusView,
-  { nowMs, snapshotAt, time = clock }: { nowMs: number; snapshotAt: Date | null; time?: (at: Date) => string },
+  { nowMs, snapshotAt, time }: { nowMs: number; snapshotAt: Date | null; time: (at: Date) => string },
 ): BannerLine[] {
   if (!view.live) {
     const since = view.lastSeenAt === null ? ": it has never connected" : ` since ${time(new Date(view.lastSeenAt))}`;

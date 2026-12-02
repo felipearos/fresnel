@@ -581,7 +581,7 @@ function ciStoreOf(elapsed: number, stamp: (simMs: number) => string, nowMs: num
     },
     main: { state: "red", since: stamp(MAIN_RED_SINCE), build: newest.number },
     leases: {},
-    retries: { day: new Date(nowMs).toISOString().slice(0, 10), count: 0, byCase: {} },
+    retries: { day: new Date(nowMs).toISOString().slice(0, 10), count: 0, byCase: {} }, // time-format: utc-day — the retry ledger's UTC day key
     reverts: {},
     metrics: {},
     backfill: null,
