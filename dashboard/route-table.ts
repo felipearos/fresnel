@@ -392,6 +392,7 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // machine whose credential store it writes, and is never relayed.
   localOnly("project", "POST", "/api/setup/tracker/test"),
   localOnly("project", "POST", "/api/setup/tracker/save"),
+  localOnly("project", "POST", "/api/setup/tracker/remove"),
   // The Secrets connector reads this host's Doppler sign-in.
   localOnly("project", "POST", "/api/setup/secrets/test"),
   localOnly("project", "POST", "/api/agents/delete"),
@@ -431,6 +432,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   localOnly("project", "POST", "/api/connectors/test"),
   localOnly("project", "POST", "/api/connectors/save"),
   localOnly("project", "POST", "/api/connectors/remove"),
+  // A Connectors edit (#161) proposes the project's tracker or secrets manager
+  // as a config PR with this machine's gh: the remote dashboard never relays it.
+  localOnly("project", "POST", "/api/settings/connector"),
   // Filing a learning as a ticket (learnings-file-routes.ts) publishes from
   // this machine's harness checkout and opens an issue with its `gh`: never
   // relayed, so the remote page offers no File ticket.

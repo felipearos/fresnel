@@ -1147,6 +1147,8 @@ describe("the contract guard", () => {
         requiredChecks: [],
         refuseFiles: [],
         worktreeSetup: [],
+        tracker: null,
+        secrets: null,
       },
     });
   });

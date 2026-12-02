@@ -1,10 +1,10 @@
-import { chmodSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { scratchDir } from "../test-support/test-scratch";
 
-import { credentialPath, readCredential, writeCredential } from "./credentials";
+import { credentialPath, readCredential, removeCredential, writeCredential } from "./credentials";
 
 const scratchEnv = () => ({ XDG_CONFIG_HOME: scratchDir("tracker-cred-") });
 
@@ -48,5 +48,18 @@ describe("tracker credentials", () => {
     writeFileSync(path, JSON.stringify({ kind: "jira", email: "a@b.c" }), { mode: 0o600 });
     expect(readCredential("p", env)).toMatchObject({ status: "invalid", problem: expect.stringMatching(/apiToken/) });
     expect(() => writeCredential("p", { kind: "linear", apiKey: " " }, env)).toThrow(/apiKey/);
+  });
+
+  it("removes a written credential, and calls an absent one removed: false", () => {
+    const env = scratchEnv();
+    const path = writeCredential("p", { kind: "linear", apiKey: "lin_api_x" }, env);
+    expect(removeCredential("p", env)).toEqual({ removed: true });
+    expect(existsSync(path)).toBe(false);
+    expect(readCredential("p", env)).toEqual({ status: "not-connected", path });
+    expect(removeCredential("p", env)).toEqual({ removed: false });
+  });
+
+  it("refuses to remove for a project id that would leave the directory", () => {
+    expect(() => removeCredential("../etc", scratchEnv())).toThrow(/not a project id/);
   });
 });

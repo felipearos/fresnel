@@ -45,6 +45,7 @@ import type {
   SetupValidation,
   SecretsConnectReport,
   TrackerConnectReport,
+  TrackerRemoveResult,
   TrackerSaveResult,
 } from "./contracts";
 import { OnboardingError, type Onboarding } from "./onboarding";
@@ -58,6 +59,8 @@ export const DEFAULTS_PATH = "/api/setup/defaults";
 export const VALIDATE_PATH = "/api/setup/validate";
 export const TRACKER_TEST_PATH = "/api/setup/tracker/test";
 export const TRACKER_SAVE_PATH = "/api/setup/tracker/save";
+/** Deletes the project's stored tracker credential from this host (#161). POST, local-only like the save. */
+export const TRACKER_REMOVE_PATH = "/api/setup/tracker/remove";
 export const SECRETS_TEST_PATH = "/api/setup/secrets/test";
 
 const methodNotAllowed = (allow: string): Response =>
@@ -134,11 +137,15 @@ export async function handleSetupRoute(
   project: ProjectView,
   onboarding: Onboarding,
 ): Promise<Response | null> {
-  if (![SETUP_PATH, DEFAULTS_PATH, VALIDATE_PATH, TRACKER_TEST_PATH, TRACKER_SAVE_PATH, SECRETS_TEST_PATH].includes(pathname)) return null;
+  if (![SETUP_PATH, DEFAULTS_PATH, VALIDATE_PATH, TRACKER_TEST_PATH, TRACKER_SAVE_PATH, TRACKER_REMOVE_PATH, SECRETS_TEST_PATH].includes(pathname)) return null;
   try {
     if (pathname === SECRETS_TEST_PATH) {
       if (request.method !== "POST") return methodNotAllowed("POST");
       return json((await onboarding.testSecrets(project, await readBody(request))) satisfies SecretsConnectReport);
+    }
+    if (pathname === TRACKER_REMOVE_PATH) {
+      if (request.method !== "POST") return methodNotAllowed("POST");
+      return json((await onboarding.removeTracker(project)) satisfies TrackerRemoveResult);
     }
     if (pathname === TRACKER_TEST_PATH || pathname === TRACKER_SAVE_PATH) {
       if (request.method !== "POST") return methodNotAllowed("POST");

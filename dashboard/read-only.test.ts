@@ -467,7 +467,7 @@ describe("the remote bridge's surface", () => {
   it("keeps every spec-named local-only path local-only or relayed in the route table", () => {
     // `/api/setup/*` by name, so dropping one of its rows fails here too; and
     // any further row under it must be local-only as well.
-    const setup = ["/api/setup/defaults", "/api/setup/validate", "/api/setup/tracker/test", "/api/setup/tracker/save", "/api/setup/secrets/test"];
+    const setup = ["/api/setup/defaults", "/api/setup/validate", "/api/setup/tracker/test", "/api/setup/tracker/save", "/api/setup/tracker/remove", "/api/setup/secrets/test"];
     for (const path of new Set(ROUTE_TABLE.map((entry) => entry.path).filter((path) => path.startsWith("/api/setup/")))) {
       expect(setup, `${path} is pinned`).toContain(path);
     }
@@ -494,6 +494,7 @@ describe("the remote bridge's surface", () => {
       "/api/connectors/test",
       "/api/connectors/save",
       "/api/connectors/remove",
+      "/api/settings/connector",
       "/api/github/repos",
     ];
     for (const path of pinned) {
@@ -1017,6 +1018,7 @@ describe("the adapter's command surface is read-only", () => {
       setVerifier: "--set-verifier",
       setSentinel: "--set-sentinel",
       setProject: "--set-project",
+      setConnector: "--set-connector",
       // Sets up a missing verifier or sentinel block (and its roster entry):
       // printed for a PR like every edit here, and refused over a block that exists.
       connectVerifier: "--connect-verifier",

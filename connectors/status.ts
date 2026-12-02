@@ -74,6 +74,13 @@ export interface ConnectorStatus {
    * dashboard's Disconnect switches off (#160).
    */
   via?: string;
+  /**
+   * Linear or Jira the config does not choose whose valid credential is
+   * stored on this host all the same (a setup PR still open, or a tracker
+   * taken back out): the dashboard holds a switch to the other tracker on
+   * it, and can still disconnect it.
+   */
+  stored?: boolean;
 }
 
 export interface ConnectorsReport {
@@ -134,7 +141,7 @@ export const defaultDeps: ConnectorsDeps = {
   env: process.env,
 };
 
-type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail" | "via">;
+type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail" | "via" | "stored">;
 
 /**
  * `renamed`: the entry looked under came from a `<NAME>_SECRET` rename this
@@ -301,7 +308,14 @@ class Reads {
 /** A role block that is switched off reads as no block: its gate never runs. */
 const activeRole = <T extends { enabled: boolean }>(rules: T | null): T | null => (rules !== null && rules.enabled ? rules : null);
 
-const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: null, detail: `not chosen: ${detail}` });
+/**
+ * How a not-chosen Connector's detail starts: the dashboard's copy
+ * (`dashboard/contracts.ts`) tells a chosen-but-unconnected card, which it
+ * lets Disconnect, from one the config never names.
+ */
+export const NOT_CHOSEN_PREFIX = "not chosen: ";
+
+const notChosen = (detail: string): Judgement => ({ state: "not-connected", as: null, detail: `${NOT_CHOSEN_PREFIX}${detail}` });
 
 /** A Connector that is chosen and needs one token: connected, missing or unreadable. */
 async function byToken(reads: Reads, name: string, as: string | null, connected: string, missing: string): Promise<Judgement> {
@@ -331,10 +345,29 @@ async function withLogin(reads: Reads, chosen: string): Promise<Judgement> {
     : { state: "unknown", as: null, detail: `${chosen}, but the gh login could not be read (${login.why})` };
 }
 
+/**
+ * A Linear or Jira the config does not choose, marked `stored` when a valid
+ * credential of its kind is on this host anyway: a setup PR still open has
+ * stored it, and connecting the other tracker would overwrite it. A missing,
+ * unreadable or unusable one is just not stored: the card stays not chosen.
+ */
+function storedButNotChosen(reads: Reads, kind: "linear" | "jira", why: string): Judgement {
+  const plain = notChosen(why);
+  if (reads.projectId === "") return plain;
+  let reading: CredentialReading;
+  try {
+    reading = reads.deps.readCredential(reads.projectId);
+  } catch {
+    return plain;
+  }
+  if (reading.status !== "ok" || reading.credential.kind !== kind) return plain;
+  return { ...plain, detail: `${plain.detail}; a ${TRACKER_NAMES[kind]} token is stored on this host`, stored: true };
+}
+
 async function credentialCheck(reads: Reads, kind: "linear" | "jira"): Promise<Judgement> {
   const tracker = reads.config.tracker;
   const name = TRACKER_NAMES[kind];
-  if (tracker.kind !== kind) return notChosen(`the project's tracker is ${TRACKER_NAMES[tracker.kind]}`);
+  if (tracker.kind !== kind) return storedButNotChosen(reads, kind, `the project's tracker is ${TRACKER_NAMES[tracker.kind]}`);
   // The credential is filed under the project id: without one, any file read would be the wrong project's.
   if (reads.projectId === "") return { state: "unknown", as: null, detail: `the ${name} credential could not be looked up: the project id is unknown` };
   let reading: CredentialReading;
