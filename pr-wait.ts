@@ -32,15 +32,18 @@
  * PR #127 waited out seven 25-minute waits on them:
  *
  *   conflicting    the PR conflicts with its base (`mergeStateStatus` DIRTY or
- *                  `mergeable` CONFLICTING) for `--grace` polls. GitHub runs
- *                  no pull_request workflow on a conflicting PR, so a required
- *                  check stays absent until it is rebased.
+ *                  `mergeable` CONFLICTING) for `--grace` polls with no required
+ *                  check running. GitHub Actions runs no pull_request workflow
+ *                  on a conflicting PR, so a required check stays absent until
+ *                  it is rebased.
  *   missing-check  a required check is absent from the head for
- *                  `--missing-polls` polls while other checks have reported:
- *                  CI ran, but not under that name — usually a required list
- *                  that went stale when the base branch renamed its checks.
+ *                  `--missing-polls` polls after every check that did report
+ *                  has settled: CI ran, but not under that name — usually a
+ *                  required list that went stale when the base branch renamed
+ *                  its checks.
  *
  * Both are judged only after the checks: a green or red head is still that.
+ * A conflict is judged before `no-checks`.
  *
  * `--head <sha>` is the commit the session pushed. For a minute after a push
  * GitHub can still report the previous head, whose checks are green; a wait
@@ -244,19 +247,22 @@ export function isConflicting(snapshot: Pick<PrSnapshot, "mergeStateStatus" | "m
 }
 
 /**
- * The required checks absent from the head while some other check has
- * reported on it, or null when that does not hold. Absent means no check of
- * that name at all — a pending one is CI at work. With no other check
- * reported, CI may simply not have started, which `no-checks` and the
- * deadline already cover.
+ * The required checks absent from the head once CI has run without them, or
+ * null when that does not hold. Absent means no check of that name at all — a
+ * pending one is CI at work. "Run without them" means some check reported and
+ * every reported check has settled: a CI that is still working may create a
+ * required check late (a job that `needs:` another, a step a pipeline upload
+ * adds), and calling that stale would send a session to rewrite a correct
+ * list. A check that never settles (a merge queue's own) leaves it null, and
+ * the wait runs to its deadline as before. A required check that did report
+ * counts as one that ran, so one stale name beside a valid one is caught.
  */
 export function absentRequired(checks: readonly Check[], required: readonly string[]): string[] | null {
-  if (required.length === 0) return null;
+  if (required.length === 0 || checks.length === 0) return null;
+  if (checks.some((check) => check.state === "pending")) return null;
   const names = new Set(checks.map((check) => check.name));
   const absent = required.filter((name) => !names.has(name));
-  if (absent.length === 0) return null;
-  const others = checks.some((check) => !required.includes(check.name));
-  return others ? absent : null;
+  return absent.length > 0 ? absent : null;
 }
 
 /**
@@ -680,17 +686,25 @@ export async function wait(
           const failed = checks.filter((check) => check.state === "fail").map((check) => check.name);
           return result("red", `failed: ${failed.join(", ")}`);
         }
-        if (verdict === "no-checks") return result("no-checks", `no checks reported on the head after ${ciPolls} polls`);
         // Still waiting: end early when nothing will change before the deadline.
-        conflictPolls = isConflicting(snapshot) ? conflictPolls + 1 : 0;
+        // A conflict is judged before `no-checks`: with no required list, a
+        // conflicting PR that runs no workflow has no checks at all, and its
+        // answer is a rebase, not a pipeline to diagnose. Only while no judged
+        // check is really running: a CI that builds the branch whatever its
+        // merge state (Buildkite) gets to finish rather than be thrown away.
+        const running = checks.some(
+          (check) => check.state === "pending" && snapshot.checks.some((reported) => reported.name === check.name),
+        );
+        conflictPolls = isConflicting(snapshot) && !running ? conflictPolls + 1 : 0;
         if (conflictPolls > 0 && conflictPolls >= options.gracePolls) {
           return result(
             "conflicting",
             `the PR conflicts with its base (mergeStateStatus ${snapshot.mergeStateStatus ?? "unread"}, ` +
-              `mergeable ${snapshot.mergeable ?? "unread"}): GitHub runs no pull_request checks on it ` +
-              "until it is rebased onto the base",
+              `mergeable ${snapshot.mergeable ?? "unread"}) and no required check is running: ` +
+              "rebase it onto the base",
           );
         }
+        if (verdict === "no-checks") return result("no-checks", `no checks reported on the head after ${ciPolls} polls`);
         const absent = absentRequired(snapshot.checks, options.required);
         missingPolls = absent === null ? 0 : missingPolls + 1;
         if (absent !== null && missingPolls >= missingLimit) {

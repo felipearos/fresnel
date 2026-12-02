@@ -720,6 +720,8 @@ describe("the median CI and queue minutes per iteration (#163)", () => {
       ["pr-wait-session-run-1-1.json", { outcome: "unreadable", mode: "merge", elapsedSeconds: 300 }],
       ["pr-wait-session-run-2-1.json", { outcome: "head-mismatch", mode: "ci", elapsedSeconds: 300 }],
       ["pr-wait-session-run-3-1.json", { outcome: "merged", mode: "merge", elapsedSeconds: 120 }],
+      ["pr-wait-session-run-4-1.json", { outcome: "conflicting", mode: "ci", elapsedSeconds: 180 }],
+      ["pr-wait-session-run-5-1.json", { outcome: "missing-check", mode: "ci", elapsedSeconds: 300 }],
     ] as const) {
       const path = join(dir, name);
       writeFileSync(path, JSON.stringify(body));

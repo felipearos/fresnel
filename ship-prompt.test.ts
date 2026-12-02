@@ -157,7 +157,8 @@ describe("a pr-medic's recovery turns", () => {
     expect(conflicting).toContain("AWAIT_PR 7 ci");
     const missing = nextStep({ outcome: "missing-check", pr: "7" }, 1, 4);
     expect(missing).toContain("requiredChecks");
-    expect(missing).toContain("<ralph>DONE</ralph>");
+    expect(missing).toContain("<ralph>RETRY_LATER</ralph>");
+    expect(missing).toContain("restart");
   });
 
   it("merges directly and reads a dequeued wait as a merge that did not land (mergeMethod: direct)", () => {

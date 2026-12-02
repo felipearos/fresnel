@@ -333,8 +333,12 @@ describe("ending a CI wait that nothing will change", () => {
     expect(isConflicting({})).toBe(false);
   });
 
-  it("names the absent required checks only when another check reported", () => {
+  it("names the absent required checks only once every check that reported has settled", () => {
     expect(absentRequired([passed("Qodo")], ["test"])).toEqual(["test"]);
+    // One stale name beside a valid one: the valid one reporting is CI having run.
+    expect(absentRequired([passed("buildkite/sf")], ["test", "buildkite/sf"])).toEqual(["test"]);
+    // CI still at work may yet create the required check (a job that `needs:` another).
+    expect(absentRequired([passed("Qodo"), pending("build")], ["test"])).toBeNull();
     expect(absentRequired([pending("test"), passed("Qodo")], ["test"])).toBeNull();
     expect(absentRequired([], ["test"])).toBeNull();
     expect(absentRequired([passed("Qodo")], [])).toBeNull();
@@ -348,7 +352,21 @@ describe("ending a CI wait that nothing will change", () => {
     expect(result.outcome).toBe("conflicting");
     expect(result.polls).toBe(2);
     expect(result.detail).toContain("DIRTY");
-    expect(result.detail).toContain("rebased");
+    expect(result.detail).toContain("rebase");
+  });
+
+  it("ends a conflicting PR with no required list and no checks as conflicting, not no-checks", async () => {
+    const result = await wait(options({ ciTimeoutSeconds: 3600 }), sequence([snapshot({ mergeStateStatus: "DIRTY" })]));
+    expect(result.outcome).toBe("conflicting");
+  });
+
+  it("lets a required check that is running on a conflicting PR finish", async () => {
+    const running = snapshot({ mergeStateStatus: "DIRTY", checks: [pending("test")] });
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 3600 }),
+      sequence([running, running, running, snapshot({ mergeStateStatus: "DIRTY", checks: [passed("test")] })]),
+    );
+    expect(result).toMatchObject({ outcome: "green", polls: 4 });
   });
 
   it("still judges green on a conflicting PR whose checks passed", async () => {
@@ -361,8 +379,8 @@ describe("ending a CI wait that nothing will change", () => {
 
   it("keeps waiting on a PR whose mergeability is UNKNOWN", async () => {
     const result = await wait(
-      options({ required: ["test"], ciTimeoutSeconds: 0 }),
-      sequence([snapshot({ mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN", checks: [pending("test")] })]),
+      options({ required: ["test"], ciTimeoutSeconds: 0, gracePolls: 1 }),
+      sequence([snapshot({ mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN" })]),
     );
     expect(result.outcome).toBe("timeout");
   });
@@ -370,13 +388,30 @@ describe("ending a CI wait that nothing will change", () => {
   it("ends a head missing a required check others reported beside as missing-check", async () => {
     const result = await wait(
       options({ required: ["test"], ciTimeoutSeconds: 3600, missingPolls: 3 }),
-      sequence([snapshot({ checks: [passed("Qodo"), pending("buildkite/x")] })]),
+      sequence([snapshot({ checks: [passed("Qodo"), passed("buildkite/x")] })]),
     );
     expect(result.outcome).toBe("missing-check");
     expect(result.polls).toBe(3);
     expect(result.detail).toContain("test");
     expect(result.detail).toContain("Qodo, buildkite/x");
     expect(result.detail).toContain("requiredChecks");
+  });
+
+  it("ends a stale required name listed beside a valid one as missing-check", async () => {
+    const result = await wait(
+      options({ required: ["test", "buildkite/sf"], ciTimeoutSeconds: 3600, missingPolls: 2 }),
+      sequence([snapshot({ checks: [passed("buildkite/sf")] })]),
+    );
+    expect(result).toMatchObject({ outcome: "missing-check", polls: 2 });
+    expect(result.detail).toContain("test");
+  });
+
+  it("keeps waiting while other checks are still running", async () => {
+    const result = await wait(
+      options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }),
+      sequence([snapshot({ checks: [passed("Qodo"), pending("build")] })]),
+    );
+    expect(result.outcome).toBe("timeout");
   });
 
   it("restarts the count when the required check shows up", async () => {

@@ -197,17 +197,21 @@ export function nextStep(
         `conflicts, push with the pinned \`--force-with-lease\`, then ${awaitAgain}.`,
       ].join("\n");
     case "missing-check":
-      // Usually the base renamed its CI checks and this session still exports the old list.
+      // Usually the base renamed its CI checks and this loop still exports the
+      // old list. `ralph.sh` exports RALPH_REQUIRED_CHECKS once, when the loop
+      // starts, so no later iteration fixes it: only a restart does, and DONE
+      // would have every iteration wait on the same stale name all night.
       return [
-        `A required check never reported on the PR's head while other checks did. Compare`,
-        `\`RALPH_REQUIRED_CHECKS\` with the base branch's \`requiredChecks\``,
+        `A required check never reported on the PR's head, and every check that did has settled.`,
+        `Compare \`RALPH_REQUIRED_CHECKS\` with the base branch's \`requiredChecks\``,
         `(\`git show origin/<base>:.ralph/config.json\`). If the base no longer requires it, rebase`,
-        `onto the base so this worktree's config matches, push with the pinned \`--force-with-lease\`,`,
-        `and hand off: journal, leave the claim, and end with \`<ralph>DONE</ralph>\` so the next`,
-        `iteration exports the new checks. Do not end with AWAIT_PR then: this session's list is`,
-        `stale. Otherwise look once at why the check never registered (a skipped pipeline, a`,
-        `missing webhook); if a push or re-trigger fixes it, ${awaitAgain}. Otherwise hand off per`,
-        `the HARD RAIL.`,
+        `onto the base so this worktree's config matches and push with the pinned`,
+        `\`--force-with-lease\`. The supervisor read the list when the loop started and will not read`,
+        `it again until a restart, so do not end with AWAIT_PR: write \`.ralph/logs/retry-blocker.json\``,
+        `(§1) saying the loop needs a restart to pick up the base's \`requiredChecks\`, journal, leave`,
+        `the claim, and end with \`<ralph>RETRY_LATER</ralph>\`. Otherwise look once at why the check`,
+        `never registered (a skipped pipeline, a missing webhook); if a push or re-trigger fixes it,`,
+        `${awaitAgain}. Otherwise hand off per the HARD RAIL.`,
       ].join("\n");
     case "head-mismatch":
       return [
