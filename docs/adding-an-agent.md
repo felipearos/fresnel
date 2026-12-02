@@ -226,8 +226,11 @@ none; unknown keys are refused, in the block and in `reporter`:
 }
 ```
 
-- Required: `reporter.kind` (`"sentry"`, the only kind), `reporter.org` and
-  `reporter.project` (Sentry slugs: lowercase letters, digits, `-` or `_`).
+- Required: `reporter.kind` (`"sentry"` or `"posthog"`). Sentry takes
+  `reporter.org` and `reporter.project` (Sentry slugs: lowercase letters,
+  digits, `-` or `_`). PostHog takes `reporter.project`, the numeric project
+  id, and an optional `reporter.host` (`https://eu.posthog.com`, or a
+  self-hosted URL; PostHog Cloud US when absent), and no `org`.
   `reporter.environment` is optional, a non-empty string; without it every
   environment's errors count.
 - Optional, with their defaults: `enabled` `true` (`false` switches the
@@ -261,7 +264,10 @@ the tracker, as for every role (step 6).
 **The read token** (step 10). `RALPH_SENTINEL_SENTRY_TOKEN`, a read-only
 Sentry token with `event:read`, `project:read` and `org:read`; a token with any
 scope not ending `:read` is refused, and so is one whose scopes Sentry does not
-report. Store it in the project's secrets manager scope (Loggd: Doppler
+report. A PostHog sentinel reads `RALPH_SENTINEL_POSTHOG_TOKEN` instead: a
+personal API key with only `error_tracking:read`, `query:read` and
+`project:read` (a write scope or the all-access `*` is refused). Each check
+refuses the token of a reporter the config does not name. Store it in the project's secrets manager scope (Loggd: Doppler
 `loggd-web/dev`), or in the supervisor's environment when the project has none.
 Only the gate is handed it, never the model session. Check it with the token
 exported:

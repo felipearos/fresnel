@@ -89,7 +89,7 @@ folder by what it does; tests sit beside their sources.
   `journal-cache.ts`, the observer's on-disk journal cache keyed on the
   resolved commit, so one read per commit serves every worktree's observer.
 - `reporter/` — the `Reporter` interface the sentinel (#678) reads error
-  reporters through (Sentry today), shaped like `tracker/`: its in-memory fake,
+  reporters through (Sentry and PostHog, #163), shaped like `tracker/`: its in-memory fake,
   shared contract suite and the Sentry adapter, tested over an emulated API.
 - `secrets/` — the `SecretSource` interface every named-secret read goes
   through (value, absent or unread; #759): the Doppler, dotenv-file (#49)
