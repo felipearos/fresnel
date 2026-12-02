@@ -27,6 +27,7 @@ import {
   PanelRight,
   RotateCcw,
   Tag,
+  Cable,
   TriangleAlert,
   UserRound,
   Wrench,
@@ -86,6 +87,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
+import { ConnectorsPage } from "./connectors";
 import { Backlog } from "./backlog";
 import { Factory } from "./factory";
 import { TriagePanel } from "./triage";
@@ -472,6 +474,7 @@ const PAGES = [
   { id: "reconciliation", title: "Reconciliation", path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
   { id: "labels", title: "Labels", path: "/labels", to: "/p/$project/labels", icon: Tag },
   { id: "automations", title: "Automations", path: "/automations", to: "/p/$project/automations", icon: CalendarClock },
+  { id: "connectors", title: "Connectors", path: "/connectors", to: "/p/$project/connectors", icon: Cable },
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
@@ -1028,6 +1031,8 @@ function Overview({
     case "automations":
       // The machine's automations, opened on this project's and the factory-wide ones.
       return <AutomationsPage project={project} />;
+    case "connectors":
+      return <ConnectorsPage />;
   }
 }
 
@@ -2460,6 +2465,11 @@ export function LabelsOverviewPage(): React.ReactNode {
 /** `/p/$project/automations`: the machine's automations, filtered to this project first. */
 export function AutomationsOverviewPage(): React.ReactNode {
   return <ProjectOverview page="automations" />;
+}
+
+/** `/p/$project/connectors` */
+export function ConnectorsOverviewPage(): React.ReactNode {
+  return <ProjectOverview page="connectors" />;
 }
 
 /** `/p/$project/loops/$name`: one loop, named by the route's (decoded) param. */

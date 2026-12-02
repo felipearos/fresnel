@@ -34,7 +34,7 @@ export interface RoutePages {
  * at. A runtime list, not just a type, so `screenOf` can tell an overview
  * route from an unknown one by its id.
  */
-const OVERVIEW_PAGE_IDS = ["notifications", "usage", "backlog", "ci", "learnings", "evals", "ownership", "reconciliation", "labels", "automations"] as const;
+const OVERVIEW_PAGE_IDS = ["notifications", "usage", "backlog", "ci", "learnings", "evals", "ownership", "reconciliation", "labels", "automations", "connectors"] as const;
 export type OverviewPageId = (typeof OVERVIEW_PAGE_IDS)[number];
 const isOverviewPageId = (id: string): id is OverviewPageId => (OVERVIEW_PAGE_IDS as readonly string[]).includes(id);
 
@@ -99,6 +99,12 @@ export function buildRouteTree(pages: RoutePages) {
     component: pages.overview.automations,
     loader: (context) => preloadPage(context),
   });
+  const connectors = createRoute({
+    getParentRoute: () => project,
+    path: "/connectors",
+    component: pages.overview.connectors,
+    loader: (context) => preloadPage(context),
+  });
   const settings = createRoute({ getParentRoute: () => project, path: "/settings", component: pages.Settings, loader: (context) => preloadPage(context) });
   const states = createRoute({ getParentRoute: () => project, path: "/states", component: pages.States, loader: (context) => preloadPage(context) });
   // The floor belongs to no project, so a project's floor address (an old
@@ -137,6 +143,7 @@ export function buildRouteTree(pages: RoutePages) {
     reconciliation,
     labels,
     automations,
+    connectors,
     settings,
     states,
     projectFloor,

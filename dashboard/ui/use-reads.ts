@@ -33,6 +33,7 @@ import type {
   JavView,
   LabelsView,
   AutomationsView,
+  ConnectorsView,
   NotificationFeed,
   NotificationsView,
   ProjectPromptsView,
@@ -92,6 +93,7 @@ import {
   javRead,
   labelsRead,
   automationsRead,
+  connectorsRead,
   lineupCatalogRead,
   lineupRead,
   modelUpdatesRead,
@@ -514,6 +516,12 @@ export function useAutomations(): Polled<AutomationsView> & { busy: boolean } {
 /** The labels page draws a busy Refresh button, so this read alone carries the flag. */
 export function useLabels(): Polled<LabelsView> & { busy: boolean } {
   const target = labelsRead(shellProject());
+  const store = useQueryStore();
+  return { ...useReadOn(store, target), busy: useReadBusyOn(store, target) };
+}
+/** The Connectors page draws a busy Refresh button too, as Labels does. */
+export function useConnectors(): Polled<ConnectorsView> & { busy: boolean } {
+  const target = connectorsRead(shellProject());
   const store = useQueryStore();
   return { ...useReadOn(store, target), busy: useReadBusyOn(store, target) };
 }

@@ -70,6 +70,7 @@ import {
   type ReadinessItemKey,
   type ProjectSetupView,
   type ProjectSleepView,
+  type ConnectorsView,
   type ProjectHealthView,
   type ProjectsHealthView,
   type ProjectSourcesView,
@@ -129,6 +130,56 @@ export interface DemoRouterOptions {
   store?: DemoStore;
 }
 
+/**
+ * The Connectors page's answer (#159): a placeholder, since the simulated
+ * world has no services to probe. GitHub issues and Buildkite are connected,
+ * as a small project's would be; the rest are not chosen.
+ */
+function connectorsOf(project: string): ConnectorsView {
+  const off = (id: string, slot: string, name: string, builtin: boolean) => ({
+    id,
+    slot,
+    name,
+    builtin,
+    state: "not-connected" as const,
+    as: null,
+    detail: "Not chosen for this project.",
+  });
+  return {
+    project,
+    slots: [
+      {
+        id: "issue-tracker",
+        title: "Issue tracker",
+        connectors: [
+          { ...off("github-issues", "issue-tracker", "GitHub issues", true), state: "connected", as: "acme-bot", detail: "Tickets are read from the project's repository." },
+          off("local", "issue-tracker", "Local", true),
+          off("linear", "issue-tracker", "Linear", false),
+          off("jira", "issue-tracker", "Jira", false),
+        ],
+      },
+      { id: "error-monitoring", title: "Error monitoring", connectors: [off("sentry", "error-monitoring", "Sentry", false)] },
+      {
+        id: "deploys",
+        title: "Deploys",
+        connectors: [off("github-deployments", "deploys", "GitHub Deployments", true), off("vercel", "deploys", "Vercel", false)],
+      },
+      {
+        id: "ci",
+        title: "CI",
+        connectors: [
+          { ...off("buildkite", "ci", "Buildkite", false), state: "connected", as: "acme-app", detail: "Red checks' logs are read from the pipeline." },
+          off("github-actions", "ci", "GitHub Actions", false),
+        ],
+      },
+      { id: "chat", title: "Chat and notifications", connectors: [off("slack", "chat", "Slack", false)] },
+      { id: "secrets", title: "Secrets", connectors: [off("dotenv", "secrets", "dotenv", true), off("doppler", "secrets", "Doppler", false)] },
+      { id: "code-review", title: "Code review", connectors: [off("qodo", "code-review", "Qodo", false)] },
+    ],
+    problems: [],
+  };
+}
+
 /** The demo's own route, outside the route table: no live surface has a world to reset. */
 export const DEMO_RESET_PATH = "/api/demo/reset";
 
@@ -153,6 +204,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/projects",
   "GET /api/projects/health",
   "GET /api/sentinel",
+  "GET /api/connectors",
   "GET /api/loops/<loop>/checkout",
   "POST /api/control",
   "POST /api/start",
@@ -1261,6 +1313,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         return json(facts.sleep satisfies ProjectSleepView);
       case "/api/sentinel":
         return json(sentinelOf(facts));
+      case "/api/connectors":
+        return json(connectorsOf(facts.project.id));
     }
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.

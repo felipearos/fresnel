@@ -35,6 +35,7 @@ const ANSWERED = [
   "GET /api/projects",
   "GET /api/projects/health",
   "GET /api/sentinel",
+  "GET /api/connectors",
   "GET /api/loops/<loop>/checkout",
   "POST /api/control",
   "POST /api/start",
