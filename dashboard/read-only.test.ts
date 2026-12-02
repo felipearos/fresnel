@@ -53,7 +53,7 @@ import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
 import { AUTOMATIONS_ID_FLAG, AUTOMATIONS_SURFACE } from "./automations-adapter";
-import { CONNECTORS_SURFACE } from "./connectors-adapter";
+import { CONNECTOR_STORE_PROJECT_FLAG, CONNECTORS_SURFACE } from "./connectors-adapter";
 import { LEARNINGS_FILE_FLAGS, LEARNINGS_FILE_SURFACE } from "./learnings-file-adapter";
 import { ONBOARDING_SURFACE } from "./onboarding-adapter";
 import { RECORDS_SURFACE } from "./records-adapter";
@@ -300,8 +300,10 @@ const ALLOWED: Record<string, string[]> = {
   // owns the store and the timer; the page never writes either itself.
   "automations-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "automations-routes.ts": ["./automations-adapter", "./command-requests", "./contracts"],
-  // The project's Connectors (#159): reaches `connectors/connectors.ts` by CLI only, one
-  // read, and its route is GET over that and nothing else.
+  // The project's Connectors (#159): reaches `connectors/connectors.ts` by CLI
+  // only, one read, and the host connector store (#160) through
+  // `connectors/store.ts`'s test, save and remove, the token on stdin; its
+  // route validates a body and calls one.
   "connectors-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "connectors-routes.ts": ["./command-requests", "./connectors-adapter", "./contracts"],
   // Filing one learning as a ticket: reaches `findings.ts file` by CLI only,
@@ -483,6 +485,9 @@ describe("the remote bridge's surface", () => {
       "/api/sleep",
       "/api/claude-accounts",
       "/api/connectors",
+      "/api/connectors/test",
+      "/api/connectors/save",
+      "/api/connectors/remove",
       "/api/github/repos",
     ];
     for (const path of pinned) {
@@ -651,7 +656,9 @@ describe("the declared read surfaces are a closed list", () => {
   // automations' five writes each edit the host's automation store through one
   // verb of `automations.ts`; `run` starts a run detached, which then does what
   // the automation says (a loop control or an agent prompt) — the same things
-  // the page's own controls do, under the CLI's rules, never the page's.
+  // the page's own controls do, under the CLI's rules, never the page's. The
+  // connector store's save and remove write or delete a Connector's token in
+  // the host store through `connectors/store.ts` (#160).
   const WRITES = [
     "jav.save",
     "sleep.sleep",
@@ -668,6 +675,8 @@ describe("the declared read surfaces are a closed list", () => {
     "automations.enable",
     "automations.disable",
     "automations.run",
+    "connectors.save",
+    "connectors.remove",
   ];
 
   it("names exactly these surfaces", () => {
@@ -685,6 +694,9 @@ describe("the declared read surfaces are a closed list", () => {
       "automations.remove",
       "automations.run",
       "automations.save",
+      "connectors.remove",
+      "connectors.save",
+      "connectors.test",
       "connectors.view",
       "findings.file",
       "intake.metrics",
@@ -774,8 +786,15 @@ describe("the declared read surfaces are a closed list", () => {
       "automations.disable": { script: "automations/automations.ts", args: ["disable", "--json"] },
       "automations.run": { script: "automations/automations.ts", args: ["run", "--json"] },
       "connectors.view": { script: "connectors/connectors.ts", args: ["--json"] },
+      // The host connector store (#160): the adapter adds only the connector
+      // id and `--project <id>`; a token goes on stdin, never argv. `test`
+      // writes nothing (it asks the vendor), so it stays out of the writes.
+      "connectors.test": { script: "connectors/store.ts", args: ["test"] },
+      "connectors.save": { script: "connectors/store.ts", args: ["save"] },
+      "connectors.remove": { script: "connectors/store.ts", args: ["remove"] },
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
+    expect(CONNECTOR_STORE_PROJECT_FLAG).toBe("--project");
     expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", by: "--by", byPage: "dashboard" });
     expect(LEARNINGS_FILE_FLAGS).toEqual({ scope: "--scope" });
   });
@@ -996,6 +1015,8 @@ describe("the adapter's command surface is read-only", () => {
       // printed for a PR like every edit here, and refused over a block that exists.
       connectVerifier: "--connect-verifier",
       connectSentinel: "--connect-sentinel",
+      // Switches a sentinel off (`enabled: false`), printed for a PR the same way.
+      disconnectSentinel: "--disconnect-sentinel",
       loop: "--loop",
     });
     // The sentinel's issue store, read for its panel: `--json` is the CLI's

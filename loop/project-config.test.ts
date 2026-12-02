@@ -14,7 +14,7 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -1030,6 +1030,8 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const bare = JSON.stringify(unblocked);
     const connection = { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "web" } };
     expect(() => connectVerifier(watchedText, connection)).toThrow("'verifier' is already set up");
+    // Nothing disconnects a verifier: one switched off by hand is still set up (#160).
+    expect(() => connectVerifier(JSON.stringify({ ...WATCHED, verifier: { ...WATCHED.verifier, enabled: false } }), connection)).toThrow("'verifier' is already set up");
     expect(() => connectVerifier(bare, { ...connection, mode: "act" })).toThrow("refused 'mode'");
     expect(() => connectVerifier(bare, [])).toThrow("the verifier connection must be an object");
     expect(() => connectVerifier(bare, { ...connection, productionUrl: "app.example.com" })).toThrow("'verifier.productionUrl' must be an absolute http(s) URL");
@@ -1041,6 +1043,42 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(JSON.parse(connectSentinel(JSON.stringify(unblocked), { reporter })).sentinel).toEqual({ reporter });
     expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
     expect(() => connectSentinel(JSON.stringify(unblocked), { reporter, maxPerDay: 2 })).toThrow("refused 'maxPerDay'");
+  });
+
+  it("disconnects a sentinel by switching it off, every other key kept, and refuses no block or one already off", () => {
+    const off = JSON.parse(disconnectSentinel(sentriedText));
+    expect(off.sentinel).toEqual({ ...SENTRIED.sentinel, enabled: false });
+    expect(off.loops).toEqual(SENTRIED.loops);
+    const { sentinel: _s, ...rest } = off;
+    const { sentinel: _was, ...restBefore } = SENTRIED;
+    expect(rest).toEqual(restBefore);
+    expect(() => disconnectSentinel(`${JSON.stringify(LOGGD, null, 2)}\n`)).toThrow("there is no 'sentinel' block to disconnect");
+    expect(() => disconnectSentinel(JSON.stringify(off))).toThrow("'sentinel' is already switched off");
+  });
+
+  it("connects over a switched-off sentinel: the new reporter, switched back on, its rules kept", () => {
+    const off = disconnectSentinel(sentriedText);
+    const reporter = { kind: "sentry", org: "acme", project: "web" };
+    const connected = JSON.parse(connectSentinel(off, { reporter }, undefined, "sent"));
+    expect(connected.sentinel).toEqual({ ...SENTRIED.sentinel, reporter, enabled: true });
+    expect(connected.loops).toEqual(SENTRIED.loops);
+    // Switched on (explicitly or by default), it is still refused.
+    expect(() => connectSentinel(JSON.stringify({ ...SENTRIED, sentinel: { ...SENTRIED.sentinel, enabled: true } }), { reporter })).toThrow("'sentinel' is already set up");
+    expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
+  });
+
+  it("keeps a switched-off reporter's environment when connecting again", () => {
+    const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
+    const off = disconnectSentinel(JSON.stringify(withEnvironment));
+    const connected = JSON.parse(connectSentinel(off, { reporter: { kind: "sentry", org: "acme", project: "web" } }));
+    expect(connected.sentinel.reporter).toEqual({ kind: "sentry", org: "acme", project: "web", environment: "production" });
+  });
+
+  it("--disconnect-sentinel prints the ref's config with the sentinel switched off", () => {
+    const root = repoAt(SENTRIED);
+    const out = spawnSync(bun, [cli, "--disconnect-sentinel", "--at", "base"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
+    expect(out.status).toBe(0);
+    expect(out.stdout).toBe(disconnectSentinel(sentriedText));
   });
 
   it("adds a first verifier's roster entry in the same edit, which alone is refused without the block", () => {

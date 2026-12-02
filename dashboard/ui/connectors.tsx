@@ -3,16 +3,21 @@
  * issue tracker, error monitoring, deploys, CI, chat, secrets and code review
  * — and whether each is connected.
  *
- * Read-only: nothing here connects or disconnects a Connector; Refresh is the
- * only button. Every decision is in `connectors-model.ts`; this file only draws.
+ * The Add connector modal (`add-connector.tsx`, #160) connects one: its
+ * token goes into the host connector store and, when the project's config
+ * does not read it yet, a setup PR opens; a connected one disconnects the
+ * same two ways back. Every decision is in `connectors-model.ts` and
+ * `add-connector-model.ts`; this file only draws.
  */
-import { CircleCheck, RotateCw, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { CircleCheck, Plus, RotateCw, TriangleAlert } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AddConnectorDialog } from "./add-connector";
 import { isRemote } from "./api";
 import { ConnectorMark } from "./connector-marks";
 import { connectorsPage, type ConnectorRow } from "./connectors-model";
@@ -75,6 +80,7 @@ export function ConnectorsPage() {
  */
 function ConnectorsList() {
   const { read, refresh, busy } = useConnectors();
+  const [adding, setAdding] = useState(false);
   if (read.state === "loading") return <Skeleton className="h-64" />;
   const view = read.data;
   // Not loading and no data can only be a first read that failed.
@@ -88,11 +94,16 @@ function ConnectorsList() {
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <p className="text-sm text-muted-foreground">The outside apps this project's loops work through, one Slot each.</p>
-        <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={refresh}>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAdding(true)}>
+          <Plus className="size-3.5" />
+          Add connector
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={refresh}>
           <RotateCw className="size-3.5" />
           Refresh
         </Button>
       </div>
+      <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} />
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
       {page.problems.length > 0 && (
         <Alert className="bg-transparent">

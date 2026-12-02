@@ -2602,6 +2602,8 @@ export interface ConnectorView {
   /** Who it is connected as (an account or login), when the read could tell. */
   as: string | null;
   detail: string;
+  /** Which role's token connects it, where more than one could (Sentry: `sentinel` or `verifier`). */
+  via?: string;
 }
 
 export interface ConnectorSlotView {
@@ -2616,6 +2618,30 @@ export interface ConnectorsView {
   slots: ConnectorSlotView[];
   problems: string[];
 }
+
+/**
+ * The Connectors whose token the host connector store keeps (#160), a copy
+ * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
+ * import the harness, so `contract-parity.test.ts` pins the two together.
+ */
+export const STORABLE_CONNECTOR_IDS = ["sentry"] as const;
+export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
+
+/** What the page posts to test or save a Connector's token; it reaches the CLI on stdin, never argv. */
+export interface ConnectorTokenRequest {
+  token: string;
+  org?: string;
+  project?: string;
+}
+
+/** `POST /api/connectors/test`: whether the vendor took the token, and as whom. */
+export type ConnectorTestResult = { ok: true; as: string; message: string } | { ok: false; message: string };
+
+/** `POST /api/connectors/save`: the token tested and stored on this host, or why not. */
+export type ConnectorSaveResult = { saved: true; as: string; configured: boolean; message: string } | { ok: false; message: string };
+
+/** `POST /api/connectors/remove`: whether a stored token was there to remove. */
+export type ConnectorRemoveResult = { removed: boolean } | { ok: false; message: string };
 
 /* ------------------------------------------------- notifications and history */
 

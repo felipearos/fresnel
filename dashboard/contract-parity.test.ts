@@ -62,6 +62,7 @@ import {
   VERIFIER_DEFAULTS as HARNESS_VERIFIER_DEFAULTS,
   VERIFIER_MODES as HARNESS_VERIFIER_MODES,
 } from "../loop/project-config";
+import { STORABLE_CONNECTORS as HARNESS_STORABLE_CONNECTORS } from "../connectors/store";
 import {
   SENTINEL_ISSUE_STATES as HARNESS_SENTINEL_ISSUE_STATES,
   SENTINEL_ISSUES_VIEW_VERSION as HARNESS_SENTINEL_ISSUES_VIEW_VERSION,
@@ -114,6 +115,7 @@ import {
   type FollowingView as ContractFollowingView,
   VERIFIER_RULE_DEFAULTS as CONTRACT_VERIFIER_RULE_DEFAULTS,
   SENTINEL_MODES as CONTRACT_SENTINEL_MODES,
+  STORABLE_CONNECTOR_IDS as CONTRACT_STORABLE_CONNECTOR_IDS,
   SENTINEL_RULE_KEYS as CONTRACT_SENTINEL_RULE_KEYS,
   SENTINEL_RULE_DEFAULTS as CONTRACT_SENTINEL_RULE_DEFAULTS,
   SENTINEL_ISSUE_STATES as CONTRACT_SENTINEL_ISSUE_STATES,
@@ -399,6 +401,14 @@ describe("the dashboard's copy of the verifier rules", () => {
   it("defaults every rule as VERIFIER_DEFAULTS does, which also names a deploy environment that is no rule", () => {
     const { environment: _environment, ...harnessRules } = HARNESS_VERIFIER_DEFAULTS;
     expect(CONTRACT_VERIFIER_RULE_DEFAULTS).toEqual(harnessRules);
+  });
+});
+
+describe("the dashboard's copy of the storable connectors", () => {
+  it("names exactly the connectors connectors/store.ts keeps a token for, in the same order", () => {
+    // A connector the page offers and the store does not know is a save that
+    // always exits 64; one the store knows and the page drops is unreachable.
+    expect([...CONTRACT_STORABLE_CONNECTOR_IDS]).toEqual(Object.keys(HARNESS_STORABLE_CONNECTORS));
   });
 });
 

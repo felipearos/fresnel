@@ -17,6 +17,7 @@ import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } f
 import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { connectorForSecret, readStoredToken, type StorableConnector, type StoredTokenReading } from "./store";
 import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
@@ -67,6 +68,12 @@ export interface ConnectorStatus {
   state: ConnectorState;
   as: string | null;
   detail: string;
+  /**
+   * Which role's token connects it, where more than one could: Sentry's is
+   * the sentinel's or the verifier's. Only the sentinel's is one the
+   * dashboard's Disconnect switches off (#160).
+   */
+  via?: string;
 }
 
 export interface ConnectorsReport {
@@ -85,6 +92,8 @@ export interface ConnectorsDeps {
   loadConfig(root: string): ProjectConfig;
   projectId(root: string): string;
   readCredential(projectId: string): CredentialReading;
+  /** The host connector store's token for a connector (#160); may throw. */
+  readStoredToken(projectId: string, connector: StorableConnector): StoredTokenReading;
   /**
    * The Slack plugin's own `status` line for this project. The core reaches a
    * plugin only as a subprocess (`plugin-boundary.test.ts`), so this runs it
@@ -105,6 +114,7 @@ export const defaultDeps: ConnectorsDeps = {
   loadConfig: (root) => loadProjectConfig(root),
   projectId: (root) => currentProjectId(root),
   readCredential: (projectId) => readCredential(projectId),
+  readStoredToken: (projectId, connector) => readStoredToken(projectId, connector),
   slackStatus: async (root, projectId) => {
     // The same call `plugins.ts status` makes for a plugin's panel line.
     const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Slack's status hook");
@@ -124,13 +134,13 @@ export const defaultDeps: ConnectorsDeps = {
   env: process.env,
 };
 
-type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail">;
+type Judgement = Pick<ConnectorStatus, "state" | "as" | "detail" | "via">;
 
 /**
  * `renamed`: the entry looked under came from a `<NAME>_SECRET` rename this
  * process can see, so an absent one names that rename rather than the default.
  */
-type Presence = { kind: "present" } | { kind: "absent"; renamed: boolean } | { kind: "unread"; why: string };
+type Presence = { kind: "present"; onHost?: boolean } | { kind: "absent"; renamed: boolean } | { kind: "unread"; why: string };
 
 type Login = { ok: true; login: string } | { ok: false; why: string };
 
@@ -222,6 +232,31 @@ class Reads {
   }
 
   private async readSecret(name: string): Promise<Presence> {
+    const answer = await this.readManaged(name);
+    if (answer.kind === "present") return answer;
+    // A token saved in the host connector store stands in for a missing
+    // manager entry, as `secrets/read.ts` hands it to the loops (#160). It
+    // is filed under the default name. A project that renames the entry
+    // (`<NAME>_SECRET`) is not offered the store: `ralph.sh` then asks
+    // `read.ts` for the renamed entry, which no Connector stands in for, so
+    // counting the store here would show connected a token the loop never gets.
+    const connector = connectorForSecret(name);
+    if (connector === null || this.projectId === "") return answer;
+    if (this.deps.env[`${name}_SECRET`]?.trim()) return answer;
+    const fromStore = answer.kind === "absent" || this.config.secrets.runner === "none";
+    if (!fromStore) return answer;
+    let reading: StoredTokenReading;
+    try {
+      reading = this.deps.readStoredToken(this.projectId, connector);
+    } catch (error) {
+      return answer.kind === "absent" ? { kind: "unread", why: `the token stored on this host could not be read: ${messageOf(error)}` } : answer;
+    }
+    if (reading.kind === "ok") return { kind: "present", onHost: true };
+    if (reading.kind === "invalid") return { kind: "unread", why: `the token stored on this host is refused: ${reading.why}` };
+    return answer;
+  }
+
+  private async readManaged(name: string): Promise<Presence> {
     // `ralph.sh` reads `${NAME}_SECRET:-NAME`: a project may store the token
     // under its own name, so look under that one.
     const rename = this.deps.env[`${name}_SECRET`]?.trim() || "";
@@ -343,7 +378,14 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
   const unread: string[] = [];
   for (const [index, user] of users.entries()) {
     const presence = presences[index]!;
-    if (presence.kind === "present") return { state: "connected", as: user.as, detail: `the ${user.who} reads Sentry and its token is stored` };
+    if (presence.kind === "present") {
+      return {
+        state: "connected",
+        as: user.as,
+        detail: `the ${user.who} reads Sentry and its token is stored${presence.onHost === true ? " on this host" : ""}`,
+        via: user.who,
+      };
+    }
     if (presence.kind === "unread") unread.push(`${user.token} could not be read: ${presence.why}`);
   }
   if (unread.length > 0) return { state: "unknown", as: null, detail: unread.join("; ") };

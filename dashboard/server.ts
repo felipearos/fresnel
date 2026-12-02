@@ -185,7 +185,9 @@ export interface ProjectScope {
   claudeAccounts?: ClaudeAccountsAdapter;
   /**
    * The project's Connectors and whether each is connected, at
-   * `/api/connectors` (#159). Absent, the path is 404.
+   * `/api/connectors` (#159), and a Connector's token tested, saved or
+   * removed in the host connector store at `/api/connectors/{test,save,remove}`
+   * (#160). Absent, the paths are 404.
    */
   connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket at `/api/learnings/file`. Absent, the path is 404. */
@@ -435,7 +437,7 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   sleep?: ProjectSleepAdapter;
   /** The host's Claude accounts, read and set through the harness's CLI. */
   claudeAccounts?: ClaudeAccountsAdapter;
-  /** The project's Connectors, read through the harness's CLI. */
+  /** The project's Connectors, read, and a token stored, through the harness's CLIs. */
   connectors?: ConnectorsAdapter;
   /** Filing one learning as a ticket through the harness's CLI. */
   learningsFile?: LearningsFileAdapter;

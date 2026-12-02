@@ -2621,7 +2621,23 @@ configuration.
 
 ```bash
 bun ~/ralph/connectors/connectors.ts [--json]       # run from a project worktree
+bun ~/ralph/connectors/store.ts test|save sentry --project <id>   # {"token","org"?,"project"?} on stdin
+bun ~/ralph/connectors/store.ts remove sentry --project <id>
 ```
+
+**The host connector store (#160).** A Connector's token can live on the
+host instead of the secrets manager, in
+`~/.config/ralph/connectors/<project>/<connector>.json` (mode 0600; a looser
+file is refused). Today only Sentry: the stored token stands in for
+`RALPH_SENTINEL_SENTRY_TOKEN`. `connectors/store.ts` tests a token with the
+sentinel's own check (refusing one that can write) before `save` keeps it,
+prints one JSON line, and never prints the token. When a loop starts,
+`secrets/read.ts` hands the stored token over only when the secrets manager
+answers that it has no entry: a manager entry wins, and an unreadable manager
+stays unread. A refused stored file (a loose mode) reads as absent, with one
+stderr line saying why, so the loop runs without the role secret rather than
+waiting on it. The dashboard's Add connector modal writes the store through
+this CLI.
 
 The dashboard's **Connectors** page (`/p/<project>/connectors`, local only)
 lists the project's Connectors Slot by Slot — issue tracker, error
@@ -2634,8 +2650,16 @@ the tracker credential under `~/.config/ralph/trackers/`, the secrets runner
 settings, and the `gh` and `doppler` sign-ins. `unknown` means a read failed,
 never that the Connector is absent. A project with no secrets runner reads its
 token-backed Connectors as `unknown`: their tokens ride in the loops' own
-launch environment, which the dashboard cannot see. The page is read-only: nothing on it
-connects or disconnects a Connector yet. The catalog is
+launch environment, which the dashboard cannot see. Its **Add connector**
+modal (#160) searches the catalog by name and Slot and shows how many are
+added; for Sentry it tests a token, stores it in the host connector store
+(`POST /api/connectors/test`, `/save`) and, when the project's config does not
+read Sentry yet, opens the sentinel setup PR; while a sentinel rules PR is
+still open it stores nothing and asks for that PR to merge or close first. A
+Sentry card the sentinel reads offers Disconnect (one only the verifier reads
+does not): it opens the PR switching the sentinel off and, once that PR is
+open, removes the stored token (`/api/connectors/remove`); a refused
+switch-off keeps the token. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 

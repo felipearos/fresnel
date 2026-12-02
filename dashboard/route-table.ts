@@ -425,6 +425,12 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // machine's credentials and sign-ins (gh, Doppler, the host's env files),
   // so it is neither in the snapshot nor relayed.
   localOnly("project", "GET", "/api/connectors"),
+  // A Connector's token (#160): tested against the vendor, then kept in this
+  // machine's host connector store, so it is never relayed, like the
+  // Tracker connector's.
+  localOnly("project", "POST", "/api/connectors/test"),
+  localOnly("project", "POST", "/api/connectors/save"),
+  localOnly("project", "POST", "/api/connectors/remove"),
   // Filing a learning as a ticket (learnings-file-routes.ts) publishes from
   // this machine's harness checkout and opens an issue with its `gh`: never
   // relayed, so the remote page offers no File ticket.

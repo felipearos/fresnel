@@ -559,12 +559,21 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   (refused, with the line to run by hand, without a display or a terminal).
   Local only.
 - `GET /api/connectors` — `ConnectorsView`: the project's Connectors Slot
-  by Slot, each `connected`, `not-connected` or `unknown` and as whom, read
+  by Slot, each `connected`, `not-connected` or `unknown`, as whom and, for
+  Sentry, `via` the role whose token connects it (`sentinel` or `verifier`), read
   by running `connectors/connectors.ts --json` in the checkout holding the project's
   config (#159). Local only, since it reads this host's credentials and
   sign-ins; a failed or malformed run is a view with no slots and a problem,
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
+- `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
+  — `{ connector, token?, org?, project? }` → `ConnectorTestResult`,
+  `ConnectorSaveResult` or `ConnectorRemoveResult` (#160). Each runs one verb
+  of the host connector store, `connectors/store.ts <verb> <connector>
+  --project <id>`, the token on stdin and never in argv; `connector` must be
+  one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
+  (≤ 4096 characters), else 400. A refused token or a CLI failure is a 200
+  `{ ok: false, message }`; no response ever holds the token. Local only.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
@@ -892,7 +901,17 @@ the read with a fixed week of automations and refuses the writes.
   verifier reads, so a person reviews it. Refused over a block that exists
   (repointing stays a hand edit) and while a rules PR is open. Answers as a
   rules save; `POST /api/agents/sentinel` `{ connect, loop }` does the same
-  for a sentinel's `reporter`.
+  for a sentinel's `reporter`. A sentinel block that exists with `enabled:
+  false` (what a disconnect writes) counts as missing: connecting again
+  replaces its connection keys and switches it back on, its rules kept (#160).
+  A verifier block is refused even switched off: nothing disconnects one.
+- `POST /api/agents/sentinel` `{ disconnect: true }` — the Add connector
+  modal's Sentry Disconnect (#160): `project-config --disconnect-sentinel --at
+  origin/<baseBranch>` sets `sentinel.enabled` to `false`, every other key and
+  the roster entry kept (removing a rostered sentinel's role would turn a
+  running loop into another role). Always a PR on a
+  `ralph-roster/sentinel-rules-*` branch; refused when the base has no block,
+  when it is already off, and while a rules PR is open. Answers as a rules save.
 - `GET /api/agents/sentinel` — `{ baseBranch, rostered, configured, rules,
   pending, configChanges }`: the sentinel's rules as `origin/<baseBranch>`'s
   `sentinel` block spells them, whether a roster loop has the sentinel role,
@@ -1841,7 +1860,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `doctor-adapter.ts`, which names only `plugins/plugin-doctor.ts` and its flags, and
   `records-adapter.ts`, which names only the files the feed and the history
   are read from (and writes only the feed's read mark), and
-  `connectors-adapter.ts`, which names only `connectors/connectors.ts --json` (#159). It invokes `loop-state status --json`
+  `connectors-adapter.ts`, which names only `connectors/connectors.ts --json` (#159)
+  and `connectors/store.ts test|save|remove <connector> --project <id>` (#160,
+  the token on stdin). It invokes `loop-state status --json`
   once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
   worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage/usage.py --json
   --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and
