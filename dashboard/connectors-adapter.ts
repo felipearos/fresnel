@@ -95,7 +95,19 @@ function connector(value: unknown): ConnectorView | null {
   // A state this page does not know is one it cannot vouch for.
   const state: ConnectorState = (CONNECTOR_STATES as readonly unknown[]).includes(value.state) ? (value.state as ConnectorState) : "unknown";
   const via = text(value.via);
-  return { id, slot, name, builtin: value.builtin === true, state, as: text(value.as), detail: text(value.detail) ?? "", ...(via === null ? {} : { via }) };
+  return {
+    id,
+    slot,
+    name,
+    builtin: value.builtin === true,
+    state,
+    as: text(value.as),
+    detail: text(value.detail) ?? "",
+    ...(via === null ? {} : { via }),
+    // Only a literal true: a stored-not-chosen tracker gets a Disconnect and
+    // holds a switch, so an off-shape value must not grant either.
+    ...(value.stored === true ? { stored: true } : {}),
+  };
 }
 
 /**

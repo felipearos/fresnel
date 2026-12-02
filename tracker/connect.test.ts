@@ -133,4 +133,17 @@ describe("tracker.ts connect-test and connect-save", () => {
     expect((await cli(["connect-save", "--project", "acme-backoffice"], JSON.stringify(rotated), { env })).status).toBe(EXIT.ok);
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(rotated);
   });
+
+  it("--replace saves over a valid credential of the other tracker (project setup, before any config reads it)", async () => {
+    const env = { XDG_CONFIG_HOME: scratchDir("connect-save-replace-") };
+    const path = `${env.XDG_CONFIG_HOME}/ralph/trackers/acme-backoffice.json`;
+    const jira = { kind: "jira", email: "ops@example.org", apiToken: "jira_tok" };
+    const linear = { kind: "linear", apiKey: "lin_api_x" };
+    expect((await cli(["connect-save", "--project", "acme-backoffice"], JSON.stringify(jira), { env })).status).toBe(EXIT.ok);
+    expect((await cli(["connect-save", "--project", "acme-backoffice"], JSON.stringify(linear), { env })).status).toBe(EXIT.failed);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(jira);
+    const replaced = await cli(["connect-save", "--project", "acme-backoffice", "--replace"], JSON.stringify(linear), { env });
+    expect(replaced.status).toBe(EXIT.ok);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(linear);
+  });
 });

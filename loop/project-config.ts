@@ -3354,7 +3354,10 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     if ("withhold" in secrets) throw new ProjectConfigError("the connector values never set 'secrets.withhold'; it is carried over");
     const block: Record<string, unknown> = { ...secrets };
     const existing = isObject(raw.secrets) ? raw.secrets : {};
-    if ("withhold" in existing) block.withhold = existing.withhold;
+    // The read requires the list. A valid config always carries one today
+    // (`secrets` is a required key), but should a block ever arrive without
+    // it, start empty rather than refuse the connection.
+    block.withhold = Array.isArray(existing.withhold) ? existing.withhold : [];
     next.secrets = block;
   }
   const result = `${JSON.stringify(next, null, 2)}\n`;

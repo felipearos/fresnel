@@ -613,7 +613,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   stored (`stored: true` on the connector), so a leftover token can be
   removed. A stored credential of one tracker, chosen or not (a setup PR still
   open), holds the other's Add, and `tracker.ts connect-save` refuses to
-  overwrite it with the other kind.
+  overwrite it with the other kind. Project setup, while the checkout has no
+  `.ralph/config.json` for a loop to read, may switch it: its save passes
+  `connect-save --replace`, and Disconnect removes the credential there.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs

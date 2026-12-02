@@ -204,7 +204,9 @@ Disconnect, so a leftover token can be removed. A project keeps one tracker
 credential, so switching between Linear and Jira means disconnecting the one
 first, whether it is connected or only stored (a setup PR still open):
 the other's Add waits, and `connect-save` refuses to store one kind over a
-valid credential of the other (a same-kind save rotates the token):
+valid credential of the other (a same-kind save rotates the token). Project
+setup, before the checkout has a `.ralph/config.json`, may switch it: nothing
+reads the stored credential yet, so its save runs `connect-save --replace`:
 
 ```json
 "tracker": { "kind": "linear", "team": "AND", "workspace": "exampleorg", "scopeLabel": "acme-backoffice" }

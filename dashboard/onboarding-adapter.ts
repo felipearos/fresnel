@@ -175,7 +175,8 @@ export const ONBOARDING_SURFACE = {
   tracker: {
     script: "tracker/tracker.ts",
     connectTest: ["connect-test"],
-    connectSave: (projectId: string): string[] => ["connect-save", "--project", projectId],
+    /** `replace` overwrites a stored credential of the other kind: project setup's, before any config reads it. */
+    connectSave: (projectId: string, replace = false): string[] => ["connect-save", "--project", projectId, ...(replace ? ["--replace"] : [])],
     /** Deletes the project's stored credential (#161); takes no token, so stdin is empty. */
     connectRemove: (projectId: string): string[] => ["connect-remove", "--project", projectId],
   },

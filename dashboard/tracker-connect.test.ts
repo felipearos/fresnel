@@ -92,8 +92,20 @@ describe("the Tracker connector", () => {
     expect(calls).toEqual([]);
   });
 
+  /** A project whose checkout config holds `config` (a string verbatim), or none at all when it is undefined. */
+  const checkout = (config?: object | string): ProjectView => {
+    const path = scratchDir("tracker-remove-");
+    if (config !== undefined) {
+      mkdirSync(join(path, ".ralph"), { recursive: true });
+      writeFileSync(join(path, ".ralph", "config.json"), typeof config === "string" ? config : JSON.stringify(config));
+    }
+    return { ...PROJECT, path };
+  };
+  const OFF = { baseBranch: "main" };
+
   it("saves only after the tracker accepts the token again, under the project's id", async () => {
-    const { calls, post } = connector();
+    // A config naming no tracker (the Connectors page): the one-credential guard holds, so no --replace.
+    const { calls, post } = connector({}, checkout(OFF));
     const response = await post("/api/setup/tracker/save", { kind: "linear", apiKey: TOKEN, team: "AND" });
     expect(response.status).toBe(200);
     expect(JSON.parse(response.text)).toEqual({ saved: true });
@@ -101,6 +113,20 @@ describe("the Tracker connector", () => {
     // Only the credential is stored: not the team, which belongs in the config.
     expect(JSON.parse(calls[1]!.input!)).toEqual({ kind: "linear", apiKey: TOKEN });
     expect(response.text).not.toContain(TOKEN);
+  });
+
+  it("lets setup (no checkout config yet) replace a stored tracker of the other kind", async () => {
+    const { calls, post } = connector({}, checkout());
+    const response = await post("/api/setup/tracker/save", { kind: "linear", apiKey: TOKEN, team: "AND" });
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-test"], ["connect-save", "--project", "acme-backoffice", "--replace"]]);
+  });
+
+  it("keeps the guard when the checkout config exists but cannot be read", async () => {
+    const { calls, post } = connector({}, checkout("{ not json"));
+    const response = await post("/api/setup/tracker/save", { kind: "linear", apiKey: TOKEN, team: "AND" });
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-test"], ["connect-save", "--project", "acme-backoffice"]]);
   });
 
   it("saves nothing when the token fails its test", async () => {
@@ -119,17 +145,6 @@ describe("the Tracker connector", () => {
     expect(response.text).not.toContain(TOKEN);
   });
 
-  /** A project whose checkout config holds `config`, or none at all when it is undefined. */
-  const checkout = (config?: object): ProjectView => {
-    const path = scratchDir("tracker-remove-");
-    if (config !== undefined) {
-      mkdirSync(join(path, ".ralph"), { recursive: true });
-      writeFileSync(join(path, ".ralph", "config.json"), JSON.stringify(config));
-    }
-    return { ...PROJECT, path };
-  };
-  const OFF = { baseBranch: "main" };
-
   it("refuses to remove the credential while the project's checkout still reads Linear or Jira", async () => {
     for (const [kind, name] of [["linear", "Linear"], ["jira", "Jira"]] as const) {
       const { calls, post } = connector({}, checkout({ ...OFF, tracker: { kind } }));
@@ -144,7 +159,7 @@ describe("the Tracker connector", () => {
   });
 
   it("keeps the credential when the checkout config cannot be read", async () => {
-    const { calls, post } = connector({}, checkout());
+    const { calls, post } = connector({}, checkout("{ not json"));
     const response = await post("/api/setup/tracker/remove", {});
     expect(response.status).toBe(422);
     expect(JSON.parse(response.text)).toMatchObject({ error: "TrackerRefused", message: expect.stringContaining("stored credential is kept") });
@@ -156,6 +171,13 @@ describe("the Tracker connector", () => {
     const response = await post("/api/setup/tracker/remove", {});
     expect(response.status).toBe(200);
     expect(JSON.parse(response.text)).toEqual({ removed: true });
+    expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-remove", "--project", "acme-backoffice"]]);
+  });
+
+  it("removes the stored credential in setup, when the checkout has no config for a loop to read", async () => {
+    const { calls, post } = connector({}, checkout());
+    const response = await post("/api/setup/tracker/remove", {});
+    expect(response.status).toBe(200);
     expect(calls.map((call) => call.args.slice(1))).toEqual([["connect-remove", "--project", "acme-backoffice"]]);
   });
 
