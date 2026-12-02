@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+
+import { ALWAYS_RUN, type Change, type ScopeInput, SHELL_BUILD, testScope } from "./test-scope";
+
+const change = (path: string, status: Change["status"] = "M"): Change => ({ path, status });
+
+/** A tree given as who names and who imports what; anything not listed is named and imported by nothing. */
+const input = (
+  changes: Change[],
+  tree: { named?: Record<string, string[]>; imported?: Record<string, string[]> } = {},
+): ScopeInput => ({
+  changes,
+  namedBy: (path) => tree.named?.[path] ?? [],
+  importers: (path) => tree.imported?.[path] ?? [],
+});
+
+describe("testScope", () => {
+  it("runs what a TypeScript change can reach, and the guards", () => {
+    expect(testScope(input([change("loop/speed.ts")]))).toEqual({ mode: "affected", related: ["loop/speed.ts", ...ALWAYS_RUN] });
+  });
+
+  it("adds a test that names a changed file as text, which no import graph shows", () => {
+    const scope = testScope(input([change("dashboard/adapter.ts")], { named: { "dashboard/adapter.ts": ["dashboard/adapter-claims.test.ts"] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/adapter.ts", "dashboard/adapter-claims.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("runs everything when a script or a test helper names a changed file", () => {
+    for (const namer of ["ralph.sh", "runners/delegate.py", "test-support/test-ralph-fixture.ts"]) {
+      const scope = testScope(input([change("loop/phase.ts")], { named: { "loop/phase.ts": [namer] } }));
+      expect(scope).toEqual({ mode: "full", reason: `loop/phase.ts is reached by ${namer}` });
+    }
+  });
+
+  it("runs everything when a script runs a module that imports the changed file", () => {
+    // ralph.sh runs `bun loop/loop-state.ts`, which imports loop/timeline.ts.
+    const scope = testScope(
+      input([change("loop/timeline.ts")], {
+        named: { "loop/timeline.ts": ["loop/timeline.test.ts"], "loop/loop-state.ts": ["ralph.sh"] },
+        imported: { "loop/timeline.ts": ["loop/loop-state.ts"] },
+      }),
+    );
+    expect(scope).toEqual({ mode: "full", reason: "loop/timeline.ts is reached by ralph.sh (through loop/loop-state.ts)" });
+  });
+
+  it("follows TypeScript that runs the changed file as a process", () => {
+    // frontier-gate.ts spawns `bun claims/park-probe.ts`; the gate is run by a script.
+    const scope = testScope(
+      input([change("claims/park-probe.ts")], {
+        named: { "claims/park-probe.ts": ["frontier/frontier-gate.ts"], "frontier/frontier-gate.ts": ["ralph.sh"] },
+      }),
+    );
+    expect(scope).toMatchObject({ mode: "full", reason: expect.stringContaining("through frontier/frontier-gate.ts") });
+  });
+
+  it("adds the tests found on the way up, and the modules passed through", () => {
+    const scope = testScope(
+      input([change("dashboard/format.ts")], {
+        named: { "dashboard/view.ts": ["dashboard/view-text.test.ts"] },
+        imported: { "dashboard/format.ts": ["dashboard/view.ts"] },
+      }),
+    );
+    expect(scope).toEqual({
+      mode: "affected",
+      related: ["dashboard/format.ts", "dashboard/view.ts", "dashboard/view-text.test.ts", ...ALWAYS_RUN],
+    });
+  });
+
+  it("adds a test that imports a module on the way up, without walking up from the test", () => {
+    const scope = testScope(
+      input([change("dashboard/adapter.ts")], {
+        imported: { "dashboard/adapter.ts": ["end-to-end.test.ts"] },
+        named: { "end-to-end.test.ts": ["evals/judge-opencode.sh"] },
+      }),
+    );
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/adapter.ts", "end-to-end.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("stops at an import cycle", () => {
+    const scope = testScope(input([change("a/x.ts")], { imported: { "a/x.ts": ["a/y.ts"], "a/y.ts": ["a/x.ts"] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["a/x.ts", "a/y.ts", ...ALWAYS_RUN] });
+  });
+
+  it("adds the Vite build suites for a change under dashboard/ui", () => {
+    const scope = testScope(input([change("dashboard/ui/settings.tsx")]));
+    expect(scope).toEqual({ mode: "affected", related: [...SHELL_BUILD, "dashboard/ui/settings.tsx", ...ALWAYS_RUN] });
+  });
+
+  it("builds the shell, and runs the tests that name it, for a change to its stylesheet", () => {
+    const scope = testScope(input([change("dashboard/ui/globals.css")], { named: { "dashboard/ui/globals.css": ["dashboard/serve.test.ts", "components.json"] } }));
+    expect(scope).toEqual({ mode: "affected", related: [...SHELL_BUILD, "dashboard/serve.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("does not walk up from documentation through code that names it", () => {
+    const scope = testScope(
+      input([change("dashboard/README.md")], {
+        named: { "dashboard/README.md": ["dashboard/contracts.ts"], "dashboard/contracts.ts": ["ralph.sh"] },
+      }),
+    );
+    expect(scope).toEqual({ mode: "affected", related: [...ALWAYS_RUN] });
+  });
+
+  it("runs everything for documentation a script reads", () => {
+    expect(testScope(input([change("docs/x.md")], { named: { "docs/x.md": ["status.sh"] } }))).toMatchObject({ mode: "full" });
+  });
+
+  it("runs everything for a change outside TypeScript and Markdown", () => {
+    for (const path of ["ralph.sh", "usage/usage.py", "models/models.json", "dashboard/remote/page.css"]) {
+      expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full" });
+    }
+  });
+
+  it("runs everything for the suite's own configuration, the CI scripts and this selector", () => {
+    for (const path of ["vitest.config.ts", "package.json", "bun.lock", "tsconfig.json", "test-support/test-scratch.ts", "ci/test-scope.ts", ".buildkite/test.sh"]) {
+      expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full", reason: `${path} configures the suite` });
+    }
+  });
+
+  it("runs everything when a file is deleted or renamed: what imported it is gone from the graph", () => {
+    expect(testScope(input([change("loop/old.ts", "D")]))).toMatchObject({ mode: "full" });
+    expect(testScope(input([change("loop/new.ts", "R")]))).toMatchObject({ mode: "full" });
+  });
+
+  it("treats documentation as text: only the tests that name it, and the guards", () => {
+    const scope = testScope(input([change("dashboard/README.md")], { named: { "dashboard/README.md": ["dashboard/docs.test.ts"] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/docs.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("runs everything for Markdown the harness or a fixture reads at run time", () => {
+    for (const path of ["prompts/coder.md", ".ralph/plan.md", "fixtures/loggd/.ralph/coder.md", "examples/plan.md", ".claude/skills/x/SKILL.md"]) {
+      expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full" });
+    }
+  });
+
+  it("ignores journal and learnings, and still runs the guards", () => {
+    expect(testScope(input([change("journal/remi/1.md"), change("learnings/x.md")]))).toEqual({ mode: "affected", related: [...ALWAYS_RUN] });
+  });
+
+  it("runs a changed test file without walking up from it", () => {
+    const scope = testScope(input([change("dashboard/a.test.ts")], { named: { "dashboard/a.test.ts": ["dashboard/contracts.ts"], "dashboard/contracts.ts": ["ralph.sh"] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/a.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("lists each path once", () => {
+    const scope = testScope(input([change("dashboard/a.ts"), change("dashboard/a.test.ts")], { named: { "dashboard/a.ts": ["dashboard/a.test.ts"] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/a.ts", "dashboard/a.test.ts", ...ALWAYS_RUN] });
+  });
+});

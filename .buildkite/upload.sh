@@ -26,4 +26,10 @@ if [ "${BUILDKITE_PULL_REQUEST:-false}" = "false" ] && [ "${BUILDKITE_BRANCH:-}"
   exit 0
 fi
 
-buildkite-agent pipeline upload .buildkite/pipeline.yml
+# A merge-queue build goes ahead of branch builds in the test step's
+# concurrency group: it is what lands PRs, and branch builds are advisory.
+if [[ "${BUILDKITE_BRANCH:-}" == mergify/merge-queue/* ]]; then
+  sed 's/^    priority: 0$/    priority: 10/' .buildkite/pipeline.yml | buildkite-agent pipeline upload
+else
+  buildkite-agent pipeline upload .buildkite/pipeline.yml
+fi

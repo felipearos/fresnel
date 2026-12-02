@@ -25,7 +25,11 @@ and commit messages refer to the private repository this public one replaced on
 CI is Buildkite (`.buildkite/pipeline.yml`, required check
 `buildkite/software-factory`): typecheck, lint and test on a local agent
 (`ops/buildkite`) on the host of the live loops, so the suite must pass on a
-loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
+loaded machine. A branch build runs only the tests its change can reach
+(`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
+or everything when a script, prompt or config changes); `main` and the merge
+queue run the full suite. `.github/workflows/ci.yml` runs the full suite, by
+hand only.
 
 ## Where things live
 

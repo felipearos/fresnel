@@ -14,16 +14,25 @@ subprocessSuite("bash running .buildkite/upload.sh against a fixture repo and a 
 
 const SCRIPT = join(import.meta.dirname, "..", ".buildkite", "upload.sh");
 
-/** A repo whose last commit touches `files`, with a fake `buildkite-agent` that logs its calls. */
+const PIPELINE = join(import.meta.dirname, "..", ".buildkite", "pipeline.yml");
+
+/**
+ * A repo whose last commit touches `files`, with a fake `buildkite-agent` that
+ * logs its calls, and keeps a pipeline uploaded on stdin in `stdin.yml`.
+ */
 function fixture(files: string[]): { repo: string; log: string; env: NodeJS.ProcessEnv } {
   const root = scratchDir("bk-upload-");
   const repo = join(root, "repo");
   const bin = join(root, "bin");
   const log = join(root, "agent.log");
+  const piped = join(root, "stdin.yml");
   mkdirSync(join(repo, ".buildkite"), { recursive: true });
   mkdirSync(bin);
   const agent = join(bin, "buildkite-agent");
-  writeFileSync(agent, `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(log)}\n`);
+  writeFileSync(
+    agent,
+    `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(log)}\n[ "$*" = "pipeline upload" ] && cat > ${JSON.stringify(piped)}\nexit 0\n`,
+  );
   chmodSync(agent, 0o755);
 
   const env = { ...fixtureGitEnv(), PATH: `${bin}:${process.env.PATH}` };
@@ -33,7 +42,7 @@ function fixture(files: string[]): { repo: string; log: string; env: NodeJS.Proc
   };
   git("init", "-q", "-b", "main");
   copyFileSync(SCRIPT, join(repo, ".buildkite", "upload.sh"));
-  writeFileSync(join(repo, ".buildkite", "pipeline.yml"), "steps: []\n");
+  copyFileSync(PIPELINE, join(repo, ".buildkite", "pipeline.yml"));
   git("add", ".");
   git("commit", "-qm", "base");
   // No files: the base commit is the only one, so there is no HEAD~1 to diff.
@@ -56,7 +65,9 @@ function upload(files: string[], build: { branch: string; pr: string }) {
     timeout: 15_000,
   });
   const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-  return { status: result.status, stdout: result.stdout, calls };
+  const stdinYml = join(log, "..", "stdin.yml");
+  const piped = existsSync(stdinYml) ? readFileSync(stdinYml, "utf8") : null;
+  return { status: result.status, stdout: result.stdout, calls, piped };
 }
 
 const MAIN_PUSH = { branch: "main", pr: "false" };
@@ -81,10 +92,18 @@ describe(".buildkite/upload.sh", () => {
     expect(upload(["journal/a.md"], { branch: "remi/105-x", pr: "152" }).calls).toEqual(["pipeline upload .buildkite/pipeline.yml"]);
   });
 
-  it("uploads the pipeline for a merge-queue branch", () => {
-    expect(upload(["journal/a.md"], { branch: "mergify/merge-queue/abc", pr: "false" }).calls).toEqual([
-      "pipeline upload .buildkite/pipeline.yml",
-    ]);
+  it("uploads the pipeline for a merge-queue branch with its test step ahead of branch builds", () => {
+    const result = upload(["journal/a.md"], { branch: "mergify/merge-queue/abc", pr: "false" });
+    expect(result.calls).toEqual(["pipeline upload"]);
+    expect(result.piped).toContain("\n    priority: 10\n");
+    expect(result.piped).not.toContain("priority: 0");
+    // Everything else is the pipeline as committed.
+    expect(result.piped?.replace("priority: 10", "priority: 0")).toBe(readFileSync(PIPELINE, "utf8"));
+  });
+
+  it("leaves a branch build at the committed priority", () => {
+    expect(readFileSync(PIPELINE, "utf8")).toContain("\n    priority: 0\n");
+    expect(upload(["loop/a.ts"], { branch: "remi/105-x", pr: "false" }).piped).toBeNull();
   });
 
   it("uploads the pipeline when a push to main has no parent to diff against", () => {
