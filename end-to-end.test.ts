@@ -576,8 +576,8 @@ describe("setting a second loop up from the README alone", () => {
     expect(SECOND_LOOP_SECTION).toContain("bun install");
     expect(SECOND_LOOP_SECTION).toContain(".env.local");
     // And the mechanical check that catches whatever the prose missed.
-    expect(SECOND_LOOP_SECTION).toContain("bun ~/ralph/preflight.ts");
-    expect(SECOND_LOOP_SECTION).toContain("~/ralph/frontier-gate.ts --once");
+    expect(SECOND_LOOP_SECTION).toContain("bun ~/ralph/loop/preflight.ts");
+    expect(SECOND_LOOP_SECTION).toContain("~/ralph/frontier/frontier-gate.ts --once");
     // Run from inside the project worktree, by the harness path.
     expect(SECOND_LOOP_SECTION).toContain("~/ralph/start.sh");
   });

@@ -25,7 +25,7 @@ The iteration writes its entry as a draft inside the project worktree,
 the publisher:
 
 ```bash
-bun "$RALPH_HOME/publish-journal.ts" --draft "$draft" --issue <n|none>
+bun "$RALPH_HOME/records/publish-journal.ts" --draft "$draft" --issue <n|none>
 ```
 
 The publisher serialises every loop on the machine behind one lock
@@ -70,7 +70,7 @@ unsigned (2026-09 to 2026-12) the observer falls back to their
 **For the next iteration.** …what to skip, what is still open, any dead end
 found here so nobody walks into it again.
 
-<plain-text token summary from `"$RALPH_HOME/usage.py" --step journal`>
+<plain-text token summary from `"$RALPH_HOME/usage/usage.py" --step journal`>
 ```
 
 ## Reading

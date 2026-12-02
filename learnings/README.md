@@ -19,7 +19,7 @@ keep a one-line pointer in the project file.
 both files at orientation, out of this repository's `origin/main`:
 
 ```bash
-bun "$RALPH_HOME/learnings-read.ts" show
+bun "$RALPH_HOME/records/learnings-read.ts" show
 ```
 
 `origin/main` because that is where every loop publishes, so it is the only ref
@@ -37,9 +37,9 @@ parked, `RETRY_LATER` or stuck AND the cause was **systemic** — it will hit
 other tickets. Rework on one ticket is what the journal is for.
 
 ```bash
-bun "$RALPH_HOME/publish-journal.ts" --learning <draft> --scope project|harness
-bun "$RALPH_HOME/publish-journal.ts" --revise <draft> --scope project|harness
-bun "$RALPH_HOME/publish-journal.ts" --close <slug> --pr <n> --scope project|harness
+bun "$RALPH_HOME/records/publish-journal.ts" --learning <draft> --scope project|harness
+bun "$RALPH_HOME/records/publish-journal.ts" --revise <draft> --scope project|harness
+bun "$RALPH_HOME/records/publish-journal.ts" --close <slug> --pr <n> --scope project|harness
 ```
 
 Every one of them commits as `chore(<loop>): learning <label> <slug>`, so the
