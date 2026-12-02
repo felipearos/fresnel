@@ -88,6 +88,7 @@ export const AGENT_SURFACE = {
     setProject: "--set-project",
     connectVerifier: "--connect-verifier",
     connectSentinel: "--connect-sentinel",
+    disconnectSentinel: "--disconnect-sentinel",
     loop: "--loop",
   },
   git: {
@@ -425,6 +426,12 @@ export interface AgentsAdapter {
    * it never repoints.
    */
   connectAgent(kind: "verifier" | "sentinel", connection: unknown, loop: string, ref: string): Promise<Read<string>>;
+  /**
+   * The config file at `ref` with `sentinel.enabled` set to false, every
+   * other key kept, validated. `project-config` refuses a file with no block
+   * or one already off.
+   */
+  disconnectSentinel(ref: string): Promise<Read<string>>;
   /** A new sentinel rules PR's branch, unique per proposal, for the same reason as `verifierBranch`. */
   sentinelBranch(stamp: string): string;
   /** The open sentinel rules PR among the repository's open PRs, or null when there is none. */
@@ -1467,6 +1474,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
     },
     editSentinel: async (rules, ref) => parseRosterEdit(await run(sentinelEditInvocation(rules, ref))),
     connectAgent: async (kind, connection, loop, ref) => parseRosterEdit(await run(connectInvocation(kind, connection, loop, ref))),
+    disconnectSentinel: async (ref) => parseRosterEdit(await run(bun([surface.config.disconnectSentinel, surface.config.at, ref]))),
     sentinelBranch: (stamp) => `${sentinelPrefix}${stamp}`,
     sentinelPr: async (repo) => {
       const listed = parsePrs(await run(gh([...surface.gh.openPrList, "--repo", repo])));

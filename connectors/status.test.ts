@@ -28,6 +28,7 @@ interface Fakes {
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
   slack?: SlackStatus | Error;
   dotenv?: ReturnType<ConnectorsDeps["readDotenvFile"]>;
+  stored?: ReturnType<ConnectorsDeps["readStoredToken"]>;
 }
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
@@ -44,6 +45,7 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
     },
     projectId: () => "acme-app",
     readCredential: () => fakes.credential ?? { status: "not-connected", path: "/home/acme/.config/ralph/trackers/acme-app.json" },
+    readStoredToken: () => fakes.stored ?? { kind: "not-connected" },
     slackStatus: async () => {
       const slack = fakes.slack ?? { kind: "missing", why: "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT" };
       if (slack instanceof Error) throw slack;
@@ -211,7 +213,7 @@ describe("connectorStatuses", () => {
         RALPH_BUILDKITE_READ_TOKEN: { kind: "value", value: TOKEN },
       };
       const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
-      expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
+      expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web", via: "sentinel" });
       expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
       expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
       expect(JSON.stringify(report)).not.toContain(TOKEN);
@@ -287,6 +289,50 @@ describe("connectorStatuses", () => {
         expect(find(report, id).state, id).toBe("unknown");
         expect(find(report, id).detail, id).toContain("doppler timed out");
       }
+    });
+
+    describe("a token in the host connector store (#160)", () => {
+      const sentinelOnly = config({ sentinel: { reporter: { kind: "sentry", org: "acme", project: "acme-web" } } } as Partial<ProjectConfig>);
+      const sentinelDopplered = { ...sentinelOnly, secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] } } as ProjectConfig;
+
+      it("connects Sentry with no manager entry, saying the token is stored on this host", async () => {
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, stored: { kind: "ok", token: TOKEN } }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
+        expect(find(report, "sentry").detail).toContain("stored on this host");
+        expect(JSON.stringify(report)).not.toContain(TOKEN);
+      });
+
+      it("says when only the verifier's token connects Sentry, which no Disconnect switches off", async () => {
+        const secrets: Record<string, SecretRead> = { RALPH_VERIFIER_SENTRY_TOKEN: { kind: "value", value: TOKEN } };
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: dopplered, secrets }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", via: "verifier" });
+      });
+
+      it("connects Sentry from the store when the project has no secrets runner", async () => {
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelOnly, stored: { kind: "ok", token: TOKEN } }));
+        expect(find(report, "sentry")).toMatchObject({ state: "connected", as: "acme/acme-web" });
+      });
+
+      it("reads a refused stored token as unknown, saying why", async () => {
+        const stored = { kind: "invalid", why: "mode 644 lets other users read it" } as const;
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, stored }));
+        expect(find(report, "sentry").state).toBe("unknown");
+        expect(find(report, "sentry").detail).toContain("mode 644");
+      });
+
+      it("does not count the store when the project renames the entry, since the loop then never reads it", async () => {
+        const report = await connectorStatuses(
+          { root: ROOT },
+          { ...deps({ config: sentinelDopplered, stored: { kind: "ok", token: TOKEN } }), env: { RALPH_SENTINEL_SENTRY_TOKEN_SECRET: "ACME_SENTRY" } },
+        );
+        expect(find(report, "sentry").state).toBe("not-connected");
+      });
+
+      it("never consults the store over an unread manager", async () => {
+        const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: { kind: "unread", why: "doppler timed out" } as SecretRead };
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, secrets, stored: { kind: "ok", token: TOKEN } }));
+        expect(find(report, "sentry").state).toBe("unknown");
+      });
     });
 
     it("leaves them unchosen when nothing in the config names them", async () => {
