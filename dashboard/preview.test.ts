@@ -78,6 +78,8 @@ const PREVIEWED = [
   "/api/chat/<id>/events",
   "/api/projects",
   "/api/projects/health",
+  // Held in memory, so the time-zone setting can be tried without writing the real config home.
+  "/api/host-settings",
   // Held in memory, so the Sleep project toggle can be tried without a CLI.
   "/api/sleep",
 ];
@@ -467,5 +469,21 @@ describe("the preview's projects", () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: "UnknownLoop" });
     expect((await scoped("atlas", "/api/control", { method: "POST", body: JSON.stringify({ loop: "ada", action: "pause" }) })).status).toBe(200);
+  });
+});
+
+describe("the preview's host settings", () => {
+  // A router of its own, so the zone it saves does not leak into the GET rows above.
+  const own = createPreviewRouter({ shell: () => current, lineup, setupPreview: false });
+  const settings = (init?: RequestInit) => own(new Request(`${BASE}/api/host-settings`, init));
+
+  it("reads Automatic, saves a known zone in memory and refuses an unknown one as the server does", async () => {
+    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: null });
+    const saved = await settings({ method: "POST", body: JSON.stringify({ timeZone: "America/Santiago" }) });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ version: 1, timeZone: "America/Santiago" });
+    const refused = await settings({ method: "POST", body: JSON.stringify({ timeZone: "Mars/Olympus" }) });
+    expect(refused.status).toBe(400);
+    expect(await (await settings()).json()).toEqual({ version: 1, timeZone: "America/Santiago" });
   });
 });

@@ -7,7 +7,10 @@
  * route is ANSWERED — anything but the generic `{ error: "not found" }` 404 or
  * a 405 — not whether it succeeds.
  */
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import * as agentsRoutes from "./agents-routes";
 import * as automationsRoutes from "./automations-routes";
@@ -16,6 +19,7 @@ import * as chatRoutes from "./chat-routes";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import * as controlRoutes from "./control-routes";
 import * as doctorRoutes from "./doctor-routes";
+import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
 import * as javRoutes from "./jav-routes";
 import * as lifecycleRoutes from "./lifecycle-routes";
@@ -35,6 +39,10 @@ const CHAT_ID = "chat-1";
 // Never created: the aggregate is pure, and every fake that would touch a
 // checkout refuses before it does.
 const WORKTREE = "/nonexistent/route-coverage/alpha";
+// The XDG config home the host settings are read from and written to: a
+// scratch folder, never the operator's real `~/.config`.
+const CONFIG_HOME = mkdtempSync(join(tmpdir(), "route-coverage-xdg-"));
+afterAll(() => rmSync(CONFIG_HOME, { recursive: true, force: true }));
 
 /**
  * An object whose every method throws, except the ones given; never thenable.
@@ -125,6 +133,7 @@ function machine() {
     onboarding: stub({ status: async () => ({ status: "ready" }) }),
     agents: () => stub({ agents: stub(), exec: async () => ({ status: 1, stdout: "", stderr: "not in this test" }) }),
     registry: stub(),
+    hostSettingsEnv: { XDG_CONFIG_HOME: CONFIG_HOME },
     automations: stub(),
   });
 }
@@ -194,6 +203,7 @@ const MODULES = {
   chatRoutes,
   controlRoutes,
   doctorRoutes,
+  hostSettingsRoutes,
   intakeRoutes,
   javRoutes,
   lifecycleRoutes,
@@ -262,5 +272,33 @@ describe("every path the local server answers has a table row", () => {
     // `/api/commands/<id>` is the hosted function's alone: decoding its id here
     // would turn a stray request into the decoder's 500.
     expect((await answer("GET", `/api/p/${PROJECT}/commands/%E0`)).verdict).toBe("generic 404");
+  });
+});
+
+describe("the host settings at the top level", () => {
+  // The settings are the machine's: no project need be registered to read or write them.
+  const bare = createHandler({
+    projects: () => [],
+    shell: "<html>shell</html>",
+    hostSettingsEnv: { XDG_CONFIG_HOME: CONFIG_HOME },
+  });
+  const ask = (init?: RequestInit) =>
+    bare(
+      new Request("http://127.0.0.1/api/host-settings", {
+        ...init,
+        headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" },
+      }),
+    );
+
+  it("reads Automatic with no project registered", async () => {
+    const response = await ask();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ version: 1, timeZone: null });
+  });
+
+  it("refuses a zone the runtime does not know with a 400", async () => {
+    const response = await ask({ method: "POST", body: JSON.stringify({ timeZone: "Mars/Olympus" }) });
+    expect(response.status).toBe(400);
+    expect(await ask().then((read) => read.json())).toEqual({ version: 1, timeZone: null });
   });
 });

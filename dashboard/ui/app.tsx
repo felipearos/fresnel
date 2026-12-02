@@ -32,6 +32,7 @@ import {
   UserRound,
   Wrench,
   Settings as SettingsIcon,
+  SlidersHorizontal,
   Zap,
 } from "lucide-react";
 import type {
@@ -172,6 +173,7 @@ const AgentsAdmin = lazyNamed(() => import("./agents"), "AgentsAdmin");
 const CreateAgentCheckout = lazyNamed(() => import("./agents"), "CreateAgentCheckout", null);
 const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", null);
 const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
+const HostSettings = lazyNamed(() => import("./host-settings"), "HostSettings");
 const EvalsPage = lazyNamed(() => import("./evals"), "EvalsPage");
 const AutomationsPage = lazyNamed(() => import("./automations"), "AutomationsPage");
 const IntakeNotFound = lazyNamed(() => import("./intake"), "IntakeNotFound", null);
@@ -484,7 +486,10 @@ type Page = (typeof PAGES)[number]["id"];
  * it, such as removing it. Not one of PAGES, so it sits at the sidebar's foot,
  * away from the pages an operator reads every day.
  */
-const SETTINGS_PAGE = { title: "Settings", path: "/settings", to: "/p/$project/settings", icon: SettingsIcon } as const;
+const SETTINGS_PAGE = { title: "Project settings", path: "/settings", to: "/p/$project/settings", icon: SettingsIcon } as const;
+
+/** The host's own settings (#134): one per machine, so the unscoped `/settings`, not a page of the project. */
+const HOST_SETTINGS_TITLE = "Settings";
 
 /** What a project tile's menu in the rail offers: every page, then the settings. */
 const RAIL_PAGES = [...PAGES, SETTINGS_PAGE];
@@ -1811,6 +1816,23 @@ function PageNavLink({
   );
 }
 
+/** The sidebar's link to the host's settings: unscoped, so it carries no project param. */
+function HostSettingsLink({ children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick">) {
+  const { isMobile, setOpenMobile } = useSidebar();
+  return (
+    <RouterLink
+      {...props}
+      to="/settings"
+      onClick={(event) => {
+        scrollTopOnPlainClick(event);
+        if (isMobile) setOpenMobile(false);
+      }}
+    >
+      {children}
+    </RouterLink>
+  );
+}
+
 /**
  * A loop in the sidebar: a link to its page, and on right-click the same
  * actions menu its card has on the Agents page. The control read is the
@@ -1909,7 +1931,9 @@ function AppSidebar({
     : {};
   const onFloor = screen.page === "factory";
   const selectedSleep = useProjectSleeps().of(project) ?? null;
-  const rail = railView({ projects, selected: project, rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep });
+  // On the host's settings a tile opens that project's agents: `/settings`
+  // there is the host's page, and the project's own settings are not its twin.
+  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep });
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -1996,6 +2020,15 @@ function AppSidebar({
                   </PageNavLink>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {/* The host's own settings: one per machine, so an unscoped link beside the project's. */}
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={screen.page === "host-settings"} tooltip={HOST_SETTINGS_TITLE}>
+                  <HostSettingsLink>
+                    <SlidersHorizontal />
+                    <span>{HOST_SETTINGS_TITLE}</span>
+                  </HostSettingsLink>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarFooter>
         </div>
@@ -2032,6 +2065,7 @@ function titleOf(screen: Screen): string {
   if (screen.page === "states") return "States";
   if (screen.page === "factory") return "All projects";
   if (screen.page === "settings") return SETTINGS_PAGE.title;
+  if (screen.page === "host-settings") return HOST_SETTINGS_TITLE;
   return PAGES.find((page) => page.id === screen.page)?.title ?? "Agents";
 }
 
@@ -2078,13 +2112,23 @@ function DashboardApp() {
   // and the handlers on screen run after this render, so they act on the
   // project shown, not one the address bar has already moved to. The floor's
   // address names no project, so it records null and its reads stay unscoped.
-  setScreenProject(project);
+  // The projects read is unscoped, so it may run before the record.
   const projects = useProjects().read;
   const list = projects.state === "loading" ? null : (projects.data?.projects ?? null);
+  // The floor and the host's settings name no project: they keep the sidebar
+  // of the project used last, so the way back into a project is one click.
+  const unscoped = screen.page === "factory" || screen.page === "host-settings";
+  const chrome = unscoped ? (list !== null ? landingProject(list, rememberedProject()) : null) : project;
+  // The floor hides that project's loops and header actions; the host's
+  // settings draw them live, so their reads and commands must act on the
+  // project they show, not fall to the server's first project unscoped.
+  // The host-settings read and write are global rows, unscoped either way.
+  setScreenProject(screen.page === "host-settings" ? chrome : project);
   // The landing draws its own body (LandingPage): no chrome, no project reads.
   if (screen.page === "landing") return <Outlet />;
-  // The floor keeps the sidebar of the project used last, so the way back into a project is one click.
-  const chrome = screen.page === "factory" ? (list !== null ? landingProject(list, rememberedProject()) : null) : project;
+  // The host's settings apply before any project exists (or while the list is
+  // unreadable), so they draw in a bare shell rather than wait on one.
+  if (chrome === null && screen.page === "host-settings") return <BareShell title={HOST_SETTINGS_TITLE} />;
   if (chrome === null) return <NoProjectYet projects={projects} go={go} />;
   // Keyed by project: switching remounts every page, so nothing on screen
   // belongs to the project that was shown before. One element for the floor
@@ -2108,6 +2152,20 @@ export function LandingPage(): React.ReactNode {
     if (landing !== null) go(pagePath(landing, rest), { replace: true });
   }, [rest, list, go]);
   return <NoProjectYet projects={projects} go={go} />;
+}
+
+/** A page that needs no project, drawn without the project chrome while there is none: its title and the route's body. */
+function BareShell({ title }: { title: string }) {
+  return (
+    <div className="min-h-svh">
+      <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
+        <h1 className="truncate text-sm font-medium">{title}</h1>
+      </header>
+      <main className="mx-auto w-full max-w-6xl px-6 py-8 sm:px-8">
+        <Outlet />
+      </main>
+    </div>
+  );
 }
 
 /** While there is no project to open: none registered yet, the list unreadable, or still loading. */
@@ -2134,6 +2192,10 @@ function NoProjectYet({
               missing registry from its cwd, so with an empty one already written
               that advice would do nothing. */}
           <LocalOnlyNote route="/api/projects" className="text-center" />
+          {/* With no project there is no sidebar: the host's settings still need a way in. */}
+          <RouterLink to="/settings" className="text-center text-xs text-muted-foreground underline-offset-4 hover:underline">
+            {HOST_SETTINGS_TITLE}
+          </RouterLink>
           <AddProjectDialog
             open={adding !== null}
             initialTab={adding ?? "local"}
@@ -2490,6 +2552,11 @@ export function SettingsPage(): React.ReactNode {
 /** `/p/$project/states` */
 export function StatesPage(): React.ReactNode {
   return <StatesGallery />;
+}
+
+/** `/settings`: the host's own settings, in the chrome of the project used last or in a bare shell. */
+export function HostSettingsPage(): React.ReactNode {
+  return <HostSettings />;
 }
 
 /** `/factory`: every project, drawn in the chrome of the project used last. */

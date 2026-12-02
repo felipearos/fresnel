@@ -4319,6 +4319,7 @@ export interface EvalProposalsView {
 export type SnapshotKey =
   | "_/projects"
   | "_/health"
+  | "_/host-settings"
   | "dashboard"
   | "notifications"
   | "usage"
@@ -4342,6 +4343,23 @@ export type SnapshotKey =
   | `checkout/${string}`
   | `history/${string}`
   | `lineup/${string}`;
+
+/**
+ * The host's settings: one value per machine rather than per project, because
+ * every browser on the local page and the remote page read the same answer.
+ * `timeZone` is an IANA zone (`America/Santiago`); null is Automatic, each
+ * viewer's own browser zone. Stored at `ralph/host-settings.json` under the
+ * XDG config home.
+ */
+export interface HostSettingsView {
+  version: 1;
+  timeZone: string | null;
+}
+
+/** `POST /api/host-settings`: the whole setting, so a write never merges with a stale read. */
+export interface HostSettingsRequest {
+  timeZone: string | null;
+}
 
 /** Where a relayed command is: the lifecycle of a `ralph.command` row. */
 export const RELAYED_COMMAND_STATES = ["queued", "claimed", "done", "refused", "expired", "failed"] as const;

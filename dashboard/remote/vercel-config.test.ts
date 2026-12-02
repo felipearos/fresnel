@@ -151,7 +151,7 @@ describe("vercel.json", () => {
  * from the shell pulls it back into the first load without failing anything
  * else, so each is pinned here against the build itself.
  */
-const SPLIT_SCREENS = ["chat-sheet", "settings", "claude-accounts", "evals", "lineup", "setup", "agents", "add-project", "states", "intake"];
+const SPLIT_SCREENS = ["chat-sheet", "settings", "host-settings", "claude-accounts", "evals", "lineup", "setup", "agents", "add-project", "states", "intake"];
 
 describe("the shell's first load", () => {
   it("leaves every split screen out of the entry and the chunks it imports statically", async () => {

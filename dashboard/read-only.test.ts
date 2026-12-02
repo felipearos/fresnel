@@ -149,6 +149,7 @@ const ALLOWED: Record<string, string[]> = {
     "./evals-routes",
     "./gate-run",
     "./health",
+    "./host-settings-routes",
     "./intake-adapter",
     "./intake-routes",
     "./iteration-output",
@@ -225,6 +226,11 @@ const ALLOWED: Record<string, string[]> = {
   // rule is the harness's `../project-id` (fs/path only, no loop code), so a
   // loop and the registry agree on what a project is called.
   "projects.ts": ["node:fs", "node:path", "../loop/project-id", "./contracts"],
+  // The host's settings: the one module that writes `ralph/host-settings.json`
+  // under the config home, and nothing else; no subprocess, no loop state.
+  "host-settings.ts": ["node:fs", "node:path", "./contracts"],
+  // Its route: the shared body parsers and the module above, nothing more.
+  "host-settings-routes.ts": ["./command-requests", "./contracts", "./host-settings"],
   // The shell build. `writeShell` writes the bundle into the directory it is
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.
@@ -1081,6 +1087,18 @@ describe("the adapter's command surface is read-only", () => {
     // Every write goes through the atomic writer; the only other file touched is the lock.
     expect(text.match(/writeSync\(|renameSync\(/g)).toEqual(["writeSync(", "renameSync("]);
     expect(text.match(/openSync\([^)]*"wx"\)/g)).toEqual(['openSync(lock, "wx")']);
+  });
+
+  it("keeps the host settings to their own file, with no subprocess", () => {
+    const text = source("host-settings.ts");
+    expect(text).not.toMatch(/child_process|execFile|spawn|appendFileSync|rmSync|process\.kill/);
+    // One temp file beside the settings, renamed over them; a failed write unlinks only that temp.
+    expect(text.match(/writeFileSync\(|renameSync\(|unlinkSync\(/g)).toEqual(["writeFileSync(", "renameSync(", "unlinkSync("]);
+    expect(text).toContain('join(base, "ralph", "host-settings.json")');
+    expect(text).toContain("writeFileSync(temp,");
+    expect(text).toContain("renameSync(temp, file)");
+    expect(text).toContain("unlinkSync(temp)");
+    expect(source("host-settings-routes.ts")).not.toMatch(/node:fs|child_process|spawn/);
   });
 
   it("lets the usage reader open logs for reading and nothing more", () => {

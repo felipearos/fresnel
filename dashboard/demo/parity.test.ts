@@ -37,6 +37,7 @@ const ANSWERED = [
   "GET /api/sentinel",
   "GET /api/connectors",
   "GET /api/loops/<loop>/checkout",
+  "GET /api/host-settings",
   "POST /api/control",
   "POST /api/start",
   "POST /api/restart",
@@ -146,6 +147,7 @@ const REFUSED = [
   "POST /api/chat/<id>/handback",
   "GET /api/commands/<id>",
   "POST /api/projects/remove",
+  "POST /api/host-settings",
 ];
 
 /** The query an answered read about one agent needs: it names the agent, as the shell always does. */

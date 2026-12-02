@@ -2383,9 +2383,20 @@ a `run` drawn from one older than an hour reads `unknown (stale reading)`,
 since an idle loop's last number is not today's. A park or drain on an old
 reading stands: usage only rises until the window resets. See `usage/usage-stop.ts`.
 
+Settings that belong to the host rather than to one project live on the
+dashboard's global **Settings** page (`/settings`, in the sidebar footer;
+the per-project page is **Project settings**). Today that is the **Time
+zone** the dashboard shows times in: Automatic (each viewer's browser zone)
+or a named IANA zone. It is stored once per host in
+`~/.config/ralph/host-settings.json` (`$XDG_CONFIG_HOME/ralph/` when that is
+set) as `{ "version": 1, "timeZone": "America/Santiago" }`, `null` for
+Automatic; a missing or corrupt file reads as Automatic. Every browser and
+the remote page read the same value; only the local page writes it. See
+`dashboard/README.md`, "Host settings".
+
 A host may have **more than one Claude account** logged in, each in its own
-config directory. The dashboard does all of this: **Settings → Claude
-accounts** lists the accounts it finds in `~/.claude` and `~/.claude-*` (with
+config directory. The dashboard does all of this: **Project settings →
+Claude accounts** lists the accounts it finds in `~/.claude` and `~/.claude-*` (with
 the address each is logged in as) to register with one click, adds a new one,
 shows which are out of usage until when, and has two dropdowns per row — the
 project and each agent — for the account it runs on and what happens when that
