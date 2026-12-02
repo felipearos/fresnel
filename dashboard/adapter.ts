@@ -2071,7 +2071,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   /**
    * The stamp of what `usage.py` reads for one run and session: the Claude
    * transcript (and its subagents) where `transcript_path` finds it, the
-   * ledger, the session's state file and a Codex orchestrator log. The
+   * ledger, the session's state file (each with the legacy `cost-*` name it
+   * adopts) and a Codex orchestrator log. The
    * transcript dir is resolved the way `usage.py` does — the cwd, then each
    * parent, slugged under `~/.claude/projects/`, first that exists wins.
    */
@@ -2114,6 +2115,10 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       proj === null ? "-" : entriesStamp(join(proj, session, "subagents"), (name) => name.endsWith(".jsonl"), "none"),
       statStamp(join(worktree, RECORD_PATHS.ledger)),
       statStamp(join(logs, `usage-state-${session}.json`)),
+      // usage.py adopts the legacy names when the current ones are absent, so
+      // one appearing after a cached read is an input that moved too.
+      statStamp(join(logs, "cost-ledger.tsv")),
+      statStamp(join(logs, `cost-state-${session}.json`)),
       statStamp(join(codexDir, `codex-orchestrator-${session}.jsonl`)),
     ].join("|");
   };

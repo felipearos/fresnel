@@ -71,10 +71,19 @@ it("rereads only the surface whose input file moved", async () => {
   await adapter.read();
   expect(counts(world)).toEqual([3, 2, 2]);
 
+  // A legacy ledger or state file that usage.py would adopt is an input too.
+  writeFileSync(join(logs, "cost-ledger.tsv"), "row\n");
+  await adapter.read();
+  expect(counts(world)).toEqual([4, 2, 2]);
+
+  writeFileSync(join(logs, "cost-state-sess-1.json"), "{}\n");
+  await adapter.read();
+  expect(counts(world)).toEqual([5, 2, 2]);
+
   // A new iteration file is a new input too, not only a grown one.
   writeFileSync(join(logs, "iter-run-ralph-2.events.jsonl"), "{}\n");
   await adapter.read();
-  expect(counts(world)).toEqual([3, 3, 2]);
+  expect(counts(world)).toEqual([5, 3, 2]);
 });
 
 it("rereads all three when the loop moves to a new run", async () => {
