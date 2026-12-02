@@ -1797,7 +1797,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `iteration-output.ts`, which names only the iteration log and the redactor, the Fix panel's
   `doctor-adapter.ts`, which names only `plugin-doctor.ts` and its flags, and
   `records-adapter.ts`, which names only the files the feed and the history
-  are read from (and writes only the feed's read mark). It invokes `loop-state status --json`
+  are read from (and writes only the feed's read mark), and
+  `connectors-adapter.ts`, which names only `connectors.ts --json` (#159). It invokes `loop-state status --json`
   once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
   worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage.py --json
   --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and

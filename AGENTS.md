@@ -64,6 +64,10 @@ loaded machine. `.github/workflows/ci.yml` runs the same commands, by hand only.
   gate (coder, triager) waits on after an iteration refuted it (#771).
 - `ci-log.ts` — reads a red check's log: routes to `bk-log.ts` (Buildkite) or
   `gh-actions-log.ts` (GitHub Actions, with a one-time `--rerun`).
+- `connectors/`, `connectors.ts` — the Connector catalog (each Connector in
+  the one Slot it fills; `GLOSSARY.md`, ADR 0001) and the read-only CLI that
+  says whether each is connected on this host and as whom, never a token's
+  value. The dashboard's Connectors page reads it (#159).
 - `controls.ts`, `control-inbox.ts` — the operator command inbox.
 - `speed.ts` — the per-loop claim-to-hand-off ledger and its report (#578).
 - `loop-state.ts`, `observe.ts`, `timeline.ts`, `runner-failure.ts` — durable
