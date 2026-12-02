@@ -54,12 +54,14 @@ describe("the behaviour a role hands the supervisor", () => {
     expect(roleBehaviour("coder")).toMatchObject({
       iterationSecrets: ["RALPH_BUILDKITE_READ_TOKEN"],
       gateSecrets: [],
-      allSecrets: ["RALPH_BUILDKITE_READ_TOKEN"],
+      hostLeaseSecrets: ["RALPH_HOST_LEASE_BUILDKITE_TOKEN"],
+      allSecrets: ["RALPH_BUILDKITE_READ_TOKEN", "RALPH_HOST_LEASE_BUILDKITE_TOKEN"],
     });
     // The triager's Jira token moves a to-person report from its gate (#397).
     expect(roleBehaviour("triager")).toMatchObject({
       iterationSecrets: [],
       gateSecrets: ["RALPH_CLERK_JIRA_TOKEN"],
+      hostLeaseSecrets: [],
       allSecrets: ["RALPH_CLERK_JIRA_TOKEN"],
     });
     expect(roleBehaviour("ci-doctor")).toMatchObject({
@@ -91,6 +93,7 @@ describe("the behaviour a role hands the supervisor", () => {
       "RALPH_BUILDKITE_READ_TOKEN",
       "RALPH_BUILDKITE_RETRY_TOKEN",
       "RALPH_CLERK_SLACK_TOKEN",
+      "RALPH_HOST_LEASE_BUILDKITE_TOKEN",
       "RALPH_SENTINEL_SENTRY_TOKEN",
       "RALPH_VERIFIER_SENTRY_TOKEN",
       "RALPH_VERIFIER_VERCEL_TOKEN",
@@ -151,6 +154,7 @@ describe("the behaviour a role hands the supervisor", () => {
     expect(roleBehaviour("ci-doctor").checks).toEqual({
       RALPH_BUILDKITE_READ_TOKEN: "ci/bk-log.ts --check-token",
       RALPH_BUILDKITE_RETRY_TOKEN: "ci/bk-log.ts --check-retry-token",
+      RALPH_HOST_LEASE_BUILDKITE_TOKEN: "claims/buildkite-fence.ts --check-token",
     });
     // A `check: null` must map to the empty string and NOT be dropped: dropped,
     // the supervisor would export an unproved credential as though it had

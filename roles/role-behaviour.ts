@@ -60,6 +60,8 @@ export interface RoleBehaviour {
   /** Secret names by target; a secret wanted by both appears in both. */
   iterationSecrets: readonly string[];
   gateSecrets: readonly string[];
+  /** Exported to `claims/host-lease.ts acquire` and `release` alone, never to a model turn (#90). */
+  hostLeaseSecrets: readonly string[];
   /** Every declared secret name, whatever its target — what the iteration's filter may have to strip. */
   allSecrets: readonly string[];
   /**
@@ -93,6 +95,7 @@ export function roleBehaviour(role: Role): RoleBehaviour {
     secretsManager: descriptor.secrets.manager,
     iterationSecrets: secretsFor(role, "iteration").map((secret) => secret.name),
     gateSecrets: secretsFor(role, "gate").map((secret) => secret.name),
+    hostLeaseSecrets: secretsFor(role, "host-lease").map((secret) => secret.name),
     allSecrets: named.map((secret) => secret.name),
     foreignSecrets: [
       ...new Set(
@@ -129,6 +132,7 @@ export function exportLines(role: Role): string[] {
     `export RALPH_ROLE_SECRETS=${shellQuote(behaviour.allSecrets.join(" "))}`,
     `export RALPH_ROLE_SECRETS_ITERATION=${shellQuote(behaviour.iterationSecrets.join(" "))}`,
     `export RALPH_ROLE_SECRETS_GATE=${shellQuote(behaviour.gateSecrets.join(" "))}`,
+    `export RALPH_ROLE_SECRETS_HOST_LEASE=${shellQuote(behaviour.hostLeaseSecrets.join(" "))}`,
     `export RALPH_ROLE_FOREIGN_SECRETS=${shellQuote(behaviour.foreignSecrets.join(" "))}`,
     // Exported empty for a role with none, never left unset: an unset name
     // would let a value from the operator's environment reach `ralph.sh`'s

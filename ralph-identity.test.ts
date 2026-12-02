@@ -992,6 +992,44 @@ describe('loop identity', () => {
     expect(refused.argv).toContain('claude secrets-available=');
   });
 
+  it('gives a host-lease secret to acquire and release alone (#90)', () => {
+    // The agent-pause token can stop CI taking jobs: the supervisor's lease
+    // wait uses it, and neither a model session nor the gate is handed it.
+    const fake = 'fake-pause-token-0123456789';
+    const work = scratchWorktree();
+    cpSync(join(HARNESS, 'roles/role-behaviour.ts'), join(work.home, 'roles', 'role-behaviour.real.ts'));
+    writeFileSync(
+      join(work.home, 'roles/role-behaviour.ts'),
+      [
+        'import { exportLines } from "./role-behaviour.real";',
+        'const role = process.argv[3] ?? "coder";',
+        'console.log([...exportLines(role as never),',
+        '  "export RALPH_ROLE_SECRETS=\'FAKE_GATE_TOKEN\'",',
+        '  "export RALPH_ROLE_SECRETS_GATE=\'\'",',
+        '  "export RALPH_ROLE_SECRETS_ITERATION=\'\'",',
+        '  "export RALPH_ROLE_SECRETS_HOST_LEASE=\'FAKE_GATE_TOKEN\'",',
+        '  "export RALPH_ROLE_SECRET_CHECK_FAKE_GATE_TOKEN=\'fake-check.ts\'",',
+        "].join(String.fromCharCode(10)));",
+      ].join('\n'),
+    );
+
+    const run = runSupervisor(work, ['1'], {
+      FAKE_GATE_CREDENTIAL: fake,
+      FAKE_FIRST_SIGIL: '<ralph>AWAIT_HOST 1604</ralph>',
+      FAKE_RECOVERY_SIGIL: '<ralph>DONE</ralph>',
+      FAKE_HOST_LEASE_RESULT: '{"outcome":"granted","ticket":1604,"command":"bun run build twice","expiresAt":"2026-09-29T12:00:00Z","detail":"idle"}',
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('FAKE_GATE_TOKEN is available to the host lease');
+    expect(run.argv).toContain(`host-lease acquire secret=${fake}`);
+    expect(run.argv).toContain(`host-lease release secret=${fake}`);
+    expect(run.argv).not.toContain(`claude gate-secret=${fake}`);
+    expect(run.argv).not.toContain(`gate secret=${fake}`);
+    expect(run.argv.some((line) => line.startsWith('run ') && line.includes('-u FAKE_GATE_TOKEN'))).toBe(true);
+    expect(run.stdout + run.stderr).not.toContain(fake);
+  });
+
   it('reports a secret declared with no checker as withheld, not as missing', () => {
     // No role declares `check: null` today — the doctor's retry token was the
     // last one and #161 gave it a checker — but the supervisor's third answer

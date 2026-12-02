@@ -260,6 +260,7 @@ const NOT_FORM_EDITED: Record<string, string> = {
   merge: "merge policy, edited in the config file",
   mergeMethod: "how a PR lands (Mergify, GitHub merge queue, or direct), edited in the config file",
   configChanges: "how a rules save lands (commit or PR), edited in the config file",
+  hostLease: "the host lease's Buildkite agent fence (org and queues), edited in the config file",
   screenshots: "UI screenshot setup, edited in the config file",
   appLabels: "the Slack intake's two app labels, set once beside the clerk in the config file",
   relayEvalPatches: "whether eval patches may leave the host, a privacy choice edited in the config file",

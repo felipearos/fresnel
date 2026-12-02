@@ -545,6 +545,22 @@ describe("the exports ralph.sh evals", () => {
     expect(() => parseProjectConfig(JSON.stringify({ ...LOGGD, merge: "never" }))).toThrow("'merge' must be 'loop' or 'human'");
   });
 
+  it("exports the host lease's Buildkite fence, empty when the project names none (#90)", () => {
+    const fence = (config: object) =>
+      evalIn(exportLines(parseProjectConfig(JSON.stringify(config)), "/work/loggd"), 'printf "%s|%s" "$RALPH_HOST_LEASE_BUILDKITE_ORG" "$RALPH_HOST_LEASE_BUILDKITE_QUEUES"');
+    expect(fence(LOGGD)).toBe("|");
+    expect(fence({ ...LOGGD, hostLease: { buildkite: { org: "acme-org", queues: ["acme", "acme-migrate"] } } })).toBe("acme-org|acme acme-migrate");
+    expect(fence({ ...LOGGD, hostLease: {} })).toBe("|");
+    const refused = (hostLease: unknown, why: string) =>
+      expect(() => parseProjectConfig(JSON.stringify({ ...LOGGD, hostLease }))).toThrow(why);
+    refused("on", "'hostLease' must be an object");
+    refused({ github: {} }, "unknown key 'hostLease.github'");
+    refused({ buildkite: { org: "acme-org", queues: [] } }, "'hostLease.buildkite.queues' must be a non-empty array");
+    refused({ buildkite: { org: "acme-org", queues: ["two words"] } }, "'hostLease.buildkite.queues' must be a non-empty array");
+    refused({ buildkite: { org: "", queues: ["acme"] } }, "'hostLease.buildkite.org' must be a Buildkite organization slug");
+    refused({ buildkite: { org: "acme-org", queues: ["acme"], token: "x" } }, "unknown key 'hostLease.buildkite.token'");
+  });
+
   it("accepts the three merge methods, refuses anything else, and leaves an undeclared one absent (#51)", () => {
     const method = (config: object) => evalIn(exportLines(parseProjectConfig(JSON.stringify(config)), "/work/loggd"), 'printf "%s" "$RALPH_MERGE_METHOD"');
     expect(parseProjectConfig(JSON.stringify(LOGGD)).mergeMethod).toBeUndefined();
@@ -709,6 +725,8 @@ describe("the exports ralph.sh evals", () => {
       "RALPH_PROJECT_PLUGINS",
       "RALPH_TRACKER_KIND",
       "RALPH_TRACKER_KEY",
+      "RALPH_HOST_LEASE_BUILDKITE_ORG",
+      "RALPH_HOST_LEASE_BUILDKITE_QUEUES",
       "RALPH_GATE_TEST",
       "RALPH_GATE_TYPECHECK",
       "RALPH_GATE_BUILD",

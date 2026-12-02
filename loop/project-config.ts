@@ -131,6 +131,16 @@ export interface ProjectConfig {
    */
   configChanges?: "commit" | "pr";
   /**
+   * The host lease's CI fence (#90, `claims/buildkite-fence.ts`). With
+   * `buildkite`, a lease pauses this project's Buildkite agents — every
+   * connected agent tagged `queue=<one of queues>` in organization `org` —
+   * while it drains and holds, and drains on their running jobs rather than
+   * on the pending checks. It needs `RALPH_HOST_LEASE_BUILDKITE_TOKEN`
+   * (read_agents + write_agents) in the secrets scope; without either, the
+   * lease drains on the checks as before.
+   */
+  hostLease?: { buildkite?: { org: string; queues: string[] } };
+  /**
    * Whether this project's eval trials' patches may leave the host (#825).
    * A trial's patch is the project's code, so off (the default, read as
    * absent) keeps it on this host: the local dashboard shows it, the remote
@@ -847,7 +857,7 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover"] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover"] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1065,6 +1075,8 @@ export function validateProjectConfig(raw: unknown): string[] {
       }
     }
   }
+
+  if ("hostLease" in raw) problems.push(...hostLeaseProblems(raw.hostLease));
 
   if ("learnings" in raw && raw.learnings !== false) {
     if (!isObject(raw.learnings)) {
@@ -2923,6 +2935,32 @@ export function rosterEntries(loops: readonly LoopEntry[]): RosterEntry[] {
   );
 }
 
+/** A Buildkite slug: an organization or a queue tag value. */
+const BUILDKITE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** Every problem with a `hostLease` block (#90). */
+export function hostLeaseProblems(value: unknown): string[] {
+  if (!isObject(value)) return ["'hostLease' must be an object"];
+  const problems: string[] = [];
+  for (const key of Object.keys(value)) {
+    if (key !== "buildkite") problems.push(`unknown key 'hostLease.${key}'`);
+  }
+  if (!("buildkite" in value)) return problems;
+  const buildkite = value.buildkite;
+  if (!isObject(buildkite)) return [...problems, "'hostLease.buildkite' must be an object with 'org' and 'queues'"];
+  for (const key of Object.keys(buildkite)) {
+    if (key !== "org" && key !== "queues") problems.push(`unknown key 'hostLease.buildkite.${key}'`);
+  }
+  if (!(typeof buildkite.org === "string" && BUILDKITE_SLUG.test(buildkite.org))) {
+    problems.push("'hostLease.buildkite.org' must be a Buildkite organization slug");
+  }
+  const queues = buildkite.queues;
+  if (!Array.isArray(queues) || queues.length === 0 || !queues.every((queue) => typeof queue === "string" && BUILDKITE_SLUG.test(queue))) {
+    problems.push("'hostLease.buildkite.queues' must be a non-empty array of agent queue names");
+  }
+  return problems;
+}
+
 /** Parse and validate config text, or throw with every problem listed. */
 export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH): ProjectConfig {
   let raw: unknown;
@@ -3016,6 +3054,9 @@ export function exportLines(config: ProjectConfig, root: string, id: string = cu
     `export RALPH_TRACKER_KIND=${shellQuote(config.tracker.kind)}`,
     // The team or project key Linear and Jira identifiers start with; empty on GitHub.
     `export RALPH_TRACKER_KEY=${shellQuote(trackerKey(config.tracker) ?? "")}`,
+    // Empty when the project names no fence: the host lease drains on the checks (#90).
+    `export RALPH_HOST_LEASE_BUILDKITE_ORG=${shellQuote(config.hostLease?.buildkite?.org ?? "")}`,
+    `export RALPH_HOST_LEASE_BUILDKITE_QUEUES=${shellQuote((config.hostLease?.buildkite?.queues ?? []).join(" "))}`,
   ];
   const gates = Object.keys(config.gates);
   for (const name of gates) lines.push(`export ${gateVar(name)}=${shellQuote(config.gates[name]!)}`);

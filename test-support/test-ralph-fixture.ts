@@ -220,6 +220,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'ci/ci-queue.ts',
     'ci/merge-wait.ts',
     'claims/host-lease.ts',
+    // The lease's CI fence (#90), imported at load.
+    'claims/buildkite-fence.ts',
     // The heartbeat renews the lease store the loop's ROLE owns (#138), so the
     // scratch harness carries that module and the ci-doctor store it reaches.
     'roles/role-leases.ts',
@@ -760,6 +762,11 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // FAKE_HOST_LEASE_RESULT, the resumed prompt is the real one, and the
     // turn bookkeeping is a no-op every other test walks through silently.
     '  *host-lease.ts)',
+    '    case "$2" in',
+    // What `acquire` and `release` were handed of the fake secret: the
+    // host-lease target (#90) reaches these two and nothing else.
+    `      acquire|release) printf 'host-lease %s secret=%s\\n' "$2" "\${FAKE_GATE_TOKEN:-}" >> ${JSON.stringify(argvFile)} ;;`,
+    '    esac',
     '    case "$2" in',
     '      acquire) printf \'%s\\n\' "${FAKE_HOST_LEASE_RESULT:-{\\"outcome\\":\\"refused\\",\\"ticket\\":1604,\\"command\\":null,\\"expiresAt\\":null,\\"detail\\":\\"no request file\\"\\}}" ;;',
     `      prompt) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
