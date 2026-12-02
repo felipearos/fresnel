@@ -131,11 +131,12 @@ none; unknown keys are refused:
 ```
 
 - Required: `productionUrl` (absolute http(s), no user or password in it),
-  `deploy.source` (`vercel` or `github-deployments`), `sentry.org` and
+  `deploy.source` (`vercel`, `github-deployments` or `netlify`), `sentry.org` and
   `sentry.project` (lowercase slugs). A `vercel` source also needs
   `deploy.project` (id or name; `deploy.team` is optional); a
   `github-deployments` source takes an optional `deploy.environment`, default
-  `production`.
+  `production`; a `netlify` source needs `deploy.site` (the site id or its
+  `*.netlify.app` name).
 - Optional, with their defaults: `enabled` `true` (`false` switches the
   verifier off while its gate keeps polling); `windowHours` 24; `checkIns` `[1, 6, 24]`
   (hours after the deploy, ascending, none past `windowHours` — so a
@@ -175,13 +176,15 @@ handles all of them through the tracker, as for every role (step 6).
 
 **The read tokens** (step 10). `RALPH_VERIFIER_SENTRY_TOKEN` always — a Sentry
 token with `project:read` on the org — and `RALPH_VERIFIER_VERCEL_TOKEN` only
-for a `vercel` deploy source, a token that can read the Vercel project. Store
+for a `vercel` deploy source, a token that can read the Vercel project, or
+`RALPH_VERIFIER_NETLIFY_TOKEN` only for a `netlify` one, a Netlify personal
+access token that can read the site. Store
 them in the project's secrets manager scope (Loggd: Doppler `loggd-web/dev`),
 or in the supervisor's environment when the project has none. Only the gate is
 handed them, never the model session. Check one with the token exported:
 
 ```bash
-bun ~/ralph/verifier/credentials.ts --check-token sentry   # or vercel
+bun ~/ralph/verifier/credentials.ts --check-token sentry   # or vercel, netlify
 ```
 
 A `github-deployments` source holds no token: it reads through gh's own, which

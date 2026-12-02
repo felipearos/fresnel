@@ -104,7 +104,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
 | `clerk` | optional, and required once the roster names a `clerk`; `{ "mode": "shadow", "channel": "C…", "canvas": "F…", "shadowCanvas": "F…", "operator": "U…", "dashboardUrl": "https://…/p/<project>/intake", "ignoreUsers": ["U…"], "jira": { "site": "example.atlassian.net", "project": "OA", "intakeProject": "OAI" }, "settleMinutes": 10, "joinMinutes": 3, "canvasMinutes": 15, "batchSize": 20, "regressionDays": 30, "rowCap": 32, "attachmentMaxMb": 100 }`. `channel` and `jira` have no default; `jira.intakeProject` is the Jira intake board a live clerk files on and reads its duplicate candidates from (required in `live` and `quiet`; see [Slack intake on a Jira board](#slack-intake-on-a-jira-board)) and `jira.project` the person board a confirmed ticket moves to; `operator` is the Slack user a canvas the clerk has to create is shared with; `ignoreUsers` (optional, Slack `U…`/`W…` ids, empty by default) are the team members whose messages are never reports (see [The clerk](#the-clerk)); `prRepos` (optional, `owner/name` repos, default `example-org/acme-backoffice` and `example-org/acme-pwa`, empty for none) are the app repos whose PRs the intake page links when one names a ticket's key; `dashboardUrl` (optional, https) is the intake page the canvas links to on a `Ver todo el backlog:` line, left out when absent (see `dashboard/README.md`, "The intake page"); `mode` defaults to `shadow`, which writes nothing to Slack or Jira, and `quiet` writes Jira as live does and nothing the team sees in Slack (see [Quiet mode](#quiet-mode)); `holdOaMove` (live or quiet; default true in quiet, false in live) keeps a confirmed to-person ticket on the intake board instead of creating it on `jira.project`; `pwaAgents` (optional, default false) says an agent project works the pwa repo, so a `pwa` report the session judges `agent` is not forced to a person; the plan validator and the clerk's prompt both read it; the numbers default to the values shown, `rowCap` may not exceed 32, `batchSize` 50 and `attachmentMaxMb` (the largest report file attached to a ticket, in MB) 1024 (see [The clerk](#the-clerk) and [Report files on the ticket](#report-files-on-the-ticket)) |
 | `appLabels` | optional, and required beside a `clerk` and for a triager on a Linear or Jira tracker; `{ "backoffice": "<label>", "pwa": "<label>" }`. The Slack intake's two app labels on the tracker: the clerk files each ticket under its app's label, and the rules that send a report to a person (both apps, or the pwa app with no agent project) read them. Not a harness default, because they are one deployment's label names; a keyed triager without them is refused at preflight, and a plan applied without them sends the report to a person. |
-| `verifier` | optional, and required once the roster names a `verifier` (and refused when it names none); `{ "productionUrl": "https://…", "deploy": { "source": "vercel" \| "github-deployments", … }, "sentry": { "org": "…", "project": "…" }, "windowHours": 24, "checkIns": [1, 6, 24], "trafficFloor": true, "revert": { "rateFactor": 5, "minEvents": 10, "minUsers": 2 }, "follow": { "loopPrs": true, "humanPrs": true }, "mode": "observe" }`, plus optional `language` and `mergeCommand`, and `enabled` (default `true`; `false` switches the verifier off while its gate keeps polling). `productionUrl`, `deploy` and `sentry` have no default (see [The verifier](#the-verifier)) |
+| `verifier` | optional, and required once the roster names a `verifier` (and refused when it names none); `{ "productionUrl": "https://…", "deploy": { "source": "vercel" \| "github-deployments" \| "netlify", … }, "sentry": { "org": "…", "project": "…" }, "windowHours": 24, "checkIns": [1, 6, 24], "trafficFloor": true, "revert": { "rateFactor": 5, "minEvents": 10, "minUsers": 2 }, "follow": { "loopPrs": true, "humanPrs": true }, "mode": "observe" }`, plus optional `language` and `mergeCommand`, and `enabled` (default `true`; `false` switches the verifier off while its gate keeps polling). `productionUrl`, `deploy` and `sentry` have no default (see [The verifier](#the-verifier)) |
 | `sentinel` | optional, and required once the roster names a `sentinel` (and refused when it names none); `{ "reporter": { "kind": "sentry", "org": "…", "project": "…", "environment": "production" }, "lookbackHours": 24, "minEvents": 10, "minUsers": 2, "maxPerDay": 5, "mode": "observe" }`, plus optional `language`, and `enabled` (default `true`; `false` switches the sentinel off while its gate keeps polling). PostHog instead takes `{ "kind": "posthog", "project": "<numeric id>", "host": "https://eu.posthog.com" }` (`host` optional, an https URL, PostHog Cloud US when absent; no `org`). Connecting a reporter again keeps only the old `environment`; the Add connector modal refuses a key for one reporter while an active sentinel reads the other (disconnect it first). `reporter.kind`, `reporter.org` (Sentry's) and `reporter.project` have no default; `reporter.environment` is optional, and absent reads every environment (see [The sentinel](#the-sentinel)) |
 | `worktreeSetup` | optional; the ordered steps a new agent worktree runs right after `git worktree add`, e.g. `[{ "name": "install", "command": "bun install --frozen-lockfile", "timeoutSeconds": 120, "installsDependencies": true }]`. `name` is kebab-case and unique, `command` one line; `timeoutSeconds` (1–150, default 120) and `installsDependencies` (default false) are optional. Every step's limit, defaults included, may sum to at most 150 s: the dashboard runs the steps inside the Add agent / Create checkout request, alongside its fetch, roster edit, push and PR, and its server times out an idle request at 255 s. Absent means `[]`, and a worktree is made exactly as before. Add agent and Create checkout run the steps in the new worktree, with the main checkout's path in their environment, so a step can copy an untracked env file from it (`dashboard/README.md` names the variable); the first step that fails or times out stops the rest and keeps the worktree, and the agent's page has Rerun setup. With an `installsDependencies` step, the readiness checklist's dependencies item reads that step's recorded result (`.ralph/logs/worktree-setup.json` in the worktree) instead of looking for `node_modules` (see `dashboard/README.md`) |
 
@@ -1796,7 +1796,7 @@ every tracker write and, in act mode, the revert. A project adds one with
 `{ "name": "veri", "role": "verifier" }` on the roster and a `verifier` block
 in `.ralph/config.json`; [`docs/adding-an-agent.md`](adding-an-agent.md) walks the
 setup, credentials and preflight: the gate alone holds the Sentry read token
-and, for a Vercel deploy source, the Vercel one, and the session signs in with
+and, for a Vercel or Netlify deploy source, that vendor's one, and the session signs in with
 the test account in the `ui-shots` credential store.
 
 **What it watches.** A merged pull request opens a watch when it merged within
@@ -1952,8 +1952,12 @@ done, then `report`, then `act`.
 ```
 
 `productionUrl`, `deploy` and `sentry` are required. `deploy.source` is
-`vercel` (`project` required, `team` optional) or `github-deployments`
-(`environment`, default `production`). `checkIns` are hours after the deploy,
+`vercel` (`project` required, `team` optional), `github-deployments`
+(`environment`, default `production`) or `netlify` (`site` required: the site
+id or its `*.netlify.app` name; #164). A Netlify source reads the site's ready
+production deploys (`RALPH_VERIFIER_NETLIFY_TOKEN`), walking back at most five
+pages of 50 to the merge, since Netlify's list has no `since` filter; past that
+the read says it cannot tell rather than time check-ins from a later deploy. `checkIns` are hours after the deploy,
 strictly ascending, none past `windowHours`; a `windowHours` under 24 needs its
 own `checkIns`. `follow.loopPrs` and `follow.humanPrs` may not both be false.
 `language` defaults to `screenshots.locale`, else `en`. `mergeCommand` has no
@@ -2701,6 +2705,7 @@ bun ~/ralph/connectors/connectors.ts [--json]       # run from a project worktre
 bun ~/ralph/connectors/store.ts test|save sentry --project <id>     # {"token","org"?,"project"?} on stdin
 bun ~/ralph/connectors/store.ts test|save posthog --project <id>    # {"token","project"?,"host"?}
 bun ~/ralph/connectors/store.ts test|save vercel --project <id>     # {"token"}
+bun ~/ralph/connectors/store.ts test|save netlify --project <id>    # {"token","site"?}
 bun ~/ralph/connectors/store.ts test|save buildkite --project <id>  # {"token","retryToken"?}
 bun ~/ralph/connectors/store.ts test|save slack --project <id>      # {"token","channel"}
 bun ~/ralph/connectors/store.ts remove <connector> --project <id>
@@ -2712,12 +2717,14 @@ host instead of the secrets manager, in
 file is refused). Each stored field stands in for one role secret: Sentry's
 `token` for `RALPH_SENTINEL_SENTRY_TOKEN`, PostHog's for
 `RALPH_SENTINEL_POSTHOG_TOKEN` (#163), Vercel's for the verifier's
-Vercel token, Buildkite's `token` and `retryToken` for
+Vercel token, Netlify's for `RALPH_VERIFIER_NETLIFY_TOKEN` (#164), Buildkite's `token` and `retryToken` for
 `RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
 for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
 `save` keeps it: Sentry and PostHog with the sentinel's own check (refusing
 one that can write), Vercel against the verifier's Vercel project (refused when the
-verifier does not read Vercel), Buildkite with `bk-log.ts`'s read-only and
+verifier does not read Vercel), Netlify against the site it is given, else
+the verifier's own Netlify site (refused when the project has no verifier),
+Buildkite with `bk-log.ts`'s read-only and
 retry-scope checks (a stored retry token a save carries over that Buildkite
 refuses or that has the wrong scopes is dropped with a note, not a refusal;
 one whose check fails on an outage, a timeout or a 5xx is kept with a note; a
@@ -2770,7 +2777,13 @@ holds the other tracker's Add. A credential stored before
 their tokens through the same test and save (Vercel only once the verifier
 reads Vercel deploys, set on the Agents page; Buildkite's retry token is
 optional, for a ci-doctor loop), and Disconnect removes the stored token, or
-says the token comes from the secrets manager when none is stored. Slack
+says the token comes from the secrets manager when none is stored. Netlify
+(#164) takes a token and a site: Connect stores the token and, when the
+verifier does not read that site yet, opens the PR setting `verifier.deploy`
+to `{ "source": "netlify", "site": … }` (`--set-connector` with
+`verifierDeploy`; refused for a project with no verifier, whose Add stays
+held until one is set up on the Agents page); its Disconnect removes the
+stored token, as Vercel's does. Slack
 stores its bot token and channel id and opens the PR adding `slack` to
 `plugins`; its Disconnect opens the PR taking it out and keeps the stored
 settings while the loops may still read them: a Disconnect once the base
