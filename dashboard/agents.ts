@@ -1644,7 +1644,7 @@ export async function disconnectSentinel(deps: AgentsDeps): Promise<RulesSaveRes
     body:
       "Opened from the dashboard's Connectors page. Sets `sentinel.enabled` to `false` in `.ralph/config.json`, " +
       "so the sentinel stops reading Sentry; the block and the roster entry stay, ready to connect again.\n\n" +
-      "The Sentry token stored on this host was deleted.",
+      "The Connectors page removes the Sentry token stored on this host, if there is one, before opening this PR.",
   };
   const opened = await openConfigPr(deps, base.value, pr, edited.value);
   if (!opened.ok) return { outcome: "pr-failed", why: `the sentinel disconnect PR was not opened: ${opened.why}` };

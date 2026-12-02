@@ -39,7 +39,7 @@ export interface ReadDeps {
   connectorFor: (name: string) => Promise<StorableConnector | null>;
   /** The project the store is read for; may throw. */
   projectId: (env: Env) => Promise<string>;
-  readStored: (projectId: string, connector: StorableConnector) => Promise<StoredTokenReading>;
+  readStored: (projectId: string, connector: StorableConnector, env: Env) => Promise<StoredTokenReading>;
 }
 
 // Loaded only once a read came back absent, and inside the fallback's
@@ -53,7 +53,7 @@ export const defaultReadDeps: ReadDeps = {
     const [{ currentProjectId }, { projectRoot }] = await Promise.all([import("../loop/project-id"), import("../loop/paths")]);
     return currentProjectId(projectRoot(process.cwd(), env), env);
   },
-  readStored: async (projectId, connector) => (await import("../connectors/store")).readStoredToken(projectId, connector),
+  readStored: async (projectId, connector, env) => (await import("../connectors/store")).readStoredToken(projectId, connector, env),
 };
 
 export async function main(
@@ -86,7 +86,7 @@ export async function main(
   try {
     connector = await deps.connectorFor(name);
     if (connector === null) return EXIT_ABSENT;
-    stored = await deps.readStored(await deps.projectId(env), connector);
+    stored = await deps.readStored(await deps.projectId(env), connector, env);
   } catch {
     // No store module, no project id, or no store to read: the secret is
     // absent, as before #160.

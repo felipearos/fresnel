@@ -2621,7 +2621,23 @@ configuration.
 
 ```bash
 bun ~/ralph/connectors/connectors.ts [--json]       # run from a project worktree
+bun ~/ralph/connectors/store.ts test|save sentry --project <id>   # {"token","org"?,"project"?} on stdin
+bun ~/ralph/connectors/store.ts remove sentry --project <id>
 ```
+
+**The host connector store (#160).** A Connector's token can live on the
+host instead of the secrets manager, in
+`~/.config/ralph/connectors/<project>/<connector>.json` (mode 0600; a looser
+file is refused). Today only Sentry: the stored token stands in for
+`RALPH_SENTINEL_SENTRY_TOKEN`. `connectors/store.ts` tests a token with the
+sentinel's own check (refusing one that can write) before `save` keeps it,
+prints one JSON line, and never prints the token. When a loop starts,
+`secrets/read.ts` hands the stored token over only when the secrets manager
+answers that it has no entry: a manager entry wins, and an unreadable manager
+stays unread. A refused stored file (a loose mode) reads as absent, with one
+stderr line saying why, so the loop runs without the role secret rather than
+waiting on it. The dashboard's Add connector modal writes the store through
+this CLI.
 
 The dashboard's **Connectors** page (`/p/<project>/connectors`, local only)
 lists the project's Connectors Slot by Slot — issue tracker, error

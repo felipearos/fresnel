@@ -427,7 +427,7 @@ describe("claude orchestrator rails", () => {
       // The Slack plugin's bot token: only the plugin, a subprocess of push-notification.ts, reads it.
       "Bash(* ~/.config/ralph/slack/*)",
       "Read(~/.config/ralph/slack/**)",
-      // The host connector store (#160): only connectors/store.ts and secrets/read.ts read it.
+      // The host connector store (#160): only connectors/store.ts, secrets/read.ts and connectors/status.ts read it.
       "Bash(* ~/.config/ralph/connectors/*)",
       "Read(~/.config/ralph/connectors/**)",
       // The screenshot test account: only ui-shots.ts reads it.

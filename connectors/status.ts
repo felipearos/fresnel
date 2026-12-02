@@ -230,9 +230,13 @@ class Reads {
     if (answer.kind === "present") return answer;
     // A token saved in the host connector store stands in for a missing
     // manager entry, as `secrets/read.ts` hands it to the loops (#160). It
-    // is filed under the default name, never under a rename.
+    // is filed under the default name. A project that renames the entry
+    // (`<NAME>_SECRET`) is not offered the store: `ralph.sh` then asks
+    // `read.ts` for the renamed entry, which no Connector stands in for, so
+    // counting the store here would show connected a token the loop never gets.
     const connector = connectorForSecret(name);
     if (connector === null || this.projectId === "") return answer;
+    if (this.deps.env[`${name}_SECRET`]?.trim()) return answer;
     const fromStore = answer.kind === "absent" || this.config.secrets.runner === "none";
     if (!fromStore) return answer;
     let reading: StoredTokenReading;

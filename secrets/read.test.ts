@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -147,6 +147,22 @@ describe("the host connector store fallback (#160)", () => {
     });
     expect(code).toBe(3);
     expect(stdout).toBe("");
+  });
+
+  it("hands over a real 0600 stored file through the default deps, keyed on RALPH_PROJECT_ID", async () => {
+    const xdg = scratchDir("ralph-read-store-");
+    const dir = join(xdg, "ralph", "connectors", "acme-app");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "sentry.json"), JSON.stringify({ token: STORED_TOKEN }), { mode: 0o600 });
+    let stdout = "";
+    const env = { XDG_CONFIG_HOME: xdg, RALPH_PROJECT_ID: "acme-app" };
+    const code = await main([SENTRY_TOKEN_ENV], env, { stdout: (text) => (stdout += text), stderr: () => {} });
+    expect(code).toBe(0);
+    expect(stdout).toBe(STORED_TOKEN);
+    // Another project's store is not this one's.
+    let other = "";
+    expect(await main([SENTRY_TOKEN_ENV], { ...env, RALPH_PROJECT_ID: "acme-other" }, { stdout: (text) => (other += text), stderr: () => {} })).toBe(3);
+    expect(other).toBe("");
   });
 
   it("reads as absent when the store module cannot be loaded, as a harness copy without connectors/ does", async () => {

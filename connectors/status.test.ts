@@ -314,6 +314,14 @@ describe("connectorStatuses", () => {
         expect(find(report, "sentry").detail).toContain("mode 644");
       });
 
+      it("does not count the store when the project renames the entry, since the loop then never reads it", async () => {
+        const report = await connectorStatuses(
+          { root: ROOT },
+          { ...deps({ config: sentinelDopplered, stored: { kind: "ok", token: TOKEN } }), env: { RALPH_SENTINEL_SENTRY_TOKEN_SECRET: "ACME_SENTRY" } },
+        );
+        expect(find(report, "sentry").state).toBe("not-connected");
+      });
+
       it("never consults the store over an unread manager", async () => {
         const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: { kind: "unread", why: "doppler timed out" } as SecretRead };
         const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, secrets, stored: { kind: "ok", token: TOKEN } }));
