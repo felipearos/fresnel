@@ -67,6 +67,31 @@ const ANSWERED = [
   "GET /api/chat/<id>",
   "DELETE /api/chat/<id>",
   "POST /api/chat/<id>/turn",
+  "GET /api/usage",
+  "GET /api/jav",
+  "GET /api/settings",
+  "GET /api/settings/prompts",
+  "GET /api/settings/suggestions",
+  "GET /api/settings/gates/run",
+  "GET /api/settings/worktrees/check",
+  "GET /api/labels",
+  "GET /api/agents/guide",
+  "GET /api/agents/progress",
+  "GET /api/agents/verifier",
+  "GET /api/agents/sentinel",
+  "GET /api/claude-accounts",
+  "GET /api/evals",
+  "GET /api/evals/patches",
+  "GET /api/evals/patch",
+  "GET /api/evals/set",
+  "GET /api/evals/set/case",
+  "GET /api/evals/suggestions",
+  "GET /api/evals/inbox",
+  "GET /api/evals/proposals",
+  "GET /api/intake",
+  "GET /api/intake/metrics",
+  "GET /api/intake/session",
+  "POST /api/doctor",
   "GET /api/chat/<id>/events",
 ];
 
@@ -91,59 +116,34 @@ const REFUSED = [
   "POST /api/settings/project",
   "GET /api/stream",
   "GET /api/loops/<loop>/output",
-  "GET /api/usage",
   "GET /api/roots",
-  "GET /api/jav",
-  "GET /api/settings",
-  "GET /api/settings/prompts",
-  "GET /api/evals",
-  "GET /api/evals/patches",
-  "GET /api/evals/patch",
-  "GET /api/evals/set",
-  "GET /api/evals/suggestions",
-  "GET /api/evals/inbox",
-  "GET /api/evals/proposals",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
   "GET /api/bridge",
   "GET /api/versions",
-  "GET /api/intake",
-  "GET /api/intake/metrics",
-  "GET /api/intake/session",
   "POST /api/intake/login",
   "POST /api/intake/logout",
-  "GET /api/lineup/catalog",
-  "GET /api/evals/set/case",
-  "GET /api/lineup/updates",
-  "GET /api/agents/guide",
-  "GET /api/agents/progress",
-  "GET /api/agents/verifier",
   "POST /api/agents/verifier",
-  "GET /api/agents/sentinel",
   "POST /api/agents/sentinel",
-  "GET /api/settings/gates/run",
   "POST /api/settings/gates/run",
   "POST /api/settings/gates/stop",
-  "GET /api/settings/suggestions",
   "POST /api/settings/worktrees",
-  "GET /api/settings/worktrees/check",
   "POST /api/settings/worktrees/cleanup",
   "POST /api/agents/merge",
   "POST /api/agents/labels",
   "POST /api/agents/roster-pr",
   "POST /api/agents/checkout",
   "POST /api/agents/setup",
-  "POST /api/doctor",
   "POST /api/lineup/edit",
   "POST /api/lineup/updates/answer",
   "POST /api/jav/save",
   "POST /api/sleep",
-  "GET /api/claude-accounts",
   "POST /api/claude-accounts",
   "POST /api/connectors/test",
   "POST /api/connectors/save",
   "POST /api/connectors/remove",
   "POST /api/settings/connector",
   "POST /api/learnings/file",
-  "GET /api/labels",
   "POST /api/chat/<id>/mode",
   "POST /api/chat/<id>/stop-and-fix",
   "POST /api/chat/<id>/handback",
@@ -152,13 +152,25 @@ const REFUSED = [
   "POST /api/host-settings",
 ];
 
-/** The query an answered read about one agent needs: it names the agent, as the shell always does. */
-const AGENT_QUERY: Record<string, string> = { "/api/agents/preflight": `?name=${LOOP}`, "/api/chat/<id>/events": "?after=0" };
+/** The query an answered read needs: the agent, folder or chat page it is about, as the shell always names one. */
+const READ_QUERY: Record<string, string> = {
+  "/api/agents/preflight": `?name=${LOOP}`,
+  "/api/agents/progress": `?name=${LOOP}`,
+  "/api/settings/worktrees/check": "?folder=/home/demo/agents",
+  "/api/chat/<id>/events": "?after=0",
+};
+
+/**
+ * The reads that name something only the demo's own data knows (a case in the
+ * test set, a relayed patch): `answers the reads that name a row` below asks
+ * for each by a name read from the demo itself.
+ */
+const NAMED_READS = ["GET /api/evals/set/case", "GET /api/evals/patch"];
 
 /** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
 function urlFor(row: RouteRow): string {
   const concrete = row.path.replace("<loop>", LOOP).replace("<id>", "demo-1");
-  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : (AGENT_QUERY[row.path] ?? "");
+  const query = row.loopFrom === "query" ? `?loop=${LOOP}` : (READ_QUERY[row.path] ?? "");
   return row.scope === "global" ? `${BASE}${concrete}${query}` : `${BASE}/api/p/${PROJECT}${concrete.slice("/api".length)}${query}`;
 }
 
@@ -190,7 +202,7 @@ describe("the demo covers the route table", () => {
   const post = (router: ReturnType<typeof routerOf>, path: string, body: unknown): Promise<Response> =>
     router(new Request(`${BASE}/api/p/${PROJECT}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
 
-  it.each(ANSWERED.filter((key) => key.startsWith("GET ")))("answers %s", async (key) => {
+  it.each(ANSWERED.filter((key) => key.startsWith("GET ") && !NAMED_READS.includes(key)))("answers %s", async (key) => {
     // A chat read needs a chat, and its events read one with a turn on it,
     // or the long-poll would wait for an event that never comes.
     // Each on its own router, so its chat is that router's first, `demo-1`.
@@ -206,6 +218,40 @@ describe("the demo covers the route table", () => {
     expect(response.status, await response.clone().text()).toBeGreaterThanOrEqual(200);
     expect(response.status).toBeLessThan(300);
     expect(response.headers.get("content-type")).toContain("application/json");
+  });
+
+  it("answers the reads that name a row, each by a name the demo itself gave", async () => {
+    const SHOWCASE = `${BASE}/api/p/kitchen-sink`;
+    const read = async <T>(path: string): Promise<T> => {
+      const response = await shared(new Request(`${SHOWCASE}${path}`));
+      expect(response.status, `${path}: ${await response.clone().text()}`).toBe(200);
+      return (await response.json()) as T;
+    };
+
+    const set = await read<{ cases: { id: string }[] }>("/evals/set");
+    await read(`/evals/set/case?id=${encodeURIComponent(set.cases[0]!.id)}`);
+    expect((await shared(new Request(`${SHOWCASE}/evals/set/case?id=no-such-case`))).status).toBe(404);
+    expect((await shared(new Request(`${SHOWCASE}/evals/set/case`))).status).toBe(400);
+
+    const patches = await read<{ patches: { run: string; case: string; arm: string }[] }>("/evals/patches");
+    const patch = patches.patches[0]!;
+    const diff = await shared(new Request(`${SHOWCASE}/evals/patch?run=${encodeURIComponent(patch.run)}&case=${encodeURIComponent(patch.case)}&arm=${encodeURIComponent(patch.arm)}`));
+    expect(diff.status).toBe(200);
+    expect(diff.headers.get("content-type")).toContain("text/x-diff");
+    expect(await diff.text()).toContain("diff --git");
+
+    // A diagnosis reads; a repair would write, and stays refused.
+    const doctor = (body: unknown): Promise<Response> => shared(new Request(`${SHOWCASE}/doctor`, { method: "POST", body: JSON.stringify(body) }));
+    const diagnosis = (await (await doctor({ loop: "ada" })).json()) as { plugins: { checks: { status: string }[]; problem: string | null }[] };
+    expect(new Set(diagnosis.plugins.flatMap((plugin) => plugin.checks.map((check) => check.status)))).toEqual(new Set(["pass", "fail", "skipped"]));
+    expect(diagnosis.plugins.some((plugin) => plugin.problem !== null)).toBe(true);
+    expect((await doctor({ loop: "ada", action: "fix-all", plugin: "slack" })).status).toBe(501);
+    expect((await doctor({ loop: "nobody" })).status).toBe(404);
+    expect((await doctor({ loop: "ada", action: "reboot" })).status).toBe(400);
+    expect((await shared(new Request(`${SHOWCASE}/evals/patch?run=${encodeURIComponent(patch.run)}`))).status).toBe(400);
+    const quiet = await shared(new Request(`${BASE}/api/p/tiny-cli/doctor`, { method: "POST", body: JSON.stringify({ loop: LOOP }) }));
+    expect(((await quiet.json()) as { plugins: unknown[] }).plugins).toEqual([]);
+    expect((await shared(new Request(`${SHOWCASE}/chat`, { method: "POST", body: JSON.stringify({ loop: "nobody" }) }))).status).toBe(404);
   });
 
   it.each(REFUSED)("refuses %s", async (key) => {
