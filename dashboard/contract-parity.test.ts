@@ -63,6 +63,8 @@ import {
   VERIFIER_MODES as HARNESS_VERIFIER_MODES,
 } from "../loop/project-config";
 import { STORABLE_CONNECTORS as HARNESS_STORABLE_CONNECTORS } from "../connectors/store";
+import { CONNECTORS as HARNESS_CONNECTORS, SLOTS as HARNESS_SLOTS } from "../connectors/catalog";
+import { SECRETS_CARDS as UI_SECRETS_CARDS, TRACKER_CARDS as UI_TRACKER_CARDS } from "./ui/connector-cards-model";
 import {
   SENTINEL_ISSUE_STATES as HARNESS_SENTINEL_ISSUE_STATES,
   SENTINEL_ISSUES_VIEW_VERSION as HARNESS_SENTINEL_ISSUES_VIEW_VERSION,
@@ -409,6 +411,21 @@ describe("the dashboard's copy of the storable connectors", () => {
     // A connector the page offers and the store does not know is a save that
     // always exits 64; one the store knows and the page drops is unreachable.
     expect([...CONTRACT_STORABLE_CONNECTOR_IDS]).toEqual(Object.keys(HARNESS_STORABLE_CONNECTORS));
+  });
+});
+
+describe("the setup form's connector cards", () => {
+  it("are catalog connectors, in the slot, with the name and slot title the catalog gives them", () => {
+    // The Add connector modal draws the same cards from the catalog, so a card
+    // setup names differently is one connector under two names (#161). `none`
+    // is the secrets Slot left empty, no connector.
+    const cards = [...UI_TRACKER_CARDS, ...UI_SECRETS_CARDS].filter((card) => card.id !== "none");
+    for (const card of cards) {
+      const entry = HARNESS_CONNECTORS.find((connector) => connector.id === card.id);
+      expect(entry, card.id).toBeDefined();
+      expect({ id: card.id, slot: card.slot, name: card.name }).toEqual({ id: entry!.id, slot: entry!.slot, name: entry!.name });
+      expect(card.slotTitle).toBe(HARNESS_SLOTS.find((slot) => slot.id === card.slot)?.title);
+    }
   });
 });
 

@@ -19,7 +19,6 @@ import {
   connectRequest,
   defaultStates,
   EMPTY_TRACKER,
-  TRACKER_KINDS,
   setupPanel,
   setupStamp,
   trackerBlock,
@@ -314,13 +313,6 @@ describe("the Tracker connector's model", () => {
     const form = formFromConfig({ repo: "a/b", owner: "o", baseBranch: "main", displayName: "B", gates: {}, loops: ["ralph"], requiredChecks: [] });
     expect(configFromForm({}, form, trackerBlock(linear)).tracker).toMatchObject({ kind: "linear", team: "AND" });
     expect("tracker" in configFromForm({}, form)).toBe(false);
-  });
-});
-
-describe("the trackers the connector offers", () => {
-  it("are GitHub, Linear and Jira, never the sandbox's local tracker (#527)", () => {
-    expect(TRACKER_KINDS.map(({ kind }) => kind)).toEqual(["github", "linear", "jira"]);
-    expect(TRACKER_KINDS.map(({ kind }) => kind as string)).not.toContain("local");
   });
 });
 

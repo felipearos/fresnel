@@ -1,17 +1,24 @@
 /**
- * The setup form's Tracker section (felipearos/ralph#338): where a project's
- * tickets live. GitHub issues need nothing here. For Linear or Jira the
- * operator pastes a token and presses Connect, which asks `tracker/tracker.ts` what
- * the token can see and, when it is accepted, stores it on this host for the
- * loops in the same step. The connection then folds into one summary line,
- * and the team or project and the two workflow states are picked from what
- * the token sees; those are config, and ride on the setup PR.
+ * The connector cards and forms the setup form (#161) and the Connectors
+ * page's Add connector modal share, so a tracker or secrets manager is
+ * connected the same way from either. None draws a section or a kind toggle:
+ * the card list around it chooses the kind.
  *
- * The token stays in this component and the requests that carry it. The view
- * logic is in `onboarding-model.ts`.
+ * `TrackerConnect` is the Linear or Jira connection (felipearos/ralph#338):
+ * the operator pastes a token and presses Connect, which asks
+ * `tracker/tracker.ts` what the token can see and, when it is accepted,
+ * stores it on this host for the loops in the same step. The connection then
+ * folds into one summary line, and the team or project and the two workflow
+ * states are picked from what the token sees; those are config. The token
+ * stays in this component and the requests that carry it.
+ *
+ * `DopplerConnect` connects through the host's own `doppler` sign-in, its
+ * project and config picked from what that sign-in sees; `DotenvPicker`
+ * offers the dotenv files found at the project's root with whether git
+ * ignores each. The view logic is in `onboarding-model.ts`.
  */
-import { CheckCircle2, ChevronRight, Loader2, Ticket } from "lucide-react";
-import { useRef, useState } from "react";
+import { CheckCircle2, ChevronRight, Loader2, TriangleAlert } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -19,32 +26,70 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { TrackerConnectReport } from "../contracts";
+import type { SecretsConnectReport, SetupDefaultsView, TrackerConnectReport } from "../contracts";
 import { CommandNotice, send } from "./command";
 import { EMPTY_ANSWER, type CommandError } from "./command-model";
-import { FormSection } from "./form-section";
-import { connectRequest, defaultStates, EMPTY_TRACKER, TRACKER_KINDS, type TrackerDraft } from "./onboarding-model";
-import { sectionAnchor } from "./setup-form-model";
-import { TrackerMark } from "./tracker-marks";
+import { ConnectorMark } from "./connector-marks";
+import { connectRequest, defaultStates, EMPTY_TRACKER, type TrackerDraft } from "./onboarding-model";
 
-export function TrackerSection({
+type EnvFile = NonNullable<SetupDefaultsView["envFiles"]>[number];
+
+/** The Doppler project and config the loops run under. */
+export interface DopplerScope {
+  project: string;
+  config: string;
+}
+
+/**
+ * One connector's row: its mark, name and Slot, with `action` (badges,
+ * buttons) on the right, and `children` under the row when it is open.
+ */
+export function ConnectorCard({
+  id,
+  name,
+  slotTitle,
+  mark,
+  action,
+  children,
+}: {
+  /** The catalog's Connector id, which picks the mark. */
+  id: string;
+  name: string;
+  slotTitle: string;
+  /** Drawn instead of the Connector's mark, for a card that is no Connector. */
+  mark?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <li className="grid gap-3 rounded-lg border px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {mark ?? <ConnectorMark id={id} className="size-5 shrink-0" />}
+        <span className="flex flex-col">
+          <span className="text-sm">{name}</span>
+          <span className="text-xs text-muted-foreground">{slotTitle}</span>
+        </span>
+        {action !== undefined && <span className="ml-auto flex items-center gap-2">{action}</span>}
+      </div>
+      {children}
+    </li>
+  );
+}
+
+/** The Linear or Jira connection for `kind`; mount one per kind, so a new kind starts from nothing. */
+export function TrackerConnect({
+  kind,
   draft,
   onDraft,
   saved,
   onSaved,
-  repo,
-  children,
 }: {
+  kind: "linear" | "jira";
   draft: TrackerDraft;
   /** Takes an update too, so an answer that lands later merges into the draft as it is then. */
   onDraft: React.Dispatch<React.SetStateAction<TrackerDraft>>;
   saved: boolean;
   onSaved: (saved: boolean) => void;
-  /** The repository whose issues GitHub mode reads, as the form holds it. */
-  repo: string;
-  /** This section's validation problems, under its fields. */
-  children?: React.ReactNode;
 }) {
   const [report, setReport] = useState<TrackerConnectReport | null>(null);
   const [busy, setBusy] = useState<"connect" | "states" | null>(null);
@@ -150,44 +195,17 @@ export function TrackerSection({
     setReport(null);
     setFailure(null);
     onSaved(false);
-    onDraft({ ...EMPTY_TRACKER, kind: draft.kind });
+    onDraft({ ...EMPTY_TRACKER, kind });
   };
 
   const ok = report !== null && report.ok ? report : null;
   const connected = saved && ok !== null;
-  const name = draft.kind === "linear" ? "Linear" : "Jira";
-  const noun = draft.kind === "linear" ? "team" : "project";
+  const name = kind === "linear" ? "Linear" : "Jira";
+  const noun = kind === "linear" ? "team" : "project";
 
   return (
-    <FormSection id={sectionAnchor("tracker")} title="Tracker" blurb="Where the loops find and claim tickets." icon={Ticket}>
-      <div className="grid content-start gap-3">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          aria-label="Where this project's tickets live"
-          value={draft.kind}
-          // Held while Connect runs, so its answer is about the tracker on screen.
-          disabled={busy === "connect"}
-          // Radix reports "" when the active item is clicked again; a tracker is always picked, so ignore it.
-          onValueChange={(kind) => kind && change({ ...EMPTY_TRACKER, kind: kind as TrackerDraft["kind"] })}
-        >
-          {TRACKER_KINDS.map(({ kind, label }) => (
-            <ToggleGroupItem key={kind} value={kind} className="data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-              <TrackerMark kind={kind} className="size-3.5" />
-              {label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-
-        {draft.kind === "github" ? (
-          <p className="flex items-center gap-2 text-sm">
-            <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
-            <span>
-              Using {repo.trim() === "" ? "this repository" : <code className="font-mono">{repo.trim()}</code>}'s GitHub issues through gh.
-            </span>
-          </p>
-        ) : connected ? (
+    <div className="grid content-start gap-3">
+        {connected ? (
           <>
             <div className="flex flex-wrap items-center gap-2 border px-3 py-2 text-sm">
               <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
@@ -207,7 +225,7 @@ export function TrackerSection({
             </div>
 
             <div className="grid gap-1.5">
-              <Label htmlFor="tracker-key">{draft.kind === "linear" ? "Team" : "Project"}</Label>
+              <Label htmlFor="tracker-key">{kind === "linear" ? "Team" : "Project"}</Label>
               {/* Radix forbids an empty item, so "" (nothing picked yet) shows the placeholder instead of an option. */}
               <Select value={draft.key} onValueChange={(key) => void pick({ ...draft, key, claimed: "", done: "" })}>
                 <SelectTrigger id="tracker-key" className="w-full">
@@ -286,7 +304,7 @@ export function TrackerSection({
           </>
         ) : (
           <>
-            {draft.kind === "linear" ? (
+            {kind === "linear" ? (
               <div className="grid gap-1.5">
                 <Label htmlFor="tracker-api-key">Linear API key</Label>
                 <div className="flex gap-2">
@@ -351,9 +369,7 @@ export function TrackerSection({
             </AlertDescription>
           </Alert>
         )}
-        {children}
-      </div>
-    </FormSection>
+    </div>
   );
 }
 
@@ -363,5 +379,193 @@ function ConnectButton({ busy, disabled, onClick }: { busy: boolean; disabled: b
       {busy && <Loader2 className="animate-spin" />}
       Connect
     </Button>
+  );
+}
+
+export function DotenvPicker({ file, onFile, envFiles }: { file: string; onFile: (file: string) => void; envFiles: readonly EnvFile[] }) {
+  const typed = envFiles.find((found) => found.path === file.trim());
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor="setup-secretsFile">Dotenv file</Label>
+      <Input
+        id="setup-secretsFile"
+        className="font-mono"
+        placeholder="/etc/ralph/project.env"
+        value={file}
+        onChange={(event) => onFile(event.target.value)}
+      />
+      {envFiles.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-muted-foreground">Found:</span>
+          {envFiles.map((found) => (
+            <button
+              key={found.path}
+              type="button"
+              aria-pressed={file.trim() === found.path}
+              onClick={() => onFile(found.path)}
+              className={
+                found.ignored
+                  ? "inline-flex items-center gap-1 border bg-secondary px-1.5 py-0.5 font-mono hover:border-ring aria-pressed:border-ring"
+                  : "inline-flex items-center gap-1 border border-status-warn/60 px-1.5 py-0.5 font-mono text-status-warn hover:border-status-warn"
+              }
+            >
+              {found.ignored ? <CheckCircle2 aria-hidden className="size-3" /> : <TriangleAlert aria-hidden className="size-3" />}
+              {found.path}
+              <span className="font-sans text-muted-foreground">· {found.ignored ? "git-ignored" : "not git-ignored"}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {typed !== undefined && !typed.ignored ? (
+        <p className="text-xs text-status-warn">
+          {typed.path} isn't git-ignored, so the loops could commit it. Add it to .gitignore, or use a path outside the project.
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">A file in the project must be git-ignored. Anywhere else, use an absolute path.</p>
+      )}
+    </div>
+  );
+}
+
+export function DopplerConnect({ value, onChange }: { value: DopplerScope; onChange: (patch: Partial<DopplerScope>) => void }) {
+  const [report, setReport] = useState<SecretsConnectReport | null>(null);
+  const [busy, setBusy] = useState<"connect" | "configs" | null>(null);
+  const [failure, setFailure] = useState<CommandError | null>(null);
+  // Why the picked project's configs could not be read; the sign-in itself stands.
+  const [configsFailure, setConfigsFailure] = useState<string | null>(null);
+  // Each project pick's turn: an answer for an earlier pick is dropped once a later one was made.
+  const picks = useRef(0);
+
+  const ask = async (project?: string): Promise<SecretsConnectReport | null> => {
+    setFailure(null);
+    const answer = await send<SecretsConnectReport>("/api/setup/secrets/test", { runner: "doppler", ...(project ? { project } : {}) });
+    if (!answer.ok) {
+      setFailure(answer.error);
+      return null;
+    }
+    if (answer.value === null) {
+      setFailure(EMPTY_ANSWER);
+      return null;
+    }
+    return answer.value;
+  };
+
+  /** A project's configs, the only one picked for the operator. */
+  const pickProject = async (project: string) => {
+    const turn = ++picks.current;
+    onChange({ project, config: "" });
+    setConfigsFailure(null);
+    // The previous project's configs are never offered under this one.
+    setReport((previous) => (previous !== null && previous.ok ? { ...previous, configs: undefined } : previous));
+    setBusy("configs");
+    const listed = await ask(project);
+    if (turn !== picks.current) return;
+    setBusy(null);
+    if (listed === null) return;
+    if (!listed.ok) {
+      setConfigsFailure(listed.message);
+      return;
+    }
+    setReport(listed);
+    if (listed.configsError !== undefined) setConfigsFailure(listed.configsError);
+    if (listed.configs?.length === 1) onChange({ project, config: listed.configs[0]! });
+  };
+
+  const connect = async () => {
+    setBusy("connect");
+    const listed = await ask(value.project.trim() || undefined);
+    setBusy(null);
+    if (listed === null) return;
+    setReport(listed);
+    setConfigsFailure(listed.ok ? (listed.configsError ?? null) : null);
+    if (listed.ok && value.project.trim() === "" && listed.projects.length === 1) await pickProject(listed.projects[0]!);
+  };
+
+  const ok = report !== null && report.ok ? report : null;
+  return (
+    <div className="grid gap-3">
+      {ok === null ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" disabled={busy !== null} onClick={() => void connect()}>
+            {busy === "connect" && <Loader2 className="animate-spin" />}
+            Connect Doppler
+          </Button>
+          <span className="text-xs text-muted-foreground">Uses this machine's doppler login; no token is entered here.</span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 border px-3 py-2 text-sm">
+          <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
+          <span>
+            Doppler{ok.workplace === "" ? "" : <> · <span className="font-medium">{ok.workplace}</span></>}
+          </span>
+          <span className="text-xs text-muted-foreground">· signed in on this machine</span>
+        </div>
+      )}
+
+      {report !== null && !report.ok && (
+        <Alert variant="destructive">
+          <AlertTitle>{report.reason === "missing" ? "Doppler isn't installed here" : report.reason === "signed-out" ? "Doppler isn't signed in" : "Doppler did not answer"}</AlertTitle>
+          <AlertDescription>{report.message}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="setup-secretsProject">Project</Label>
+          {ok !== null && ok.projects.length > 0 ? (
+            <Select value={value.project} onValueChange={(project) => void pickProject(project)}>
+              <SelectTrigger id="setup-secretsProject" className="w-full">
+                <SelectValue placeholder="Pick a project…" />
+              </SelectTrigger>
+              <SelectContent>
+                {ok.projects.map((project) => (
+                  <SelectItem key={project} value={project}>
+                    {project}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Input id="setup-secretsProject" className="font-mono" value={value.project} onChange={(event) => onChange({ project: event.target.value })} />
+          )}
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="setup-secretsConfig">Config</Label>
+          {busy === "configs" ? (
+            <p className="flex h-9 items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 aria-hidden className="size-3.5 animate-spin" />
+              Reading its configs…
+            </p>
+          ) : ok?.configs !== undefined && ok.configs.length > 0 ? (
+            <Select value={value.config} onValueChange={(config) => onChange({ config })}>
+              <SelectTrigger id="setup-secretsConfig" className="w-full">
+                <SelectValue placeholder="Pick a config…" />
+              </SelectTrigger>
+              <SelectContent>
+                {ok.configs.map((config) => (
+                  <SelectItem key={config} value={config}>
+                    {config}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Input id="setup-secretsConfig" className="font-mono" placeholder="prd" value={value.config} onChange={(event) => onChange({ config: event.target.value })} />
+          )}
+        </div>
+      </div>
+
+      {configsFailure !== null && <p className="text-xs text-destructive">Couldn't read this project's configs: {configsFailure}</p>}
+      {failure !== null && (
+        <Alert variant="destructive">
+          <AlertTitle>The connector could not finish</AlertTitle>
+          <AlertDescription className="whitespace-pre-wrap break-words">
+            <div>
+              <CommandNotice error={failure} />
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
+    </div>
   );
 }
