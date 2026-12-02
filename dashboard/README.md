@@ -1928,7 +1928,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `build.ts` + `ui/` — the shell. `ui/` is a small React app styled with
   Tailwind v4 and [shadcn](https://ui.shadcn.com) components (`ui/components/ui`,
   managed by `components.json` at the repo root, in shadcn's default
-  `radix-vega` style: rounded, sentence case, the neutral palette). `build.ts` bundles it with
+  `radix-vega` style: rounded, sentence case, the neutral palette).
+  `build.ts` bundles it with
   Vite (config in `vite-config.ts`: React and Tailwind plugins, the `@/`
   alias) once at server start and keeps the artifacts in memory; nothing
   is checked in or written to disk. Assets are emitted at the top level with

@@ -1178,6 +1178,16 @@ function DetailRow({
   );
 }
 
+/** The way out of a Details row to the project-wide page that lists the same thing for every loop. */
+function SeeAll({ to, navigate, children }: { to: string; navigate: (path: string) => void; children: React.ReactNode }) {
+  return (
+    <Link to={to} navigate={navigate} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      {children}
+      <ChevronRight className="size-3.5" />
+    </Link>
+  );
+}
+
 function StatTile({ label, value, sub, percent }: { label: string; value: React.ReactNode; sub?: React.ReactNode; percent?: number | null }) {
   return (
     <Card className="gap-1 px-4 py-3">
@@ -1260,6 +1270,9 @@ function LoopDetail({
   const nowMs = feed.state === "ready" ? feed.at.getTime() : Date.now();
   const usage = useUsage().read;
   const usageData = usage.state === "loading" ? null : usage.data;
+  const loopSpend = usageData?.loops.find((row) => row.loop === name) ?? null;
+  const loopTasks = usageData?.tasks.filter((task) => task.loop === name) ?? [];
+  const lastCommand = controlStatus?.commands[0] ?? null;
 
   useEffect(() => {
     document.title = `${name} · Ralph dashboard`;
@@ -1355,86 +1368,82 @@ function LoopDetail({
           {entry.present && (
             <LoopStats
               entry={entry}
-              spend={usageData?.loops.find((row) => row.loop === entry.loop) ?? null}
-              ticket={
-                entry.issue === null
-                  ? null
-                  : (usageData?.tasks.find((task) => task.loop === entry.loop && task.issue === entry.issue) ?? null)
-              }
+              spend={loopSpend}
+              ticket={entry.issue === null ? null : (loopTasks.find((task) => task.issue === entry.issue) ?? null)}
             />
           )}
 
           {entry.present && entry.presence && (
             <Section title="Issues">
-                {entry.presence.issues.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No issue history yet.</p>
-                ) : (
-                  <div className="-mx-5 overflow-x-auto border-t">
-                    <Table>
-                      <TableHeader>
-                        <TableRow className="hover:bg-transparent">
-                          <TableHead className="pl-5">Issue</TableHead>
-                          <TableHead>State</TableHead>
-                          {panels!.pr && <TableHead>PR</TableHead>}
-                          <TableHead className="w-full">Title</TableHead>
-                          <TableHead className="pr-5 text-right">When</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {entry.presence.issues.map((issue) => (
-                          <TableRow key={issue.issue} className={cn(issue.state === "active" && "bg-muted/20")}>
-                            <TableCell className="pl-5 font-mono text-xs">
-                              <IssueLink repoUrl={entry.repoUrl} issue={issue.issue} />
-                            </TableCell>
-                            <TableCell>
-                              <IssueBadge issue={issue} />
-                            </TableCell>
-                            {panels!.pr && (
-                              <TableCell className="font-mono text-xs whitespace-nowrap">
-                                {issue.pr !== null ? (
-                                  <>
-                                    {entry.repoUrl === null ? (
-                                      <>#{issue.pr}</>
-                                    ) : (
-                                      <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} className="underline-offset-4 hover:underline">
-                                        #{issue.pr}
-                                      </PanelLink>
-                                    )}
-                                    {issue.draft && <span className="ml-1.5 text-muted-foreground">draft</span>}
-                                  </>
-                                ) : (
-                                  <Absent />
-                                )}
-                              </TableCell>
-                            )}
-                            <TableCell className="max-w-0 truncate" title={issue.title ?? undefined}>
-                              {issue.state === "active" ? (
-                                <span className="text-muted-foreground">
-                                  {issue.title ??
-                                    (panels!.phases ? (
-                                      `phase ${entry.presence!.phase.index}: ${entry.presence!.phase.label}`
-                                    ) : (
-                                      <Absent>active</Absent>
-                                    ))}
-                                </span>
-                              ) : (
+              {entry.presence.issues.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No issue history yet.</p>
+              ) : (
+                <div className="-mx-5 overflow-x-auto border-t">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="pl-5">Issue</TableHead>
+                        <TableHead>State</TableHead>
+                        {panels!.pr && <TableHead>PR</TableHead>}
+                        <TableHead className="w-full">Title</TableHead>
+                        <TableHead className="pr-5 text-right">When</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {entry.presence.issues.map((issue) => (
+                        <TableRow key={issue.issue} className={cn(issue.state === "active" && "bg-muted/20")}>
+                          <TableCell className="pl-5 font-mono text-xs">
+                            <IssueLink repoUrl={entry.repoUrl} issue={issue.issue} />
+                          </TableCell>
+                          <TableCell>
+                            <IssueBadge issue={issue} />
+                          </TableCell>
+                          {panels!.pr && (
+                            <TableCell className="font-mono text-xs whitespace-nowrap">
+                              {issue.pr !== null ? (
                                 <>
-                                  {issue.title ?? <Absent>recorded outcome</Absent>}
-                                  {issue.detail && (
-                                    <span className="ml-2 font-mono text-xs text-muted-foreground">{issue.detail}</span>
+                                  {entry.repoUrl === null ? (
+                                    <>#{issue.pr}</>
+                                  ) : (
+                                    <PanelLink href={`${entry.repoUrl}/pull/${issue.pr}`} tab={{ kind: "pull", number: issue.pr }} className="underline-offset-4 hover:underline">
+                                      #{issue.pr}
+                                    </PanelLink>
                                   )}
+                                  {issue.draft && <span className="ml-1.5 text-muted-foreground">draft</span>}
                                 </>
+                              ) : (
+                                <Absent />
                               )}
                             </TableCell>
-                            <TableCell className="pr-5 text-right text-xs whitespace-nowrap text-muted-foreground">
-                              <When iso={issue.at} nowMs={nowMs} />
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
+                          )}
+                          <TableCell className="max-w-0 truncate" title={issue.title ?? undefined}>
+                            {issue.state === "active" ? (
+                              <span className="text-muted-foreground">
+                                {issue.title ??
+                                  (panels!.phases ? (
+                                    `phase ${entry.presence!.phase.index}: ${entry.presence!.phase.label}`
+                                  ) : (
+                                    <Absent>active</Absent>
+                                  ))}
+                              </span>
+                            ) : (
+                              <>
+                                {issue.title ?? <Absent>recorded outcome</Absent>}
+                                {issue.detail && (
+                                  <span className="ml-2 font-mono text-xs text-muted-foreground">{issue.detail}</span>
+                                )}
+                              </>
+                            )}
+                          </TableCell>
+                          <TableCell className="pr-5 text-right text-xs whitespace-nowrap text-muted-foreground">
+                            <When iso={issue.at} nowMs={nowMs} />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </Section>
           )}
 
@@ -1506,16 +1515,18 @@ function LoopDetail({
 
               <DetailRow id="notifications" title="Notifications" meta="alerts this loop raised">
                 <NotificationsPanel loop={entry.loop} repoUrl={entry.repoUrl} />
+                <SeeAll to="/notifications" navigate={navigate}>
+                  Every loop's notifications
+                </SeeAll>
               </DetailRow>
 
               <DetailRow
                 id="control"
                 title="Control history"
                 meta={
-                  controlStatus?.commands[0] ? (
+                  lastCommand ? (
                     <>
-                      last: {controlStatus.commands[0].command} {controlStatus.commands[0].outcome} ·{" "}
-                      <When iso={controlStatus.commands[0].at} nowMs={nowMs} />
+                      last: {lastCommand.command} {lastCommand.outcome} · <When iso={lastCommand.at} nowMs={nowMs} />
                     </>
                   ) : (
                     "commands, stops and repairs"
@@ -1672,13 +1683,12 @@ function LoopDetail({
                 <DetailRow
                   id="cost"
                   title="Cost"
-                  meta={(() => {
-                    const spend = usageData.loops.find((row) => row.loop === entry.loop);
-                    const tasks = usageData.tasks.filter((task) => task.loop === entry.loop).length;
-                    return `${usd(spend?.costUsd ?? 0)} in all logs · ${tasks} tasks`;
-                  })()}
+                  meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}
                 >
                   <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                  <SeeAll to="/usage" navigate={navigate}>
+                    Every loop's cost in Usage
+                  </SeeAll>
                 </DetailRow>
               )}
             </div>
