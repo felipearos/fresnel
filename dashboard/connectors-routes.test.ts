@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createConnectorsAdapter } from "./connectors-adapter";
-import { coderRoster, type ConnectorsView, type RuntimeSnapshot } from "./contracts";
+import { coderRoster, type ConnectorsView, type ConnectorTestResult, type RuntimeSnapshot } from "./contracts";
 import type { Answer } from "./recording-executor";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
@@ -20,6 +20,9 @@ const ROOT = "/home/dev/acme";
 const CONFIG_CHECKOUT = "/home/dev/acme-loop";
 const PROJECT = "acme";
 const SCRIPT = join(HARNESS, "connectors", "connectors.ts");
+const STORE = join(HARNESS, "connectors", "store.ts");
+/** A token planted so any echo of it anywhere in a response is caught. */
+const TOKEN = "sntrys_acme-planted-token-0123456789";
 
 const REPORT = {
   project: "example-org/acme",
@@ -145,6 +148,104 @@ describe("GET /api/connectors", () => {
   it("refuses anything but GET with a 405 and runs nothing", async () => {
     const { recorder, handler } = serve(ok(REPORT));
     const response = await handler(request("POST"));
+    expect(response.status).toBe(405);
+    expect(recorder.calls).toHaveLength(0);
+  });
+});
+
+const post = (path: string, body: unknown, method = "POST") =>
+  new Request(`http://127.0.0.1/api/p/${PROJECT}/connectors/${path}`, {
+    method,
+    headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+  });
+
+describe("POST /api/connectors/{test,save,remove}", () => {
+  it("tests a token through the store CLI, the token on stdin and never in argv", async () => {
+    const { recorder, handler } = serve(ok({ ok: true, as: "acme-org", message: "Sentry took the token", extra: "dropped" }));
+    const response = await handler(post("test", { connector: "sentry", token: TOKEN, org: "acme-org" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, as: "acme-org", message: "Sentry took the token" });
+    expect(recorder.calls).toHaveLength(1);
+    const invocation = recorder.calls[0]!.invocation;
+    expect(invocation).toMatchObject({ command: "/bin/bun", args: [STORE, "test", "sentry", "--project", PROJECT], cwd: CONFIG_CHECKOUT });
+    expect(invocation.env).toMatchObject({ RALPH_PROJECT_ID: PROJECT });
+    expect(invocation.args.join(" ")).not.toContain(TOKEN);
+    expect(JSON.parse(invocation.input!)).toEqual({ token: TOKEN, org: "acme-org" });
+  });
+
+  it("saves a token and narrows the report", async () => {
+    const { recorder, handler } = serve(ok({ saved: true, as: "acme-org", configured: true, message: "saved" }));
+    const response = await handler(post("save", { connector: "sentry", token: TOKEN, project: "acme-web" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ saved: true, as: "acme-org", configured: true, message: "saved" });
+    const invocation = recorder.calls[0]!.invocation;
+    expect(invocation.args).toEqual([STORE, "save", "sentry", "--project", PROJECT]);
+    expect(JSON.parse(invocation.input!)).toEqual({ token: TOKEN, project: "acme-web" });
+  });
+
+  it("removes a stored token with nothing on stdin", async () => {
+    const { recorder, handler } = serve(ok({ removed: true }));
+    const response = await handler(post("remove", { connector: "sentry" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ removed: true });
+    expect(recorder.calls[0]!.invocation.args).toEqual([STORE, "remove", "sentry", "--project", PROJECT]);
+    expect(recorder.calls[0]!.invocation.input).toBeUndefined();
+  });
+
+  it("answers a refused token with a 200 and the CLI's message, redacted of the token", async () => {
+    // The planted-token trick: a vendor error that echoes the token back.
+    const { handler } = serve({ status: 1, stdout: JSON.stringify({ ok: false, message: `Sentry refused ${TOKEN}: 401` }), stderr: "" });
+    for (const path of ["test", "save"]) {
+      const response = await handler(post(path, { connector: "sentry", token: TOKEN }));
+      expect(response.status).toBe(200);
+      const text = await response.clone().text();
+      expect(text).not.toContain(TOKEN);
+      expect(await response.json()).toEqual({ ok: false, message: "Sentry refused <redacted>: 401" });
+    }
+  });
+
+  it("redacts the token from a success report too", async () => {
+    const { handler } = serve(ok({ ok: true, as: TOKEN, message: `connected with ${TOKEN}` }));
+    const text = await (await handler(post("test", { connector: "sentry", token: TOKEN }))).text();
+    expect(text).not.toContain(TOKEN);
+  });
+
+  it.each([
+    ["a usage exit", { status: 64, stdout: "", stderr: "connectors/store: missing --project <id>" }, /^connectors\/store\.ts test: exited 64: connectors\/store: missing/],
+    ["a run that never finished", { status: null, stdout: "", stderr: "timed out" }, /^connectors\/store\.ts test: did not finish: timed out/],
+    ["garbage on stdout", ok("not json"), /^connectors\/store\.ts test: did not print JSON/],
+    ["JSON of the wrong shape", ok({ saved: true }), /^connectors\/store\.ts test: printed an unexpected shape/],
+    ["an executor that rejects", { throw: new Error("spawn bun ENOENT") }, /^connectors\/store\.ts test: did not finish: spawn bun ENOENT/],
+  ] as const)("answers %s with ok:false naming the CLI and verb", async (_name, answer, message) => {
+    const { handler } = serve(answer as Answer);
+    const response = await handler(post("test", { connector: "sentry", token: TOKEN }));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as ConnectorTestResult;
+    expect(body.ok).toBe(false);
+    expect(body.message).toMatch(message);
+  });
+
+  it.each([
+    ["an unknown connector", "test", { connector: "acme-vendor", token: TOKEN }],
+    ["no connector", "remove", {}],
+    ["a missing token", "test", { connector: "sentry" }],
+    ["an empty token", "save", { connector: "sentry", token: "  " }],
+    ["a token that is not a string", "save", { connector: "sentry", token: 42 }],
+    ["an over-long token", "save", { connector: "sentry", token: `${TOKEN}${"x".repeat(4096)}` }],
+    ["an org that is not a string", "test", { connector: "sentry", token: TOKEN, org: 7 }],
+    ["a body that is not an object", "test", [TOKEN]],
+  ] as const)("refuses %s with a 400 that never echoes the token, running nothing", async (_name, path, body) => {
+    const { recorder, handler } = serve(ok({ ok: true, as: "acme-org", message: "" }));
+    const response = await handler(post(path, body));
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain(TOKEN);
+    expect(recorder.calls).toHaveLength(0);
+  });
+
+  it.each(["test", "save", "remove"])("refuses GET on %s with a 405 and runs nothing", async (path) => {
+    const { recorder, handler } = serve(ok({ removed: true }));
+    const response = await handler(post(path, null, "GET"));
     expect(response.status).toBe(405);
     expect(recorder.calls).toHaveLength(0);
   });

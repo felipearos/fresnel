@@ -565,6 +565,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   sign-ins; a failed or malformed run is a view with no slots and a problem,
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
+- `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
+  — `{ connector, token?, org?, project? }` → `ConnectorTestResult`,
+  `ConnectorSaveResult` or `ConnectorRemoveResult` (#160). Each runs one verb
+  of the host connector store, `connectors/store.ts <verb> <connector>
+  --project <id>`, the token on stdin and never in argv; `connector` must be
+  one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
+  (≤ 4096 characters), else 400. A refused token or a CLI failure is a 200
+  `{ ok: false, message }`; no response ever holds the token. Local only.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
