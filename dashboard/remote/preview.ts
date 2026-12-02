@@ -76,12 +76,20 @@ async function startMachine(): Promise<{ base: string; stop: () => void }> {
 const machine = await startMachine();
 const store = await createTestStore();
 let version = 0;
+/**
+ * `project/key` of each body a test pushed through `/snapshot`. A collect
+ * after a relayed command reads every route again, and on a loaded host it can
+ * land after the next test's own push; it must not put the machine's read back
+ * over a body the test chose.
+ */
+const pinned = new Set<string>();
 
 /** Store what was collected, as the bridge's push would. */
 async function push(collected: readonly Collected[]): Promise<void> {
   for (const entry of collected) {
-    version += 1;
     const project = entry.project ?? GLOBAL_SNAPSHOT_PROJECT;
+    if (pinned.has(`${project}/${entry.key}`)) continue;
+    version += 1;
     const body = "body" in entry ? entry.body : null;
     const problem = "body" in entry ? null : entry.problem;
     await store.owner(
@@ -215,6 +223,7 @@ async function drive(request: Request, hook: string): Promise<Response> {
       return json({ ok: true });
     case "snapshot": {
       version += 1;
+      pinned.add(`${String(body.project ?? PROJECT)}/${String(body.key)}`);
       const value = new Uint8Array(gzipSync(JSON.stringify(body.value)));
       await store.owner(
         `insert into ralph.snapshot (project, key, body, hash, version, pushed_at) values ($1, $2, $3, 'preview', $4, now())
