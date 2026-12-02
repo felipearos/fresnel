@@ -2760,8 +2760,11 @@ reads Vercel deploys, set on the Agents page; Buildkite's retry token is
 optional, for a ci-doctor loop), and Disconnect removes the stored token, or
 says the token comes from the secrets manager when none is stored. Slack
 stores its bot token and channel id and opens the PR adding `slack` to
-`plugins`; its Disconnect opens the PR taking it out and, once that settled,
-removes the stored settings. Qodo is a switch: Connect and Disconnect open
+`plugins`; its Disconnect opens the PR taking it out and keeps the stored
+settings while the loops may still read them: a Disconnect once the base
+branch has Slack off removes them. Buildkite's Add waits for a required
+`buildkite/<pipeline>` check, and a token stored but no longer read keeps
+its Disconnect. Qodo is a switch: Connect and Disconnect open
 the PR writing `"qodo": { "enabled": false }` or taking it out (an absent
 block is on), and Add waits for the prompt fragment to run
 `review/qodo-review.ts`. GitHub Actions stores nothing: it reads this host's
