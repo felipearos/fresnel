@@ -294,6 +294,87 @@ describe("caching the open-issue list behind the claims", () => {
     expect(world.callsTo("github")).toHaveLength(settled);
   });
 
+  it("a lease's wait ends LEASE_LABEL_WAIT_MS after that lease was first seen, whatever leases appear later", async () => {
+    const world = adapterWorld("claims-cache-lease-own-deadline")
+      .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
+      .answer("github", before);
+    // A TTL far past the test: every fresh read below is the label wait's doing.
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    const leaseA = leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" });
+    const leaseB = leaseRecord({ issue: 7, loop: "remo", run: "run-remo" });
+    // rafa's lease A appears with no label: its own wait starts now.
+    world.answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" }), leaseA]));
+    await adapter.read();
+    // 40 s on, remo's lease B appears, unlabelled too: its wait starts here.
+    world.clock.t += 40_000;
+    world.answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" }), leaseA, leaseB]));
+    await adapter.read();
+    // Past A's own deadline, within B's: the poll still reads afresh, for B alone.
+    world.clock.t += LEASE_LABEL_WAIT_MS - 40_000 + 1;
+    let reads = world.callsTo("github").length;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(reads + 1);
+    // B's label lands, A's never does: the next poll reads it, and with A's
+    // wait over nothing is left. A deadline shared by both and reset by B's
+    // arrival would still hold A here, forcing a read on every poll for 40 s more.
+    world.answer("github", ok([issue(5, ["ralph-wip"], "Before"), issue(7, ["remo-wip"], "Seven")]));
+    world.clock.t += 1;
+    reads = world.callsTo("github").length;
+    expect((await adapter.read()).claims?.github).toEqual([...beforeClaims, { issue: 7, title: "Seven", loop: "remo" }]);
+    expect(world.callsTo("github")).toHaveLength(reads + 1);
+    const settled = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
+  it("with claims arriving every 30 s, no lease forces uncached reads past its own 60 s", async () => {
+    const base = leaseRecord({ issue: 5, loop: "ralph" });
+    const world = adapterWorld("claims-cache-lease-steady-claims")
+      .answer("claims", store([base]))
+      .answer("github", before);
+    const adapter = world.adapter({ issuesTtlMs: 10 * LEASE_LABEL_WAIT_MS });
+    await adapter.read();
+    // Four new unlabelled leases, one every 30 s (at 0, 30, 60 and 90 s), with
+    // a poll every 15 s: some lease is always within its own wait, so every
+    // poll reads afresh.
+    const arrivals = [
+      leaseRecord({ issue: 6, loop: "rafa", run: "run-rafa" }),
+      leaseRecord({ issue: 7, loop: "remo", run: "run-remo" }),
+      leaseRecord({ issue: 8, loop: "rulo", run: "run-rulo" }),
+      leaseRecord({ issue: 9, loop: "ralph", run: "run-ralph-9" }),
+    ];
+    const start = world.clock.t;
+    const leases = [base];
+    for (let poll = 0; poll <= 7; poll++) {
+      world.clock.t = start + poll * 15_000;
+      const arriving = poll % 2 === 0 ? arrivals[poll / 2] : undefined;
+      if (arriving !== undefined) {
+        leases.push(arriving);
+        world.answer("claims", store([...leases]));
+      }
+      const reads = world.callsTo("github").length;
+      await adapter.read();
+      expect(world.callsTo("github").length).toBeGreaterThan(reads);
+    }
+    // No more arrivals. At 121 s the first three leases are each past their
+    // own 60 s (the last of them arrived at 60 s), and the newest one's label
+    // lands: nothing is left to wait for. A shared deadline, reset by the
+    // arrival at 90 s, would keep the three older leases forcing reads until 150 s.
+    world.answer("github", ok([issue(5, ["ralph-wip"], "Before"), issue(9, ["ralph-wip"], "Nine")]));
+    world.clock.t = start + 121_000;
+    await adapter.read();
+    const settled = world.callsTo("github").length;
+    world.clock.t += 1;
+    await adapter.read();
+    world.clock.t += 1;
+    await adapter.read();
+    expect(world.callsTo("github")).toHaveLength(settled);
+  });
+
   it("stops reading afresh once a lease is gone before its label lands", async () => {
     const world = adapterWorld("claims-cache-lease-gone-before-label")
       .answer("claims", store([leaseRecord({ issue: 5, loop: "ralph" })]))
