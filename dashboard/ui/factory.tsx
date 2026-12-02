@@ -123,11 +123,11 @@ function AgentMark({ agent, showProject }: { agent: AgentCell; showProject: bool
         className="flex w-14 flex-col items-center gap-1.5 rounded-sm py-1.5 hover:bg-muted"
       >
         <span className={cn("block size-3.5 rounded-[2px] transition-colors duration-500", AGENT_LOOK[agent.state])} />
-        <span className="max-w-full truncate text-[9px] leading-none tracking-wider text-muted-foreground uppercase">
+        <span className="max-w-full truncate text-xs leading-none text-muted-foreground">
           {agent.loop}
         </span>
         {showProject && (
-          <span className="max-w-full truncate text-[8px] leading-none tracking-wider text-muted-foreground/60 uppercase">
+          <span className="max-w-full truncate text-xs leading-none text-muted-foreground/60">
             {agent.project}
           </span>
         )}
@@ -172,7 +172,7 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
                 className={cn("min-w-0 space-y-3 p-4 md:min-w-[9rem]", index > 0 && "border-t md:border-t-0 md:border-l")}
                 style={{ flex: `${Math.max(lane.agents, 1)} 1 0` }}
               >
-                <div className="space-y-0.5 text-[10px] tracking-widest uppercase">
+                <div className="space-y-0.5 text-xs">
                   <p className="flex items-baseline gap-2">
                     <span className="text-foreground">{ROLE_TITLE[lane.role]}</span>
                     <Tip content={`${lane.running} of ${lane.agents} working`}>
@@ -200,7 +200,7 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] tracking-widest text-muted-foreground uppercase">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
         <span className="flex flex-wrap gap-x-5 gap-y-1">
           {AGENT_STATES.map((state) => (
             <LegendMark key={state} state={state} />
@@ -287,7 +287,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               </TabsTrigger>
             ))}
           </TabsList>
-          <span className="font-mono text-[11px] tracking-widest text-muted-foreground uppercase">
+          <span className="font-mono text-xs text-muted-foreground">
             {failed.length > 0 ? <span className="text-status-warn">could not read {failed.join(", ")} · </span> : null}
             {reads.length} project{reads.length === 1 ? "" : "s"} · {agents} agent{agents === 1 ? "" : "s"} · live
           </span>

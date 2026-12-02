@@ -358,7 +358,7 @@ export function ProjectSettings({ project }: { project: string }) {
           </FormSection>
           {!remote && (
             <section id={SECTIONS.danger} aria-label="Danger zone" className={cn(ANCHOR, "space-y-3 rounded-md border border-destructive/60 p-4")}>
-              <h3 className={cn("flex items-center gap-2 text-sm font-semibold tracking-wide uppercase", TONE_TEXT.bad)}>
+              <h3 className={cn("flex items-center gap-2 text-sm font-semibold", TONE_TEXT.bad)}>
                 <TriangleAlert aria-hidden className="size-3.5" />
                 Danger zone
               </h3>
@@ -625,7 +625,7 @@ const problemsFor = (problems: FieldProblem[], match: (field: ProblemField) => b
 function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; aside?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-1.5">
-      {htmlFor === null ? <span className="text-xs font-semibold tracking-wide uppercase">{children}</span> : <Label htmlFor={htmlFor}>{children}</Label>}
+      {htmlFor === null ? <span className="text-xs font-semibold">{children}</span> : <Label htmlFor={htmlFor}>{children}</Label>}
       {aside}
     </div>
   );
@@ -651,7 +651,7 @@ const ROW_TINT: Record<RowState, string> = {
 function RowBadge({ state }: { state: RowState }) {
   if (state === "same") return null;
   return (
-    <span className={cn("text-[10px] font-semibold tracking-wider uppercase", state === "new" ? TONE_TEXT.info : TONE_TEXT.warn)}>
+    <span className={cn("text-xs font-semibold", state === "new" ? TONE_TEXT.info : TONE_TEXT.warn)}>
       {state === "new" ? "New" : "Edited"}
     </span>
   );

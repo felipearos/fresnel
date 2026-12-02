@@ -1651,10 +1651,18 @@ the panel says.
 
 The overview adds claim chips and a runner-failure line to each loop card, the
 machine-wide **Ownership** table (contested tickets are also counted in the
-summary), and unattributed loop records under Reconciliation. The loop page adds
-**Claims**, **Tokens**, **Journal** and **Control record** sections, shows a
-recorded runner failure beside the stop reason, and falls back to the run's
-`timeline` when observe's presence cannot be attributed to the loop.
+summary), and unattributed loop records under Reconciliation. The loop page is
+built for a glance: its header and controls, any alert that needs the
+operator (stop reason, runner failure, state problem), the current phase, four
+numbers (iteration, this ticket's cost, the last 7 days' cost, context used)
+and the **Issues** table. Everything else sits under **Details**, one row per
+topic, each closed until opened (the choice is remembered per browser):
+**Activity** (agents and the step feed), **Raw log** (the live iteration log,
+whose stream opens only while the row is open), **Notifications**, **Control
+history** (control record and audit history), **Run** (progress, tokens,
+identity, live presence, claims, journal, worktree actions, raw record) and
+**Cost**. The page falls back to the run's `timeline` when observe's presence
+cannot be attributed to the loop.
 
 A roster loop with no discoverable checkout is reported as `unknown`, not as a
 healthy loop. Orphaned/prunable checkouts are reported under `reconciliation`,
@@ -1919,7 +1927,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   cache, `server-handler.test.ts` the route over a two-project scratch machine.
 - `build.ts` + `ui/` — the shell. `ui/` is a small React app styled with
   Tailwind v4 and [shadcn](https://ui.shadcn.com) components (`ui/components/ui`,
-  managed by `components.json` at the repo root). `build.ts` bundles it with
+  managed by `components.json` at the repo root, in shadcn's default
+  `radix-vega` style: rounded, sentence case, the neutral palette).
+  `build.ts` bundles it with
   Vite (config in `vite-config.ts`: React and Tailwind plugins, the `@/`
   alias) once at server start and keeps the artifacts in memory; nothing
   is checked in or written to disk. Assets are emitted at the top level with
@@ -1929,7 +1939,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   inherit it. The UI reads `contracts.ts` types only; the
   write routes' answers and the control view are mirrored there as wire types,
   and each route checks what it serializes against them with `satisfies`.
-- `iteration-output.ts` — the loop page's **Live output** pane: follows a
+- `iteration-output.ts` — the loop page's **Raw log** row: follows a
   worktree's newest iteration log and pipes whole lines through the
   harness's redactor, the one process it runs (without `--done`, so it writes
   nothing). `read-only.test.ts` pins that surface.
@@ -2038,7 +2048,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
-  shell polls and the loop page's Live output shows it unconnected, and adds
+  shell polls and the loop page's Raw log shows it unconnected, and adds
   a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
   real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
   world's origin is kept in `localStorage` `software-factory.demo`, with the

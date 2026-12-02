@@ -21,7 +21,7 @@ import { PanelLink } from "./panel-link";
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
   <div className="space-y-2">
-    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <p className="text-xs font-medium text-muted-foreground">
       {title} · <span className="tabular-nums">{count}</span>
     </p>
     {count === 0 ? <Quiet>None.</Quiet> : children}
@@ -89,7 +89,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
                       <Ticket repoUrl={repoUrl} ticket={row.ticket} ticketRef={row.ticketRef} /> ·{" "}
                       <PullLink repoUrl={repoUrl} pr={row.pr} />
                     </span>
-                    <Badge variant="outline" className="text-[10px] uppercase">
+                    <Badge variant="outline" className="text-xs">
                       {row.mode}
                     </Badge>
                     <span className="text-xs text-muted-foreground">round {row.round}</span>
@@ -131,7 +131,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
                       <Ticket repoUrl={repoUrl} ticket={row.ticket} ticketRef={row.ticketRef} /> ·{" "}
                       <PullLink repoUrl={repoUrl} pr={row.pr} />
                     </span>
-                    <Badge variant="outline" className="text-[10px] uppercase">
+                    <Badge variant="outline" className="text-xs">
                       {row.verdict}
                     </Badge>
                     <span className="text-muted-foreground">{row.reason}</span>

@@ -392,7 +392,7 @@ export function ProjectRail({
           ) : (
             <span className="flex items-center gap-2">
               Add project
-              <kbd className="border px-1 font-mono text-[10px] uppercase opacity-70">{ADD_PROJECT_KEY}</kbd>
+              <kbd className="border px-1 font-mono text-xs uppercase opacity-70">{ADD_PROJECT_KEY}</kbd>
             </span>
           )
         }

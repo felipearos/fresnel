@@ -692,7 +692,7 @@ export function LineupEditor({
         )}
 
         <div className="border" role="group" aria-label="Stages">
-          <div className="hidden grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem] gap-x-2 border-b py-2 pr-2.5 pl-3 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase sm:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem] gap-x-2 border-b py-2 pr-2.5 pl-3 text-xs font-semibold text-muted-foreground sm:grid">
             <span>Stage</span>
             <span className="px-2">Harness</span>
             <span className="px-2">Model</span>
@@ -701,7 +701,7 @@ export function LineupEditor({
           {groups.map((group) => (
             <div key={group.label} role="group" aria-label={groups.length > 1 ? group.label : undefined}>
               {groups.length > 1 && (
-                <p className="px-3 pt-3 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <p className="px-3 pt-3 pb-0.5 text-xs font-semibold text-muted-foreground">
                   {group.label}
                 </p>
               )}
@@ -1357,7 +1357,7 @@ function StageRow({
         <div className="mr-2.5 mb-2 ml-6 border-t border-border/50 pt-2.5">
           <div className="mb-1.5 flex items-center justify-between gap-3">
             <div>
-              <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                 Fallback order
                 {changed.fallback && (
                   <>
