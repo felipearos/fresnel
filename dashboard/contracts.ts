@@ -645,6 +645,12 @@ export interface GithubClaimView {
 export interface RuntimeClaims {
   leases: LeaseView[] | null;
   github: GithubClaimView[] | null;
+  /**
+   * The labels are a kept list: the latest read of the issue list failed, so
+   * the source reports unavailable while the last good labels still show.
+   * Absent when that read worked.
+   */
+  githubFailing?: true;
 }
 
 export const CLAIM_STATUSES = ["active", "expired", "unknown"] as const;

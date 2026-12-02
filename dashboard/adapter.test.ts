@@ -351,7 +351,10 @@ describe("the frontier read", () => {
     const first = await adapter.read();
     const second = await adapter.read();
     expect(second.frontier).toEqual(first.frontier);
-    // Only the adapter's own claim read ran again.
+    // The claim read is cached too (for less time), so it is dropped by
+    // hand: only it runs again.
+    adapter.invalidate();
+    await adapter.read();
     expect(world.callsTo("frontier")).toHaveLength(1);
     expect(world.callsTo("github")).toHaveLength(2);
     // Past the TTL, the next snapshot asks for the backlog again, in the background.
