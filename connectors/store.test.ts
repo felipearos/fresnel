@@ -41,7 +41,7 @@ const TOKEN = "sntrys_planted_secret_token_0123456789";
 const scratchEnv = () => ({ XDG_CONFIG_HOME: scratchDir("connector-store-") });
 
 const OWN: SentinelRules = {
-  reporter: { kind: "sentry", org: "acme", project: "web", environment: "production" },
+  reporter: { kind: "sentry", org: "acme", project: "web", host: null, environment: "production" },
   enabled: true,
   lookbackHours: 24,
   minEvents: 10,

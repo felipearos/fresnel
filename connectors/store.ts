@@ -292,7 +292,7 @@ const firstLine = (error: unknown): string => (error instanceof Error ? error.me
 /** The rules for an org/project named on stdin: the defaults `sentinelRules` gives any block, every environment read. */
 function explicitRules(org: string, project: string): SentinelRules {
   const config = { sentinel: { reporter: { kind: "sentry", org, project } } } as ProjectConfig;
-  return { ...sentinelRules(config)!, reporter: { kind: "sentry", org, project, environment: null } };
+  return { ...sentinelRules(config)!, reporter: { kind: "sentry", org, project, host: null, environment: null } };
 }
 
 /** Whether the project's own config already reads Sentry through an active sentinel block. */
