@@ -1033,6 +1033,210 @@ export interface PullRowView {
   updatedAt: string | null;
 }
 
+/* ------------------------------------------------------- one PR in detail */
+
+/**
+ * One pull request in full, for the side panel's PR tab: what `gh pr view`,
+ * the issue timeline and the review comments say about it. Read on demand from
+ * the project's checkout (`pull-detail-adapter.ts`), local-only, never relayed.
+ */
+export interface PullDetailView {
+  number: number;
+  title: string;
+  /** The description, as Markdown. */
+  body: string;
+  url: string | null;
+  /** Its lifecycle: open, merged, or closed without merging. */
+  status: "open" | "merged" | "closed";
+  /** Where its checks stand, as the PR list reads them. */
+  state: PullState;
+  draft: boolean;
+  author: PullActorView | null;
+  head: string;
+  base: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  mergedAt: string | null;
+  closedAt: string | null;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  review: ReviewDecision | null;
+  /** GitHub's `mergeable`, lower-cased: `mergeable`, `conflicting` or `unknown`. */
+  mergeable: string | null;
+  /** GitHub's `mergeStateStatus`, lower-cased: `clean`, `blocked`, `behind`, `dirty`, … */
+  mergeState: string | null;
+  labels: PullLabelView[];
+  assignees: PullActorView[];
+  /** Who was asked to review, and who has: each person once, with their latest verdict. */
+  reviewers: PullReviewerView[];
+  checks: PullCheckView[];
+  commits: PullCommitView[];
+  files: PullFileView[];
+  /** Top-level comments and review summaries, oldest first. */
+  comments: PullCommentView[];
+  /** Inline review comments grouped into their threads, oldest first. */
+  threads: PullThreadView[];
+  /** Everything that happened to it, oldest first. */
+  timeline: PullEventView[];
+  /** The tickets it closes. */
+  closes: number[];
+  /** A part that could not be read (the timeline, the review comments): the rest still shows. */
+  problems: string[];
+  readAt: string;
+}
+
+export interface PullActorView {
+  login: string;
+  bot: boolean;
+}
+
+export interface PullLabelView {
+  name: string;
+  /** Hex without the `#`, as GitHub gives it. */
+  color: string | null;
+  description: string | null;
+}
+
+export type PullVerdict = "approved" | "changes-requested" | "commented" | "dismissed" | "pending";
+
+export interface PullReviewerView {
+  login: string;
+  bot: boolean;
+  /** Their latest verdict; null for someone asked who has not reviewed yet. */
+  verdict: PullVerdict | null;
+  /** Asked to review (again) and not yet answered. */
+  requested: boolean;
+  at: string | null;
+}
+
+export type PullCheckResult = "pass" | "fail" | "pending" | "skipped" | "neutral";
+
+export interface PullCheckView {
+  name: string;
+  workflow: string | null;
+  result: PullCheckResult;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface PullCommitView {
+  oid: string;
+  headline: string;
+  body: string;
+  authors: string[];
+  at: string | null;
+}
+
+export interface PullFileView {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface PullCommentView {
+  id: string;
+  author: PullActorView | null;
+  body: string;
+  at: string | null;
+  url: string | null;
+  /** A review's summary carries its verdict; a plain comment has none. */
+  verdict: PullVerdict | null;
+}
+
+export interface PullThreadView {
+  id: string;
+  path: string;
+  /** The line it was left on, numbered in the file of its `side`. */
+  line: number | null;
+  /** `left`: a removed line, numbered in the old file; `right`: the new file. */
+  side: "left" | "right";
+  /** The hunk around the line, as GitHub quotes it. */
+  hunk: string | null;
+  /** Its anchor no longer sits on the PR's latest diff. */
+  outdated: boolean;
+  comments: PullCommentView[];
+}
+
+export type PullEventKind =
+  | "committed"
+  | "commented"
+  | "reviewed"
+  | "labeled"
+  | "unlabeled"
+  | "review-requested"
+  | "assigned"
+  | "renamed"
+  | "force-pushed"
+  | "ready"
+  | "draft"
+  | "referenced"
+  | "merged"
+  | "closed"
+  | "reopened"
+  | "head-deleted"
+  | "review-dismissed"
+  | "base-changed";
+
+export interface PullEventView {
+  kind: PullEventKind;
+  at: string | null;
+  actor: PullActorView | null;
+  /** A comment's or review's body, a commit's headline, a rename's new title. */
+  text: string | null;
+  url: string | null;
+  verdict: PullVerdict | null;
+  label: PullLabelView | null;
+  /** Who was asked, or assigned. */
+  subject: string | null;
+  /** A short commit id; a referencing issue or PR's number. */
+  ref: string | null;
+}
+
+/** The PR's patch, for the Code tab: read only when that tab is opened. */
+export interface PullDiffView {
+  number: number;
+  /** A unified diff; past `PULL_DIFF_LIMIT` characters it ends at the last file that fits whole. */
+  diff: string;
+  truncated: boolean;
+  problem: string | null;
+}
+
+/**
+ * One ticket in full, for the side panel's ticket tab, as the project's
+ * tracker answers `tracker.ts view --json`: open or closed. Local-only.
+ */
+export interface TicketDetailView {
+  number: number;
+  /** How the tracker spells it: `#12`, `ENG-12`. */
+  ref: string;
+  title: string;
+  body: string;
+  state: "open" | "closed";
+  /** The tracker's workflow state name (`In Progress`); on GitHub `OPEN` or `CLOSED`. */
+  status: string | null;
+  closedAs: "completed" | "canceled" | null;
+  closedAt: string | null;
+  labels: string[];
+  assignees: string[];
+  author: string | null;
+  url: string | null;
+  /** The PR URLs the tracker links to it; GitHub's census lists none. */
+  pullRequests: string[];
+  comments: TicketCommentView[];
+  readAt: string;
+}
+
+export interface TicketCommentView {
+  author: string | null;
+  body: string;
+  at: string | null;
+}
+
+/** How much of a patch the Code tab is handed; a bigger one is cut, and says so. */
+export const PULL_DIFF_LIMIT = 4 * 1024 * 1024;
+
 /**
  * A pull request's standing, as an operator reads it at a glance: landed, in
  * the merge queue, green and waiting, still being tested, or red. `open` is a
@@ -2356,6 +2560,8 @@ export interface ProjectSleepView {
   why: string | null;
   /** Who put it to sleep (`dashboard` from the page), if recorded. */
   by: string | null;
+  /** When it wakes by itself (ISO UTC); null sleeps until woken. */
+  until: string | null;
   problem: string | null;
 }
 
@@ -2608,7 +2814,7 @@ export interface ConnectorView {
    * Linear or Jira the config does not choose whose credential is stored on
    * this host all the same (a setup PR still open, or one taken back out):
    * it holds a switch to the other tracker and can still be disconnected.
-   * Vercel, Buildkite and Slack: this project's connector store holds its
+   * Vercel, Netlify, Buildkite and Slack: this project's connector store holds its
    * file (for Slack, the pre-store settings file counts too), read or not,
    * so its Disconnect can still remove it.
    */
@@ -2618,6 +2824,8 @@ export interface ConnectorView {
 export interface ConnectorSlotView {
   id: string;
   title: string;
+  /** Whether more than one Connector may be on in the Slot at once: only chat (Slack and Discord together), ADR 0001. */
+  several: boolean;
   connectors: ConnectorView[];
 }
 
@@ -2644,24 +2852,36 @@ export const NOT_CHOSEN_PREFIX = "not chosen: ";
 export const QODO_NO_STEP = "does not mention qodo-review.ts";
 
 /**
+ * A deploy connector's not-chosen detail when the project has no active
+ * verifier (`NO_VERIFIER` in `connectors/status.ts`, pinned equal by
+ * `contract-parity.test.ts`): Add is held there, since a token stored for no
+ * verifier would show connected and do nothing.
+ */
+export const NO_VERIFIER = "the project has no verifier";
+
+/**
  * The Connectors whose token the host connector store keeps (#160), a copy
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
-export const STORABLE_CONNECTOR_IDS = ["sentry", "vercel", "buildkite", "slack"] as const;
+export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "netlify", "buildkite", "slack", "discord"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /**
  * What the page posts to test or save a Connector's token; it reaches the CLI
- * on stdin, never argv. `org`/`project` are Sentry's, `retryToken` Buildkite's
- * optional second token (a secret like `token`), `channel` Slack's.
+ * on stdin, never argv. `org`/`project` are Sentry's (`project` and `host`
+ * PostHog's, #163), `retryToken` Buildkite's optional second token (a secret
+ * like `token`), `channel` Slack's, `site` Netlify's (its site id or
+ * `*.netlify.app` name). Discord sends only `token`, its webhook URL.
  */
 export interface ConnectorTokenRequest {
   token: string;
   org?: string;
   project?: string;
+  host?: string;
   retryToken?: string;
   channel?: string;
+  site?: string;
 }
 
 /** `POST /api/connectors/test`: whether the vendor took the token, and as whom. */
@@ -2865,8 +3085,9 @@ export interface ProjectHealthView {
   /**
    * The project's sleep, for the rail's moon: null while awake, absent when
    * it was not read (a bridge that predates it, or a sleep CLI that failed).
+   * `until` is when it wakes by itself (ISO UTC), null until woken.
    */
-  sleep?: { since: string; why: string | null } | null;
+  sleep?: { since: string; why: string | null; until: string | null } | null;
   /** Why the project could not be read; null when it was. */
   problem: string | null;
   /**
@@ -3765,10 +3986,10 @@ export const NOTHING_TO_CHANGE = "nothing to change";
 
 /**
  * `POST /api/settings/connector` (#161, #162): the project's issue tracker,
- * its secrets manager, its Slack notifications (the `plugins` list) or its
- * Qodo review wait (`qodo.enabled`), set on the base branch's
- * `.ralph/config.json` as a PR. Exactly one of the four per edit; `slack` and
- * `qodo` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
+ * its secrets manager, its Slack or Discord notifications (the `plugins`
+ * list) or its Qodo review wait (`qodo.enabled`), set on the base branch's
+ * `.ralph/config.json` as a PR. Exactly one of the five per edit; `slack`,
+ * `discord` and `qodo` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
  * issues; an object is the whole block, as the setup form's `trackerBlock`
  * writes it. `secrets` names the runner and its own keys; the config's
  * `withhold` list is carried over by `project-config`, never sent. Its result
@@ -3788,7 +4009,9 @@ export type ConnectorConfigEdit =
     }
   | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" | "1password" }
   | { slack: boolean }
-  | { qodo: boolean };
+  | { discord: boolean }
+  | { qodo: boolean }
+  | { verifierDeploy: { source: "netlify"; site: string } };
 
 /** `POST /api/p/:project/setup/tracker/remove`: whether a stored Linear/Jira credential was on this host to remove. */
 export interface TrackerRemoveResult {

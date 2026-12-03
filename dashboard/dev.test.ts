@@ -204,4 +204,10 @@ describe("dashboard:dev in front of the local server", () => {
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("/@vite/client");
   });
+
+  it("serves the UI's own api.ts module instead of proxying it as /api", async () => {
+    const module = await fetch(`${dev}/api.ts`);
+    expect(module.status).toBe(200);
+    expect(await module.text()).toContain("isRemote");
+  });
 });

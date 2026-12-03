@@ -29,6 +29,7 @@ const REPORT: ConnectorsReport = {
     {
       id: "issue-tracker",
       title: "Issue tracker",
+      several: false,
       connectors: [
         { id: "github-issues", slot: "issue-tracker", name: "GitHub issues", builtin: true, state: "connected", as: "acme-bot", detail: "the project's tracker is GitHub issues" },
         { id: "linear", slot: "issue-tracker", name: "Linear", builtin: false, state: "not-connected", as: null, detail: "not chosen: the project's tracker is GitHub issues" },

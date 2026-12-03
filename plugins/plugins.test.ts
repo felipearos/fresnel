@@ -232,6 +232,21 @@ describe("offering a hook", () => {
     }
   });
 
+  it("still hands an alert to the second notify plugin when the first fails (several chat Connectors, ADR 0001)", () => {
+    const h = host("fan-out");
+    h.plugin("first", 'throw new Error("webhook refused");');
+    h.plugin("second", recording("second"));
+    const env = { ...h.env, RALPH_PLUGINS: "first second" };
+    const results = offer(h.root, "notify", { alert: { kind: "ticket-blocked" } }, { env });
+    expect(results.map((row) => [row.plugin, row.ran, row.ok])).toEqual([
+      ["first", true, false],
+      ["second", true, true],
+    ]);
+    const seen = h.seen("second");
+    expect(seen).toHaveLength(1);
+    expect(JSON.parse(seen[0]!.slice("notify ".length))).toMatchObject({ hook: "notify", alert: { kind: "ticket-blocked" } });
+  });
+
   it("backs off from a plugin that fails slowly, not only one that times out", () => {
     const h = host("slow-fail");
     h.plugin("sluggish", 'await new Promise((r) => setTimeout(r, 1_500)); console.log(\'{"ok":false,"why":"late and wrong"}\');');

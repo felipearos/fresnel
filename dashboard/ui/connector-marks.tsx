@@ -3,18 +3,25 @@
  * The pattern of `tracker-marks.tsx`, whose GitHub, Linear and Jira marks are
  * reused as they are: Simple Icons paths (CC0), inlined rather than taken as a
  * dependency. Slack's is from simple-icons 15.0.0 (it was removed later); the
- * rest are from 16.36.0. Doppler, 1Password and Qodo have no Simple Icons mark, and the
+ * rest are from 16.36.0. Doppler, 1Password, Qodo and Discord have no mark here, and the
  * local tracker is no brand at all, so those draw a lucide icon instead.
+ * PostHog's is an original geometric glyph (a staircase of squares), not the
+ * vendor's logo.
  */
-import { FileText, KeyRound, Plug, ShieldCheck, type LucideIcon } from "lucide-react";
+import { FileText, KeyRound, MessagesSquare, Plug, ShieldCheck, type LucideIcon } from "lucide-react";
 
 import { TrackerMark } from "./tracker-marks";
 
 const PATHS: Record<string, string> = {
   sentry:
     "M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z",
+  posthog:
+    "M2 16h6v6H2zM9 16h6v6H9zM16 16h6v6h-6zM2 9h6v6H2zM9 9h6v6H9zM2 2h6v6H2z",
   vercel:
     "m12 1.608 12 20.784H0Z",
+  // A diamond ring around a diamond core: Netlify's shape in outline, drawn as one path (the ring's inner edge runs the other way, so it stays open).
+  netlify:
+    "M12 1 23 12 12 23 1 12ZM12 5 5 12 12 19 19 12ZM12 9.5 14.5 12 12 14.5 9.5 12Z",
   buildkite:
     "M23.613 8.143l-7.668-3.856v7.712l7.668-3.855zM8.166 15.857V8.143L.387 4.287V12l7.78 3.857zM.183 3.958a.382.382 0 01.377-.017l7.606 3.771 7.607-3.771a.386.386 0 01.346 0l7.668 3.857a.386.386 0 01.213.345v7.71a.388.388 0 01-.213.346l-7.668 3.86a.389.389 0 01-.562-.345v-7.09l-7.219 3.58a.392.392 0 01-.344 0L.215 12.346A.387.387 0 010 12V4.287a.385.385 0 01.183-.329z",
   "github-actions":
@@ -38,6 +45,7 @@ const ICONS: Record<string, LucideIcon> = {
   doppler: KeyRound,
   "1password": KeyRound,
   qodo: ShieldCheck,
+  discord: MessagesSquare,
 };
 
 /** A Connector id this does not know draws the plug: a new Connector must still draw, never throw. */

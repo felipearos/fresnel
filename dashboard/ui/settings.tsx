@@ -1,10 +1,11 @@
 /**
- * The project's settings page, opened from the sidebar's foot (#689).
- *
- * It reads as bands, in the order an operator sets a project up: Project,
- * Gates, Worktrees, Claude accounts, Prompts, then the Danger zone, with a
- * section nav that stays in view and flags a band with unsent changes or a
- * failed gate run.
+ * A project's settings (#689), one page per section at
+ * `/p/<project>/settings/<section>`, in the order an operator sets a project
+ * up: General, Gates, Worktrees, Agents, Connectors, Prompts, then the Danger
+ * zone. The Settings sidebar lists them under the project, beside the
+ * Factory's own pages (`factory-settings.tsx`), and flags a section with
+ * unsent changes. Every section is one route, so the draft below survives
+ * moving between them.
  *
  * The config's fields are edited in place: there is no read-only copy beside
  * a form. Project (display name, base branch), Gates (gate commands, required
@@ -87,7 +88,10 @@ import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
 import { CommandNotice, useCommand, useCommandAvailability } from "./command";
 import type { CommandError, CommandPath } from "./command-model";
-import { FormSection } from "./form-section";
+import { ConnectorsPage } from "./connectors";
+import { FormSection, SettingsHeading } from "./form-section";
+import { reportSectionChanges } from "./settings-changes";
+import { projectSection, type ProjectSectionId } from "./settings-sections";
 import {
   formatGateElapsed,
   gateRunAllSummary,
@@ -146,25 +150,42 @@ import {
   type SettingsPrItem,
 } from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
-import { useProjectPrompts, useProjectSettings, useSettingsSuggestions } from "./use-reads";
+import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 
-const SECTIONS = {
-  project: "settings-project",
-  gates: "settings-gates",
-  worktrees: "settings-worktrees",
-  accounts: "settings-accounts",
-  prompts: "settings-prompts",
-  danger: "settings-danger",
-} as const;
+/** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
+function ProjectScope({ project, via }: { project: string; via: "pr" | "machine" | "read" }) {
+  const Icon = via === "pr" ? GitPullRequest : via === "machine" ? Monitor : FileText;
+  const text = via === "pr" ? `${project} · changes open a PR to .ralph` : via === "machine" ? `${project} · saved on this machine` : `${project} · read only`;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap",
+        via === "pr" ? "border-status-good/40 text-status-good" : "text-muted-foreground",
+      )}
+    >
+      <Icon aria-hidden className="size-3.5" />
+      {text}
+    </span>
+  );
+}
 
-// Clears the shell's sticky header (3rem) and, below xl, the section strip under it.
-const ANCHOR = "scroll-mt-28 xl:scroll-mt-20";
+/** Where each section's changes go, for its scope chip. */
+const SECTION_VIA: Record<ProjectSectionId, "pr" | "machine" | "read"> = {
+  general: "pr",
+  gates: "pr",
+  worktrees: "pr",
+  agents: "machine",
+  connectors: "machine",
+  prompts: "read",
+  danger: "machine",
+};
 
 /** A proposal's answer, kept until the operator dismisses it rather than cleared by the next keystroke. */
 type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
-export function ProjectSettings({ project }: { project: string }) {
+export function ProjectSettings({ project, section }: { project: string; section: ProjectSectionId }) {
+  const tf = useTimeFormat();
   const settings = useProjectSettings(project);
   const read = settings.read;
   const view = read.state === "loading" ? null : read.data;
@@ -204,7 +225,7 @@ export function ProjectSettings({ project }: { project: string }) {
   // The relay stores a body of at most 4 KiB: past it, say so here rather than meet a bare 413.
   const tooLong = remote && relayedEditTooLarge(edit);
   const sections = settingsSectionChanges(rows);
-  const model = view === null ? null : settingsModel(view);
+  const model = view === null ? null : settingsModel(view, tf.stamp);
   const prunable = cleanUpCandidates(view).length;
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
 
@@ -244,18 +265,18 @@ export function ProjectSettings({ project }: { project: string }) {
     }
   };
 
-  const nav: NavItem[] = [
-    // A merged settings PR whose change waits for a restart is worth a look from anywhere on the page.
-    { id: SECTIONS.project, label: "Project", changes: sections.project, alert: strip.some((item) => item.stage === "merged") ? "warn" : null },
-    { id: SECTIONS.gates, label: "Gates", changes: sections.gates, alert: gateRunFailed(gateRun.run) ? "bad" : null },
-    { id: SECTIONS.worktrees, label: "Worktrees", changes: sections.worktrees, alert: prunable > 0 ? "warn" : null },
-    { id: SECTIONS.accounts, label: "Claude accounts", changes: 0 },
-    { id: SECTIONS.prompts, label: "Prompts", changes: 0 },
-    ...(remote ? [] : [{ id: SECTIONS.danger, label: "Danger zone", changes: 0, danger: true }]),
-  ];
+  // The sidebar flags the sections the unsent draft touches; cleared when the page goes.
+  useEffect(() => {
+    reportSectionChanges({ general: sections.project, gates: sections.gates, worktrees: sections.worktrees });
+  }, [sections.project, sections.gates, sections.worktrees]);
+  useEffect(() => () => reportSectionChanges({}), []);
+  const page = projectSection(section);
+  // Gates, General and Worktrees edit the config draft; the other sections save on their own.
+  const draftSection = section === "general" || section === "gates" || section === "worktrees";
 
   return (
-    <section className="space-y-6" aria-label="Project settings">
+    <section className="max-w-4xl space-y-8" aria-label={`Project settings: ${page.title}`}>
+      <SettingsHeading title={page.title} blurb={page.blurb} scope={<ProjectScope project={project} via={SECTION_VIA[section]} />} />
       {remote && (
         <Alert className="bg-transparent">
           <Monitor className={TONE_TEXT.info} />
@@ -275,11 +296,10 @@ export function ProjectSettings({ project }: { project: string }) {
           )}
         </Alert>
       )}
-      <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />
-      <div className="xl:grid xl:grid-cols-[9.5rem_1fr] xl:gap-8">
-        <SectionNav items={nav} />
-        <div className="min-w-0 space-y-8 pb-4">
-          {read.state === "loading" ? (
+      {draftSection && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />}
+      <div className="min-w-0 space-y-8 pb-4">
+        {draftSection &&
+          (read.state === "loading" ? (
             <div className="space-y-3">
               <Skeleton className="h-24" />
               <Skeleton className="h-40" />
@@ -293,15 +313,14 @@ export function ProjectSettings({ project }: { project: string }) {
               </AlertDescription>
             </Alert>
           ) : view !== null && model !== null ? (
-            <>
-              <FormSection id={SECTIONS.project} className={ANCHOR} title="Project" blurb="Its name, repository and base branch." icon={SlidersHorizontal}>
+            section === "general" ? (
+              <FormSection title="Project" blurb="Shown on the rail; loops branch from the base branch and open their PRs against it." icon={SlidersHorizontal}>
                 <ProjectBand view={view} model={model} draft={draft} change={change} problems={problems} readOnly={readOnly} />
               </FormSection>
+            ) : section === "gates" ? (
               <FormSection
-                id={SECTIONS.gates}
-                className={ANCHOR}
-                title="Gates"
-                blurb="Commands a loop runs to check its own work."
+                title="Gate commands"
+                blurb={gateRunFailed(gateRun.run) ? "The last run failed: see the gate below." : "Run tries a saved gate in the main checkout."}
                 icon={ShieldCheck}
                 help={
                   <>
@@ -311,7 +330,7 @@ export function ProjectSettings({ project }: { project: string }) {
                 }
               >
                 {view.config === null || draft === null ? (
-                  <p className="text-sm text-muted-foreground">The config has problems (see Project), so there are no gates to show. Fix it on the base branch.</p>
+                  <p className="text-sm text-muted-foreground">The config has problems (see General), so there are no gates to show. Fix it on the base branch.</p>
                 ) : (
                   <GatesBand
                     view={view}
@@ -324,11 +343,10 @@ export function ProjectSettings({ project }: { project: string }) {
                   />
                 )}
               </FormSection>
+            ) : (
               <FormSection
-                id={SECTIONS.worktrees}
-                className={ANCHOR}
-                title="Worktrees"
-                blurb="Where agents work, and how a new worktree is set up."
+                title="Setup"
+                blurb={prunable > 0 ? `${prunable} worktree(s) can be cleaned up.` : "The folder agents work in, and the steps a new worktree runs."}
                 icon={FolderGit2}
               >
                 <WorktreesBand
@@ -343,43 +361,37 @@ export function ProjectSettings({ project }: { project: string }) {
                   suggestions={suggestions}
                 />
               </FormSection>
-            </>
-          ) : null}
-          <ClaudeAccounts project={project} id={SECTIONS.accounts} className={cn(ANCHOR, "border-t pt-5")} />
-          <FormSection
-            id={SECTIONS.prompts}
-            title="Prompts"
-            blurb="What an agent of this project reads."
-            icon={FileText}
-            className={cn(ANCHOR, "border-t pt-5")}
-            help="Read only: a fragment changes by a PR to the project's .ralph folder, not from here."
-          >
+            )
+          ) : null)}
+        {section === "agents" && <ClaudeAccounts project={project} show="agents" />}
+        {section === "connectors" && <ConnectorsPage />}
+        {section === "prompts" && (
+          <FormSection title="Prompt fragments" blurb="From the project's .ralph folder, and the prompt they render to." icon={FileText}>
             <Prompts project={project} />
           </FormSection>
-          {!remote && (
-            <section id={SECTIONS.danger} aria-label="Danger zone" className={cn(ANCHOR, "space-y-3 rounded-md border border-destructive/60 p-4")}>
-              <h3 className={cn("flex items-center gap-2 text-sm font-semibold", TONE_TEXT.bad)}>
-                <TriangleAlert aria-hidden className="size-3.5" />
-                Danger zone
-              </h3>
+        )}
+        {section === "danger" &&
+          (remote ? (
+            <p className="text-sm text-muted-foreground">Removing a project is local only.</p>
+          ) : (
+            <FormSection title="Remove project" blurb="The repository and its worktrees stay on disk." icon={TriangleAlert} tone="danger">
               <RemoveProject project={project} />
-            </section>
-          )}
-          {!readOnly && (
-            <PendingBar
-              edit={edit !== null}
-              count={settingsChangeTotal(rows)}
-              labels={rows.map((row) => row.label)}
-              problems={problems.length}
-              tooLong={tooLong}
-              loose={problems.filter((problem) => problem.field.kind === "other")}
-              sent={sent}
-              onDismiss={() => setSent(null)}
-              onDiscard={discard}
-              onReview={() => setReviewing(true)}
-            />
-          )}
-        </div>
+            </FormSection>
+          ))}
+        {!readOnly && (
+          <PendingBar
+            edit={edit !== null}
+            count={settingsChangeTotal(rows)}
+            labels={rows.map((row) => row.label)}
+            problems={problems.length}
+            tooLong={tooLong}
+            loose={problems.filter((problem) => problem.field.kind === "other")}
+            sent={sent}
+            onDismiss={() => setSent(null)}
+            onDiscard={discard}
+            onReview={() => setReviewing(true)}
+          />
+        )}
       </div>
       {view !== null && (
         <ReviewDialog
@@ -561,53 +573,6 @@ function RestartLoops({ project, loops }: { project: string; loops: string[] }) 
         </ul>
       )}
     </div>
-  );
-}
-
-/* ------------------------------------------------------------- the nav */
-
-interface NavItem {
-  id: string;
-  label: string;
-  changes: number;
-  alert?: "bad" | "warn" | null;
-  danger?: boolean;
-}
-
-/**
- * Stays in view: a column beside the bands on a wide screen, a strip above
- * them on a narrow one. A link scrolls its band into view rather than setting
- * the URL's hash, which the router owns.
- */
-function SectionNav({ items }: { items: NavItem[] }) {
-  return (
-    <nav
-      aria-label="Settings sections"
-      className="sticky top-12 z-10 -mx-1 mb-6 flex gap-1 overflow-x-auto border-b bg-background px-1 py-2 xl:top-16 xl:mx-0 xl:mb-0 xl:flex-col xl:self-start xl:overflow-visible xl:border-b-0 xl:p-0"
-    >
-      {items.map((item) => (
-        <a
-          key={item.id}
-          href={`#${item.id}`}
-          className={cn(
-            "flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground",
-            item.danger && "text-status-bad hover:text-status-bad",
-          )}
-          onClick={(event) => {
-            event.preventDefault();
-            document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-        >
-          <span className="flex-1">{item.label}</span>
-          {item.changes > 0 && (
-            <span className="rounded-sm border border-status-warn/50 px-1 text-[10px] text-status-warn tabular-nums" title={`${item.changes} unsent`}>
-              {item.changes}
-            </span>
-          )}
-          {item.alert && <Dot tone={item.alert} />}
-        </a>
-      ))}
-    </nav>
   );
 }
 
@@ -845,6 +810,7 @@ function GatesBand({
   gateRun: GateRun;
   suggestions: SettingsSuggestionsView | null;
 }) {
+  const tf = useTimeFormat();
   const seed = settingsDraftFromView(view).gates.gates;
   const gates = draft.gates.gates;
   const { run, setRun, problem, refresh } = gateRun;
@@ -913,7 +879,7 @@ function GatesBand({
           gates.map((gate, index) => {
             const state = gateRowState(gate, seed);
             // A run is of the saved command: a row that is new or edited has none to show yet.
-            const result = state === "new" ? null : gateRunResult(run, gate.name);
+            const result = state === "new" ? null : gateRunResult(run, gate.name, tf.stamp);
             const waiting = gateWaitingFor(run, gate.name);
             const nameProblems = problemsFor(problems, (field) => field.kind === "gate" && field.index === index && field.part === "name");
             const commandProblems = problemsFor(problems, (field) => field.kind === "gate" && field.index === index && field.part === "command");

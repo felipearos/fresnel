@@ -526,11 +526,41 @@ describe('loop identity', () => {
     expect(run.stdout + run.stderr).not.toContain(SENTINEL_TOKEN);
   });
 
+  it("hands a PostHog sentinel the key stored on this host, and no Sentry token (#163)", () => {
+    const work = scratchWorktree();
+    const config = { ...SENTINEL_CONFIG, sentinel: { reporter: { kind: 'posthog', project: '4242' } } };
+    writeFileSync(join(work.root, '.ralph', 'config.json'), JSON.stringify(config));
+    // The host connector store (#160) and what it loads, run for real.
+    for (const file of ['connectors/store.ts', 'sentinel/credentials.ts', 'reporter/sentry.ts', 'reporter/posthog.ts', 'reporter/evidence.ts', 'reporter/types.ts']) {
+      mkdirSync(join(work.home, file, '..'), { recursive: true });
+      cpSync(join(HARNESS, file), join(work.home, file));
+    }
+    const stored = join(process.env.XDG_CONFIG_HOME!, 'ralph', 'connectors', 'acme-web', 'posthog.json');
+    mkdirSync(join(stored, '..'), { recursive: true });
+    writeFileSync(stored, JSON.stringify({ token: SENTINEL_TOKEN }));
+    chmodSync(stored, 0o600);
+    const run = runSupervisor(work, ['1'], {
+      RALPH_LOOP_NAME: 'senti',
+      RALPH_PROJECT_ID: 'acme-web',
+      RALPH_WAIT_FOR_WORK: '30',
+      // A closed local port: the check cannot reach PostHog, so it hands the key over unproved, never over the network.
+      RALPH_SENTINEL_POSTHOG_API: 'http://127.0.0.1:9',
+      FAKE_GATE_OUTPUT: 'sentinel-gate: work available — posthog issue 01',
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+    });
+    expect(run.status).toBe(0);
+    const gate = run.argv.filter((l) => l.startsWith('gate posthog-token=') || l.startsWith('gate sentry-token='));
+    expect(gate).toContain('gate posthog-token=set');
+    expect(gate.filter((l) => l.startsWith('gate posthog-token=')).every((l) => l === 'gate posthog-token=set')).toBe(true);
+    expect(gate.filter((l) => l.startsWith('gate sentry-token=')).every((l) => l === 'gate sentry-token=unset')).toBe(true);
+    expect(run.stdout + run.stderr).not.toContain(SENTINEL_TOKEN);
+  });
+
   it("names why a Sentry token stored on this host was refused, rather than calling it out of scope", () => {
     const work = scratchWorktree();
     writeFileSync(join(work.root, '.ralph', 'config.json'), JSON.stringify(SENTINEL_CONFIG));
     // The host connector store (#160) and what it loads, run for real.
-    for (const file of ['connectors/store.ts', 'sentinel/credentials.ts', 'reporter/sentry.ts', 'reporter/evidence.ts', 'reporter/types.ts']) {
+    for (const file of ['connectors/store.ts', 'sentinel/credentials.ts', 'reporter/sentry.ts', 'reporter/posthog.ts', 'reporter/evidence.ts', 'reporter/types.ts']) {
       mkdirSync(join(work.home, file, '..'), { recursive: true });
       cpSync(join(HARNESS, file), join(work.home, file));
     }

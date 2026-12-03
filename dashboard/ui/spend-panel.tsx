@@ -1,19 +1,23 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { Info } from "lucide-react";
 
-import type { DailySpendView } from "../contracts";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { localDay, niceCeil, SPEND_RANGES, spendOverview, type SpendDay, type SpendMetric, type SpendRange } from "./spend-model";
-import { ProviderMark, providerColor, Segmented, Tile } from "./usage-parts";
+import { niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendRange } from "./spend-model";
+import type { SpendKpi } from "./usage-limits-model";
+import { ProviderMark, providerColor, Segmented } from "./usage-parts";
+import { TONE_TEXT } from "./shell-parts";
 import { compactTokens, usd } from "./usage-format";
+import { calendarDay } from "./time-format";
 import { providerBrand } from "./usagebar-brand";
 
 /*
- * The Spend panel: UsageBar's cost dashboard laid out in this page's own
- * cards — a range switch, the total with each provider's share, daily bars by
- * cost or tokens, token figures, and a breakdown by model or by day.
+ * The Spend card: UsageBar's cost dashboard laid out in this page's own
+ * cards — a range switch, the range's figures, daily bars by cost or tokens
+ * with each provider's total, and the token split. The breakdown by model
+ * and by day sits in the page's tabbed breakdown card, on the same range.
  */
 
 const CHART_HEIGHT = 168;
@@ -23,9 +27,7 @@ const MAX_DAYS = 12;
 const pct = (fraction: number): string => `${(Number.isFinite(fraction) ? fraction * 100 : 0).toFixed(1)}%`;
 
 /** `Nov 4`, read as a calendar date so no time zone moves it. */
-function dayText(date: string): string {
-  return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
+const dayText = calendarDay;
 
 const heading = "text-xs font-medium text-muted-foreground";
 
@@ -35,6 +37,8 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
   const top = niceCeil(peak);
   const tick = (value: number) => (metric === "cost" ? usd(value) : compactTokens(value, { exact: true }));
   const labelled = new Set([0, Math.floor((days.length - 1) / 2), days.length - 1]);
+  // The range's daily average, so a spike reads against it.
+  const average = days.length > 1 ? days.reduce((sum, day) => sum + valuesOf(day).reduce((a, b) => a + b, 0), 0) / days.length : 0;
   return (
     <div className="flex gap-2">
       <div
@@ -49,6 +53,15 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
         <div className="relative flex items-end gap-px border-b" style={{ height: CHART_HEIGHT }}>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed" />
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed" />
+          {average > 0 && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-muted-foreground/70"
+              style={{ bottom: `${(average / top) * 100}%` }}
+            >
+              <span className="absolute -top-4 left-1 rounded-sm bg-card/90 px-1 text-[10px] text-muted-foreground tabular-nums">avg {tick(average)}/day</span>
+            </div>
+          )}
           {days.map((day) => {
             const values = valuesOf(day);
             const total = values.reduce((sum, value) => sum + value, 0);
@@ -108,211 +121,243 @@ const RANGE_OPTIONS = SPEND_RANGES.map((option) => ({
   label: option.days === 1 ? "Today" : `${option.days} days`,
 }));
 
+/** The range's figures in one bordered strip, the first one the headline. */
+function KpiStrip({ kpis }: { kpis: SpendKpi[] }) {
+  return (
+    <dl
+      className={cn(
+        "grid overflow-hidden rounded-lg border",
+        kpis.length === 1 ? "grid-cols-1" : "grid-cols-2",
+        kpis.length === 4 && "md:grid-cols-[1.4fr_1fr_1fr_1fr]",
+        kpis.length === 3 && "md:grid-cols-[1.4fr_1fr_1fr]",
+      )}
+    >
+      {kpis.map((kpi, index) => (
+        <div
+          key={`${index}:${kpi.label}`}
+          className={cn(
+            "min-w-0 px-4 py-3",
+            index % 2 === 1 && "border-l",
+            index >= 2 && "border-t md:border-t-0",
+            index >= 1 && "md:border-l",
+          )}
+        >
+          <dt className="text-xs text-muted-foreground">{kpi.label}</dt>
+          <dd className={cn("mt-0.5 truncate font-semibold tracking-tight tabular-nums", index === 0 ? "text-2xl" : "text-xl")}>{kpi.value}</dd>
+          {kpi.hint !== null && <dd className={cn("mt-0.5 truncate text-xs", TONE_TEXT[kpi.hintTone])}>{kpi.hint}</dd>}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /**
- * The Spend panel for one scope's daily series: this project's, every
- * project's, or the machine's.
+ * The Spend card for one scope's overview (this project's, every project's,
+ * or the machine's): the range switch, the figures strip, daily bars by cost
+ * or tokens with each provider's total in the legend, and the token split.
+ * The range is the page's, so the breakdown tables below follow it.
  */
 export function SpendPanel({
-  daily,
-  generatedAt,
+  ov,
+  kpis,
+  range,
+  onRange,
   scopeLabel,
-  caption = "Reported cost",
-  captionNote = "As the loops' runners reported it.",
-  estimate = false,
+  note,
 }: {
-  daily: DailySpendView[];
-  generatedAt: string;
+  ov: SpendOverview;
+  kpis: SpendKpi[];
+  range: SpendRange;
+  onRange: (range: SpendRange) => void;
   scopeLabel: string;
-  caption?: string;
-  captionNote?: string;
-  /** The figures are list-price estimates (UsageBar's), so the total carries its asterisk. */
-  estimate?: boolean;
+  /** Where the figures come from, behind the info tip. */
+  note: string;
 }) {
-  const [range, setRange] = useState<SpendRange>(30);
   const [metric, setMetric] = useState<SpendMetric>("cost");
-  const [breakdown, setBreakdown] = useState<"model" | "day">("model");
-  const today = localDay(generatedAt);
-  const ov = useMemo(() => spendOverview(daily, range, today), [daily, range, today]);
   const providers = ov.providers.map((provider) => provider.provider);
   const observed = ov.cacheRead + ov.input + ov.cacheWrite;
-  const activeDayCount = Math.max(1, ov.activeDays.length);
 
   return (
     <Card className="gap-5 py-5 shadow-none">
       <CardHeader className="px-5">
-        <CardTitle className="text-sm">Spend</CardTitle>
+        <CardTitle className="flex items-center gap-1.5 text-sm">
+          Spend
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button type="button" className="text-muted-foreground hover:text-foreground" aria-label="Where these figures come from">
+                <Info className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-72">{note}</TooltipContent>
+          </Tooltip>
+        </CardTitle>
         <CardDescription>{scopeLabel}</CardDescription>
         <CardAction>
           <Segmented
             label="Spend range"
             options={RANGE_OPTIONS}
             value={String(range) as `${SpendRange}`}
-            onChange={(value) => setRange(Number(value) as SpendRange)}
+            onChange={(value) => onRange(Number(value) as SpendRange)}
           />
         </CardAction>
       </CardHeader>
 
       <CardContent className="space-y-5 px-5">
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[17rem_minmax(0,1fr)]">
-          <div className="space-y-4">
-            <div>
-              <div className={heading}>{caption}</div>
-              <div className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">
-                {usd(ov.costUsd)}
-                {estimate && <span className="text-muted-foreground">*</span>}
-              </div>
-              <div className="text-xs text-muted-foreground">{captionNote}</div>
-            </div>
-            {ov.providers.length === 0 && <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>}
-            {ov.providers.map((provider) => {
-              const share = ov.costUsd > 0 ? provider.costUsd / ov.costUsd : 0;
-              return (
-                <div key={provider.provider} className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-sm">
-                    <ProviderMark provider={provider.provider} />
-                    <span className="flex-1 font-medium">{providerBrand(provider.provider).name}</span>
-                    <span className="tabular-nums">{provider.priced ? usd(provider.costUsd) : "—"}</span>
-                  </div>
-                  <div
-                    role="meter"
-                    aria-label={`${providerBrand(provider.provider).name} share of cost`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(share * 100)}
-                    className="h-1.5 overflow-hidden rounded-full bg-muted"
-                  >
-                    <div className="h-full rounded-full" style={{ width: `${share * 100}%`, backgroundColor: providerColor(provider.provider) }} />
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {provider.priced ? `${pct(share)} of cost` : "No cost reported"} · {compactTokens(provider.tokens)} tokens
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        <KpiStrip kpis={kpis} />
 
-          <div className="min-w-0 space-y-3">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <h3 className={cn(heading, "flex-1")}>{metric === "cost" ? "Daily cost" : "Daily tokens"}</h3>
-              {ov.providers.map((provider) => (
-                <span key={provider.provider} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: providerColor(provider.provider) }} />
-                  {providerBrand(provider.provider).name}
+        <div className="min-w-0 space-y-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <h3 className={cn(heading, "flex-1")}>{metric === "cost" ? "Daily cost" : "Daily tokens"}</h3>
+            {ov.providers.map((provider) => (
+              <span key={provider.provider} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span className="size-2 rounded-full" style={{ backgroundColor: providerColor(provider.provider) }} />
+                {providerBrand(provider.provider).name}
+                <span className="tabular-nums text-foreground">
+                  {provider.priced
+                    ? `${usd(provider.costUsd)}${ov.costUsd > 0 && ov.providers.length > 1 ? ` · ${pct(provider.costUsd / ov.costUsd)}` : ""}`
+                    : `${compactTokens(provider.tokens)} tokens, unpriced`}
                 </span>
-              ))}
-              <Segmented
-                label="Chart metric"
-                options={[
-                  { value: "cost", label: "Cost" },
-                  { value: "tokens", label: "Tokens" },
-                ]}
-                value={metric}
-                onChange={setMetric}
-              />
-            </div>
-            <DailyBars days={ov.days} providers={providers} metric={metric} />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Tile label="Processed tokens" value={compactTokens(ov.tokens)} hint={`${compactTokens(Math.round(ov.tokens / activeDayCount))} per active day`} />
-          <Tile label="Cached input" value={compactTokens(ov.cacheRead)} hint={`${pct(observed > 0 ? ov.cacheRead / observed : 0)} of observed input`} />
-          <Tile label="Uncached input" value={compactTokens(ov.input)} hint={`${compactTokens(ov.cacheWrite)} cache writes`} />
-          <Tile label="Output" value={compactTokens(ov.output)} hint={`${pct(ov.tokens > 0 ? ov.output / ov.tokens : 0)} of processed`} />
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className={heading}>Breakdown</h3>
+              </span>
+            ))}
             <Segmented
-              label="Breakdown"
+              label="Chart metric"
               options={[
-                { value: "model", label: "By model" },
-                { value: "day", label: "By day" },
+                { value: "cost", label: "Cost" },
+                { value: "tokens", label: "Tokens" },
               ]}
-              value={breakdown}
-              onChange={setBreakdown}
+              value={metric}
+              onChange={setMetric}
             />
           </div>
-          <div className="-mx-5 overflow-x-auto border-t">
-            {breakdown === "model" ? (
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="pl-5">Model</TableHead>
-                    <TableHead className="text-right">Cost</TableHead>
-                    <TableHead className="text-right">Share</TableHead>
-                    <TableHead className="pr-5 text-right">Tokens</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {ov.models.slice(0, MAX_MODELS).map((model) => (
-                    <TableRow key={`${model.provider}:${model.model}`}>
-                      <TableCell className="pl-5">
-                        <span className="flex items-center gap-2">
-                          <ProviderMark provider={model.provider} className="size-3.5" />
-                          <span className="font-mono text-xs">{model.model}</span>
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {model.costUsd === null ? (
-                          <span className="text-xs text-muted-foreground" title="No cost was reported for this model">
-                            not reported
-                          </span>
-                        ) : (
-                          usd(model.costUsd)
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
-                        {model.costUsd === null ? "—" : pct(ov.costUsd > 0 ? model.costUsd / ov.costUsd : 0)}
-                      </TableCell>
-                      <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(model.tokens)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="pl-5">Day</TableHead>
-                    {ov.providers.map((provider) => (
-                      <TableHead key={provider.provider} className="text-right">
-                        {providerBrand(provider.provider).name}
-                      </TableHead>
-                    ))}
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="pr-5 text-right">Tokens</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {ov.activeDays.slice(0, MAX_DAYS).map((day) => (
-                    <TableRow key={day.date}>
-                      <TableCell className="pl-5">{dayText(day.date)}</TableCell>
-                      {ov.providers.map((provider, index) => (
-                        <TableCell key={provider.provider} className="text-right text-xs text-muted-foreground tabular-nums">
-                          {provider.priced ? usd(day.cost[index] ?? 0) : `${compactTokens(day.tokens[index] ?? 0)} tok`}
-                        </TableCell>
-                      ))}
-                      <TableCell className="text-right font-medium tabular-nums">{usd(day.totalCost)}</TableCell>
-                      <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(day.totalTokens)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </div>
-          {breakdown === "model" && ov.models.length > MAX_MODELS && (
-            <p className="text-xs text-muted-foreground">+{ov.models.length - MAX_MODELS} more models</p>
-          )}
-          {breakdown === "day" && ov.activeDays.length > MAX_DAYS && (
-            <p className="text-xs text-muted-foreground">+{ov.activeDays.length - MAX_DAYS} earlier active days</p>
-          )}
-          {breakdown === "day" && ov.activeDays.length === 0 && (
+          {ov.providers.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>
+          ) : (
+            <DailyBars days={ov.days} providers={providers} metric={metric} />
           )}
         </div>
+
+        <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t pt-4 text-xs text-muted-foreground">
+          <div className="flex gap-1">
+            <dt className="order-2">tokens processed</dt>
+            <dd className="font-medium text-foreground tabular-nums">{compactTokens(ov.tokens)}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt className="order-2">input from cache</dt>
+            <dd className="font-medium text-foreground tabular-nums">{pct(observed > 0 ? ov.cacheRead / observed : 0)}</dd>
+          </div>
+          <div className="flex gap-1" title={`${compactTokens(ov.cacheWrite)} cache writes`}>
+            <dt className="order-2">uncached input</dt>
+            <dd className="font-medium text-foreground tabular-nums">{compactTokens(ov.input)}</dd>
+          </div>
+          <div className="flex gap-1">
+            <dt className="order-2">output</dt>
+            <dd className="font-medium text-foreground tabular-nums">{compactTokens(ov.output)}</dd>
+          </div>
+        </dl>
       </CardContent>
     </Card>
+  );
+}
+
+/** The range's cost by model, for the breakdown card's Models tab. */
+export function ModelBreakdown({ ov }: { ov: SpendOverview }) {
+  if (ov.models.length === 0) return <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>;
+  const top = Math.max(0, ...ov.models.map((model) => model.costUsd ?? 0));
+  return (
+    <div className="space-y-2">
+      <div className="-mx-5 overflow-x-auto border-t">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="pl-5">Model</TableHead>
+              <TableHead>Cost</TableHead>
+              <TableHead className="text-right">Share</TableHead>
+              <TableHead className="pr-5 text-right">Tokens</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {ov.models.slice(0, MAX_MODELS).map((model) => (
+              <TableRow key={`${model.provider}:${model.model}`}>
+                <TableCell className="pl-5">
+                  <span className="flex items-center gap-2">
+                    <ProviderMark provider={model.provider} className="size-3.5" />
+                    <span className="font-mono text-xs">{model.model}</span>
+                  </span>
+                </TableCell>
+                <TableCell>
+                  {model.costUsd === null ? (
+                    <span className="text-xs text-muted-foreground" title="No cost was reported for this model">
+                      not reported
+                    </span>
+                  ) : (
+                    <ShareBar value={model.costUsd} top={top} color={providerColor(model.provider)} />
+                  )}
+                </TableCell>
+                <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
+                  {model.costUsd === null ? "—" : pct(ov.costUsd > 0 ? model.costUsd / ov.costUsd : 0)}
+                </TableCell>
+                <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(model.tokens)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      {ov.models.length > MAX_MODELS && <p className="text-xs text-muted-foreground">+{ov.models.length - MAX_MODELS} more models</p>}
+    </div>
+  );
+}
+
+/** The range's active days, newest first, for the breakdown card's Days tab. */
+export function DayBreakdown({ ov }: { ov: SpendOverview }) {
+  if (ov.activeDays.length === 0) return <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>;
+  return (
+    <div className="space-y-2">
+      <div className="-mx-5 overflow-x-auto border-t">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="pl-5">Day</TableHead>
+              {ov.providers.map((provider) => (
+                <TableHead key={provider.provider} className="text-right">
+                  {providerBrand(provider.provider).name}
+                </TableHead>
+              ))}
+              <TableHead className="text-right">Total</TableHead>
+              <TableHead className="pr-5 text-right">Tokens</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {ov.activeDays.slice(0, MAX_DAYS).map((day) => (
+              <TableRow key={day.date}>
+                <TableCell className="pl-5">{dayText(day.date)}</TableCell>
+                {ov.providers.map((provider, index) => (
+                  <TableCell key={provider.provider} className="text-right text-xs text-muted-foreground tabular-nums">
+                    {provider.priced ? usd(day.cost[index] ?? 0) : `${compactTokens(day.tokens[index] ?? 0)} tok`}
+                  </TableCell>
+                ))}
+                <TableCell className="text-right font-medium tabular-nums">{usd(day.totalCost)}</TableCell>
+                <TableCell className="pr-5 text-right text-xs tabular-nums">{compactTokens(day.totalTokens)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      {ov.activeDays.length > MAX_DAYS && <p className="text-xs text-muted-foreground">+{ov.activeDays.length - MAX_DAYS} earlier active days</p>}
+    </div>
+  );
+}
+
+/** A figure with a bar scaled to the column's largest, so a column ranks at a glance. */
+export function ShareBar({ value, top, color }: { value: number; top: number; color?: string }) {
+  return (
+    <span className="flex items-center gap-3">
+      <span className="min-w-16 font-medium tabular-nums">{usd(value)}</span>
+      <span aria-hidden className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
+        <span
+          className="block h-full rounded-full"
+          style={{ width: `${top > 0 ? Math.max(0, Math.min(1, value / top)) * 100 : 0}%`, backgroundColor: color ?? "var(--muted-foreground)" }}
+        />
+      </span>
+    </span>
   );
 }

@@ -222,7 +222,7 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
     snapshot,
     controls,
     setup: { project: SHOWCASE_ID, status: "ready", baseBranch: BASE, pr: null },
-    sleep: { asleep: false, since: null, why: null, by: null, problem: null },
+    sleep: { asleep: false, since: null, why: null, by: null, until: null, problem: null },
     ciStore: ciStoreOf(nowMs, ago, ahead),
     ciWaits: CI_WAITS,
     notifications,
@@ -633,7 +633,7 @@ function feedOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahead: 
     case "ada":
       rows.push(
         alert(180, "pr-merged", "PR #7088 merged", "PR #7088 for #4088 landed on main.", "normal", 4088, slack),
-        alert(95, "shared-blocker", "main is red", "e2e/report.spec.ts > exports a month fails on main; doc holds regression:e2e/report.spec.ts > exports a month, and every PR waits on it.", "high", null, { plugins: ["slack", "pagerduty"], answers: [{ channel: "plugin", name: "slack", ok: true }, { channel: "plugin", name: "pagerduty", ok: false, why: "the routing key was rejected (403)" }] }),
+        alert(95, "shared-blocker", "main is red", "e2e/report.spec.ts > exports a month fails on main; doc holds regression:e2e/report.spec.ts > exports a month, and every PR waits on it.", "high", null, { plugins: ["slack", "discord", "pagerduty"], answers: [{ channel: "plugin", name: "slack", ok: true }, { channel: "plugin", name: "discord", ok: true }, { channel: "plugin", name: "pagerduty", ok: false, why: "the routing key was rejected (403)" }] }),
         alert(30, "gate-disagreement", "The test gate and CI disagree on #4101", "bun test passes locally and the PR check fails: the gate may not be running what CI runs.", "normal"),
       );
       break;
@@ -1123,7 +1123,7 @@ function sentinelOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
     row(9116, "Image upload: unsupported HEIC", "observed", 3, 1, 1_900, 1_900, { mode: "observe" }),
     row(9115, "Timeout calling the geocoder", "drafted", 71, 30, 2_500, 2_400, { mode: "observe" }),
   ];
-  return { rules, issues: { version: 1, issues, today: { day: new Date(nowMs).toISOString().slice(0, 10), filed: 50, alerted: true } } };
+  return { rules, issues: { version: 1, issues, today: { day: new Date(nowMs).toISOString().slice(0, 10), filed: 50, alerted: true } } }; // time-format: utc-day key — the sentinel store's day
 }
 
 /* ------------------------------------------------------------- learnings */
@@ -1226,7 +1226,7 @@ function ciStoreOf(nowMs: number, ago: (ms: number) => string, ahead: (ms: numbe
     ...over,
   });
   const lease = (loop: string): unknown => ({ run: runOf(loop), loop, pid: 4242, host: HOST, expiresAt: ahead(LEASE_MS) });
-  const day = (back: number): string => new Date(nowMs - back * DAY).toISOString().slice(0, 10);
+  const day = (back: number): string => new Date(nowMs - back * DAY).toISOString().slice(0, 10); // time-format: utc-day key — the ci-doctor store's days
   const trend = [3, 5, 2, 0, 1, 4, 7, 9, 6, 4, 2, 3, 5, 4];
   return {
     version: 1,

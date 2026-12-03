@@ -127,7 +127,9 @@ function slot(value: unknown, problems: string[]): ConnectorSlotView | null {
       else connectors.push(narrowed);
     }
   }
-  return { id, title: text(value.title) ?? id, connectors };
+  // Anything but a literal true reads as one-at-a-time: a report from before
+  // the field (or a malformed one) must not offer a second chat Connector.
+  return { id, title: text(value.title) ?? id, several: value.several === true, connectors };
 }
 
 /** Narrow `connectors.ts --json`; anything off-shape is a problem, never a throw. */
@@ -224,7 +226,13 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
     // `RALPH_PROJECT_ID` is load-bearing: the tracker credential and the
     // Slack settings are filed under the project id, and a checkout's own
     // guess could name another one.
-    return { checkout, env: { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root, [ADAPTER_ENV.project]: checkout, RALPH_PROJECT_ID: config.project } };
+    const env: Env = { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root, [ADAPTER_ENV.project]: checkout, RALPH_PROJECT_ID: config.project };
+    // A page is not a run: the dashboard's own RALPH_PLUGINS (left over in its
+    // service environment, or inherited from a loop's shell) says nothing about
+    // what the loops run with, and the store's Disconnect guard would read it
+    // as theirs and refuse forever. The checkout's config decides, as for the doctor.
+    delete env.RALPH_PLUGINS;
+    return { checkout, env };
   };
   /** One store verb; the request, if any, goes on stdin as one JSON object. */
   const store = async (verb: StoreVerb, connector: StorableConnectorId, request: ConnectorTokenRequest | null): Promise<ExecResult> => {
@@ -237,8 +245,10 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
             token: request.token,
             ...(request.org === undefined ? {} : { org: request.org }),
             ...(request.project === undefined ? {} : { project: request.project }),
+            ...(request.host === undefined ? {} : { host: request.host }),
             ...(request.retryToken === undefined ? {} : { retryToken: request.retryToken }),
             ...(request.channel === undefined ? {} : { channel: request.channel }),
+            ...(request.site === undefined ? {} : { site: request.site }),
           });
     return exec({ command: bunPath, args, cwd: checkout, env, timeoutMs: CONNECTORS_TIMEOUT_MS, ...(input === undefined ? {} : { input }) });
   };

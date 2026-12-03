@@ -93,7 +93,7 @@ function ConnectorsList() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <p className="text-sm text-muted-foreground">The outside apps this project's loops work through, one Slot each.</p>
+        <p className="text-xs text-muted-foreground">Tokens are kept on this machine, for this project only.</p>
         <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
           Add connector
@@ -127,6 +127,7 @@ function ConnectorsList() {
               <Badge variant="secondary" className="ml-2 tabular-nums">
                 {slot.connected} connected
               </Badge>
+              {slot.several && <span className="ml-2 text-xs font-normal text-muted-foreground">Several can be on at once</span>}
             </CardTitle>
           </CardHeader>
           <CardContent className="px-5">

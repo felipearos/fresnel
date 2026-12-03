@@ -69,8 +69,12 @@ export const ALWAYS_RUN = [
   "tools/name-guard.test.ts",
 ];
 
-/** The suites that build the shell with Vite and Tailwind: a UI change can break the build and no import shows it. */
-export const SHELL_BUILD = ["dashboard/demo/build.test.ts", "dashboard/remote/vercel-config.test.ts"];
+/**
+ * The suites that build the shell with Vite and Tailwind: a UI change can break
+ * the build and no import shows it. The demo's click-through (#106) builds it
+ * too and walks every page, so a page that errors in the demo fails the branch.
+ */
+export const SHELL_BUILD = ["dashboard/demo/build.test.ts", "dashboard/demo/click-through.e2e.test.ts", "dashboard/remote/vercel-config.test.ts"];
 
 /** Written by the loops straight to main; no test reads them. */
 const IGNORED = /^(journal|learnings)\//;

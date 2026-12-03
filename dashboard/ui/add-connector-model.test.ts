@@ -2,11 +2,11 @@
 /**
  * The Add connector modal's decisions (#160). `.tsx` has no tests, so the
  * search and Slot filter, the "N added" count, each card's action, the Sentry
- * form's checks and what follows a save or a disconnect are pinned here.
+ * and PostHog forms' checks and what follows a save or a disconnect are pinned here.
  */
 import { describe, expect, it } from "vitest";
 
-import { QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
+import { NO_VERIFIER, QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
 import { EMPTY_TRACKER } from "./onboarding-model";
 import {
   ALL_SLOTS,
@@ -30,6 +30,7 @@ import {
   afterTokenSave,
   buildkiteRequest,
   disconnectable,
+  switchesSentinelOff,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_NO_WORKFLOW,
   QODO_NEEDS_STEP,
@@ -39,6 +40,14 @@ import {
   SLACK_OFF_BODY,
   SLACK_ON_BODY,
   slackDisconnectNotice,
+  discordDisconnectNotice,
+  discordSettingsFree,
+  discordProblems,
+  discordRequest,
+  DISCORD_OFF_BODY,
+  DISCORD_ON_BODY,
+  EMPTY_DISCORD,
+  slotHold,
   slackProblems,
   slackRequest,
   TOKEN_NOT_STORED,
@@ -49,8 +58,18 @@ import {
   BUILDKITE_NOT_CHOSEN,
   slackSettingsFree,
   vercelRequest,
+  EMPTY_NETLIFY,
+  NETLIFY_NEEDS_VERIFIER,
+  netlifyProblems,
+  netlifyRequest,
+  netlifySetupBody,
   ALREADY_CONFIGURED,
+  alreadyConfigured,
+  EMPTY_POSTHOG,
   EMPTY_SENTRY,
+  postHogConnectBody,
+  postHogProblems,
+  postHogTokenRequest,
   addedCount,
   afterSave,
   appCards,
@@ -86,14 +105,15 @@ const VIEW: ConnectorsView = {
     {
       id: "issue-tracker",
       title: "Issue tracker",
+      several: false,
       connectors: [
         connector("github-issues", "issue-tracker", { name: "GitHub issues", builtin: true, state: "connected", as: "acme-bot" }),
         connector("linear", "issue-tracker", { name: "Linear", detail: "not chosen: the project tracks issues on github" }),
       ],
     },
-    { id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", { name: "Sentry" })] },
-    { id: "deploys", title: "Deploys", connectors: [] },
-    { id: "ci", title: "CI", connectors: [connector("buildkite", "ci", { name: "Buildkite", state: "connected", as: "acme" })] },
+    { id: "errors", title: "Error monitoring", several: false, connectors: [connector("sentry", "errors", { name: "Sentry" })] },
+    { id: "deploys", title: "Deploys", several: false, connectors: [] },
+    { id: "ci", title: "CI", several: false, connectors: [connector("buildkite", "ci", { name: "Buildkite", state: "connected", as: "acme" })] },
   ],
 };
 
@@ -140,7 +160,7 @@ describe("app cards", () => {
   });
 
   it("offers Disconnect only on a connected storable Connector the sentinel reads", () => {
-    const sentry = (fields: Partial<ConnectorView>) => ({ ...VIEW, slots: [{ id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", fields)] }] });
+    const sentry = (fields: Partial<ConnectorView>) => ({ ...VIEW, slots: [{ id: "errors", title: "Error monitoring", several: false, connectors: [connector("sentry", "errors", fields)] }] });
     expect(appCards(sentry({ state: "connected", as: "me", via: "sentinel" }))[0]!.disconnectable).toBe(true);
     // The verifier's token alone: Disconnect would switch off a sentinel not using Sentry.
     expect(appCards(sentry({ state: "connected", as: "me", via: "verifier" }))[0]!.disconnectable).toBe(false);
@@ -178,6 +198,74 @@ describe("the Sentry form", () => {
   it("says who a tested token reads as, or the refusal", () => {
     expect(testNotice({ ok: true, as: "ana@example.com", message: "" }).text).toBe("Connected as ana@example.com");
     expect(testNotice({ ok: false, message: "Sentry refused the token" })).toEqual({ tone: "bad", text: "Sentry refused the token" });
+  });
+});
+
+describe("the PostHog form (#163)", () => {
+  const good = { token: "phx_abc", project: "4242", host: "", loop: "senti" };
+
+  it("asks for a key and a project id, the loop only when a PR may open; the host is optional", () => {
+    expect(Object.keys(postHogProblems(EMPTY_POSTHOG, { needsLoop: false })).sort()).toEqual(["project", "token"]);
+    expect(Object.keys(postHogProblems(EMPTY_POSTHOG, { needsLoop: true })).sort()).toEqual(["loop", "project", "token"]);
+    expect(postHogProblems(good, { needsLoop: true })).toEqual({});
+    expect(postHogProblems(EMPTY_POSTHOG, { needsLoop: false }).token).toBe("Paste a PostHog personal API key.");
+  });
+
+  it("refuses a project id that is not digits, and a host with a path or another scheme", () => {
+    expect(postHogProblems({ ...good, project: "acme" }, { needsLoop: false }).project).toBe("Use the PostHog project id: digits only.");
+    expect(postHogProblems({ ...good, project: "42a" }, { needsLoop: false }).project).toBeDefined();
+    expect(postHogProblems({ ...good, host: "https://eu.posthog.com" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://posthog.example.org:8000" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://eu.posthog.com/project/4242" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, host: "ftp://eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, host: "eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, loop: "Senti" }, { needsLoop: true }).loop).toBeDefined();
+  });
+
+  it("builds the test and save body, trimmed, the host only when filled, and none while a field is wrong", () => {
+    expect(postHogTokenRequest({ ...good, token: " phx_abc ", project: " 4242 " })).toEqual({ connector: "posthog", token: "phx_abc", project: "4242" });
+    expect(postHogTokenRequest({ ...good, host: " https://eu.posthog.com " })).toEqual({ connector: "posthog", token: "phx_abc", project: "4242", host: "https://eu.posthog.com" });
+    expect(postHogTokenRequest({ ...good, project: "" })).toBeNull();
+    expect(postHogTokenRequest({ ...good, loop: "" })).not.toBeNull();
+  });
+
+  it("opens the setup PR reading the PostHog project, the host only when filled", () => {
+    expect(postHogConnectBody({ ...good, loop: " senti " })).toEqual({ connect: { reporter: { kind: "posthog", project: "4242" } }, loop: "senti" });
+    expect(postHogConnectBody({ ...good, host: "https://eu.posthog.com" })).toEqual({
+      connect: { reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com" } },
+      loop: "senti",
+    });
+  });
+
+  it("names PostHog in what follows a save, a setup PR and a held connect", () => {
+    expect(afterSave({ saved: true, as: "project 4242", configured: true, message: "" }, "PostHog")).toEqual({
+      kind: "done",
+      notice: { tone: "good", text: alreadyConfigured("PostHog") },
+    });
+    expect(alreadyConfigured("PostHog")).toContain("PostHog is already set up");
+    expect(setupNotice({ outcome: "proposed", pr: PR }, "PostHog").text).toContain("PostHog is read once it merges");
+    expect(heldByPendingPr(PR, "PostHog")!.text).toContain("then connect PostHog");
+    // Sentry's words stay as they were.
+    expect(setupNotice({ outcome: "proposed", pr: PR }).text).toContain("Sentry is read once it merges");
+  });
+
+  it("disconnects a PostHog the sentinel reads, as Sentry", () => {
+    const view = (fields: Partial<ConnectorView>): ConnectorsView => ({
+      ...VIEW,
+      slots: [{ id: "error-monitoring", title: "Error monitoring", several: false, connectors: [connector("posthog", "error-monitoring", fields)] }],
+    });
+    expect(appCards(view({ state: "connected", as: "project 4242", via: "sentinel" }))[0]!).toMatchObject({ action: "added", disconnectable: true });
+    expect(appCards(view({ state: "not-connected", detail: "PostHog is configured but no token is stored" }))[0]!).toMatchObject({ action: "add", disconnectable: false });
+  });
+
+  it("keeps the Disconnect of a PostHog key stored after the sentinel stopped reading it", () => {
+    const orphan = { id: "posthog", builtin: false, state: "not-connected" as const, detail: "not chosen: the sentinel does not read PostHog" };
+    expect(disconnectable({ ...orphan, stored: true })).toBe(true);
+    expect(disconnectable(orphan)).toBe(false);
+    // Its Disconnect removes the key alone: switching the sentinel off would hit the reporter it reads now.
+    expect(switchesSentinelOff(orphan)).toBe(false);
+    expect(switchesSentinelOff({ state: "connected", detail: "the sentinel reads PostHog and its token is stored" })).toBe(true);
+    expect(switchesSentinelOff({ state: "unknown", detail: "the key was refused" })).toBe(true);
   });
 });
 
@@ -250,7 +338,7 @@ describe("a connect while a sentinel PR is open", () => {
 
 describe("Linear, Jira and Doppler", () => {
   const card = (id: string, fields: Partial<ConnectorView>) =>
-    appCards({ ...VIEW, slots: [{ id: "issue-tracker", title: "Issue tracker", connectors: [connector(id, "issue-tracker", fields)] }] })[0]!;
+    appCards({ ...VIEW, slots: [{ id: "issue-tracker", title: "Issue tracker", several: false, connectors: [connector(id, "issue-tracker", fields)] }] })[0]!;
   const proposed: ProposeProjectResult = { outcome: "proposed", pr: PR, warnings: [] };
   const reused: ProposeProjectResult = { outcome: "reused", pr: PR, warnings: [] };
   const nothing: ProposeProjectResult = { outcome: "refused", why: "nothing to change: the config already says so" };
@@ -408,6 +496,7 @@ describe("switching between Linear and Jira", () => {
       {
         id: "issue-tracker",
         title: "Issue tracker",
+        several: false,
         connectors: [connector("linear", "issue-tracker", { name: "Linear", state: linear }), connector("jira", "issue-tracker", { name: "Jira", state: jira })],
       },
     ],
@@ -442,13 +531,33 @@ describe("switching between Linear and Jira", () => {
 });
 
 describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
-  const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "x", title: "X", connectors: [connector(id, "x", fields)] }] })[0]!;
+  const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "x", title: "X", several: false, connectors: [connector(id, "x", fields)] }] })[0]!;
   const notChosen = (why: string) => ({ state: "not-connected" as const, detail: `not chosen: ${why}` });
   const proposed: ProposeProjectResult = { outcome: "proposed", pr: PR, warnings: [] };
   const reused: ProposeProjectResult = { outcome: "reused", pr: PR, warnings: [] };
   const nothing: ProposeProjectResult = { outcome: "refused", why: "nothing to change: the config already says so" };
   const refused: ProposeProjectResult = { outcome: "refused", why: "a settings PR is already open" };
   const failed: ProposeProjectResult = { outcome: "pr-failed", why: "gh pr create failed" };
+
+  it("Netlify: Add while a verifier reads another source, unavailable with no verifier, Disconnect once connected or stored (#164)", () => {
+    expect(card("netlify", notChosen("the verifier does not read Netlify deploys"))).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("netlify", notChosen(NO_VERIFIER))).toMatchObject({ action: "unavailable", reason: NETLIFY_NEEDS_VERIFIER, disconnectable: false });
+    expect(card("netlify", { ...notChosen(NO_VERIFIER), stored: true })).toMatchObject({ action: "unavailable", disconnectable: true });
+    expect(card("netlify", { detail: "the verifier reads Netlify deploys but its token is missing" })).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("netlify", { state: "connected", as: "acme-web" })).toMatchObject({ action: "added", disconnectable: true });
+    expect(addHold({ id: "netlify", state: "connected", detail: `not chosen: ${NO_VERIFIER}` })).toBeNull();
+  });
+
+  it("builds Netlify's body from the token and the site, and its setup PR body (#164)", () => {
+    expect(netlifyProblems(EMPTY_NETLIFY)).toEqual({ token: "Paste a Netlify token.", site: "Name the Netlify site: its id, or its name as in example.netlify.app." });
+    expect(netlifyProblems({ token: "ntok", site: "acme-web" })).toEqual({});
+    expect(netlifyRequest({ token: " ntok ", site: " acme-web " })).toEqual({ connector: "netlify", token: "ntok", site: "acme-web" });
+    expect(netlifyRequest({ token: " ", site: "acme-web" })).toBeNull();
+    expect(netlifyRequest({ token: "ntok", site: "  " })).toBeNull();
+    expect(netlifySetupBody(" acme-web ")).toEqual({ verifierDeploy: { source: "netlify", site: "acme-web" } });
+    // A save that says the verifier does not read the site yet opens that PR.
+    expect(afterTokenSave("Netlify", { saved: true, as: "acme-web", configured: false, message: "" })).toEqual({ kind: "open-pr" });
+  });
 
   it("Vercel: Add with a verifier reading it, unavailable without one, Disconnect once connected or stored", () => {
     expect(card("vercel", { detail: "the verifier reads Vercel deploys but its token is missing" })).toMatchObject({ action: "add", disconnectable: false });
@@ -597,6 +706,20 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(slackDisconnectNotice(nothing, null, "timed out")).toMatchObject({ tone: "bad", text: expect.stringContaining("timed out") });
   });
 
+  it("says what a Discord disconnect came to in its own name, as Slack's does", () => {
+    expect(discordSettingsFree(nothing)).toBe(true);
+    for (const result of [proposed, reused, refused, failed, null]) expect(discordSettingsFree(result)).toBe(false);
+    expect(discordDisconnectNotice(proposed, null)).toEqual({
+      tone: "warn",
+      text: "Opened the PR switching Discord off. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
+      url: PR.url,
+    });
+    expect(discordDisconnectNotice(refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining("The PR switching Discord off was refused") });
+    expect(discordDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
+    expect(discordDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Discord is already off in the project config. Removed the stored settings." });
+    expect(discordDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Discord is already off in the project config. No settings were stored on this host." });
+  });
+
   it("says what a Qodo disconnect's PR came to", () => {
     expect(qodoDisconnectNotice(proposed)).toEqual({
       tone: "warn",
@@ -608,5 +731,105 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(qodoDisconnectNotice(refused)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
     expect(qodoDisconnectNotice(failed)).toMatchObject({ tone: "warn", text: expect.stringContaining(failed.why) });
     expect(qodoDisconnectNotice(null, "Network down").text).toContain("Network down");
+  });
+});
+
+describe("Discord (#165)", () => {
+  const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "chat", title: "Chat", several: true, connectors: [connector(id, "chat", fields)] }] })[0]!;
+
+  it("asks for a Discord channel webhook URL", () => {
+    expect(EMPTY_DISCORD).toEqual({ token: "" });
+    expect(discordProblems({ token: " " })).toEqual({ token: "Paste the Discord channel webhook URL." });
+    for (const token of ["https://discord.com/channels/1/2", "https://example.org/api/webhooks/1/x", "http://discord.com/api/webhooks/1/x", "discord.com/api/webhooks/1/x"]) {
+      expect(discordProblems({ token }).token).toBeDefined();
+    }
+    for (const host of ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"]) {
+      expect(discordProblems({ token: `https://${host}/api/webhooks/123/abc` })).toEqual({});
+    }
+    // The versioned path the store accepts too, so the form and the CLI agree.
+    expect(discordProblems({ token: "https://discord.com/api/v10/webhooks/123/abc" })).toEqual({});
+  });
+
+  it("sends the trimmed webhook as the token, or nothing while it has a problem", () => {
+    expect(discordRequest({ token: " https://discord.com/api/webhooks/1/abc " })).toEqual({ connector: "discord", token: "https://discord.com/api/webhooks/1/abc" });
+    expect(discordRequest({ token: "https://example.org/hook" })).toBeNull();
+    expect(discordRequest(EMPTY_DISCORD)).toBeNull();
+  });
+
+  it("switches Discord on and off in the project config by its own key", () => {
+    expect(DISCORD_ON_BODY).toEqual({ discord: true });
+    expect(DISCORD_OFF_BODY).toEqual({ discord: false });
+  });
+
+  it("offers Add, and Disconnect like Slack's: chosen or stored", () => {
+    expect(card("discord", {}).action).toBe("add");
+    expect(card("discord", { state: "connected", as: "webhook" }).disconnectable).toBe(true);
+    expect(card("discord", { detail: "the webhook is missing" }).disconnectable).toBe(true);
+    expect(card("discord", { detail: "not chosen: discord is not in plugins", stored: true }).disconnectable).toBe(true);
+    expect(card("discord", { detail: "not chosen: discord is not in plugins" }).disconnectable).toBe(false);
+    expect(disconnectable({ id: "discord", builtin: false, state: "not-connected", detail: "not chosen: x" })).toBe(false);
+  });
+});
+
+describe("one Connector per Slot, except chat (#165)", () => {
+  const slot = (id: string, several: boolean, connectors: ConnectorView[]): ConnectorsView => ({ project: "acme-app", problems: [], slots: [{ id, title: id === "chat" ? "Chat and notifications" : "Error monitoring", several, connectors }] });
+  const on = (id: string, slotId: string, name: string, builtin = false) => connector(id, slotId, { name, builtin, state: "connected", as: "acme" });
+  const off = (id: string, slotId: string, name: string, builtin = false) => connector(id, slotId, { name, builtin });
+
+  it("lets chat take a second while the first is connected: Discord's card stays Add beside Slack", () => {
+    const view = slot("chat", true, [on("slack", "chat", "Slack"), off("discord", "chat", "Discord")]);
+    expect(slotHold("discord", view)).toBeNull();
+    expect(appCards(view).find((card) => card.id === "discord")).toMatchObject({ action: "add" });
+  });
+
+  it("holds a second non-builtin Connector only while another in the Slot is connected", () => {
+    const view = slot("error-monitoring", false, [on("sentry", "error-monitoring", "Sentry"), off("posthog", "error-monitoring", "PostHog")]);
+    expect(slotHold("posthog", view)).toBe("Disconnect Sentry first: the Error monitoring Slot holds one Connector");
+    expect(appCards(view).find((card) => card.id === "posthog")).toMatchObject({ action: "unavailable", reason: "Disconnect Sentry first: the Error monitoring Slot holds one Connector" });
+    // The connected one is never held by the other.
+    expect(slotHold("sentry", view)).toBeNull();
+    const reverse = slot("error-monitoring", false, [off("sentry", "error-monitoring", "Sentry"), on("posthog", "error-monitoring", "PostHog")]);
+    expect(slotHold("sentry", reverse)).toBe("Disconnect PostHog first: the Error monitoring Slot holds one Connector");
+    // A Sentry only the verifier reads does not fill the sentinel's Slot: PostHog stays addable.
+    const verifierOnly = slot("error-monitoring", false, [connector("sentry", "error-monitoring", { name: "Sentry", state: "connected", as: "acme/web", via: "verifier" }), off("posthog", "error-monitoring", "PostHog")]);
+    expect(slotHold("posthog", verifierOnly)).toBeNull();
+    // Neither connected: nothing holds.
+    expect(slotHold("posthog", slot("error-monitoring", false, [off("sentry", "error-monitoring", "Sentry"), off("posthog", "error-monitoring", "PostHog")]))).toBeNull();
+    // An unknown one is not connected: it holds nothing.
+    expect(slotHold("posthog", slot("error-monitoring", false, [connector("sentry", "error-monitoring", { name: "Sentry", state: "unknown" }), off("posthog", "error-monitoring", "PostHog")]))).toBeNull();
+  });
+
+  it("holds the same way in CI, Deploys and Secrets", () => {
+    const one = (id: string, title: string, first: [string, string], second: [string, string]): ConnectorsView => ({
+      project: "acme-app",
+      problems: [],
+      slots: [{ id, title, several: false, connectors: [on(first[0], id, first[1]), off(second[0], id, second[1])] }],
+    });
+    expect(slotHold("github-actions", one("ci", "CI", ["buildkite", "Buildkite"], ["github-actions", "GitHub Actions"]))).toBe("Disconnect Buildkite first: the CI Slot holds one Connector");
+    // GitHub Actions reads as connected from any workflow file and the gh login, and its Disconnect changes nothing: it never holds Buildkite.
+    expect(slotHold("buildkite", one("ci", "CI", ["github-actions", "GitHub Actions"], ["buildkite", "Buildkite"]))).toBeNull();
+    expect(slotHold("vercel", one("deploys", "Deploys", ["netlify", "Netlify"], ["vercel", "Vercel"]))).toBe("Disconnect Netlify first: the Deploys Slot holds one Connector");
+    expect(slotHold("doppler", one("secrets", "Secrets", ["vault", "Vault"], ["doppler", "Doppler"]))).toBe("Disconnect Vault first: the Secrets Slot holds one Connector");
+  });
+
+  it("never holds for or against a builtin", () => {
+    // A connected builtin (GitHub Deployments, dotenv) holds nothing back.
+    expect(slotHold("vercel", slot("deploys", false, [on("github-deployments", "deploys", "GitHub Deployments", true), off("vercel", "deploys", "Vercel")]))).toBeNull();
+    expect(slotHold("doppler", slot("secrets", false, [on("dotenv", "secrets", "dotenv", true), off("doppler", "secrets", "Doppler")]))).toBeNull();
+    // A builtin is never held by a connected non-builtin.
+    expect(slotHold("dotenv", slot("secrets", false, [off("dotenv", "secrets", "dotenv", true), on("doppler", "secrets", "Doppler")]))).toBeNull();
+  });
+
+  it("puts the tracker hold first, then the Slot's", () => {
+    const view: ConnectorsView = {
+      project: "acme-app",
+      problems: [],
+      slots: [{ id: "issue-tracker", title: "Issue tracker", several: false, connectors: [on("linear", "issue-tracker", "Linear"), off("jira", "issue-tracker", "Jira")] }],
+    };
+    expect(appCards(view).find((card) => card.id === "jira")!.reason).toBe(trackerSwitchHold("jira", view));
+  });
+
+  it("holds nothing for an id the view does not have", () => {
+    expect(slotHold("nowhere", VIEW)).toBeNull();
   });
 });

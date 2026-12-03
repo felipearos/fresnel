@@ -59,7 +59,8 @@
       "_DB_URL$",
       "_DSN$",
       "_PAT$",
-      "AUTH"
+      "AUTH",
+      "^RALPH_DISCORD_WEBHOOK_URL$"
     ],
     "never": {
       "$comment": [
@@ -85,7 +86,7 @@
         "_ENABLED$",
         "^AUTH_TRUST_HOST$"
       ],
-      "except": ["^DATABASE_URL$", "_DB_URL$", "^RALPH_BUILDKITE_READ_TOKEN$", "^RALPH_BUILDKITE_RETRY_TOKEN$", "^RALPH_HOST_LEASE_BUILDKITE_TOKEN$", "^RALPH_CLERK_SLACK_TOKEN$", "^RALPH_CLERK_JIRA_TOKEN$", "^RALPH_VERIFIER_SENTRY_TOKEN$", "^RALPH_VERIFIER_VERCEL_TOKEN$", "_SENTRY_TOKEN$", "_VERCEL_TOKEN$"]
+      "except": ["^DATABASE_URL$", "_DB_URL$", "^RALPH_BUILDKITE_READ_TOKEN$", "^RALPH_BUILDKITE_RETRY_TOKEN$", "^RALPH_HOST_LEASE_BUILDKITE_TOKEN$", "^RALPH_CLERK_SLACK_TOKEN$", "^RALPH_CLERK_JIRA_TOKEN$", "^RALPH_VERIFIER_SENTRY_TOKEN$", "^RALPH_VERIFIER_VERCEL_TOKEN$", "^RALPH_VERIFIER_NETLIFY_TOKEN$", "_SENTRY_TOKEN$", "_VERCEL_TOKEN$", "_POSTHOG_TOKEN$", "_NETLIFY_TOKEN$", "^RALPH_DISCORD_WEBHOOK_URL$"]
     },
     "minimumValueLength": 8
   },
@@ -108,6 +109,7 @@
       { "label": "bearer", "pattern": "(authorization[ \\t]*:[ \\t]*)?\\bbearer[ \\t]+[A-Za-z0-9._~+/=-]{8,}" },
       { "label": "buildkite-token", "pattern": "\\bbkua_[A-Za-z0-9]{20,}" },
       { "label": "slack-token", "pattern": "\\bxox[abposre]-[A-Za-z0-9-]{10,}" },
+      { "label": "discord-webhook", "pattern": "https://(?:(?:ptb|canary)\\.)?discord(?:app)?\\.com/api(?:/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9_-]+" },
       { "label": "atlassian-token", "pattern": "\\bATATT[A-Za-z0-9_=-]{20,}" },
       { "label": "connection-string", "pattern": "\\b[a-z][a-z0-9+.-]*://[^\\s:/@]+:[^\\s/@]+@[^\\s]+" },
       { "label": "private-key", "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----" }

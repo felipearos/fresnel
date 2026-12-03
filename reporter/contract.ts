@@ -24,6 +24,14 @@ export interface ReporterContractSetup {
   /** Pages it reads before reporting `truncated`. */
   pageCap: number;
   make(seed: ReporterSeed): Reporter | Promise<Reporter>;
+  /**
+   * What the reporter's source does not carry, so the contract asks for none
+   * of it: PostHog's exception events have no breadcrumbs and no transaction
+   * tag, and its issues no regressed state (#163). Each must then read empty.
+   */
+  lacks?: { breadcrumbs?: true; transaction?: true; regressed?: true };
+  /** The link an adapter builds for an issue id itself, where it does not read the reporter's (PostHog). */
+  permalink?: (id: string) => string;
 }
 
 /** The fixed clock every contract seed is relative to. */
@@ -50,10 +58,15 @@ export const seedIssue = (id: string, hours: number, overrides: Partial<SeedIssu
   ...overrides,
 });
 
+/**
+ * A read-only token's scopes, carrying both reporters' read scopes: Sentry's
+ * and PostHog's (`error_tracking:read`, `query:read`, `project:read`), since
+ * the PostHog adapter refuses a key short of any scope its queries use.
+ */
 export const READ_ONLY_ACCESS: ReporterSeed["access"] = {
   tokenValid: true,
   projectVisible: true,
-  scopes: ["project:read", "event:read", "org:read"],
+  scopes: ["project:read", "event:read", "org:read", "error_tracking:read", "query:read"],
 };
 
 export const seedOf = (issues: SeedIssue[], access: Partial<ReporterSeed["access"]> = {}): ReporterSeed => ({
@@ -166,7 +179,7 @@ export function reporterContract(name: string, setup: ReporterContractSetup): vo
           seedIssue("m", 4, { status: "muted" }),
         ]);
         const byId = Object.fromEntries((await candidates(seed)).map((issue) => [issue.id, issue]));
-        expect(byId.u).toMatchObject({ status: "unresolved", regressed: true });
+        expect(byId.u).toMatchObject({ status: "unresolved", regressed: setup.lacks?.regressed !== true });
         expect(byId.r).toMatchObject({ status: "resolved", regressed: false });
         expect(byId.i).toMatchObject({ status: "ignored", regressed: false });
         expect(byId.m).toMatchObject({ status: "ignored" });
@@ -187,7 +200,7 @@ export function reporterContract(name: string, setup: ReporterContractSetup): vo
           lastSeen: hoursAgo(1),
           events: 1,
           users: 0,
-          permalink: "https://sentry.example/issues/newest/",
+          permalink: setup.permalink?.("newest") ?? "https://sentry.example/issues/newest/",
         });
       });
     });
@@ -246,8 +259,13 @@ export function reporterContract(name: string, setup: ReporterContractSetup): vo
           environment: "production",
           frames: [frames[3], frames[1], frames[2], frames[0]],
           framesOmitted: 0,
-          tags: { browser: "Chrome 130", os: "macOS 15", url: "https://app.example/page", transaction: "/page" },
-          breadcrumbs: [seedBreadcrumb(0), seedBreadcrumb(1)],
+          tags: {
+            browser: "Chrome 130",
+            os: "macOS 15",
+            url: "https://app.example/page",
+            ...(setup.lacks?.transaction === true ? {} : { transaction: "/page" }),
+          },
+          breadcrumbs: setup.lacks?.breadcrumbs === true ? [] : [seedBreadcrumb(0), seedBreadcrumb(1)],
           breadcrumbsOmitted: 0,
         });
       });
@@ -279,6 +297,11 @@ export function reporterContract(name: string, setup: ReporterContractSetup): vo
           Array.from({ length: MAX_FRAMES }, (_, index) => 196 - index * 4),
         );
 
+        if (setup.lacks?.breadcrumbs === true) {
+          expect(evidence.breadcrumbs).toEqual([]);
+          expect(evidence.breadcrumbsOmitted).toBe(0);
+          return;
+        }
         expect(evidence.breadcrumbs).toHaveLength(MAX_BREADCRUMBS);
         expect(evidence.breadcrumbsOmitted).toBe(500 - MAX_BREADCRUMBS);
         expect(evidence.breadcrumbs.slice(0, -1)).toEqual(

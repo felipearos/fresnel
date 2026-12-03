@@ -3,7 +3,8 @@
  * catalog, searched by name and filtered by Slot, and for Sentry a form that
  * tests the token, stores it in the host connector store and, when the
  * project's config does not yet read Sentry, opens the sentinel setup PR. A
- * connected Sentry card disconnects the same two ways back.
+ * connected Sentry card disconnects the same two ways back. PostHog (#163),
+ * the sentinel's other error reporter, connects and disconnects the same way.
  *
  * Linear, Jira, Doppler (#161) and 1Password (#166) connect through the same
  * cards and forms project setup draws (`connector-forms.tsx`): Linear and Jira
@@ -13,17 +14,20 @@
  * stays while the loops may still read it, and is removed by a Disconnect
  * once the base branch reads no Linear or Jira tracker.
  *
- * Vercel, Buildkite and Slack (#162) test and store their token like Sentry;
- * a Slack the config does not list under plugins then opens the PR listing
- * it, and its Disconnect opens the PR switching it off, keeping the stored
- * settings while the loops may still read them; they are removed by a
- * Disconnect once the base branch has Slack off. GitHub Actions rides on this host's gh login and stores
+ * Vercel, Netlify (#164), Buildkite and Slack (#162) test and store their
+ * token like Sentry. A Slack the config does not list under plugins then
+ * opens the PR listing it, and its Disconnect opens the PR switching it off,
+ * keeping the stored settings while the loops may still read them; they are
+ * removed by a Disconnect once the base branch has Slack off. A Netlify site
+ * the verifier does not read yet opens the PR pointing its deploy source
+ * there; its Disconnect, like Vercel's, removes the stored token. GitHub
+ * Actions rides on this host's gh login and stores
  * nothing; Qodo is a switch in the project config. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *
  * A token lives in its form's state only, never drawn back into the page
- * except as the password input's value. Sentry's, Vercel's, Buildkite's and
- * Slack's are cleared after a successful save; a Linear or Jira token stays in the form's draft until the
+ * except as the password input's value. Sentry's, PostHog's, Vercel's, Netlify's,
+ * Buildkite's and Slack's are cleared after a successful save; a Linear or Jira token stays in the form's draft until the
  * dialog closes, since a team pick re-tests with it, and is sent nowhere but
  * the tracker test and save routes.
  */
@@ -51,22 +55,36 @@ import {
   buildkiteRequest,
   EMPTY_BUILDKITE,
   EMPTY_SLACK,
+  EMPTY_DISCORD,
+  DISCORD_OFF_BODY,
+  DISCORD_ON_BODY,
+  discordProblems,
+  discordRequest,
+  chatDisconnectNotice,
+  chatSettingsFree,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_LOGOUT,
   QODO_OFF_BODY,
   QODO_ON_BODY,
   qodoDisconnectNotice,
   SLACK_OFF_BODY,
+  switchesSentinelOff,
   SLACK_ON_BODY,
-  slackDisconnectNotice,
-  slackSettingsFree,
   slackProblems,
   slackRequest,
   tokenProblems,
   tokenRemoveNotice,
   vercelRequest,
+  EMPTY_NETLIFY,
+  netlifyProblems,
+  netlifyRequest,
+  netlifySetupBody,
   dopplerDisconnectBody,
   EMPTY_SENTRY,
+  EMPTY_POSTHOG,
+  postHogConnectBody,
+  postHogProblems,
+  postHogTokenRequest,
   trackerDisconnectBody,
   configNotice,
   dopplerConnectBody,
@@ -94,6 +112,8 @@ import {
   testNotice,
   tokenRequest,
   type AppCard,
+  type PostHogField,
+  type PostHogForm,
   type SentryField,
   type SentryForm,
 } from "./add-connector-model";
@@ -310,6 +330,153 @@ function FormHead({ id, title, onBack }: { id: string; title: string; onBack: ()
 }
 
 /**
+ * The PostHog form (#163): Sentry's flow with PostHog's fields. Test, then
+ * Connect once a test passed; a save the store says is not yet configured
+ * opens the sentinel setup PR reading this PostHog project.
+ */
+function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  const test = useCommand("/api/connectors/test");
+  // The sentinel's open rules PR, if any: a pending disconnect would undo a connection made now.
+  const sentinel = useSentinel().read;
+  const [form, setForm] = useState<PostHogForm>(EMPTY_POSTHOG);
+  const [touched, setTouched] = useState<Set<PostHogField>>(new Set());
+  const [tested, setTested] = useState(false);
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [busy, setBusy] = useState<"test" | "connect" | null>(null);
+  const [done, setDone] = useState(false);
+
+  const problems = postHogProblems(form, { needsLoop: true });
+  const shown = (key: PostHogField) => (touched.has(key) ? problems[key] : undefined);
+  const edit = (key: PostHogField, value: string) => {
+    setForm({ ...form, [key]: value });
+    setTouched(new Set([...touched, key]));
+    // A changed key, project or host is a different connection: test it again before storing it.
+    if (key !== "loop") setTested(false);
+  };
+
+  const runTest = async () => {
+    setTouched(new Set([...touched, "token", "project", "host"]));
+    const body = postHogTokenRequest(form);
+    if (body === null) return;
+    setBusy("test");
+    const result = await test.send<ConnectorTestResult>(body);
+    setBusy(null);
+    if (!result.ok) {
+      if (result.error.kind !== "Aborted") setNotice({ tone: "bad", text: noticeText(result.error) });
+      setTested(false);
+      return;
+    }
+    if (result.value === null) {
+      setNotice({ tone: "bad", text: "The server answered nothing" });
+      setTested(false);
+      return;
+    }
+    setNotice(testNotice(result.value));
+    setTested(result.value.ok);
+  };
+
+  const connect = async () => {
+    setTouched(new Set(Object.keys(form) as PostHogField[]));
+    const body = postHogTokenRequest(form);
+    if (body === null || Object.keys(problems).length > 0) return;
+    const held = heldByPendingPr(sentinel.state === "loading" ? null : (sentinel.data?.pending ?? null), "PostHog");
+    if (held !== null) {
+      setNotice(held);
+      return;
+    }
+    setBusy("connect");
+    try {
+      const saved = await test.send<ConnectorSaveResult>(body, {}, "/api/connectors/save");
+      if (!saved.ok || saved.value === null) {
+        setNotice({ tone: "bad", text: saved.ok ? "The server answered nothing" : noticeText(saved.error) });
+        return;
+      }
+      const next = afterSave(saved.value, "PostHog");
+      if (next.kind === "refused") {
+        setNotice(next.notice);
+        return;
+      }
+      // Stored: the key has done its job in this page.
+      setForm({ ...form, token: "" });
+      setDone(true);
+      if (next.kind === "done") {
+        setNotice(next.notice);
+      } else {
+        const setup = await test.send<RulesSaveResult>(postHogConnectBody(form), {}, SENTINEL_ROUTE);
+        if (!setup.ok || setup.value === null) {
+          const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
+          setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
+        } else {
+          setNotice(setupNotice(setup.value, "PostHog"));
+        }
+      }
+      onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id="posthog" title="Connect PostHog" onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          <Field
+            id="add-posthog-token"
+            label="Personal API key"
+            hint="Create one with read scopes only (error_tracking:read, query:read, project:read). Stored on this host only, never in the project config."
+            type="password"
+            placeholder="phx_…"
+            value={form.token}
+            error={shown("token")}
+            onChange={(value) => edit("token", value)}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              id="add-posthog-project"
+              label="Project id"
+              hint="The number in your PostHog project's URL."
+              placeholder="4242"
+              value={form.project}
+              error={shown("project")}
+              onChange={(value) => edit("project", value)}
+            />
+            <Field
+              id="add-posthog-host"
+              label="Host (optional)"
+              hint="Leave empty for PostHog Cloud US; https://eu.posthog.com for EU."
+              placeholder="https://us.posthog.com"
+              value={form.host}
+              error={shown("host")}
+              onChange={(value) => edit("host", value)}
+            />
+          </div>
+          <Field
+            id="add-posthog-loop"
+            label="Sentinel loop"
+            hint="The loop that reads PostHog; needed only when the setup PR is opened."
+            placeholder="senti"
+            value={form.loop}
+            error={shown("loop")}
+            onChange={(value) => edit("loop", value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} title={test.why ?? undefined} onClick={runTest}>
+              {busy === "test" ? "Testing…" : "Test"}
+            </Button>
+            <Button size="sm" disabled={!tested || busy !== null || test.disabled} title={test.why ?? undefined} onClick={connect}>
+              {busy === "connect" ? "Connecting…" : "Connect"}
+            </Button>
+            <LocalOnlyNote route="/api/connectors/test" />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * The Linear or Jira form: setup's own TrackerConnect, which stores the
  * credential on Connect, then the setup PR writing the tracker block once a
  * team or project and its states are picked.
@@ -455,9 +622,11 @@ interface TokenFieldSpec<K extends string> {
 }
 
 /**
- * The Vercel, Buildkite or Slack form: Test, then Connect once a test passed.
- * Connect stores the token; when the save says the config does not read it
- * yet (Slack not under plugins), `configBody` opens the PR that does.
+ * The Vercel, Netlify, Buildkite or Slack form: Test, then Connect once a
+ * test passed. Connect stores the token; when the save says the config does
+ * not read it yet (Slack not under plugins, Netlify's site not the
+ * verifier's), `configBody` opens the PR that does: a fixed body, or one made
+ * from the form when it carries what the form typed.
  */
 function TokenAdd<K extends string>({
   id,
@@ -476,7 +645,7 @@ function TokenAdd<K extends string>({
   empty: Record<K, string>;
   problems: (form: Record<K, string>) => Partial<Record<K, string>>;
   request: (form: Record<K, string>) => object | null;
-  configBody?: object;
+  configBody?: object | ((form: Record<K, string>) => object);
   onBack: () => void;
   onChanged: () => void;
 }) {
@@ -543,7 +712,9 @@ function TokenAdd<K extends string>({
       } else if (configBody === undefined) {
         setNotice({ tone: "good", text: "Token stored on this host." });
       } else {
-        const setup = await test.send<ProposeProjectResult>(configBody, {}, CONNECTOR_ROUTE);
+        // `form` is the one this Connect sent: the clear above lands on the next render.
+        const setupBody = typeof configBody === "function" ? configBody(form) : configBody;
+        const setup = await test.send<ProposeProjectResult>(setupBody, {}, CONNECTOR_ROUTE);
         if (!setup.ok || setup.value === null) {
           const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
           setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
@@ -608,6 +779,25 @@ function VercelAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =>
   );
 }
 
+function NetlifyAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="netlify"
+      name="Netlify"
+      fields={[
+        { key: "token", label: "Token", hint: STORED_HERE, placeholder: "Netlify personal access token", type: "password" },
+        { key: "site", label: "Site", hint: "The Netlify site id, or its *.netlify.app name: the verifier reads its production deploys.", placeholder: "example.netlify.app" },
+      ]}
+      empty={EMPTY_NETLIFY}
+      problems={netlifyProblems}
+      request={netlifyRequest}
+      configBody={(form) => netlifySetupBody(form.site)}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
 function BuildkiteAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
   return (
     <TokenAdd
@@ -639,6 +829,31 @@ function SlackAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => 
       problems={slackProblems}
       request={slackRequest}
       configBody={SLACK_ON_BODY}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
+/** Discord: one channel webhook URL, which is both where the loops post and the secret that lets them. */
+function DiscordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="discord"
+      name="Discord"
+      fields={[
+        {
+          key: "token",
+          label: "Webhook URL",
+          hint: `${STORED_HERE} Create it under the channel's Settings → Integrations → Webhooks.`,
+          placeholder: "https://discord.com/api/webhooks/…",
+          type: "password",
+        },
+      ]}
+      empty={EMPTY_DISCORD}
+      problems={discordProblems}
+      request={discordRequest}
+      configBody={DISCORD_ON_BODY}
       onBack={onBack}
       onChanged={onChanged}
     />
@@ -703,39 +918,49 @@ function QodoAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => v
 /** What the inline confirm asks before each Disconnect. */
 const CONFIRM: Record<string, string> = {
   sentry: "Remove the token and switch the sentinel off?",
+  posthog: "Remove the key and switch the sentinel off?",
   linear: "Open the PR taking Linear out?",
   jira: "Open the PR taking Jira out?",
   doppler: "Open the PR taking Doppler out of the project config?",
   vercel: "Remove the stored Vercel token from this host?",
+  netlify: "Remove the stored Netlify token from this host?",
   buildkite: "Remove the stored Buildkite tokens from this host?",
   slack: "Open the PR switching Slack off? Its stored settings go once the base branch has it off.",
+  discord: "Open the PR switching Discord off? Its stored webhook goes once the base branch has it off.",
   "github-actions": GITHUB_ACTIONS_LOGOUT,
   qodo: "Open the PR turning Qodo's review wait off?",
   "1password": "Open the PR taking 1Password out of the project config?",
 };
 
+/** A reporter key the sentinel no longer reads is only removed: its confirm says so, not that the sentinel goes off. */
+const confirmText = (card: AppCard): string =>
+  (card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)
+    ? `Remove the stored ${card.name} key from this host? The sentinel does not read it.`
+    : (CONFIRM[card.id] ?? `Disconnect ${card.name}?`);
+
 /**
- * A connected card's Disconnect, confirmed inline. Sentry: the sentinel
+ * A connected card's Disconnect, confirmed inline. Sentry and PostHog: the sentinel
  * switched off and, only once that PR is opened, the stored token removed; a
- * refused switch-off keeps the token, so an enabled sentinel never loses it.
+ * refused switch-off keeps the token, so an enabled sentinel never loses it;
+ * a PostHog key the sentinel no longer reads is removed alone, no PR.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
  * Linear or Jira tracker is the credential removed. Doppler, 1Password and Qodo: the
- * PR alone, there is no token. Vercel and Buildkite: the stored token
- * removed. Slack: the PR switching it off, keeping the stored settings while
- * it is open; only when the base branch already has Slack off are they
- * removed. GitHub Actions: a notice, no request.
+ * PR alone, there is no token. Vercel, Netlify and Buildkite: the stored token
+ * removed. Slack and Discord: the PR switching it off, keeping the stored
+ * settings while it is open; only when the base branch already has it off
+ * are they removed. GitHub Actions: a notice, no request.
  */
 function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
   const [confirming, setConfirming] = useState(false);
-  const sentry = async () => {
+  const reporter = async (connector: "sentry" | "posthog") => {
     const off = await remove.send<RulesSaveResult>(SENTINEL_DISCONNECT_BODY, {}, SENTINEL_ROUTE);
     const result = off.ok ? off.value : null;
     if (!switchedOff(result)) {
       onNotice(keptNotice(result, off.ok ? null : noticeText(off.error)));
     } else {
-      const removed = await remove.send<ConnectorRemoveResult>({ connector: "sentry" });
+      const removed = await remove.send<ConnectorRemoveResult>({ connector });
       onNotice(disconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
     }
   };
@@ -753,19 +978,20 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
     onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
-  const token = async (connector: "vercel" | "buildkite") => {
+  const token = async (connector: "vercel" | "netlify" | "buildkite" | "sentry" | "posthog") => {
     const removed = await remove.send<ConnectorRemoveResult>({ connector });
     onNotice(tokenRemoveNotice(removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
-  const slack = async () => {
-    const out = await remove.send<ProposeProjectResult>(SLACK_OFF_BODY, {}, CONNECTOR_ROUTE);
+  // Slack and Discord share one plugins switch-off: the PR first, the stored settings only once the base has it off.
+  const chat = async (connector: "slack" | "discord") => {
+    const out = await remove.send<ProposeProjectResult>(connector === "slack" ? SLACK_OFF_BODY : DISCORD_OFF_BODY, {}, CONNECTOR_ROUTE);
     const result = out.ok ? out.value : null;
-    if (!slackSettingsFree(result)) {
-      onNotice(slackDisconnectNotice(result, null, out.ok ? null : noticeText(out.error)));
+    if (!chatSettingsFree(result)) {
+      onNotice(chatDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
       return;
     }
-    const removed = await remove.send<ConnectorRemoveResult>({ connector: "slack" });
-    onNotice(slackDisconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+    const removed = await remove.send<ConnectorRemoveResult>({ connector });
+    onNotice(chatDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
   const qodo = async () => {
     const out = await remove.send<ProposeProjectResult>(QODO_OFF_BODY, {}, CONNECTOR_ROUTE);
@@ -776,11 +1002,12 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     onNotice(onePasswordDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
   const run = async () => {
-    if (card.id === "sentry") await sentry();
+    if ((card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)) await token(card.id);
+    else if (card.id === "sentry" || card.id === "posthog") await reporter(card.id);
     else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
-    else if (card.id === "vercel" || card.id === "buildkite") await token(card.id);
-    else if (card.id === "slack") await slack();
+    else if (card.id === "vercel" || card.id === "netlify" || card.id === "buildkite") await token(card.id);
+    else if (card.id === "slack" || card.id === "discord") await chat(card.id);
     else if (card.id === "qodo") await qodo();
     else if (card.id === "github-actions") onNotice(GITHUB_ACTIONS_DISCONNECT_NOTICE);
     else if (card.id === "1password") await onePassword();
@@ -796,7 +1023,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   }
   return (
     <span className="flex items-center gap-1.5">
-      <span className="text-xs text-muted-foreground">{CONFIRM[card.id] ?? `Disconnect ${card.name}?`}</span>
+      <span className="text-xs text-muted-foreground">{confirmText(card)}</span>
       <Button size="sm" variant="destructive" disabled={remove.pending} onClick={run}>
         {remove.pending ? "Disconnecting…" : "Disconnect"}
       </Button>
@@ -883,16 +1110,22 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
         </DialogHeader>
         {adding?.id === "sentry" ? (
           <SentryConnect onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "posthog" ? (
+          <PostHogConnect onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding !== null && trackerKind !== null ? (
           <TrackerAdd key={trackerKind} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "doppler" ? (
           <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "vercel" ? (
           <VercelAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "netlify" ? (
+          <NetlifyAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "buildkite" ? (
           <BuildkiteAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "slack" ? (
           <SlackAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "discord" ? (
+          <DiscordAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "github-actions" ? (
           <GithubActionsAdd detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
         ) : adding?.id === "qodo" ? (

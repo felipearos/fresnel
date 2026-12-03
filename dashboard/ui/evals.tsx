@@ -83,7 +83,7 @@ import { EvalSuggestionsScreen } from "./evals-suggestions";
 import { Quiet } from "./label";
 import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
-import { useEvalInbox, useEvalProposals, useEvalSet, useEvals } from "./use-reads";
+import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
 
 const TONE: Record<ReturnType<typeof runStatus>["tone"], string> = {
   live: "text-status-info",
@@ -330,6 +330,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
   onOpenTab: (tab: EvalsTab) => void;
   highlighted: boolean;
 }) {
+  const tf = useTimeFormat();
   const stop = useCommand("/api/evals/stop");
   const [notice, setNotice] = useState<React.ReactNode>(null);
   const status = runStatus(run);
@@ -359,7 +360,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
             <CollapsibleTrigger className="text-left text-sm font-medium hover:underline">{sourceLabel(run)}</CollapsibleTrigger>
             <Badge variant="outline" className="text-[10px]">{run.kind}</Badge>
             <span className={cn("text-xs", TONE[status.tone])}>{status.label}</span>
-            <span className="text-xs text-muted-foreground" title={run.startedAt}>{run.startedAt.slice(0, 16).replace("T", " ")}</span>
+            <span className="text-xs text-muted-foreground" title={tf.stamp(run.startedAt)}>{tf.dayTime(run.startedAt)}</span>
             <span className="text-xs text-muted-foreground">{run.arms.map((arm) => arm.name).join(" · ")}</span>
             {run.running && (
               <Button variant="outline" size="xs" className="ml-auto" disabled={stop.disabled || stop.pending} title={stop.why ?? "Kills the current trial; starting the same plan again resumes the run."} onClick={() => void stopRun()}>
@@ -442,7 +443,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
             )}
             {run.noise != null && (
               <Fold title="Against the noise floor" status={run.noise.state} statusClass={run.noise.state === "fresh" ? "text-status-good" : "text-status-warn"}>
-                <p className={cn("text-xs", run.noise.state === "fresh" ? "text-muted-foreground" : "text-status-warn")}>{noiseStatusLabel(run.noise, true)}</p>
+                <p className={cn("text-xs", run.noise.state === "fresh" ? "text-muted-foreground" : "text-status-warn")}>{noiseStatusLabel(run.noise, true, tf.date)}</p>
                 {run.noise.gaps.length > 0 && (
                   <ul className="space-y-0.5 text-xs tabular-nums">
                     {run.noise.gaps.map((gap) => <li key={`${gap.arm}-${gap.vs}`}>{armGapLabel(gap)}</li>)}

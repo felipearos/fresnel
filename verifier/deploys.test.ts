@@ -1,14 +1,24 @@
 // @vitest-environment node
 /**
- * The verifier's deploy adapters: Vercel (felipearos/ralph#563) and GitHub
- * Deployments (#564). The earliest successful production deploy at or after
+ * The verifier's deploy adapters: Vercel (felipearos/ralph#563), GitHub
+ * Deployments (#564) and Netlify (#164). The earliest successful production deploy at or after
  * the merge that contains the merge commit is when it landed; every way the
  * vendor or the history read can fail is `unavailable`, never a throw.
  */
 import { describe, expect, it } from "vitest";
 
 import type { Fetch } from "./credentials";
-import { DEPLOY_PAGE, GITHUB_DEPLOY_PAGES, ghContains, githubLandedDeploy, vercelLandedDeploy, type Contains, type Gh } from "./deploys";
+import {
+  DEPLOY_PAGE,
+  GITHUB_DEPLOY_PAGES,
+  NETLIFY_DEPLOY_PAGES,
+  ghContains,
+  githubLandedDeploy,
+  netlifyLandedDeploy,
+  vercelLandedDeploy,
+  type Contains,
+  type Gh,
+} from "./deploys";
 
 const MERGED_AT = "2026-10-29T10:00:00.000Z";
 const T = Date.parse(MERGED_AT);
@@ -106,6 +116,136 @@ describe("vercelLandedDeploy", () => {
     const bySlug = vendor({ deployments: [] });
     await vercelLandedDeploy({ ...DEPLOY, team: "example" }, "tok", bySlug.fetcher, history([]))("merge", MERGED_AT);
     expect(bySlug.urls[0]).toMatch(/&slug=example(&|$)/);
+  });
+});
+
+const netlifyDeploy = (id: string, sha: string | null, at: number, extra: Record<string, unknown> = {}) => ({
+  id,
+  commit_ref: sha,
+  context: "production",
+  ssl_url: `https://${id}--acme-web.netlify.app`,
+  created_at: new Date(at - MIN).toISOString(),
+  published_at: new Date(at).toISOString(),
+  ...extra,
+});
+
+/** Netlify's pages, served in turn; past the last, an empty page. */
+function netlifyPages(pages: unknown[][]): { fetcher: Fetch; urls: string[]; headers: Record<string, string>[] } {
+  const urls: string[] = [];
+  const headers: Record<string, string>[] = [];
+  const fetcher: Fetch = async (url, init) => {
+    urls.push(url);
+    headers.push((init?.headers ?? {}) as Record<string, string>);
+    return new Response(JSON.stringify(pages[urls.length - 1] ?? []), { status: 200 });
+  };
+  return { fetcher, urls, headers };
+}
+
+const NETLIFY = { source: "netlify" as const, site: "acme-web.netlify.app" };
+
+describe("netlifyLandedDeploy", () => {
+  it("lands on a deploy of the merge commit, asking for ready production deploys of the encoded site", async () => {
+    const { fetcher, urls, headers } = netlifyPages([[netlifyDeploy("n1", "merge", T + 5 * MIN)]]);
+    const result = await netlifyLandedDeploy({ source: "netlify", site: "acme/web" }, "tok", fetcher, history([]))("merge", MERGED_AT);
+    expect(result).toEqual({ kind: "landed", id: "n1", url: "https://n1--acme-web.netlify.app", deployedAt: new Date(T + 5 * MIN).toISOString() });
+    expect(urls).toEqual([`https://api.netlify.com/api/v1/sites/acme%2Fweb/deploys?production=true&state=ready&per_page=${DEPLOY_PAGE}&page=1`]);
+    expect(headers[0]).toMatchObject({ Authorization: "Bearer tok", Accept: "application/json" });
+  });
+
+  it("chooses the earliest containing deploy by when it was published, linking the deploy itself over the site", async () => {
+    const { fetcher } = netlifyPages([
+      [
+        netlifyDeploy("late", "later2", T + 30 * MIN),
+        netlifyDeploy("unrelated", "other", T + 2 * MIN),
+        // Built long before it was published: `created_at` is not when it went live.
+        netlifyDeploy("early", "later1", T + 11 * MIN, { created_at: new Date(T - 60 * MIN).toISOString(), deploy_ssl_url: "https://early--acme-web.netlify.app" }),
+        netlifyDeploy("bare", "later2", T + 40 * MIN, { ssl_url: null, url: "http://acme-web.netlify.app" }),
+      ],
+    ]);
+    const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history(["later1", "later2"]))("merge", MERGED_AT);
+    expect(result).toEqual({ kind: "landed", id: "early", url: "https://early--acme-web.netlify.app", deployedAt: new Date(T + 11 * MIN).toISOString() });
+    // Neither link: the site's main URL, then its plain one.
+    const site = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[netlifyDeploy("s1", "merge", T + MIN)]]).fetcher, history([]))("merge", MERGED_AT);
+    expect(site).toMatchObject({ url: "https://s1--acme-web.netlify.app" });
+    const plain = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[netlifyDeploy("p1", "merge", T + MIN, { ssl_url: null, url: "http://p1.example.org" })]]).fetcher, history([]))("merge", MERGED_AT);
+    expect(plain).toMatchObject({ url: "http://p1.example.org" });
+  });
+
+  it("is pending while the only deploy carrying the merge is unpublished, and lands on a later published one", async () => {
+    // Auto-publishing locked: a ready production deploy waits with no published_at, and is not live.
+    const unpublished = netlifyDeploy("locked", "merge", T + 5 * MIN, { published_at: null });
+    const waiting = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[unpublished]]).fetcher, history([]))("merge", MERGED_AT);
+    expect(waiting).toEqual({ kind: "pending", why: expect.stringContaining("published since") });
+    const published = netlifyDeploy("live", "later", T + 20 * MIN);
+    const landed = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([[published, unpublished]]).fetcher, history(["later"]))("merge", MERGED_AT);
+    expect(landed).toMatchObject({ kind: "landed", id: "live", deployedAt: new Date(T + 20 * MIN).toISOString() });
+  });
+
+  it("skips a deploy with no commit_ref, a non-production context and one before the merge; then it is pending", async () => {
+    const { fetcher } = netlifyPages([
+      [
+        netlifyDeploy("cli", null, T + MIN),
+        netlifyDeploy("preview", "merge", T + 2 * MIN, { context: "deploy-preview" }),
+        netlifyDeploy("before", "merge", T - MIN),
+        netlifyDeploy("other", "other", T + 3 * MIN),
+      ],
+    ]);
+    const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history([]))("merge", MERGED_AT);
+    expect(result).toEqual({ kind: "pending", why: expect.stringContaining("acme-web.netlify.app") });
+    expect(result.kind === "pending" && result.why).toContain("merge");
+  });
+
+  it("is unavailable on a 401 or 500, with the status and the site", async () => {
+    for (const status of [401, 500]) {
+      const result = await netlifyLandedDeploy(NETLIFY, "tok", vendor("nope", status).fetcher, history([]))("merge", MERGED_AT);
+      expect(result).toEqual({ kind: "unavailable", why: `Netlify answered ${status} listing deploys of acme-web.netlify.app` });
+    }
+  });
+
+  it("is unavailable when fetch throws", async () => {
+    const fetcher: Fetch = async () => { throw new TypeError("fetch failed"); };
+    const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history([]))("merge", MERGED_AT);
+    expect(result).toEqual({ kind: "unavailable", why: expect.stringContaining("fetch failed") });
+  });
+
+  it("is unavailable on a body that is not JSON or not an array", async () => {
+    for (const body of ["<html>", { deploys: [] }]) {
+      const result = await netlifyLandedDeploy(NETLIFY, "tok", vendor(body).fetcher, history([]))("merge", MERGED_AT);
+      expect(result.kind).toBe("unavailable");
+    }
+  });
+
+  it("is unavailable when contains cannot tell, or throws, for a candidate", async () => {
+    const page = [netlifyDeploy("n1", "later", T + MIN)];
+    const unsure = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([page]).fetcher, async () => null)("merge", MERGED_AT);
+    expect(unsure).toEqual({ kind: "unavailable", why: expect.stringContaining("n1") });
+    const broken: Contains = async () => { throw new Error("git failed"); };
+    const thrown = await netlifyLandedDeploy(NETLIFY, "tok", netlifyPages([page]).fetcher, broken)("merge", MERGED_AT);
+    expect(thrown.kind).toBe("unavailable");
+  });
+
+  it("reads a second page when the first is full and all newer than the merge", async () => {
+    const full = Array.from({ length: DEPLOY_PAGE }, (_, i) => netlifyDeploy(`new${i}`, `new${i}`, T + (100 - i) * MIN));
+    const { fetcher, urls } = netlifyPages([full, [netlifyDeploy("first", "landed", T + MIN), netlifyDeploy("old", "old", T - MIN)]]);
+    const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history(["landed", ...full.map((d) => d.commit_ref as string)]))("merge", MERGED_AT);
+    expect(result).toMatchObject({ kind: "landed", id: "first" });
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toMatch(/&page=2$/);
+  });
+
+  it("stops at a page reaching back past the merge", async () => {
+    const full = Array.from({ length: DEPLOY_PAGE }, (_, i) => netlifyDeploy(`d${i}`, `d${i}`, T + (10 - i) * MIN));
+    const { fetcher, urls } = netlifyPages([full, full]);
+    await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history([]))("merge", MERGED_AT);
+    expect(urls).toHaveLength(1);
+  });
+
+  it("is unavailable when the walk hits its page cap with nothing older than the merge", async () => {
+    const full = Array.from({ length: DEPLOY_PAGE }, (_, i) => netlifyDeploy(`d${i}`, "merge", T + (1000 - i) * MIN));
+    const { fetcher, urls } = netlifyPages(Array.from({ length: NETLIFY_DEPLOY_PAGES + 1 }, () => full));
+    const result = await netlifyLandedDeploy(NETLIFY, "tok", fetcher, history([]))("merge", MERGED_AT);
+    expect(result).toEqual({ kind: "unavailable", why: expect.stringContaining(`more than ${NETLIFY_DEPLOY_PAGES * DEPLOY_PAGE} Netlify deploys`) });
+    expect(urls).toHaveLength(NETLIFY_DEPLOY_PAGES);
   });
 });
 

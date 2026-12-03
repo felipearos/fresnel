@@ -188,7 +188,7 @@ export function badDayFacts(seed: number, elapsed: number, commands: readonly De
 
   const project: ProjectView = { id: BAD_DAY_ID, path: `/home/demo/${BAD_DAY_ID}`, addedAt: stamp(-30 * DAY_MS), source: "local" };
   const setup: ProjectSetupView = { project: BAD_DAY_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
-  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
+  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
   return {
     facts: { project, snapshot, controls, setup, sleep, ciStore: ciStoreOf(until, stamp, nowMs), notifications, sentinel: null },
     history,
@@ -581,7 +581,7 @@ function ciStoreOf(elapsed: number, stamp: (simMs: number) => string, nowMs: num
     },
     main: { state: "red", since: stamp(MAIN_RED_SINCE), build: newest.number },
     leases: {},
-    retries: { day: new Date(nowMs).toISOString().slice(0, 10), count: 0, byCase: {} },
+    retries: { day: new Date(nowMs).toISOString().slice(0, 10), count: 0, byCase: {} }, // time-format: utc-day key — the retry ledger's UTC day key
     reverts: {},
     metrics: {},
     backfill: null,

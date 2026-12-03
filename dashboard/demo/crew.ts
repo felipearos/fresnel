@@ -587,7 +587,7 @@ function pullStateAt(ticket: Ticket, at: number): PullState | null {
   return "testing";
 }
 
-const utcDay = (iso: string): string => iso.slice(0, 10);
+const utcDay = (iso: string): string => iso.slice(0, 10); // time-format: utc-day key — simulated data keyed by UTC day, never shown
 /** When the verifier finishes a merge's check-in at `hours` after its deploy: the minute of work the loop shows, then its result. */
 
 /**
@@ -1195,7 +1195,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     snapshot,
     controls: Object.fromEntries(roster.map(({ name }) => [name, idleControls(name, runOf(name))])),
     setup: { project: spec.id, status: "ready", baseBranch: base, pr: null },
-    sleep: { asleep: false, since: null, why: null, by: null, problem: null },
+    sleep: { asleep: false, since: null, why: null, by: null, until: null, problem: null },
     ciStore: spec.doctor === null ? null : ciStoreOf(spec, spec.doctor, sim, elapsed, stamp, nowMs),
     notifications,
     sentinel,

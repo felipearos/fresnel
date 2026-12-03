@@ -26,6 +26,9 @@ const view = (agents: ModelUpdateAgentView[]): ModelUpdatesView => ({
   agents,
 });
 
+// A stub for the page's `tf.date`: the model only routes a snooze's end through it.
+const DAY = (iso: string): string => `day ${iso}`;
+
 describe("the model-update panel", () => {
   it("asks about outdated blocks, lists the quiet ones with why, and leaves current ones out", () => {
     const panel = updatePanel(
@@ -36,6 +39,7 @@ describe("the model-update panel", () => {
         agent({ block: "medi", policy: "pinned", ask: false }),
       ]),
       NOW,
+      DAY,
     );
     expect(panel.asking.map((card) => [card.name, card.kind, card.targets])).toEqual([
       ["testo", "agent", ["claude-opus-5-5"]],
@@ -45,10 +49,10 @@ describe("the model-update panel", () => {
   });
 
   it("says why a block is quiet", () => {
-    expect(quietReason(agent({ policy: "auto", ask: false }), NOW)).toBe("updates itself at its next start");
-    expect(quietReason(agent({ snoozedUntil: "2026-11-25T12:00:00.000Z", ask: false }), NOW)).toBe("snoozed until 2026-11-25");
-    expect(quietReason(agent({ skip: ["claude-opus-5-5"], ask: false }), NOW)).toBe("skipped claude-opus-5-5");
-    expect(quietReason(agent({ policy: "pinned", malformed: true, ask: false }), NOW)).toMatch(/could not be read/);
+    expect(quietReason(agent({ policy: "auto", ask: false }), NOW, DAY)).toBe("updates itself at its next start");
+    expect(quietReason(agent({ snoozedUntil: "2026-11-25T12:00:00.000Z", ask: false }), NOW, DAY)).toBe("snoozed until day 2026-11-25T12:00:00.000Z");
+    expect(quietReason(agent({ skip: ["claude-opus-5-5"], ask: false }), NOW, DAY)).toBe("skipped claude-opus-5-5");
+    expect(quietReason(agent({ policy: "pinned", malformed: true, ask: false }), NOW, DAY)).toMatch(/could not be read/);
   });
 
   it("names the file's default and a project default apart from a loop", () => {
@@ -70,9 +74,9 @@ describe("the model-update panel", () => {
       changes: Array.from({ length: changes }, () => ({ project: "loggd", block: "testo", stage: "orchestrator", from: "a", to: "b" })),
       agent: agent({ snoozedUntil: "2026-11-25T12:00:00.000Z" }),
     });
-    expect(answerMessage(result("update", 2))).toBe("testo: moved 2 stages. It runs the new model from its next start.");
-    expect(answerMessage(result("snooze", 0))).toBe("testo: asked again after 2026-11-25.");
-    expect(answerMessage(result("auto", 1))).toBe("testo: moves to the latest model by itself at every start; moved 1 stage now.");
+    expect(answerMessage(result("update", 2), DAY)).toBe("testo: moved 2 stages. It runs the new model from its next start.");
+    expect(answerMessage(result("snooze", 0), DAY)).toBe("testo: asked again after day 2026-11-25T12:00:00.000Z.");
+    expect(answerMessage(result("auto", 1), DAY)).toBe("testo: moves to the latest model by itself at every start; moved 1 stage now.");
   });
 });
 

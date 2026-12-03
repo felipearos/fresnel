@@ -55,9 +55,10 @@ function ZoneClock({ zone, now, label }: { zone: string; now: Date; label: strin
   );
 }
 
+/** The Factory's General page: what is set once for this machine. */
 export function HostSettings() {
   return (
-    <section className="space-y-6" aria-label="Settings">
+    <section className="space-y-8" aria-label="General">
       <TimeZoneSection />
     </section>
   );

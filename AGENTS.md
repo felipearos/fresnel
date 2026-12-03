@@ -89,8 +89,9 @@ folder by what it does; tests sit beside their sources.
   `journal-cache.ts`, the observer's on-disk journal cache keyed on the
   resolved commit, so one read per commit serves every worktree's observer.
 - `reporter/` — the `Reporter` interface the sentinel (#678) reads error
-  reporters through (Sentry today), shaped like `tracker/`: its in-memory fake,
-  shared contract suite and the Sentry adapter, tested over an emulated API.
+  reporters through (Sentry and PostHog, #163), shaped like `tracker/`: its in-memory fake,
+  shared contract suite and the Sentry and PostHog adapters, each tested over
+  an emulated API.
 - `secrets/` — the `SecretSource` interface every named-secret read goes
   through (value, absent or unread; #759): the Doppler, dotenv-file (#49),
   1Password (`onepassword.ts`, #166) and environment sources, its in-memory
@@ -99,7 +100,8 @@ folder by what it does; tests sit beside their sources.
   project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/` —
   each role's own gate, stores and rails.
-- `plugins/` — the plugin host and `plugin-doctor.ts`.
+- `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
+  `discord` (#165) notify plugins, which can be on together.
 - `automations/` — `automations.ts` (scheduled loop actions and agent
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and
@@ -109,7 +111,7 @@ folder by what it does; tests sit beside their sources.
   read-only CLI that says whether each is connected on this host and as whom,
   never a token's value. The dashboard's Connectors page reads it (#159).
   `connectors/store.ts` is the host connector store (#160, #162): a
-  Connector's tokens (Sentry, Vercel, Buildkite, and Slack's settings) kept
+  Connector's tokens (Sentry, PostHog, Vercel, Netlify, Buildkite, Slack's settings and Discord's webhook) kept
   in `~/.config/ralph/connectors/<project>/` (mode 0600), tested, saved and
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
@@ -120,7 +122,9 @@ folder by what it does; tests sit beside their sources.
   factory in the browser (`bun run dashboard:demo`, `bun run demo:build`; its
   `kitchen-sink` project, `demo/showcase.ts`, holds every state the page
   draws, so a new state gets its example there), and
-  `dashboard/site/` the public landing page that links to it (static Vite +
+  `dashboard/site/` the public landing page that links to it, with the
+  install guide at `/docs` (`src/docs.tsx`, which restates the README's
+  install steps; static Vite +
   React, Linear-style components from the Better Design registry; its README
   says how to build and deploy it).
   `lineup/` is the lineup editor for `models/models.json`.

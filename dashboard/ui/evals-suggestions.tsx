@@ -20,9 +20,10 @@ import type { EvalSuggestionView } from "../contracts";
 import { missingLine, suggestionAddForm, suggestionLabel } from "./evals-model";
 import { AddCaseCard } from "./evals-set";
 import { Quiet } from "./label";
-import { useEvalSuggestions } from "./use-reads";
+import { useEvalSuggestions, useTimeFormat } from "./use-reads";
 
 function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSuggestionView; onChanged: () => void; onAdded: (line: string) => void }) {
+  const tf = useTimeFormat();
   const [adding, setAdding] = useState(false);
   return (
     <Card className="gap-3 py-4 shadow-none">
@@ -34,7 +35,7 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
               <a href={suggestion.url} target="_blank" rel="noopener noreferrer" className="font-mono underline-offset-2 hover:underline">
                 {suggestionLabel(suggestion)}
               </a>
-              <span>merged {suggestion.mergedAt.slice(0, 10)}</span>
+              <span title={tf.stamp(suggestion.mergedAt)}>merged {tf.date(suggestion.mergedAt)}</span>
               {suggestion.tickets.length > 0 && <span>tickets {suggestion.tickets.map((ticket) => `#${ticket}`).join(", ")}</span>}
               {/* The score only orders the list; the reasons are what the operator judges. */}
               <span title="Ranking score">score {suggestion.score}</span>

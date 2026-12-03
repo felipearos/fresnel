@@ -1,10 +1,11 @@
 /**
- * Claude accounts, on the project's Settings page, in two tabs. **Agents**:
- * which account the project and each agent runs on and what happens when
- * that account is out of usage, with an alert for a spent account agents
- * wait on. **Accounts**: the accounts this machine has, registered and
- * found, adding, logging in, retrying and removing them. It opens on
- * Accounts while none is registered, since nothing can be assigned before.
+ * Claude accounts, in the two Settings scopes they belong to. **Agents**, on
+ * a project's Agents page: which account the project and each agent runs on
+ * and what happens when that account is out of usage, with an alert for a
+ * spent account agents wait on; each row says whether it follows the Factory
+ * (the machine login), the project, or sets its own. **Accounts**, in the
+ * Factory's Settings: the accounts this machine has, registered and found,
+ * adding, logging in, retrying and removing them.
  *
  * Every change goes through `POST /api/claude-accounts`, which runs the
  * harness's `runners/claude-account.ts`; the agents pick a change up before their
@@ -13,7 +14,8 @@
  * Local only, like the route: the accounts live on this machine.
  */
 import { useEffect, useRef, useState } from "react";
-import { Clock, Copy, KeyRound, LoaderCircle, Plus, RotateCcw, SquareTerminal, Undo2 } from "lucide-react";
+import { Link as RouterLink } from "@tanstack/react-router";
+import { Bot, Clock, Copy, KeyRound, Layers, LoaderCircle, Pencil, Plus, RotateCcw, SquareTerminal, Undo2 } from "lucide-react";
 
 import {
   CLAUDE_ACCOUNT_NAME_PATTERN,
@@ -29,7 +31,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
@@ -55,23 +56,25 @@ import {
   requestFromForm,
   restoreRequest,
   savedLine,
-  sourceLabel,
+  sourceTag,
   spentAlerts,
   timeLeft,
   unregistered,
   waitingOn,
   type RowForm,
+  type SourceTag,
   type SpentAlert,
 } from "./claude-accounts-model";
 import { Dot, TONE_TEXT } from "./shell-parts";
-import { useClaudeAccounts } from "./use-reads";
+import { useClaudeAccounts, useTimeFormat } from "./use-reads";
 
 const PATH = "/api/claude-accounts";
 /** How long a "Saved" line and its Undo stay on a row. */
 const SAVED_MS = 8_000;
 
 type Said = { ok: boolean; text: string } | null;
-type Tab = "agents" | "accounts";
+/** Which half a page shows: a project's agents, or the machine's accounts. */
+type Show = "agents" | "accounts";
 
 /** Send one change and settle it to a line to show; the read is refreshed whatever the answer. */
 function useAccountsCommand(project: string, refresh: () => void) {
@@ -105,31 +108,32 @@ function SaidLine({ said }: { said: Said }) {
   return <span className={cn("text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</span>;
 }
 
-/** A count beside a tab's name; nothing at zero. */
-const TabCount = ({ count }: { count: number }) =>
-  count <= 0 ? null : <span className="ml-1.5 rounded-full bg-status-warn/20 px-1.5 text-[10px] text-status-warn tabular-nums">{count}</span>;
+/** The Factory's Accounts page, where an account is registered: what "add one" leads to from a project. */
+function AccountsLink({ children }: { children: React.ReactNode }) {
+  return (
+    <Button size="sm" variant="outline" asChild>
+      <RouterLink to="/settings/$section" params={{ section: "accounts" }}>
+        {children}
+      </RouterLink>
+    </Button>
+  );
+}
 
-export function ClaudeAccounts({ project, id, className }: { project: string; id?: string; className?: string }) {
+export function ClaudeAccounts({ project, show, className }: { project: string; show: Show; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
-  const [picked, setPicked] = useState<Tab | null>(null);
-  // The tab a first visit opens on, fixed at the first read: registering the first account must not move the operator off Accounts mid-setup.
-  const opening = useRef<Tab | null>(null);
   // Loading, the remote page (which reads nothing), or a server without the route.
   if (read.state === "loading") return null;
   if (read.state === "error" && read.status === 404) return null;
   // A failed poll after a good one keeps the last answer.
   const view: ClaudeAccountsView | null = read.data;
   const now = Date.now();
-  // Nothing can be assigned before an account exists, so a first visit opens on Accounts.
-  if (opening.current === null && view !== null && view.problem === null) opening.current = view.accounts.length === 0 ? "accounts" : "agents";
-  const tab: Tab = picked ?? opening.current ?? "agents";
+  const agents = show === "agents";
   return (
     <FormSection
-      id={id}
       className={className}
-      title="Claude accounts"
-      blurb="Which Claude login each agent runs on."
-      icon={KeyRound}
+      title={agents ? "Accounts per agent" : "Registered accounts"}
+      blurb={agents ? "Unset rows follow the project; the project follows the Factory's machine login." : "Registered here, usable by every project's agents."}
+      icon={agents ? Bot : KeyRound}
       help="The accounts live on this machine. A change applies at each agent's next iteration: nothing is committed and no agent restarts."
     >
       <div className="space-y-3" aria-label="Claude accounts">
@@ -147,24 +151,19 @@ export function ClaudeAccounts({ project, id, className }: { project: string; id
                 ))}
               </ul>
             )}
-            <Tabs value={tab} onValueChange={(next) => setPicked(next as Tab)} className="gap-3">
-              <TabsList variant="line" className="h-auto justify-start gap-1 p-0" aria-label="Claude accounts screen">
-                <TabsTrigger value="agents" className="h-7 flex-none px-2.5">
-                  Agents
-                </TabsTrigger>
-                <TabsTrigger value="accounts" className="h-7 flex-none px-2.5">
-                  Accounts
-                  <TabCount count={attentionCount(view.accounts, now)} />
-                </TabsTrigger>
-              </TabsList>
-              <TabsContent value="agents" className="space-y-3">
-                <Alerts project={project} view={view} now={now} refresh={refresh} onOpenAccounts={() => setPicked("accounts")} />
-                <Assignments project={project} view={view} now={now} refresh={refresh} onOpenAccounts={() => setPicked("accounts")} />
-              </TabsContent>
-              <TabsContent value="accounts">
+            {agents ? (
+              <div className="space-y-3">
+                <Alerts project={project} view={view} now={now} refresh={refresh} />
+                <Assignments project={project} view={view} now={now} refresh={refresh} />
+              </div>
+            ) : (
+              <>
+                {attentionCount(view.accounts, now) > 0 && (
+                  <p className={cn("text-xs", TONE_TEXT.warn)}>{attentionCount(view.accounts, now)} account(s) need attention.</p>
+                )}
                 <Accounts project={project} view={view} now={now} refresh={refresh} />
-              </TabsContent>
-            </Tabs>
+              </>
+            )}
           </>
         )}
       </div>
@@ -172,22 +171,40 @@ export function ClaudeAccounts({ project, id, className }: { project: string; id
   );
 }
 
+const TAG_CLASS: Record<SourceTag["kind"], string> = {
+  factory: "border-factory/50 text-factory-wait",
+  project: "border-border text-muted-foreground",
+  own: "border-status-warn/50 text-status-warn",
+  config: "border-border text-muted-foreground",
+};
+
+/** Where a row's account comes from: the Factory, the project, or set on the row itself. */
+function SourceBadge({ tag }: { tag: SourceTag }) {
+  const Icon = tag.kind === "own" ? Pencil : Layers;
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[11px] whitespace-nowrap", TAG_CLASS[tag.kind])}>
+      <Icon aria-hidden className="size-3" />
+      {tag.label}
+    </span>
+  );
+}
+
 /* ------------------------------------------------------------ agents tab */
 
 /** A spent account agents wait on, where the operator assigns accounts, with the fix beside it. */
-function Alerts({ project, view, now, refresh, onOpenAccounts }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void; onOpenAccounts: () => void }) {
+function Alerts({ project, view, now, refresh }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void }) {
   const alerts = spentAlerts(view, now);
   if (alerts.length === 0) return null;
   return (
     <div className="space-y-2">
       {alerts.map((alert) => (
-        <SpentAlertCard key={alert.account} project={project} alert={alert} now={now} refresh={refresh} onOpenAccounts={onOpenAccounts} />
+        <SpentAlertCard key={alert.account} project={project} alert={alert} now={now} refresh={refresh} />
       ))}
     </div>
   );
 }
 
-function SpentAlertCard({ project, alert, now, refresh, onOpenAccounts }: { project: string; alert: SpentAlert; now: number; refresh: () => void; onOpenAccounts: () => void }) {
+function SpentAlertCard({ project, alert, now, refresh }: { project: string; alert: SpentAlert; now: number; refresh: () => void }) {
   const command = useAccountsCommand(project, refresh);
   const [said, setSaid] = useState<Said>(null);
   const busy = command.disabled || command.pending;
@@ -217,9 +234,7 @@ function SpentAlertCard({ project, alert, now, refresh, onOpenAccounts }: { proj
             {command.pending ? "Switching…" : `Switch ${alert.loops.length === 1 ? "it" : "them"} to ${alert.switchTo}`}
           </Button>
         ) : (
-          <Button size="sm" variant="outline" onClick={onOpenAccounts}>
-            No other account is free: add one
-          </Button>
+          <AccountsLink>No other account is free: add one</AccountsLink>
         )}
         <Button
           size="sm"
@@ -237,15 +252,15 @@ function SpentAlertCard({ project, alert, now, refresh, onOpenAccounts }: { proj
   );
 }
 
-function Assignments({ project, view, now, refresh, onOpenAccounts }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void; onOpenAccounts: () => void }) {
+function Assignments({ project, view, now, refresh }: { project: string; view: ClaudeAccountsView; now: number; refresh: () => void }) {
   if (view.accounts.length === 0) {
     return (
       <div className="space-y-2 text-xs text-muted-foreground">
-        <p>Every agent runs on the machine login. Add an account to run agents on another one.</p>
-        <Button size="sm" variant="outline" onClick={onOpenAccounts}>
+        <p>Every agent runs on the Factory's machine login. Register an account in Factory settings to run agents on another one.</p>
+        <AccountsLink>
           <Plus className="size-3.5" />
           Add an account
-        </Button>
+        </AccountsLink>
       </div>
     );
   }
@@ -288,6 +303,7 @@ function AssignmentRow({
   now: number;
   refresh: () => void;
 }) {
+  const tf = useTimeFormat();
   const accounts = view.accounts;
   const initial = formFromTarget(state, loop, own, accounts);
   const [form, setForm] = useState<RowForm>(initial);
@@ -339,8 +355,8 @@ function AssignmentRow({
     setSaid(answer !== null && answer.ok ? { ok: true, text: "Undone" } : answer);
   };
   const picked = isPicked(form);
-  // A short local time: the full one is the line's title, and the Accounts tab says how long is left.
-  const current = state === null ? null : choiceLine(state.choice, (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  // A short time in the global zone: the full one is the line's title, and the Accounts tab says how long is left.
+  const current = state === null ? null : choiceLine(state.choice, (iso) => tf.time(iso));
   const disabled = command.disabled || command.pending;
   const options = accountOptions(accounts, loop, { project: view.project, self: state, detected: view.detected, now });
   return (
@@ -368,7 +384,11 @@ function AssignmentRow({
               ))}
             </SelectContent>
           </Select>
-          {state !== null && <div className="mt-0.5 text-xs text-muted-foreground">{sourceLabel(state.source, loop)}</div>}
+          {state !== null && (
+            <div className="mt-1">
+              <SourceBadge tag={sourceTag(state.source, loop)} />
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span>If out of usage:</span>
@@ -495,6 +515,7 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
 }
 
 function AccountRow({ project, account, view, now, refresh }: { project: string; account: ClaudeAccountView; view: ClaudeAccountsView; now: number; refresh: () => void }) {
+  const tf = useTimeFormat();
   const command = useAccountsCommand(project, refresh);
   const [said, setSaid] = useState<Said>(null);
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -587,7 +608,7 @@ function AccountRow({ project, account, view, now, refresh }: { project: string;
                 Out of usage · resets in {timeLeft(account.limitedUntil!, now)}
               </span>
               <div className="text-muted-foreground">
-                {new Date(account.limitedUntil!).toLocaleString()}
+                {tf.stamp(account.limitedUntil!)}
                 {waiting.length > 0 && ` · ${waiting.join(", ")} waiting`}
               </div>
             </div>

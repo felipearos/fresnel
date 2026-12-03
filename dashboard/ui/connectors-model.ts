@@ -24,6 +24,8 @@ export interface ConnectorSlotSection {
   title: string;
   /** How many of the Slot's Connectors are connected. */
   connected: number;
+  /** Whether more than one may be on at once (chat only), so the page says so beside the count. */
+  several: boolean;
   rows: ConnectorRow[];
 }
 
@@ -56,7 +58,7 @@ export function connectorsPage(view: ConnectorsView): ConnectorsPage {
           detail: connector.detail,
         }),
       );
-      return { id: slot.id, title: slot.title, connected: rows.filter((row) => row.tone === "good").length, rows };
+      return { id: slot.id, title: slot.title, several: slot.several, connected: rows.filter((row) => row.tone === "good").length, rows };
     });
   return { slots, problems: view.problems, empty: slots.length === 0 };
 }

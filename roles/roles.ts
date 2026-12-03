@@ -895,12 +895,14 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // the gate reads deploys and Sentry, and a model turn reading production
     // pages is never handed a token. A `github-deployments` source reads
     // through gh's own credential, so the Vercel token is asked only of a
-    // `vercel` source (`checkVerifierCredentials` in `loop/preflight.ts`).
+    // `vercel` source and the Netlify token only of a `netlify` source
+    // (`checkVerifierCredentials` in `loop/preflight.ts`).
     secrets: {
       manager: false,
       named: [
         { name: "RALPH_VERIFIER_SENTRY_TOKEN", check: "verifier/credentials.ts --check-token sentry", targets: ["gate"] },
         { name: "RALPH_VERIFIER_VERCEL_TOKEN", check: "verifier/credentials.ts --check-token vercel", targets: ["gate"] },
+        { name: "RALPH_VERIFIER_NETLIFY_TOKEN", check: "verifier/credentials.ts --check-token netlify", targets: ["gate"] },
       ],
     },
     // `frontier-prerequisites` drops because it takes nothing off the
@@ -958,12 +960,17 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     phaseTicketProbe: false,
     // No application environment: the sentinel touches no application code
     // and runs no gate, so there is nothing for the project's secrets manager
-    // to inject. Its reporter token is a named secret, `gate`-only: the gate
-    // reads Sentry and stores the evidence, and a model turn reading
-    // production stack frames is never handed a token.
+    // to inject. Its reporter tokens are named secrets, `gate`-only: the gate
+    // reads Sentry or PostHog (#163) and stores the evidence, and a model
+    // turn reading production stack frames is never handed a token. Each
+    // check refuses the token of a reporter the project does not read, so
+    // only the configured kind's token reaches the gate.
     secrets: {
       manager: false,
-      named: [{ name: "RALPH_SENTINEL_SENTRY_TOKEN", check: "sentinel/credentials.ts --check-token sentry", targets: ["gate"] }],
+      named: [
+        { name: "RALPH_SENTINEL_SENTRY_TOKEN", check: "sentinel/credentials.ts --check-token sentry", targets: ["gate"] },
+        { name: "RALPH_SENTINEL_POSTHOG_TOKEN", check: "sentinel/credentials.ts --check-token posthog", targets: ["gate"] },
+      ],
     },
     // The verifier's checks, for the verifier's reasons: it takes nothing off
     // the frontier and never reads why a CI check is red. Its tickets carry

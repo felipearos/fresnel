@@ -777,25 +777,37 @@ const isOnePasswordName = (value: string): boolean =>
 
 /**
  * The shape of a Connectors edit (`POST /api/settings/connector`, #161), and
- * only the shape: exactly one of `tracker` (null, or a block object) and
- * `secrets` (a runner with its own string keys). Whether the block is a valid
+ * only the shape: exactly one of `tracker` (null, or a block object),
+ * `secrets` (a runner with its own string keys), or the `slack`, `discord`
+ * and `qodo` booleans. Whether the block is a valid
  * tracker is `project-config`'s to say, as a `refused` result in its words.
  */
 export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
-  if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker', 'secrets', 'slack' and 'qodo'");
+  if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker', 'secrets', 'slack', 'discord', 'qodo' and 'verifierDeploy'");
   const keys = Object.keys(raw).filter((key) => key !== "from");
-  if (keys.length !== 1 || !["tracker", "secrets", "slack", "qodo"].includes(keys[0]!)) {
-    throw invalid("send exactly one of 'tracker', 'secrets', 'slack' and 'qodo', and nothing else");
+  if (keys.length !== 1 || !["tracker", "secrets", "slack", "discord", "qodo", "verifierDeploy"].includes(keys[0]!)) {
+    throw invalid("send exactly one of 'tracker', 'secrets', 'slack', 'discord', 'qodo' and 'verifierDeploy', and nothing else");
   }
   // `from` names the Connector a disconnect means, so a stale card is refused; only a disconnect carries one.
   const from = raw.from;
-  // Slack and Qodo are a plain on/off: there is no other Connector a stale card could mean.
-  if ("slack" in raw || "qodo" in raw) {
-    const key = "slack" in raw ? "slack" : "qodo";
+  // Slack, Discord and Qodo are a plain on/off: there is no other Connector a stale card could mean.
+  if ("slack" in raw || "discord" in raw || "qodo" in raw) {
+    const key = "slack" in raw ? "slack" : "discord" in raw ? "discord" : "qodo";
     const value = raw[key];
     if (typeof value !== "boolean") throw invalid(`'${key}' must be true or false`);
     if (from !== undefined) throw invalid(`'from' does not go with '${key}'`);
-    return key === "slack" ? { slack: value } : { qodo: value };
+    return key === "slack" ? { slack: value } : key === "discord" ? { discord: value } : { qodo: value };
+  }
+  // Only Netlify's card points the verifier at a deploy source; the store
+  // proved its token against this site first.
+  if ("verifierDeploy" in raw) {
+    const deploy = raw.verifierDeploy;
+    if (!isObject(deploy) || deploy.source !== "netlify") throw invalid("'verifierDeploy' must be an object whose 'source' is 'netlify'");
+    const extra = Object.keys(deploy).filter((key) => key !== "source" && key !== "site");
+    if (extra.length > 0) throw invalid(`unknown key(s) ${extra.map((key) => `'verifierDeploy.${key}'`).join(", ")}`);
+    if (typeof deploy.site !== "string" || deploy.site.trim() === "") throw invalid("'verifierDeploy.site' must name the Netlify site (its id or *.netlify.app name)");
+    if (from !== undefined) throw invalid("'from' does not go with 'verifierDeploy'");
+    return { verifierDeploy: { source: "netlify", site: deploy.site.trim() } };
   }
   if ("tracker" in raw) {
     const tracker = raw.tracker;

@@ -1,8 +1,9 @@
 /**
  * The project rail: every project as a small lettered tile down the left edge
- * of the sidebar, with its health dot and a square per agent, and the All
- * projects floor at the top. It replaces the project switcher's dropdown, so
- * switching, and seeing trouble elsewhere, is one glance and one click.
+ * of the sidebar, with its health dot and a dot per agent (two rows of six at
+ * most), and the All projects floor at the top. It replaces the project
+ * switcher's dropdown, so switching, and seeing trouble elsewhere, is one
+ * glance and one click.
  *
  * A tile's letters are drawn in a soft hue taken from the project's name, the
  * way a label colours its text: the hue tells projects apart, the lightness
@@ -16,8 +17,14 @@ import { type AgentState, agentState } from "./factory-model";
 import { type HealthTone, switcherView, switcherHealth } from "./project-model";
 import { asleepLine, type FormatInstant } from "./project-sleep-model";
 
-/** How many agent squares a tile draws before it says "+n". */
-export const RAIL_AGENTS = 6;
+/** Agent dots in one row under a tile: six fill the tile's width. */
+export const RAIL_AGENTS_PER_ROW = 6;
+
+/**
+ * The dot slots under a tile: two rows of six. Up to this many agents every
+ * one is drawn; past it the last slot is a "+" in place of a dot.
+ */
+export const RAIL_AGENTS = RAIL_AGENTS_PER_ROW * 2;
 
 export interface RailTile {
   id: string;
@@ -29,14 +36,19 @@ export interface RailTile {
   active: boolean;
   /** Null while the project's health has not been read. */
   tone: HealthTone | null;
-  /** One per agent, busiest first, at most `RAIL_AGENTS`. */
+  /**
+   * One per agent, busiest first: all of them up to `RAIL_AGENTS`, else one
+   * fewer, leaving the last slot to the "+".
+   */
   agents: AgentState[];
-  /** Agents past the ones drawn. */
+  /** Agents past the ones drawn; above zero, the tile draws a "+" in the last dot slot. */
   more: number;
+  /** Dot slots in a row (the "+" takes one): fewer than a full row stays one narrow row, more wrap to a second. */
+  columns: number;
   /** Hover text, line by line. */
   lines: string[];
   /** Put to sleep from the page or the CLI: the tile wears a moon in place of its health dot. Null while awake or unread. */
-  asleep: { since: string; why: string | null } | null;
+  asleep: { since: string; why: string | null; until?: string | null } | null;
 }
 
 export interface RailView {
@@ -152,6 +164,8 @@ export function railView({
   onFloor,
   selectedSleep = null,
   formatInstant,
+  timeZone,
+  now,
 }: {
   projects: readonly ProjectView[] | null;
   selected: string;
@@ -161,9 +175,13 @@ export function railView({
   selectedLoops: readonly DashboardLoop[] | null;
   onFloor: boolean;
   /** The selected project's own sleep, from the read its banner polls; health leaves that project out. */
-  selectedSleep?: { since: string; why: string | null } | null;
+  selectedSleep?: { since: string; why: string | null; until?: string | null } | null;
   /** How the moon's "since" reads; injected so a test does not depend on the host's locale. */
-  formatInstant?: FormatInstant;
+  formatInstant: FormatInstant;
+  /** The zone a sleep's wake time reads in: the page's Time zone setting. */
+  timeZone?: string;
+  /** When "in 3 h 20 m" counts from; injected for a test. */
+  now?: Date;
 }): RailView {
   const switcher = switcherView(projects, selected, rest, health);
   const marks = projectMarks(switcher.items.map((item) => item.id));
@@ -176,9 +194,14 @@ export function railView({
         ? (selectedLoops?.map((loop) => agentState(loop)) ?? null)
         : (read?.agents?.map(fromHealth) ?? null);
     const sorted = [...(states ?? [])].sort((a, b) => ORDER[a] - ORDER[b]);
+    // Past the cap, the last slot goes to the "+", so one fewer agent is drawn.
+    const drawn = sorted.length > RAIL_AGENTS ? sorted.slice(0, RAIL_AGENTS - 1) : sorted;
+    const more = sorted.length - drawn.length;
     const tone = item.id === selected ? (states === null ? null : ownTone(states)) : (item.health?.tone ?? null);
     const healthLine = item.id === selected ? null : read === null ? null : switcherHealth(read).label;
-    const asleep = item.id === selected ? selectedSleep : (read?.sleep ?? null);
+    const known = item.id === selected ? selectedSleep : (read?.sleep ?? null);
+    // Past its wake time the next read says awake; the tile need not wait for it.
+    const asleep = known !== null && known.until != null && Date.parse(known.until) <= (now ?? new Date()).getTime() ? null : known;
     const tile: RailTile = {
       id: item.id,
       mark: marks.get(item.id)!,
@@ -186,11 +209,12 @@ export function railView({
       href: item.href,
       active: item.active && !onFloor,
       tone,
-      agents: sorted.slice(0, RAIL_AGENTS),
-      more: Math.max(sorted.length - RAIL_AGENTS, 0),
+      agents: drawn,
+      more,
+      columns: Math.min(drawn.length + (more > 0 ? 1 : 0), RAIL_AGENTS_PER_ROW),
       lines: [
         item.id,
-        ...(asleep === null ? [] : [asleepLine(asleep, formatInstant)]),
+        ...(asleep === null ? [] : [asleepLine(asleep, formatInstant, timeZone, now)]),
         ...(states === null ? [] : [census(states, asleep !== null)]),
         ...(healthLine === null ? [] : [healthLine]),
       ],

@@ -1,6 +1,6 @@
 /**
- * The interface every error reporter (Sentry first) gives the loops
- * (felipearos/ralph#680), shaped like `tracker/`: one contract, an in-memory
+ * The interface every error reporter (Sentry, PostHog) gives the loops
+ * (felipearos/ralph#680, #163), shaped like `tracker/`: one contract, an in-memory
  * fake, and adapters held to the same suite (`contract.ts`).
  *
  * No method throws. A loop reads a reporter unattended, overnight, so any
@@ -14,7 +14,7 @@
 /** The fetch an adapter is built with, injected so tests never reach the network. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export type ReporterKind = "sentry" | "fake";
+export type ReporterKind = "sentry" | "posthog" | "fake";
 
 /** A call that did not get an answer. `why` is one non-empty line. */
 export interface Unreachable {
@@ -103,10 +103,10 @@ export interface Reporter {
 }
 
 /**
- * Every scope that is not read-only. Sentry's write-capable scopes do not
- * share one suffix (`project:write`, `event:admin`, `org:ci`,
- * `project:releases`), so read-only is defined the other way round: a scope
- * that ends in `:read`.
+ * Every scope that is not read-only. Write-capable scopes do not share one
+ * suffix (Sentry's `project:write`, `event:admin`, `org:ci`,
+ * `project:releases`; PostHog's `<object>:write` and its all-access `*`), so
+ * read-only is defined the other way round: a scope that ends in `:read`.
  */
 export function writeScopes(scopes: string[]): string[] {
   return scopes.filter((scope) => !scope.endsWith(":read"));

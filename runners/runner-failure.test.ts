@@ -642,6 +642,12 @@ describe('redaction', () => {
     );
   });
 
+  it('strikes the Discord webhook URL by name although it wears a RALPH_ name and a _URL ending (#165)', () => {
+    // Not in webhook shape on purpose: the env-value rule must catch it alone.
+    const redactor = buildRedactor({ RALPH_DISCORD_WEBHOOK_URL: 'https://chat.example.test/hook/secret-part' }, config);
+    expect(redactor('posted to https://chat.example.test/hook/secret-part')).toBe('posted to [redacted:env:RALPH_DISCORD_WEBHOOK_URL]');
+  });
+
   it('does not turn a short value into a wildcard', () => {
     // A `SESSION_KEY=1` would otherwise redact every digit 1 in the log,
     // destroying the record to protect nothing.
@@ -691,6 +697,7 @@ describe('redaction', () => {
       ['eyJhbGciOi.eyJzdWIiOi.SflKxwRJSM', 'jwt'],
       ['Authorization: Bearer abcdefghijklmnop', 'bearer'],
       ['postgres://user:hunter2@localhost:5432/db', 'connection-string'],
+      ['https://discord.com/api/webhooks/123456789/abcDEF_ghi-jkl', 'discord-webhook'],
       ['-----BEGIN RSA PRIVATE KEY-----', 'private-key'],
     ];
     for (const [secret, label] of cases) {

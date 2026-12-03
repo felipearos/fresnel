@@ -1,9 +1,10 @@
 /**
  * Every project's agents on one page, read several ways. The overview and the
- * inbox say what needs the operator; the cards and the matrix say who is on
- * what, project by project; the pipeline says where each ticket stands; the
+ * inbox say what needs the operator; the overview's cards and the matrix say
+ * who is on what, project by project; the pipeline says where each ticket stands; the
  * timeline says how the last hours went; the lanes are the original floor, a
- * square per agent in a lane per agent type.
+ * face per agent in a lane per agent type. Above them all, the page's heading
+ * and the floor in six figures, as every project page opens.
  *
  * It reads each project's overview (`/api/p/:id/loops`) through the
  * Query read layer (`floorRead`, `useDashboards`), the same entry the project
@@ -14,24 +15,37 @@
  * rather than vanishing and making the floor look quieter than it is.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 
-import type { DashboardOverview, FrontierRead, ProjectView } from "../contracts";
+import type { DashboardLoop, DashboardOverview, FrontierRead, ProjectView } from "../contracts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import {
-  AGENT_STATES,
-  AGENT_WORD,
   type AgentCell,
-  type AgentState,
   type CellState,
   CELL_STATES,
   factoryFloor,
   type ProjectRead,
 } from "./factory-model";
 import { remember, type Sample, sampleOf } from "./factory-views-model";
-import { AGENT_LOOK, Inbox, Matrix, Overview, Pipeline, ProjectCards, ROLE_TITLE, Timeline } from "./factory-views";
+import {
+  AgentDot,
+  AgentFace,
+  agentKey,
+  Counts,
+  FloorContext,
+  type FloorLook,
+  Inbox,
+  Matrix,
+  Overview,
+  Pipeline,
+  ROLE_TITLE,
+  StateLegend,
+  Timeline,
+} from "./factory-views";
 import { InAppLink } from "./in-app-link";
+import { projectMarks } from "./project-rail-model";
 import { FLOOR_POLL_MS } from "./reads";
 import { Tip } from "./tip";
 import { useDashboards, useFloorFrontiers } from "./use-reads";
@@ -52,7 +66,6 @@ const VIEW_KEY = "ralph.factory.view";
 const VIEWS = [
   ["overview", "Overview"],
   ["inbox", "Inbox"],
-  ["projects", "Projects"],
   ["matrix", "Matrix"],
   ["pipeline", "Pipeline"],
   ["timeline", "Timeline"],
@@ -120,96 +133,77 @@ function AgentMark({ agent, showProject }: { agent: AgentCell; showProject: bool
       <InAppLink
         href={agent.href}
         aria-label={label}
-        className="flex w-14 flex-col items-center gap-1.5 rounded-sm py-1.5 hover:bg-muted"
+        className="flex w-16 flex-col items-center gap-1 rounded-lg px-1 py-2 hover:bg-muted"
       >
-        <span className={cn("block size-3.5 rounded-[2px] transition-colors duration-500", AGENT_LOOK[agent.state])} />
-        <span className="max-w-full truncate text-xs leading-none text-muted-foreground">
-          {agent.loop}
+        <span className="relative">
+          <AgentFace project={agent.project} loop={agent.loop} className={cn("size-8", agent.state === "down" && "opacity-50 grayscale")} />
+          {/* The ring is the page's colour, so the dot reads as cut out of the face, not laid on it. */}
+          <AgentDot state={agent.state} className="absolute -right-0.5 -bottom-0.5 size-2.5 outline-2 outline-background" />
         </span>
-        {showProject && (
-          <span className="max-w-full truncate text-xs leading-none text-muted-foreground/60">
-            {agent.project}
-          </span>
-        )}
+        <span className="max-w-full truncate text-xs leading-tight">{agent.loop}</span>
+        {showProject && <span className="max-w-full truncate text-[10px] leading-tight text-muted-foreground">{agent.project}</span>}
       </InAppLink>
     </Tip>
   );
 }
 
-function LegendMark({ state }: { state: AgentState }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className={cn("block size-2.5 rounded-[1px]", AGENT_LOOK[state].replace(/motion-safe:\S+/, ""))} />
-      {AGENT_WORD[state]}
-    </span>
-  );
-}
-
-/** The original floor: a square per agent, in a lane per agent type, in the order work flows through them. */
+/** The original floor: a face per agent, in a lane per agent type, in the order work flows through them. */
 function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number }) {
   const floor = useMemo(() => factoryFloor(reads, nowMs), [reads, nowMs]);
   const many = reads.length > 1;
-  const working = floor.lanes.flatMap((lane) => lane.agentCells).filter((agent) => agent.state === "working").length;
 
+  if (floor.lanes.length === 0) {
+    return <p className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">No agents on any project.</p>;
+  }
   return (
-    <div className="space-y-4 font-mono">
-      {floor.lanes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No agents on any project.</p>
-      ) : (
-        // One frame, a section per agent type split by rules, each as wide as
-        // its share of the agents. On a narrow screen they stack.
-        <div className="flex flex-col border md:flex-row">
-          {floor.lanes.map((lane, index) => {
-            const tasks = Object.fromEntries(
-              CELL_STATES.map((state) => [state, lane.cells.filter((cell) => cell.state === state).length]),
-            ) as Record<CellState, number>;
-            const work = CELL_STATES.filter((state) => tasks[state] > 0)
-              .map((state) => `${tasks[state]} ${TASK_WORD[state]}`)
-              .join(" · ");
-            return (
-              <div
-                key={lane.role}
-                className={cn("min-w-0 space-y-3 p-4 md:min-w-[9rem]", index > 0 && "border-t md:border-t-0 md:border-l")}
-                style={{ flex: `${Math.max(lane.agents, 1)} 1 0` }}
-              >
-                <div className="space-y-0.5 text-xs">
-                  <p className="flex items-baseline gap-2">
-                    <span className="text-foreground">{ROLE_TITLE[lane.role]}</span>
-                    <Tip content={`${lane.running} of ${lane.agents} working`}>
-                      <span className="text-muted-foreground tabular-nums">
-                        {lane.running}/{lane.agents}
-                      </span>
-                    </Tip>
-                  </p>
-                  <Tip content={work === "" ? "no tasks" : `tasks: ${work}`}>
-                    <p className="truncate text-muted-foreground tabular-nums">{work === "" ? "no tasks" : work}</p>
+    <div className="space-y-3">
+      {/* One frame, a section per agent type split by rules, each as wide as
+          its share of the agents. On a narrow screen they stack. */}
+      <div className="flex flex-col overflow-hidden rounded-xl border md:flex-row">
+        {floor.lanes.map((lane, index) => {
+          const tasks = Object.fromEntries(
+            CELL_STATES.map((state) => [state, lane.cells.filter((cell) => cell.state === state).length]),
+          ) as Record<CellState, number>;
+          const work = CELL_STATES.filter((state) => tasks[state] > 0)
+            .map((state) => `${tasks[state]} ${TASK_WORD[state]}`)
+            .join(" · ");
+          return (
+            <div
+              key={lane.role}
+              className={cn("min-w-0 space-y-3 p-4 md:min-w-[9rem]", index > 0 && "border-t md:border-t-0 md:border-l")}
+              style={{ flex: `${Math.max(lane.agents, 1)} 1 0` }}
+            >
+              <div className="space-y-0.5">
+                <p className="flex items-baseline gap-2">
+                  <span className="text-sm font-medium">{ROLE_TITLE[lane.role]}</span>
+                  <Tip content={`${lane.running} of ${lane.agents} working`}>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {lane.running}/{lane.agents}
+                    </span>
                   </Tip>
-                </div>
-                {lane.agentCells.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No agent of this type runs.</p>
-                ) : (
-                  <div className="flex flex-wrap gap-x-1 gap-y-2">
-                    {lane.agentCells.map((agent) => (
-                      <AgentMark key={agent.key} agent={agent} showProject={many} />
-                    ))}
-                  </div>
-                )}
+                </p>
+                <Tip content={work === "" ? "no tasks" : `tasks: ${work}`}>
+                  <p className="truncate text-xs text-muted-foreground tabular-nums">{work === "" ? "no tasks" : work}</p>
+                </Tip>
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-        <span className="flex flex-wrap gap-x-5 gap-y-1">
-          {AGENT_STATES.map((state) => (
-            <LegendMark key={state} state={state} />
-          ))}
-        </span>
-        <span className="text-foreground tabular-nums">
-          {floor.agents} agents · {working} working · {floor.tasks} tasks · {floor.shipped} shipped in 24h
-        </span>
+              {lane.agentCells.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No agent of this type runs.</p>
+              ) : (
+                <div className="-mx-1 flex flex-wrap gap-y-1">
+                  {lane.agentCells.map((agent) => (
+                    <AgentMark key={agent.key} agent={agent} showProject={many} />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
+      <StateLegend>
+        <span className="tabular-nums">
+          {floor.tasks} tasks · {floor.shipped} shipped in 24h
+        </span>
+      </StateLegend>
     </div>
   );
 }
@@ -274,46 +268,73 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     store(VIEW_KEY, next);
   };
   const agents = useMemo(() => reads.reduce((sum, read) => sum + (read.dashboard?.loops.length ?? 0), 0), [reads]);
+  // What every view draws a project and an agent from: the rail's letters, and the loop record behind each face.
+  const ids = (projects ?? []).map((project) => project.id).join("\n");
+  const look = useMemo((): FloorLook => {
+    const loops = new Map<string, DashboardLoop>();
+    for (const read of reads) for (const loop of read.dashboard?.loops ?? []) loops.set(agentKey(read.id, loop.loop), loop);
+    return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), loops };
+  }, [reads, ids]);
 
-  if (!loaded) return <Skeleton className="h-96" />;
   return (
-    <section className="space-y-4">
-      <Tabs value={view} onValueChange={choose} className="gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="View the factory">
-            {VIEWS.map(([id, title]) => (
-              <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
-                {title}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <span className="font-mono text-xs text-muted-foreground">
-            {failed.length > 0 ? <span className="text-status-warn">could not read {failed.join(", ")} · </span> : null}
-            {reads.length} project{reads.length === 1 ? "" : "s"} · {agents} agent{agents === 1 ? "" : "s"} · live
-          </span>
+    <FloorContext.Provider value={look}>
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-medium">All projects</h2>
+            <p className="text-sm text-muted-foreground">
+              Every project&apos;s agents on one page: what needs you, who is on what and where each ticket stands.
+            </p>
+          </div>
+          {loaded && (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {reads.length} project{reads.length === 1 ? "" : "s"} · {agents} agent{agents === 1 ? "" : "s"}
+            </p>
+          )}
         </div>
-        <TabsContent value="overview">
-          <Overview reads={reads} nowMs={nowMs} />
-        </TabsContent>
-        <TabsContent value="inbox">
-          <Inbox reads={reads} nowMs={nowMs} />
-        </TabsContent>
-        <TabsContent value="projects">
-          <ProjectCards reads={reads} nowMs={nowMs} />
-        </TabsContent>
-        <TabsContent value="matrix">
-          <Matrix reads={reads} nowMs={nowMs} />
-        </TabsContent>
-        <TabsContent value="pipeline">
-          <Pipeline reads={reads} nowMs={nowMs} />
-        </TabsContent>
-        <TabsContent value="timeline">
-          <Timeline history={history} nowMs={nowMs} windowMs={HISTORY_WINDOW_MS} maxGapMs={HISTORY_MAX_GAP_MS} />
-        </TabsContent>
-        <TabsContent value="lanes">
-          <Lanes reads={reads} nowMs={nowMs} />
-        </TabsContent>
-      </Tabs>
-    </section>
+        {!loaded ? (
+          <Skeleton className="h-96" />
+        ) : (
+          <>
+            {failed.length > 0 && (
+              <p className="flex items-start gap-2 text-xs text-status-warn">
+                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                <span>
+                  Not read: {failed.join(", ")}. Anything this page shows of {failed.length === 1 ? "it" : "them"} is from an earlier read.
+                </span>
+              </p>
+            )}
+            <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} />
+            <Tabs value={view} onValueChange={choose} className="gap-4">
+              <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="View the factory">
+                {VIEWS.map(([id, title]) => (
+                  <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
+                    {title}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <TabsContent value="overview">
+                <Overview reads={reads} nowMs={nowMs} />
+              </TabsContent>
+              <TabsContent value="inbox">
+                <Inbox reads={reads} nowMs={nowMs} />
+              </TabsContent>
+              <TabsContent value="matrix">
+                <Matrix reads={reads} nowMs={nowMs} />
+              </TabsContent>
+              <TabsContent value="pipeline">
+                <Pipeline reads={reads} nowMs={nowMs} />
+              </TabsContent>
+              <TabsContent value="timeline">
+                <Timeline history={history} nowMs={nowMs} windowMs={HISTORY_WINDOW_MS} maxGapMs={HISTORY_MAX_GAP_MS} />
+              </TabsContent>
+              <TabsContent value="lanes">
+                <Lanes reads={reads} nowMs={nowMs} />
+              </TabsContent>
+            </Tabs>
+          </>
+        )}
+      </section>
+    </FloorContext.Provider>
   );
 }

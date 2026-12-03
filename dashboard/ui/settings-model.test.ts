@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, SettingsWorktreeView } from "../contracts";
 import { settingsModel } from "./settings-model";
+import { timeFormat } from "./time-format";
+
+// The page passes its global-zone formatter; UTC keeps the expected stamp fixed.
+const STAMP = timeFormat("UTC").stamp;
 
 const WORKTREES: SettingsWorktreeView[] = [
   { path: "/home/op/loggd", branch: "main", main: true, loop: null, use: "unowned", reconciliation: null },
@@ -28,7 +32,7 @@ function view(overrides: Partial<ProjectSettingsView> = {}): ProjectSettingsView
 
 describe("settingsModel", () => {
   it("shows every field of a valid config and a row per worktree", () => {
-    const model = settingsModel(view());
+    const model = settingsModel(view(), STAMP);
     expect(model.fields).toEqual([
       { label: "Display name", value: "Loggd", mono: false },
       { label: "Repository", value: "felipearos/loggd", mono: true },
@@ -39,7 +43,7 @@ describe("settingsModel", () => {
     // 19:04 UTC is 16:04 in Santiago (UTC-3 in October).
     expect(model.location).toEqual([
       { label: "Main checkout", value: "/home/op/loggd", mono: true },
-      { label: "Added", value: "22-10-2026 16:04", mono: false },
+      { label: "Added", value: STAMP("2026-10-22T19:04:00.000Z"), mono: false },
       { label: "Agent worktrees folder", value: "/home/op/wt (default)", mono: true },
     ]);
     expect(model.rows).toEqual([
@@ -52,7 +56,7 @@ describe("settingsModel", () => {
   });
 
   it("shows a project's own worktrees folder without the default mark", () => {
-    const model = settingsModel(view({ worktreesDir: "/srv/wt", worktreesDefault: false }));
+    const model = settingsModel(view({ worktreesDir: "/srv/wt", worktreesDefault: false }), STAMP);
     expect(model.location.find((field) => field.label === "Agent worktrees folder")).toEqual({
       label: "Agent worktrees folder",
       value: "/srv/wt",
@@ -66,15 +70,18 @@ describe("settingsModel", () => {
         checkout: { path: "/home/op/loggd", addedAt: null },
         config: { repo: "felipearos/loggd", owner: null, baseBranch: "dev", displayName: null, gates: [], requiredChecks: [], refuseFiles: [], worktreeSetup: [] },
       }),
+      STAMP,
     );
     expect(model.fields?.find((field) => field.label === "Display name")?.value).toBe("loggd");
     expect(model.fields?.find((field) => field.label === "Owner")?.value).toBe("unknown");
     expect(model.location.find((field) => field.label === "Added")?.value).toBe("unknown");
+    const unreadable = settingsModel(view({ checkout: { path: "/home/op/loggd", addedAt: "not a date" } }), STAMP);
+    expect(unreadable.location.find((field) => field.label === "Added")?.value).toBe("unknown");
   });
 
   it("lists every problem of an invalid config and still draws the worktrees", () => {
     const problems = ["repo: must be owner/name", "baseBranch: missing"];
-    const model = settingsModel(view({ config: null, problems }));
+    const model = settingsModel(view({ config: null, problems }), STAMP);
     expect(model.fields).toBeNull();
     expect(model.problems).toEqual(problems);
     expect(model.location.map((field) => field.label)).toEqual(["Main checkout", "Added", "Agent worktrees folder"]);
@@ -82,7 +89,7 @@ describe("settingsModel", () => {
   });
 
   it("shows why the worktrees of an unreadable checkout could not be listed", () => {
-    const model = settingsModel(view({ worktrees: null, worktreesProblem: "git worktree list failed: not a git repository" }));
+    const model = settingsModel(view({ worktrees: null, worktreesProblem: "git worktree list failed: not a git repository" }), STAMP);
     expect(model.rows).toBeNull();
     expect(model.worktreesProblem).toBe("git worktree list failed: not a git repository");
     expect(model.fields).not.toBeNull();
@@ -102,7 +109,7 @@ describe("settingsModel", () => {
       refuseFiles: [".env", "migrations/"],
       worktreeSetup: [],
     };
-    const model = settingsModel(view({ config }));
+    const model = settingsModel(view({ config }), STAMP);
     expect(model.gates).toEqual(config.gates);
     expect(model.requiredChecks).toEqual(["ci/build", "ci/test"]);
     expect(model.refuseFiles).toEqual([".env", "migrations/"]);
@@ -111,7 +118,7 @@ describe("settingsModel", () => {
   it("reads a config from an older bridge that lacks gates and required checks as empty", () => {
     // The shape an older snapshot carries: no gates, no requiredChecks.
     const config = { repo: "felipearos/loggd", owner: null, baseBranch: "main", displayName: null } as unknown as ProjectSettingsView["config"];
-    const model = settingsModel(view({ config }));
+    const model = settingsModel(view({ config }), STAMP);
     expect(model.gates).toEqual([]);
     expect(model.requiredChecks).toEqual([]);
     expect(model.refuseFiles).toEqual([]);
@@ -127,14 +134,14 @@ describe("settingsModel", () => {
       requiredChecks: ["ci/test", 7],
       refuseFiles: [".env", false],
     } as unknown as ProjectSettingsView["config"];
-    const model = settingsModel(view({ config }));
+    const model = settingsModel(view({ config }), STAMP);
     expect(model.gates).toEqual([{ name: "lint", command: "bun run lint" }]);
     expect(model.requiredChecks).toEqual(["ci/test"]);
     expect(model.refuseFiles).toEqual([".env"]);
   });
 
   it("has no gates or required checks to show for an invalid config", () => {
-    const model = settingsModel(view({ config: null, problems: ["repo: missing"] }));
+    const model = settingsModel(view({ config: null, problems: ["repo: missing"] }), STAMP);
     expect(model.gates).toBeNull();
     expect(model.requiredChecks).toBeNull();
     expect(model.refuseFiles).toBeNull();
@@ -147,12 +154,12 @@ describe("settingsModel", () => {
       { name: "install", command: "bun install", timeoutSeconds: 120, installsDependencies: true },
     ];
     const base = view().config!;
-    expect(settingsModel(view({ config: { ...base, worktreeSetup: steps } })).worktreeSetup).toEqual(steps);
+    expect(settingsModel(view({ config: { ...base, worktreeSetup: steps } }), STAMP).worktreeSetup).toEqual(steps);
   });
 
   it("reads an older snapshot without worktree setup as no steps, and drops malformed ones", () => {
     const older = { repo: "felipearos/loggd", owner: null, baseBranch: "main", displayName: null } as unknown as ProjectSettingsView["config"];
-    expect(settingsModel(view({ config: older })).worktreeSetup).toEqual([]);
+    expect(settingsModel(view({ config: older }), STAMP).worktreeSetup).toEqual([]);
     const malformed = {
       repo: "felipearos/loggd",
       owner: null,
@@ -160,8 +167,8 @@ describe("settingsModel", () => {
       displayName: null,
       worktreeSetup: [{ name: "ok", command: "x", timeoutSeconds: 3, installsDependencies: true }, { name: "half", command: "y" }, null, 4],
     } as unknown as ProjectSettingsView["config"];
-    expect(settingsModel(view({ config: malformed })).worktreeSetup).toEqual([{ name: "ok", command: "x", timeoutSeconds: 3, installsDependencies: true }]);
+    expect(settingsModel(view({ config: malformed }), STAMP).worktreeSetup).toEqual([{ name: "ok", command: "x", timeoutSeconds: 3, installsDependencies: true }]);
     const notList = { repo: "a/b", owner: null, baseBranch: "main", displayName: null, worktreeSetup: "nope" } as unknown as ProjectSettingsView["config"];
-    expect(settingsModel(view({ config: notList })).worktreeSetup).toEqual([]);
+    expect(settingsModel(view({ config: notList }), STAMP).worktreeSetup).toEqual([]);
   });
 });

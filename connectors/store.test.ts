@@ -12,10 +12,11 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectConfig, SentinelRules } from "../loop/project-config";
 import { seedOf } from "../reporter/contract";
+import { posthogEmulator } from "../reporter/posthog-emulator";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { NETLIFY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { BUILDKITE_TOKEN_ENV } from "./status";
 import {
   STORABLE_CONNECTORS,
@@ -41,7 +42,7 @@ const TOKEN = "sntrys_planted_secret_token_0123456789";
 const scratchEnv = () => ({ XDG_CONFIG_HOME: scratchDir("connector-store-") });
 
 const OWN: SentinelRules = {
-  reporter: { kind: "sentry", org: "acme", project: "web", environment: "production" },
+  reporter: { kind: "sentry", org: "acme", project: "web", host: null, environment: "production" },
   enabled: true,
   lookbackHours: 24,
   minEvents: 10,
@@ -101,10 +102,12 @@ function vendors(options: { scopes?: Record<string, string[]>; slack?: Record<st
 describe("connectors/store library", () => {
   it("maps every role secret to its connector and field", () => {
     expect(connectorForSecret("RALPH_SENTINEL_SENTRY_TOKEN")).toEqual({ connector: "sentry", field: "token" });
+    expect(connectorForSecret("RALPH_SENTINEL_POSTHOG_TOKEN")).toEqual({ connector: "posthog", field: "token" });
     expect(connectorForSecret("RALPH_VERIFIER_VERCEL_TOKEN")).toEqual({ connector: "vercel", field: "token" });
     expect(connectorForSecret("RALPH_BUILDKITE_READ_TOKEN")).toEqual({ connector: "buildkite", field: "token" });
     expect(connectorForSecret("RALPH_BUILDKITE_RETRY_TOKEN")).toEqual({ connector: "buildkite", field: "retryToken" });
     expect(connectorForSecret("RALPH_SLACK_BOT_TOKEN")).toEqual({ connector: "slack", field: "token" });
+    expect(connectorForSecret("RALPH_DISCORD_WEBHOOK_URL")).toEqual({ connector: "discord", field: "token" });
     expect(connectorForSecret("SOMETHING_ELSE")).toBeNull();
   });
 
@@ -281,9 +284,113 @@ describe("connectors/store CLI core", () => {
     expect(readStoredToken("acme-app", "sentry", env).kind).toBe("ok");
   });
 
+  describe("PostHog (#163)", () => {
+    const OWN_POSTHOG: SentinelRules = { ...OWN, reporter: { kind: "posthog", org: "", project: "4242", host: "https://eu.posthog.com", environment: null } };
+    const posthog = (env: Record<string, string>, stdin: unknown, overrides: Partial<StoreDeps> = {}) =>
+      deps(env, stdin, { fetcher: posthogEmulator(seedOf([])), loadRules: () => OWN_POSTHOG, ...overrides });
+
+    it("tests a read-only key against the project's own posthog sentinel block", async () => {
+      const seen: string[] = [];
+      const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN }, { fetcher: posthogEmulator(seedOf([]), seen) }));
+      expect(run.code).toBe(0);
+      const line = JSON.parse(run.stdout);
+      expect(line).toMatchObject({ ok: true, as: "project 4242 on https://eu.posthog.com" });
+      expect(line.message).toContain("PostHog token ok");
+      expect(seen.every((url) => url.startsWith("https://eu.posthog.com/"))).toBe(true);
+      expect(output(run)).not.toContain(TOKEN);
+    });
+
+    it("tests against a project named on stdin when no sentinel, or a switched-off Sentry one, reads anything", async () => {
+      for (const own of [null, { ...OWN, enabled: false }]) {
+        const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN, project: "4242" }, { loadRules: () => own }));
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, as: "project 4242" });
+      }
+    });
+
+    it("saves a proved key 0600, never printing it, and says the project already reads it", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }));
+      expect(run.code).toBe(0);
+      expect(JSON.parse(run.stdout)).toMatchObject({ saved: true, as: "project 4242 on https://eu.posthog.com", configured: true });
+      expect(output(run)).not.toContain(TOKEN);
+      const path = storedTokenPath("acme-app", "posthog", env);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(readStoredToken("acme-app", "posthog", env)).toEqual({ kind: "ok", token: TOKEN });
+      expect(readStoredSecret("acme-app", "RALPH_SENTINEL_POSTHOG_TOKEN", env)).toEqual({ kind: "ok", token: TOKEN });
+
+      const fresh = await runStore(["save", "posthog", "--project", "acme-app"], posthog(scratchEnv(), { token: TOKEN, project: "4242" }, { loadRules: () => null }));
+      expect(JSON.parse(fresh.stdout)).toMatchObject({ saved: true, configured: false });
+
+      expect(JSON.parse((await runStore(["remove", "posthog", "--project", "acme-app"], posthog(env, ""))).stdout)).toEqual({ removed: true });
+      expect(readStoredToken("acme-app", "posthog", env)).toEqual({ kind: "not-connected" });
+    });
+
+    it("refuses an all-access key on test and save, naming the scope, and writes nothing", async () => {
+      const env = scratchEnv();
+      const fetcher = posthogEmulator(seedOf([], { scopes: ["*"] }));
+      for (const verb of ["test", "save"]) {
+        const run = await runStore([verb, "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }, { fetcher }));
+        expect(run.code).toBe(1);
+        const line = JSON.parse(run.stdout);
+        expect(line.ok).toBe(false);
+        expect(line.message).toContain("*");
+        expect(output(run)).not.toContain(TOKEN);
+      }
+      expect(existsSync(storedTokenPath("acme-app", "posthog", env))).toBe(false);
+    });
+
+    it("refuses a non-digit project, a bad host, a mismatch with the configured project, and no target", async () => {
+      const env = scratchEnv();
+      const word = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN, project: "acme-web" }, { loadRules: () => null }));
+      expect(word.code).toBe(1);
+      expect(JSON.parse(word.stdout).message).toContain("digits");
+      const path = await runStore(
+        ["test", "posthog", "--project", "acme-app"],
+        posthog(env, { token: TOKEN, project: "4242", host: "https://eu.posthog.com/api" }, { loadRules: () => null }),
+      );
+      expect(path.code).toBe(1);
+      expect(JSON.parse(path.stdout).message).toContain("'host'");
+      for (const stdin of [{ token: TOKEN, project: "77" }, { token: TOKEN, project: "4242" }]) {
+        const other = await runStore(["save", "posthog", "--project", "acme-app"], posthog(env, stdin));
+        expect(other.code).toBe(1);
+        expect(JSON.parse(other.stdout).message).toContain("already reads PostHog project 4242 on https://eu.posthog.com");
+        expect(output(other)).not.toContain(TOKEN);
+      }
+      expect(readStoredToken("acme-app", "posthog", env).kind).toBe("not-connected");
+      const none = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN }, { loadRules: () => null }));
+      expect(none.code).toBe(1);
+      expect(JSON.parse(none.stdout).message).toContain("no PostHog project");
+    });
+
+    it("refuses a PostHog key while an active sentinel reads Sentry, storing nothing (#163)", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN, project: "4242" }, { loadRules: () => OWN }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toContain("reads Sentry; disconnect Sentry first, then connect PostHog");
+      expect(readStoredToken("acme-app", "posthog", env).kind).toBe("not-connected");
+    });
+
+    it("refuses a Sentry token while an active sentinel reads PostHog, storing nothing (#163)", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "sentry", "--project", "acme-app"], deps(env, { token: TOKEN, org: "acme", project: "web" }, { loadRules: () => OWN_POSTHOG }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toContain("reads PostHog; disconnect PostHog first, then connect Sentry");
+      expect(readStoredToken("acme-app", "sentry", env).kind).toBe("not-connected");
+    });
+
+    it("reads a trailing slash, or the US default spelled out, as the configured host", async () => {
+      const env = scratchEnv();
+      for (const host of ["https://eu.posthog.com/", "https://EU.posthog.com"]) {
+        const run = await runStore(["test", "posthog", "--project", "acme-app"], posthog(env, { token: TOKEN, project: "4242", host }));
+        expect(run.code).toBe(0);
+      }
+    });
+  });
+
   it("answers usage with 64, and bad stdin without echoing it", async () => {
     const env = scratchEnv();
-    for (const argv of [["list", "sentry", "--project", "p"], ["test", "discord", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
+    for (const argv of [["list", "sentry", "--project", "p"], ["test", "acme-chat", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
       const run = await runStore(argv, deps(env, { token: TOKEN }));
       expect(run.code).toBe(64);
       expect(run.stderr).toContain("usage:");
@@ -297,6 +404,7 @@ describe("connectors/store CLI core", () => {
 describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => {
   it("spells each role secret's name as its own module does (the store keeps its imports few)", () => {
     expect(STORABLE_CONNECTORS.vercel.token).toBe(VERCEL_TOKEN_ENV);
+    expect(STORABLE_CONNECTORS.netlify.token).toBe(NETLIFY_TOKEN_ENV);
     expect(STORABLE_CONNECTORS.buildkite.token).toBe(BUILDKITE_TOKEN_ENV);
   });
 
@@ -317,6 +425,89 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     expect(run.code).toBe(1);
     expect(JSON.parse(run.stdout).message).toBe("the project's verifier does not read Vercel deploys; set it up on the Agents page first");
     expect(existsSync(storedTokenPath("acme-app", "vercel", env))).toBe(false);
+  });
+
+  describe("Netlify (#164)", () => {
+    /** Netlify's site read: 200 for a site in `sites`, `status` otherwise; every call recorded. */
+    const netlify = (sites: string[], status = 404) => {
+      const calls: { url: string; init: RequestInit }[] = [];
+      const fetcher = async (url: string, init: RequestInit): Promise<Response> => {
+        calls.push({ url, init });
+        const site = decodeURIComponent(url.replace("https://api.netlify.com/api/v1/sites/", ""));
+        return sites.includes(site) ? Response.json({ name: site }) : new Response(`no ${TOKEN}`, { status });
+      };
+      return { calls, fetcher };
+    };
+    const onNetlify = (site: string) => ({ ...CONFIG, verifier: { ...(CONFIG.verifier as object), deploy: { source: "netlify", site } } }) as unknown as ProjectConfig;
+
+    it("tests a token against the site typed, unconfigured while the verifier reads Vercel", async () => {
+      const env = scratchEnv();
+      const { calls, fetcher } = netlify(["acme-web"]);
+      const tested = await runStore(["test", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher }));
+      expect(tested.code).toBe(0);
+      expect(JSON.parse(tested.stdout)).toEqual({ ok: true, as: "acme-web", message: "Netlify token ok, reads acme-web" });
+      expect(calls[0]!.url).toBe("https://api.netlify.com/api/v1/sites/acme-web");
+      const saved = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher }));
+      expect(JSON.parse(saved.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: false });
+      expect(readStoredSecret("acme-app", NETLIFY_TOKEN_ENV, env)).toEqual({ kind: "ok", token: TOKEN });
+      expect(output(tested) + output(saved)).not.toContain(TOKEN);
+    });
+
+    it("is configured when the verifier already reads that site, and falls back to the config's site", async () => {
+      const env = scratchEnv();
+      const { calls, fetcher } = netlify(["acme-web"]);
+      const typed = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+      expect(JSON.parse(typed.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: true });
+      const fallback = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+      expect(JSON.parse(fallback.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: true });
+      expect(calls.map((call) => call.url)).toEqual(Array(2).fill("https://api.netlify.com/api/v1/sites/acme-web"));
+    });
+
+    it("refuses a site other than the one the verifier already reads, keeping the stored token", async () => {
+      const env = scratchEnv();
+      writeStoredToken("acme-app", "netlify", "the-live-token-for-acme-web", env);
+      const { calls, fetcher } = netlify(["acme-web", "example-docs"]);
+      for (const verb of ["test", "save"]) {
+        const other = await runStore([verb, "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "example-docs" }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+        expect(other.code).toBe(1);
+        expect(JSON.parse(other.stdout).message).toBe("the verifier reads Netlify site acme-web; change verifier.deploy.site by hand, or type acme-web");
+      }
+      expect(calls).toHaveLength(0);
+      expect(readStoredSecret("acme-app", NETLIFY_TOKEN_ENV, env)).toEqual({ kind: "ok", token: "the-live-token-for-acme-web" });
+    });
+
+    it("refuses with no site named and none in the config, and with no verifier", async () => {
+      const env = scratchEnv();
+      const { calls, fetcher } = netlify(["acme-web"]);
+      const noSite = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "  " }, { fetcher }));
+      expect(noSite.code).toBe(1);
+      expect(JSON.parse(noSite.stdout).message).toBe("name the Netlify site (its id or *.netlify.app name)");
+      for (const verifier of [undefined, { ...(CONFIG.verifier as object), enabled: false }]) {
+        const loadConfig = () => ({ ...CONFIG, verifier }) as unknown as ProjectConfig;
+        const run = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher, loadConfig }));
+        expect(run.code).toBe(1);
+        expect(JSON.parse(run.stdout).message).toBe("the project has no verifier; set it up on the Agents page first");
+      }
+      const unreadable = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher, loadConfig: () => { throw new Error("bad json"); } }));
+      expect(JSON.parse(unreadable.stdout).message).toContain("could not be read");
+      expect(calls).toHaveLength(0);
+      expect(existsSync(storedTokenPath("acme-app", "netlify", env))).toBe(false);
+    });
+
+    it("refuses a token Netlify rejects, clearly and without printing it, and removes a stored one", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher: netlify([], 401).fetcher }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toBe(
+        "Netlify refused RALPH_VERIFIER_NETLIFY_TOKEN (401): the token is invalid or revoked; store a fresh personal access token",
+      );
+      expect(output(run)).not.toContain(TOKEN);
+      expect(existsSync(storedTokenPath("acme-app", "netlify", env))).toBe(false);
+      writeStoredToken("acme-app", "netlify", TOKEN, env);
+      const removed = await runStore(["remove", "netlify", "--project", "acme-app"], deps(env, ""));
+      expect(JSON.parse(removed.stdout)).toEqual({ removed: true });
+      expect(existsSync(storedTokenPath("acme-app", "netlify", env))).toBe(false);
+    });
   });
 
   it("saves a Buildkite read token and its retry token, shown as the pipeline", async () => {
@@ -614,6 +805,106 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     writeStored("acme-app", "vercel", { token: TOKEN }, env);
     const vercel = await runStore(["remove", "vercel", "--project", "acme-app"], deps(env, ""));
     expect(JSON.parse(vercel.stdout)).toEqual({ removed: true });
+  });
+});
+
+describe("connectors/store CLI core: Discord (#165)", () => {
+  const WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/planted_webhook_secret_0123456789";
+  const DISCORD_ON = { ...CONFIG, plugins: ["discord"] } as ProjectConfig;
+
+  /** A fake Discord: records each request, answers `status` with the webhook's record. */
+  function discord(status = 200, body: unknown = { id: "123456789012345678", name: "Acme alerts", channel_id: "42" }) {
+    const requests: { url: string; method: string }[] = [];
+    const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: String(url), method: init?.method ?? "GET" });
+      return Response.json(body, { status });
+    }) as typeof fetch;
+    return { requests, fetcher };
+  }
+
+  it("refuses a URL that is not a Discord webhook, without echoing it or making a request", async () => {
+    const env = scratchEnv();
+    for (const token of ["https://example.test/api/webhooks/1/abc", "http://discord.com/api/webhooks/1/abc", "https://discord.com/api/webhooks/abc", "not-a-url-at-all"]) {
+      const { requests, fetcher } = discord();
+      const run = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token }, { fetcher, loadConfig: () => DISCORD_ON }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toContain("not a Discord webhook URL");
+      expect(output(run)).not.toContain(token);
+      expect(requests).toEqual([]);
+    }
+    expect(existsSync(storedTokenPath("acme-app", "discord", env))).toBe(false);
+  });
+
+  it("accepts the ptb, canary and discordapp.com hosts", async () => {
+    const env = scratchEnv();
+    for (const host of ["ptb.discord.com", "canary.discord.com", "discordapp.com"]) {
+      const run = await runStore(["test", "discord", "--project", "acme-app"], deps(env, { token: `https://${host}/api/webhooks/1/abc_DEF-1` }, { fetcher: discord().fetcher }));
+      expect(run.code).toBe(0);
+    }
+  });
+
+  it("tests with a GET (never a post), and saves the URL shown as the webhook's name, keeping the stored kinds and template", async () => {
+    const env = scratchEnv();
+    const { requests, fetcher } = discord();
+    const tested = await runStore(["test", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher }));
+    expect(tested.code).toBe(0);
+    expect(JSON.parse(tested.stdout)).toMatchObject({ ok: true, as: "Acme alerts" });
+    expect(output(tested)).not.toContain(WEBHOOK);
+    expect(requests).toEqual([{ url: WEBHOOK, method: "GET" }]);
+    expect(existsSync(storedTokenPath("acme-app", "discord", env))).toBe(false);
+
+    writeStored("acme-app", "discord", { token: "https://discord.com/api/webhooks/1/old", kinds: ["pr-merged"], template: "{url}" }, env);
+    const saved = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher, loadConfig: () => DISCORD_ON }));
+    expect(saved.code).toBe(0);
+    expect(JSON.parse(saved.stdout)).toMatchObject({ saved: true, as: "Acme alerts", configured: true });
+    expect(output(saved)).not.toContain(WEBHOOK);
+    expect(readStoredFile("acme-app", "discord", env)).toEqual({ kind: "ok", record: { token: WEBHOOK, kinds: ["pr-merged"], template: "{url}" } });
+    expect(statSync(storedTokenPath("acme-app", "discord", env)).mode & 0o777).toBe(0o600);
+
+    // Not listed in plugins: stored, but not configured; no name: a generic one.
+    const unnamed = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher: discord(200, {}).fetcher }));
+    expect(JSON.parse(unnamed.stdout)).toMatchObject({ saved: true, as: "Discord webhook", configured: false });
+  });
+
+  it("refuses a webhook Discord answers 404 for, and one it cannot reach, storing nothing", async () => {
+    const env = scratchEnv();
+    const missing = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher: discord(404, { message: "Unknown Webhook", code: 10015 }).fetcher }));
+    expect(missing.code).toBe(1);
+    expect(JSON.parse(missing.stdout).message).toBe("Discord refused the webhook: 404");
+    const down = (async () => {
+      throw new Error(`fetch failed: ${WEBHOOK}`);
+    }) as unknown as typeof fetch;
+    const unreachable = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher: down }));
+    expect(unreachable.code).toBe(1);
+    expect(JSON.parse(unreachable.stdout).message).toContain("Discord could not be reached");
+    expect(output(unreachable)).not.toContain(WEBHOOK);
+    expect(existsSync(storedTokenPath("acme-app", "discord", env))).toBe(false);
+  });
+
+  it("refuses to remove Discord while the checkout still lists it, and removes it once it does not", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "discord", { token: WEBHOOK }, env);
+    const listed = await runStore(["remove", "discord", "--project", "acme-app"], deps(env, "", { loadConfig: () => DISCORD_ON }));
+    expect(listed.code).toBe(1);
+    expect(JSON.parse(listed.stdout)).toEqual({
+      ok: false,
+      message: "the project's checkout still lists discord in plugins: pull its base branch and restart the loops, then Disconnect again",
+    });
+    expect(readStoredFile("acme-app", "discord", env).kind).toBe("ok");
+
+    // RALPH_PLUGINS overrides the checkout's list, so Discord enabled there keeps its settings too.
+    const overridden = await runStore(["remove", "discord", "--project", "acme-app"], deps({ ...env, RALPH_PLUGINS: "slack, discord" }, ""));
+    expect(overridden.code).toBe(1);
+    expect(JSON.parse(overridden.stdout)).toEqual({
+      ok: false,
+      message: "this run's RALPH_PLUGINS still lists discord: take it out and restart the loops, then Disconnect again",
+    });
+    expect(readStoredFile("acme-app", "discord", env).kind).toBe("ok");
+
+    // Slack listed is not Discord listed.
+    const off = await runStore(["remove", "discord", "--project", "acme-app"], deps(env, ""));
+    expect(JSON.parse(off.stdout)).toEqual({ removed: true });
+    expect(readStoredFile("acme-app", "discord", env)).toEqual({ kind: "not-connected" });
   });
 });
 

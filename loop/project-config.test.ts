@@ -1128,6 +1128,26 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
   });
 
+  it("connects a PostHog reporter, replacing another kind's keys but keeping the environment (#163)", () => {
+    const unblocked = { ...SENTRIED, sentinel: undefined };
+    const posthog = { kind: "posthog", project: "4242", host: "https://eu.posthog.com" };
+    expect(JSON.parse(connectSentinel(JSON.stringify(unblocked), { reporter: posthog })).sentinel).toEqual({ reporter: posthog });
+    const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
+    const off = disconnectSentinel(JSON.stringify(withEnvironment));
+    const switched = JSON.parse(connectSentinel(off, { reporter: { kind: "posthog", project: "4242" } }));
+    // An act-mode sentinel must not start reading every environment because its reporter changed.
+    expect(switched.sentinel.reporter).toEqual({ kind: "posthog", project: "4242", environment: "production" });
+    expect(switched.sentinel.enabled).toBe(true);
+    const back = JSON.parse(connectSentinel(disconnectSentinel(JSON.stringify(switched)), { reporter: { kind: "sentry", org: "acme", project: "web" } }));
+    expect(back.sentinel.reporter).toEqual({ kind: "sentry", org: "acme", project: "web", environment: "production" });
+  });
+
+  it("drops an old PostHog host when connecting again without one (#163)", () => {
+    const eu = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com" } } };
+    const again = JSON.parse(connectSentinel(disconnectSentinel(JSON.stringify(eu)), { reporter: { kind: "posthog", project: "77" } }));
+    expect(again.sentinel.reporter).toEqual({ kind: "posthog", project: "77" });
+  });
+
   it("keeps a switched-off reporter's environment when connecting again", () => {
     const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
     const off = disconnectSentinel(JSON.stringify(withEnvironment));
@@ -1352,6 +1372,26 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(JSON.parse(editConnectors(loggdText, { slack: false }))).toEqual(LOGGD);
   });
 
+  it("editConnectors adds discord to plugins never twice, and removes it", () => {
+    const added = JSON.parse(editConnectors(loggdText, { discord: true }));
+    expect(added).toEqual({ ...LOGGD, plugins: ["discord"] });
+    const already = `${JSON.stringify({ ...LOGGD, plugins: ["discord", "acme-notes"] }, null, 2)}\n`;
+    expect(editConnectors(already, { discord: true })).toBe(already);
+    expect(JSON.parse(editConnectors(already, { discord: false })).plugins).toEqual(["acme-notes"]);
+    expect(JSON.parse(editConnectors(loggdText, { discord: false }))).toEqual(LOGGD);
+  });
+
+  it("editConnectors keeps slack and discord on together: the chat Slot holds several", () => {
+    expect(JSON.parse(editConnectors(loggdText, { slack: true, discord: true })).plugins).toEqual(["slack", "discord"]);
+    const withSlack = `${JSON.stringify({ ...LOGGD, plugins: ["slack"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(withSlack, { discord: true })).plugins).toEqual(["slack", "discord"]);
+    const both = `${JSON.stringify({ ...LOGGD, plugins: ["slack", "discord"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(both, { slack: false })).plugins).toEqual(["discord"]);
+    expect(JSON.parse(editConnectors(both, { discord: false })).plugins).toEqual(["slack"]);
+    // Switched on and off in one edit, from a file with no list: none appears.
+    expect(JSON.parse(editConnectors(loggdText, { slack: false, discord: false }))).toEqual(LOGGD);
+  });
+
   it("editConnectors switches Qodo's review wait off with a block and on by removing it", () => {
     const off = editConnectors(loggdText, { qodo: false });
     expect(JSON.parse(off)).toEqual({ ...LOGGD, qodo: { enabled: false } });
@@ -1364,15 +1404,33 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(both).toMatchObject({ plugins: ["slack"], qodo: { enabled: false }, secrets: { runner: "none" } });
   });
 
-  it("editConnectors refuses a slack or qodo value that is not a boolean", () => {
+  it("editConnectors replaces the verifier's deploy source whole, keeping its other keys", () => {
+    const edited = JSON.parse(editConnectors(watchedText, { verifierDeploy: { source: "netlify", site: "acme-web" } }));
+    expect(edited.verifier).toEqual({ ...WATCHED.verifier, deploy: { source: "netlify", site: "acme-web" } });
+    expect(edited.loops).toEqual(WATCHED.loops);
+    expect(verifierRules(parseProjectConfig(JSON.stringify(edited)))!.deploy).toEqual({ source: "netlify", site: "acme-web" });
+  });
+
+  it("editConnectors refuses a verifierDeploy that is not an object, with no verifier, or that the read refuses", () => {
+    expect(() => editConnectors(watchedText, { verifierDeploy: "netlify" })).toThrow(`'verifierDeploy' must be an object; got "netlify"`);
+    expect(() => editConnectors(loggdText, { verifierDeploy: { source: "netlify", site: "acme-web" } })).toThrow(
+      "the project has no 'verifier' block; set the verifier up on the Agents page first",
+    );
+    expect(() => editConnectors(watchedText, { verifierDeploy: { source: "netlify" } })).toThrow(
+      "'verifier.deploy.site' must be the Netlify site id or name; got undefined",
+    );
+  });
+
+  it("editConnectors refuses a slack, discord or qodo value that is not a boolean", () => {
     expect(() => editConnectors(loggdText, { slack: "yes" })).toThrow(`'slack' must be true or false; got "yes"`);
+    expect(() => editConnectors(loggdText, { discord: 1 })).toThrow("'discord' must be true or false; got 1");
     expect(() => editConnectors(loggdText, { qodo: null })).toThrow("'qodo' must be true or false; got null");
     expect(() => editConnectors(loggdText, { qodo: { enabled: false } })).toThrow("'qodo' must be true or false");
   });
 
   it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
-    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, qodo; refused 'displayName'");
-    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or qodo; got {}");
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, discord, qodo, verifierDeploy; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or discord or qodo or verifierDeploy; got {}");
     expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
     expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
       "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
@@ -1392,7 +1450,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
     expect(refused.status).toBe(1);
     expect(refused.stdout).toBe("");
-    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, qodo; refused 'owner'");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, discord, qodo, verifierDeploy; refused 'owner'");
 
     expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });
@@ -1917,7 +1975,7 @@ describe("the sentinel block", () => {
     expect(validateProjectConfig(withSentinel(MINIMAL))).toEqual([]);
     expect(validateProjectConfig(withSentinel([]))).toEqual(["'sentinel' must be an object of the sentinel's reporter and rules"]);
     expect(validateProjectConfig(withSentinel({}))).toEqual([
-      "'sentinel.reporter' must be an object with a 'kind' of 'sentry', an 'org' and a 'project'; got undefined",
+      "'sentinel.reporter' must be an object with a 'kind' of 'sentry' (an 'org' and a 'project') or 'posthog' (a 'project'); got undefined",
     ]);
   });
 
@@ -1930,10 +1988,44 @@ describe("the sentinel block", () => {
     ]);
     expect(problemsOf({ reporter: { kind: "bugsnag", org: "Acme", project: "web", environment: "", x: 1 } })).toEqual([
       "unknown key 'sentinel.reporter.x'",
-      "'sentinel.reporter.kind' must be 'sentry'; got \"bugsnag\"",
+      "'sentinel.reporter.kind' must be 'sentry' or 'posthog'; got \"bugsnag\"",
       "'sentinel.reporter.org' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got \"Acme\"",
       "'sentinel.reporter.environment' must be a non-empty string; got \"\"",
     ]);
+  });
+
+  it("takes a PostHog reporter: a numeric project, an optional host, no org (#163)", () => {
+    const rules = (raw: Record<string, unknown>) => sentinelRules(parseProjectConfig(JSON.stringify(raw)));
+    const posthog = { reporter: { kind: "posthog", project: "4242" } };
+    expect(validateProjectConfig(withSentinel(posthog))).toEqual([]);
+    expect(rules(withSentinel(posthog))!.reporter).toEqual({ kind: "posthog", org: "", project: "4242", host: null, environment: null });
+    const hosted = { reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com", environment: "production" } };
+    expect(validateProjectConfig(withSentinel(hosted))).toEqual([]);
+    expect(rules(withSentinel(hosted))!.reporter).toEqual({
+      kind: "posthog",
+      org: "",
+      project: "4242",
+      host: "https://eu.posthog.com",
+      environment: "production",
+    });
+    expect(validateProjectConfig(withSentinel({ reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com/" } }))).toEqual([]);
+  });
+
+  it("refuses a PostHog reporter with a non-numeric project, Sentry's org or a bad host, and a Sentry one with a host", () => {
+    expect(problemsOf({ reporter: { kind: "posthog", project: "web" } })).toEqual([
+      "'sentinel.reporter.project' must be a PostHog project id (digits); got \"web\"",
+    ]);
+    expect(problemsOf({ reporter: { kind: "posthog", project: "4242", org: "acme" } })).toEqual([
+      "unknown key 'sentinel.reporter.org': 'org' is Sentry's alone",
+    ]);
+    expect(problemsOf({ reporter: { kind: "sentry", org: "acme", project: "web", host: "https://eu.posthog.com" } })).toEqual([
+      "unknown key 'sentinel.reporter.host': 'host' is PostHog's alone",
+    ]);
+    for (const host of ["eu.posthog.com", "ftp://eu.posthog.com", "http://eu.posthog.com", "https://user:pw@eu.posthog.com", "https://eu.posthog.com/api", "https://eu.posthog.com/?x=1", 42]) {
+      expect(problemsOf({ reporter: { kind: "posthog", project: "4242", host } })).toEqual([
+        `'sentinel.reporter.host' must be an https URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(host)}`,
+      ]);
+    }
   });
 
   it("refuses a bad mode, a non-whole threshold, a non-positive lookback and unknown keys", () => {
@@ -1950,7 +2042,7 @@ describe("the sentinel block", () => {
   it("fills every default, and is null with no block", () => {
     const rules = (raw: Record<string, unknown>) => sentinelRules(parseProjectConfig(JSON.stringify(raw)));
     expect(rules(withSentinel(MINIMAL))).toEqual({
-      reporter: { kind: "sentry", org: "acme", project: "web", environment: null },
+      reporter: { kind: "sentry", org: "acme", project: "web", host: null, environment: null },
       enabled: true,
       lookbackHours: 24,
       minEvents: 10,
@@ -1971,7 +2063,7 @@ describe("the sentinel block", () => {
       language: "es",
     };
     expect(problemsOf(full)).toEqual([]);
-    expect(rules(withSentinel(full))).toEqual(full);
+    expect(rules(withSentinel(full))).toEqual({ ...full, reporter: { ...full.reporter, host: null } });
     // The language follows the screenshots locale, as the verifier's does.
     expect(rules({ ...withSentinel(MINIMAL), screenshots: { viewport: "phone", serve: "bun dev --port {port}", locale: "es" } })!.language).toBe("es");
     expect(sentinelRules(parseProjectConfig(JSON.stringify(LOGGD)))).toBeNull();
@@ -2052,6 +2144,16 @@ describe("a verifier's block", () => {
     expect(verifierRules(parseProjectConfig(JSON.stringify(withVerifier(staging))))!.deploy).toEqual({ source: "github-deployments", environment: "prod-eu" });
   });
 
+  it("accepts a Netlify deploy source with its site, and refuses one without", () => {
+    const netlify = { ...MINIMAL, deploy: { source: "netlify", site: "acme-web" } };
+    expect(validateProjectConfig(withVerifier(netlify))).toEqual([]);
+    expect(verifierRules(parseProjectConfig(JSON.stringify(withVerifier(netlify))))!.deploy).toEqual({ source: "netlify", site: "acme-web" });
+    expect(problemsOf({ deploy: { source: "netlify" } })).toEqual(["'verifier.deploy.site' must be the Netlify site id or name; got undefined"]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "" } })).toEqual(["'verifier.deploy.site' must be the Netlify site id or name; got \"\""]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "acme-web", project: "prj_acme" } })).toEqual(["unknown key 'verifier.deploy.project'"]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "acme-web", environment: "production" } })).toEqual(["unknown key 'verifier.deploy.environment'"]);
+  });
+
   it("requires the block from a roster with a verifier, and refuses it from one without", () => {
     expect(validateProjectConfig(WATCHED)).toEqual([
       "'verifier' is required: a loop in 'loops' has the verifier role, and nothing says which production it watches or where it learns a deploy landed",
@@ -2060,7 +2162,7 @@ describe("a verifier's block", () => {
     expect(validateProjectConfig(withVerifier([]))).toEqual(["'verifier' must be an object of the verifier's production, deploy source, Sentry project and rules"]);
     expect(validateProjectConfig(withVerifier({}))).toEqual([
       "'verifier.productionUrl' must be an absolute http(s) URL such as 'https://loggd.app'; got undefined",
-      "'verifier.deploy' must be an object with a 'source' of 'vercel' or 'github-deployments'; got undefined",
+      "'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got undefined",
       "'verifier.sentry' must be an object with 'org' and 'project'; got undefined",
     ]);
   });
@@ -2073,8 +2175,8 @@ describe("a verifier's block", () => {
   });
 
   it("refuses a missing or unknown deploy source, and the other source's keys", () => {
-    expect(problemsOf({ deploy: { project: "prj_loggd" } })).toEqual(["'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got undefined"]);
-    expect(problemsOf({ deploy: { source: "netlify" } })).toEqual(["'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got \"netlify\""]);
+    expect(problemsOf({ deploy: { project: "prj_loggd" } })).toEqual(["'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got undefined"]);
+    expect(problemsOf({ deploy: { source: "acme-deploys" } })).toEqual(["'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got \"acme-deploys\""]);
     expect(problemsOf({ deploy: { source: "vercel", environment: "production" } })).toEqual([
       "unknown key 'verifier.deploy.environment'",
       "'verifier.deploy.project' must be the Vercel project id or name; got undefined",

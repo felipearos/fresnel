@@ -1910,6 +1910,81 @@ describe("the connectors config (#161)", () => {
     expect(created[1]![created[1]!.indexOf("--body") + 1]).toContain("Changes only `qodo` in `.ralph/config.json`");
   });
 
+  it("points the verifier at a Netlify site, replacing its deploy source and keeping its other keys (#164)", async () => {
+    const VERIFIER = {
+      productionUrl: "https://acme.example.org",
+      deploy: { source: "vercel", project: "acme-web" },
+      sentry: { org: "acme", project: "acme-web" },
+      windowHours: 12,
+      checkIns: [1, 6, 12],
+    };
+    const m = machine([...CONFIG.loops, { name: "veri", role: "verifier" }], { verifier: VERIFIER });
+    const result = (await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "acme-web" } })).json()) as ProposeProjectResult;
+    expect(result).toMatchObject({ outcome: "proposed" });
+    const BRANCH = result.outcome === "proposed" ? result.pr.branch : "";
+    expect((configAt(m, `refs/heads/${BRANCH}`) as unknown as Record<string, unknown>).verifier).toEqual({
+      ...VERIFIER,
+      deploy: { source: "netlify", site: "acme-web" },
+    });
+    const created = prCreates(m);
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: verifier deploys → Netlify (acme-web)");
+    expect(created[0]![created[0]!.indexOf("--body") + 1]).toContain("Changes only `verifier.deploy` in `.ralph/config.json`");
+  });
+
+  it("refuses a Netlify site main's verifier already reads, pushing nothing (#164)", async () => {
+    const VERIFIER = {
+      productionUrl: "https://acme.example.org",
+      deploy: { source: "netlify", site: "acme-web" },
+      sentry: { org: "acme", project: "acme-web" },
+    };
+    const m = machine([...CONFIG.loops, { name: "veri", role: "verifier" }], { verifier: VERIFIER });
+    expect((await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "acme-web" } })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the verifier reading Netlify site acme-web",
+    });
+    expect(pushes(m)).toEqual([]);
+    expect(prCreates(m)).toEqual([]);
+    // Another site is a change.
+    const other = (await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "example-docs" } })).json()) as ProposeProjectResult;
+    expect(other).toMatchObject({ outcome: "proposed" });
+  });
+
+  it("refuses a Netlify deploy source for a project with no verifier, pushing nothing (#164)", async () => {
+    const m = machine();
+    const result = (await (await post(m, PATH, { verifierDeploy: { source: "netlify", site: "acme-web" } })).json()) as ProposeProjectResult;
+    expect(result).toEqual({ outcome: "refused", why: expect.stringContaining("the project has no 'verifier' block") });
+    expect(pushes(m)).toEqual([]);
+  });
+
+  it("turns the Discord plugin on beside Slack, as a PR on plugins (#165)", async () => {
+    const m = machine(CONFIG.loops, { plugins: ["slack"] });
+    const discord = (await (await post(m, PATH, { discord: true })).json()) as ProposeProjectResult;
+    expect(discord.outcome).toBe("proposed");
+    const BRANCH = discord.outcome === "proposed" ? discord.pr.branch : "";
+    // The chat Slot holds several: Slack stays on.
+    expect((configAt(m, `refs/heads/${BRANCH}`) as unknown as Record<string, unknown>).plugins).toEqual(["slack", "discord"]);
+    const created = prCreates(m);
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: Discord notifications → on");
+    expect(created[0]![created[0]!.indexOf("--body") + 1]).toContain("Changes only `plugins` in `.ralph/config.json`");
+  });
+
+  it("refuses a Discord switch main already has, pushing nothing (#165)", async () => {
+    const discordOn = machine(CONFIG.loops, { plugins: ["discord"] });
+    expect((await (await post(discordOn, PATH, { discord: true })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the Discord plugin on",
+    });
+    const m = machine();
+    expect((await (await post(m, PATH, { discord: false })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the Discord plugin off",
+    });
+    for (const machineOf of [discordOn, m]) {
+      expect(pushes(machineOf)).toEqual([]);
+      expect(prCreates(machineOf)).toEqual([]);
+    }
+  });
+
   it("refuses a Slack or Qodo switch main already has, pushing nothing (#162)", async () => {
     const slackOn = machine(CONFIG.loops, { plugins: ["slack"] });
     expect((await (await post(slackOn, PATH, { slack: true })).json()) as ProposeProjectResult).toEqual({
@@ -2075,6 +2150,15 @@ describe("the connectors config (#161)", () => {
       { qodo: null },
       { slack: true, qodo: false },
       { slack: false, from: "slack" },
+      { verifierDeploy: { source: "netlify" } },
+      { verifierDeploy: { source: "netlify", site: "  " } },
+      { verifierDeploy: { source: "vercel", site: "acme-web" } },
+      { verifierDeploy: { source: "netlify", site: "acme-web", project: "acme" } },
+      { verifierDeploy: "netlify" },
+      { verifierDeploy: { source: "netlify", site: "acme-web" }, from: "vercel" },
+      { discord: "on" },
+      { slack: true, discord: true },
+      { discord: false, from: "discord" },
     ]) {
       expect((await post(m, PATH, body)).status).toBe(400);
     }
@@ -2234,7 +2318,7 @@ describe("the sentinel", () => {
     expect(config.loops).toContainEqual({ name: "sent", role: "sentinel" });
     const created = m.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create");
     expect(created).toHaveLength(1);
-    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect Sentry");
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect its error reporter");
 
     // With no sentinel on the base branch there is nothing to disconnect.
     const none = (await (await post(machine(), "/api/p/proj/agents/sentinel", { disconnect: true })).json()) as ProposeSentinelResult;

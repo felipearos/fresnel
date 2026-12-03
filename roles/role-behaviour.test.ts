@@ -83,7 +83,9 @@ describe("the behaviour a role hands the supervisor", () => {
       "RALPH_BUILDKITE_RETRY_TOKEN",
       "RALPH_CLERK_JIRA_TOKEN",
       "RALPH_CLERK_SLACK_TOKEN",
+      "RALPH_SENTINEL_POSTHOG_TOKEN",
       "RALPH_SENTINEL_SENTRY_TOKEN",
+      "RALPH_VERIFIER_NETLIFY_TOKEN",
       "RALPH_VERIFIER_SENTRY_TOKEN",
       "RALPH_VERIFIER_VERCEL_TOKEN",
     ]);
@@ -94,7 +96,9 @@ describe("the behaviour a role hands the supervisor", () => {
       "RALPH_BUILDKITE_RETRY_TOKEN",
       "RALPH_CLERK_SLACK_TOKEN",
       "RALPH_HOST_LEASE_BUILDKITE_TOKEN",
+      "RALPH_SENTINEL_POSTHOG_TOKEN",
       "RALPH_SENTINEL_SENTRY_TOKEN",
+      "RALPH_VERIFIER_NETLIFY_TOKEN",
       "RALPH_VERIFIER_SENTRY_TOKEN",
       "RALPH_VERIFIER_VERCEL_TOKEN",
     ]);
@@ -102,7 +106,9 @@ describe("the behaviour a role hands the supervisor", () => {
     expect([...roleBehaviour("ci-doctor").foreignSecrets].sort()).toEqual([
       "RALPH_CLERK_JIRA_TOKEN",
       "RALPH_CLERK_SLACK_TOKEN",
+      "RALPH_SENTINEL_POSTHOG_TOKEN",
       "RALPH_SENTINEL_SENTRY_TOKEN",
+      "RALPH_VERIFIER_NETLIFY_TOKEN",
       "RALPH_VERIFIER_SENTRY_TOKEN",
       "RALPH_VERIFIER_VERCEL_TOKEN",
     ]);
@@ -124,18 +130,18 @@ describe("the behaviour a role hands the supervisor", () => {
     // The verifier's read tokens go to its gate alone too (felipearos/ralph#561):
     // the session that reads production pages never holds one, and no other
     // role is handed either.
-    expect(roleBehaviour("verifier").gateSecrets).toEqual(["RALPH_VERIFIER_SENTRY_TOKEN", "RALPH_VERIFIER_VERCEL_TOKEN"]);
+    expect(roleBehaviour("verifier").gateSecrets).toEqual(["RALPH_VERIFIER_SENTRY_TOKEN", "RALPH_VERIFIER_VERCEL_TOKEN", "RALPH_VERIFIER_NETLIFY_TOKEN"]);
     expect(roleBehaviour("verifier").iterationSecrets).toEqual([]);
     for (const role of ROLES.filter((other) => other !== "verifier")) {
-      expect(roleBehaviour(role).foreignSecrets, role).toEqual(expect.arrayContaining(["RALPH_VERIFIER_SENTRY_TOKEN", "RALPH_VERIFIER_VERCEL_TOKEN"]));
+      expect(roleBehaviour(role).foreignSecrets, role).toEqual(expect.arrayContaining(["RALPH_VERIFIER_SENTRY_TOKEN", "RALPH_VERIFIER_VERCEL_TOKEN", "RALPH_VERIFIER_NETLIFY_TOKEN"]));
     }
-    // The sentinel's reporter token goes to its gate alone (felipearos/ralph#681):
-    // the session that reads production stack frames never holds it, and no
-    // other role is handed it.
-    expect(roleBehaviour("sentinel").gateSecrets).toEqual(["RALPH_SENTINEL_SENTRY_TOKEN"]);
+    // The sentinel's reporter tokens go to its gate alone (felipearos/ralph#681,
+    // PostHog's since #163): the session that reads production stack frames
+    // never holds one, and no other role is handed either.
+    expect(roleBehaviour("sentinel").gateSecrets).toEqual(["RALPH_SENTINEL_SENTRY_TOKEN", "RALPH_SENTINEL_POSTHOG_TOKEN"]);
     expect(roleBehaviour("sentinel").iterationSecrets).toEqual([]);
     for (const role of ROLES.filter((other) => other !== "sentinel")) {
-      expect(roleBehaviour(role).foreignSecrets, role).toContain("RALPH_SENTINEL_SENTRY_TOKEN");
+      expect(roleBehaviour(role).foreignSecrets, role).toEqual(expect.arrayContaining(["RALPH_SENTINEL_SENTRY_TOKEN", "RALPH_SENTINEL_POSTHOG_TOKEN"]));
     }
     expect(roleBehaviour("triager").iterationSecrets).not.toContain("RALPH_CLERK_JIRA_TOKEN");
     for (const role of ROLES) {

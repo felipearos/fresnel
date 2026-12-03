@@ -1,9 +1,9 @@
 /**
  * The project rail: the narrow column at the sidebar's left edge. The All
  * projects floor sits at the top; every project below is a lettered tile with
- * its health dot and a dot per agent; the ones with nothing running are
- * dimmed below a rule; adding a project is the last tile. The view comes from
- * `project-rail-model.ts`.
+ * its health dot and a dot per agent, two rows at most; the ones with nothing
+ * running are dimmed below a rule; adding a project is the last tile. The view
+ * comes from `project-rail-model.ts`.
  *
  * It replaces the project switcher's dropdown: a project's state is on screen
  * before anyone opens anything, a click on its tile opens it, and a right
@@ -278,11 +278,17 @@ function ProjectTile({
         }
         below={
           tile.agents.length > 0 && (
-            <span aria-hidden className="flex items-center gap-0.5">
+            // Up to two rows of six, filled row by row, busiest first; past twelve agents the
+            // last slot is a dot-sized "+", so the block never grows past a row of six.
+            <span aria-hidden className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${tile.columns}, 5px)` }}>
               {tile.agents.map((state, index) => (
-                <span key={index} className={cn("block size-1 rounded-full", MARK_LOOK[state])} />
+                <span key={index} className={cn("block size-[5px] rounded-full", MARK_LOOK[state])} />
               ))}
-              {tile.more > 0 && <span className="ml-px text-xs leading-none text-muted-foreground">+</span>}
+              {tile.more > 0 && (
+                <svg data-more viewBox="0 0 5 5" className="block size-[5px] text-muted-foreground">
+                  <path d="M2.5 0v5M0 2.5h5" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
             </span>
           )
         }

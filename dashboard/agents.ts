@@ -1625,11 +1625,11 @@ export async function connectAgent(deps: AgentsDeps, kind: "verifier" | "sentine
 }
 
 /**
- * Turn the Sentry connector off: one PR that sets `sentinel.enabled` to
+ * Turn the sentinel's error reporter (Sentry or PostHog, #163) off: one PR that sets `sentinel.enabled` to
  * false, every other key kept. The block and the roster entry stay —
  * removing a rostered sentinel's role would turn a running loop into another
  * role — and a switched-off block reads as no sentinel, so the Connectors
- * page shows Sentry as not chosen; connecting again switches it back on.
+ * page shows the reporter as not chosen; connecting again switches it back on.
  * Always a PR, refused when the base has no block or it is already off, and
  * while a sentinel rules PR is open, as `connectAgent` is.
  */
@@ -1651,11 +1651,12 @@ export async function disconnectSentinel(deps: AgentsDeps): Promise<RulesSaveRes
   const stamp = now.toISOString().replace(/[-:.]/g, "");
   const pr: ConfigPr = {
     branch: deps.agents.sentinelBranch(stamp),
-    title: "Ralph sentinel: disconnect Sentry",
+    // The base view carries the sentinel's rules, not its reporter, so the PR names it generically.
+    title: "Ralph sentinel: disconnect its error reporter",
     body:
       "Opened from the dashboard's Connectors page. Sets `sentinel.enabled` to `false` in `.ralph/config.json`, " +
-      "so the sentinel stops reading Sentry; the block and the roster entry stay, ready to connect again.\n\n" +
-      "The Connectors page removes the Sentry token stored on this host, if there is one, once this PR is opened.",
+      "so the sentinel stops reading its error reporter; the block and the roster entry stay, ready to connect again.\n\n" +
+      "The Connectors page removes the reporter's token stored on this host, if there is one, once this PR is opened.",
   };
   const opened = await openConfigPr(deps, base.value, pr, edited.value);
   if (!opened.ok) return { outcome: "pr-failed", why: `the sentinel disconnect PR was not opened: ${opened.why}` };
@@ -1926,7 +1927,9 @@ const connectorName = (id: string): string => CONNECTOR_NAMES[id] ?? id;
 /** The tracker, secrets manager or switch a connector edit names, in a PR title's words. */
 function connectorWords(edit: ConnectorConfigEdit): string {
   if ("slack" in edit) return `Slack notifications → ${edit.slack ? "on" : "off"}`;
+  if ("discord" in edit) return `Discord notifications → ${edit.discord ? "on" : "off"}`;
   if ("qodo" in edit) return `Qodo review wait → ${edit.qodo ? "on" : "off"}`;
+  if ("verifierDeploy" in edit) return `verifier deploys → Netlify (${edit.verifierDeploy.site})`;
   if ("tracker" in edit) {
     const kind = edit.tracker === null ? "github" : edit.tracker.kind;
     const name = kind === "linear" ? "Linear" : kind === "jira" ? "Jira" : kind === "github" ? "GitHub issues" : String(kind);
@@ -1938,8 +1941,10 @@ function connectorWords(edit: ConnectorConfigEdit): string {
 
 /**
  * Propose a project's issue tracker or secrets manager (#161), or its Slack
- * plugin or Qodo review wait (#162), as a config PR, the way `proposeProject`
- * proposes its settings: only `tracker`, `secrets`, `plugins` or `qodo` in
+ * plugin or Qodo review wait (#162), the Discord plugin (#165), or the
+ * verifier's Netlify deploy source (#164), as a config PR, the way
+ * `proposeProject` proposes its settings: only `tracker`, `secrets`,
+ * `plugins`, `qodo` or `verifier.deploy` in
  * `.ralph/config.json` changes, the same Save twice links the PR the first
  * opened, and an edit the base branch already has is refused, not pushed.
  *
@@ -1968,21 +1973,34 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
   const base = await readBaseConfig(deps, config.value);
   if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
 
-  // Slack and Qodo are switches: unchanged when the base already reads the
-  // asked-for state (absent `plugins` reads off, absent `qodo` reads on).
-  if ("slack" in edit || "qodo" in edit) {
+  // Slack, Discord and Qodo are switches: unchanged when the base already
+  // reads the asked-for state (absent `plugins` reads off, absent `qodo` reads on).
+  if ("slack" in edit || "discord" in edit || "qodo" in edit) {
     const slackOn = (base.value.plugins ?? []).includes("slack");
+    const discordOn = (base.value.plugins ?? []).includes("discord");
     const qodoOn = base.value.qodoEnabled !== false;
     if ("slack" in edit && edit.slack === slackOn) {
       return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Slack plugin ${slackOn ? "on" : "off"}`);
+    }
+    if ("discord" in edit && edit.discord === discordOn) {
+      return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Discord plugin ${discordOn ? "on" : "off"}`);
     }
     if ("qodo" in edit && edit.qodo === qodoOn) {
       return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Qodo review wait ${qodoOn ? "on" : "off"}`);
     }
   }
 
-  // The config key the PR changes: Slack lives in `plugins`.
-  const key = "tracker" in edit ? "tracker" : "secrets" in edit ? "secrets" : "slack" in edit ? "plugins" : "qodo";
+  // The verifier's deploy source: unchanged when the base already reads that Netlify site.
+  if ("verifierDeploy" in edit) {
+    const current = base.value.verifierDeploy;
+    if (current != null && current.source === "netlify" && current.site === edit.verifierDeploy.site) {
+      return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the verifier reading Netlify site ${edit.verifierDeploy.site}`);
+    }
+  }
+
+  // The config key the PR changes: Slack and Discord live in `plugins`, the deploy source in `verifier.deploy`.
+  const key =
+    "tracker" in edit ? "tracker" : "secrets" in edit ? "secrets" : "slack" in edit || "discord" in edit ? "plugins" : "qodo" in edit ? "qodo" : "verifier.deploy";
   const unchanged =
     "tracker" in edit
       ? base.value.tracker != null && trackerUnchanged(edit.tracker, base.value.tracker)

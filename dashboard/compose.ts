@@ -29,6 +29,8 @@ import { createDoctorAdapter } from "./doctor-adapter";
 import type { DoctorFactory } from "./doctor-routes";
 import { cachedRead, HEALTH_TTL_MS, liveHealth } from "./health";
 import { createIntakeAdapter } from "./intake-adapter";
+import { createPullDetailAdapter } from "./pull-detail-adapter";
+import { createTicketDetailAdapter } from "./ticket-detail-adapter";
 import { createInterruptAdapter } from "./interrupt-adapter";
 import { createRedactor, followIterationOutput, type Emit, type Follower } from "./iteration-output";
 import { createJavAdapter } from "./jav-adapter";
@@ -195,6 +197,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   const evalsExecutor = deps.executor(60_000);
   // Jav's and intake's CLIs: 20s is the bound each adapter took by default.
   const cliExecutor = deps.executor(20_000);
+  // The side panel's PR and ticket reads: `gh` and the tracker, on demand.
+  const pullsExecutor = deps.executor(30_000);
   // Each project keeps one adapter (its in-flight read and frontier cache)
   // and one usage source for as long as the registry lists it at the same roots
   // and worktrees folder: the scope's entry is what Add agent builds on, so a
@@ -291,9 +295,18 @@ export function composeServer(deps: ServerDeps): ComposedServer {
         project: { root: project.path },
         exec: cliExecutor,
       }),
+      // The side panel's PR tab: `gh` in the registered checkout, read on demand.
+      pulls: createPullDetailAdapter({ root: project.path, exec: pullsExecutor }),
+      // Its ticket tab: one ticket, open or closed, through the project's tracker.
+      tickets: createTicketDetailAdapter({
+        cliDir: harness,
+        bunPath: config.bunPath ?? defaultBunPath(),
+        project: { id: project.id, root: project.path },
+        exec: pullsExecutor,
+      }),
       sleep: {
         status: () => primed(sleepCli.status(), false),
-        sleep: (why: string | null) => primed(sleepCli.sleep(why), true),
+        sleep: (why: string | null, until: string | null) => primed(sleepCli.sleep(why, until), true),
         wake: () => primed(sleepCli.wake(), true),
       },
       // The registry is the host's; the registered checkout gives the roster,

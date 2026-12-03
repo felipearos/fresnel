@@ -16,9 +16,9 @@ import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotI
 import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
-import { SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { connectorForSecret, legacySlackSettingsPath, readStoredSecret, storedTokenPath, type StoredTokenReading } from "./store";
-import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
 import { pipelineFromChecks } from "../ci/bk-log";
@@ -63,6 +63,27 @@ export function parseSlackStatus(stdout: string): SlackStatus {
   return { kind: "missing", why };
 }
 
+/** What the Discord plugin's status line says: posting, missing settings, or no answer. */
+export type DiscordStatus = { kind: "posting" } | { kind: "missing"; why: string } | { kind: "unread"; why: string };
+
+/**
+ * Read the Discord plugin's `status`: `discord: posting <kinds>` when its
+ * settings are stored, else `discord: <why there are none>`. The line never
+ * carries the webhook URL, which is the secret itself.
+ */
+export function parseDiscordStatus(stdout: string): DiscordStatus {
+  const line = stdout.split("\n").find((text) => text.startsWith("discord: "));
+  if (line === undefined) return { kind: "unread", why: "Discord's status hook printed no discord line" };
+  if (/^discord: posting\b/.test(line)) return { kind: "posting" };
+  const why = line.slice("discord: ".length).trim();
+  // A store file the plugin refused (loose mode, not JSON) or could not read
+  // is there all the same: "could not tell", never "not connected". Only the
+  // fixed head is kept, since a reader's error might quote the URL.
+  const unread = /^the stored Discord settings (are refused|could not be read)/.exec(why);
+  if (unread !== null) return { kind: "unread", why: `the stored Discord settings ${unread[1]}` };
+  return { kind: "missing", why };
+}
+
 export type ConnectorState = "connected" | "not-connected" | "unknown";
 
 export interface ConnectorStatus {
@@ -83,7 +104,7 @@ export interface ConnectorStatus {
    * Linear or Jira the config does not choose whose valid credential is
    * stored on this host all the same (a setup PR still open, or a tracker
    * taken back out): the dashboard holds a switch to the other tracker on
-   * it, and can still disconnect it. Vercel, Buildkite and Slack carry it, in
+   * it, and can still disconnect it. Vercel, Netlify, Buildkite and Slack carry it, in
    * any state, when this project's store file for them exists (for Slack,
    * also its pre-store settings file or that file's `.migrated` copy), so a
    * token stored while the config no longer reads it can still be removed.
@@ -93,7 +114,8 @@ export interface ConnectorStatus {
 
 export interface ConnectorsReport {
   project: string;
-  slots: { id: SlotId; title: string; connectors: ConnectorStatus[] }[];
+  /** `several`: whether more than one Connector may be on in the Slot at once (ADR 0001). */
+  slots: { id: SlotId; title: string; several: boolean; connectors: ConnectorStatus[] }[];
   problems: string[];
 }
 
@@ -103,7 +125,7 @@ export interface ConnectorsInput {
 }
 
 /** The connectors whose card offers Disconnect from the presence of their store file alone. */
-export type StoredFileConnector = "vercel" | "buildkite" | "slack";
+export type StoredFileConnector = "posthog" | "vercel" | "netlify" | "buildkite" | "slack" | "discord";
 
 export interface ConnectorsDeps {
   /** Throws when the config cannot be read or is invalid. */
@@ -120,6 +142,8 @@ export interface ConnectorsDeps {
    * rather than reading its settings file.
    */
   slackStatus(root: string, projectId: string): Promise<SlackStatus>;
+  /** The Discord plugin's own `status` line for this project, run as a subprocess like Slack's. */
+  discordStatus(root: string, projectId: string): Promise<DiscordStatus>;
   readDotenvFile(path: string): DotenvFileRead;
   secretSource(runner: SecretsRunner, env: Record<string, string | undefined>): SecretSource;
   run: ProcessRunner;
@@ -149,6 +173,10 @@ export const defaultDeps: ConnectorsDeps = {
     // The same call `plugins.ts status` makes for a plugin's panel line.
     const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Slack's status hook");
     return ran.ok ? parseSlackStatus(ran.stdout) : { kind: "unread", why: ran.why };
+  },
+  discordStatus: async (root, projectId) => {
+    const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "discord", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Discord's status hook");
+    return ran.ok ? parseDiscordStatus(ran.stdout) : { kind: "unread", why: ran.why };
   },
   readDotenvFile,
   // Doppler and 1Password are held to the same 10s as the CLI's other calls:
@@ -479,6 +507,25 @@ async function sentryCheck(reads: Reads): Promise<Judgement> {
   return { state: "not-connected", as: null, detail: `Sentry is configured but no token is stored (${users.map((user) => user.token).join(", ")})` };
 }
 
+async function posthogCheck(reads: Reads): Promise<Judgement> {
+  // Only the sentinel reads PostHog (#163), and only while it is switched on.
+  const sentinel = activeRole(sentinelRules(reads.config));
+  if (sentinel === null || sentinel.reporter.kind !== "posthog") return notChosen("the sentinel does not read PostHog");
+  const reporter = sentinel.reporter;
+  const as = `project ${reporter.project}${reporter.host !== null ? ` on ${reporter.host}` : ""}`;
+  const presence = await reads.secret(POSTHOG_TOKEN_ENV);
+  if (presence.kind === "present") {
+    return {
+      state: "connected",
+      as,
+      detail: `the sentinel reads PostHog and its token is stored${presence.onHost === true ? " on this host" : ""}`,
+      via: "sentinel",
+    };
+  }
+  if (presence.kind === "unread") return { state: "unknown", as: null, detail: `${POSTHOG_TOKEN_ENV} could not be read: ${presence.why}` };
+  return { state: "not-connected", as: null, detail: `PostHog is configured but no token is stored (${POSTHOG_TOKEN_ENV})` };
+}
+
 async function buildkiteCheck(reads: Reads): Promise<Judgement> {
   // The pipeline `bk-log.ts` reads logs from: exactly one required
   // `buildkite/<slug>` check, or none it can name.
@@ -532,6 +579,28 @@ async function slackCheck(reads: Reads): Promise<Judgement> {
   if (status.kind === "unread") return { state: "unknown", as: null, detail: `Slack's status could not be read: ${status.why}` };
   if (status.kind === "missing") return { state: "not-connected", as: null, detail: status.why };
   return { state: "connected", as: `#${status.channel.replace(/^#/, "")}`, detail: "Slack is listed under the config's plugins and its settings are stored on this host" };
+}
+
+async function discordCheck(reads: Reads): Promise<Judgement> {
+  // The same plugin-list rule as Slack's: a run's RALPH_PLUGINS, when set,
+  // replaces the config's list outright.
+  const override = reads.deps.env.RALPH_PLUGINS;
+  if (override !== undefined) {
+    if (!parsePluginList(override).includes("discord")) return notChosen("this run's RALPH_PLUGINS does not list discord");
+  } else if (!(reads.config.plugins ?? []).includes("discord")) {
+    return notChosen("the project's config does not list discord under plugins");
+  }
+  if (reads.projectId === "") return { state: "unknown", as: null, detail: "the Discord settings could not be looked up: the project id is unknown" };
+  let status: DiscordStatus;
+  try {
+    status = await reads.deps.discordStatus(reads.root, reads.projectId);
+  } catch (error) {
+    status = { kind: "unread", why: messageOf(error) };
+  }
+  if (status.kind === "unread") return { state: "unknown", as: null, detail: `Discord's status could not be read: ${status.why}` };
+  if (status.kind === "missing") return { state: "not-connected", as: null, detail: status.why };
+  // A webhook has no name the status line carries, and its URL is the secret.
+  return { state: "connected", as: "webhook", detail: "Discord is listed under the config's plugins and its webhook is stored on this host" };
 }
 
 async function dotenvCheck(reads: Reads): Promise<Judgement> {
@@ -603,6 +672,13 @@ async function onePasswordCheck(reads: Reads): Promise<Judgement> {
   return { state: "connected", as: account, detail: `the project's secrets come from 1Password (${secrets.vault}/${secrets.item}) and op is signed in` };
 }
 
+/**
+ * Why a deploy connector is not chosen when the project has no active
+ * verifier at all. Exported because the dashboard holds Add on exactly this
+ * text: a token stored for no verifier would show connected and do nothing.
+ */
+export const NO_VERIFIER = "the project has no verifier";
+
 async function qodoCheck(reads: Reads): Promise<Judgement> {
   // The fragment first: without the step, switching Qodo on in the config
   // would connect nothing, so the card must say a prompt edit is needed.
@@ -641,6 +717,10 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
       return credentialCheck(reads, "jira");
     case "sentry-token":
       return sentryCheck(reads);
+    case "posthog-token":
+      // Marked even when not chosen: a key left stored after the sentinel
+      // moved off PostHog (or its setup PR closed unmerged) keeps its Disconnect.
+      return markStored(reads, "posthog", await posthogCheck(reads));
     case "github-deployments": {
       const verifier = activeRole(verifierRules(config));
       if (verifier === null || verifier.deploy.source !== "github-deployments") return notChosen("the verifier does not read GitHub Deployments");
@@ -657,12 +737,26 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
         `the verifier reads Vercel deploys but its token (${VERCEL_TOKEN_ENV}) is missing`,
       ));
     }
+    case "netlify-token": {
+      const verifier = activeRole(verifierRules(config));
+      if (verifier === null) return markStored(reads, "netlify", notChosen(NO_VERIFIER));
+      if (verifier.deploy.source !== "netlify") return markStored(reads, "netlify", notChosen("the verifier does not read Netlify deploys"));
+      return markStored(reads, "netlify", await byToken(
+        reads,
+        NETLIFY_TOKEN_ENV,
+        verifier.deploy.site,
+        "the verifier reads Netlify deploys and its token is stored",
+        `the verifier reads Netlify deploys but its token (${NETLIFY_TOKEN_ENV}) is missing`,
+      ));
+    }
     case "buildkite-token":
       return markStored(reads, "buildkite", await buildkiteCheck(reads));
     case "github-actions-workflows":
       return githubActionsCheck(reads);
     case "slack-settings":
       return markStored(reads, "slack", await slackCheck(reads));
+    case "discord-settings":
+      return markStored(reads, "discord", await discordCheck(reads));
     case "dotenv-file":
       return dotenvCheck(reads);
     case "doppler-login":
@@ -685,7 +779,7 @@ function report(project: string, problems: string[], judged: Judgement[]): Conne
   }));
   return {
     project,
-    slots: SLOTS.map((slot) => ({ id: slot.id, title: slot.title, connectors: statuses.filter((status) => status.slot === slot.id) })),
+    slots: SLOTS.map((slot) => ({ id: slot.id, title: slot.title, several: slot.several, connectors: statuses.filter((status) => status.slot === slot.id) })),
     problems,
   };
 }

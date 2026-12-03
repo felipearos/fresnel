@@ -283,10 +283,35 @@ export function sourceLabel(source: ClaudeAccountsSource, loop: boolean): string
   }
 }
 
+/**
+ * Where a row's account comes from, as the inheritance chain reads: the
+ * machine login is the Factory's default, a project setting is the default
+ * for its agents, and an agent's own pick overrides both.
+ */
+export type SourceTag = { label: string; kind: "factory" | "project" | "own" | "config" };
+
+export function sourceTag(source: ClaudeAccountsSource, loop: boolean): SourceTag {
+  switch (source) {
+    case "none":
+      // An agent with nothing set follows the project, which follows the machine login.
+      return loop ? { label: "Project default", kind: "project" } : { label: "Factory default", kind: "factory" };
+    case "override-project":
+      return loop ? { label: "Project default", kind: "project" } : { label: "Set for project", kind: "own" };
+    case "override":
+      return loop ? { label: "Override", kind: "own" } : { label: "Set for project", kind: "own" };
+    case "config-loop":
+    case "config":
+      return { label: "Project config", kind: "config" };
+  }
+}
+
 export type Tone = "good" | "warn" | "bad" | "neutral";
 
-/** What a row runs on now, and how worrying that is. */
-export function choiceLine(choice: ClaudeAccountChoiceView, format: (iso: string) => string = (iso) => new Date(iso).toLocaleString()): { text: string; tone: Tone } {
+/**
+ * What a row runs on now, and how worrying that is. `format` is the page's
+ * zone-bound formatter (#135), so the "until" time follows the global zone.
+ */
+export function choiceLine(choice: ClaudeAccountChoiceView, format: (iso: string) => string): { text: string; tone: Tone } {
   const until = /reset(?:s)? at (\S+)|until (\S+)/.exec(choice.detail);
   const when = until === null ? null : (until[1] ?? until[2] ?? null);
   const at = when !== null && !Number.isNaN(Date.parse(when)) ? ` until ${format(when)}` : "";

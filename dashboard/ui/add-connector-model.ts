@@ -1,7 +1,7 @@
 /**
  * The Add connector modal's decisions (#160): which app cards the search and
  * the Slot chip leave, what each card offers, the "N added" count, the Sentry
- * form's checks, the Linear, Jira and Doppler config PR bodies (#161), and
+ * and PostHog forms' checks (#163), the Linear, Jira and Doppler config PR bodies (#161), and
  * what follows a test, a save, a setup PR or a disconnect. `.tsx` has
  * no tests, so what the modal shows and sends is pinned in
  * `add-connector-model.test.ts`.
@@ -11,6 +11,7 @@
  * token or writes a bad block.
  */
 import {
+  NO_VERIFIER,
   NOT_CHOSEN_PREFIX,
   NOTHING_TO_CHANGE,
   QODO_NO_STEP,
@@ -46,13 +47,13 @@ export interface AppCard {
   /** Why an `unavailable` card cannot be added, shown on its disabled Add. */
   reason: string;
   /**
-   * A Connector this modal can disconnect: a connected Sentry read by the
+   * A Connector this modal can disconnect: a connected Sentry or PostHog read by the
    * sentinel, the one role its Disconnect switches off (one the verifier
    * alone reads is not: that would switch off a sentinel that is not using
    * it), and a connected or chosen Linear, Jira or Doppler, which a config
    * PR takes back out. A chosen one that is not connected (its credential
    * missing, Doppler signed out) keeps its Add too, to store the credential.
-   * Vercel and Buildkite when connected or their token is stored on this
+   * Vercel, Netlify and Buildkite when connected or their token is stored on this
    * host though not read (the stored token removed), Slack when connected,
    * chosen or stored (a config PR switches it off, and its settings go only
    * once the base branch has it off), and a connected GitHub Actions (which
@@ -93,12 +94,16 @@ const panel = (id: string): boolean => (PANEL_CONNECTOR_IDS as readonly string[]
 export const VERCEL_NOT_CHOSEN = "Set the verifier to read Vercel deploys on the Agents page first";
 export const BUILDKITE_NOT_CHOSEN = "No required check runs on Buildkite: add the buildkite/<pipeline> check to the project's requiredChecks first";
 export const GITHUB_ACTIONS_NO_WORKFLOW = "The project has no workflow under .github/workflows";
+export const NETLIFY_NEEDS_VERIFIER = "Set up the verifier on the Agents page first";
 export const QODO_NEEDS_STEP = "Add the Qodo step (review/qodo-review.ts) to the project's prompt fragment first";
 
 /**
  * Why this card's Add cannot do its job yet, or null. A Vercel token is
  * tested against the verifier's Vercel project, so without one there is
- * nothing to test it on; a Buildkite token with no required check on a
+ * nothing to test it on; a Netlify token is read only by a verifier, so a
+ * project with none has no use for it (one reading Vercel or GitHub
+ * Deployments does not hold it: connecting Netlify is what switches the
+ * source); a Buildkite token with no required check on a
  * Buildkite pipeline would be read by nothing; GitHub Actions with no workflow has nothing to read;
  * Qodo without its prompt step would be waited on by nothing, and that needs
  * a prompt edit, not a config switch.
@@ -107,6 +112,7 @@ export function addHold(connector: { id: string; state: ConnectorState; detail: 
   if (connector.state === "connected") return null;
   const notChosen = connector.detail.startsWith(NOT_CHOSEN_PREFIX);
   if (connector.id === "vercel" && notChosen) return VERCEL_NOT_CHOSEN;
+  if (connector.id === "netlify" && notChosen && connector.detail.includes(NO_VERIFIER)) return NETLIFY_NEEDS_VERIFIER;
   if (connector.id === "buildkite" && notChosen) return BUILDKITE_NOT_CHOSEN;
   if (connector.id === "github-actions" && notChosen) return GITHUB_ACTIONS_NO_WORKFLOW;
   if (connector.id === "qodo" && connector.detail.includes(QODO_NO_STEP)) return QODO_NEEDS_STEP;
@@ -128,13 +134,24 @@ export function cardAction(connector: { id: string; builtin: boolean; state: Con
 export const chosen = (connector: { state: ConnectorState; detail: string }): boolean =>
   connector.state === "connected" || !connector.detail.startsWith(NOT_CHOSEN_PREFIX);
 
+/**
+ * Whether a reporter card's Disconnect switches the sentinel off first: only
+ * when the sentinel reads this reporter. A PostHog key stored after the
+ * sentinel moved to Sentry (or was switched off) is removed alone, or its
+ * Disconnect would switch off the Sentry reporter the sentinel now reads,
+ * or be refused with no sentinel on and never remove the key (#163).
+ */
+export const switchesSentinelOff = (connector: { state: ConnectorState; detail: string }): boolean => chosen(connector);
+
 export function disconnectable(connector: { id: string; builtin: boolean; state: ConnectorState; detail: string; via?: string; stored?: boolean }): boolean {
   if (connector.builtin) return false;
   // A token stored on this host but read by nothing (not chosen, or refused) keeps its Disconnect, or it could never be removed.
   const stored = connector.state === "connected" || connector.stored === true;
   // A chosen Slack whose settings are missing is still listed under plugins: the PR switching it off is the way back.
-  if (connector.id === "slack") return chosen(connector) || stored;
-  if (connector.id === "vercel" || connector.id === "buildkite") return stored;
+  // Discord rides the same plugins switch, so it keeps the same way back.
+  if (connector.id === "slack" || connector.id === "discord") return chosen(connector) || stored;
+  // PostHog: the sentinel's connected key, and also one stored after the sentinel stopped reading it.
+  if (connector.id === "vercel" || connector.id === "netlify" || connector.id === "buildkite" || connector.id === "posthog") return stored;
   if (panel(connector.id)) return connector.state === "connected";
   // A chosen Linear, Jira or Doppler whose credential is gone is still read by the loops' config: taking it out is the way back.
   // A Linear or Jira the config no longer names whose credential is still stored keeps its Disconnect too, or the token could never be removed.
@@ -160,11 +177,35 @@ export function trackerSwitchHold(id: string, view: ConnectorsView): string | nu
   return null;
 }
 
+/**
+ * Why a Connector cannot be added while another in its Slot is connected: a
+ * Slot holds one Connector (ADR 0001), so a second error reporter, CI or
+ * deploy reader would be stored for nothing the loops read, or replace the
+ * one they read now. Only a Slot with `several` (chat: Slack and Discord
+ * together) takes more than one. Builtins never hold nor are held: they are
+ * always there and connect nothing. Null when nothing stands in the way.
+ */
+export function slotHold(id: string, view: ConnectorsView): string | null {
+  const slot = view.slots.find((candidate) => candidate.connectors.some((connector) => connector.id === id));
+  if (slot === undefined || slot.several) return null;
+  const self = slot.connectors.find((connector) => connector.id === id);
+  if (self === undefined || self.builtin || self.state === "connected") return null;
+  // A Sentry the verifier alone reads (its deploy check) does not fill the
+  // error-monitoring Slot the sentinel reads, so it holds no reporter back.
+  // A panel Connector (GitHub Actions) reads as connected from the host's gh
+  // login and any workflow file, and its Disconnect changes nothing: letting
+  // it hold Buildkite would leave a hold the operator could never clear.
+  const other = slot.connectors.find(
+    (connector) => connector.id !== id && !connector.builtin && !panel(connector.id) && connector.state === "connected" && connector.via !== "verifier",
+  );
+  return other === undefined ? null : `Disconnect ${other.name} first: the ${slot.title} Slot holds one Connector`;
+}
+
 /** Every Connector in the view as a card, in the view's order. */
 export function appCards(view: ConnectorsView): AppCard[] {
   return view.slots.flatMap((slot) =>
     slot.connectors.map((connector): AppCard => {
-      const hold = connector.state === "connected" ? null : trackerSwitchHold(connector.id, view);
+      const hold = connector.state === "connected" ? null : (trackerSwitchHold(connector.id, view) ?? slotHold(connector.id, view));
       const action = cardAction(connector);
       return {
         id: connector.id,
@@ -239,6 +280,63 @@ export function sentinelConnectBody(form: SentryForm): { connect: { reporter: { 
   return { connect: { reporter: { kind: "sentry", org: form.org.trim(), project: form.project.trim() } }, loop: form.loop.trim() };
 }
 
+/* ------------------------------------------------------------ the PostHog form */
+
+export interface PostHogForm {
+  token: string;
+  project: string;
+  host: string;
+  loop: string;
+}
+
+export const EMPTY_POSTHOG: PostHogForm = { token: "", project: "", host: "", loop: "" };
+
+export type PostHogField = keyof PostHogForm;
+
+const POSTHOG_PROJECT = /^[0-9]+$/;
+
+/**
+ * Whether `host` is an https URL with no path: a hand-kept copy of
+ * `project-config.ts`'s `isReporterHost`, which the store and the config
+ * check again (the page cannot import the harness).
+ */
+function reporterHost(host: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(host);
+  } catch {
+    return false;
+  }
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.pathname === "/" && url.search === "" && url.hash === "";
+}
+
+/** Each field's problem in plain words; the loop only when `needsLoop`, as for Sentry. An empty host is PostHog Cloud US. */
+export function postHogProblems(form: PostHogForm, { needsLoop }: { needsLoop: boolean }): Partial<Record<PostHogField, string>> {
+  const out: Partial<Record<PostHogField, string>> = {};
+  if (form.token.trim() === "") out.token = "Paste a PostHog personal API key.";
+  if (!POSTHOG_PROJECT.test(form.project.trim())) out.project = "Use the PostHog project id: digits only.";
+  const host = form.host.trim();
+  if (host !== "" && !reporterHost(host)) out.host = "Use an https URL with no path, like https://eu.posthog.com, or leave it empty for PostHog Cloud US.";
+  if (needsLoop && !LOOP_NAME_SHAPE.test(form.loop.trim())) out.loop = "Name the sentinel loop: one lowercase word (a-z, then a-z or 0-9).";
+  return out;
+}
+
+/** What `/api/connectors/test` and `/api/connectors/save` take for PostHog; the host only when filled. Null while a field it needs has a problem. */
+export function postHogTokenRequest(form: PostHogForm): { connector: "posthog"; token: string; project: string; host?: string } | null {
+  if (Object.keys(postHogProblems(form, { needsLoop: false })).length > 0) return null;
+  const host = form.host.trim();
+  return { connector: "posthog", token: form.token.trim(), project: form.project.trim(), ...(host === "" ? {} : { host }) };
+}
+
+/** The sentinel route's body that opens the setup PR reading this PostHog project. */
+export function postHogConnectBody(form: PostHogForm): { connect: { reporter: { kind: "posthog"; project: string; host?: string } }; loop: string } {
+  const host = form.host.trim();
+  return { connect: { reporter: { kind: "posthog", project: form.project.trim(), ...(host === "" ? {} : { host }) } }, loop: form.loop.trim() };
+}
+
+/** The error reporters the sentinel reads, by the name their notices say. */
+export type ReporterName = "Sentry" | "PostHog";
+
 /** The sentinel route's body that opens the PR switching the sentinel off. */
 export const SENTINEL_DISCONNECT_BODY = { disconnect: true } as const;
 
@@ -253,11 +351,13 @@ export function testNotice(result: ConnectorTestResult): SaveNotice {
  */
 export type AfterSave = { kind: "refused"; notice: SaveNotice } | { kind: "done"; notice: SaveNotice } | { kind: "open-pr" };
 
-export const ALREADY_CONFIGURED = "Token stored on this host; Sentry is already set up in the project config.";
+export const alreadyConfigured = (name: ReporterName): string => `Token stored on this host; ${name} is already set up in the project config.`;
 
-export function afterSave(result: ConnectorSaveResult): AfterSave {
+export const ALREADY_CONFIGURED = alreadyConfigured("Sentry");
+
+export function afterSave(result: ConnectorSaveResult, name: ReporterName = "Sentry"): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
-  if (result.configured) return { kind: "done", notice: { tone: "good", text: ALREADY_CONFIGURED } };
+  if (result.configured) return { kind: "done", notice: { tone: "good", text: alreadyConfigured(name) } };
   return { kind: "open-pr" };
 }
 
@@ -267,16 +367,16 @@ export function afterSave(result: ConnectorSaveResult): AfterSave {
  * would be refused beside it anyway. Null when nothing is open, or when the
  * read could not tell (the server's own refusal still stands behind it).
  */
-export function heldByPendingPr(pending: RosterPrView | null): SaveNotice | null {
+export function heldByPendingPr(pending: RosterPrView | null, name: ReporterName = "Sentry"): SaveNotice | null {
   if (pending === null || pending.state !== "open") return null;
-  return { tone: "bad", text: "A sentinel PR is still open; merge or close it, then connect Sentry. Nothing was stored.", url: pending.url };
+  return { tone: "bad", text: `A sentinel PR is still open; merge or close it, then connect ${name}. Nothing was stored.`, url: pending.url };
 }
 
 /** What the setup PR's answer says, after the token was stored. */
-export function setupNotice(result: RulesSaveResult): SaveNotice {
+export function setupNotice(result: RulesSaveResult, name: ReporterName = "Sentry"): SaveNotice {
   switch (result.outcome) {
     case "proposed":
-      return { tone: "warn", text: "Token stored on this host. Opened the sentinel setup PR: Sentry is read once it merges.", url: result.pr.url };
+      return { tone: "warn", text: `Token stored on this host. Opened the sentinel setup PR: ${name} is read once it merges.`, url: result.pr.url };
     case "committed":
       return { tone: "good", text: "Token stored on this host, and the sentinel setup is on the base branch." };
     case "refused":
@@ -449,6 +549,31 @@ export function vercelRequest(token: string): { connector: "vercel"; token: stri
   return trimmed === "" ? null : { connector: "vercel", token: trimmed };
 }
 
+export interface NetlifyForm {
+  token: string;
+  site: string;
+}
+
+export const EMPTY_NETLIFY: NetlifyForm = { token: "", site: "" };
+
+export function netlifyProblems(form: NetlifyForm): Partial<Record<keyof NetlifyForm, string>> {
+  return {
+    ...tokenProblems(form, "Netlify"),
+    ...(form.site.trim() === "" ? { site: "Name the Netlify site: its id, or its name as in example.netlify.app." } : {}),
+  };
+}
+
+/** Netlify's test and save body; null while the token or the site is blank. */
+export function netlifyRequest(form: NetlifyForm): { connector: "netlify"; token: string; site: string } | null {
+  if (Object.keys(netlifyProblems(form)).length > 0) return null;
+  return { connector: "netlify", token: form.token.trim(), site: form.site.trim() };
+}
+
+/** The setup PR's body pointing the verifier at the Netlify site the token was proved on. */
+export const netlifySetupBody = (site: string): { verifierDeploy: { source: "netlify"; site: string } } => ({
+  verifierDeploy: { source: "netlify", site: site.trim() },
+});
+
 export interface BuildkiteForm {
   token: string;
   retryToken: string;
@@ -493,10 +618,37 @@ export function slackRequest(form: SlackForm): { connector: "slack"; token: stri
   return { connector: "slack", token: form.token.trim(), channel: form.channel.trim() };
 }
 
+export interface DiscordForm {
+  token: string;
+}
+
+export const EMPTY_DISCORD: DiscordForm = { token: "" };
+
 /**
- * What follows a Vercel, Buildkite or Slack save: a refusal to show, the
- * token stored and nothing more to do, or (Slack only, when the config does
- * not list it under plugins yet) the config PR still to open.
+ * A Discord channel webhook: Discord's own hosts (and its ptb/canary
+ * clients'), so a pasted channel link or another site's URL is caught here
+ * before the test posts anywhere.
+ */
+const DISCORD_WEBHOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\//;
+
+export function discordProblems(form: DiscordForm): Partial<Record<keyof DiscordForm, string>> {
+  const url = form.token.trim();
+  if (url === "") return { token: "Paste the Discord channel webhook URL." };
+  if (!DISCORD_WEBHOOK.test(url)) return { token: "Use the channel webhook URL (https://discord.com/api/webhooks/…)." };
+  return {};
+}
+
+/** Discord's test and save body; null while the webhook URL has a problem. */
+export function discordRequest(form: DiscordForm): { connector: "discord"; token: string } | null {
+  if (Object.keys(discordProblems(form)).length > 0) return null;
+  return { connector: "discord", token: form.token.trim() };
+}
+
+/**
+ * What follows a Vercel, Netlify, Buildkite, Slack or Discord save: a refusal
+ * to show, the token stored and nothing more to do, or the config PR still to
+ * open (Slack and Discord when the config does not list it under plugins yet,
+ * Netlify when the verifier does not read that site yet).
  */
 export function afterTokenSave(name: string, result: ConnectorSaveResult): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
@@ -504,9 +656,11 @@ export function afterTokenSave(name: string, result: ConnectorSaveResult): After
   return { kind: "open-pr" };
 }
 
-/** The connector route's bodies switching Slack or Qodo on or off in the project config. */
+/** The connector route's bodies switching Slack, Discord or Qodo on or off in the project config. */
 export const SLACK_ON_BODY = { slack: true } as const;
 export const SLACK_OFF_BODY = { slack: false } as const;
+export const DISCORD_ON_BODY = { discord: true } as const;
+export const DISCORD_OFF_BODY = { discord: false } as const;
 export const QODO_ON_BODY = { qodo: true } as const;
 export const QODO_OFF_BODY = { qodo: false } as const;
 
@@ -523,36 +677,39 @@ export function tokenRemoveNotice(removal: ConnectorRemoveResult | null, failure
 }
 
 /**
- * Whether Slack's stored settings may go now: only when the base branch
- * already has Slack off (the PR switching it off was refused as nothing to
- * change). While that PR is open, or merged but the loops not restarted, a
- * running loop still notifies through them, so an opened or reused PR keeps
- * them, the way `trackerCredentialFree` keeps a tracker's credential. This
- * judges from the PR alone: the store's remove re-checks the project's
- * checkout and refuses while it still lists slack in `plugins` (base branch
- * not yet pulled there), which `slackDisconnectNotice` shows as a bad notice.
+ * Whether a chat plugin's (Slack's, Discord's) stored settings may go now:
+ * only when the base branch already has it off (the PR switching it off was
+ * refused as nothing to change). While that PR is open, or merged but the
+ * loops not restarted, a running loop still notifies through them, so an
+ * opened or reused PR keeps them, the way `trackerCredentialFree` keeps a
+ * tracker's credential. This judges from the PR alone: the store's remove
+ * re-checks the project's checkout and refuses while it still lists the
+ * plugin in `plugins` (base branch not yet pulled there), which
+ * `chatDisconnectNotice` shows as a bad notice.
  */
-export const slackSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
+export const chatSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
+export const slackSettingsFree = chatSettingsFree;
+export const discordSettingsFree = chatSettingsFree;
 
 /**
- * What a Slack disconnect says: the PR switching it off, which keeps the
- * stored settings until it merges, or, when the base branch already has it
- * off, what became of the settings; else why nothing changed.
+ * What a chat plugin's disconnect says, by its name: the PR switching it off,
+ * which keeps the stored settings until it merges, or, when the base branch
+ * already has it off, what became of the settings; else why nothing changed.
  */
-export function slackDisconnectNotice(result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
+export function chatDisconnectNotice(name: string, result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
   const kept = "so the stored settings are kept.";
   const stays = "The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.";
-  if (result === null) return { tone: "bad", text: `The PR switching Slack off could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
+  if (result === null) return { tone: "bad", text: `The PR switching ${name} off could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
   switch (result.outcome) {
     case "proposed":
-      return { tone: "warn", text: `Opened the PR switching Slack off. ${stays}`, url: result.pr.url };
+      return { tone: "warn", text: `Opened the PR switching ${name} off. ${stays}`, url: result.pr.url };
     case "reused":
-      return { tone: "warn", text: `The PR switching Slack off is already open. ${stays}`, url: result.pr.url };
+      return { tone: "warn", text: `The PR switching ${name} off is already open. ${stays}`, url: result.pr.url };
     case "pr-failed":
-      return { tone: "warn", text: `The branch may be pushed, but the PR switching Slack off was not opened (${result.why}), ${kept}` };
+      return { tone: "warn", text: `The branch may be pushed, but the PR switching ${name} off was not opened (${result.why}), ${kept}` };
     case "refused": {
-      if (!slackSettingsFree(result)) return { tone: "bad", text: `The PR switching Slack off was refused (${result.why}), ${kept}` };
-      const lead = "Slack is already off in the project config.";
+      if (!chatSettingsFree(result)) return { tone: "bad", text: `The PR switching ${name} off was refused (${result.why}), ${kept}` };
+      const lead = `${name} is already off in the project config.`;
       if (removal === null || !("removed" in removal)) {
         const why = removal !== null && "message" in removal ? removal.message : (failure ?? "the server answered nothing");
         return { tone: "bad", text: `${lead} The stored settings were not removed: ${why}` };
@@ -561,6 +718,14 @@ export function slackDisconnectNotice(result: ProposeProjectResult | null, remov
     }
   }
 }
+
+/** What a Slack disconnect says (`chatDisconnectNotice` by Slack's name). */
+export const slackDisconnectNotice = (result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice =>
+  chatDisconnectNotice("Slack", result, removal, failure);
+
+/** What a Discord disconnect says (`chatDisconnectNotice` by Discord's name). */
+export const discordDisconnectNotice = (result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice =>
+  chatDisconnectNotice("Discord", result, removal, failure);
 
 /** What a Qodo disconnect says: the PR alone, there is no token. */
 export function qodoDisconnectNotice(result: ProposeProjectResult | null, failure: string | null = null): SaveNotice {

@@ -53,7 +53,7 @@ import { groupModels, modelName } from "./model-groups";
 import { isRemote } from "./api";
 import { CommandNotice, LocalOnlyNote, send, useCommand, useCommandAvailability } from "./command";
 import { noticeText, type CommandError } from "./command-model";
-import { useLineup, useLineupCatalog } from "./use-reads";
+import { useLineup, useLineupCatalog, useTimeFormat } from "./use-reads";
 import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
 
 /* ------------------------------------------------------------ config edits */
@@ -380,6 +380,7 @@ export function LineupEditor({
   onRestart?: () => void;
   onOrchestratorSaved?: () => void;
 }) {
+  const tf = useTimeFormat();
   // The reads go through the store (#614); the POSTs below go through the command module (#621).
   const lineup = useLineup(loop, role);
   const [fresh, setFresh] = useState(false);
@@ -784,7 +785,7 @@ export function LineupEditor({
                 <span className="inline-flex items-center gap-1.5 text-status-good">
                   <CircleCheck aria-hidden className="size-3.5" />
                   Saved {save.count === 1 ? "1 change" : `${save.count} changes`} at{" "}
-                  {save.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  {tf.time(save.at)}
                 </span>
               ) : (
                 <span className="text-muted-foreground">No unsaved changes</span>

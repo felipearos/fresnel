@@ -38,7 +38,7 @@ function adapterOver(answer: Parameters<typeof createRecordingExecutor>[0]) {
 describe("the sleep adapter", () => {
   it("reads the status in the project's checkout, with its state root set", async () => {
     const { adapter, calls } = adapterOver({ fallback: ok(AWAKE) });
-    expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, problem: null });
+    expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, until: null, problem: null });
     expect(calls).toHaveLength(1);
     const { invocation } = calls[0]!;
     expect(invocation.command).toBe("/bin/bun");
@@ -49,11 +49,12 @@ describe("the sleep adapter", () => {
 
   it("sleeps with the reason and the page as its author", async () => {
     const { adapter, calls } = adapterOver({ fallback: ok(ASLEEP) });
-    expect(await adapter.sleep("deploy freeze")).toEqual({
+    expect(await adapter.sleep("deploy freeze", null)).toEqual({
       asleep: true,
       since: SINCE,
       why: "deploy freeze",
       by: "dashboard",
+      until: null,
       problem: null,
     });
     expect(calls[0]!.invocation.args).toEqual([
@@ -69,8 +70,15 @@ describe("the sleep adapter", () => {
 
   it("sleeps without a reason by leaving --why out", async () => {
     const { adapter, calls } = adapterOver({ fallback: ok({ ...ASLEEP, why: null }) });
-    expect((await adapter.sleep(null)).why).toBeNull();
+    expect((await adapter.sleep(null, null)).why).toBeNull();
     expect(calls[0]!.invocation.args.slice(1)).toEqual(["sleep", "--json", "--by", "dashboard"]);
+  });
+
+  it("sleeps until a wake time by passing --until", async () => {
+    const until = "2999-12-07T11:00:00.000Z";
+    const { adapter, calls } = adapterOver({ fallback: ok({ ...ASLEEP, until }) });
+    expect((await adapter.sleep("x", until)).until).toBe(until);
+    expect(calls[0]!.invocation.args.slice(1)).toEqual(["sleep", "--json", "--why", "x", "--until", until, "--by", "dashboard"]);
   });
 
   it("wakes with the one verb", async () => {
@@ -81,7 +89,7 @@ describe("the sleep adapter", () => {
 
   it("reads an executor that rejects as a problem, never a throw", async () => {
     const { adapter } = adapterOver({ fallback: { throw: new Error("spawn /bin/bun ENOENT") } });
-    expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, problem: "spawn /bin/bun ENOENT" });
+    expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, until: null, problem: "spawn /bin/bun ENOENT" });
   });
 
   it("declares exactly the three verbs of one script", () => {
@@ -99,14 +107,24 @@ describe("narrowing the CLI's answer", () => {
       since: SINCE,
       why: "deploy freeze",
       by: "dashboard",
+      until: null,
       problem: null,
     });
     // An awake view's stray fields are not carried: awake has no since.
     expect(run(JSON.stringify({ ...AWAKE, since: SINCE }))).toMatchObject({ asleep: false, since: null, problem: null });
   });
 
+  it("carries a wake time, and drops one it cannot read without calling it a problem", () => {
+    const until = "2026-12-07T11:00:00.000Z";
+    expect(run(JSON.stringify({ ...ASLEEP, until }))).toMatchObject({ asleep: true, until, problem: null });
+    expect(run(JSON.stringify({ ...ASLEEP, until: "soon-ish" }))).toMatchObject({ asleep: true, until: null, problem: null });
+    expect(run(JSON.stringify({ ...ASLEEP, until: 42 }))).toMatchObject({ asleep: true, until: null, problem: null });
+    // Awake has no wake time, whatever the CLI printed.
+    expect(run(JSON.stringify({ ...AWAKE, until }))).toMatchObject({ asleep: false, until: null, problem: null });
+  });
+
   it("reads blank reasons and authors as none", () => {
-    expect(run(JSON.stringify({ ...ASLEEP, why: "  ", by: "" }))).toMatchObject({ why: null, by: null, problem: null });
+    expect(run(JSON.stringify({ ...ASLEEP, why: "  ", by: "" }))).toMatchObject({ why: null, by: null, until: null, problem: null });
   });
 
   it("names a non-zero exit by its stderr, else by its status", () => {
@@ -132,10 +150,32 @@ describe("narrowing the CLI's answer", () => {
 
 describe("the sleep request", () => {
   it("takes a sleep with or without a reason, and a wake", () => {
-    expect(parseProjectSleepRequest({ asleep: true })).toEqual({ asleep: true, why: null });
-    expect(parseProjectSleepRequest({ asleep: true, why: "  release day " })).toEqual({ asleep: true, why: "release day" });
-    expect(parseProjectSleepRequest({ asleep: true, why: "" })).toEqual({ asleep: true, why: null });
+    expect(parseProjectSleepRequest({ asleep: true })).toEqual({ asleep: true, why: null, until: null });
+    expect(parseProjectSleepRequest({ asleep: true, why: "  release day " })).toEqual({ asleep: true, why: "release day", until: null });
+    expect(parseProjectSleepRequest({ asleep: true, why: "" })).toEqual({ asleep: true, why: null, until: null });
     expect(parseProjectSleepRequest({ asleep: false })).toEqual({ asleep: false });
+  });
+
+  const NOW = new Date("2026-12-02T12:00:00.000Z");
+
+  it("takes a future wake time with a Z or an offset, normalised to UTC", () => {
+    const sleepUntil = (until: unknown) => parseProjectSleepRequest({ asleep: true, until }, NOW);
+    expect(sleepUntil("2026-12-07T11:00:00.000Z")).toEqual({ asleep: true, why: null, until: "2026-12-07T11:00:00.000Z" });
+    expect(sleepUntil("2026-12-07T11:00Z")).toMatchObject({ until: "2026-12-07T11:00:00.000Z" });
+    expect(sleepUntil("2026-12-07T08:00:30-03:00")).toMatchObject({ until: "2026-12-07T11:00:30.000Z" });
+    expect(sleepUntil(null)).toMatchObject({ until: null });
+  });
+
+  it.each([
+    ["a past wake time", "2026-12-01T11:00:00.000Z"],
+    ["a wake time of now", NOW.toISOString()],
+    ["garbage", "tomorrow morning"],
+    ["a bare local time", "2999-12-07T08:00"],
+    ["an impossible date", "2999-02-31T08:00Z"],
+    ["a number", 1796240356000],
+    ["an object", { at: "2999-12-07T11:00Z" }],
+  ])("refuses %s as until", (_name, until) => {
+    expect(() => parseProjectSleepRequest({ asleep: true, until }, NOW)).toThrow();
   });
 
   it.each([
@@ -145,6 +185,7 @@ describe("the sleep request", () => {
     ["asleep as text", { asleep: "true" }],
     ["why as a number", { asleep: true, why: 3 }],
     ["why on a wake", { asleep: false, why: "done" }],
+    ["until on a wake", { asleep: false, until: "2999-12-07T11:00:00.000Z" }],
     ["two lines of why", { asleep: true, why: "one\ntwo" }],
     ["an overlong why", { asleep: true, why: "x".repeat(PROJECT_SLEEP_WHY_MAX + 1) }],
   ])("refuses %s", (_name, body) => {
@@ -178,12 +219,15 @@ describe("the sleep route", () => {
 
   function fake(): ProjectSleepAdapter & { calls: string[] } {
     const calls: string[] = [];
-    let view: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
+    let view: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
     return {
       calls,
       status: async () => (calls.push("status"), view),
-      sleep: async (why) => (calls.push(`sleep ${why}`), (view = { asleep: true, since: SINCE, why, by: "dashboard", problem: null })),
-      wake: async () => (calls.push("wake"), (view = { asleep: false, since: null, why: null, by: null, problem: null })),
+      sleep: async (why, until) => (
+        calls.push(`sleep ${why}${until === null ? "" : ` until ${until}`}`),
+        (view = { asleep: true, since: SINCE, why, by: "dashboard", until, problem: null })
+      ),
+      wake: async () => (calls.push("wake"), (view = { asleep: false, since: null, why: null, by: null, until: null, problem: null })),
     };
   }
 
@@ -191,7 +235,7 @@ describe("the sleep route", () => {
     const sleep = fake();
     const response = await serve(sleep)(request("GET"));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ asleep: false, since: null, why: null, by: null, problem: null });
+    expect(await response.json()).toEqual({ asleep: false, since: null, why: null, by: null, until: null, problem: null });
     expect(sleep.calls).toEqual(["status"]);
   });
 
@@ -206,6 +250,22 @@ describe("the sleep route", () => {
     expect(sleep.calls).toEqual(["sleep deploy freeze", "wake"]);
   });
 
+  it("sleeps until a wake time, passing it to the CLI and answering it", async () => {
+    const sleep = fake();
+    const until = "2999-12-07T11:00:00.000Z";
+    const slept = await serve(sleep)(request("POST", { asleep: true, until }));
+    expect(slept.status).toBe(200);
+    expect(await slept.json()).toMatchObject({ asleep: true, until });
+    expect(sleep.calls).toEqual([`sleep null until ${until}`]);
+  });
+
+  it("normalises a short wake time before passing it on", async () => {
+    const sleep = fake();
+    const slept = await serve(sleep)(request("POST", { asleep: true, until: "2999-12-07T11:00Z" }));
+    expect(await slept.json()).toMatchObject({ until: "2999-12-07T11:00:00.000Z" });
+    expect(sleep.calls).toEqual(["sleep null until 2999-12-07T11:00:00.000Z"]);
+  });
+
   it("answers a failed CLI as a 200 view with its problem", async () => {
     const { exec } = createRecordingExecutor({ fallback: { status: 1, stdout: "", stderr: "no git common dir" } });
     const handler = serve(createProjectSleepAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec }));
@@ -214,7 +274,16 @@ describe("the sleep route", () => {
     expect(await response.json()).toMatchObject({ asleep: false, problem: "no git common dir" });
   });
 
-  it.each([["not json", "{"], ["no asleep", { why: "x" }], ["why on a wake", { asleep: false, why: "x" }]])(
+  it.each([
+    ["not json", "{"],
+    ["no asleep", { why: "x" }],
+    ["why on a wake", { asleep: false, why: "x" }],
+    ["a past until", { asleep: true, until: "2000-01-01T00:00:00.000Z" }],
+    ["a garbage until", { asleep: true, until: "soon" }],
+    ["a bare local until", { asleep: true, until: "2999-12-07T08:00" }],
+    ["a non-string until", { asleep: true, until: 5 }],
+    ["until on a wake", { asleep: false, until: "2999-12-07T11:00:00.000Z" }],
+  ])(
     "refuses a body with %s as a 400, running nothing",
     async (_name, body) => {
       const sleep = fake();

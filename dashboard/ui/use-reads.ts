@@ -23,6 +23,9 @@ import type {
   DashboardLoop,
   DashboardOverview,
   FrontierRead,
+  PullDetailView,
+  PullDiffView,
+  TicketDetailView,
   GithubReposView,
   ProjectSourcesView,
   GuideView,
@@ -60,6 +63,7 @@ import type {
 import type { HarnessCatalogView, LineupRead, ModelUpdatesView } from "../../lineup/contracts";
 import { isIntakeSurface, isRemote } from "./api";
 import { browserTimeZone, effectiveTimeZone } from "./host-settings-model";
+import { timeFormat, type TimeFormat } from "./time-format";
 import { bindLiveStream, type LiveReads, type LiveSource, type LiveStatus, type LiveStream } from "./live-stream";
 import { bindLoopControl, createControlsFallback } from "./loop-control";
 import { pageReads } from "./page-reads";
@@ -86,6 +90,9 @@ import {
   floorFrontierRead,
   floorRead,
   frontierRead,
+  pullDiffRead,
+  pullRead,
+  ticketRead,
   fullDashboardRead,
   githubReposRead,
   projectSourcesRead,
@@ -304,6 +311,21 @@ export function useLoopPanel(project: string, loop: string): Polled<DashboardLoo
   return useReadOn(useQueryStore(), loopPanelRead(project, loop));
 }
 
+/** One PR in full, for the side panel's PR tab; read only while that tab is shown. */
+export function usePullDetail(project: string, number: number): Polled<PullDetailView> {
+  return useReadOn(useQueryStore(), pullRead(project, number));
+}
+
+/** One ticket in full, open or closed, for the side panel's ticket tab; read only while that tab is shown. */
+export function useTicketDetail(project: string, number: number): Polled<TicketDetailView> {
+  return useReadOn(useQueryStore(), ticketRead(project, number));
+}
+
+/** One PR's patch; null until the Code tab asks, so the other tabs never fetch it. */
+export function usePullDiff(project: string, number: number, wanted: boolean): Polled<PullDiffView> {
+  return useReadOn(useQueryStore(), wanted ? pullDiffRead(project, number) : null);
+}
+
 /** The project's full frontier (#67), for the backlog page; polled only while it is on screen. */
 export function useFrontier(project: string): Polled<FrontierRead | null> {
   return useReadOn(useQueryStore(), frontierRead(project));
@@ -476,6 +498,16 @@ export function useTimeZone(): string {
   const { read } = useHostSettings();
   const stored = read.state === "loading" ? undefined : read.data?.timeZone;
   return effectiveTimeZone(stored, browserTimeZone());
+}
+
+/**
+ * The page's time formatter (#135), bound to the effective zone above: every
+ * absolute stamp a page shows goes through it, so all pages agree on the zone.
+ * Memoised on the zone, so the `Intl` formats are built once, not per render.
+ */
+export function useTimeFormat(): TimeFormat {
+  const zone = useTimeZone();
+  return useMemo(() => timeFormat(zone), [zone]);
 }
 
 export const useProjectsHealth = (selected: string): Polled<ProjectsHealthView> => usePolled(projectsHealthRead(selected));

@@ -456,7 +456,7 @@ export interface ProjectConfig {
   verifier?: {
     enabled?: boolean;
     productionUrl?: string;
-    deploy?: { source?: DeploySource; project?: string; team?: string; environment?: string };
+    deploy?: { source?: DeploySource; project?: string; team?: string; environment?: string; site?: string };
     sentry?: { org?: string; project?: string };
     windowHours?: number;
     checkIns?: number[];
@@ -484,6 +484,11 @@ export interface ProjectConfig {
    * issue must clear before it is worth a ticket, and how many tickets a day
    * it may file. `SENTINEL_DEFAULTS` fills in the rules the file leaves out.
    *
+   * `reporter.kind` is `sentry` (the default) or `posthog` (#163). Sentry
+   * names an `org` and a `project` slug; PostHog a numeric `project` id and,
+   * off PostHog Cloud US, the `host` it lives on (`org` is Sentry's alone,
+   * `host` PostHog's alone).
+   *
    * `reporter.org` and `reporter.project` have no default and cannot have one:
    * a guess would read the wrong project's errors. A rostered sentinel
    * therefore makes the block required, and a block with no sentinel on the
@@ -497,7 +502,7 @@ export interface ProjectConfig {
    */
   sentinel?: {
     enabled?: boolean;
-    reporter?: { kind?: SentinelReporterKind; org?: string; project?: string; environment?: string };
+    reporter?: { kind?: SentinelReporterKind; org?: string; project?: string; host?: string; environment?: string };
     lookbackHours?: number;
     minEvents?: number;
     minUsers?: number;
@@ -1930,7 +1935,7 @@ export const VERIFIER_MODES = ["observe", "report", "act"] as const;
 export type VerifierMode = (typeof VERIFIER_MODES)[number];
 
 /** Where a verifier learns a merge reached production. */
-export const DEPLOY_SOURCES = ["vercel", "github-deployments"] as const;
+export const DEPLOY_SOURCES = ["vercel", "github-deployments", "netlify"] as const;
 export type DeploySource = (typeof DEPLOY_SOURCES)[number];
 
 /**
@@ -1972,7 +1977,11 @@ export const VERIFIER_DEFAULTS = {
 /** A verifier's whole configuration, every default filled in. */
 export interface VerifierRules {
   productionUrl: string;
-  deploy: { source: "vercel"; project: string; team: string | null } | { source: "github-deployments"; environment: string };
+  deploy:
+    | { source: "vercel"; project: string; team: string | null }
+    | { source: "github-deployments"; environment: string }
+    // `site` is the Netlify site id or its `*.netlify.app` name: the API takes either.
+    | { source: "netlify"; site: string };
   sentry: { org: string; project: string };
   /** False: the gate polls and re-reads its rules, and does nothing else (#789). */
   enabled: boolean;
@@ -2001,7 +2010,9 @@ export function verifierRules(config: ProjectConfig): VerifierRules | null {
     deploy:
       deploy.source === "github-deployments"
         ? { source: "github-deployments", environment: deploy.environment ?? VERIFIER_DEFAULTS.environment }
-        : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
+        : deploy.source === "netlify"
+          ? { source: "netlify", site: deploy.site ?? "" }
+          : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
     sentry: { org: block.sentry?.org ?? "", project: block.sentry?.project ?? "" },
     enabled: block.enabled ?? VERIFIER_DEFAULTS.enabled,
     windowHours: block.windowHours ?? VERIFIER_DEFAULTS.windowHours,
@@ -2057,19 +2068,23 @@ function verifierProblems(block: unknown, loops: unknown): string[] {
 
   const deploy = block.deploy;
   if (!isObject(deploy)) {
-    problems.push(`'verifier.deploy' must be an object with a 'source' of 'vercel' or 'github-deployments'; got ${JSON.stringify(deploy)}`);
+    problems.push(`'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got ${JSON.stringify(deploy)}`);
   } else if (!(DEPLOY_SOURCES as readonly unknown[]).includes(deploy.source)) {
-    problems.push(`'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got ${JSON.stringify(deploy.source)}`);
+    problems.push(`'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got ${JSON.stringify(deploy.source)}`);
   } else {
     // Each source reads its own keys: the other's would read as configured and be ignored.
-    const keys = deploy.source === "vercel" ? ["source", "project", "team"] : ["source", "environment"];
+    const keys =
+      deploy.source === "vercel" ? ["source", "project", "team"] : deploy.source === "netlify" ? ["source", "site"] : ["source", "environment"];
     for (const key of Object.keys(deploy)) {
       if (!keys.includes(key)) problems.push(`unknown key 'verifier.deploy.${key}'`);
     }
     if (deploy.source === "vercel" && !isText(deploy.project)) {
       problems.push(`'verifier.deploy.project' must be the Vercel project id or name; got ${JSON.stringify(deploy.project)}`);
     }
-    for (const key of deploy.source === "vercel" ? ["team"] : ["environment"]) {
+    if (deploy.source === "netlify" && !isText(deploy.site)) {
+      problems.push(`'verifier.deploy.site' must be the Netlify site id or name; got ${JSON.stringify(deploy.site)}`);
+    }
+    for (const key of deploy.source === "vercel" ? ["team"] : deploy.source === "github-deployments" ? ["environment"] : []) {
       if (key in deploy && !isText(deploy[key])) problems.push(`'verifier.deploy.${key}' must be a non-empty string; got ${JSON.stringify(deploy[key])}`);
     }
   }
@@ -2201,7 +2216,7 @@ export type SentinelMode = (typeof SENTINEL_MODES)[number];
 export const SENTINEL_RULE_KEYS = ["enabled", "lookbackHours", "minEvents", "minUsers", "maxPerDay", "mode"] as const;
 
 /** The error reporters a sentinel reads; `reporter/` has an adapter for each. */
-export const REPORTER_KINDS = ["sentry"] as const;
+export const REPORTER_KINDS = ["sentry", "posthog"] as const;
 /** Named apart from `reporter/types.ts`'s `ReporterKind`, which also admits the test fake. */
 export type SentinelReporterKind = (typeof REPORTER_KINDS)[number];
 
@@ -2227,8 +2242,12 @@ export const SENTINEL_DEFAULTS = {
 
 /** A sentinel's whole configuration, every default filled in. */
 export interface SentinelRules {
-  /** `environment` is null when absent: every environment is read. */
-  reporter: { kind: SentinelReporterKind; org: string; project: string; environment: string | null };
+  /**
+   * `environment` is null when absent: every environment is read. `org` is
+   * Sentry's ("" for PostHog); `host` is PostHog's, null when absent (the
+   * adapter's default, PostHog Cloud US) and always null for Sentry.
+   */
+  reporter: { kind: SentinelReporterKind; org: string; project: string; host: string | null; environment: string | null };
   /** False: the gate polls and re-reads its rules, and does nothing else (#789). */
   enabled: boolean;
   lookbackHours: number;
@@ -2249,7 +2268,13 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
   if (block === undefined) return null;
   const reporter = block.reporter ?? {};
   return {
-    reporter: { kind: reporter.kind ?? "sentry", org: reporter.org ?? "", project: reporter.project ?? "", environment: reporter.environment ?? null },
+    reporter: {
+      kind: reporter.kind ?? "sentry",
+      org: reporter.org ?? "",
+      project: reporter.project ?? "",
+      host: reporter.host ?? null,
+      environment: reporter.environment ?? null,
+    },
     enabled: block.enabled ?? SENTINEL_DEFAULTS.enabled,
     lookbackHours: block.lookbackHours ?? SENTINEL_DEFAULTS.lookbackHours,
     minEvents: block.minEvents ?? SENTINEL_DEFAULTS.minEvents,
@@ -2259,6 +2284,22 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
     // A project that already said which language its PRs speak has said it for its tickets too.
     language: block.language ?? config.screenshots?.locale ?? "en",
   };
+}
+
+/** A PostHog project id: digits only. */
+export const POSTHOG_PROJECT_ID = /^[0-9]+$/;
+
+/** A reporter host: an https URL with nothing past the root path. The host store checks a typed one by the same rule. */
+export function isReporterHost(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  // https only, no credentials: the host is where the key is sent.
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.pathname === "/" && url.search === "" && url.hash === "";
 }
 
 /** Every problem with a `sentinel` block, in document order. `loops` comes in raw, as for `verifierProblems`. */
@@ -2281,17 +2322,35 @@ function sentinelProblems(block: unknown, loops: unknown): string[] {
   }
   const reporter = block.reporter;
   if (!isObject(reporter)) {
-    problems.push(`'sentinel.reporter' must be an object with a 'kind' of 'sentry', an 'org' and a 'project'; got ${JSON.stringify(reporter)}`);
+    problems.push(
+      `'sentinel.reporter' must be an object with a 'kind' of 'sentry' (an 'org' and a 'project') or 'posthog' (a 'project'); got ${JSON.stringify(reporter)}`,
+    );
   } else {
+    const posthog = reporter.kind === "posthog";
+    // Each kind's own keys: Sentry's `org` on a PostHog reporter (or PostHog's
+    // `host` on a Sentry one) is a mistake the file should say, not a key ignored.
+    const keys = posthog ? ["kind", "project", "host", "environment"] : ["kind", "org", "project", "environment"];
     for (const key of Object.keys(reporter)) {
-      if (!["kind", "org", "project", "environment"].includes(key)) problems.push(`unknown key 'sentinel.reporter.${key}'`);
+      if (keys.includes(key)) continue;
+      if (key === "org" || key === "host") {
+        problems.push(`unknown key 'sentinel.reporter.${key}': '${key}' is ${key === "org" ? "Sentry's" : "PostHog's"} alone`);
+      } else problems.push(`unknown key 'sentinel.reporter.${key}'`);
     }
     if (!(REPORTER_KINDS as readonly unknown[]).includes(reporter.kind)) {
-      problems.push(`'sentinel.reporter.kind' must be 'sentry'; got ${JSON.stringify(reporter.kind)}`);
+      problems.push(`'sentinel.reporter.kind' must be 'sentry' or 'posthog'; got ${JSON.stringify(reporter.kind)}`);
     }
-    for (const key of ["org", "project"]) {
-      if (!(typeof reporter[key] === "string" && SENTRY_SLUG.test(reporter[key] as string))) {
-        problems.push(`'sentinel.reporter.${key}' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got ${JSON.stringify(reporter[key])}`);
+    if (posthog) {
+      if (!(typeof reporter.project === "string" && POSTHOG_PROJECT_ID.test(reporter.project))) {
+        problems.push(`'sentinel.reporter.project' must be a PostHog project id (digits); got ${JSON.stringify(reporter.project)}`);
+      }
+      if ("host" in reporter && !isReporterHost(reporter.host)) {
+        problems.push(`'sentinel.reporter.host' must be an https URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(reporter.host)}`);
+      }
+    } else {
+      for (const key of ["org", "project"]) {
+        if (!(typeof reporter[key] === "string" && SENTRY_SLUG.test(reporter[key] as string))) {
+          problems.push(`'sentinel.reporter.${key}' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got ${JSON.stringify(reporter[key])}`);
+        }
       }
     }
     if ("environment" in reporter && !isText(reporter.environment)) {
@@ -3238,7 +3297,9 @@ export const SENTINEL_CONNECT_KEYS: readonly string[] = ["reporter"];
  * keys replace its own and `enabled` turns `true`, its rules kept.
  * Otherwise only a missing block: a block that exists is refused, so this edit can
  * point a verifier or sentinel at a production for the first time but never
- * repoint one — that stays a hand edit, as `editVerifier` keeps it. A key
+ * repoint one — that stays a hand edit, as `editVerifier` keeps it, with one
+ * exception elsewhere: the Netlify card's setup PR repoints `verifier.deploy`
+ * through `editConnectors`' `verifierDeploy` (`--set-connector`). A key
  * outside the connection is refused rather than written, and the whole file
  * is validated, so a bad URL or slug throws with the read's message.
  */
@@ -3280,10 +3341,18 @@ function connectBlock(text: string, kind: "verifier" | "sentinel", connection: u
   // A connection key that is an object on both sides is merged, not
   // replaced: the form sends `reporter: {kind, org, project}`, and dropping
   // the old block's `reporter.environment` would leave a sentinel kept in
-  // `mode: "act"` filing tickets from every environment.
+  // `mode: "act"` filing tickets from every environment. The reporter keeps
+  // only that `environment` (#163): the form names the rest, and carrying an
+  // old `host` would point a new PostHog project at the old region, or carry
+  // Sentry's `org` into a PostHog reporter.
   const previous = (current ?? {}) as Record<string, unknown>;
   const merged = Object.fromEntries(
-    Object.entries(connection).map(([key, value]) => [key, isObject(value) && isObject(previous[key]) ? { ...previous[key], ...value } : value]),
+    Object.entries(connection).map(([key, value]) => {
+      const before = previous[key];
+      if (!isObject(value) || !isObject(before)) return [key, value];
+      if (key !== "reporter") return [key, { ...before, ...value }];
+      return [key, { ...("environment" in before ? { environment: before.environment } : {}), ...value }];
+    }),
   );
   const block = switchedOff ? { ...previous, ...merged, enabled: true } : connection;
   const next = `${JSON.stringify({ ...raw, loops, [kind]: block }, null, 2)}\n`;
@@ -3377,14 +3446,38 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
  * The keys the dashboard's Connectors page may edit, and only through
  * `--set-connector` (`editConnectors`): which tracker the project reads its
  * issues from, which secrets manager injects its environment, whether the
- * Slack plugin is on (`slack`, a boolean that adds or removes "slack" in
- * `plugins`) and whether a loop waits for Qodo's review (`qodo`, a boolean
- * written as the `qodo` block). Kept out of
+ * Slack and Discord plugins are on (`slack`, `discord`: booleans that add or
+ * remove that name in `plugins`), whether a loop waits for Qodo's review
+ * (`qodo`, a boolean written as the `qodo` block) and where the verifier
+ * learns a deploy landed (`verifierDeploy`, written as `verifier.deploy`). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "discord", "qodo", "verifierDeploy"];
+
+/**
+ * `config` with `plugin` added to (`on: true`, never twice) or removed from
+ * (`on: false`) its `plugins` list. A list left empty is dropped only when
+ * the file had no `plugins` key to begin with (`hadPlugins`), so a
+ * hand-written `[]` stays. Reads the list from `config`, not the original
+ * file, so a second switch in the same edit keeps the first one's change.
+ */
+function switchPlugin(config: Record<string, unknown>, hadPlugins: boolean, plugin: string, on: unknown): Record<string, unknown> {
+  if (typeof on !== "boolean") throw new ProjectConfigError(`'${plugin}' must be true or false; got ${JSON.stringify(on)}`);
+  // A malformed list is left as it is: the whole-file read refuses it in its
+  // own words rather than this edit silently rewriting it.
+  const plugins = Array.isArray(config.plugins) ? (config.plugins as unknown[]) : config.plugins === undefined ? [] : null;
+  if (plugins === null) return config;
+  const list = on
+    ? plugins.includes(plugin) ? plugins : [...plugins, plugin]
+    : plugins.filter((name) => name !== plugin);
+  if (list.length === 0 && !hadPlugins) {
+    const { plugins: _dropped, ...rest } = config;
+    return rest;
+  }
+  return { ...config, plugins: list };
+}
 
 /**
  * The config file with the `tracker` and/or `secrets` block set from
@@ -3397,9 +3490,12 @@ export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "sl
  * sees), and the old runner's keys the new one does not allow are dropped.
  * `slack: true` adds "slack" to `plugins` (creating the list, never twice);
  * `slack: false` removes it, and drops a list it leaves empty only when the
- * file had no `plugins` key to begin with, so a hand-written `[]` stays.
+ * file had no `plugins` key to begin with, so a hand-written `[]` stays;
+ * `discord` does the same for "discord", and both may be set at once.
  * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
  * since absent means on. Either refuses a value that is not a boolean.
+ * `verifierDeploy` replaces `verifier.deploy` whole, every other `verifier`
+ * key kept; it needs a `verifier` block to write into.
  * Validated as a whole, so a bad block throws with the read's own message.
  */
 export function editConnectors(text: string, values: unknown, source = CONFIG_RELATIVE_PATH): string {
@@ -3459,22 +3555,10 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     block.withhold = Array.isArray(existing.withhold) ? existing.withhold : [];
     next.secrets = block;
   }
-  if ("slack" in values) {
-    if (typeof values.slack !== "boolean") throw new ProjectConfigError(`'slack' must be true or false; got ${JSON.stringify(values.slack)}`);
-    // A malformed list is left as it is: the whole-file read below refuses it
-    // in its own words rather than this edit silently rewriting it.
-    const plugins = Array.isArray(raw.plugins) ? (raw.plugins as unknown[]) : raw.plugins === undefined ? [] : null;
-    if (plugins !== null) {
-      const list = values.slack
-        ? plugins.includes("slack") ? plugins : [...plugins, "slack"]
-        : plugins.filter((name) => name !== "slack");
-      if (list.length === 0 && !("plugins" in raw)) {
-        const { plugins: _dropped, ...rest } = next;
-        next = rest;
-      } else {
-        next.plugins = list;
-      }
-    }
+  // Slack and Discord switch the same way, each its own entry in `plugins`;
+  // both may be set in one edit (the chat Slot holds several, ADR 0001).
+  for (const plugin of ["slack", "discord"] as const) {
+    if (plugin in values) next = switchPlugin(next, "plugins" in raw, plugin, values[plugin]);
   }
   if ("qodo" in values) {
     if (typeof values.qodo !== "boolean") throw new ProjectConfigError(`'qodo' must be true or false; got ${JSON.stringify(values.qodo)}`);
@@ -3484,6 +3568,18 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     } else {
       next.qodo = { enabled: false };
     }
+  }
+  if ("verifierDeploy" in values) {
+    const deploy = values.verifierDeploy;
+    if (!isObject(deploy)) throw new ProjectConfigError(`'verifierDeploy' must be an object; got ${JSON.stringify(deploy)}`);
+    // Only the Agents page sets a verifier up: its rules and roster entry are
+    // not this edit's to invent, so a deploy source alone has nowhere to go.
+    if (!isObject(raw.verifier)) {
+      throw new ProjectConfigError("the project has no 'verifier' block; set the verifier up on the Agents page first");
+    }
+    // Whole, not merged: Vercel's project/team beside a Netlify site would
+    // read as configured and be ignored, and the read refuses them anyway.
+    next.verifier = { ...raw.verifier, deploy: { ...deploy } };
   }
   const result = `${JSON.stringify(next, null, 2)}\n`;
   parseProjectConfig(result, source);

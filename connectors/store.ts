@@ -5,7 +5,8 @@
  * `$XDG_CONFIG_HOME/ralph/connectors/<project-id>/<connector-id>.json`, else
  * `~/.config/ralph/connectors/<project-id>/<connector-id>.json`, holding one
  * JSON object: `{ "token": "..." }`, plus `retryToken` for Buildkite and
- * `channel`, `kinds`, `template` for Slack.
+ * `channel`, `kinds`, `template` for Slack, and `kinds`, `template` for
+ * Discord, whose `token` is its webhook URL.
  *
  * On the host and never in the repo, for the reason `tracker/credentials.ts`
  * gives: a token committed to `.ralph/` travels with every clone. Mode 0600
@@ -13,9 +14,12 @@
  * the norm. A missing file is an answer ("not connected"), not a failure.
  *
  *   bun connectors/store.ts test   sentry    --project <id>   < {"token":…,"org"?:…,"project"?:…}
+ *   bun connectors/store.ts test   posthog   --project <id>   < {"token":…,"project"?:…,"host"?:…}
  *   bun connectors/store.ts test   vercel    --project <id>   < {"token":…}
+ *   bun connectors/store.ts test   netlify   --project <id>   < {"token":…,"site"?:…}
  *   bun connectors/store.ts test   buildkite --project <id>   < {"token":…,"retryToken"?:…}
  *   bun connectors/store.ts test   slack     --project <id>   < {"token":…,"channel":"C…"}
+ *   bun connectors/store.ts test   discord   --project <id>   < {"token":"https://discord.com/api/webhooks/…"}
  *   bun connectors/store.ts save   <connector> --project <id> < the same
  *   bun connectors/store.ts remove <connector> --project <id>
  *
@@ -27,21 +31,24 @@ import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, r
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
+import { isReporterHost, loadProjectConfig, POSTHOG_PROJECT_ID, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
 import type { Fetch } from "../reporter/types";
-import { checkToken, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { checkToken, POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 
 type Env = Record<string, string | undefined>;
 
 /** The Slack plugin's bot token, as the loops are handed it. */
 export const SLACK_TOKEN_ENV = "RALPH_SLACK_BOT_TOKEN";
+/** The Discord plugin's webhook URL, as the loops are handed it (#165). */
+export const DISCORD_WEBHOOK_ENV = "RALPH_DISCORD_WEBHOOK_URL";
 // Spelled here rather than imported: `connectors/status.ts` imports this
 // module, and `secrets/read.ts` loads it on every absent role secret, so its
 // static imports stay the few the store itself needs. The vendor checks
 // (`ci/bk-log.ts`, `verifier/credentials.ts`) are loaded by the CLI's
 // checkers only, when a token is tested.
 const VERCEL_TOKEN_ENV = "RALPH_VERIFIER_VERCEL_TOKEN";
+const NETLIFY_TOKEN_ENV = "RALPH_VERIFIER_NETLIFY_TOKEN";
 const BUILDKITE_READ_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
 const BUILDKITE_RETRY_TOKEN_ENV = "RALPH_BUILDKITE_RETRY_TOKEN";
 
@@ -52,9 +59,12 @@ const BUILDKITE_RETRY_TOKEN_ENV = "RALPH_BUILDKITE_RETRY_TOKEN";
  */
 export const STORABLE_CONNECTORS = {
   sentry: { token: SENTRY_TOKEN_ENV },
+  posthog: { token: POSTHOG_TOKEN_ENV },
   vercel: { token: VERCEL_TOKEN_ENV },
+  netlify: { token: NETLIFY_TOKEN_ENV },
   buildkite: { token: BUILDKITE_READ_TOKEN_ENV, retryToken: BUILDKITE_RETRY_TOKEN_ENV },
   slack: { token: SLACK_TOKEN_ENV },
+  discord: { token: DISCORD_WEBHOOK_ENV },
 } as const satisfies Record<string, Record<string, string>>;
 
 export type StorableConnector = keyof typeof STORABLE_CONNECTORS;
@@ -239,7 +249,7 @@ export function removeStoredToken(projectId: string, connector: StorableConnecto
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 
-export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|vercel|buildkite|slack> --project <id>";
+export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|posthog|vercel|netlify|buildkite|slack|discord> --project <id>";
 
 const VERBS = ["test", "save", "remove"] as const;
 type Verb = (typeof VERBS)[number];
@@ -252,6 +262,14 @@ const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
 
 export const SLACK_AUTH_TEST_URL = "https://slack.com/api/auth.test";
 const SLACK_TIMEOUT_MS = 15_000;
+
+/**
+ * A Discord channel webhook: the stable host or its ptb/canary twins, the
+ * legacy discordapp.com, then the webhook's id and token. Anything else is
+ * refused before a request, so a pasted URL never goes to another host.
+ */
+const DISCORD_WEBHOOK_URL = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9_-]+\/?$/;
+const DISCORD_TIMEOUT_MS = 15_000;
 /** Each Buildkite call's bound: well inside the 30 s the dashboard gives the whole CLI run before it kills it. */
 export const BUILDKITE_TIMEOUT_MS = 12_000;
 
@@ -273,7 +291,7 @@ export interface StoreDeps {
   fetcher?: Fetch;
   /** The project's own `sentinel` rules (null: no block); may throw when the config cannot be read. */
   loadRules: () => SentinelRules | null;
-  /** The project's whole config, for Vercel, Buildkite and Slack; may throw when it cannot be read. */
+  /** The project's whole config, for Vercel, Netlify, Buildkite and Slack; may throw when it cannot be read. */
   loadConfig: () => ProjectConfig;
 }
 
@@ -289,15 +307,22 @@ const refused = (message: string): StoreRun => ({ code: 1, stdout: `${JSON.strin
 
 const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!;
 
-/** The rules for an org/project named on stdin: the defaults `sentinelRules` gives any block, every environment read. */
-function explicitRules(org: string, project: string): SentinelRules {
-  const config = { sentinel: { reporter: { kind: "sentry", org, project } } } as ProjectConfig;
-  return { ...sentinelRules(config)!, reporter: { kind: "sentry", org, project, environment: null } };
+type ReporterKind = SentinelRules["reporter"]["kind"];
+
+/**
+ * The rules for a reporter named on stdin: the defaults `sentinelRules` gives
+ * any block, every environment read. `org` is Sentry's ("" for PostHog),
+ * `host` PostHog's (null for Sentry, and for PostHog Cloud US).
+ */
+function explicitRules(kind: ReporterKind, org: string, project: string, host: string | null): SentinelRules {
+  const config = { sentinel: { reporter: { kind, project } } } as ProjectConfig;
+  return { ...sentinelRules(config)!, reporter: { kind, org, project, host, environment: null } };
 }
 
-/** Whether the project's own config already reads Sentry through an active sentinel block. */
-function configuredFrom(rules: SentinelRules | null): boolean {
-  return rules !== null && rules.enabled && rules.reporter.kind === "sentry" && rules.reporter.org !== "" && rules.reporter.project !== "";
+/** Whether the project's own config already reads reporter `kind` through an active sentinel block. */
+function configuredFrom(rules: SentinelRules | null, kind: ReporterKind): boolean {
+  if (rules === null || !rules.enabled || rules.reporter.kind !== kind || rules.reporter.project === "") return false;
+  return kind === "posthog" || rules.reporter.org !== "";
 }
 
 /** The stdin fields: `token`, and the connector's other string fields. */
@@ -306,9 +331,12 @@ type Input = { token: string } & Record<string, string | undefined>;
 /** The string fields each connector reads from stdin beside `token`. */
 const INPUT_FIELDS: Record<StorableConnector, readonly string[]> = {
   sentry: ["org", "project"],
+  posthog: ["project", "host"],
   vercel: [],
+  netlify: ["site"],
   buildkite: ["retryToken"],
   slack: ["channel"],
+  discord: [],
 };
 
 function parseInput(connector: StorableConnector, stdin: string): Input | string {
@@ -342,9 +370,12 @@ type Checker = (projectId: string, input: Input, deps: StoreDeps) => Promise<Che
 
 const CHECKERS: Record<StorableConnector, Checker> = {
   sentry: checkSentry,
+  posthog: checkPostHog,
   vercel: checkVercel,
+  netlify: checkNetlify,
   buildkite: checkBuildkite,
   slack: checkSlack,
+  discord: checkDiscord,
 };
 
 /** The CLI's whole behaviour, without the process: argv after the script, and its deps. */
@@ -357,8 +388,8 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
   const id = connector as StorableConnector;
 
   if ((verb as Verb) === "remove") {
-    if (id === "slack") {
-      const held = slackStillListed(deps);
+    if (id === "slack" || id === "discord") {
+      const held = pluginStillListed(id, deps);
       if (held !== null) return refused(held);
     }
     try {
@@ -388,14 +419,24 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
 }
 
 /**
- * Why Slack's stored settings must stay, or null when they may go. The
- * dashboard removes them only once the base branch has Slack off, but it
+ * Why a notify plugin's (Slack's, Discord's) stored settings must stay, or
+ * null when they may go. The
+ * dashboard removes them only once the base branch has the plugin off, but it
  * judges that from the PR it tried to open; the checkout the loops run is
  * re-checked here, so a branch not yet pulled (or loops not yet restarted
  * on it) never loses the settings they still post with. A checkout with no
  * config at all runs no loop that could read them.
  */
-function slackStillListed(deps: StoreDeps): string | null {
+function pluginStillListed(plugin: "slack" | "discord", deps: StoreDeps): string | null {
+  // The plugin host's own rule (`plugins.ts enabledPlugins`): a run's
+  // RALPH_PLUGINS overrides the checkout's list, so a plugin turned on there
+  // still posts with the stored settings whatever the config says.
+  // Split as `plugins.ts parsePluginList` splits it, not imported: that module
+  // pulls the frontier in, and the secrets reader loads this one.
+  const override = deps.env.RALPH_PLUGINS;
+  if (override !== undefined && override.split(/[\s,]+/).includes(plugin)) {
+    return `this run's RALPH_PLUGINS still lists ${plugin}: take it out and restart the loops, then Disconnect again`;
+  }
   let plugins: readonly string[];
   try {
     plugins = deps.loadConfig().plugins ?? [];
@@ -403,8 +444,8 @@ function slackStillListed(deps: StoreDeps): string | null {
     if (configMissing(error)) return null;
     return `the project's checkout config could not be read (${firstLine(error)}), so the stored settings are kept`;
   }
-  if (plugins.includes("slack")) {
-    return "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again";
+  if (plugins.includes(plugin)) {
+    return `the project's checkout still lists ${plugin} in plugins: pull its base branch and restart the loops, then Disconnect again`;
   }
   return null;
 }
@@ -441,6 +482,8 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
   } catch (error) {
     ownProblem = `the project's config could not be read: ${firstLine(error)}`;
   }
+  const other = otherReporter(own, "sentry");
+  if (other !== null) return refused(other);
 
   let rules: SentinelRules;
   if (org !== undefined || project !== undefined) {
@@ -449,10 +492,10 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
     // A project that already reads Sentry is read where its config says: a
     // token proved against another org/project would be stored, reported as
     // set up, and then withheld by the loop's own check of the real one.
-    if (configuredFrom(own) && (own!.reporter.org !== org || own!.reporter.project !== project)) {
+    if (configuredFrom(own, "sentry") && (own!.reporter.org !== org || own!.reporter.project !== project)) {
       return refused(`the project's sentinel already reads ${own!.reporter.org}/${own!.reporter.project}; test the token against that, or change the config by hand`);
     }
-    rules = explicitRules(org, project);
+    rules = explicitRules("sentry", org, project, null);
   } else if (ownProblem !== null) {
     return refused(`${ownProblem}; name the Sentry 'org' and 'project' instead`);
   } else if (own === null || own.reporter.org === "" || own.reporter.project === "") {
@@ -469,7 +512,76 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
   const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
   if (check.code !== 0) return refused(message);
   // An unproved check (Sentry unreachable) stores anyway, as the supervisor hands such a token over; the message says so.
-  return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own), record: { token } };
+  return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own, "sentry"), record: { token } };
+}
+
+/** PostHog Cloud US when absent, and a trailing slash ignored: `https://eu.posthog.com/` is the config's `https://eu.posthog.com`. */
+const POSTHOG_DEFAULT_HOST = "https://us.posthog.com";
+/**
+ * Why a key for `kind` is refused while an active sentinel reads the other
+ * reporter, or null. Its setup PR would be refused ("already set up"), so the
+ * key would sit on the host with nothing reading it and no card to remove it.
+ * A switched-off sentinel is not one: connecting re-enables it on the new kind.
+ */
+function otherReporter(own: SentinelRules | null, kind: ReporterKind): string | null {
+  if (own === null || !own.enabled || own.reporter.kind === kind) return null;
+  const names: Record<ReporterKind, string> = { sentry: "Sentry", posthog: "PostHog" };
+  return `the project's sentinel reads ${names[own.reporter.kind]}; disconnect ${names[own.reporter.kind]} first, then connect ${names[kind]}. Nothing was stored`;
+}
+
+function sameHost(a: string | null, b: string | null): boolean {
+  const norm = (host: string | null) => (host ?? POSTHOG_DEFAULT_HOST).replace(/\/+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+async function checkPostHog(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  const { token } = input;
+  const project = input.project?.trim() === "" ? undefined : input.project?.trim();
+  const host = input.host?.trim() === "" ? undefined : input.host?.trim();
+
+  // The project's own rules: the target when stdin names none, and what `configured` reports on.
+  let own: SentinelRules | null = null;
+  let ownProblem: string | null = null;
+  try {
+    own = deps.loadRules();
+  } catch (error) {
+    ownProblem = `the project's config could not be read: ${firstLine(error)}`;
+  }
+  const configured = configuredFrom(own, "posthog");
+  const other = otherReporter(own, "posthog");
+  if (other !== null) return refused(other);
+
+  let rules: SentinelRules;
+  if (project !== undefined || host !== undefined) {
+    if (project === undefined) return refused("name the PostHog 'project' when naming its 'host'");
+    if (!POSTHOG_PROJECT_ID.test(project)) return refused("'project' must be a PostHog project id (digits)");
+    if (host !== undefined && !isReporterHost(host)) return refused("'host' must be an https URL with no path, like 'https://eu.posthog.com'");
+    // A project that already reads PostHog is read where its config says: a
+    // token proved against another project or host would be stored, reported
+    // as set up, and then withheld by the loop's own check of the real one.
+    if (configured && (own!.reporter.project !== project || !sameHost(own!.reporter.host, host ?? null))) {
+      const where = `project ${own!.reporter.project}${own!.reporter.host !== null ? ` on ${own!.reporter.host}` : ""}`;
+      return refused(`the project's sentinel already reads PostHog ${where}; test the token against that, or change the config by hand`);
+    }
+    rules = explicitRules("posthog", "", project, host ?? null);
+  } else if (ownProblem !== null) {
+    return refused(`${ownProblem}; name the PostHog 'project' instead`);
+  } else if (!configured) {
+    return refused("no PostHog project: name 'project', or give the project a 'sentinel' block that reads PostHog");
+  } else {
+    rules = own!;
+  }
+
+  const check = await checkToken("posthog", {
+    env: { ...deps.env, [POSTHOG_TOKEN_ENV]: token },
+    rules,
+    fetcher: deps.fetcher,
+  });
+  const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
+  if (check.code !== 0) return refused(message);
+  // An unproved check (PostHog unreachable) stores anyway, as Sentry's does; the message says so.
+  const as = `project ${rules.reporter.project}${rules.reporter.host !== null ? ` on ${rules.reporter.host}` : ""}`;
+  return { as, message, configured, record: { token } };
 }
 
 async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
@@ -489,6 +601,34 @@ async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): P
   const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
   if (check.code !== 0) return refused(message);
   return { as: rules.deploy.project, message, configured: true, record: { token: input.token } };
+}
+
+async function checkNetlify(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  let rules: VerifierRules | null;
+  try {
+    rules = verifierRules(deps.loadConfig());
+  } catch (error) {
+    return refused(`the project's config could not be read: ${firstLine(error)}`);
+  }
+  // The token is only ever read by the verifier's deploy check, so a project
+  // without one has no use for it. Unlike Vercel, a verifier reading another
+  // source is accepted: the setup PR the dashboard opens next points it here.
+  if (rules === null || !rules.enabled) return refused("the project has no verifier; set it up on the Agents page first");
+  const own = rules.deploy.source === "netlify" ? rules.deploy.site : null;
+  const site = input.site?.trim() || own;
+  if (!site) return refused("name the Netlify site (its id or *.netlify.app name)");
+  // A verifier already reading Netlify reads it where its config says: a
+  // token proved against another site would overwrite the one the loops
+  // check against that site, long before any PR repointing it merged.
+  if (own !== null && own !== "" && own !== site) {
+    return refused(`the verifier reads Netlify site ${own}; change verifier.deploy.site by hand, or type ${own}`);
+  }
+  const { netlifySiteCheck } = await import("../verifier/credentials");
+  const check = await netlifySiteCheck(site, input.token, deps.fetcher ?? fetch);
+  const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
+  if (check.code !== 0) return refused(message);
+  // `configured: false` tells the dashboard the config does not read this site yet, so it opens the setup PR.
+  return { as: site, message, configured: own === site, record: { token: input.token } };
 }
 
 async function checkBuildkite(projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
@@ -620,6 +760,47 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
     configured,
     record,
   };
+}
+
+async function checkDiscord(projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  // Never quoted back: the URL is the secret.
+  if (!DISCORD_WEBHOOK_URL.test(input.token)) return refused("not a Discord webhook URL (https://discord.com/api/webhooks/<id>/<token>)");
+  let body: Record<string, unknown> = {};
+  try {
+    // A GET reads the webhook's own record and posts nothing, so testing
+    // the connection never writes into the team's channel.
+    const response = await (deps.fetcher ?? fetch)(input.token, { method: "GET", signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS) });
+    if (!response.ok) return refused(`Discord refused the webhook: ${response.status}`);
+    try {
+      const parsed: unknown = await response.json();
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      // A 2xx proves the webhook; only the name it shows as is lost.
+    }
+  } catch (error) {
+    return refused(`Discord could not be reached: ${firstLine(error)}`);
+  }
+  const name = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : "Discord webhook";
+
+  // Which events and how they read are not on the connect form: a save keeps what the store holds.
+  const record: Record<string, unknown> = { token: input.token };
+  try {
+    const existing = readStoredFile(projectId, "discord", deps.env);
+    if (existing.kind === "ok") {
+      const { kinds, template } = existing.record;
+      if (Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string")) record.kinds = kinds;
+      if (typeof template === "string") record.template = template;
+    }
+  } catch {
+    // Unreadable: nothing to carry over; the save still writes.
+  }
+  let configured = false;
+  try {
+    configured = (deps.loadConfig().plugins ?? []).includes("discord");
+  } catch {
+    // Unreadable config: not configured, as far as this can tell.
+  }
+  return { as: name, message: `Discord webhook ok, posting as ${name}`, configured, record };
 }
 
 /** The pre-store Slack settings, else their `.migrated` copy, as a JSON object; null when neither parses. */

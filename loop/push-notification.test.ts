@@ -13,6 +13,7 @@ import {
   type PushState,
   usageCli,
 } from "./push-notification";
+import { STAGED_DASHBOARD_MODULES } from "../backtest/staged-dashboard-modules";
 import { buildObservation } from "../runners/runner-failure";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -42,6 +43,12 @@ function fixture(name: string) {
     recursive: true,
     filter: (source) => !/\/(node_modules|\.git|journal|logs|\.ralph|fixtures|examples|dashboard)(\/|$)/.test(source.slice(ROOT.length)),
   });
+  // The dashboard's pure modules the loops import (#133): `loop/project-sleep.ts`
+  // reads the host's Time zone setting and the wake-time grammar from them.
+  for (const file of STAGED_DASHBOARD_MODULES) {
+    mkdirSync(dirname(join(home, file)), { recursive: true });
+    cpSync(join(ROOT, file), join(home, file));
+  }
   scratch.push(root);
 
   writeFileSync(

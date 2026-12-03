@@ -43,6 +43,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll } from 'vitest';
+import { STAGED_DASHBOARD_MODULES } from '../backtest/staged-dashboard-modules';
 import { HELD_CONTROL_EXIT, HELD_CONTROL_LINE } from '../claims/host-lease';
 
 export const HARNESS = join(__dirname, '..');
@@ -145,6 +146,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   // The harness's folders (#organize-root): the copies below land in them.
   for (const dir of ['backtest', 'ci', 'claims', 'evals', 'loop', 'models', 'prompts', 'records', 'review', 'roles', 'runners', 'test-support', 'tools', 'usage']) mkdirSync(join(home, dir), { recursive: true });
   mkdirSync(join(home, 'triage'), { recursive: true });
+  mkdirSync(join(home, 'dashboard', 'ui'), { recursive: true });
   // The frontier reads every tracker through `tracker/` (#330), whole, so an
   // adapter added there cannot leave the scratch harness unable to load it.
   cpSync(join(HARNESS, 'tracker'), join(home, 'tracker'), { recursive: true });
@@ -248,6 +250,10 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The record a holding role's gate holds on (#771), run for real: what it
     // writes and clears is what the hold tests read back.
     'claims/gate-verdict-store.ts',
+    // A sleep's wake time (#133): `loop/project-sleep.ts`, which every poll
+    // reads, takes the host's Time zone setting and the wake-time grammar
+    // from the dashboard's pure modules, so the scratch harness needs them.
+    ...STAGED_DASHBOARD_MODULES,
   ]) {
     cpSync(join(HARNESS, file), join(home, file));
   }
@@ -1034,6 +1040,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The sentinel's gate records only WHETHER its token arrived, never the
     // value: a test asserting the value appears nowhere reads this file too.
     `case "$1" in *sentinel/gate.ts) if [ -n "\${RALPH_SENTINEL_SENTRY_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate sentry-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
+    // A PostHog sentinel's token (#163), the same way.
+    `case "$1" in *sentinel/gate.ts) if [ -n "\${RALPH_SENTINEL_POSTHOG_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate posthog-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // The ci-doctor's retry token likewise: set or unset, never the value (#759).
     `case "$1" in *ci-doctor/gate.ts) if [ -n "\${RALPH_BUILDKITE_RETRY_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate retry-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // FAKE_GATE_BROKEN_UNTIL=<n>: the first n gate calls never reach a verdict,
