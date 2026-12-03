@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { MessageSquare } from "lucide-react";
 
-import type { ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
+import type { ChatCreate, ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
@@ -34,11 +34,23 @@ async function readChat<T>(path: string, signal?: AbortSignal): Promise<Result<T
 }
 
 /**
+ * What a chat starts on: a loop's block (Talk), or a Create with agent chat
+ * (#167), a fresh session in its own worktree that writes a Custom connector.
+ */
+export type ChatStart = { kind: "loop"; loop: string; ticket: number | null } | { kind: "create"; app: string; slot: ChatCreate["slot"] };
+
+/** `POST /api/chat`'s body for a start: a loop's is unchanged since #251. */
+function startBody(start: ChatStart): Record<string, unknown> {
+  if (start.kind === "create") return { create: { app: start.app, slot: start.slot } };
+  return start.ticket === null ? { loop: start.loop } : { loop: start.loop, ticket: start.ticket };
+}
+
+/**
  * The chat's state and the requests that move it. Held by whoever shows the
  * Talk button, not by the sheet, so the button can say a chat is answering or
  * has an answer waiting while the sheet is closed.
  */
-function useChat(loop: string, ticket: number | null, open: boolean) {
+function useChat(start: ChatStart, open: boolean) {
   const [state, dispatch] = useReducer(reduceChat, initialChat);
   const id = state.chat?.id ?? null;
 
@@ -58,18 +70,21 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
   // refusal, which is what runs this again.
   const starting = useRef(false);
   const refused = state.refusal !== null;
+  // The body as a string, so a caller that builds `start` each render does
+  // not re-run the effect.
+  const body = JSON.stringify(startBody(start));
   useEffect(() => {
     if (!open || id !== null || starting.current || refused) return;
     starting.current = true;
     dispatch({ type: "pending", pending: "start" });
     (async () => {
-      const answer = await send<StartedChat>("/api/chat", ticket === null ? { loop } : { loop, ticket });
+      const answer = await send<StartedChat>("/api/chat", JSON.parse(body));
       starting.current = false;
       if (!answer.ok) dispatch({ type: "refused", error: answer.error });
       else if (answer.value === null) dispatch({ type: "refused", error: EMPTY_ANSWER });
       else dispatch({ type: "started", chat: answer.value });
     })();
-  }, [open, id, loop, ticket, refused]);
+  }, [open, id, body, refused]);
 
   // The stream, long-polled while the chat exists — open or not, so a turn
   // that finishes while the sheet is closed is there when it reopens.
@@ -220,8 +235,22 @@ export type Chat = ReturnType<typeof useChat>;
  * shows on the button as unread.
  */
 export function useTalk(loop: string, ticket: number | null) {
+  return useChatButton({ kind: "loop", loop, ticket });
+}
+
+/**
+ * The Add connector modal's Create with agent chat (#167), started when it is
+ * first opened. The modal remounts it with a new `key` on each press, so every
+ * press is a fresh session; a null `start` never starts one.
+ */
+export function useCreateChat(start: { app: string; slot: ChatCreate["slot"] } | null) {
+  return useChatButton(start === null ? null : { kind: "create", app: start.app, slot: start.slot });
+}
+
+/** A chat and its open flag; a null `start` is never started, even when opened. */
+function useChatButton(start: ChatStart | null) {
   const [open, setOpen] = useState(false);
-  const chat = useChat(loop, ticket, open);
+  const chat = useChat(start ?? { kind: "loop", loop: "", ticket: null }, open && start !== null);
   const newest = chat.state.events.at(-1)?.seq ?? 0;
   const [seen, setSeen] = useState(0);
   useEffect(() => {

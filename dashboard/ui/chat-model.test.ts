@@ -8,6 +8,7 @@ import {
   blockingLoop,
   chatControls,
   confirmFailed,
+  createHeader,
   handbackProgress,
   initialChat,
   loopOfBlockLabel,
@@ -326,6 +327,57 @@ const stopAnswer = (outcome: StopAndFixAnswer["outcome"], stopping: boolean): St
 });
 
 describe("the buttons", () => {
+  const created = {
+    app: "Acme CRM",
+    slot: "error-monitoring" as const,
+    title: "Create Acme CRM (Error monitoring)",
+    branch: "connector/acme-crm",
+    worktree: "/tmp/acme-crm",
+    model: null,
+    effort: null,
+  };
+  const createChat = (overrides: Partial<ChatState> = {}): ChatState =>
+    ready({ chat: { id: "c2", session: null, source: null, why: null, outline: [], create: created }, loop: null, ticket: null, ...overrides });
+
+  it("offers a Create with agent chat no mode switch, no Stop & fix and no handback, and lets it be talked to when idle", () => {
+    for (const live of [false, true]) {
+      const controls = chatControls(createChat(), live);
+      expect(controls.modeShown).toBe(false);
+      expect(controls.handbackShown).toBe(false);
+      expect(controls.fix.enabled).toBe(false);
+      expect(controls.stopAndFix.shown).toBe(false);
+      expect(controls.unblock.enabled).toBe(false);
+      expect(controls.fixHint).toBeNull();
+      expect(controls.unblockNeedsChat).toBe(false);
+      expect(controls.composer.enabled).toBe(true);
+      expect(controls.banner).toBeNull();
+    }
+    expect(chatControls(createChat({ status: "running" }), false).composer.enabled).toBe(false);
+    expect(chatControls(createChat({ status: "withheld" }), false).ended).toBe(true);
+  });
+
+  it("knows a create chat by the sheet's word before the server answers", () => {
+    const starting = chatControls({ ...initialChat, pending: "start" }, false, true);
+    expect(starting).toMatchObject({ modeShown: false, handbackShown: false, stopAndFix: { shown: false } });
+    expect(starting.composer.enabled).toBe(false);
+  });
+
+  it("leaves a loop chat's mode switch and handback shown", () => {
+    expect(chatControls(ready(), true)).toMatchObject({ modeShown: true, handbackShown: true });
+  });
+
+  it("titles a create chat and says where it runs once started", () => {
+    expect(createHeader({ title: "Create Acme CRM (Error monitoring)" }, null)).toEqual({
+      title: "Create Acme CRM (Error monitoring)",
+      detail: null,
+      note: "Nothing it writes is active until its PR is merged.",
+    });
+    expect(createHeader(created, created).detail).toBe("Fresh session on the host's default model in worktree /tmp/acme-crm on branch connector/acme-crm.");
+    expect(createHeader(created, { ...created, model: "claude-opus-5-5" }).detail).toBe(
+      "Fresh session on claude-opus-5-5 in worktree /tmp/acme-crm on branch connector/acme-crm.",
+    );
+  });
+
   it("offers Fix on a stopped loop and Stop & fix, not Fix, on a running one", () => {
     const stopped = chatControls(ready(), false);
     expect(stopped.fix.enabled).toBe(true);

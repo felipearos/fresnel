@@ -11,6 +11,7 @@
 import type {
   ChatEvent,
   ChatEventsPage,
+  ChatCreate,
   ChatMode,
   ChatStatus,
   ChatView,
@@ -630,6 +631,14 @@ export interface ChatControls {
    * during (409) — the operator may have asked the agent about dirty files.
    */
   post: Control;
+  /**
+   * The Ask / Fix switch and the Unblock & resume controls are drawn at all:
+   * false on a Create with agent chat (#167), which runs under the
+   * orchestrator's rails throughout and has no loop to stop or hand back to —
+   * the server refuses `/mode`, `/stop-and-fix` and `/handback` on it.
+   */
+  modeShown: boolean;
+  handbackShown: boolean;
   /** Unblock & resume is waiting for the agent's first answer, which the panel says in words under it. */
   unblockNeedsChat: boolean;
   /** The chat cannot go on (withheld, closed, swept, or never started): the panel offers a new one instead of a composer. */
@@ -643,12 +652,21 @@ const off = (why: string): Control => ({ enabled: false, why });
 
 /**
  * Which buttons may be pressed, given the chat and whether the loop's
- * supervisor is alive (`live`, from the dashboard's own poll).
+ * supervisor is alive (`live`, from the dashboard's own poll). `create` says
+ * the chat is a Create with agent one before the server's answer does
+ * (`state.chat.create`), so its sheet never draws a loop's controls.
  *
  * One request at a time: a turn, a mode switch, a stop or a handback in
  * flight disables the rest, as the server would refuse them (409) anyway.
  */
-export function chatControls(state: ChatState, live: boolean): ChatControls {
+export function chatControls(state: ChatState, live: boolean, create = false): ChatControls {
+  // A create chat never switches mode or stops a loop: what is left (the
+  // composer, a busy or ended chat) is a stopped loop's chat in Ask.
+  if (create || (state.chat?.create ?? null) !== null) return createControls(loopControls({ ...state, mode: "ask", stopping: false }, false));
+  return loopControls(state, live);
+}
+
+function loopControls(state: ChatState, live: boolean): ChatControls {
   const endedWhy =
     state.status === "withheld"
       ? "the chat's output was withheld; start a new one"
@@ -726,7 +744,42 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
 
   const post = blocked !== null ? off(blocked) : on;
 
-  return { composer, fix, ask, stopAndFix, fixHint, unblock, post, unblockNeedsChat, ended, banner };
+  return { composer, fix, ask, stopAndFix, fixHint, unblock, post, unblockNeedsChat, ended, banner, modeShown: true, handbackShown: true };
+}
+
+/** What a Create with agent chat refuses: everything that needs a loop. */
+const CREATE_WHY = "a Create with agent chat has no loop to stop or hand back to";
+
+/** A loop chat's controls with the loop's own taken away: only the composer and a new chat remain. */
+function createControls(controls: ChatControls): ChatControls {
+  return {
+    ...controls,
+    fix: off(CREATE_WHY),
+    ask: off(CREATE_WHY),
+    stopAndFix: { shown: false, ...off(CREATE_WHY) },
+    fixHint: null,
+    unblock: off(CREATE_WHY),
+    post: off(CREATE_WHY),
+    unblockNeedsChat: false,
+    modeShown: false,
+    handbackShown: false,
+  };
+}
+
+/**
+ * A Create with agent chat's header (#167): the title the modal gave it (or
+ * the server's), and once started, where it runs. Null `detail` until the
+ * server has made the worktree.
+ */
+export function createHeader(create: { title: string }, started: ChatCreate | null): { title: string; detail: string | null; note: string } {
+  return {
+    title: started?.title ?? create.title,
+    detail:
+      started === null
+        ? null
+        : `Fresh session on ${started.model ?? "the host's default model"} in worktree ${started.worktree} on branch ${started.branch}.`,
+    note: "Nothing it writes is active until its PR is merged.",
+  };
 }
 
 /**

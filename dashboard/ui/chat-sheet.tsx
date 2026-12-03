@@ -17,7 +17,7 @@ import {
   Wrench,
 } from "lucide-react";
 
-import type { ChatMode, HandbackResult, SeedOutlineItem } from "../contracts";
+import type { ChatCreate, ChatMode, HandbackResult, SeedOutlineItem } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -34,6 +34,7 @@ import { InAppLink } from "./in-app-link";
 import type { Chat } from "./chat";
 import {
   chatControls,
+  createHeader,
   handbackProgress,
   HANDBACK_STEP_LABEL,
   sourceLine,
@@ -175,10 +176,10 @@ function EntryView({ entry, loop }: { entry: Entry; loop: string }) {
  * The empty chat: what the first message will carry, and the questions an
  * operator asks first, one press each.
  */
-function EmptyChat({ outline, disabled, onAsk }: { outline: SeedOutlineItem[]; disabled: boolean; onAsk: (text: string) => void }) {
+function EmptyChat({ outline, disabled, create, onAsk }: { outline: SeedOutlineItem[]; disabled: boolean; create: boolean; onAsk: (text: string) => void }) {
   return (
     <div data-chat-empty="" className="space-y-3">
-      <p className="text-sm text-muted-foreground">Read-only: nothing you say here reaches the loop until you unblock it.</p>
+      {!create && <p className="text-sm text-muted-foreground">Read-only: nothing you say here reaches the loop until you unblock it.</p>}
       {outline.length > 0 && (
         <div className="space-y-1.5 rounded-lg border p-3 text-xs" data-chat-outline="">
           <p className="font-medium text-muted-foreground">Sent with your first message</p>
@@ -199,13 +200,16 @@ function EmptyChat({ outline, disabled, onAsk }: { outline: SeedOutlineItem[]; d
           </ul>
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        {STARTERS.map((text) => (
-          <Button key={text} size="xs" variant="outline" className="rounded-full" disabled={disabled} onClick={() => onAsk(text)}>
-            {text}
-          </Button>
-        ))}
-      </div>
+      {/* The starters ask about a block; a create chat has none. */}
+      {!create && (
+        <div className="flex flex-wrap gap-2">
+          {STARTERS.map((text) => (
+            <Button key={text} size="xs" variant="outline" className="rounded-full" disabled={disabled} onClick={() => onAsk(text)}>
+              {text}
+            </Button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -583,34 +587,43 @@ function EndedChat({ state, onRestart }: { state: ChatState; onRestart: () => vo
 
 /* ----------------------------------------------------------------- panel */
 
+/** What the sheet is for: a loop's chat (Talk), or a Create with agent chat (#167), which has no loop. */
+type ChatSheetTarget =
+  | { loop: string; ticket?: number | null; create?: null }
+  | { loop?: undefined; ticket?: undefined; create: Pick<ChatCreate, "app" | "slot" | "title"> };
+
 /**
  * The chat with the agent that hit a block: the loop's own session, forked,
- * talked to over the server's redacted stream (spec #251). Thin: every rule
- * about what may be pressed is `chat-model.ts`'s.
+ * talked to over the server's redacted stream (spec #251). Or, with `create`,
+ * a fresh session writing a Custom connector in its own worktree (#167).
+ * Thin: every rule about what may be pressed is `chat-model.ts`'s.
  */
 export function ChatSheet({
   chat,
-  loop,
-  ticket = null,
   live,
   open,
   onOpenChange,
-}: {
-  /** From `useTalk`: the chat lives with the Talk button, so the button can show its state. */
+  ...target
+}: ChatSheetTarget & {
+  /** From `useTalk` or `useCreateChat`: the chat lives with its button, so the button can show its state. */
   chat: Chat;
-  loop: string;
-  ticket?: number | null;
   /** The loop's supervisor is alive, from the dashboard's own poll. */
   live: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { state, dispatch, actions } = chat;
+  const loop = target.loop ?? "";
+  const ticket = target.ticket ?? null;
   const [draft, setDraft] = useState("");
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const controls = chatControls(state, live);
+  const started = state.chat?.create ?? null;
+  // A create chat is one by the prop, or by the server's answer once started.
+  const creating = started ?? target.create ?? null;
+  const header = creating === null ? null : createHeader(creating, started);
+  const controls = chatControls(state, live, header !== null);
   const entries = transcript(state.events);
-  const source = state.chat === null ? null : sourceLine(state.chat);
+  const source = state.chat === null || header !== null ? null : sourceLine(state.chat);
   const ended = controls.ended;
   const loopHref = page(`/loops/${encodeURIComponent(loop)}`);
   const ask = async (text: string) => {
@@ -625,20 +638,36 @@ export function ChatSheet({
       <SheetContent side="right" className="w-full gap-0 sm:max-w-4xl" data-chat-panel="">
         <SheetHeader className="gap-2 border-b pr-10">
           <SheetTitle className="flex flex-wrap items-baseline gap-x-2">
-            <span>Talk to {loop}</span>
-            {(state.ticket ?? ticket) !== null && <span className="font-mono text-sm text-muted-foreground">#{state.ticket ?? ticket}</span>}
+            {header !== null ? (
+              <span>{header.title}</span>
+            ) : (
+              <>
+                <span>Talk to {loop}</span>
+                {(state.ticket ?? ticket) !== null && <span className="font-mono text-sm text-muted-foreground">#{state.ticket ?? ticket}</span>}
+              </>
+            )}
           </SheetTitle>
           {/* A div, not Radix's default p: a refusal's problems are a list. */}
           <SheetDescription asChild className="flex items-start gap-1.5 text-xs" data-chat-source="">
             <div>
-              {source === null ? (
-                state.refusal !== null && state.chat === null ? (
-                  <div className="text-status-bad">
-                    Could not start: <CommandNotice error={state.refusal} />
-                  </div>
+              {state.refusal !== null && state.chat === null ? (
+                <div className="text-status-bad">
+                  Could not start: <CommandNotice error={state.refusal} />
+                </div>
+              ) : header !== null ? (
+                header.detail === null ? (
+                  <span>Making the connector's worktree…</span>
                 ) : (
-                  <span>Finding the session behind the block…</span>
+                  <>
+                    <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-info" />
+                    <span className="min-w-0 space-y-0.5 break-words">
+                      <span className="block">{header.detail}</span>
+                      <span className="block font-medium">{header.note}</span>
+                    </span>
+                  </>
                 )
+              ) : source === null ? (
+                <span>Finding the session behind the block…</span>
               ) : (
                 <>
                   {source.resumed ? (
@@ -653,16 +682,18 @@ export function ChatSheet({
               )}
             </div>
           </SheetDescription>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <ModePill state={state} controls={controls} loop={loop} onMode={(mode) => void actions.mode(mode)} />
-            <StopAndFix state={state} controls={controls} loop={loop} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
-          </div>
+          {controls.modeShown && (
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <ModePill state={state} controls={controls} loop={loop} onMode={(mode) => void actions.mode(mode)} />
+              <StopAndFix state={state} controls={controls} loop={loop} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
+            </div>
+          )}
         </SheetHeader>
 
         <Conversation className="min-h-0" data-chat-transcript="">
           <ConversationContent className="gap-4 p-4">
             {entries.length === 0 && state.chat !== null && !ended && (
-              <EmptyChat outline={state.chat.outline} disabled={!controls.composer.enabled} onAsk={(text) => void ask(text)} />
+              <EmptyChat outline={state.chat.outline} disabled={!controls.composer.enabled} create={header !== null} onAsk={(text) => void ask(text)} />
             )}
             {entries.map((entry) => (
               <EntryView key={entry.seq} entry={entry} loop={loop} />
@@ -702,7 +733,7 @@ export function ChatSheet({
                   rows={2}
                   value={draft}
                   disabled={!controls.composer.enabled}
-                  placeholder={controls.composer.why ?? (state.mode === "fix" ? "Tell it what to fix…" : "Ask why it is blocked…")}
+                  placeholder={controls.composer.why ?? (header !== null ? "Describe the connector…" : state.mode === "fix" ? "Tell it what to fix…" : "Ask why it is blocked…")}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -717,7 +748,7 @@ export function ChatSheet({
                 </Button>
               </form>
               <p className="text-right text-[11px] text-muted-foreground">Ctrl/⌘ + Enter to send · Enter for a new line</p>
-              {state.handback.stage === "closed" ? (
+              {!controls.handbackShown ? null : state.handback.stage === "closed" ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -746,7 +777,7 @@ export function ChatSheet({
                   onClose={() => onOpenChange(false)}
                 />
               )}
-              {controls.unblockNeedsChat && state.handback.stage === "closed" && (
+              {controls.handbackShown && controls.unblockNeedsChat && state.handback.stage === "closed" && (
                 <p className="text-center text-[11px] text-muted-foreground">Ask the agent something first: the summary is drafted from the conversation.</p>
               )}
             </>
