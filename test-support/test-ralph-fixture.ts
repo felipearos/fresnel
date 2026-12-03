@@ -375,12 +375,22 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   // of those reads the way a 1Password app still locked after a reboot does,
   // after FAKE_OP_LOCKED_AFTER=<k> passing ones (default 0, so the first n),
   // counted in a file: k=0 is a lock at start, k past the startup reads is a
-  // lock that came back mid-run. `op read` (a named secret, #759) finds no field.
+  // lock that came back mid-run. `op read` (a named secret, #759) finds no
+  // field, or, while the lock is on, fails signed out as the real one does
+  // without counting a read. The whole-item read a named read falls back on
+  // after a missed reference (the call right after its `op read`) is not
+  // counted either: only the item reads the supervisor makes move the lock.
   const opReadsFile = join(root, 'op.reads');
+  const opLocked = `[ -n "\${FAKE_OP_LOCKED_READS:-}" ] && next=$(( $(cat ${JSON.stringify(opReadsFile)} 2>/dev/null || echo 0) + 1 )) && [ "$next" -gt "\${FAKE_OP_LOCKED_AFTER:-0}" ] && [ "$next" -le $(( \${FAKE_OP_LOCKED_AFTER:-0} + FAKE_OP_LOCKED_READS )) ]`;
   writeExecutable(join(bin, 'op'), [
     '#!/bin/sh',
+    `prev=$(tail -n 1 ${JSON.stringify(argvFile)} 2>/dev/null)`,
     `printf 'op %s\\n' "$*" >> ${JSON.stringify(argvFile)}`,
+    'if [ "$1" = "read" ] && ' + opLocked + '; then',
+    '  echo "[ERROR] 2026/12/02 10:00:00 You are not currently signed in. Please run \\`op signin --help\\` for instructions" >&2; exit 1',
+    'fi',
     'if [ "$1 $2" = "item get" ]; then',
+    '  case "$prev" in "op read "*) FAKE_OP_LOCKED_READS= ;; esac',
     '  if [ -n "${FAKE_OP_LOCKED_READS:-}" ]; then',
     `    reads=$(( $(cat ${JSON.stringify(opReadsFile)} 2>/dev/null || echo 0) + 1 ))`,
     `    printf '%s' "$reads" > ${JSON.stringify(opReadsFile)}`,
