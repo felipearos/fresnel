@@ -8,9 +8,12 @@
  *   passes everything else (the shell's assets, any other origin) through.
  * - `window.EventSource` is a stand-in that is closed at once and says the
  *   stream is unavailable: there is no live stream, so the shell polls.
- * - A banner, outside React's `#root`, says it is a demo and resets the world.
+ * - A banner, outside React's `#root`, says it is a demo, runs the world's
+ *   clock (a speed from 1x to 60x, pause and resume, through the router's
+ *   `DEMO_CLOCK_PATH`) and resets the world.
  */
-import { createDemoRouter, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { createDemoRouter, DEMO_CLOCK_PATH, DEMO_RESET_PATH, type DemoStore } from "./router";
+import { DEMO_SPEED } from "./world";
 
 /** Where the visitor's world is kept between visits. */
 const STORAGE_KEY = "software-factory.demo";
@@ -147,7 +150,131 @@ body { padding-bottom: var(--demo-banner-height); }
 .demo-banner button:hover { background: #4d3d0f; }
 .demo-banner button:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
 .demo-banner button:disabled { opacity: 0.6; cursor: default; }
+.demo-banner label { display: inline-flex; align-items: center; gap: 0.375rem; }
+.demo-banner select {
+  background: transparent; color: #fde68a; border: 1px solid #ca8a04; border-radius: 0.375rem;
+  padding: 0.125rem 0.375rem; font: inherit; cursor: pointer;
+}
+/* The open list draws on the platform's own surface: a dark fill keeps the pale text readable. */
+.demo-banner option { background: #3b2f0b; color: #fde68a; }
+.demo-banner select:hover { background: #4d3d0f; }
+.demo-banner select:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
+.demo-banner select:disabled { opacity: 0.6; cursor: default; }
 `;
+
+/** How often the banner reads the clock again, for a change made in another tab. */
+const CLOCK_REFRESH_MS = 5_000;
+
+/** The speeds the banner offers; the router takes any whole number from 1 to 60. */
+const SPEEDS = [1, 2, 5, 10, 20, 30, 60];
+
+/** What the clock route answers: the clock as the router holds it. */
+interface ClockState {
+  speed: number;
+  paused: boolean;
+}
+
+/** The clock from a route answer, or null if it is not one (a failed or odd answer). */
+async function clockOfAnswer(response: Response): Promise<ClockState | null> {
+  if (response.status !== 200) return null;
+  const body: unknown = await response.json();
+  if (typeof body !== "object" || body === null) return null;
+  const { speed, paused } = body as { speed?: unknown; paused?: unknown };
+  if (typeof speed !== "number" || !Number.isInteger(speed) || typeof paused !== "boolean") return null;
+  return { speed, paused };
+}
+
+/**
+ * The clock controls: a speed select and a pause button. Each change goes
+ * through the router's own route and the controls then show its answer; a
+ * failed one puts them back to the last known clock. The world itself needs
+ * no refresh (the shell polls), but the controls do: another tab may change
+ * the clock, and a world past the simulated cap starts afresh at the default,
+ * so they read the clock again every few seconds and when the tab is shown.
+ */
+function clockControls(): HTMLElement[] {
+  const clockUrl = new URL(DEMO_CLOCK_PATH, window.location.href).href;
+  // The router's default until the first read answers, so the controls never show a clock nobody set.
+  let known: ClockState = { speed: DEMO_SPEED, paused: false };
+  /** Changes in flight: a background read never overwrites the controls under one. */
+  let sending = 0;
+
+  const label = document.createElement("label");
+  label.textContent = "Speed";
+  const select = document.createElement("select");
+  for (const speed of SPEEDS) select.append(new Option(`${speed}x`, String(speed)));
+  label.append(select);
+
+  const pause = document.createElement("button");
+  pause.type = "button";
+  pause.textContent = "Pause";
+  pause.setAttribute("aria-pressed", "false");
+
+  /** Shows a clock; a stored speed off the list gets its own option, so the select tells the truth. */
+  const show = (clock: ClockState): void => {
+    const value = String(clock.speed);
+    if (![...select.options].some((option) => option.value === value)) {
+      const extra = new Option(`${clock.speed}x`, value);
+      const after = [...select.options].find((option) => Number(option.value) > clock.speed);
+      select.add(extra, after ?? null);
+    }
+    select.value = value;
+    pause.textContent = clock.paused ? "Resume" : "Pause";
+    pause.setAttribute("aria-pressed", String(clock.paused));
+  };
+
+  /** One call to the route; never throws, and always gives the control back. */
+  const send = async (control: HTMLSelectElement | HTMLButtonElement, init?: RequestInit): Promise<void> => {
+    control.disabled = true;
+    sending += 1;
+    try {
+      const clock = await clockOfAnswer(await answer(new Request(clockUrl, init)));
+      if (clock) known = clock;
+    } catch {
+      // Unanswered: the controls go back to the last clock the router gave.
+    } finally {
+      sending -= 1;
+      control.disabled = false;
+      show(known);
+    }
+  };
+
+  /** A background read: never disables a control, and yields to a change in flight. */
+  const refresh = async (): Promise<void> => {
+    if (sending > 0) return;
+    try {
+      const clock = await clockOfAnswer(await answer(new Request(clockUrl)));
+      if (clock === null || sending > 0) return;
+      known = clock;
+      show(known);
+    } catch {
+      // The next read tries again; the controls keep the last clock the router gave.
+    }
+  };
+
+  const post = (body: Partial<ClockState>): RequestInit => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  select.addEventListener("change", () => {
+    const speed = Number(select.value);
+    void send(select, post({ speed }));
+  });
+  pause.addEventListener("click", () => {
+    void send(pause, post({ paused: !known.paused }));
+  });
+
+  show(known);
+  void send(select);
+  // Cheap: the clock route reads the store and replays nothing.
+  window.setInterval(() => void refresh(), CLOCK_REFRESH_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refresh();
+  });
+  return [label, pause];
+}
 
 /** Plain DOM outside React's `#root`: the demo adds the banner, the shell never knows. */
 function addBanner(): void {
@@ -176,7 +303,7 @@ function addBanner(): void {
       .finally(() => window.location.assign("/"));
   });
 
-  banner.append(text, reset);
+  banner.append(text, ...clockControls(), reset);
   document.body.append(banner);
 }
 
