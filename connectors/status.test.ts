@@ -134,7 +134,7 @@ describe("connectorStatuses", () => {
   it("marks every Connector unknown when the config cannot load", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ config: new Error("cannot read /srv/acme-app/.ralph/config.json (ENOENT)") }));
     const all = report.slots.flatMap((slot) => slot.connectors);
-    expect(all).toHaveLength(15);
+    expect(all).toHaveLength(16);
     for (const connector of all) expect(connector.state, connector.id).toBe("unknown");
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]).toContain("cannot read /srv/acme-app/.ralph/config.json");
