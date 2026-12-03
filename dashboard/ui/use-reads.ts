@@ -23,6 +23,9 @@ import type {
   DashboardLoop,
   DashboardOverview,
   FrontierRead,
+  PullDetailView,
+  PullDiffView,
+  TicketDetailView,
   GithubReposView,
   ProjectSourcesView,
   GuideView,
@@ -87,6 +90,9 @@ import {
   floorFrontierRead,
   floorRead,
   frontierRead,
+  pullDiffRead,
+  pullRead,
+  ticketRead,
   fullDashboardRead,
   githubReposRead,
   projectSourcesRead,
@@ -303,6 +309,21 @@ export function useFloorFrontiers(projects: readonly string[]): { reads: readonl
 /** One loop's full panel (#67), for the loop page's activity feed; polled only while that page is on screen. */
 export function useLoopPanel(project: string, loop: string): Polled<DashboardLoop> {
   return useReadOn(useQueryStore(), loopPanelRead(project, loop));
+}
+
+/** One PR in full, for the side panel's PR tab; read only while that tab is shown. */
+export function usePullDetail(project: string, number: number): Polled<PullDetailView> {
+  return useReadOn(useQueryStore(), pullRead(project, number));
+}
+
+/** One ticket in full, open or closed, for the side panel's ticket tab; read only while that tab is shown. */
+export function useTicketDetail(project: string, number: number): Polled<TicketDetailView> {
+  return useReadOn(useQueryStore(), ticketRead(project, number));
+}
+
+/** One PR's patch; null until the Code tab asks, so the other tabs never fetch it. */
+export function usePullDiff(project: string, number: number, wanted: boolean): Polled<PullDiffView> {
+  return useReadOn(useQueryStore(), wanted ? pullDiffRead(project, number) : null);
 }
 
 /** The project's full frontier (#67), for the backlog page; polled only while it is on screen. */
