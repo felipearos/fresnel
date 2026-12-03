@@ -124,10 +124,11 @@ import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../r
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { demoAutomations } from "./automations";
-import type { JsonObject, LineupPreview, LineupRead, LineupSave, ResolvedLineup } from "../../lineup/contracts";
+import type { HarnessCatalogView, JsonObject, LineupPreview, LineupRead, LineupSave, ModelUpdatesView, ResolvedLineup } from "../../lineup/contracts";
 import { createDemoChat, type DemoChatPath } from "./chat";
 import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
 import { LINEUP_SCHEMAS } from "./lineup-rules";
+import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import { demoConnectors } from "./connectors";
 import type { DemoPageContext } from "./page-context";
 import { answerPage, DEMO_PAGE_ROWS } from "./pages";
@@ -194,6 +195,8 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/lineup",
   "POST /api/lineup/preview",
   "POST /api/lineup/save",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
   "GET /api/sleep",
   "GET /api/agents",
   "GET /api/projects",
@@ -505,8 +508,17 @@ const PROJECT_EDIT_ROWS = new Set([
   "POST /api/setup",
 ]);
 
-/** The lineup editor's rows the demo answers (#105); the catalogue, the edit and the model updates stay refused. */
-const LINEUP_ROWS = new Set(["GET /api/lineup", "POST /api/lineup/preview", "POST /api/lineup/save"]);
+/**
+ * The lineup editor's rows the demo answers (#105), with the catalogue and the
+ * model updates read (#106); the raw edit and an update's answer stay refused.
+ */
+const LINEUP_ROWS = new Set([
+  "GET /api/lineup",
+  "POST /api/lineup/preview",
+  "POST /api/lineup/save",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
+]);
 
 /** The chat rows `./chat` answers; the rest of the chat's routes are refused. */
 const CHAT_ROWS = new Set(["/api/chat", "/api/chat/<id>", "/api/chat/<id>/events", "/api/chat/<id>/turn"]);
@@ -1490,6 +1502,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const lineupRow = async (facts: DemoProjectFacts, key: string, request: Request, nowMs: number): Promise<Response> => {
     try {
       if (key === "GET /api/lineup") return lineupReadRow(facts, new URL(request.url).searchParams);
+      // `?refresh` asks the live server to re-ask each harness; the demo's catalogue is fixed, so it is ignored.
+      if (key === "GET /api/lineup/catalog") return json(demoLineupCatalog(nowMs) satisfies HarnessCatalogView);
+      if (key === "GET /api/lineup/updates") return json(demoModelUpdates(DEMO_LINEUP_ROOT, facts.project.id) satisfies ModelUpdatesView);
       return await lineupWriteRow(facts, key === "POST /api/lineup/save", request, nowMs);
     } catch (error) {
       if (error instanceof LineupRefusal) return json({ error: error.error, message: error.message }, error.status);
