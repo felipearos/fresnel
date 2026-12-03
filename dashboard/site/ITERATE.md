@@ -17,9 +17,9 @@ the playable demo it sells is at https://fresnel-demo.vercel.app.
   `https://better-design.com/registry/linear/<name>.json` (follow redirects);
   copy the file's `content` and import Radix from the `radix-ui` package.
   Don't add npm dependencies without a strong reason.
-- `dashboard/site/public/shots/` holds WebP screenshots of the demo (2x plus a 1440w
-  copy). Take new ones with `playwright-core` and `findChromium()` from
-  `dashboard/e2e-chromium.ts` (1440x900, deviceScaleFactor 2, wait ~10s).
+- `dashboard/site/public/shots/` holds WebP screenshots of the demo. Take them only
+  with `bun dashboard/site/scripts/shots.ts` (see `dashboard/site/README.md`,
+  "Screenshots": what each shot must show and how to check a retake).
 - Commands: `bun run site:dev`, `bun run site:build`,
   `bun x tsc --noEmit -p dashboard/site`, `bun run lint`,
   `bun x vite preview --config dashboard/site/vite.config.ts --port 4789`.
@@ -43,9 +43,10 @@ self-hosted fonts, a "Where human judgment stays" section, footer columns.
 
 ## Next
 
-1. Retake the factory and backlog screenshots once the demo's current work
-   lands (its sidebar changed), and fix the demo's "NotInDemo" banner on a
-   fresh loop page first.
+1. Fix the demo's "NotInDemo" banner on a fresh loop page, then retake every
+   shot with `scripts/shots.ts` (the sidebar changed since `factory` and
+   `backlog` were taken) and move `review-loop`'s clip up to include the
+   loop's header.
 2. Give each vignette's data a typed key (roles and steps carry their own
    vignette) instead of string lookups.
 
