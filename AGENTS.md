@@ -99,7 +99,8 @@ folder by what it does; tests sit beside their sources.
   dotenv project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/` —
   each role's own gate, stores and rails.
-- `plugins/` — the plugin host and `plugin-doctor.ts`.
+- `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
+  `discord` (#165) notify plugins, which can be on together.
 - `automations/` — `automations.ts` (scheduled loop actions and agent
   prompts, per project or across all of them, fired by the
   `ralph-automations` systemd user timer running `automations.ts tick`) and
@@ -109,7 +110,7 @@ folder by what it does; tests sit beside their sources.
   read-only CLI that says whether each is connected on this host and as whom,
   never a token's value. The dashboard's Connectors page reads it (#159).
   `connectors/store.ts` is the host connector store (#160, #162): a
-  Connector's tokens (Sentry, PostHog, Vercel, Netlify, Buildkite, and Slack's settings) kept
+  Connector's tokens (Sentry, PostHog, Vercel, Netlify, Buildkite, Slack's settings and Discord's webhook) kept
   in `~/.config/ralph/connectors/<project>/` (mode 0600), tested, saved and
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
