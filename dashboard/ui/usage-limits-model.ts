@@ -223,6 +223,8 @@ function rowState(
   if (extra.unknown !== undefined) return { tone: "neutral", text: extra.unknown };
   if (extra.stale) return { tone: "neutral", text: "Last reading" };
   if (windows.every((window) => window.percent === null)) return { tone: "neutral", text: "No reading" };
+  // Every figure is from a window that has reset since: nothing current says the plan is healthy.
+  if (live.length === 0) return { tone: "neutral", text: "Reset since this reading" };
   return { tone: "good", text: extra.overage ? "Within limits · on overage" : "Within limits" };
 }
 
@@ -243,21 +245,21 @@ function usagebarRow(provider: UsageBarProviderView, providerName: string, nowMs
   };
 }
 
+/** The harness status's say in a row's state: a rejection, a warning, or a status this page does not know. */
+function harnessStatus(plan: PlanUsageView): { rejected?: string; warning?: string; unknown?: string } {
+  if (plan.status === "rejected") return { rejected: plan.usingOverage ? "Limit reached · on overage" : "Rate limited" };
+  if (plan.status === "allowed_warning") return { warning: "Nearing a limit" };
+  // A status the harness sent that this page does not know is shown as sent, never as healthy.
+  if (plan.status !== "allowed") return { unknown: plan.status };
+  return {};
+}
+
 function harnessRow(plan: PlanUsageView & { project?: string }, nowMs: number): LimitRow {
   const windows = [harnessWindow("5-hour", plan.fiveHour, nowMs), harnessWindow("7-day", plan.sevenDay, nowMs)];
-  const rejected = plan.status === "rejected" ? (plan.usingOverage ? "Limit reached · on overage" : "Rate limited") : undefined;
-  const warning = plan.status === "allowed_warning" ? "Nearing a limit" : undefined;
-  // A status the harness sent that this page does not know is shown as sent, never as healthy.
-  const unknown = ["allowed", "allowed_warning", "rejected"].includes(plan.status) ? undefined : plan.status;
   return {
     provider: "claude",
     plan: null,
-    state: rowState(windows, {
-      ...(rejected === undefined ? {} : { rejected }),
-      ...(warning === undefined ? {} : { warning }),
-      ...(unknown === undefined ? {} : { unknown }),
-      overage: plan.usingOverage,
-    }),
+    state: rowState(windows, { ...harnessStatus(plan), overage: plan.usingOverage }),
     windows,
     note: null,
     source: {
@@ -298,12 +300,11 @@ export function limitRows({
 
   const claude = rows.find((row) => row.provider === "claude");
   const claudeRead = read.find((provider) => provider.provider === "claude");
-  // A carried-forward UsageBar reading gives way to a newer one from the loops' own logs.
+  const after = (iso: string | null, than: string | null): boolean => iso !== null && (than === null || Date.parse(iso) > Date.parse(than));
+  // A carried-forward UsageBar reading gives way to newer window figures from the loops' own logs;
+  // a bare status event carries no figures, so it never replaces them.
   const harnessNewer =
-    claudeRead !== undefined &&
-    claudeRead.stale &&
-    harnessPlan !== null &&
-    (claudeRead.updatedAt === null || Date.parse(harnessPlan.at) > Date.parse(claudeRead.updatedAt));
+    claudeRead !== undefined && claudeRead.stale && harnessPlan !== null && after(harnessPlan.windowsAt, claudeRead.updatedAt);
   if (claude === undefined || claude.windows.length === 0 || harnessNewer) {
     const row: LimitRow =
       harnessPlan === null
@@ -319,6 +320,17 @@ export function limitRows({
     if (claude === undefined) rows.unshift(row);
     // UsageBar knows the plan's name and why its read failed; the harness knows the windows.
     else rows[rows.indexOf(claude)] = { ...row, plan: claude.plan, note: claudeRead?.error ? { tone: "warn", text: `UsageBar: ${claudeRead.error}` } : row.note };
+  } else if (claudeRead !== undefined && harnessPlan !== null && harnessPlan.status !== "allowed" && after(harnessPlan.at, claudeRead.updatedAt)) {
+    // UsageBar's figures stay, but a loop's newer rate-limit status (a model-specific or
+    // overage limit UsageBar's windows may not show) must not hide behind them.
+    const status = harnessStatus(harnessPlan);
+    const state = rowState(claude.windows, { ...status, stale: claudeRead.stale });
+    const said = status.rejected ?? status.warning ?? status.unknown ?? harnessPlan.status;
+    rows[rows.indexOf(claude)] = {
+      ...claude,
+      state,
+      note: claude.note ?? { tone: state.tone === "bad" ? "bad" : "warn", text: `${harnessPlan.loop} reported "${said}" after UsageBar's reading.` },
+    };
   }
 
   if (codexTokens && !rows.some((row) => row.provider === "codex")) {

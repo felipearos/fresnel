@@ -117,7 +117,8 @@ describe("limitRows", () => {
     const later = Date.parse("2026-12-08T00:00:00Z");
     const [row] = limitRows({ usagebar: read(claude()), harnessPlan: null, across: "project", codexTokens: false, nameOf, nowMs: later });
     expect(row!.windows[0]).toMatchObject({ paceTone: "neutral", pace: null, tone: "neutral" });
-    expect(row!.state.tone).not.toBe("warn");
+    // Every window has reset since the reading: nothing current says the plan is healthy.
+    expect(row!.state).toEqual({ tone: "neutral", text: "Reset since this reading" });
   });
 
   it("draws Claude once: UsageBar's reading wins over the harness's", () => {
@@ -147,6 +148,46 @@ describe("limitRows", () => {
     const [row] = limitRows({ usagebar: read(stale), harnessPlan: harness, across: "project", codexTokens: false, nameOf, nowMs: NOW });
     expect(row).toMatchObject({ plan: "Max 20x", source: { kind: "harness" }, note: { tone: "warn", text: "UsageBar: Rate limited." } });
     expect(row!.windows.map((window) => window.label)).toEqual(["5-hour", "7-day"]);
+  });
+
+  it("keeps a stale UsageBar reading over a newer status event that carries older or no figures", () => {
+    const stale = claude({ stale: true, error: "Rate limited.", updatedAt: "2026-12-03T01:00:00Z" });
+    for (const windowsAt of ["2026-12-03T00:30:00Z", null]) {
+      const [row] = limitRows({
+        usagebar: read(stale),
+        harnessPlan: { ...harness, windowsAt, ...(windowsAt === null ? { fiveHour: null, sevenDay: null } : {}) },
+        across: "project",
+        codexTokens: false,
+        nameOf,
+        nowMs: NOW,
+      });
+      expect(row!.source.kind).toBe("usagebar");
+      expect(row!.windows.map((window) => window.percent)).toEqual([61, 16]);
+    }
+  });
+
+  it("lets a loop's newer rate limit show over UsageBar's fresh figures", () => {
+    const fresh = claude({ windows: [claude().windows[1]!], updatedAt: "2026-12-03T02:00:00Z" });
+    const [row] = limitRows({
+      usagebar: read(fresh),
+      harnessPlan: { ...harness, status: "rejected", at: "2026-12-03T02:55:22Z" },
+      across: "project",
+      codexTokens: false,
+      nameOf,
+      nowMs: NOW,
+    });
+    expect(row).toMatchObject({ source: { kind: "usagebar" }, state: { tone: "bad", text: "Rate limited" } });
+    expect(row!.note).toEqual({ tone: "bad", text: 'rene reported "Rate limited" after UsageBar\'s reading.' });
+    // An older one does not.
+    const [older] = limitRows({
+      usagebar: read(fresh),
+      harnessPlan: { ...harness, status: "rejected", at: "2026-12-03T01:00:00Z" },
+      across: "project",
+      codexTokens: false,
+      nameOf,
+      nowMs: NOW,
+    });
+    expect(older!.state).toEqual({ tone: "good", text: "Within limits" });
   });
 
   it("uses the harness reading alone with no UsageBar reader, and its rejected status", () => {

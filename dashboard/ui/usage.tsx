@@ -202,7 +202,7 @@ function LimitRowItem({ row, nowMs }: { row: LimitRow; nowMs: number }) {
         </p>
         {row.note !== null && (
           <p className={cn("flex items-start gap-1.5 pl-6 text-xs break-words", TONE_TEXT[row.note.tone])}>
-            {row.note.tone === "warn" && <TriangleAlert className="mt-px size-3.5 shrink-0" />}
+            {(row.note.tone === "warn" || row.note.tone === "bad") && <TriangleAlert className="mt-px size-3.5 shrink-0" />}
             <span>{row.note.text}</span>
           </p>
         )}
