@@ -5,7 +5,7 @@
  *
  * Both go through the `Executor`, as every other CLI the dashboard runs:
  *
- *   - the worktree is `git worktree add -b <branch> <dir> origin/main` on the
+ *   - the worktree is `git worktree add --no-track -b <branch> <dir> origin/main` on the
  *     harness checkout, after a `git fetch` of main. A NEW checkout, never the
  *     one the loops and this dashboard run from, so nothing the agent writes
  *     is live before its PR merges; the branch is new, so no loop's branch is
@@ -29,7 +29,9 @@ export const CONNECTOR_CHAT_SURFACE = {
   git: {
     command: "git",
     fetch: ["fetch", "--quiet", "origin", "main"],
-    worktreeAdd: ["worktree", "add", "-b"],
+    // `--no-track`: a branch made from origin/main would otherwise track
+    // main, and a bare `git push` under `push.default=upstream` lands there.
+    worktreeAdd: ["worktree", "add", "--no-track", "-b"],
     base: "origin/main",
   },
   models: { script: "models/models.ts", json: "--json" },

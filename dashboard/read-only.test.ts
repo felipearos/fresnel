@@ -1241,7 +1241,7 @@ describe("the Create with agent chat's adapter (#167)", () => {
       git: {
         command: "git",
         fetch: ["fetch", "--quiet", "origin", "main"],
-        worktreeAdd: ["worktree", "add", "-b"],
+        worktreeAdd: ["worktree", "add", "--no-track", "-b"],
         base: "origin/main",
       },
       models: { script: "models/models.ts", json: "--json" },

@@ -323,8 +323,18 @@ describe("a Create with agent turn's rails and environment", () => {
       "Bash(gh pr comment:*)",
       "Bash(gh pr review *)",
       "Bash(gh pr review:*)",
+      "Bash(gh issue comment *)",
+      "Bash(gh issue comment:*)",
       "Bash(gh api *)",
       "Bash(gh api:*)",
+      "Bash(git push origin main *)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin HEAD:main *)",
+      "Bash(git push origin HEAD:main:*)",
+      "Bash(git push --force *)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f *)",
+      "Bash(git push -f:*)",
     ]);
     expect(createDenies("/h/")).toEqual(createDenies("/h"));
   });
@@ -344,19 +354,31 @@ describe("a Create with agent turn's rails and environment", () => {
     expect(() => createSettings(JSON.stringify({ permissions: { deny: [1] } }), "/h")).toThrow(ORCHESTRATOR_SETTINGS);
   });
 
-  it("drops secret-shaped names from the environment and keeps the rest", () => {
+  it("keeps only the allowlisted names of the environment", () => {
     const env = createEnv({
       GH_TOKEN: "t",
       SENTRY_AUTH_TOKEN: "t",
       DOPPLER_TOKEN: "t",
       OPENAI_API_KEY: "t",
       MY_SECRET: "t",
+      DATABASE_URL: "postgres://u:pw@db/acme",
+      SUPABASE_SERVICE_ROLE_KEY: "t",
       PATH: "/usr/bin",
       HOME: "/home/acme",
       LANG: "C.UTF-8",
+      LC_ALL: "C.UTF-8",
+      XDG_CONFIG_HOME: "/home/acme/.config",
+      CLAUDE_CONFIG_DIR: "/home/acme/.claude-work",
       UNSET: undefined,
     });
-    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/acme", LANG: "C.UTF-8" });
+    expect(env).toEqual({
+      PATH: "/usr/bin",
+      HOME: "/home/acme",
+      LANG: "C.UTF-8",
+      LC_ALL: "C.UTF-8",
+      XDG_CONFIG_HOME: "/home/acme/.config",
+      CLAUDE_CONFIG_DIR: "/home/acme/.claude-work",
+    });
   });
 });
 

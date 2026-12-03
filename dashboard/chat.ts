@@ -794,7 +794,20 @@ export function createArgs(create: Pick<ChatCreate, "model" | "effort">, setting
  */
 export function createDenies(harness: string): string[] {
   const root = `/${harness.replace(/\/+$/, "")}/**`;
-  const commands = ["gh pr merge", "gh pr comment", "gh pr review", "gh api"];
+  // `gh issue comment` too: a PR is an issue, and the merge queue is joined
+  // by a comment on it. A push to main is denied as the push to its own
+  // branch is not; the base branch's ruleset is the boundary behind it.
+  const commands = [
+    "gh pr merge",
+    "gh pr comment",
+    "gh pr review",
+    "gh issue comment",
+    "gh api",
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push --force",
+    "git push -f",
+  ];
   return [
     `Edit(${root})`,
     `Write(${root})`,
@@ -817,22 +830,27 @@ export function createSettings(orchestratorSettings: string, harness: string): s
   return JSON.stringify({ ...parsed, permissions: { ...parsed.permissions, deny: [...deny, ...createDenies(harness)] } });
 }
 
-/** A name that looks like it holds a secret: kept out of a Create turn's environment. */
-const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|DOPPLER|DSN/i;
+/**
+ * The names a Create turn's environment keeps: the shell's own, the locale,
+ * the user's config dirs and agent socket, and `claude`'s own settings and
+ * credentials (`ANTHROPIC_*`, `CLAUDE_*`), which the session already runs on.
+ */
+const CREATE_ENV_NAME =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LANGUAGE|TZ|TMPDIR|SSH_AUTH_SOCK|BUN_INSTALL|LC_[A-Z_]+|XDG_[A-Z_]+|ANTHROPIC_[A-Z0-9_]+|CLAUDE_[A-Z0-9_]+)$/;
 
 /**
- * A Create with agent turn's environment (#167): the dashboard's, less every
- * secret-shaped name. A loop orchestrator runs with the project's withheld
- * names stripped (`ralph.sh`'s `RALPH_ENV_FILTER`); this chat has no project
- * secrets to run under, and its agent skips permissions, so anything secret
- * in the dashboard's own environment would be one `env` away. `gh` and `git`
- * keep working: they authenticate from the host's own config under `HOME`.
+ * A Create with agent turn's environment (#167): an allowlist of the
+ * dashboard's, as `executorEnv` is. A loop orchestrator runs with the
+ * project's withheld names stripped (`ralph.sh`'s `RALPH_ENV_FILTER`); this
+ * chat has no project secrets to run under, and its agent skips permissions,
+ * so whatever the dashboard's own environment holds (a database URL, a
+ * service key) would be one `env` away. `gh` and `git` keep working: they
+ * authenticate from the host's own config under `HOME`.
  */
 export function createEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) {
-    if (value === undefined || SECRET_NAME.test(name)) continue;
-    out[name] = value;
+    if (value !== undefined && CREATE_ENV_NAME.test(name)) out[name] = value;
   }
   return out;
 }
@@ -1672,8 +1690,8 @@ export class ChatSessions {
     let child: import("node:child_process").ChildProcess;
     try {
       // No sandbox is laid over it, as none is over a loop orchestrator; its
-      // environment is the dashboard's with the secret-shaped names taken out
-      // (`createEnv`, applied by the runner for the "create" kind).
+      // environment is an allowlist of the dashboard's (`createEnv`, applied
+      // by the runner for the "create" kind).
       child = this.deps.claude(args, create.worktree, "ask", {}, "create");
     } catch (error) {
       this.withhold(chat, `the chat could not start: ${message(error)}`);
@@ -2198,7 +2216,7 @@ export function createChatRunner(config: { bunPath: string; cliDir: string; env?
         stdio: ["pipe", "pipe", "pipe"],
         // A Fix turn gets the executor's cleared environment, never ours;
         // both get what their sandbox needs laid over it (`sandboxEnv`). A
-        // Create turn gets ours less its secret-shaped names (`createEnv`).
+        // Create turn gets an allowlist of ours (`createEnv`).
         env: { ...(kind === "create" ? createEnv(env) : mode === "fix" ? executorEnv(env, config.cliDir) : env), ...sandbox },
       }),
     redactor: createRedactor({

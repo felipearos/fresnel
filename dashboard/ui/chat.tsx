@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
 import { send } from "./command";
+import { screenProject } from "./screen-project";
 import { DialogLoading, lazyDialog } from "./lazy";
 import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type CommandPath, type Result } from "./command-model";
 import {
@@ -62,6 +63,10 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   // answers after the real unmount is ended as it lands.
   const held = useRef<string | null>(null);
   const mounted = useRef(true);
+  // The project the chat was started in, fixed at mount: a project switch
+  // re-points `screenProject()` before this page's cleanup runs, and a DELETE
+  // sent to the new project 404s and leaves the agent running.
+  const project = useRef(screenProject());
   useEffect(() => {
     held.current = id;
   }, [id]);
@@ -73,7 +78,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       const chat = held.current;
       held.current = null;
       // Its failure is not shown: nobody is left to see it, and the server sweeps an orphan.
-      void send<null>("/api/chat/<id>", undefined, { params: { id: chat } });
+      void send<null>("/api/chat/<id>", undefined, { params: { id: chat }, project: project.current ?? undefined });
     };
   }, [endOnUnmount]);
 
@@ -104,7 +109,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       const answer = await send<StartedChat>("/api/chat", JSON.parse(body));
       starting.current = false;
       if (endOnUnmount && !mounted.current && answer.ok && answer.value !== null) {
-        void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id } });
+        void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current ?? undefined });
         return;
       }
       if (!answer.ok) dispatch({ type: "refused", error: answer.error });

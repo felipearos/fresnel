@@ -61,7 +61,7 @@ describe("worktree", () => {
 
     expect(calls.map(({ command, args, cwd }) => ({ command, args, cwd }))).toEqual([
       { command: "git", args: ["fetch", "--quiet", "origin", "main"], cwd: "/srv/ralph" },
-      { command: "git", args: ["worktree", "add", "-b", "connector/acme-crm-0123abcd", dir, "origin/main"], cwd: "/srv/ralph" },
+      { command: "git", args: ["worktree", "add", "--no-track", "-b", "connector/acme-crm-0123abcd", dir, "origin/main"], cwd: "/srv/ralph" },
     ]);
     // `git worktree add` is the whole write: the adapter makes no directory of its own.
     expect(existsSync(dir)).toBe(false);

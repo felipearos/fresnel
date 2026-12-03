@@ -678,11 +678,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   lineup's default orchestrator model with a loop orchestrator's own flags and
   rails (`runners/claude-orchestrator-settings.json`, `--strict-mcp-config`),
   plus `createDenies`: no edit or write under the live harness checkout, and
-  no `gh pr merge`, `gh pr comment` (the queue's door), `gh pr review` or
-  `gh api`. So the agent can commit, push and open the PR against the harness,
+  no `gh pr merge`, `gh pr comment` or `gh issue comment` (the queue's door),
+  `gh pr review`, `gh api`, push to `main` or force-push. So the agent can commit, push and open the PR against the harness,
   but not land it; nothing it writes is active until a person merges that PR
-  and the harness is deployed. Its environment is the dashboard's less every
-  secret-shaped name (`createEnv`), and its transcript sits beside the
+  and the harness is deployed. Its environment is an allowlist of the
+  dashboard's (`createEnv`: the shell's, locale, config dirs and `claude`'s
+  own), and its transcript sits beside the
   worktree (`<worktree>.chat-<id>.jsonl`), not inside it, so the agent's own
   test runs never see it change. Such a chat has no loop: `/mode`,
   `/stop-and-fix` and `/handback` answer 409 `CreateChat`. While one exists
@@ -2120,8 +2121,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   an example to copy and ADR 0001, and the ask to open a PR. Pure; its Slot
   ids are a copy of `connectors/catalog.ts`'s, kept equal by its test.
 - `connector-chat-adapter.ts` — what a Create with agent chat needs outside
-  the dashboard, through the executor: `git worktree add -b
-  connector/<slug>-<id> <dir> origin/main` on the harness checkout (under
+  the dashboard, through the executor: `git worktree add --no-track
+  -b connector/<slug>-<id> <dir> origin/main` on the harness checkout (under
   `~/.local/share/ralph/connector-worktrees/`), and the lineup's default
   orchestrator from `models/models.ts --json`.
 - `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
