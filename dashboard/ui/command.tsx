@@ -13,7 +13,7 @@ import { useCallback, useContext, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import { isRemote } from "./api";
-import { availability, noticeText, sendCommand, type CommandError, type CommandPath, type Result, type SendDeps } from "./command-model";
+import { availability, noticeText, sendCommand, sendProject, type CommandError, type CommandPath, type Result, type SendDeps } from "./command-model";
 import { BridgeContext } from "./remote";
 import { screenProject } from "./screen-project";
 import { LOCAL_ONLY } from "./remote-model";
@@ -22,8 +22,12 @@ export interface SendOptions {
   onQueued?: SendDeps["onQueued"];
   signal?: AbortSignal;
   params?: SendDeps["params"];
-  /** The project to send to, where it is not the one the page shows (a rail tile's menu). */
-  project?: string;
+  /**
+   * The project to send to, where it is not the one the page shows (a rail
+   * tile's menu, a chat started elsewhere); `null` sends unscoped, and only
+   * leaving it out sends to the screen's (`sendProject`).
+   */
+  project?: string | null;
 }
 
 /** One command, settled; never throws. */
@@ -33,7 +37,7 @@ export function send<T>(path: CommandPath, body?: unknown, options: SendOptions 
     fetch: window.fetch.bind(window),
     remote: isRemote(),
     ...options,
-    project: options.project ?? screenProject(),
+    project: sendProject(options.project, screenProject),
   });
 }
 

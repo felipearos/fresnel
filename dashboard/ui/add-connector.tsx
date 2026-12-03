@@ -32,7 +32,7 @@
  * the tracker test and save routes.
  */
 import { useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { Bot, Plus, Search } from "lucide-react";
 
 import type {
   ConnectorRemoveResult,
@@ -48,9 +48,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
   ALL_SLOTS,
+  CREATE_SLOTS,
+  createAgentDraft,
   afterTokenSave,
   buildkiteRequest,
   EMPTY_BUILDKITE,
@@ -109,6 +112,7 @@ import {
   testNotice,
   tokenRequest,
   type AppCard,
+  type CreateAgentDraft,
   type PostHogField,
   type PostHogForm,
   type SentryField,
@@ -1020,7 +1024,71 @@ function CardRow({ card, onAdd, onChanged, onNotice }: { card: AppCard; onAdd: (
   );
 }
 
-export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open: boolean; onOpenChange: (open: boolean) => void; view: ConnectorsView; refresh: () => void }) {
+/** What a Create with agent press hands the page: the checked app, its Slot and the sheet's title. */
+export type CreateWithAgentStart = Omit<Extract<CreateAgentDraft, { ok: true }>, "ok">;
+
+/**
+ * The Custom section's card (#167): the operator names an app and a Slot, and
+ * the page opens a fresh agent chat that writes the Connector. Nothing it
+ * writes shows here until its PR is merged, and the card says so.
+ */
+function CreateWithAgent({ onStart }: { onStart: (start: CreateWithAgentStart) => void }) {
+  const [app, setApp] = useState("");
+  const [slot, setSlot] = useState("");
+  const draft = createAgentDraft(app, slot);
+  const start = () => {
+    if (draft.ok) onStart({ app: draft.app, slot: draft.slot, title: draft.title });
+  };
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="create-agent-app">App name</Label>
+          <Input id="create-agent-app" autoComplete="off" placeholder="Acme Pager" value={app} onChange={(event) => setApp(event.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="create-agent-slot">Slot</Label>
+          {/* Radix forbids an empty item, so "" (nothing picked yet) shows the placeholder instead of an option. */}
+          <Select value={slot} onValueChange={setSlot}>
+            <SelectTrigger id="create-agent-slot" className="w-full">
+              <SelectValue placeholder="Pick the Slot it fills…" />
+            </SelectTrigger>
+            <SelectContent>
+              {CREATE_SLOTS.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">An agent writes the Connector as harness code and opens a PR; it appears here only once that PR is merged.</p>
+      <div className="flex items-center gap-2">
+        <Button size="sm" disabled={!draft.ok} title={draft.ok ? undefined : draft.why} onClick={start}>
+          <Bot className="size-3.5" />
+          Create with agent
+        </Button>
+        {!draft.ok && (app !== "" || slot !== "") && <span className="text-xs text-muted-foreground">{draft.why}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function AddConnectorDialog({
+  open,
+  onOpenChange,
+  view,
+  refresh,
+  onCreateWithAgent,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  view: ConnectorsView;
+  refresh: () => void;
+  /** A Create with agent press: the page opens the chat; the dialog closes. */
+  onCreateWithAgent: (start: CreateWithAgentStart) => void;
+}) {
   const [search, setSearch] = useState("");
   const [slot, setSlot] = useState(ALL_SLOTS);
   // Which form shows in place of the cards; remounted on each open so a closed dialog keeps no token.
@@ -1099,9 +1167,14 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
                 ))}
               </ul>
             )}
-            <section className="space-y-1 border-t pt-3">
+            <section className="space-y-2 border-t pt-3">
               <h3 className="text-sm font-medium">Custom</h3>
-              <p className="text-xs text-muted-foreground">No custom connectors yet.</p>
+              <CreateWithAgent
+                onStart={(start) => {
+                  onCreateWithAgent(start);
+                  change(false);
+                }}
+              />
             </section>
           </div>
         )}

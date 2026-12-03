@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BridgeStatusView, RelayedCommandView } from "../contracts";
-import { availability, COMMAND_ROUTES, commandUrl, decodeAnswer, noticeText, plainNotice, sendCommand, type SendDeps } from "./command-model";
+import { availability, COMMAND_ROUTES, commandUrl, decodeAnswer, noticeText, plainNotice, sendCommand, sendProject, type SendDeps } from "./command-model";
 
 const START = Date.parse("2026-11-03T10:00:00.000Z");
 
@@ -228,6 +228,25 @@ describe("sending a command", () => {
       error: { kind: "LocalOnly", message: "Local dashboard only", status: null },
     });
     expect(net.calls).toHaveLength(0);
+  });
+});
+
+describe("the project a send goes to", () => {
+  it("keeps an unscoped chat unscoped after the screen opens a project (#167)", async () => {
+    // A chat captured `null` when it started; the screen has since moved to loggd.
+    const screen = () => "loggd";
+    expect(sendProject(null, screen)).toBeNull();
+    const net = fakeNet([json({ ok: true }), new Response(null, { status: 204 })]);
+    await sendCommand("/api/chat/<id>/turn", { message: "hi" }, deps(net.fetch, { project: sendProject(null, screen), params: { id: "c1" } }));
+    await sendCommand("/api/chat/<id>", undefined, deps(net.fetch, { project: sendProject(null, screen), params: { id: "c1" } }));
+    expect(net.calls.map((call) => call.url)).toEqual(["/api/chat/c1/turn", "/api/chat/c1"]);
+  });
+
+  it("sends to the captured project, and to the screen's only when none was given", () => {
+    const screen = () => "loggd";
+    expect(sendProject("acme", screen)).toBe("acme");
+    expect(sendProject(undefined, screen)).toBe("loggd");
+    expect(sendProject(undefined, () => null)).toBeNull();
   });
 });
 

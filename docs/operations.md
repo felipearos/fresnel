@@ -2820,6 +2820,22 @@ Disconnect says to run `gh auth logout`. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 
+The modal's **Custom** section is **Create with agent** (#167, ADR 0001): name
+an app and a Slot, and the dashboard opens its chat sheet as a fresh session on
+the lineup's default orchestrator model, seeded to write a Custom connector:
+implement the Slot's interface, pass its contract tests, add the catalog
+entry and open a PR against the harness. The agent works in a new clone
+under `~/.local/share/ralph/connector-worktrees/` (made on the first chat), on
+a `connector/<slug>-<id>` branch from `origin/main`, under the orchestrator's
+rails plus denies on editing the live harness checkout and on merging,
+queueing or reviewing its own PR, inside an OS sandbox with no network. It
+pushes and opens the PR only through `dashboard/connector-push.sh <clone>
+<branch>`, the one command let out of the sandbox, which reads nothing of the
+clone's git dir as its own. So the Connector shows on this page only once a person merges that PR
+and the harness is deployed. The worktree outlives the chat (its branch is
+the agent's work): remove it with `git worktree remove <dir>` once the PR is
+in. Details: `dashboard/README.md`.
+
 ### Lineup editor
 
 ```bash

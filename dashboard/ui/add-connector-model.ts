@@ -2,7 +2,8 @@
  * The Add connector modal's decisions (#160): which app cards the search and
  * the Slot chip leave, what each card offers, the "N added" count, the Sentry
  * and PostHog forms' checks (#163), the Linear, Jira and Doppler config PR bodies (#161), and
- * what follows a test, a save, a setup PR or a disconnect. `.tsx` has
+ * what follows a test, a save, a setup PR or a disconnect, and the Custom
+ * section's Create with agent card (#167). `.tsx` has
  * no tests, so what the modal shows and sends is pinned in
  * `add-connector-model.test.ts`.
  *
@@ -26,6 +27,7 @@ import {
   type RulesSaveResult,
   type TrackerRemoveResult,
 } from "../contracts";
+import { CONNECTOR_SLOTS, connectorAppName, connectorSeedTitle, isConnectorSlot, type ConnectorSlot } from "../chat-connector-seed";
 import { trackerBlock, type TrackerDraft } from "./onboarding-model";
 import type { SaveNotice } from "./rules-save-model";
 
@@ -742,3 +744,28 @@ export function qodoDisconnectNotice(result: ProposeProjectResult | null, failur
  */
 export const GITHUB_ACTIONS_LOGOUT = "GitHub Actions stores nothing here: disconnect it with gh auth logout on this host";
 export const GITHUB_ACTIONS_DISCONNECT_NOTICE: SaveNotice = { tone: "warn", text: GITHUB_ACTIONS_LOGOUT };
+
+/* ------------------------------------------------------ create with agent */
+
+/**
+ * The Custom section's "Create with agent" card (#167): the Slots it offers
+ * and the check before it starts a chat. Both are the server's own
+ * (`chat-connector-seed.ts`, a leaf that imports nothing, so the page may
+ * read it), so the card never offers what `POST /api/chat` refuses.
+ */
+export const CREATE_SLOTS: readonly { id: ConnectorSlot; title: string }[] = CONNECTOR_SLOTS;
+
+export type CreateAgentDraft = { ok: true; app: string; slot: ConnectorSlot; title: string } | { ok: false; why: string };
+
+export const CREATE_APP_EMPTY = "Name the app first";
+export const CREATE_APP_BAD = "The app name is 1 to 40 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit";
+export const CREATE_SLOT_MISSING = "Pick the Slot it fills";
+
+/** The card's inputs as a start for `onCreateWithAgent`, or why the button is held. */
+export function createAgentDraft(app: string, slot: string): CreateAgentDraft {
+  if (app.trim() === "") return { ok: false, why: CREATE_APP_EMPTY };
+  const name = connectorAppName(app);
+  if (name === null) return { ok: false, why: CREATE_APP_BAD };
+  if (!isConnectorSlot(slot)) return { ok: false, why: CREATE_SLOT_MISSING };
+  return { ok: true, app: name, slot, title: connectorSeedTitle(name, slot) };
+}
