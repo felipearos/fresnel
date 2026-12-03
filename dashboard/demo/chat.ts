@@ -16,10 +16,15 @@
  * reload starts a new chat anyway. A turn is answered synchronously, so a
  * chat is never `running` and a second turn is never refused as in flight.
  *
+ * A Create with agent chat (#167) starts from `{ create: { app, slot } }` as
+ * the live one does, with the live refusals, and answers that the demo writes
+ * no code: there is no worktree, branch or PR behind it.
+ *
  * Browser-safe on purpose, like the router that wires it: no Node or Bun
  * module, and the clock is the router's.
  */
 import { aggregateDashboard } from "../aggregate";
+import { connectorAppName, connectorSeedTitle, connectorSlug, CONNECTOR_SLOTS, isConnectorSlot, type ConnectorSlot } from "../chat-connector-seed";
 import { seedOutline } from "../chat-seed";
 import { ControlRouteError, invalid, json, optionalText, readBody } from "../command-requests";
 import type { ChatEvent, ChatEventsPage, ChatView, DashboardLoop, StartedChat } from "../contracts";
@@ -45,6 +50,24 @@ const result = (text: string): string => JSON.stringify({ type: "result", subtyp
 
 const unknownChat = (): Response => json({ error: "UnknownChat", message: "no such chat: it ended, or the dashboard restarted" }, 404);
 const unknownLoop = (loop: string): Response => json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
+
+/** `chat-routes.ts`'s `parseCreate`, refusal for refusal: null when the body has no `create`. */
+function demoCreate(fields: Record<string, unknown>): { app: string; slot: ConnectorSlot } | null {
+  if (fields.create === undefined) return null;
+  if (fields.loop !== undefined || fields.ticket !== undefined) throw invalid("'create' opens a fresh chat of its own: send it without 'loop' or 'ticket'");
+  const create = fields.create;
+  if (typeof create !== "object" || create === null || Array.isArray(create)) throw invalid("'create' must be an object: { app, slot }");
+  const { app: rawApp, slot } = create as Record<string, unknown>;
+  const app = connectorAppName(rawApp);
+  if (app === null) throw invalid("'create.app' must be 1 to 40 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit");
+  if (!isConnectorSlot(slot)) throw invalid(`'create.slot' must be one of ${CONNECTOR_SLOTS.map((entry) => entry.id).join(", ")}`);
+  return { app, slot };
+}
+
+/** A Create with agent chat's canned answer: the demo has no agent to write the Connector. */
+export function demoCreateReply(app: string, slot: ConnectorSlot): string {
+  return `(demo) In the live dashboard I would write a Custom connector for ${app} in the \`${slot}\` Slot, in a fresh worktree, and open a PR. This is the demo, so I write no code and open no PR.`;
+}
 
 /** What the loop is doing now, in one clause, from the dashboard's own view of it. */
 function doingOf(loop: DashboardLoop | undefined): string {
@@ -108,6 +131,8 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     const body = await readBody(request);
     if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("the request body must be a JSON object");
     const fields = body as Record<string, unknown>;
+    const create = demoCreate(fields);
+    if (create !== null) return startCreate(facts, create.app, create.slot);
     const name = optionalText(fields, "loop");
     if (name === null) throw invalid("'loop' is required: name the loop whose block this chat is about");
     const asked = fields.ticket ?? null;
@@ -156,6 +181,45 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     return json(started, 201);
   };
 
+  /** A Create with agent chat: no loop and no ticket, and a worktree and branch that only name what the live one would make. */
+  const startCreate = (facts: DemoProjectFacts, app: string, slot: ConnectorSlot): Response => {
+    minted += 1;
+    const id = `demo-${minted}`;
+    const slug = `${connectorSlug(app)}-demo`;
+    const worktree = `/home/demo/connector-worktrees/${slug}`;
+    const branch = `connector/${slug}`;
+    const title = connectorSeedTitle(app, slot);
+    const why = "a Create with agent chat starts a fresh session; the demo has no agent behind it and writes no code";
+    // The live outline's one section, as `chat.ts` `startCreate` writes it.
+    const started: StartedChat = {
+      id,
+      session: null,
+      source: null,
+      why,
+      outline: [{ section: "connector", label: title, note: `branch ${branch}, in ${worktree}`, found: true }],
+      create: { app, slot, title, branch, worktree, model: null, effort: null },
+    };
+    chats.set(id, {
+      project: facts.project.id,
+      view: {
+        ...started,
+        loop: "",
+        ticket: null,
+        handingBack: false,
+        mode: "ask",
+        stopping: false,
+        status: "idle",
+        fork: null,
+        transcript: `${worktree}/.ralph/logs/chat-${id}.jsonl`,
+        transcriptProblem: null,
+      },
+      events: [],
+      waiters: [],
+      turns: 0,
+    });
+    return json(started, 201);
+  };
+
   const turn = async (chat: DemoChat, facts: DemoProjectFacts, request: Request, nowMs: number): Promise<Response> => {
     const body = await readBody(request);
     if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("the request body must be a JSON object");
@@ -163,7 +227,10 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     if (text === null || text === "") throw invalid("'text' is required: there is nothing to say to the agent");
     // Closed while the body was read: gone, as the UI reads a 404.
     if (!chats.has(chat.view.id)) return unknownChat();
-    if (chat.turns === 0) {
+    const create = chat.view.create;
+    if (chat.turns === 0 && create !== null) {
+      emit(chat, "seed", `You are in a FRESH session. Your task: write a Custom connector for ${create.app} that fills the \`${create.slot}\` Slot. (demo: no worktree exists.)`, nowMs);
+    } else if (chat.turns === 0) {
       // As the live first turn: the evidence the agent is seeded with, before the operator's line.
       emit(
         chat,
@@ -179,7 +246,8 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     }
     chat.turns += 1;
     emit(chat, "operator", text, nowMs);
-    emit(chat, "agent", assistant(demoReply(facts, chat.view.loop, text, nowMs)), nowMs);
+    const reply = create === null ? demoReply(facts, chat.view.loop, text, nowMs) : demoCreateReply(create.app, create.slot);
+    emit(chat, "agent", assistant(reply), nowMs);
     emit(chat, "agent", result("ok"), nowMs);
     emit(chat, "turn-end", "", nowMs);
     return new Response(null, { status: 202 });

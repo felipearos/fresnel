@@ -6,10 +6,11 @@
  * The Add connector modal (`add-connector.tsx`, #160) connects one: its
  * token goes into the host connector store and, when the project's config
  * does not read it yet, a setup PR opens; a connected one disconnects the
- * same two ways back. Every decision is in `connectors-model.ts` and
+ * same two ways back. Its Create with agent card (#167) opens a fresh agent
+ * chat here, which writes a Custom connector. Every decision is in `connectors-model.ts` and
  * `add-connector-model.ts`; this file only draws.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleCheck, Plus, RotateCw, TriangleAlert } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,8 +18,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AddConnectorDialog } from "./add-connector";
+import { AddConnectorDialog, type CreateWithAgentStart } from "./add-connector";
 import { isRemote } from "./api";
+import { ChatSheet, useCreateChat } from "./chat";
 import { ConnectorMark } from "./connector-marks";
 import { connectorsPage, type ConnectorRow } from "./connectors-model";
 import { Quiet } from "./label";
@@ -66,6 +68,17 @@ function Row({ row }: { row: ConnectorRow }) {
   );
 }
 
+/**
+ * One Create with agent chat (#167). It is keyed by its press, so every press
+ * mounts a fresh one and so a fresh session; it opens on mount, and closing
+ * the sheet keeps the chat until the next press replaces it.
+ */
+function CreateChat({ start }: { start: CreateWithAgentStart }) {
+  const { open, setOpen, chat } = useCreateChat({ app: start.app, slot: start.slot });
+  useEffect(() => setOpen(true), [setOpen]);
+  return <ChatSheet chat={chat} create={start} live={false} open={open} onOpenChange={setOpen} />;
+}
+
 export function ConnectorsPage() {
   // The remote dashboard does not relay this read: it is read on the machine running the loops.
   if (isRemote()) return <Quiet>{LOCAL_ONLY}</Quiet>;
@@ -81,6 +94,13 @@ export function ConnectorsPage() {
 function ConnectorsList() {
   const { read, refresh, busy } = useConnectors();
   const [adding, setAdding] = useState(false);
+  // The started Create with agent chat, with a fresh key per press.
+  const [creating, setCreating] = useState<(CreateWithAgentStart & { key: number }) | null>(null);
+  const presses = useRef(0);
+  const createWithAgent = (start: CreateWithAgentStart) => {
+    presses.current += 1;
+    setCreating({ ...start, key: presses.current });
+  };
   if (read.state === "loading") return <Skeleton className="h-64" />;
   const view = read.data;
   // Not loading and no data can only be a first read that failed.
@@ -103,7 +123,8 @@ function ConnectorsList() {
           Refresh
         </Button>
       </div>
-      <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} />
+      <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />
+      {creating !== null && <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} />}
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
       {page.problems.length > 0 && (
         <Alert className="bg-transparent">
