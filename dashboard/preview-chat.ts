@@ -240,8 +240,8 @@ export function createPreviewChat(loops: PreviewChatLoops) {
       });
       const started: StartedChat =
         ticket === null && loop.halted
-          ? { id, session: "5f0c2a9e-7d41-4b8e-9c55-0a6f1e2d3b4c", source: "iter-20261007T105001.log → supervisor-run-remo-01.log", why: null, outline }
-          : { id, session: null, source: null, why: `none of the newest 40 iteration logs records a block of #${ticket ?? "?"} by '${name}' (preview)`, outline };
+          ? { id, session: "5f0c2a9e-7d41-4b8e-9c55-0a6f1e2d3b4c", source: "iter-20261007T105001.log → supervisor-run-remo-01.log", why: null, outline, create: null }
+          : { id, session: null, source: null, why: `none of the newest 40 iteration logs records a block of #${ticket ?? "?"} by '${name}' (preview)`, outline, create: null };
       chats.set(id, {
         view: {
           ...started,

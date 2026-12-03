@@ -191,4 +191,54 @@ describe("the demo's chat", () => {
       expect(response.status).toBe(501);
     }
   });
+
+  it("starts a Create with agent chat (#167): no loop, the connector outline, and turns that write no code", async () => {
+    const router = routerOf();
+    const response = await post(router, "/api/p/tiny-cli/chat", { create: { app: " Acme Pager ", slot: "error-monitoring" } });
+    expect(response.status, await response.clone().text()).toBe(201);
+    const started = (await response.json()) as StartedChat;
+    expect(started).toMatchObject({
+      id: "demo-1",
+      session: null,
+      source: null,
+      create: {
+        app: "Acme Pager",
+        slot: "error-monitoring",
+        title: "Create Acme Pager (Error monitoring)",
+        branch: "connector/acme-pager-demo",
+        worktree: "/home/demo/connector-worktrees/acme-pager-demo",
+        model: null,
+        effort: null,
+      },
+    });
+    expect(started.outline.map((item) => item.section)).toEqual(["connector"]);
+
+    const view = (await (await router(new Request(`${BASE}/api/p/tiny-cli/chat/demo-1`))).json()) as ChatView;
+    expect(view).toMatchObject({ loop: "", ticket: null, status: "idle", create: started.create });
+
+    await turn(router, "tiny-cli", "demo-1", "go ahead");
+    const page = await events(router, "tiny-cli", "demo-1", 0);
+    expect(page.events.map((event) => event.kind)).toEqual(["seed", "operator", "agent", "agent", "turn-end"]);
+    expect(page.events[0]!.text).toContain("Acme Pager");
+    const reply = replyOf(page.events);
+    expect(reply).toContain("Acme Pager");
+    expect(reply).toContain("write no code");
+  });
+
+  it("refuses a create with a loop, a bad app or a bad Slot, as the live route does", async () => {
+    const router = routerOf();
+    const refusals = [
+      { loop: "ralph", create: { app: "Acme", slot: "ci" } },
+      { ticket: 3, create: { app: "Acme", slot: "ci" } },
+      { create: "Acme" },
+      { create: { app: "-acme", slot: "ci" } },
+      { create: { app: "acme/pager", slot: "ci" } },
+      { create: { app: "Acme", slot: "pager" } },
+      { create: { app: "Acme" } },
+    ];
+    for (const body of refusals) {
+      const response = await post(router, "/api/p/tiny-cli/chat", body);
+      expect(response.status, JSON.stringify(body)).toBe(400);
+    }
+  });
 });
