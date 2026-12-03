@@ -24,13 +24,19 @@ describe("README cards", () => {
   });
 
   it("draws the snapshot's numbers, not hard-coded ones", () => {
-    expect(CARDS.numbers!(data)).toContain("1,262");
+    expect(CARDS.numbers!(data)).toContain("1,298");
     expect(CARDS.numbers!({ ...data, total: 4321 })).toContain("4,321");
     expect(CARDS.qodo!(data)).toContain(`${data.qodo.fixed} of ${data.qodo.findings}`);
   });
 
   it("scales the projected month against the tallest bar", () => {
     const html = CARDS.numbers!({ ...data, current: { ...data.current, projected: 250 } });
-    expect(html).toContain('class="bar projbar" style="height:49.5%"');
+    expect(html).toContain('class="bar projbar" style="height:48.9%"');
+  });
+
+  it("shrinks the coder rows past six so a long roster stays on the card", () => {
+    const six = { ...data, coders: data.coders.slice(0, 6) };
+    expect(CARDS.coders!(six)).toContain("height:44px");
+    expect(CARDS.coders!({ ...six, coders: [...six.coders, { name: "extra", merged: 1 }] })).toContain("height:28px");
   });
 });
