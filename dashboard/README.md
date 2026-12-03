@@ -315,7 +315,7 @@ Every page lives under `/p/:project/…` and every API route under
 `/api/p/:project/…`; an unknown project is a 404. Unscoped legacy URLs keep
 working: a page (`/loops/rafa`, `/usage`, …) redirects into the first
 registered project, and an API path (`/api/loops`, …) is answered as that
-project's (except `/settings`, the host's own **Settings** page below).
+project's (except `/settings/<section>`, the Factory's own **Settings** pages below).
 `/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
@@ -418,11 +418,20 @@ every file back as it was, ignored files included.
 
 ## Host settings
 
-What applies to the whole factory on this machine, not to one project, is
-set on the global **Settings** page at `/settings`, opened from the sidebar
-footer (beside **Project settings**, the per-project page at
-`/p/:project/settings`) or, with no project registered yet, from the first-run
-screen. Its first setting is **Time zone**: Automatic (each viewer's browser
+Settings has two scopes, listed side by side in the sidebar it switches to
+(`ui/settings-nav.tsx`, sections in `ui/settings-sections.ts`). **Factory**,
+at `/settings/<section>`, is what applies to the whole factory on this
+machine: General (the time zone), Claude accounts (the logins every project's
+agents pick from) and Automations. **Projects** lists every project, each
+opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
+Worktrees, Agents (which account each agent runs on, tagged Factory default,
+Project default or Override), Connectors, Prompts and the Danger zone. The
+sidebar footer's **Settings** opens the project's General page; with no
+project registered yet the Factory pages draw in a bare shell. `/settings`,
+`/p/:project/settings`, and the old `/p/:project/automations` and
+`/p/:project/connectors` redirect to their new pages.
+
+Factory General's first setting is **Time zone**: Automatic (each viewer's browser
 zone, the default) or a named IANA zone picked from a searchable list, with
 the current time and UTC offset in that zone beside it.
 
@@ -699,11 +708,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   answer is the run as it starts. Each of these runs one verb of
   `automations.ts` (`save`, `remove`, `enable` / `disable`, `run`); local only.
 
-The Automations page (`/p/:project/automations`, `ui/automations.tsx`) draws
+The Automations page (Factory Settings, `/settings/automations`, `ui/automations.tsx`) draws
 them: an Automations tab grouped Active and Paused, a Runs tab with the last
 day's and week's successes and failures, and the dialog that creates or edits
-one, from scratch or a template. It opens on the project shown and the
-factory-wide automations; its filter widens it to every one. The demo answers
+one, from scratch or a template. It opens on every automation; its filter
+narrows it to one project or the factory-wide ones. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 
@@ -2670,14 +2679,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
   does nothing else until it is switched on again.
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
-  the project's Settings page (`/p/<project>/settings`), its own module so
-  each Settings section is added here rather than in the app shell. It reads
-  as bands (`ui/form-section.tsx`) in the order a project is set up —
-  Project, Gates, Worktrees, Claude accounts, Prompts, Danger zone — with a
-  section nav that stays in view (a column on a wide screen, a strip on a
-  narrow one) and flags a band holding unsent changes, a failed gate run or
-  a stale worktree registration. A band's longer explanation sits behind a
-  `?` (`ui/help-tip.tsx`) so its blurb stays one line.
+  a project's Settings pages (`/p/<project>/settings/<section>`), its own
+  module so each section is added here rather than in the app shell. One
+  route serves every section, so the draft below survives moving between
+  them; each page has a heading with a chip saying where its changes go (a
+  PR to `.ralph`, this machine, or read only), and its groups are cards
+  (`ui/form-section.tsx`). The Settings sidebar flags a section holding
+  unsent changes (`ui/settings-changes.ts`). A group's longer explanation
+  sits behind a `?` (`ui/help-tip.tsx`) so its blurb stays one line. The
+  Factory's pages are `ui/factory-settings.tsx`.
 
   The config is edited in place, with no read-only copy beside a form:
   Project (display name, base branch, beside the read-only repository,

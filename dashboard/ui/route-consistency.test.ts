@@ -28,8 +28,6 @@ const pages: RoutePages = {
     ownership: stub,
     reconciliation: stub,
     labels: stub,
-    automations: stub,
-    connectors: stub,
   },
   Settings: stub,
   States: stub,
@@ -42,6 +40,8 @@ const pages: RoutePages = {
 const PROJECT = "/p/$project";
 /** The loop page's route; the server and the rewrites take every `/loops/<name>` by prefix. */
 const LOOP_ROUTE = "/loops/$name";
+/** A Settings section's route, under a project and unscoped; the server and the rewrites take `/settings/<section>` by pattern. */
+const SECTION_ROUTE = "/settings/$section";
 
 /**
  * The routes the tree has, as paths below `/p/:project` for a project's pages.
@@ -73,20 +73,20 @@ function rewrite(pathname: string): string | null {
 }
 
 /** A path as one concrete address: the loop route's param filled in. */
-const concrete = (path: string) => (path === LOOP_ROUTE ? "/loops/y" : path);
+const concrete = (path: string) => (path === LOOP_ROUTE ? "/loops/y" : path === SECTION_ROUTE ? "/settings/gates" : path);
 
 describe("the route list", () => {
   const drawn = routedPages();
 
   it("has every page as a typed route", () => {
-    for (const path of [LOOP_ROUTE, "/", "/usage", "/settings", "/states", "/intake", "/factory"]) {
+    for (const path of [LOOP_ROUTE, SECTION_ROUTE, "/", "/usage", "/settings", "/states", "/intake", "/factory"]) {
       expect(drawn).toContain(path);
     }
   });
 
   it("is what the local server serves the shell at, and the other way round", () => {
     expect(drawn.map(concrete).filter((path) => !isShellPath(path))).toEqual([]);
-    const pagesWithoutLoop = drawn.filter((path) => path !== LOOP_ROUTE).sort();
+    const pagesWithoutLoop = drawn.filter((path) => path !== LOOP_ROUTE && path !== SECTION_ROUTE).sort();
     expect(pagesWithoutLoop).toEqual([...SHELL_PAGES].sort());
   });
 

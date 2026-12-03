@@ -4,8 +4,8 @@
  * their recent runs — with the dialog that creates and edits one.
  *
  * An automation belongs to the machine, not a project: it reaches one project
- * or every one. The page opens filtered to the project on screen, which shows
- * that project's and the factory-wide ones; the filter widens it to all.
+ * or every one, so it lives in the Factory's Settings. It opens on every
+ * automation unless `opening` narrows it; the filter changes that.
  *
  * Every write goes through `/api/automations*`, which runs the harness's
  * `automations.ts`; its systemd user timer fires them whether or not this
@@ -107,18 +107,18 @@ const RUN = "/api/automations/run";
 type Tab = "automations" | "runs";
 type Said = { ok: boolean; text: string } | null;
 
-export function AutomationsPage({ project }: { project: string }) {
+export function AutomationsPage({ project, opening }: { project: string; opening?: ScopeFilter }) {
   // The routes are local only: the automations and their timer live on the machine.
   if (isRemote()) return <Quiet>{LOCAL_ONLY}</Quiet>;
-  return <Automations project={project} />;
+  return <Automations project={project} opening={opening ?? { kind: "every" }} />;
 }
 
-function Automations({ project }: { project: string }) {
+function Automations({ project, opening }: { project: string; opening: ScopeFilter }) {
   const { read, refresh, busy } = useAutomations();
   const projectsRead = useProjects().read;
   const projects = projectsRead.state === "loading" ? [] : (projectsRead.data?.projects.map((entry) => entry.id) ?? []);
   const [tab, setTab] = useState<Tab>("automations");
-  const [filter, setFilter] = useState<ScopeFilter>({ kind: "project", project });
+  const [filter, setFilter] = useState<ScopeFilter>(opening);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<AutomationDraft | null>(null);
   const [said, setSaid] = useState<Said>(null);
@@ -135,10 +135,7 @@ function Automations({ project }: { project: string }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto max-w-prose text-sm text-muted-foreground">
-          Loop controls and agent prompts on a schedule, for this project or every one. They run on this machine
-          whether or not this page is open.
-        </p>
+        <p className="mr-auto max-w-prose text-xs text-muted-foreground">They run on this machine whether or not this page is open.</p>
         <Button size="sm" variant="outline" disabled={busy} onClick={refresh} aria-label="Refresh">
           <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
         </Button>
