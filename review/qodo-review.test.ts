@@ -1,7 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { mkdirSync } from "node:fs";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   countsOf,
@@ -10,12 +11,15 @@ import {
   findingsOf,
   finishedReviewOf,
   judge,
+  main,
   parseArgs,
   parseComments,
   parseHead,
   reviewedCommits,
   run,
   seenStore,
+  qodoEnabledFromConfig,
+  QODO_OFF_LINE,
   RETRIGGER,
   type HeadSeen,
   type IssueComment,
@@ -319,5 +323,57 @@ describe("run", () => {
     // The budget falls back to the commit date (minute 0), so it still ends.
     expect(fallbackSeen(state([]))).toEqual({ firstSeen: at(0) });
     expect(await run({ pr: 7, repo: null, json: false, waitSeconds: 0 }, fake.io, { ...QUIET0, RALPH_QODO_REVIEW_MINUTES: "3" })).toBe(4);
+  });
+});
+
+describe("the project's qodo switch", () => {
+  const scratch = (config: object | null): string => {
+    const root = mkdtempSync(join(tmpdir(), "qodo-switch-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    if (config !== null) {
+      mkdirSync(join(root, ".ralph"));
+      writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify(config));
+    }
+    return root;
+  };
+
+  it("reads an unreadable config as null, so the wait stays on", () => {
+    expect(qodoEnabledFromConfig(scratch(null))).toBeNull();
+    expect(qodoEnabledFromConfig(scratch({ qodo: { enabled: false } }))).toBeNull(); // not a valid config as a whole
+  });
+
+  it("reads the switch from a valid config, on when the block is absent", () => {
+    const fixture = JSON.parse(readFileSync(new URL("../fixtures/loggd/.ralph/config.json", import.meta.url), "utf8")) as object;
+    expect(qodoEnabledFromConfig(scratch(fixture))).toBe(true);
+    expect(qodoEnabledFromConfig(scratch({ ...fixture, qodo: { enabled: false } }))).toBe(false);
+  });
+
+  it("answers 0 with one line when the config turns the wait off, without reading GitHub", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
+    const asked = vi.fn(() => false);
+    expect(await main(["7", "--repo", "example-org/acme"], asked)).toBe(0);
+    expect(asked).toHaveBeenCalledOnce();
+    expect(log.mock.calls).toEqual([[QODO_OFF_LINE]]);
+    expect(QODO_OFF_LINE).toBe(
+      "qodo-review: Qodo's review wait is off for this project (qodo.enabled is false in .ralph/config.json): nothing to wait for",
+    );
+  });
+
+  it("runs as before when the config cannot be read: it goes to GitHub", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    // No PATH: `gh` (and `git`) cannot be found, so the read fails as unreadable
+    // (5) without a process ever starting, which shows the wait went on.
+    const path = process.env.PATH;
+    process.env.PATH = "";
+    onTestFinished(() => {
+      process.env.PATH = path;
+      log.mockRestore();
+      error.mockRestore();
+    });
+    expect(await main(["7", "--repo", "example-org/acme", "--wait", "0"], () => null)).toBe(5);
+    expect(log).not.toHaveBeenCalled();
+    expect(error.mock.calls.flat().join("\n")).toContain("qodo-review: gh pr failed");
   });
 });

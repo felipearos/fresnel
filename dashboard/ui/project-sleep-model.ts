@@ -8,6 +8,7 @@
  */
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
 import { EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
+import { browserTimeZone } from "./host-settings-model";
 import type { Read } from "./query-reads";
 import { formatRelative, formatWake, tomorrowAt, wakeIn, zonedTimeToInstant } from "./wake-time";
 
@@ -26,10 +27,8 @@ export type SleepState =
 /** How an instant reads in the banner; injected so a test does not depend on the host's locale. */
 export type FormatInstant = (iso: string) => string;
 
-const localTime: FormatInstant = (iso) => new Date(iso).toLocaleString();
-
-/** The zone a wake time reads in when a caller names none: the host's. Components pass `useTimeZone()`. */
-const hostZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** The zone a wake time reads in when a caller names none: the browser's. Components pass `useTimeFormat().zone`. */
+const hostZone = browserTimeZone;
 
 /** "wakes Mon 7 Dec, 08:00 · in 3 h 20 m": when a sleep ends by itself, in `zone`. */
 export function wakeLine(until: string, zone: string, now: Date): string {
@@ -44,7 +43,7 @@ const expired = (until: string | null | undefined, now: Date): boolean =>
 /** "Asleep since <time> — <why> — wakes <when>", the why and the wake left out when not set. */
 export function asleepLine(
   view: Pick<ProjectSleepView, "since" | "why"> & { until?: string | null },
-  format: FormatInstant = localTime,
+  format: FormatInstant,
   zone: string = hostZone(),
   now: Date = new Date(),
 ): string {
@@ -71,7 +70,7 @@ function stateOf(view: ProjectSleepView, format: FormatInstant, zone: string, no
 
 export function sleepState(
   read: Read<ProjectSleepView>,
-  format: FormatInstant = localTime,
+  format: FormatInstant,
   zone: string = hostZone(),
   now: Date = new Date(),
 ): SleepState {

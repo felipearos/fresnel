@@ -10,7 +10,7 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { FIXTURE_VALUE, writeFakeDoppler } from "./doppler-fixture";
 import { defaultReadDeps, main, type ReadDeps } from "./read";
 import type { StoredTokenReading } from "../connectors/store";
-import { SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 
 subprocessSuite("bun secrets/read.ts, with a fake doppler on PATH");
 
@@ -88,8 +88,8 @@ describe("the host connector store fallback (#160)", () => {
     const deps: ReadDeps = {
       connectorFor: defaultReadDeps.connectorFor,
       projectId: async () => "acme-app",
-      readStored: async (projectId, connector) => {
-        asked.push(`${projectId}/${connector}`);
+      readStored: async (projectId, secret) => {
+        asked.push(`${projectId}/${secret}`);
         return stored;
       },
     };
@@ -100,7 +100,7 @@ describe("the host connector store fallback (#160)", () => {
   it("hands over the stored token when the manager has no entry", async () => {
     const out = await run(SENTRY_TOKEN_ENV, {}, { kind: "ok", token: STORED_TOKEN });
     expect(out).toMatchObject({ code: 0, stdout: STORED_TOKEN, stderr: "" });
-    expect(out.asked).toEqual(["acme-app/sentry"]);
+    expect(out.asked).toEqual([`acme-app/${SENTRY_TOKEN_ENV}`]);
   });
 
   it("prints the manager's value over a stored token, never reading the store", async () => {
@@ -136,6 +136,24 @@ describe("the host connector store fallback (#160)", () => {
     expect(out.asked).toEqual([]);
   });
 
+  it("hands over the stored field each env name stands for, through the default deps (#162)", async () => {
+    const xdg = scratchDir("ralph-read-store-fields-");
+    const dir = join(xdg, "ralph", "connectors", "acme-app");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "buildkite.json"), JSON.stringify({ token: "tok_read", retryToken: "tok_retry" }), { mode: 0o600 });
+    const env = { XDG_CONFIG_HOME: xdg, RALPH_PROJECT_ID: "acme-app" };
+    const read = async (name: string) => {
+      let stdout = "";
+      const code = await main([name], env, { stdout: (text) => (stdout += text), stderr: () => {} });
+      return { code, stdout };
+    };
+    expect(await read("RALPH_BUILDKITE_READ_TOKEN")).toEqual({ code: 0, stdout: "tok_read" });
+    expect(await read("RALPH_BUILDKITE_RETRY_TOKEN")).toEqual({ code: 0, stdout: "tok_retry" });
+    // A file without the optional retry token is not connected for that name: absent, not refused.
+    writeFileSync(join(dir, "buildkite.json"), JSON.stringify({ token: "tok_read" }), { mode: 0o600 });
+    expect(await read("RALPH_BUILDKITE_RETRY_TOKEN")).toEqual({ code: 3, stdout: "" });
+  });
+
   it("reads a project id that cannot be found as absent, not a crash", async () => {
     let stdout = "";
     const code = await main([SENTRY_TOKEN_ENV], {}, { stdout: (text) => (stdout += text), stderr: () => {} }, {
@@ -163,6 +181,17 @@ describe("the host connector store fallback (#160)", () => {
     let other = "";
     expect(await main([SENTRY_TOKEN_ENV], { ...env, RALPH_PROJECT_ID: "acme-other" }, { stdout: (text) => (other += text), stderr: () => {} })).toBe(3);
     expect(other).toBe("");
+  });
+
+  it("hands over a stored PostHog key through the default deps (#163)", async () => {
+    const xdg = scratchDir("ralph-read-store-");
+    const dir = join(xdg, "ralph", "connectors", "acme-app");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "posthog.json"), JSON.stringify({ token: STORED_TOKEN }), { mode: 0o600 });
+    let stdout = "";
+    const code = await main([POSTHOG_TOKEN_ENV], { XDG_CONFIG_HOME: xdg, RALPH_PROJECT_ID: "acme-app" }, { stdout: (text) => (stdout += text), stderr: () => {} });
+    expect(code).toBe(0);
+    expect(stdout).toBe(STORED_TOKEN);
   });
 
   it("reads as absent when the store module cannot be loaded, as a harness copy without connectors/ does", async () => {

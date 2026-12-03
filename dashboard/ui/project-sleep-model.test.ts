@@ -22,8 +22,8 @@ const at = new Date(0);
 
 describe("the sleep state", () => {
   it("hides while loading, and on a server without the route", () => {
-    expect(sleepState({ state: "loading" })).toEqual({ kind: "hidden" });
-    expect(sleepState({ state: "error", message: "not found", status: 404, data: null })).toEqual({ kind: "hidden" });
+    expect(sleepState({ state: "loading" }, format)).toEqual({ kind: "hidden" });
+    expect(sleepState({ state: "error", message: "not found", status: 404, data: null }, format)).toEqual({ kind: "hidden" });
   });
 
   it("reads awake and asleep, with the banner's line", () => {
@@ -40,12 +40,12 @@ describe("the sleep state", () => {
 
   it("shows the CLI's problem rather than a state it does not know", () => {
     const data = { ...AWAKE, problem: "not a git checkout" };
-    expect(sleepState({ state: "ready", data, at, snapshotAt: null })).toEqual({ kind: "unknown", problem: "not a git checkout" });
+    expect(sleepState({ state: "ready", data, at, snapshotAt: null }, format)).toEqual({ kind: "unknown", problem: "not a git checkout" });
   });
 
   it("keeps the last answer through a failed poll, and says why when there is none", () => {
     expect(sleepState({ state: "error", message: "HTTP 500", status: 500, data: ASLEEP }, format)).toMatchObject({ kind: "asleep" });
-    expect(sleepState({ state: "error", message: "HTTP 500", status: 500, data: null })).toEqual({ kind: "unknown", problem: "HTTP 500" });
+    expect(sleepState({ state: "error", message: "HTTP 500", status: 500, data: null }, format)).toEqual({ kind: "unknown", problem: "HTTP 500" });
   });
 });
 

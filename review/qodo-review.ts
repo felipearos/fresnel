@@ -38,7 +38,10 @@
  * the model runs this in a Bash call with a 10-minute ceiling, and a throttled
  * read may add a minute) before answering "pending". Exit codes are the
  * contract; the prompt reads them:
- *   0  a finished review covers the head and lists no open finding
+ *   0  a finished review covers the head and lists no open finding, or the
+ *      project turns the wait off (`qodo.enabled` false in .ralph/config.json),
+ *      so a prompt that still runs this step simply proceeds; a config that
+ *      cannot be read leaves the wait on (house rule 1)
  *   1  a finished review covers the head; its open findings are listed
  *   3  pending — no finished review of the head yet; run it again
  *   4  gave up — no review of the head within the budget; hand the PR to a person
@@ -59,6 +62,7 @@ import {
   type RetryBudget,
   type RetryDeps,
 } from "../frontier/github-rate-limit";
+import { loadProjectConfig } from "../loop/project-config";
 
 export interface IssueComment {
   author: string | null;
@@ -446,11 +450,33 @@ export async function run(options: Options, io: Io, env: Record<string, string |
   }
 }
 
-export async function main(argv: string[]): Promise<number> {
+/**
+ * Whether the project's config leaves Qodo's review wait on: `null` when the
+ * config cannot be read, which the caller treats as on, so a broken or
+ * missing config never turns a review wait off by accident.
+ */
+export function qodoEnabledFromConfig(root?: string): boolean | null {
+  try {
+    return loadProjectConfig(root).qodo.enabled;
+  } catch {
+    return null;
+  }
+}
+
+export const QODO_OFF_LINE =
+  "qodo-review: Qodo's review wait is off for this project (qodo.enabled is false in .ralph/config.json): nothing to wait for";
+
+export async function main(argv: string[], qodoEnabled: () => boolean | null = qodoEnabledFromConfig): Promise<number> {
   const options = parseArgs(argv);
   if (typeof options === "string") {
     console.error(options);
     return 64;
+  }
+  // Checked before any GitHub read: a project that switched Qodo off has no
+  // review coming, and waiting for one would hand every PR to a person.
+  if (qodoEnabled() === false) {
+    console.log(QODO_OFF_LINE);
+    return 0;
   }
   const budget: RetryBudget = { waitedSeconds: 0 };
   deadline = Date.now() + (options.waitSeconds + POLL_SECONDS) * 1000;

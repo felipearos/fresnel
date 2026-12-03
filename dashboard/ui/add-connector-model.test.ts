@@ -2,11 +2,11 @@
 /**
  * The Add connector modal's decisions (#160). `.tsx` has no tests, so the
  * search and Slot filter, the "N added" count, each card's action, the Sentry
- * form's checks and what follows a save or a disconnect are pinned here.
+ * and PostHog forms' checks and what follows a save or a disconnect are pinned here.
  */
 import { describe, expect, it } from "vitest";
 
-import type { ConnectorView, ConnectorsView, ProposeProjectResult, RosterPrView, RulesSaveResult } from "../contracts";
+import { QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
 import { EMPTY_TRACKER } from "./onboarding-model";
 import {
   ALL_SLOTS,
@@ -23,8 +23,37 @@ import {
   configSettled,
   trackerSwitchHold,
   NOT_ADDABLE,
+  addHold,
+  afterTokenSave,
+  buildkiteRequest,
+  disconnectable,
+  switchesSentinelOff,
+  GITHUB_ACTIONS_DISCONNECT_NOTICE,
+  GITHUB_ACTIONS_NO_WORKFLOW,
+  QODO_NEEDS_STEP,
+  QODO_OFF_BODY,
+  QODO_ON_BODY,
+  qodoDisconnectNotice,
+  SLACK_OFF_BODY,
+  SLACK_ON_BODY,
+  slackDisconnectNotice,
+  slackProblems,
+  slackRequest,
+  TOKEN_NOT_STORED,
+  TOKEN_REMOVED,
+  tokenProblems,
+  tokenRemoveNotice,
+  VERCEL_NOT_CHOSEN,
+  BUILDKITE_NOT_CHOSEN,
+  slackSettingsFree,
+  vercelRequest,
   ALREADY_CONFIGURED,
+  alreadyConfigured,
+  EMPTY_POSTHOG,
   EMPTY_SENTRY,
+  postHogConnectBody,
+  postHogProblems,
+  postHogTokenRequest,
   addedCount,
   afterSave,
   appCards,
@@ -105,7 +134,8 @@ describe("app cards", () => {
     expect(cardAction({ id: "sentry", builtin: false, state: "not-connected" })).toBe("add");
     expect(cardAction({ id: "sentry", builtin: false, state: "unknown" })).toBe("add");
     expect(cardAction({ id: "local", builtin: true, state: "not-connected" })).toBe("builtin");
-    expect(cardAction({ id: "buildkite", builtin: false, state: "not-connected" })).toBe("unavailable");
+    expect(cardAction({ id: "buildkite", builtin: false, state: "not-connected" })).toBe("add");
+    expect(cardAction({ id: "pagerduty", builtin: false, state: "not-connected" })).toBe("unavailable");
     for (const id of CONFIG_CONNECTOR_IDS) {
       expect(cardAction({ id, builtin: false, state: "not-connected" })).toBe("add");
       expect(cardAction({ id, builtin: false, state: "connected" })).toBe("added");
@@ -118,7 +148,8 @@ describe("app cards", () => {
     // The verifier's token alone: Disconnect would switch off a sentinel not using Sentry.
     expect(appCards(sentry({ state: "connected", as: "me", via: "verifier" }))[0]!.disconnectable).toBe(false);
     expect(appCards(sentry({ state: "connected", as: "me" }))[0]!.disconnectable).toBe(false);
-    expect(appCards(VIEW).some((card) => card.disconnectable)).toBe(false);
+    // Buildkite, connected, is the one card in VIEW that may go.
+    expect(appCards(VIEW).filter((card) => card.disconnectable).map((card) => card.id)).toEqual(["buildkite"]);
   });
 });
 
@@ -150,6 +181,74 @@ describe("the Sentry form", () => {
   it("says who a tested token reads as, or the refusal", () => {
     expect(testNotice({ ok: true, as: "ana@example.com", message: "" }).text).toBe("Connected as ana@example.com");
     expect(testNotice({ ok: false, message: "Sentry refused the token" })).toEqual({ tone: "bad", text: "Sentry refused the token" });
+  });
+});
+
+describe("the PostHog form (#163)", () => {
+  const good = { token: "phx_abc", project: "4242", host: "", loop: "senti" };
+
+  it("asks for a key and a project id, the loop only when a PR may open; the host is optional", () => {
+    expect(Object.keys(postHogProblems(EMPTY_POSTHOG, { needsLoop: false })).sort()).toEqual(["project", "token"]);
+    expect(Object.keys(postHogProblems(EMPTY_POSTHOG, { needsLoop: true })).sort()).toEqual(["loop", "project", "token"]);
+    expect(postHogProblems(good, { needsLoop: true })).toEqual({});
+    expect(postHogProblems(EMPTY_POSTHOG, { needsLoop: false }).token).toBe("Paste a PostHog personal API key.");
+  });
+
+  it("refuses a project id that is not digits, and a host with a path or another scheme", () => {
+    expect(postHogProblems({ ...good, project: "acme" }, { needsLoop: false }).project).toBe("Use the PostHog project id: digits only.");
+    expect(postHogProblems({ ...good, project: "42a" }, { needsLoop: false }).project).toBeDefined();
+    expect(postHogProblems({ ...good, host: "https://eu.posthog.com" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://posthog.example.org:8000" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://eu.posthog.com/project/4242" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, host: "ftp://eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, host: "eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, loop: "Senti" }, { needsLoop: true }).loop).toBeDefined();
+  });
+
+  it("builds the test and save body, trimmed, the host only when filled, and none while a field is wrong", () => {
+    expect(postHogTokenRequest({ ...good, token: " phx_abc ", project: " 4242 " })).toEqual({ connector: "posthog", token: "phx_abc", project: "4242" });
+    expect(postHogTokenRequest({ ...good, host: " https://eu.posthog.com " })).toEqual({ connector: "posthog", token: "phx_abc", project: "4242", host: "https://eu.posthog.com" });
+    expect(postHogTokenRequest({ ...good, project: "" })).toBeNull();
+    expect(postHogTokenRequest({ ...good, loop: "" })).not.toBeNull();
+  });
+
+  it("opens the setup PR reading the PostHog project, the host only when filled", () => {
+    expect(postHogConnectBody({ ...good, loop: " senti " })).toEqual({ connect: { reporter: { kind: "posthog", project: "4242" } }, loop: "senti" });
+    expect(postHogConnectBody({ ...good, host: "https://eu.posthog.com" })).toEqual({
+      connect: { reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com" } },
+      loop: "senti",
+    });
+  });
+
+  it("names PostHog in what follows a save, a setup PR and a held connect", () => {
+    expect(afterSave({ saved: true, as: "project 4242", configured: true, message: "" }, "PostHog")).toEqual({
+      kind: "done",
+      notice: { tone: "good", text: alreadyConfigured("PostHog") },
+    });
+    expect(alreadyConfigured("PostHog")).toContain("PostHog is already set up");
+    expect(setupNotice({ outcome: "proposed", pr: PR }, "PostHog").text).toContain("PostHog is read once it merges");
+    expect(heldByPendingPr(PR, "PostHog")!.text).toContain("then connect PostHog");
+    // Sentry's words stay as they were.
+    expect(setupNotice({ outcome: "proposed", pr: PR }).text).toContain("Sentry is read once it merges");
+  });
+
+  it("disconnects a PostHog the sentinel reads, as Sentry", () => {
+    const view = (fields: Partial<ConnectorView>): ConnectorsView => ({
+      ...VIEW,
+      slots: [{ id: "error-monitoring", title: "Error monitoring", connectors: [connector("posthog", "error-monitoring", fields)] }],
+    });
+    expect(appCards(view({ state: "connected", as: "project 4242", via: "sentinel" }))[0]!).toMatchObject({ action: "added", disconnectable: true });
+    expect(appCards(view({ state: "not-connected", detail: "PostHog is configured but no token is stored" }))[0]!).toMatchObject({ action: "add", disconnectable: false });
+  });
+
+  it("keeps the Disconnect of a PostHog key stored after the sentinel stopped reading it", () => {
+    const orphan = { id: "posthog", builtin: false, state: "not-connected" as const, detail: "not chosen: the sentinel does not read PostHog" };
+    expect(disconnectable({ ...orphan, stored: true })).toBe(true);
+    expect(disconnectable(orphan)).toBe(false);
+    // Its Disconnect removes the key alone: switching the sentinel off would hit the reporter it reads now.
+    expect(switchesSentinelOff(orphan)).toBe(false);
+    expect(switchesSentinelOff({ state: "connected", detail: "the sentinel reads PostHog and its token is stored" })).toBe(true);
+    expect(switchesSentinelOff({ state: "unknown", detail: "the key was refused" })).toBe(true);
   });
 });
 
@@ -234,7 +333,6 @@ describe("Linear, Jira and Doppler", () => {
       expect(card(id, { state: "connected", as: "me" }).disconnectable).toBe(true);
       expect(card(id, { state: "not-connected", detail: "not chosen: the project tracks issues on github" }).disconnectable).toBe(false);
     }
-    expect(card("buildkite", { state: "connected", as: "me" }).disconnectable).toBe(false);
   });
 
   it("offers Disconnect and Add on a chosen card that is not connected", () => {
@@ -391,5 +489,175 @@ describe("switching between Linear and Jira", () => {
       ["add", NOT_ADDABLE],
       ["add", NOT_ADDABLE],
     ]);
+  });
+});
+
+describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
+  const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "x", title: "X", connectors: [connector(id, "x", fields)] }] })[0]!;
+  const notChosen = (why: string) => ({ state: "not-connected" as const, detail: `not chosen: ${why}` });
+  const proposed: ProposeProjectResult = { outcome: "proposed", pr: PR, warnings: [] };
+  const reused: ProposeProjectResult = { outcome: "reused", pr: PR, warnings: [] };
+  const nothing: ProposeProjectResult = { outcome: "refused", why: "nothing to change: the config already says so" };
+  const refused: ProposeProjectResult = { outcome: "refused", why: "a settings PR is already open" };
+  const failed: ProposeProjectResult = { outcome: "pr-failed", why: "gh pr create failed" };
+
+  it("Vercel: Add with a verifier reading it, unavailable without one, Disconnect once connected or stored", () => {
+    expect(card("vercel", { detail: "the verifier reads Vercel deploys but its token is missing" })).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("vercel", notChosen("the verifier does not read Vercel deploys"))).toMatchObject({ action: "unavailable", reason: VERCEL_NOT_CHOSEN, disconnectable: false });
+    expect(card("vercel", { state: "connected", as: "acme-team" })).toMatchObject({ action: "added", disconnectable: true });
+    // A token stored but read by nothing can still be removed.
+    expect(card("vercel", { ...notChosen("the verifier does not read Vercel deploys"), stored: true })).toMatchObject({ action: "unavailable", disconnectable: true });
+    expect(card("vercel", { state: "unknown", detail: "the token was refused", stored: true })).toMatchObject({ action: "add", disconnectable: true });
+  });
+
+  it("Buildkite: Add with a required check on a Buildkite pipeline, unavailable without one, Disconnect once connected or stored", () => {
+    expect(card("buildkite", { detail: "the read token is missing" })).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("buildkite", notChosen("no required check is a Buildkite pipeline"))).toMatchObject({ action: "unavailable", reason: BUILDKITE_NOT_CHOSEN, disconnectable: false });
+    expect(BUILDKITE_NOT_CHOSEN).toBe("No required check runs on Buildkite: add the buildkite/<pipeline> check to the project's requiredChecks first");
+    expect(card("buildkite", { state: "connected", as: "acme" })).toMatchObject({ action: "added", disconnectable: true });
+    expect(card("buildkite", { ...notChosen("no required check is a Buildkite pipeline"), stored: true })).toMatchObject({ action: "unavailable", disconnectable: true });
+  });
+
+  it("Slack: Add until connected, Disconnect when connected, chosen or stored", () => {
+    expect(card("slack", notChosen("the project's config does not list slack under plugins"))).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("slack", { detail: "no Slack settings are stored on this host" })).toMatchObject({ action: "add", disconnectable: true });
+    expect(card("slack", { state: "connected", as: "#ops" })).toMatchObject({ action: "added", disconnectable: true });
+    // Not chosen but stored: its {slack:false} is refused as nothing to change, so Disconnect removes the settings.
+    expect(card("slack", { ...notChosen("the project's config does not list slack under plugins"), stored: true })).toMatchObject({ action: "add", disconnectable: true });
+  });
+
+  it("GitHub Actions: unavailable with no workflow, a panel while gh is signed out, Disconnect once connected", () => {
+    expect(card("github-actions", notChosen("the project has no workflow file under .github/workflows"))).toMatchObject({
+      action: "unavailable",
+      reason: GITHUB_ACTIONS_NO_WORKFLOW,
+      disconnectable: false,
+    });
+    expect(card("github-actions", { state: "unknown", detail: "the gh login could not be read (not logged in)" })).toMatchObject({
+      action: "add",
+      disconnectable: false,
+      detail: "the gh login could not be read (not logged in)",
+    });
+    expect(card("github-actions", { state: "connected", as: "acme-bot" })).toMatchObject({ action: "added", disconnectable: true });
+    expect(GITHUB_ACTIONS_DISCONNECT_NOTICE.text).toBe("GitHub Actions stores nothing here: disconnect it with gh auth logout on this host");
+  });
+
+  it("Qodo: unavailable without its prompt step, Add when switched off, Disconnect once connected", () => {
+    // A detail with both reasons (switched off and no prompt step) still holds Add: the prompt step comes first.
+    expect(card("qodo", notChosen(`the project's config turns Qodo's review wait off (qodo.enabled is false); the prompt fragment .ralph/prompt.md ${QODO_NO_STEP}`))).toMatchObject({
+      action: "unavailable",
+      reason: QODO_NEEDS_STEP,
+    });
+    expect(card("qodo", notChosen(`the prompt fragment .ralph/prompt.md ${QODO_NO_STEP}`))).toMatchObject({ action: "unavailable", reason: QODO_NEEDS_STEP, disconnectable: false });
+    expect(card("qodo", notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)"))).toMatchObject({ action: "add", disconnectable: false });
+    expect(card("qodo", { state: "connected" })).toMatchObject({ action: "added", disconnectable: true });
+  });
+
+  it("decides the hold and Disconnect from the card alone", () => {
+    expect(addHold({ id: "vercel", state: "connected", detail: "not chosen: stale" })).toBeNull();
+    expect(addHold({ id: "sentry", state: "not-connected", detail: "not chosen: x" })).toBeNull();
+    expect(cardAction({ id: "qodo", builtin: false, state: "not-connected", detail: `x ${QODO_NO_STEP}` })).toBe("unavailable");
+    expect(disconnectable({ id: "vercel", builtin: false, state: "unknown", detail: "refused" })).toBe(false);
+  });
+
+  it("builds the Vercel and Buildkite bodies, the retry token dropped when blank", () => {
+    expect(tokenProblems({ token: " " }, "Vercel")).toEqual({ token: "Paste a Vercel token." });
+    expect(tokenProblems({ token: "vtok" }, "Vercel")).toEqual({});
+    expect(vercelRequest(" vtok ")).toEqual({ connector: "vercel", token: "vtok" });
+    expect(vercelRequest("  ")).toBeNull();
+    expect(buildkiteRequest({ token: " bk ", retryToken: "  " })).toEqual({ connector: "buildkite", token: "bk" });
+    expect(buildkiteRequest({ token: "bk", retryToken: " retry " })).toEqual({ connector: "buildkite", token: "bk", retryToken: "retry" });
+    expect(buildkiteRequest({ token: "", retryToken: "retry" })).toBeNull();
+  });
+
+  it("checks the Slack channel id and builds its body", () => {
+    expect(slackProblems({ token: "", channel: "" })).toEqual({ token: expect.any(String), channel: "Use the channel id (C…), not its name." });
+    expect(slackProblems({ token: "xoxb-1", channel: "#ops" }).channel).toBeDefined();
+    expect(slackProblems({ token: "xoxb-1", channel: "c0123abcd" }).channel).toBeDefined();
+    expect(slackProblems({ token: "xoxb-1", channel: "C012" }).channel).toBeDefined();
+    for (const channel of ["C0123ABCD", "G0123ABC", "D0123ABC"]) expect(slackProblems({ token: "xoxb-1", channel })).toEqual({});
+    expect(slackRequest({ token: " xoxb-1 ", channel: " C0123ABCD " })).toEqual({ connector: "slack", token: "xoxb-1", channel: "C0123ABCD" });
+    expect(slackRequest({ token: "xoxb-1", channel: "ops" })).toBeNull();
+  });
+
+  it("says what a save came to, and when Slack's config PR is still to open", () => {
+    expect(afterTokenSave("Vercel", { ok: false, message: "bad token" })).toEqual({ kind: "refused", notice: { tone: "bad", text: "bad token" } });
+    expect(afterTokenSave("Vercel", { saved: true, as: "acme-team", configured: true, message: "" })).toEqual({
+      kind: "done",
+      notice: { tone: "good", text: "Token stored on this host: Vercel reads as acme-team." },
+    });
+    expect(afterTokenSave("Slack", { saved: true, as: "bot", configured: false, message: "" })).toEqual({ kind: "open-pr" });
+    expect(configNotice("Slack", proposed, { stored: true }).text).toBe("Token stored on this host. Opened the setup PR: Slack is read once it merges and the loops restart.");
+  });
+
+  it("switches Slack and Qodo with the connector route's bodies", () => {
+    expect(SLACK_ON_BODY).toEqual({ slack: true });
+    expect(SLACK_OFF_BODY).toEqual({ slack: false });
+    expect(QODO_ON_BODY).toEqual({ qodo: true });
+    expect(QODO_OFF_BODY).toEqual({ qodo: false });
+  });
+
+  it("says what became of a Vercel or Buildkite token", () => {
+    expect(tokenRemoveNotice({ removed: true })).toEqual({ tone: "good", text: TOKEN_REMOVED });
+    expect(tokenRemoveNotice({ removed: false })).toEqual({ tone: "warn", text: TOKEN_NOT_STORED });
+    expect(TOKEN_NOT_STORED).toBe("No token is stored on this host: it comes from the secrets manager; remove it there.");
+    expect(tokenRemoveNotice({ ok: false, message: "store unreadable" })).toEqual({ tone: "bad", text: "The stored token was not removed: store unreadable" });
+    expect(tokenRemoveNotice(null, "Network down").text).toContain("Network down");
+  });
+
+  it("frees Slack's settings only when the base branch already has Slack off", () => {
+    expect(slackSettingsFree(nothing)).toBe(true);
+    for (const result of [proposed, reused, refused, failed, null]) expect(slackSettingsFree(result)).toBe(false);
+  });
+
+  it("keeps Slack's settings when the PR switching it off was not opened or refused", () => {
+    expect(slackDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
+    expect(slackDisconnectNotice(null, null).text).toContain("stored settings are kept");
+    expect(slackDisconnectNotice(refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
+    expect(slackDisconnectNotice(refused, null).text).toContain("stored settings are kept");
+    expect(slackDisconnectNotice(failed, null)).toMatchObject({ tone: "warn", text: expect.stringContaining("stored settings are kept") });
+  });
+
+  it("keeps Slack's settings while the PR switching it off is open, linking it", () => {
+    expect(slackDisconnectNotice(proposed, null)).toEqual({
+      tone: "warn",
+      text: "Opened the PR switching Slack off. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
+      url: PR.url,
+    });
+    expect(slackDisconnectNotice(reused, null)).toEqual({
+      tone: "warn",
+      text: "The PR switching Slack off is already open. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
+      url: PR.url,
+    });
+  });
+
+  it("shows the store's refusal to remove Slack while the checkout still lists it as a bad notice", () => {
+    const message = "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again";
+    expect(slackDisconnectNotice(nothing, { ok: false, message })).toEqual({
+      tone: "bad",
+      text: `Slack is already off in the project config. The stored settings were not removed: ${message}`,
+    });
+  });
+
+  it("says what became of Slack's settings once the base branch has it off", () => {
+    expect(slackDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Slack is already off in the project config. Removed the stored settings." });
+    expect(slackDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Slack is already off in the project config. No settings were stored on this host." });
+    expect(slackDisconnectNotice(nothing, { ok: false, message: "store unreadable" })).toEqual({
+      tone: "bad",
+      text: "Slack is already off in the project config. The stored settings were not removed: store unreadable",
+    });
+    expect(slackDisconnectNotice(nothing, null, "timed out")).toMatchObject({ tone: "bad", text: expect.stringContaining("timed out") });
+  });
+
+  it("says what a Qodo disconnect's PR came to", () => {
+    expect(qodoDisconnectNotice(proposed)).toEqual({
+      tone: "warn",
+      text: "Opened the PR turning Qodo's review wait off: the loops stop waiting for Qodo once it merges and they restart.",
+      url: PR.url,
+    });
+    expect(qodoDisconnectNotice(reused)).toMatchObject({ tone: "warn", url: PR.url, text: expect.stringContaining("the loops stop waiting for Qodo once it merges and they restart") });
+    expect(qodoDisconnectNotice(nothing).tone).toBe("good");
+    expect(qodoDisconnectNotice(refused)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
+    expect(qodoDisconnectNotice(failed)).toMatchObject({ tone: "warn", text: expect.stringContaining(failed.why) });
+    expect(qodoDisconnectNotice(null, "Network down").text).toContain("Network down");
   });
 });

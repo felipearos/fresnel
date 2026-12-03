@@ -165,7 +165,7 @@ export function railView({
   /** The selected project's own sleep, from the read its banner polls; health leaves that project out. */
   selectedSleep?: { since: string; why: string | null; until?: string | null } | null;
   /** How the moon's "since" reads; injected so a test does not depend on the host's locale. */
-  formatInstant?: FormatInstant;
+  formatInstant: FormatInstant;
   /** The zone a sleep's wake time reads in: the page's Time zone setting. */
   timeZone?: string;
   /** When "in 3 h 20 m" counts from; injected for a test. */

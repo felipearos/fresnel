@@ -64,7 +64,7 @@ import {
 } from "./evals-model";
 import { Quiet } from "./label";
 import { screenProject } from "./screen-project";
-import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals } from "./use-reads";
+import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals, useTimeFormat } from "./use-reads";
 
 const Field = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
   <label className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)}>
@@ -157,6 +157,7 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
  * again. The trial count shows before the button, as on the Run card.
  */
 function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSetView; evals: EvalsView | null; onStarted: () => void; onOpenRun: (id: string) => void }) {
+  const tf = useTimeFormat();
   const start = useCommand("/api/evals/start");
   const [arms, setArms] = useState(() => defaultNoiseFloorArms(evals));
   const [notice, setNotice] = useState<React.ReactNode>(null);
@@ -182,7 +183,7 @@ function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSe
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
         <CardTitle className="text-sm">Noise floor</CardTitle>
-        <p className={cn("text-xs", view.noiseFloor?.state === "fresh" ? "text-muted-foreground" : "text-status-warn")}>{noiseStatusLabel(view.noiseFloor)}</p>
+        <p className={cn("text-xs", view.noiseFloor?.state === "fresh" ? "text-muted-foreground" : "text-status-warn")}>{noiseStatusLabel(view.noiseFloor, false, tf.date)}</p>
       </CardHeader>
       <CardContent className="space-y-4 px-5">
         <p className="text-xs text-muted-foreground">
@@ -379,12 +380,13 @@ function KeepAction({ row, onChanged, onNotice }: { row: EvalSetRowView; onChang
  * draws a reason the data does not hold.
  */
 function CalibrationList({ verdicts }: { verdicts: NonNullable<EvalSetRowView["calibration"]> }) {
+  const tf = useTimeFormat();
   return (
     <ul className="mt-1 space-y-1">
       {verdicts.map((verdict, index) => (
         <li key={`${verdict.at}-${index}`}>
           <span className="font-medium">{EVAL_AXIS_LABELS[verdict.axis]}: {calibrationVerdictLabel(verdict)}</span>
-          <span className="text-muted-foreground"> — {verdict.reason} · {verdict.by}, {verdict.at.slice(0, 10)}</span>
+          <span className="text-muted-foreground"> — {verdict.reason} · {verdict.by}, <span title={tf.stamp(verdict.at)}>{tf.date(verdict.at)}</span></span>
         </li>
       ))}
     </ul>
@@ -415,6 +417,7 @@ function CalibrateNextSection({ suggestions }: { suggestions: EvalCalibrationSug
 }
 
 function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: boolean; onChanged: () => void }) {
+  const tf = useTimeFormat();
   // One inline form at a time under the row: the edit form or the attach-check form.
   const [open, setOpen] = useState<"edit" | "check" | null>(null);
   const toggle = (form: "edit" | "check") => setOpen(open === form ? null : form);
@@ -437,7 +440,7 @@ function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: bo
           </div>
         </TableCell>
         <TableCell className="text-xs">{row.graders.join(", ")}</TableCell>
-        <TableCell className="font-mono text-xs">{lastRunLabel(row)}</TableCell>
+        <TableCell className="font-mono text-xs">{lastRunLabel(row, tf.date)}</TableCell>
         <TableCell>
           <div className="flex flex-wrap gap-1">
             <Badge variant={retired ? "secondary" : "outline"} className={cn("text-[10px]", row.status === "saturated" && "text-status-warn")}>{row.status}</Badge>
@@ -621,6 +624,7 @@ function SetupChecklist({ steps, onAdd, onMeasure, onHide }: { steps: SetupStep[
  * the set is new.
  */
 export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
+  const tf = useTimeFormat();
   const { read, refresh } = useEvalSet();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
   const { read: proposalsRead, refresh: refreshProposals } = useEvalProposals();
@@ -660,7 +664,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
         {view !== null && (
           <button
             type="button"
-            title={noiseStatusLabel(view.noiseFloor)}
+            title={noiseStatusLabel(view.noiseFloor, false, tf.date)}
             className={cn("rounded-md border px-2 py-0.5 text-xs hover:bg-muted", noiseState === "fresh" ? "text-muted-foreground" : "text-status-warn")}
             onClick={() => setSheet("noise")}
           >

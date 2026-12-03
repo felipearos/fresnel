@@ -507,11 +507,15 @@ describe("the preflight each role is held to", () => {
     expect(sentinel.preflight.labels).toEqual(["ready-for-human"]);
     expect(CREATED_LABELS["ready-for-human"]).toEqual({ color: "d4c5f9", description: "A person decides whether a loop should take this ticket" });
     expect(sentinel.preflight.requiresDifficultyLabels).toBe(false);
-    // No application environment; its reporter token goes to the gate alone,
-    // proved by `sentinel/credentials.ts` before it is handed over.
+    // No application environment; its reporter tokens (Sentry's, PostHog's
+    // since #163) go to the gate alone, each proved by
+    // `sentinel/credentials.ts` before it is handed over.
     expect(sentinel.secrets).toEqual({
       manager: false,
-      named: [{ name: "RALPH_SENTINEL_SENTRY_TOKEN", check: "sentinel/credentials.ts --check-token sentry", targets: ["gate"] }],
+      named: [
+        { name: "RALPH_SENTINEL_SENTRY_TOKEN", check: "sentinel/credentials.ts --check-token sentry", targets: ["gate"] },
+        { name: "RALPH_SENTINEL_POSTHOG_TOKEN", check: "sentinel/credentials.ts --check-token posthog", targets: ["gate"] },
+      ],
     });
     expect(sentinel.pollSeconds).toBe(300);
   });

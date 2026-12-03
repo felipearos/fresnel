@@ -257,6 +257,7 @@ const NOT_FORM_EDITED: Record<string, string> = {
   triage: "role config, edited in the config file",
   learnings: "where learnings go, edited in the config file",
   tracker: "which tracker the tickets live in; its credentials stay on the host",
+  qodo: "whether a loop waits for Qodo's review, switched by the Connectors page (--set-connector), not Settings",
   merge: "merge policy, edited in the config file",
   mergeMethod: "how a PR lands (Mergify, GitHub merge queue, or direct), edited in the config file",
   configChanges: "how a rules save lands (commit or PR), edited in the config file",

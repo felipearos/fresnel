@@ -22,7 +22,7 @@ const NOW = new Date("2026-11-04T10:00:00.000Z");
 const LATER = new Date("2026-11-04T11:00:00.000Z");
 
 const rules = (overrides: Partial<SentinelRules> = {}): SentinelRules => ({
-  reporter: { kind: "sentry", org: "loggd", project: "web", environment: null },
+  reporter: { kind: "sentry", org: "loggd", project: "web", host: null, environment: null },
   enabled: true,
   lookbackHours: 24,
   minEvents: 5,

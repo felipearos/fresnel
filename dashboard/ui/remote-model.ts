@@ -33,8 +33,6 @@ export interface BannerLine {
   text: string;
 }
 
-const clock = (at: Date): string => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
 /**
  * The banner's lines, most important first. Offline says everything: the rest
  * describes a machine that is not there. Live, the first line is the
@@ -44,7 +42,7 @@ const clock = (at: Date): string => at.toLocaleTimeString([], { hour: "2-digit",
  */
 export function bridgeBanner(
   view: BridgeStatusView,
-  { nowMs, snapshotAt, time = clock }: { nowMs: number; snapshotAt: Date | null; time?: (at: Date) => string },
+  { nowMs, snapshotAt, time }: { nowMs: number; snapshotAt: Date | null; time: (at: Date) => string },
 ): BannerLine[] {
   if (!view.live) {
     const since = view.lastSeenAt === null ? ": it has never connected" : ` since ${time(new Date(view.lastSeenAt))}`;

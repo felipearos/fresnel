@@ -1891,6 +1891,47 @@ describe("the connectors config (#161)", () => {
     expect(prCreates(m)[0]![prCreates(m)[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: secrets → Doppler");
   });
 
+  it("turns the Slack plugin on and the Qodo review wait off, each as a PR on its own key (#162)", async () => {
+    const m = machine();
+    const slack = (await (await post(m, PATH, { slack: true })).json()) as ProposeProjectResult;
+    expect(slack.outcome).toBe("proposed");
+    const SLACK_BRANCH = slack.outcome === "proposed" ? slack.pr.branch : "";
+    expect((configAt(m, `refs/heads/${SLACK_BRANCH}`) as unknown as Record<string, unknown>).plugins).toEqual(["slack"]);
+    const qodo = (await (await post(m, PATH, { qodo: false })).json()) as ProposeProjectResult;
+    expect(qodo.outcome).toBe("proposed");
+    const QODO_BRANCH = qodo.outcome === "proposed" ? qodo.pr.branch : "";
+    expect((configAt(m, `refs/heads/${QODO_BRANCH}`) as unknown as Record<string, unknown>).qodo).toEqual({ enabled: false });
+    const created = prCreates(m);
+    expect(created.map((call) => call[call.indexOf("--title") + 1])).toEqual([
+      "Ralph connectors: Slack notifications → on",
+      "Ralph connectors: Qodo review wait → off",
+    ]);
+    expect(created[0]![created[0]!.indexOf("--body") + 1]).toContain("Changes only `plugins` in `.ralph/config.json`");
+    expect(created[1]![created[1]!.indexOf("--body") + 1]).toContain("Changes only `qodo` in `.ralph/config.json`");
+  });
+
+  it("refuses a Slack or Qodo switch main already has, pushing nothing (#162)", async () => {
+    const slackOn = machine(CONFIG.loops, { plugins: ["slack"] });
+    expect((await (await post(slackOn, PATH, { slack: true })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the Slack plugin on",
+    });
+    // The fixture's main has no `qodo` block, which reads on.
+    const m = machine();
+    expect((await (await post(m, PATH, { qodo: true })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the Qodo review wait on",
+    });
+    expect((await (await post(m, PATH, { slack: false })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: expect.stringContaining("nothing to change"),
+    });
+    for (const machineOf of [slackOn, m]) {
+      expect(pushes(machineOf)).toEqual([]);
+      expect(prCreates(machineOf)).toEqual([]);
+    }
+  });
+
   it("links the open PR again for the same change, pushing nothing", async () => {
     const m = machine();
     const first = (await (await post(m, PATH, { tracker: LINEAR })).json()) as ProposeProjectResult;
@@ -1996,6 +2037,10 @@ describe("the connectors config (#161)", () => {
       { secrets: { runner: "doppler", project: "acme", config: "dev" }, from: "doppler" },
       { secrets: { runner: "none" }, from: "linear" },
       { from: "linear" },
+      { slack: "yes" },
+      { qodo: null },
+      { slack: true, qodo: false },
+      { slack: false, from: "slack" },
     ]) {
       expect((await post(m, PATH, body)).status).toBe(400);
     }
@@ -2155,7 +2200,7 @@ describe("the sentinel", () => {
     expect(config.loops).toContainEqual({ name: "sent", role: "sentinel" });
     const created = m.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create");
     expect(created).toHaveLength(1);
-    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect Sentry");
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect its error reporter");
 
     // With no sentinel on the base branch there is nothing to disconnect.
     const none = (await (await post(machine(), "/api/p/proj/agents/sentinel", { disconnect: true })).json()) as ProposeSentinelResult;

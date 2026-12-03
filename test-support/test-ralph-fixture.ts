@@ -1008,6 +1008,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The sentinel's gate records only WHETHER its token arrived, never the
     // value: a test asserting the value appears nowhere reads this file too.
     `case "$1" in *sentinel/gate.ts) if [ -n "\${RALPH_SENTINEL_SENTRY_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate sentry-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
+    // A PostHog sentinel's token (#163), the same way.
+    `case "$1" in *sentinel/gate.ts) if [ -n "\${RALPH_SENTINEL_POSTHOG_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate posthog-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // The ci-doctor's retry token likewise: set or unset, never the value (#759).
     `case "$1" in *ci-doctor/gate.ts) if [ -n "\${RALPH_BUILDKITE_RETRY_TOKEN:-}" ]; then t=set; else t=unset; fi; printf 'gate retry-token=%s\\n' "$t" >> ${JSON.stringify(argvFile)} ;; esac`,
     // FAKE_GATE_BROKEN_UNTIL=<n>: the first n gate calls never reach a verdict,

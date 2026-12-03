@@ -17,6 +17,7 @@ import { followingPanel } from "./following-model";
 import { issueHref } from "./issue-link";
 import { PullLink, Quiet } from "./label";
 import { PanelLink } from "./panel-link";
+import { useTimeFormat } from "./use-reads";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
@@ -49,6 +50,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
   // The poll's own clock, as the backlog uses, so "overdue by" agrees with the
   // read rather than drifting with however long the tab has been open.
   const panel = followingPanel(data, new Date(data.generatedAt));
+  const tf = useTimeFormat();
   if (panel === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
@@ -58,7 +60,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
         <CardTitle className="text-sm">Following</CardTitle>
         {panel.readAt !== null && (
           <span className="text-xs text-muted-foreground" title={panel.readAt}>
-            read {new Date(panel.readAt).toLocaleTimeString()}
+            read {tf.timeSeconds(panel.readAt)}
           </span>
         )}
       </CardHeader>
@@ -66,7 +68,7 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
         {panel.stale !== null && panel.readAt !== null && (
           <p className="flex items-center gap-1.5 text-xs text-status-warn" title={panel.stale}>
             <CircleAlert className="size-3.5" />
-            Stale since {new Date(panel.readAt).toLocaleTimeString()}: the latest read failed — {panel.stale}
+            Stale since {tf.timeSeconds(panel.readAt)}: the latest read failed — {panel.stale}
           </p>
         )}
         {panel.problem !== null ? (

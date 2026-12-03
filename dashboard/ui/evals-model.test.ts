@@ -7,6 +7,9 @@ import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary,
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
 
+// A stub for the page's `tf.date`: the labels only route the instant through it.
+const DAY = (iso: string): string => `day ${iso}`;
+
 describe("parsePrs", () => {
   it("reads numbers with or without #, separated by commas or spaces, once each", () => {
     expect(parsePrs("2731, #2740 2731")).toEqual([2731, 2740]);
@@ -405,8 +408,8 @@ describe("caseLabel", () => {
 
 describe("lastRunLabel", () => {
   it("is the run and its day, or never", () => {
-    expect(lastRunLabel(row())).toBe("never");
-    expect(lastRunLabel(row({ lastRun: { run: "2026-11-18-ab", startedAt: "2026-11-18T22:10:00Z" } }))).toBe("2026-11-18-ab · 2026-11-18");
+    expect(lastRunLabel(row(), DAY)).toBe("never");
+    expect(lastRunLabel(row({ lastRun: { run: "2026-11-18-ab", startedAt: "2026-11-18T22:10:00Z" } }), DAY)).toBe("2026-11-18-ab · day 2026-11-18T22:10:00Z");
   });
 });
 
@@ -643,15 +646,15 @@ describe("the noise floor (#859)", () => {
   });
 
   it("says whether the floor is fresh, stale or missing", () => {
-    expect(noiseStatusLabel({ state: "fresh", floor, drift: { added: 0, retired: 0, share: 0 }, staleShare: 0.2 }))
-      .toBe("Measured 2026-11-18 on 0123456: objective ±0.25, judge ±0.10");
-    expect(noiseStatusLabel({ state: "stale", floor, drift: { added: 2, retired: 1, share: 0.3 }, staleShare: 0.2 }))
+    expect(noiseStatusLabel({ state: "fresh", floor, drift: { added: 0, retired: 0, share: 0 }, staleShare: 0.2 }, false, DAY))
+      .toBe("Measured day 2026-11-18T09:30:00Z on 0123456: objective ±0.25, judge ±0.10");
+    expect(noiseStatusLabel({ state: "stale", floor, drift: { added: 2, retired: 1, share: 0.3 }, staleShare: 0.2 }, false, DAY))
       .toBe("Stale: 2 added, 1 retired since it was measured (30% of its cases, over 20%)");
-    expect(noiseStatusLabel(missing)).toBe("Not measured yet: gaps between arms are not judged");
-    expect(noiseStatusLabel({ state: "stale", floor, drift: { added: 0, retired: 3, share: 0.3 }, staleShare: 0.2 }, true))
+    expect(noiseStatusLabel(missing, false, DAY)).toBe("Not measured yet: gaps between arms are not judged");
+    expect(noiseStatusLabel({ state: "stale", floor, drift: { added: 0, retired: 3, share: 0.3 }, staleShare: 0.2 }, true, DAY))
       .toBe("Stale for this run: it ran 0 case(s) the floor never measured and left out 3 it did (30% of its cases, over 20%)");
     // A snapshot from a host before #859 carries no status.
-    expect(noiseStatusLabel(undefined)).toBe("Not measured yet: gaps between arms are not judged");
+    expect(noiseStatusLabel(undefined, false, DAY)).toBe("Not measured yet: gaps between arms are not judged");
   });
 
   it("labels each axis's gap, never beyond against a stale or missing floor", () => {

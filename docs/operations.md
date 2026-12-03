@@ -98,13 +98,14 @@ that commits `.ralph/` never commits a pending operator command.)
 | `journal.branch` | optional: publish this project's journal and project learnings to this branch of the project's own repo instead (see [The journal](#the-journal)) |
 | `loops` | the roster: each entry a loop name (a coder) or `{ "name": "tria", "role": "triager" }` — see [GitHub side](#github-side) |
 | `plugins` | optional; plugins to turn on, by name (e.g. `["orca"]`). Off by default — see [Plugins](#plugins) |
+| `qodo` | optional; `{ "enabled": false }` turns Qodo's review wait off (`review/qodo-review.ts` answers "nothing to wait for"). Absent is on. The Connectors page's Qodo card switches it through a config PR (#162) |
 | `executorGuard` | optional; `{ "refuse": [...], "requireTargets": [...] }` — project commands the executor may not run at all, or only with file targets, on top of the built-in ones (see [Delegated code generation](#delegated-code-generation)) |
 | `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)) |
 | `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
 | `clerk` | optional, and required once the roster names a `clerk`; `{ "mode": "shadow", "channel": "C…", "canvas": "F…", "shadowCanvas": "F…", "operator": "U…", "dashboardUrl": "https://…/p/<project>/intake", "ignoreUsers": ["U…"], "jira": { "site": "example.atlassian.net", "project": "OA", "intakeProject": "OAI" }, "settleMinutes": 10, "joinMinutes": 3, "canvasMinutes": 15, "batchSize": 20, "regressionDays": 30, "rowCap": 32, "attachmentMaxMb": 100 }`. `channel` and `jira` have no default; `jira.intakeProject` is the Jira intake board a live clerk files on and reads its duplicate candidates from (required in `live` and `quiet`; see [Slack intake on a Jira board](#slack-intake-on-a-jira-board)) and `jira.project` the person board a confirmed ticket moves to; `operator` is the Slack user a canvas the clerk has to create is shared with; `ignoreUsers` (optional, Slack `U…`/`W…` ids, empty by default) are the team members whose messages are never reports (see [The clerk](#the-clerk)); `prRepos` (optional, `owner/name` repos, default `example-org/acme-backoffice` and `example-org/acme-pwa`, empty for none) are the app repos whose PRs the intake page links when one names a ticket's key; `dashboardUrl` (optional, https) is the intake page the canvas links to on a `Ver todo el backlog:` line, left out when absent (see `dashboard/README.md`, "The intake page"); `mode` defaults to `shadow`, which writes nothing to Slack or Jira, and `quiet` writes Jira as live does and nothing the team sees in Slack (see [Quiet mode](#quiet-mode)); `holdOaMove` (live or quiet; default true in quiet, false in live) keeps a confirmed to-person ticket on the intake board instead of creating it on `jira.project`; `pwaAgents` (optional, default false) says an agent project works the pwa repo, so a `pwa` report the session judges `agent` is not forced to a person; the plan validator and the clerk's prompt both read it; the numbers default to the values shown, `rowCap` may not exceed 32, `batchSize` 50 and `attachmentMaxMb` (the largest report file attached to a ticket, in MB) 1024 (see [The clerk](#the-clerk) and [Report files on the ticket](#report-files-on-the-ticket)) |
 | `appLabels` | optional, and required beside a `clerk` and for a triager on a Linear or Jira tracker; `{ "backoffice": "<label>", "pwa": "<label>" }`. The Slack intake's two app labels on the tracker: the clerk files each ticket under its app's label, and the rules that send a report to a person (both apps, or the pwa app with no agent project) read them. Not a harness default, because they are one deployment's label names; a keyed triager without them is refused at preflight, and a plan applied without them sends the report to a person. |
 | `verifier` | optional, and required once the roster names a `verifier` (and refused when it names none); `{ "productionUrl": "https://…", "deploy": { "source": "vercel" \| "github-deployments", … }, "sentry": { "org": "…", "project": "…" }, "windowHours": 24, "checkIns": [1, 6, 24], "trafficFloor": true, "revert": { "rateFactor": 5, "minEvents": 10, "minUsers": 2 }, "follow": { "loopPrs": true, "humanPrs": true }, "mode": "observe" }`, plus optional `language` and `mergeCommand`, and `enabled` (default `true`; `false` switches the verifier off while its gate keeps polling). `productionUrl`, `deploy` and `sentry` have no default (see [The verifier](#the-verifier)) |
-| `sentinel` | optional, and required once the roster names a `sentinel` (and refused when it names none); `{ "reporter": { "kind": "sentry", "org": "…", "project": "…", "environment": "production" }, "lookbackHours": 24, "minEvents": 10, "minUsers": 2, "maxPerDay": 5, "mode": "observe" }`, plus optional `language`, and `enabled` (default `true`; `false` switches the sentinel off while its gate keeps polling). `reporter.kind`, `reporter.org` and `reporter.project` have no default; `reporter.environment` is optional, and absent reads every environment (see [The sentinel](#the-sentinel)) |
+| `sentinel` | optional, and required once the roster names a `sentinel` (and refused when it names none); `{ "reporter": { "kind": "sentry", "org": "…", "project": "…", "environment": "production" }, "lookbackHours": 24, "minEvents": 10, "minUsers": 2, "maxPerDay": 5, "mode": "observe" }`, plus optional `language`, and `enabled` (default `true`; `false` switches the sentinel off while its gate keeps polling). PostHog instead takes `{ "kind": "posthog", "project": "<numeric id>", "host": "https://eu.posthog.com" }` (`host` optional, an https URL, PostHog Cloud US when absent; no `org`). Connecting a reporter again keeps only the old `environment`; the Add connector modal refuses a key for one reporter while an active sentinel reads the other (disconnect it first). `reporter.kind`, `reporter.org` (Sentry's) and `reporter.project` have no default; `reporter.environment` is optional, and absent reads every environment (see [The sentinel](#the-sentinel)) |
 | `worktreeSetup` | optional; the ordered steps a new agent worktree runs right after `git worktree add`, e.g. `[{ "name": "install", "command": "bun install --frozen-lockfile", "timeoutSeconds": 120, "installsDependencies": true }]`. `name` is kebab-case and unique, `command` one line; `timeoutSeconds` (1–150, default 120) and `installsDependencies` (default false) are optional. Every step's limit, defaults included, may sum to at most 150 s: the dashboard runs the steps inside the Add agent / Create checkout request, alongside its fetch, roster edit, push and PR, and its server times out an idle request at 255 s. Absent means `[]`, and a worktree is made exactly as before. Add agent and Create checkout run the steps in the new worktree, with the main checkout's path in their environment, so a step can copy an untracked env file from it (`dashboard/README.md` names the variable); the first step that fails or times out stops the rest and keeps the worktree, and the agent's page has Rerun setup. With an `installsDependencies` step, the readiness checklist's dependencies item reads that step's recorded result (`.ralph/logs/worktree-setup.json` in the worktree) instead of looking for `node_modules` (see `dashboard/README.md`) |
 
 Unknown keys are refused, not ignored. Check a config with
@@ -129,7 +130,9 @@ reach. The Connectors page changes them through `--set-connector` instead
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
 `file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
 sets `withhold` itself is refused); `null` removes
-the tracker block. It too lands only as a config PR a person merges.
+the tracker block. It also takes `{ "slack": true | false }`, which adds or
+removes `"slack"` in `plugins`, and `{ "qodo": true | false }`, which removes
+the `qodo` block or writes `{ "enabled": false }` (#162). It too lands only as a config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
@@ -1989,8 +1992,13 @@ a `sentinel` block in `.ralph/config.json`;
 [`docs/adding-an-agent.md`](adding-an-agent.md#a-sentinels-prerequisites) walks the
 prerequisites, the read-only Sentry token among them (its variable is named
 in step 10 there). The gate alone holds that token, and reaches the reporter
-through the `Reporter` interface in [`reporter/`](../reporter/) (Sentry today);
-the session never holds it.
+through the `Reporter` interface in [`reporter/`](../reporter/) (Sentry, or
+PostHog error tracking with `reporter.kind: "posthog"`, #163); the session
+never holds it. A PostHog sentinel reads `RALPH_SENTINEL_POSTHOG_TOKEN`, a
+personal API key with only read scopes (`error_tracking:read`, `query:read`,
+`project:read`): one with a write scope, or the all-access `*`, is refused.
+PostHog records no breadcrumbs and no regressed state, so its evidence carries
+none and its issues qualify as new ones.
 
 **What qualifies.** Each poll lists the reporter's issues seen inside
 `lookbackHours` and keeps the ones that are all of:
@@ -2690,17 +2698,33 @@ configuration.
 
 ```bash
 bun ~/ralph/connectors/connectors.ts [--json]       # run from a project worktree
-bun ~/ralph/connectors/store.ts test|save sentry --project <id>   # {"token","org"?,"project"?} on stdin
-bun ~/ralph/connectors/store.ts remove sentry --project <id>
+bun ~/ralph/connectors/store.ts test|save sentry --project <id>     # {"token","org"?,"project"?} on stdin
+bun ~/ralph/connectors/store.ts test|save posthog --project <id>    # {"token","project"?,"host"?}
+bun ~/ralph/connectors/store.ts test|save vercel --project <id>     # {"token"}
+bun ~/ralph/connectors/store.ts test|save buildkite --project <id>  # {"token","retryToken"?}
+bun ~/ralph/connectors/store.ts test|save slack --project <id>      # {"token","channel"}
+bun ~/ralph/connectors/store.ts remove <connector> --project <id>
 ```
 
 **The host connector store (#160).** A Connector's token can live on the
 host instead of the secrets manager, in
 `~/.config/ralph/connectors/<project>/<connector>.json` (mode 0600; a looser
-file is refused). Today only Sentry: the stored token stands in for
-`RALPH_SENTINEL_SENTRY_TOKEN`. `connectors/store.ts` tests a token with the
-sentinel's own check (refusing one that can write) before `save` keeps it,
-prints one JSON line, and never prints the token. When a loop starts,
+file is refused). Each stored field stands in for one role secret: Sentry's
+`token` for `RALPH_SENTINEL_SENTRY_TOKEN`, PostHog's for
+`RALPH_SENTINEL_POSTHOG_TOKEN` (#163), Vercel's for the verifier's
+Vercel token, Buildkite's `token` and `retryToken` for
+`RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
+for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
+`save` keeps it: Sentry and PostHog with the sentinel's own check (refusing
+one that can write), Vercel against the verifier's Vercel project (refused when the
+verifier does not read Vercel), Buildkite with `bk-log.ts`'s read-only and
+retry-scope checks (a stored retry token a save carries over that Buildkite
+refuses or that has the wrong scopes is dropped with a note, not a refusal;
+one whose check fails on an outage, a timeout or a 5xx is kept with a note; a
+pasted one is refused), Slack with `auth.test` (refused when its
+`x-oauth-scopes` header has neither `chat:write` nor a legacy bot token's
+`bot`) and a channel id. It prints one
+JSON line and never prints a token. When a loop starts,
 `secrets/read.ts` hands the stored token over only when the secrets manager
 answers that it has no entry: a manager entry wins, and an unreadable manager
 stays unread. A refused stored file (a loose mode) reads as absent, with one
@@ -2742,7 +2766,25 @@ checkout read no Linear or Jira tracker removes it (`POST
 connected shows Disconnect beside Add, as does a Linear or Jira the config no
 longer names whose credential is still stored; that stored credential also
 holds the other tracker's Add. A credential stored before
-#161 keeps working: it is the same file. The catalog is
+#161 keeps working: it is the same file. Vercel and Buildkite (#162) store
+their tokens through the same test and save (Vercel only once the verifier
+reads Vercel deploys, set on the Agents page; Buildkite's retry token is
+optional, for a ci-doctor loop), and Disconnect removes the stored token, or
+says the token comes from the secrets manager when none is stored. Slack
+stores its bot token and channel id and opens the PR adding `slack` to
+`plugins`; its Disconnect opens the PR taking it out and keeps the stored
+settings while the loops may still read them: a Disconnect once the base
+branch has Slack off removes them, and `connectors/store.ts remove slack`
+refuses while the project's checkout still lists `slack` in `plugins` (or
+its config cannot be read), saying to pull the base branch and restart the
+loops first. Buildkite's Add waits for a required
+`buildkite/<pipeline>` check, and a token stored but no longer read keeps
+its Disconnect. Qodo is a switch: Connect and Disconnect open
+the PR writing `"qodo": { "enabled": false }` or taking it out (an absent
+block is on), and Add waits for the prompt fragment to run
+`review/qodo-review.ts`. GitHub Actions stores nothing: it reads this host's
+`gh` login, its Add says to run `gh auth login` and check again, and its
+Disconnect says to run `gh auth logout`. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
 `connectors/status.ts`.
 
@@ -3869,6 +3911,12 @@ the findings in one PR comment starting `@qodo `, so Qodo reads it. This
 repository's own gate (fix valid High and Medium findings, report Low ones,
 stop after two rounds) is in its `.ralph/prompt.md`.
 
+A project turns the wait off with `"qodo": { "enabled": false }` in
+`.ralph/config.json` (the Connectors page's Qodo Disconnect opens that PR,
+#162): the tool then answers at once with exit 0 and "nothing to wait for",
+so a prompt that still runs the step simply proceeds. An absent block, or a
+config the tool cannot read, keeps the wait on.
+
 ### Controlling a loop
 
 ```bash
@@ -4023,9 +4071,18 @@ off). With none enabled, no plugin subprocess is made at all.
 The `slack` plugin posts alerts to a channel, `pr-opened` by default, so a
 team that merges by hand (`merge: "human"`) hears of each PR where it works.
 Its settings hold a bot token, so they live on the host, never in `.ralph/`:
-`~/.config/ralph/slack/<project id>.json`, with `token` (`xoxb-…`, `chat:write`,
-the bot invited to the channel), `channel` (the id), and optionally `kinds`
-and a `template` over `{loop} {pr} {url} {title} {ticket}`.
+in the host connector store, `~/.config/ralph/connectors/<project id>/slack.json`
+(mode 0600), with `token` (`xoxb-…`, `chat:write`, the bot invited to the
+channel), `channel` (the id), and optionally `kinds` and a `template` over
+`{loop} {pr} {url} {title} {ticket}`. The Connectors page's Add connector
+modal writes it and opens the PR adding `slack` to `plugins` (#162). A
+project set up before that, with `~/.config/ralph/slack/<project id>.json`,
+keeps notifying: the loop's first notify copies that file into the store and
+renames it `.migrated` (a failed copy posts from the old file; the copy only
+creates the store record, so a dashboard save that landed meanwhile wins), while the
+`status` hook the dashboard runs reads it in place. A `RALPH_SLACK_BOT_TOKEN`
+from the secrets manager wins over the stored token; an alert of a kind the
+settings do not post is dropped before the secrets manager is asked.
 
 ```bash
 bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines

@@ -418,8 +418,16 @@ The value is stored once for the host in
 `~/.config/ralph/host-settings.json`) as `{ "version": 1, "timeZone": … }`,
 so every browser and the remote page read the same one (`/api/host-settings`
 below). The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
-effective zone, the stored one or the browser's under Automatic; format
-timestamps with it.
+effective zone, the stored one or the browser's under Automatic.
+
+Every absolute time a page shows (loop panes, trails, notifications,
+settings, gate runs, the project rail and the rest) goes through one
+formatter, `ui/time-format.ts`, bound to that zone by `useTimeFormat()`, so a
+change of setting re-times every page without a reload and full stamps name
+their zone. The intake page is the exception: it stays on its fixed Chile
+clock (`ui/chile-time.ts`). Relative times ("3 min ago") have no zone.
+`ui/time-format-guard.test.ts` fails on any other `toLocale*String` or
+`Intl.DateTimeFormat` in the UI; format numbers with `Intl.NumberFormat`.
 
 ## The intake page
 
@@ -600,8 +608,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
 - `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
-  — `{ connector, token?, org?, project? }` → `ConnectorTestResult`,
-  `ConnectorSaveResult` or `ConnectorRemoveResult` (#160). Each runs one verb
+  — `{ connector, token?, org?, project?, host?, retryToken?, channel? }` →
+  `ConnectorTestResult`, `ConnectorSaveResult` or `ConnectorRemoveResult`
+  (#160, #162, #163). `connector` is `sentry`, `posthog`, `vercel`, `buildkite`
+  or `slack`; `host` is PostHog's (an EU or self-hosted URL);
+  `retryToken` (Buildkite's optional retry token, ≤ 4096 characters) and
+  `channel` (Slack's channel id, ≤ 64) ride on stdin beside the token, and
+  every secret sent is redacted from what comes back. Each runs one verb
   of the host connector store, `connectors/store.ts <verb> <connector>
   --project <id>`, the token on stdin and never in argv; `connector` must be
   one of `STORABLE_CONNECTOR_IDS` and test/save need a non-empty `token`
@@ -609,9 +622,12 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok: false, message }`; no response ever holds the token. Local only.
 - `POST /api/settings/connector` `{ tracker: <block> | null }` or
   `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
-  — `ProposeProjectResult` (#161): propose the project's issue tracker
-  (`null` is GitHub issues) or secrets manager as a config PR, exactly one
-  per request (else 400). Validated by `project-config --set-connector --at
+  or `{ slack: boolean }` or `{ qodo: boolean }`
+  — `ProposeProjectResult` (#161, #162): propose the project's issue tracker
+  (`null` is GitHub issues), secrets manager, Slack plugin (on adds `slack` to
+  `plugins`) or Qodo review wait (off writes `qodo.enabled: false`) as a
+  config PR, exactly one per request (else 400; `from` goes only with a
+  tracker or secrets disconnect). Validated by `project-config --set-connector --at
   origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is
   carried over there, never set), pushed and linked again like `/api/settings/project`;
   an edit the base branch already resolves to is refused "nothing to change".
@@ -979,7 +995,7 @@ them, and refuses the writes.
   replaces its connection keys and switches it back on, its rules kept (#160).
   A verifier block is refused even switched off: nothing disconnects one.
 - `POST /api/agents/sentinel` `{ disconnect: true }` — the Add connector
-  modal's Sentry Disconnect (#160): `project-config --disconnect-sentinel --at
+  modal's Sentry or PostHog Disconnect (#160, #163): `project-config --disconnect-sentinel --at
   origin/<baseBranch>` sets `sentinel.enabled` to `false`, every other key and
   the roster entry kept (removing a rostered sentinel's role would turn a
   running loop into another role). Always a PR on a
@@ -2309,14 +2325,22 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   and says the stream is unavailable (the remote dashboard's answer), so the
   shell polls and the loop page's Raw log shows it unconnected, and adds
   a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
-  real.") whose **Reset demo** posts `/api/demo/reset` and reloads `/`. The
-  world's origin is kept in `localStorage` `software-factory.demo`, with the
-  operator's commands and edits beside it (500 of each at most, since every
+  real.") with a **Speed** select (1x to 60x, default 10x) and a
+  **Pause**/**Resume** button, which read and change the world's clock through
+  `/api/demo/clock` (`GET`, or `POST {speed?, paused?}`; speed a whole number
+  from 1 to 60, anything else a `400 InvalidClock`), and whose **Reset demo**
+  posts `/api/demo/reset` and reloads `/`. A change re-anchors the clock at
+  its instant, so the time already lived stays put and a paused world does
+  not move. The world's origin is kept in `localStorage`
+  `software-factory.demo`, with its clock (once changed) and the operator's
+  commands and edits beside it (500 of each at most, since every
   read replays them: past that a write is refused until **Reset demo**; a
   malformed entry is dropped; every request reads the store again, so tabs share one
   world and a reset in one shows in the others); blocked storage, an origin in
   the future or one older than a day starts a fresh world with no commands,
-  since every read replays from the origin, and so does **Reset demo**.
+  since every read replays from the origin, and so does **Reset demo**, which
+  also puts the clock back to 10x, running. A sped-up world stops at ten
+  simulated days and reads as paused, keeping its changes, until a reset.
   `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
   `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
   fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static

@@ -59,12 +59,13 @@ import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rul
 import { loadProjectConfig, sentinelRules, type ProjectConfig, type SentinelRules } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { push, type PushInput } from "../loop/push-notification";
+import { createPostHogReporter } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import { roleDescriptor } from "../roles/roles";
 import type { Candidate, Reporter } from "../reporter/types";
 import { createTracker, type Tracker } from "../tracker/index";
 import { boundedGh } from "../verifier/gate";
-import { SENTRY_API_ENV, SENTRY_TOKEN_ENV } from "./credentials";
+import { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV } from "./credentials";
 import { fileTicket, recurrenceComment, searchToken, templatedDraft } from "./file";
 import {
   confirmComment,
@@ -97,7 +98,7 @@ import {
   utcDay,
 } from "./store";
 
-export { SENTRY_API_ENV, SENTRY_TOKEN_ENV };
+export { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV };
 
 export interface Verdict {
   work: boolean;
@@ -218,7 +219,7 @@ export async function poll(deps: PollDeps): Promise<Verdict> {
 }
 
 /** The reporter's name as an operator knows it, for the disabled line. */
-const REPORTER_NAMES: Record<SentinelRules["reporter"]["kind"], string> = { sentry: "Sentry" };
+const REPORTER_NAMES: Record<SentinelRules["reporter"]["kind"], string> = { sentry: "Sentry", posthog: "PostHog" };
 
 /**
  * The idle reason of a sentinel its config switched off (#789). The gate that
@@ -714,7 +715,8 @@ export function pollSeconds(argv: string | undefined): number {
  * `sentinel` block is a throw, exit 2, which the supervisor retries and then
  * stops on with the reason logged. A missing token is not a throw: it is the
  * poll's reason, every poll, until the token is stored. The token is read
- * here and only here, and goes nowhere but the reporter.
+ * here and only here, and goes nowhere but the reporter: the configured
+ * reporter kind's own token (#163), so a Sentry token never reaches PostHog.
  *
  * `config` is the one to wire from: the freshest the gate has (#788), read
  * from origin by `loop/live-rules.ts`; the worktree's when none is given. The
@@ -724,18 +726,31 @@ export function pollSeconds(argv: string | undefined): number {
 export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: ProjectConfig = loadProjectConfig(root)): PollDeps {
   const rules = sentinelRules(config);
   if (rules === null) throw new Error("sentinel-gate: the project's .ralph/config.json has no 'sentinel' block");
-  const token = env[SENTRY_TOKEN_ENV]?.trim() ?? "";
+  const posthog = rules.reporter.kind === "posthog";
+  const tokenEnv = posthog ? POSTHOG_TOKEN_ENV : SENTRY_TOKEN_ENV;
+  const token = env[tokenEnv]?.trim() ?? "";
   const reporter: PollDeps["reporter"] = token === ""
-    ? { read: null, why: `no Sentry token — ${SENTRY_TOKEN_ENV} is not set` }
+    ? { read: null, why: `no ${REPORTER_NAMES[rules.reporter.kind]} token — ${tokenEnv} is not set` }
     : {
-        read: createSentryReporter({
-          org: rules.reporter.org,
-          project: rules.reporter.project,
-          environment: rules.reporter.environment,
-          token,
-          fetcher: fetch,
-          apiBase: env[SENTRY_API_ENV]?.trim() || undefined,
-        }),
+        read: posthog
+          ? createPostHogReporter({
+              host: env[POSTHOG_API_ENV]?.trim() || rules.reporter.host || undefined,
+              project: rules.reporter.project,
+              environment: rules.reporter.environment,
+              token,
+              fetcher: fetch,
+              // The evidence read's window follows the candidate lookback, so
+              // an issue older than 30 days but inside it stays readable.
+              lookbackHours: rules.lookbackHours,
+            })
+          : createSentryReporter({
+              org: rules.reporter.org,
+              project: rules.reporter.project,
+              environment: rules.reporter.environment,
+              token,
+              fetcher: fetch,
+              apiBase: env[SENTRY_API_ENV]?.trim() || undefined,
+            }),
       };
   let filing: PollDeps["filing"];
   try {
