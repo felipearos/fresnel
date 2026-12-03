@@ -350,7 +350,7 @@ export interface AgentProjectConfig {
   /**
    * The config's `plugins` list, and whether its Qodo review wait is on
    * (false only for an explicit `qodo.enabled: false`). Optional as for
-   * `tracker`: only a Slack or Qodo Connectors edit (#162) reads them, to
+   * `tracker`: only a Slack, Discord or Qodo Connectors edit (#162, #165) reads them, to
    * refuse one that changes nothing; absent reads as `[]` and on.
    */
   plugins?: string[];

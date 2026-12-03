@@ -1334,6 +1334,26 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(JSON.parse(editConnectors(loggdText, { slack: false }))).toEqual(LOGGD);
   });
 
+  it("editConnectors adds discord to plugins never twice, and removes it", () => {
+    const added = JSON.parse(editConnectors(loggdText, { discord: true }));
+    expect(added).toEqual({ ...LOGGD, plugins: ["discord"] });
+    const already = `${JSON.stringify({ ...LOGGD, plugins: ["discord", "acme-notes"] }, null, 2)}\n`;
+    expect(editConnectors(already, { discord: true })).toBe(already);
+    expect(JSON.parse(editConnectors(already, { discord: false })).plugins).toEqual(["acme-notes"]);
+    expect(JSON.parse(editConnectors(loggdText, { discord: false }))).toEqual(LOGGD);
+  });
+
+  it("editConnectors keeps slack and discord on together: the chat Slot holds several", () => {
+    expect(JSON.parse(editConnectors(loggdText, { slack: true, discord: true })).plugins).toEqual(["slack", "discord"]);
+    const withSlack = `${JSON.stringify({ ...LOGGD, plugins: ["slack"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(withSlack, { discord: true })).plugins).toEqual(["slack", "discord"]);
+    const both = `${JSON.stringify({ ...LOGGD, plugins: ["slack", "discord"] }, null, 2)}\n`;
+    expect(JSON.parse(editConnectors(both, { slack: false })).plugins).toEqual(["discord"]);
+    expect(JSON.parse(editConnectors(both, { discord: false })).plugins).toEqual(["slack"]);
+    // Switched on and off in one edit, from a file with no list: none appears.
+    expect(JSON.parse(editConnectors(loggdText, { slack: false, discord: false }))).toEqual(LOGGD);
+  });
+
   it("editConnectors switches Qodo's review wait off with a block and on by removing it", () => {
     const off = editConnectors(loggdText, { qodo: false });
     expect(JSON.parse(off)).toEqual({ ...LOGGD, qodo: { enabled: false } });
@@ -1363,15 +1383,16 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     );
   });
 
-  it("editConnectors refuses a slack or qodo value that is not a boolean", () => {
+  it("editConnectors refuses a slack, discord or qodo value that is not a boolean", () => {
     expect(() => editConnectors(loggdText, { slack: "yes" })).toThrow(`'slack' must be true or false; got "yes"`);
+    expect(() => editConnectors(loggdText, { discord: 1 })).toThrow("'discord' must be true or false; got 1");
     expect(() => editConnectors(loggdText, { qodo: null })).toThrow("'qodo' must be true or false; got null");
     expect(() => editConnectors(loggdText, { qodo: { enabled: false } })).toThrow("'qodo' must be true or false");
   });
 
   it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
-    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, qodo, verifierDeploy; refused 'displayName'");
-    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or qodo or verifierDeploy; got {}");
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, discord, qodo, verifierDeploy; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or discord or qodo or verifierDeploy; got {}");
     expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
     expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
       "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
@@ -1391,7 +1412,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
     expect(refused.status).toBe(1);
     expect(refused.stdout).toBe("");
-    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, qodo, verifierDeploy; refused 'owner'");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, discord, qodo, verifierDeploy; refused 'owner'");
 
     expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });

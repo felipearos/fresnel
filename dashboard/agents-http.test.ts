@@ -1956,6 +1956,35 @@ describe("the connectors config (#161)", () => {
     expect(pushes(m)).toEqual([]);
   });
 
+  it("turns the Discord plugin on beside Slack, as a PR on plugins (#165)", async () => {
+    const m = machine(CONFIG.loops, { plugins: ["slack"] });
+    const discord = (await (await post(m, PATH, { discord: true })).json()) as ProposeProjectResult;
+    expect(discord.outcome).toBe("proposed");
+    const BRANCH = discord.outcome === "proposed" ? discord.pr.branch : "";
+    // The chat Slot holds several: Slack stays on.
+    expect((configAt(m, `refs/heads/${BRANCH}`) as unknown as Record<string, unknown>).plugins).toEqual(["slack", "discord"]);
+    const created = prCreates(m);
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: Discord notifications → on");
+    expect(created[0]![created[0]!.indexOf("--body") + 1]).toContain("Changes only `plugins` in `.ralph/config.json`");
+  });
+
+  it("refuses a Discord switch main already has, pushing nothing (#165)", async () => {
+    const discordOn = machine(CONFIG.loops, { plugins: ["discord"] });
+    expect((await (await post(discordOn, PATH, { discord: true })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the Discord plugin on",
+    });
+    const m = machine();
+    expect((await (await post(m, PATH, { discord: false })).json()) as ProposeProjectResult).toEqual({
+      outcome: "refused",
+      why: "nothing to change: main already has the Discord plugin off",
+    });
+    for (const machineOf of [discordOn, m]) {
+      expect(pushes(machineOf)).toEqual([]);
+      expect(prCreates(machineOf)).toEqual([]);
+    }
+  });
+
   it("refuses a Slack or Qodo switch main already has, pushing nothing (#162)", async () => {
     const slackOn = machine(CONFIG.loops, { plugins: ["slack"] });
     expect((await (await post(slackOn, PATH, { slack: true })).json()) as ProposeProjectResult).toEqual({
@@ -2093,6 +2122,9 @@ describe("the connectors config (#161)", () => {
       { verifierDeploy: { source: "netlify", site: "acme-web", project: "acme" } },
       { verifierDeploy: "netlify" },
       { verifierDeploy: { source: "netlify", site: "acme-web" }, from: "vercel" },
+      { discord: "on" },
+      { slack: true, discord: true },
+      { discord: false, from: "discord" },
     ]) {
       expect((await post(m, PATH, body)).status).toBe(400);
     }

@@ -8,6 +8,10 @@ describe("the Connector catalog", () => {
     expect(SLOTS.map((slot) => slot.title)).toEqual(["Issue tracker", "Error monitoring", "Deploys", "CI", "Chat and notifications", "Secrets", "Code review"]);
   });
 
+  it("lets several Connectors be on at once only in the chat Slot (ADR 0001)", () => {
+    expect(SLOTS.filter((slot) => slot.several).map((slot) => slot.id)).toEqual(["chat"]);
+  });
+
   it("gives every Slot at least one Connector", () => {
     for (const slot of SLOTS) expect(CONNECTORS.some((entry) => entry.slot === slot.id), slot.id).toBe(true);
   });

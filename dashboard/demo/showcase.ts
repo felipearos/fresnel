@@ -633,7 +633,7 @@ function feedOf(spec: LoopSpec, minutesAgo: (minutes: number) => string, ahead: 
     case "ada":
       rows.push(
         alert(180, "pr-merged", "PR #7088 merged", "PR #7088 for #4088 landed on main.", "normal", 4088, slack),
-        alert(95, "shared-blocker", "main is red", "e2e/report.spec.ts > exports a month fails on main; doc holds regression:e2e/report.spec.ts > exports a month, and every PR waits on it.", "high", null, { plugins: ["slack", "pagerduty"], answers: [{ channel: "plugin", name: "slack", ok: true }, { channel: "plugin", name: "pagerduty", ok: false, why: "the routing key was rejected (403)" }] }),
+        alert(95, "shared-blocker", "main is red", "e2e/report.spec.ts > exports a month fails on main; doc holds regression:e2e/report.spec.ts > exports a month, and every PR waits on it.", "high", null, { plugins: ["slack", "discord", "pagerduty"], answers: [{ channel: "plugin", name: "slack", ok: true }, { channel: "plugin", name: "discord", ok: true }, { channel: "plugin", name: "pagerduty", ok: false, why: "the routing key was rejected (403)" }] }),
         alert(30, "gate-disagreement", "The test gate and CI disagree on #4101", "bun test passes locally and the PR check fails: the gate may not be running what CI runs.", "normal"),
       );
       break;

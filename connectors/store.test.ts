@@ -107,6 +107,7 @@ describe("connectors/store library", () => {
     expect(connectorForSecret("RALPH_BUILDKITE_READ_TOKEN")).toEqual({ connector: "buildkite", field: "token" });
     expect(connectorForSecret("RALPH_BUILDKITE_RETRY_TOKEN")).toEqual({ connector: "buildkite", field: "retryToken" });
     expect(connectorForSecret("RALPH_SLACK_BOT_TOKEN")).toEqual({ connector: "slack", field: "token" });
+    expect(connectorForSecret("RALPH_DISCORD_WEBHOOK_URL")).toEqual({ connector: "discord", field: "token" });
     expect(connectorForSecret("SOMETHING_ELSE")).toBeNull();
   });
 
@@ -389,7 +390,7 @@ describe("connectors/store CLI core", () => {
 
   it("answers usage with 64, and bad stdin without echoing it", async () => {
     const env = scratchEnv();
-    for (const argv of [["list", "sentry", "--project", "p"], ["test", "discord", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
+    for (const argv of [["list", "sentry", "--project", "p"], ["test", "acme-chat", "--project", "p"], ["test", "sentry"], ["remove", "sentry", "--project", "../x"]]) {
       const run = await runStore(argv, deps(env, { token: TOKEN }));
       expect(run.code).toBe(64);
       expect(run.stderr).toContain("usage:");
@@ -804,6 +805,97 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     writeStored("acme-app", "vercel", { token: TOKEN }, env);
     const vercel = await runStore(["remove", "vercel", "--project", "acme-app"], deps(env, ""));
     expect(JSON.parse(vercel.stdout)).toEqual({ removed: true });
+  });
+});
+
+describe("connectors/store CLI core: Discord (#165)", () => {
+  const WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/planted_webhook_secret_0123456789";
+  const DISCORD_ON = { ...CONFIG, plugins: ["discord"] } as ProjectConfig;
+
+  /** A fake Discord: records each request, answers `status` with the webhook's record. */
+  function discord(status = 200, body: unknown = { id: "123456789012345678", name: "Acme alerts", channel_id: "42" }) {
+    const requests: { url: string; method: string }[] = [];
+    const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: String(url), method: init?.method ?? "GET" });
+      return Response.json(body, { status });
+    }) as typeof fetch;
+    return { requests, fetcher };
+  }
+
+  it("refuses a URL that is not a Discord webhook, without echoing it or making a request", async () => {
+    const env = scratchEnv();
+    for (const token of ["https://example.test/api/webhooks/1/abc", "http://discord.com/api/webhooks/1/abc", "https://discord.com/api/webhooks/abc", "not-a-url-at-all"]) {
+      const { requests, fetcher } = discord();
+      const run = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token }, { fetcher, loadConfig: () => DISCORD_ON }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toContain("not a Discord webhook URL");
+      expect(output(run)).not.toContain(token);
+      expect(requests).toEqual([]);
+    }
+    expect(existsSync(storedTokenPath("acme-app", "discord", env))).toBe(false);
+  });
+
+  it("accepts the ptb, canary and discordapp.com hosts", async () => {
+    const env = scratchEnv();
+    for (const host of ["ptb.discord.com", "canary.discord.com", "discordapp.com"]) {
+      const run = await runStore(["test", "discord", "--project", "acme-app"], deps(env, { token: `https://${host}/api/webhooks/1/abc_DEF-1` }, { fetcher: discord().fetcher }));
+      expect(run.code).toBe(0);
+    }
+  });
+
+  it("tests with a GET (never a post), and saves the URL shown as the webhook's name, keeping the stored kinds and template", async () => {
+    const env = scratchEnv();
+    const { requests, fetcher } = discord();
+    const tested = await runStore(["test", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher }));
+    expect(tested.code).toBe(0);
+    expect(JSON.parse(tested.stdout)).toMatchObject({ ok: true, as: "Acme alerts" });
+    expect(output(tested)).not.toContain(WEBHOOK);
+    expect(requests).toEqual([{ url: WEBHOOK, method: "GET" }]);
+    expect(existsSync(storedTokenPath("acme-app", "discord", env))).toBe(false);
+
+    writeStored("acme-app", "discord", { token: "https://discord.com/api/webhooks/1/old", kinds: ["pr-merged"], template: "{url}" }, env);
+    const saved = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher, loadConfig: () => DISCORD_ON }));
+    expect(saved.code).toBe(0);
+    expect(JSON.parse(saved.stdout)).toMatchObject({ saved: true, as: "Acme alerts", configured: true });
+    expect(output(saved)).not.toContain(WEBHOOK);
+    expect(readStoredFile("acme-app", "discord", env)).toEqual({ kind: "ok", record: { token: WEBHOOK, kinds: ["pr-merged"], template: "{url}" } });
+    expect(statSync(storedTokenPath("acme-app", "discord", env)).mode & 0o777).toBe(0o600);
+
+    // Not listed in plugins: stored, but not configured; no name: a generic one.
+    const unnamed = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher: discord(200, {}).fetcher }));
+    expect(JSON.parse(unnamed.stdout)).toMatchObject({ saved: true, as: "Discord webhook", configured: false });
+  });
+
+  it("refuses a webhook Discord answers 404 for, and one it cannot reach, storing nothing", async () => {
+    const env = scratchEnv();
+    const missing = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher: discord(404, { message: "Unknown Webhook", code: 10015 }).fetcher }));
+    expect(missing.code).toBe(1);
+    expect(JSON.parse(missing.stdout).message).toBe("Discord refused the webhook: 404");
+    const down = (async () => {
+      throw new Error(`fetch failed: ${WEBHOOK}`);
+    }) as unknown as typeof fetch;
+    const unreachable = await runStore(["save", "discord", "--project", "acme-app"], deps(env, { token: WEBHOOK }, { fetcher: down }));
+    expect(unreachable.code).toBe(1);
+    expect(JSON.parse(unreachable.stdout).message).toContain("Discord could not be reached");
+    expect(output(unreachable)).not.toContain(WEBHOOK);
+    expect(existsSync(storedTokenPath("acme-app", "discord", env))).toBe(false);
+  });
+
+  it("refuses to remove Discord while the checkout still lists it, and removes it once it does not", async () => {
+    const env = scratchEnv();
+    writeStored("acme-app", "discord", { token: WEBHOOK }, env);
+    const listed = await runStore(["remove", "discord", "--project", "acme-app"], deps(env, "", { loadConfig: () => DISCORD_ON }));
+    expect(listed.code).toBe(1);
+    expect(JSON.parse(listed.stdout)).toEqual({
+      ok: false,
+      message: "the project's checkout still lists discord in plugins: pull its base branch and restart the loops, then Disconnect again",
+    });
+    expect(readStoredFile("acme-app", "discord", env).kind).toBe("ok");
+
+    // Slack listed is not Discord listed.
+    const off = await runStore(["remove", "discord", "--project", "acme-app"], deps(env, ""));
+    expect(JSON.parse(off.stdout)).toEqual({ removed: true });
+    expect(readStoredFile("acme-app", "discord", env)).toEqual({ kind: "not-connected" });
   });
 });
 
