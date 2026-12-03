@@ -1,8 +1,9 @@
 /**
  * The project rail: every project as a small lettered tile down the left edge
- * of the sidebar, with its health dot and a dot per agent (two rows of six at most), and the All
- * projects floor at the top. It replaces the project switcher's dropdown, so
- * switching, and seeing trouble elsewhere, is one glance and one click.
+ * of the sidebar, with its health dot and a dot per agent (two rows of six at
+ * most), and the All projects floor at the top. It replaces the project
+ * switcher's dropdown, so switching, and seeing trouble elsewhere, is one
+ * glance and one click.
  *
  * A tile's letters are drawn in a soft hue taken from the project's name, the
  * way a label colours its text: the hue tells projects apart, the lightness
@@ -35,10 +36,15 @@ export interface RailTile {
   active: boolean;
   /** Null while the project's health has not been read. */
   tone: HealthTone | null;
-  /** One per agent, busiest first: all of them up to `RAIL_AGENTS`, else one fewer, leaving the last slot to the "+". */
+  /**
+   * One per agent, busiest first: all of them up to `RAIL_AGENTS`, else one
+   * fewer, leaving the last slot to the "+".
+   */
   agents: AgentState[];
   /** Agents past the ones drawn; above zero, the tile draws a "+" in the last dot slot. */
   more: number;
+  /** Dot slots in a row (the "+" takes one): fewer than a full row stays one narrow row, more wrap to a second. */
+  columns: number;
   /** Hover text, line by line. */
   lines: string[];
   /** Put to sleep from the page or the CLI: the tile wears a moon in place of its health dot. Null while awake or unread. */
@@ -188,8 +194,9 @@ export function railView({
         ? (selectedLoops?.map((loop) => agentState(loop)) ?? null)
         : (read?.agents?.map(fromHealth) ?? null);
     const sorted = [...(states ?? [])].sort((a, b) => ORDER[a] - ORDER[b]);
-    // Twelve fit; a thirteenth would need the "+" in the twelfth slot, so eleven are drawn.
+    // Past the cap, the last slot goes to the "+", so one fewer agent is drawn.
     const drawn = sorted.length > RAIL_AGENTS ? sorted.slice(0, RAIL_AGENTS - 1) : sorted;
+    const more = sorted.length - drawn.length;
     const tone = item.id === selected ? (states === null ? null : ownTone(states)) : (item.health?.tone ?? null);
     const healthLine = item.id === selected ? null : read === null ? null : switcherHealth(read).label;
     const known = item.id === selected ? selectedSleep : (read?.sleep ?? null);
@@ -203,7 +210,8 @@ export function railView({
       active: item.active && !onFloor,
       tone,
       agents: drawn,
-      more: sorted.length - drawn.length,
+      more,
+      columns: Math.min(drawn.length + (more > 0 ? 1 : 0), RAIL_AGENTS_PER_ROW),
       lines: [
         item.id,
         ...(asleep === null ? [] : [asleepLine(asleep, formatInstant, timeZone, now)]),

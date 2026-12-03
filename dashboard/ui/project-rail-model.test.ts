@@ -104,19 +104,21 @@ describe("the project rail", () => {
     return railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false, formatInstant }).live[0]!;
   };
 
-  it("draws every agent up to two full rows of dots", () => {
-    expect(withAgents(7)).toMatchObject({ id: "acme", more: 0 });
-    expect(withAgents(7).agents).toHaveLength(7);
-    expect(withAgents(RAIL_AGENTS)).toMatchObject({ more: 0 });
-    expect(withAgents(RAIL_AGENTS).agents).toHaveLength(RAIL_AGENTS);
+  it("draws every agent up to two full rows of dots, filling the first row first", () => {
+    const shape = (count: number) => {
+      const tile = withAgents(count);
+      return [tile.agents.length, tile.more, tile.columns];
+    };
+    expect(shape(3)).toEqual([3, 0, 3]);
+    expect(shape(RAIL_AGENTS_PER_ROW)).toEqual([6, 0, 6]);
+    expect(shape(7)).toEqual([7, 0, 6]);
+    expect(shape(RAIL_AGENTS)).toEqual([12, 0, 6]);
   });
 
   it("past two rows, gives the last dot slot to the plus and counts the rest", () => {
     // Thirteen agents: eleven dots, the "+" in the twelfth slot standing for two.
-    const tile = withAgents(RAIL_AGENTS + 1);
-    expect(tile.agents).toHaveLength(RAIL_AGENTS - 1);
-    expect(tile.more).toBe(2);
-    expect(tile.agents.length + 1).toBe(RAIL_AGENTS_PER_ROW * 2);
+    expect(withAgents(RAIL_AGENTS + 1)).toMatchObject({ more: 2, columns: RAIL_AGENTS_PER_ROW });
+    expect(withAgents(RAIL_AGENTS + 1).agents).toHaveLength(RAIL_AGENTS - 1);
     expect(withAgents(20)).toMatchObject({ more: 9 });
   });
 
