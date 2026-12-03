@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { foldCiHealth } from "../ci-health-fold";
 import { CI_RETRY_PER_DAY_DEFAULT, type Dashboard, type FrontierRead, type NotificationsView, type SentinelPanelView } from "../contracts";
 import { ciHealthPanel } from "../ui/ci-health-model";
+import { DEMO_REFUSED } from "./refusals";
 import { createDemoRouter, DEMO_MAX_AGE_MS, DEMO_RESET_PATH, type DemoStore } from "./router";
 import { advance, createWorld, DEMO_SEED, DEMO_SPEED, factsOf } from "./world";
 
@@ -224,7 +225,7 @@ describe("the demo router", () => {
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const refused = await read(router, "/api/p/tiny-cli/sleep", { method: "POST" });
     expect(refused.status).toBe(501);
-    expect(JSON.parse(refused.body)).toEqual({ error: "NotInDemo", message: "The demo does not do this yet." });
+    expect(JSON.parse(refused.body)).toEqual({ error: "NotInDemo", message: DEMO_REFUSED["POST /api/sleep"] });
 
     const unknown = await read(router, "/api/p/acme-other/loops");
     expect(unknown.status).toBe(404);

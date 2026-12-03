@@ -85,7 +85,9 @@ can live in GitHub, Linear or Jira, behind one `Tracker` interface
 ## Try it
 
 The quickest look needs no install: [the demo](https://fresnel-demo.vercel.app)
-runs a simulated factory in the browser. The landing page at
+runs a simulated factory in the browser: ten projects with their crews at
+work, every page of the dashboard alive, a clock you can speed up or pause,
+and Reset demo to start the day again. The landing page at
 <https://fresnel-factory.vercel.app> is built from [`dashboard/site/`](dashboard/site/README.md).
 
 Prerequisites: Linux, [Bun](https://bun.sh) 1.4 or newer, and git.
