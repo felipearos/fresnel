@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, parseDiscordStatus, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type DiscordStatus, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -27,6 +27,7 @@ interface Fakes {
   fragment?: string;
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
   slack?: SlackStatus | Error;
+  discord?: DiscordStatus | Error;
   dotenv?: ReturnType<ConnectorsDeps["readDotenvFile"]>;
   /** The store's answer for any name not in `storedBy`. */
   stored?: ReturnType<ConnectorsDeps["readStoredSecret"]>;
@@ -59,6 +60,11 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
       const slack = fakes.slack ?? { kind: "missing", why: "no Slack settings at /home/acme/.config/ralph/slack/acme-app.json: ENOENT" };
       if (slack instanceof Error) throw slack;
       return slack;
+    },
+    discordStatus: async () => {
+      const discord = fakes.discord ?? { kind: "missing", why: "no Discord settings stored for acme-app (connect Discord from the dashboard's Connectors page)" };
+      if (discord instanceof Error) throw discord;
+      return discord;
     },
     readDotenvFile: () => fakes.dotenv ?? { kind: "missing" },
     secretSource: () => ({
@@ -469,7 +475,7 @@ describe("connectorStatuses", () => {
 
     it("leaves them unchosen when nothing in the config names them", async () => {
       const report = await connectorStatuses({ root: ROOT }, deps());
-      for (const id of ["sentry", "vercel", "netlify", "buildkite", "github-deployments", "github-actions", "slack", "qodo"]) {
+      for (const id of ["sentry", "vercel", "netlify", "buildkite", "github-deployments", "github-actions", "slack", "discord", "qodo"]) {
         expect(find(report, id).state, id).toBe("not-connected");
         expect(find(report, id).detail, id).toMatch(/^not chosen: /);
       }
@@ -534,6 +540,71 @@ describe("connectorStatuses", () => {
       const report = await connectorStatuses({ root: ROOT }, deps({ config: slack }));
       expect(find(report, "slack")).toMatchObject({ state: "not-connected", as: null });
       expect(find(report, "slack").detail).toContain("no Slack settings at");
+    });
+  });
+
+  describe("Discord", () => {
+    const discord = config({ plugins: ["discord"] });
+
+    it("is not chosen unless the config lists discord under plugins", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: config(), discord: { kind: "posting" } }));
+      expect(find(report, "discord")).toMatchObject({ state: "not-connected", as: null, detail: "not chosen: the project's config does not list discord under plugins" });
+    });
+
+    it("connects as the webhook when the plugin is posting, never naming the URL", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: discord, discord: { kind: "posting" } }));
+      expect(find(report, "discord")).toMatchObject({ slot: "chat", state: "connected", as: "webhook" });
+    });
+
+    it("is not connected when no settings are stored, saying what the plugin says", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: discord }));
+      expect(find(report, "discord")).toMatchObject({ state: "not-connected", as: null });
+      expect(find(report, "discord").detail).toContain("no Discord settings stored for acme-app");
+    });
+
+    it("is unknown when the status hook could not be read or threw", async () => {
+      const unread = await connectorStatuses({ root: ROOT }, deps({ config: discord, discord: { kind: "unread", why: "bun did not answer within 10s" } }));
+      expect(find(unread, "discord")).toMatchObject({ state: "unknown", as: null });
+      const thrown = await connectorStatuses({ root: ROOT }, deps({ config: discord, discord: new Error("spawn failed") }));
+      expect(find(thrown, "discord").state).toBe("unknown");
+    });
+
+    it("follows a run's RALPH_PLUGINS over the config", async () => {
+      const off = deps({ config: discord, discord: { kind: "posting" } });
+      off.env = { RALPH_PLUGINS: "slack" };
+      expect(find(await connectorStatuses({ root: ROOT }, off), "discord")).toMatchObject({
+        state: "not-connected",
+        detail: "not chosen: this run's RALPH_PLUGINS does not list discord",
+      });
+      const on = deps({ config: config(), discord: { kind: "posting" } });
+      on.env = { RALPH_PLUGINS: "slack discord" };
+      expect(find(await connectorStatuses({ root: ROOT }, on), "discord")).toMatchObject({ state: "connected", as: "webhook" });
+    });
+
+    it("marks Discord stored, in any state, when its store file exists", async () => {
+      const off = await connectorStatuses({ root: ROOT }, deps({ config: config(), storedFiles: ["discord"] }));
+      expect(find(off, "discord")).toMatchObject({ state: "not-connected", stored: true });
+      const on = await connectorStatuses({ root: ROOT }, deps({ config: discord, discord: { kind: "posting" }, storedFiles: ["discord"] }));
+      expect(find(on, "discord")).toMatchObject({ state: "connected", stored: true });
+      expect(find(await connectorStatuses({ root: ROOT }, deps({ config: discord })), "discord").stored).toBeUndefined();
+    });
+
+    it("parses the plugin's status line: posting, missing, refused or unreadable, or no discord line", () => {
+      expect(parseDiscordStatus("discord: posting pr-opened, ticket-blocked\n")).toEqual({ kind: "posting" });
+      expect(parseDiscordStatus("discord: no Discord settings stored for acme-app (connect Discord from the dashboard's Connectors page)\n")).toMatchObject({ kind: "missing" });
+      expect(parseDiscordStatus("discord: the stored Discord settings are refused: mode 644 lets other users read it\n")).toEqual({
+        kind: "unread",
+        why: "the stored Discord settings are refused",
+      });
+      const unreadable = parseDiscordStatus("discord: the stored Discord settings could not be read: EACCES https://discord.com/api/webhooks/1/secret\n");
+      expect(unreadable).toEqual({ kind: "unread", why: "the stored Discord settings could not be read" });
+      expect(parseDiscordStatus("").kind).toBe("unread");
+    });
+
+    it("lets the report's chat Slot hold several Connectors, and only it", async () => {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: config({ plugins: ["slack", "discord"] }) }));
+      expect(report.slots.filter((slot) => slot.several).map((slot) => slot.id)).toEqual(["chat"]);
+      expect(report.slots.find((slot) => slot.id === "chat")?.connectors.map((status) => status.id)).toEqual(["slack", "discord"]);
     });
   });
 

@@ -61,6 +61,27 @@ export function parseSlackStatus(stdout: string): SlackStatus {
   return { kind: "missing", why };
 }
 
+/** What the Discord plugin's status line says: posting, missing settings, or no answer. */
+export type DiscordStatus = { kind: "posting" } | { kind: "missing"; why: string } | { kind: "unread"; why: string };
+
+/**
+ * Read the Discord plugin's `status`: `discord: posting <kinds>` when its
+ * settings are stored, else `discord: <why there are none>`. The line never
+ * carries the webhook URL, which is the secret itself.
+ */
+export function parseDiscordStatus(stdout: string): DiscordStatus {
+  const line = stdout.split("\n").find((text) => text.startsWith("discord: "));
+  if (line === undefined) return { kind: "unread", why: "Discord's status hook printed no discord line" };
+  if (/^discord: posting\b/.test(line)) return { kind: "posting" };
+  const why = line.slice("discord: ".length).trim();
+  // A store file the plugin refused (loose mode, not JSON) or could not read
+  // is there all the same: "could not tell", never "not connected". Only the
+  // fixed head is kept, since a reader's error might quote the URL.
+  const unread = /^the stored Discord settings (are refused|could not be read)/.exec(why);
+  if (unread !== null) return { kind: "unread", why: `the stored Discord settings ${unread[1]}` };
+  return { kind: "missing", why };
+}
+
 export type ConnectorState = "connected" | "not-connected" | "unknown";
 
 export interface ConnectorStatus {
@@ -91,7 +112,8 @@ export interface ConnectorStatus {
 
 export interface ConnectorsReport {
   project: string;
-  slots: { id: SlotId; title: string; connectors: ConnectorStatus[] }[];
+  /** `several`: whether more than one Connector may be on in the Slot at once (ADR 0001). */
+  slots: { id: SlotId; title: string; several: boolean; connectors: ConnectorStatus[] }[];
   problems: string[];
 }
 
@@ -101,7 +123,7 @@ export interface ConnectorsInput {
 }
 
 /** The connectors whose card offers Disconnect from the presence of their store file alone. */
-export type StoredFileConnector = "posthog" | "vercel" | "netlify" | "buildkite" | "slack";
+export type StoredFileConnector = "posthog" | "vercel" | "netlify" | "buildkite" | "slack" | "discord";
 
 export interface ConnectorsDeps {
   /** Throws when the config cannot be read or is invalid. */
@@ -118,6 +140,8 @@ export interface ConnectorsDeps {
    * rather than reading its settings file.
    */
   slackStatus(root: string, projectId: string): Promise<SlackStatus>;
+  /** The Discord plugin's own `status` line for this project, run as a subprocess like Slack's. */
+  discordStatus(root: string, projectId: string): Promise<DiscordStatus>;
   readDotenvFile(path: string): DotenvFileRead;
   secretSource(runner: SecretsRunner, env: Record<string, string | undefined>): SecretSource;
   run: ProcessRunner;
@@ -147,6 +171,10 @@ export const defaultDeps: ConnectorsDeps = {
     // The same call `plugins.ts status` makes for a plugin's panel line.
     const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "slack", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Slack's status hook");
     return ran.ok ? parseSlackStatus(ran.stdout) : { kind: "unread", why: ran.why };
+  },
+  discordStatus: async (root, projectId) => {
+    const ran = await runBounded(runProcess, ["env", `RALPH_STATE_ROOT=${root}`, `RALPH_PROJECT_ID=${projectId}`, process.execPath, join(pluginsDir(), "discord", "plugin.ts"), "status"], PLUGIN_TIMEOUT_MS, "Discord's status hook");
+    return ran.ok ? parseDiscordStatus(ran.stdout) : { kind: "unread", why: ran.why };
   },
   readDotenvFile,
   // Doppler is held to the same 10s as the CLI's other calls: its own default
@@ -529,6 +557,28 @@ async function slackCheck(reads: Reads): Promise<Judgement> {
   return { state: "connected", as: `#${status.channel.replace(/^#/, "")}`, detail: "Slack is listed under the config's plugins and its settings are stored on this host" };
 }
 
+async function discordCheck(reads: Reads): Promise<Judgement> {
+  // The same plugin-list rule as Slack's: a run's RALPH_PLUGINS, when set,
+  // replaces the config's list outright.
+  const override = reads.deps.env.RALPH_PLUGINS;
+  if (override !== undefined) {
+    if (!parsePluginList(override).includes("discord")) return notChosen("this run's RALPH_PLUGINS does not list discord");
+  } else if (!(reads.config.plugins ?? []).includes("discord")) {
+    return notChosen("the project's config does not list discord under plugins");
+  }
+  if (reads.projectId === "") return { state: "unknown", as: null, detail: "the Discord settings could not be looked up: the project id is unknown" };
+  let status: DiscordStatus;
+  try {
+    status = await reads.deps.discordStatus(reads.root, reads.projectId);
+  } catch (error) {
+    status = { kind: "unread", why: messageOf(error) };
+  }
+  if (status.kind === "unread") return { state: "unknown", as: null, detail: `Discord's status could not be read: ${status.why}` };
+  if (status.kind === "missing") return { state: "not-connected", as: null, detail: status.why };
+  // A webhook has no name the status line carries, and its URL is the secret.
+  return { state: "connected", as: "webhook", detail: "Discord is listed under the config's plugins and its webhook is stored on this host" };
+}
+
 async function dotenvCheck(reads: Reads): Promise<Judgement> {
   const secrets = reads.config.secrets;
   if (secrets.runner !== "dotenv") return notChosen(`the project's secrets runner is ${secrets.runner}`);
@@ -654,6 +704,8 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
       return githubActionsCheck(reads);
     case "slack-settings":
       return markStored(reads, "slack", await slackCheck(reads));
+    case "discord-settings":
+      return markStored(reads, "discord", await discordCheck(reads));
     case "dotenv-file":
       return dotenvCheck(reads);
     case "doppler-login":
@@ -674,7 +726,7 @@ function report(project: string, problems: string[], judged: Judgement[]): Conne
   }));
   return {
     project,
-    slots: SLOTS.map((slot) => ({ id: slot.id, title: slot.title, connectors: statuses.filter((status) => status.slot === slot.id) })),
+    slots: SLOTS.map((slot) => ({ id: slot.id, title: slot.title, several: slot.several, connectors: statuses.filter((status) => status.slot === slot.id) })),
     problems,
   };
 }
