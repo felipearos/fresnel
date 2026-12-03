@@ -171,7 +171,7 @@ repository. On 2026-11-20 I published it here as a fresh history, and everything
 gate, the tracker CLI, the learnings-to-tickets pipeline, the dashboard's onboarding, the demo, and the move to Buildkite and Mergify.
 
 **Footprint during the challenge** (2026-11-21 to 2026-12-02):
-- 79 PRs merged into this repository; the loops (ralph, rafa, remi, rosa) built and merged 38 of them end to end.
+- 114 PRs merged into this repository; the loops built and merged 55 of them end to end.
 - Qodo reviewed every PR but one ([#194](https://github.com/felipearos/fresnel/pull/194), a missed event). The loops fixed 168 of its 205 findings across 50 PRs ([`docs/images/qodo.png`](docs/images/qodo.png)).
 - Qodo reads 26 imported rules from [`AGENTS.md`](AGENTS.md) and the frontier's contracts from [`.pr_agent.toml`](.pr_agent.toml).
 
