@@ -125,7 +125,8 @@ function offsetFromParts(zone: string, now: Date): number {
   return Math.round((wall - instant) / 60_000);
 }
 
-function zoneOffsetMinutes(zone: string, now: Date): number {
+/** Minutes east of UTC that `zone` keeps at the instant `now` ("UTC−3" → -180). Exported for `wake-time.ts`. */
+export function zoneOffsetMinutes(zone: string, now: Date): number {
   try {
     const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
       .formatToParts(now)

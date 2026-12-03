@@ -2356,6 +2356,8 @@ export interface ProjectSleepView {
   why: string | null;
   /** Who put it to sleep (`dashboard` from the page), if recorded. */
   by: string | null;
+  /** When it wakes by itself (ISO UTC); null sleeps until woken. */
+  until: string | null;
   problem: string | null;
 }
 
@@ -2867,8 +2869,9 @@ export interface ProjectHealthView {
   /**
    * The project's sleep, for the rail's moon: null while awake, absent when
    * it was not read (a bridge that predates it, or a sleep CLI that failed).
+   * `until` is when it wakes by itself (ISO UTC), null until woken.
    */
-  sleep?: { since: string; why: string | null } | null;
+  sleep?: { since: string; why: string | null; until: string | null } | null;
   /** Why the project could not be read; null when it was. */
   problem: string | null;
   /**

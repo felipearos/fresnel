@@ -115,7 +115,7 @@ export function needsSetupFacts(spec: CrewSpec, source: ProjectView["source"], a
     snapshot,
     controls: {},
     setup: { project: spec.id, status: "needs-setup", baseBranch: spec.baseBranch, pr: null },
-    sleep: { asleep: false, since: null, why: null, by: null, problem: null },
+    sleep: { asleep: false, since: null, why: null, by: null, until: null, problem: null },
     ciStore: null,
     notifications: {},
     sentinel: null,

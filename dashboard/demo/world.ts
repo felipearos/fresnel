@@ -553,7 +553,7 @@ function tinyFacts(world: DemoWorld, nowMs: number): DemoProjectFacts {
 
   const project: ProjectView = { id: PROJECT_ID, path: "/home/demo/tiny-cli", addedAt: stamp(0), source: "local" };
   const setup: ProjectSetupView = { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
-  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, problem: null };
+  const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
   return { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null };
 }
 

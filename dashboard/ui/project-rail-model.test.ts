@@ -114,7 +114,7 @@ describe("the project rail", () => {
       rest: "/",
       health: [
         health("acme", [agent("ralph", { loopStatus: "running", stage: "iteration", lastEvent: "phase" }), agent("rafa")], {
-          sleep: { since, why: "deploy freeze" },
+          sleep: { since, why: "deploy freeze", until: null },
         }),
         health("dormant", [agent("ralph", dead)], { sleep: null }),
       ],
@@ -125,12 +125,44 @@ describe("the project rail", () => {
     });
     const tile = (id: string) => [...rail.live, ...rail.dormant].find((entry) => entry.id === id)!;
     expect(tile("acme")).toMatchObject({
-      asleep: { since, why: "deploy freeze" },
+      asleep: { since, why: "deploy freeze", until: null },
       lines: ["acme", "Asleep since 14:02 — deploy freeze", "1 still finishing · 1 idle", expect.any(String)],
     });
     expect(tile("loggd")).toMatchObject({ asleep: { since, why: null }, lines: ["loggd", "Asleep since 14:02", "1 still finishing"] });
     expect(tile("dormant").asleep).toBeNull();
     expect(tile("fresh").asleep).toBeNull();
+  });
+
+  it("says in a sleeping tile's tooltip when it wakes, in the page's zone", () => {
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [health("acme", [agent("rafa")], { sleep: { since: "2026-12-03T06:00:00Z", why: null, until: "2026-12-03T11:00:00.000Z" } })],
+      selectedLoops: null,
+      onFloor: false,
+      formatInstant: () => "03:00",
+      timeZone: "America/Santiago",
+      now: new Date("2026-12-03T07:40:00.000Z"),
+    });
+    expect(rail.live.find((tile) => tile.id === "acme")!.lines).toContain("Asleep since 03:00 — wakes Thu 3 Dec, 08:00 · in 3 h 20 m");
+  });
+
+  it("drops the moon once the wake time has passed, before the next read says so", () => {
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [health("acme", [agent("rafa")], { sleep: { since: "2026-12-03T06:00:00Z", why: null, until: "2026-12-03T11:00:00.000Z" } })],
+      selectedLoops: null,
+      onFloor: false,
+      formatInstant,
+      timeZone: "America/Santiago",
+      now: new Date("2026-12-03T11:00:00.000Z"),
+    });
+    const acme = rail.live.find((tile) => tile.id === "acme")!;
+    expect(acme.asleep).toBeNull();
+    expect(acme.lines.some((line) => line.startsWith("Asleep"))).toBe(false);
   });
 
   it("lights no project on the floor, and opens a project's agents from it", () => {

@@ -114,7 +114,7 @@ export function nightBatchFacts(seed: number, nowMs: number): DemoProjectFacts {
       claims: { ...claims, leases: (claims.leases ?? []).map((lease) => ({ ...lease, heartbeatAt: now, expiresAt: new Date(nowMs + LEASE_MS).toISOString() })) },
       frontier: { ...frozen.snapshot.frontier!, readAt: now },
     },
-    sleep: { asleep: true, since, why: WHY, by: "dashboard", problem: null },
+    sleep: { asleep: true, since, why: WHY, by: "dashboard", until: null, problem: null },
   };
 }
 

@@ -222,7 +222,7 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
     snapshot,
     controls,
     setup: { project: SHOWCASE_ID, status: "ready", baseBranch: BASE, pr: null },
-    sleep: { asleep: false, since: null, why: null, by: null, problem: null },
+    sleep: { asleep: false, since: null, why: null, by: null, until: null, problem: null },
     ciStore: ciStoreOf(nowMs, ago, ahead),
     ciWaits: CI_WAITS,
     notifications,

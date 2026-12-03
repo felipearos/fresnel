@@ -104,7 +104,7 @@ export function healthSleep(view: ProjectSleepView): ProjectHealthView["sleep"] 
   if (view.problem !== null) return undefined;
   if (!view.asleep) return null;
   // Asleep with no "since" is a marker the page cannot read: unknown, not awake.
-  return view.since === null ? undefined : { since: view.since, why: view.why };
+  return view.since === null ? undefined : { since: view.since, why: view.why, until: view.until };
 }
 
 /** The health with its sleep attached, when one was read; a sleep that fails costs only the moon. */

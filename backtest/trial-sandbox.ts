@@ -41,6 +41,7 @@ import { WORKFLOW_PATH } from "../review/local-review";
 import { buildRedactor } from "../runners/runner-failure";
 import { readSpeedLedger, type SpeedEvent } from "../loop/speed";
 import { seedLocalTracker, type LocalSeedIssue } from "../tracker/local";
+import { STAGED_DASHBOARD_MODULES } from "./staged-dashboard-modules";
 import { summarizeReview, type TrialReview } from "./trial-review";
 
 /** This module's directory: the harness a trial runs unless told otherwise. */
@@ -300,7 +301,11 @@ export function localReviewFindingsCommand(harness: string, checkout: string): s
     `--base "$FAKE_GH_BASE_SHA" --head "$FAKE_GH_HEAD_SHA" --repo "$FAKE_GH_REPO" --fake-gh-findings`;
 }
 
-/** Paths a staged harness leaves out: the operator's state and pages, and what only its own tests read. */
+/**
+ * Paths a staged harness leaves out: the operator's state and pages, and what
+ * only its own tests read, all but the dashboard modules the loops import
+ * (`STAGED_DASHBOARD_MODULES`).
+ */
 const UNSTAGED = /^(dashboard|journal|learnings|backtests|incidents|fixtures|\.ralph|node_modules)(\/|$)|\.test\.ts$/;
 
 /** Every file under `dir`, relative to it, without descending into a nested `.git`. */
@@ -323,7 +328,7 @@ export function stageHarness(source: string, dest: string, env: NodeJS.ProcessEn
   mkdirSync(dest, { recursive: true });
   for (const file of files) {
     // A tracked file deleted in the working tree is not part of the harness that would run.
-    if (UNSTAGED.test(file) || !existsSync(join(source, file))) continue;
+    if ((UNSTAGED.test(file) && !STAGED_DASHBOARD_MODULES.has(file)) || !existsSync(join(source, file))) continue;
     mkdirSync(dirname(join(dest, file)), { recursive: true });
     cpSync(join(source, file), join(dest, file));
   }

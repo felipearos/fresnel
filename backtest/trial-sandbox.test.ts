@@ -308,12 +308,16 @@ describe("trial sandbox", () => {
     writeFileSync(join(f.harness, "helper.test.ts"), "// a harness test\n");
     mkdirSync(join(f.harness, "dashboard"));
     writeFileSync(join(f.harness, "dashboard", "page.ts"), "// the operator page\n");
+    // The one pure module a loop imports from the dashboard (#133) is staged; the page is not.
+    mkdirSync(join(f.harness, "dashboard", "ui"));
+    writeFileSync(join(f.harness, "dashboard", "ui", "wake-time.ts"), "// the wake-time grammar\n");
     git(f.root, f.home, ["init", "--quiet", f.harness]);
     git(f.harness, f.home, ["add", "."]);
     git(f.harness, f.home, ["commit", "--quiet", "-m", "harness"]);
     writeFileSync(join(f.harness, "untracked.txt"), "scratch\n");
     const t = await buildTrial(f.options);
-    expect(readdirSync(t.harness).sort()).toEqual(["ralph.sh"]);
+    expect(readdirSync(t.harness).sort()).toEqual(["dashboard", "ralph.sh"]);
+    expect(readdirSync(join(t.harness, "dashboard"), { recursive: true }).map(String).sort()).toEqual(["ui", "ui/wake-time.ts"]);
     expect(spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: t.harness, env: gitEnv(f.home) }).status).not.toBe(0);
     expect(trialPreflight(t, trialEnv(t))).toEqual({ ok: true, failures: [] });
   });
