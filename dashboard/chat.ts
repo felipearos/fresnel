@@ -45,6 +45,7 @@ import { randomUUID } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
+import { buildConnectorSeed, connectorBranch, connectorSeedTitle, connectorSlug, type ConnectorSlot } from "./chat-connector-seed";
 import { buildSeed, HANDBACK_DRAFT_PROMPT, modeNotice, NO_EVIDENCE, SEED_LOG_LINES, seedOutline, type ChatEvidence, type SeedOutlineItem } from "./chat-seed";
 import { createRedactor, readLogTail, type OutputIO } from "./iteration-output";
 
@@ -356,6 +357,26 @@ export const CHAT_COMMAND = {
     "--setting-sources",
     "project",
   ],
+  /**
+   * A Create with agent chat's flags (#167): a loop ORCHESTRATOR's own, as
+   * `ralph.sh` passes them — `--dangerously-skip-permissions` under the
+   * orchestrator's rails (`ORCHESTRATOR_SETTINGS`, given as `--settings` by
+   * `runTurn`), `--strict-mcp-config` so the agent gets no MCP server (ADR
+   * 0001) and `--setting-sources project`. It writes a connector, commits,
+   * pushes its branch and opens the PR, which is what a loop's orchestrator
+   * does every night; it does that in a worktree of its own
+   * (`connectorWorktree`), never in the harness checkout the loops and this
+   * dashboard run from, so nothing it writes is live before the PR merges.
+   */
+  create: [
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project",
+  ],
   resume: "--resume",
   fork: "--fork-session",
 } as const;
@@ -429,6 +450,9 @@ export const ASK_MODE = {
 
 /** The executor's rails, whose `Read(...)` denies Ask mode reuses. */
 export const EXECUTOR_SETTINGS = "runners/claude-executor-settings.json";
+
+/** The loop orchestrator's rails, which a Create with agent chat runs under (#167). */
+export const ORCHESTRATOR_SETTINGS = "runners/claude-orchestrator-settings.json";
 
 /**
  * Read denies the executor never needed: it runs under `env -i` in a
@@ -740,6 +764,25 @@ export function toolRootsOf(bunPath: string): string[] {
 export type ChatMode = "ask" | "fix";
 export const CHAT_MODES: readonly ChatMode[] = ["ask", "fix"];
 
+/**
+ * A Create with agent turn's flags after `-p` (#167): the orchestrator's set,
+ * its rails file, and the lineup's default model and effort when it named
+ * one. The first turn has no `--resume`: the session is fresh.
+ */
+export function createArgs(create: Pick<ChatCreate, "model" | "effort">, rails: string): string[] {
+  const args = [...CHAT_COMMAND.create, "--settings", rails];
+  if (create.model !== null) args.push("--model", create.model);
+  if (create.effort !== null) args.push("--effort", create.effort);
+  return args;
+}
+
+/** Mode switches, Stop & fix and Unblock & resume are a loop's; a Create chat has none (#167). */
+function refuseLoopStep(chat: Pick<ChatRecord, "create">, step: string): void {
+  if (chat.create !== null) {
+    throw new ChatError(409, "CreateChat", `${step} is for a loop's chat; a Create with agent chat runs under the orchestrator's rails throughout`);
+  }
+}
+
 /** The flags that are not the mode's rails: Ask's pinned set, or the executor's for Fix. */
 export function commandArgs(mode: ChatMode): readonly string[] {
   return mode === "fix" ? CHAT_COMMAND.fix : CHAT_COMMAND.args;
@@ -857,6 +900,8 @@ export const SEED_TIMEOUT_MS = 30_000;
 
 /** A turn whose `claude` never exits is killed rather than pinning the chat. */
 export const TURN_TIMEOUT_MS = 10 * 60_000;
+/** A Create with agent turn writes, tests and opens a PR, so it is given longer (#167). */
+export const CREATE_TURN_TIMEOUT_MS = 40 * 60_000;
 /**
  * And then, if the turn STILL has not ended, it is withheld.
  *
@@ -910,6 +955,30 @@ export interface ChatEvent {
   outcome?: HandbackOutcome;
 }
 
+/**
+ * What a Create with agent chat is writing (#167): the Custom connector, the
+ * branch and worktree it writes it in, and the lineup's default orchestrator
+ * model it runs on (null when the lineup could not be read or names another
+ * runner: the host's `claude` default then).
+ */
+export interface ChatCreate {
+  app: string;
+  slot: ConnectorSlot;
+  title: string;
+  branch: string;
+  worktree: string;
+  model: string | null;
+  effort: string | null;
+}
+
+/** The lineup's default agent for a Create chat, as `models/models.ts --json` resolves it. */
+export interface ChatLineup {
+  model: string | null;
+  effort: string | null;
+  /** Why no model is passed, when none is. */
+  why: string | null;
+}
+
 export interface StartedChat {
   id: string;
   /** The session this chat forks FROM, or null when it starts fresh. */
@@ -919,6 +988,8 @@ export interface StartedChat {
   why: string | null;
   /** What the first turn sends, section by section, for the panel to list before it is sent. */
   outline: SeedOutlineItem[];
+  /** Set on a Create with agent chat (#167); null on a loop's. */
+  create: ChatCreate | null;
 }
 
 export interface ChatView extends StartedChat {
@@ -984,6 +1055,17 @@ export interface ChatDeps {
   /** Tool install roots a Fix turn's sandbox may read (`toolRootsOf`); none by default. */
   toolRoots?: readonly string[];
   io?: ChatFileIO;
+  /**
+   * Makes a Create chat's worktree (#167): a new git worktree of `harness` at
+   * `dir`, on a new `branch` from origin/main. Rejects with the reason when
+   * it cannot; absent, Create with agent is refused.
+   */
+  connectorWorktree?: (input: { harness: string; dir: string; branch: string }) => Promise<void>;
+  /** Where Create chats' worktrees go; one directory per chat beneath it. */
+  connectorRoot?: string;
+  /** The lineup's default orchestrator for `project`; never rejects. */
+  lineup?: (project: string | null) => Promise<ChatLineup>;
+  createTurnTimeoutMs?: number;
 }
 
 /** Everything a chat reads or writes on disk, injectable for the tests. */
@@ -993,6 +1075,8 @@ interface ChatRecord {
   id: string;
   /** Which project's handler minted this chat; another project's may not read it. */
   project: string | null;
+  /** A Create with agent chat's connector (#167): orchestrator rails, no mode switch, no handback. */
+  create: ChatCreate | null;
   loop: ChatLoop;
   base: SessionResolution;
   ticket: number | null;
@@ -1062,6 +1146,7 @@ export class ChatSessions {
   private readonly harness: string;
   private readonly seedTimeoutMs: number;
   private readonly turnTimeoutMs: number;
+  private readonly createTurnTimeoutMs: number;
   private readonly draftTimeoutMs: number;
   private readonly graceMs: number;
   private readonly idleMs: number;
@@ -1081,6 +1166,7 @@ export class ChatSessions {
     this.newId = deps.newId ?? ((): string => randomUUID());
     this.io = deps.io ?? nodeFs;
     this.turnTimeoutMs = deps.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+    this.createTurnTimeoutMs = deps.createTurnTimeoutMs ?? CREATE_TURN_TIMEOUT_MS;
     this.draftTimeoutMs = deps.draftTimeoutMs ?? CHAT_DRAFT.timeoutMs;
     this.graceMs = deps.graceMs ?? TURN_GRACE_MS;
     this.idleMs = deps.idleMs ?? CHAT_IDLE_MS;
@@ -1127,6 +1213,7 @@ export class ChatSessions {
     this.chats.set(id, {
       id,
       project,
+      create: null,
       loop,
       base,
       ticket: target.kind === "ticket" ? target.ticket : evidence.ticket,
@@ -1154,7 +1241,71 @@ export class ChatSessions {
       turns: 0,
       touched: this.now().getTime(),
     });
-    return { id, session: base.session, source: base.source, why: base.why, outline };
+    return { id, session: base.session, source: base.source, why: base.why, outline, create: null };
+  }
+
+  /**
+   * Open a Create with agent chat (#167): a FRESH session — nothing is
+   * resumed or forked — in a new worktree of the harness, seeded with the
+   * Custom connector prompt for `slot`, on the lineup's default orchestrator.
+   *
+   * The worktree is made before the chat exists, so a refusal leaves no chat
+   * behind; a worktree that was made stays after the chat ends, because the
+   * branch in it is the agent's work and may hold commits not yet pushed.
+   */
+  async startCreate(app: string, slot: ConnectorSlot, project: string | null = null): Promise<StartedChat> {
+    this.sweep();
+    const make = this.deps.connectorWorktree;
+    const root = this.deps.connectorRoot;
+    if (make === undefined || root === undefined) {
+      throw new ChatError(409, "CreateUnavailable", "this dashboard cannot make a worktree of the harness, so Create with agent is not available");
+    }
+    const id = this.newId();
+    const branch = connectorBranch(app, id);
+    const worktree = join(root, `${connectorSlug(app)}-${id.slice(0, 8)}`);
+    try {
+      await make({ harness: this.harness, dir: worktree, branch });
+    } catch (error) {
+      throw new ChatError(502, "WorktreeFailed", `the connector's worktree could not be made at ${worktree}: ${message(error)}`);
+    }
+    const lineup: ChatLineup = this.deps.lineup === undefined ? { model: null, effort: null, why: "no lineup reader" } : await this.deps.lineup(project);
+    const title = connectorSeedTitle(app, slot);
+    const create: ChatCreate = { app, slot, title, branch, worktree, model: lineup.model, effort: lineup.effort };
+    const why = `a Create with agent chat starts a fresh session${lineup.model === null ? ` on the host's default model (${lineup.why ?? "the lineup named none"})` : ` on ${lineup.model}, the lineup's default agent`}`;
+    const base: SessionResolution = unresolved(why);
+    const outline: SeedOutlineItem[] = [{ section: "connector", label: title, note: `branch ${branch}, in ${worktree}`, found: true }];
+    this.chats.set(id, {
+      id,
+      project,
+      create,
+      loop: { name: `connector/${connectorSlug(app)}`, worktree, stopReason: null },
+      base,
+      ticket: null,
+      mode: "ask",
+      handingBack: false,
+      handbackStamp: null,
+      stopKey: null,
+      told: "ask",
+      seed: buildConnectorSeed({ app, slot, branch, worktree, harness: this.harness }),
+      outline,
+      seeding: null,
+      fork: null,
+      status: "idle",
+      events: [],
+      transcript: join(worktree, LOGS_DIR, `chat-${id}.jsonl`),
+      transcriptProblem: null,
+      waiters: [],
+      filter: null,
+      turn: null,
+      deadline: null,
+      fed: 0,
+      out: 0,
+      carry: "",
+      endMarker: null,
+      turns: 0,
+      touched: this.now().getTime(),
+    });
+    return { id, session: null, source: null, why, outline, create };
   }
 
   /**
@@ -1189,6 +1340,7 @@ export class ChatSessions {
       source: chat.base.source,
       why: chat.base.why,
       outline: chat.outline,
+      create: chat.create,
       mode: chat.mode,
       stopping: chat.stopKey !== null,
       status: chat.status,
@@ -1285,6 +1437,7 @@ export class ChatSessions {
    */
   async draft(id: string, project: string | null = null): Promise<string> {
     const chat = this.get(id, project);
+    refuseLoopStep(chat, "Unblock & resume");
     this.mayTurn(chat);
     const from = chat.events.length;
     this.emit(chat, "handback", "asked the agent for an operator-decision summary", undefined, { step: "draft", outcome: "asked" });
@@ -1393,6 +1546,10 @@ export class ChatSessions {
 
   /** Start this turn's filter and its `claude`, with `input` on its stdin. */
   private runTurn(chat: ChatRecord, input: string, mode: ChatMode, draft: boolean): void {
+    if (chat.create !== null) {
+      this.runCreateTurn(chat, chat.create, input);
+      return;
+    }
     // Read every turn rather than once, so a fixed file is picked up without
     // a dashboard restart. Fail closed: no executor denies, no turn.
     let executor: string[];
@@ -1424,6 +1581,41 @@ export class ChatSessions {
       this.withhold(chat, `the chat could not start: ${message(error)}`);
       return;
     }
+    this.attach(chat, child, input, draft ? this.draftTimeoutMs : this.turnTimeoutMs);
+  }
+
+  /**
+   * One Create with agent turn (#167): the orchestrator's flags and rails
+   * (`CHAT_COMMAND.create`, `ORCHESTRATOR_SETTINGS`), the lineup's default
+   * model, in the chat's own harness worktree. Fails closed like every turn:
+   * rails that cannot be read mean no turn.
+   */
+  private runCreateTurn(chat: ChatRecord, create: ChatCreate, input: string): void {
+    const rails = join(this.harness, ORCHESTRATOR_SETTINGS);
+    try {
+      this.io.readFileSync(rails, "utf8");
+    } catch (error) {
+      this.withhold(chat, `the orchestrator's rails could not be read from ${ORCHESTRATOR_SETTINGS}, so no turn runs: ${message(error)}`);
+      return;
+    }
+    if (this.startFilter(chat) === null) return;
+    const args = ["-p", ...createArgs(create, rails)];
+    if (chat.fork !== null) args.push(CHAT_COMMAND.resume, chat.fork);
+    let child: import("node:child_process").ChildProcess;
+    try {
+      // "ask" picks the dashboard's own environment, as a loop orchestrator
+      // runs with its supervisor's; no sandbox is laid over it, as none is
+      // over an orchestrator.
+      child = this.deps.claude(args, create.worktree, "ask", {});
+    } catch (error) {
+      this.withhold(chat, `the chat could not start: ${message(error)}`);
+      return;
+    }
+    this.attach(chat, child, input, this.createTurnTimeoutMs);
+  }
+
+  /** Feed a started turn's `claude` its input, read its output, and bound it by `timeoutMs`. */
+  private attach(chat: ChatRecord, child: import("node:child_process").ChildProcess, input: string, timeoutMs: number): void {
     const { stdin, stdout, stderr } = child;
     if (stdout === null) {
       this.withhold(chat, "the chat has no output to read");
@@ -1498,7 +1690,7 @@ export class ChatSessions {
       chat.deadline = setTimeout(() => {
         if (chat.status === "running") this.withhold(chat, "output withheld: the turn did not finish, and its output could not be vouched for");
       }, this.graceMs);
-    }, draft ? this.draftTimeoutMs : this.turnTimeoutMs);
+    }, timeoutMs);
   }
 
   /**
@@ -1513,6 +1705,7 @@ export class ChatSessions {
    */
   setMode(id: string, mode: ChatMode, why: string, project: string | null = null): ChatView {
     const chat = this.get(id, project);
+    refuseLoopStep(chat, "Switching mode");
     if (chat.status === "withheld") {
       throw new ChatError(409, "ChatWithheld", "this chat's output was withheld; start a new one");
     }
@@ -1533,6 +1726,7 @@ export class ChatSessions {
    */
   beginStop(id: string, project: string | null = null): { key: string; send: boolean } {
     const chat = this.get(id, project);
+    refuseLoopStep(chat, "Stop & fix");
     if (chat.status === "withheld") {
       throw new ChatError(409, "ChatWithheld", "this chat's output was withheld; start a new one");
     }

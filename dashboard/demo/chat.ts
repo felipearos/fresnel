@@ -134,7 +134,7 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
       tail: null,
       evidence: { ticket: target, block: null, journal: null },
     });
-    const started: StartedChat = { id, session: null, source: null, why, outline };
+    const started: StartedChat = { id, session: null, source: null, why, outline, create: null };
     chats.set(id, {
       project: facts.project.id,
       view: {

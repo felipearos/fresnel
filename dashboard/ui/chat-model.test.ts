@@ -40,7 +40,7 @@ const event = (kind: ChatEvent["kind"], text = "", extra: Partial<ChatEvent> = {
 const ready = (overrides: Partial<ChatState> = {}): ChatState => ({
   ...initialChat,
   connection: "open",
-  chat: { id: "c1", session: "abcdef12-3456", source: "iter-20261007T105001.log → supervisor-run.log", why: null, outline: [] },
+  chat: { id: "c1", session: "abcdef12-3456", source: "iter-20261007T105001.log → supervisor-run.log", why: null, outline: [], create: null },
   loop: "remo",
   ticket: 1040,
   status: "idle",

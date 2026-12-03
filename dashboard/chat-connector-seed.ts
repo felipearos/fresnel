@@ -152,6 +152,7 @@ export function buildConnectorSeed(input: ConnectorSeedInput): string {
   return [
     `You are in a FRESH session, in a fresh git worktree of the Fresnel harness at ${worktree}, on branch \`${branch}\`, made from origin/main.`,
     `Work only there. Never touch ${harness}: it is the live checkout the loops and the dashboard run from.`,
+    "Run `bun install --frozen-lockfile` there first: a fresh worktree has no node_modules.",
     "",
     `Your task: write a Custom connector for ${app} that fills the ${title} Slot (\`${slot}\`).`,
     "",

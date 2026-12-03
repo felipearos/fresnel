@@ -502,7 +502,7 @@ export function reduceChat(state: ChatState, action: ChatAction): ChatState {
       const events = merge(state.events, view.events);
       return {
         ...state,
-        chat: { id: view.id, session: view.session, source: view.source, why: view.why, outline: view.outline },
+        chat: { id: view.id, session: view.session, source: view.source, why: view.why, outline: view.outline, create: view.create },
         loop: view.loop,
         ticket: view.ticket,
         mode: view.mode,

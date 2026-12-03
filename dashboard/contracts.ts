@@ -3850,11 +3850,27 @@ export interface StartedChat {
   why: string | null;
   /** What the first turn sends, section by section, for the panel to list before it is sent. */
   outline: SeedOutlineItem[];
+  /** Set on a Create with agent chat (#167); null on a loop's. */
+  create: ChatCreate | null;
+}
+
+/** The Custom connector a Create with agent chat writes (#167), as `chat.ts` keeps it. */
+export interface ChatCreate {
+  app: string;
+  slot: "issue-tracker" | "error-monitoring" | "deploys" | "ci" | "chat" | "secrets" | "code-review";
+  /** The sheet's title: `Create <app> (<Slot title>)`. */
+  title: string;
+  branch: string;
+  worktree: string;
+  /** The lineup's default orchestrator model, or null for the host's `claude` default. */
+  model: string | null;
+  effort: string | null;
 }
 
 /** One section of the first turn's evidence seed, without its text (`chat-seed.ts`'s `seedOutline`). */
 export interface SeedOutlineItem {
-  section: "block" | "stop" | "journal" | "log";
+  /** `connector` is a Create with agent chat's one section (#167). */
+  section: "block" | "stop" | "journal" | "log" | "connector";
   label: string;
   note: string | null;
   found: boolean;

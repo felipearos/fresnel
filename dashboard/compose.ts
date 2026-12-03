@@ -17,6 +17,7 @@ import type { AgentsDeps, RulesPrCache } from "./agents";
 import { createAgentsAdapter } from "./agents-adapter";
 import type { Asset } from "./build";
 import { ChatSessions, createChatRunner } from "./chat";
+import { createConnectorChatAdapter, defaultConnectorRoot } from "./connector-chat-adapter";
 import { createHandbackAdapter } from "./chat-handback-adapter";
 import type { HandbackFactory } from "./chat-routes";
 import type { DashboardConfig } from "./config";
@@ -358,7 +359,16 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   });
   // One chat registry for the whole server: a chat id is only meaningful to
   // the process that minted it, and each chat is stamped with its project.
-  const chats = new ChatSessions(factories.chatRunner({ bunPath: config.bunPath ?? defaultBunPath(), cliDir: config.cliDir }));
+  // A Create with agent chat (#167) also needs a worktree of the harness and
+  // the lineup's default agent: both through the executor, as every CLI is.
+  const connectorChatExecutor = deps.executor(180_000);
+  const connectorChat = createConnectorChatAdapter({ exec: connectorChatExecutor, bunPath: config.bunPath ?? defaultBunPath() });
+  const chats = new ChatSessions({
+    ...factories.chatRunner({ bunPath: config.bunPath ?? defaultBunPath(), cliDir: config.cliDir }),
+    connectorWorktree: connectorChat.worktree,
+    connectorRoot: defaultConnectorRoot(),
+    lineup: (project) => connectorChat.lineup(config.cliDir, project),
+  });
   // No shutdown hook, deliberately: `read-only.test.ts` reserves signalling a
   // process to `interrupt.ts`, and a handler here would be the dashboard
   // acquiring that power for bookkeeping. A chat's children are reaped by
