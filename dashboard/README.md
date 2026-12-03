@@ -603,18 +603,20 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   by Slot, each `connected`, `not-connected` or `unknown`, as whom and, for
   Sentry, `via` the role whose token connects it (`sentinel` or `verifier`), read
   by running `connectors/connectors.ts --json` in the checkout holding the project's
-  config (#159). Local only, since it reads this host's credentials and
+  config (#159). Each Slot carries `several`, true only for chat and
+  notifications, the one Slot that holds more than one Connector (#165). Local only, since it reads this host's credentials and
   sign-ins; a failed or malformed run is a view with no slots and a problem,
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
 - `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
   — `{ connector, token?, org?, project?, host?, retryToken?, channel?, site? }` →
   `ConnectorTestResult`, `ConnectorSaveResult` or `ConnectorRemoveResult`
-  (#160, #162, #163, #164). `connector` is `sentry`, `posthog`, `vercel`,
-  `netlify`, `buildkite` or `slack`; `host` is PostHog's (an EU or self-hosted
-  URL); `retryToken` (Buildkite's optional retry token, ≤ 4096 characters),
-  `channel` (Slack's channel id, ≤ 64) and `site` (Netlify's site id or
-  `*.netlify.app` name, ≤ 128) ride on stdin beside the token, and
+  (#160, #162, #163, #164, #165). `connector` is `sentry`, `posthog`, `vercel`,
+  `netlify`, `buildkite`, `slack` or `discord` (its `token` is the channel
+  webhook URL); `host` is PostHog's (an EU or self-hosted URL); `retryToken`
+  (Buildkite's optional retry token, ≤ 4096 characters), `channel` (Slack's
+  channel id, ≤ 64) and `site` (Netlify's site id or `*.netlify.app` name,
+  ≤ 128) ride on stdin beside the token, and
   every secret sent is redacted from what comes back. Each runs one verb
   of the host connector store, `connectors/store.ts <verb> <connector>
   --project <id>`, the token on stdin and never in argv; `connector` must be
@@ -623,12 +625,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok: false, message }`; no response ever holds the token. Local only.
 - `POST /api/settings/connector` `{ tracker: <block> | null }` or
   `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "none" } }`
-  or `{ slack: boolean }` or `{ qodo: boolean }` or
+  or `{ slack: boolean }` or `{ discord: boolean }` or `{ qodo: boolean }` or
   `{ verifierDeploy: { source: "netlify", site } }`
-  — `ProposeProjectResult` (#161, #162, #164): propose the project's issue tracker
-  (`null` is GitHub issues), secrets manager, Slack plugin (on adds `slack` to
-  `plugins`), Qodo review wait (off writes `qodo.enabled: false`) or the
-  verifier's Netlify deploy source (replaces `verifier.deploy`) as a
+  — `ProposeProjectResult` (#161, #162, #164, #165): propose the project's issue tracker
+  (`null` is GitHub issues), secrets manager, Slack or Discord plugin (on adds
+  `slack` or `discord` to `plugins`), Qodo review wait (off writes
+  `qodo.enabled: false`) or the verifier's Netlify deploy source (replaces
+  `verifier.deploy`) as a
   config PR, exactly one per request (else 400; `from` goes only with a
   tracker or secrets disconnect). Validated by `project-config --set-connector --at
   origin/<baseBranch>` (the edit as JSON on stdin; `secrets.withhold` is

@@ -8,15 +8,20 @@
  * outside service for the project.
  */
 
-/** The Slots, in the order every report lists them. */
+/**
+ * The Slots, in the order every report lists them. `several` says whether
+ * more than one Connector may be on in the Slot at once (ADR 0001): only chat,
+ * since a team can read the same alerts in Slack and Discord together; every
+ * other Slot is read by one Connector, the one the config chooses.
+ */
 export const SLOTS = [
-  { id: "issue-tracker", title: "Issue tracker" },
-  { id: "error-monitoring", title: "Error monitoring" },
-  { id: "deploys", title: "Deploys" },
-  { id: "ci", title: "CI" },
-  { id: "chat", title: "Chat and notifications" },
-  { id: "secrets", title: "Secrets" },
-  { id: "code-review", title: "Code review" },
+  { id: "issue-tracker", title: "Issue tracker", several: false },
+  { id: "error-monitoring", title: "Error monitoring", several: false },
+  { id: "deploys", title: "Deploys", several: false },
+  { id: "ci", title: "CI", several: false },
+  { id: "chat", title: "Chat and notifications", several: true },
+  { id: "secrets", title: "Secrets", several: false },
+  { id: "code-review", title: "Code review", several: false },
 ] as const;
 
 export type SlotId = (typeof SLOTS)[number]["id"];
@@ -38,6 +43,7 @@ export type ConnectorCheck =
   | "buildkite-token"
   | "github-actions-workflows"
   | "slack-settings"
+  | "discord-settings"
   | "dotenv-file"
   | "doppler-login"
   | "qodo-fragment";
@@ -55,6 +61,7 @@ export const CONNECTORS = [
   { id: "buildkite", slot: "ci", name: "Buildkite", builtin: false, check: "buildkite-token" },
   { id: "github-actions", slot: "ci", name: "GitHub Actions", builtin: false, check: "github-actions-workflows" },
   { id: "slack", slot: "chat", name: "Slack", builtin: false, check: "slack-settings" },
+  { id: "discord", slot: "chat", name: "Discord", builtin: false, check: "discord-settings" },
   { id: "dotenv", slot: "secrets", name: "dotenv", builtin: true, check: "dotenv-file" },
   { id: "doppler", slot: "secrets", name: "Doppler", builtin: false, check: "doppler-login" },
   { id: "qodo", slot: "code-review", name: "Qodo", builtin: false, check: "qodo-fragment" },

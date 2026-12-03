@@ -55,6 +55,13 @@ import {
   buildkiteRequest,
   EMPTY_BUILDKITE,
   EMPTY_SLACK,
+  EMPTY_DISCORD,
+  DISCORD_OFF_BODY,
+  DISCORD_ON_BODY,
+  discordProblems,
+  discordRequest,
+  chatDisconnectNotice,
+  chatSettingsFree,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_LOGOUT,
   QODO_OFF_BODY,
@@ -63,8 +70,6 @@ import {
   SLACK_OFF_BODY,
   switchesSentinelOff,
   SLACK_ON_BODY,
-  slackDisconnectNotice,
-  slackSettingsFree,
   slackProblems,
   slackRequest,
   tokenProblems,
@@ -782,6 +787,31 @@ function SlackAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => 
   );
 }
 
+/** Discord: one channel webhook URL, which is both where the loops post and the secret that lets them. */
+function DiscordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="discord"
+      name="Discord"
+      fields={[
+        {
+          key: "token",
+          label: "Webhook URL",
+          hint: `${STORED_HERE} Create it under the channel's Settings → Integrations → Webhooks.`,
+          placeholder: "https://discord.com/api/webhooks/…",
+          type: "password",
+        },
+      ]}
+      empty={EMPTY_DISCORD}
+      problems={discordProblems}
+      request={discordRequest}
+      configBody={DISCORD_ON_BODY}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
 /** GitHub Actions: nothing to paste, it reads through this host's gh login; the panel re-reads the card. */
 function GithubActionsAdd({ detail, onBack, refresh }: { detail: string; onBack: () => void; refresh: () => void }) {
   return (
@@ -848,6 +878,7 @@ const CONFIRM: Record<string, string> = {
   netlify: "Remove the stored Netlify token from this host?",
   buildkite: "Remove the stored Buildkite tokens from this host?",
   slack: "Open the PR switching Slack off? Its stored settings go once the base branch has it off.",
+  discord: "Open the PR switching Discord off? Its stored webhook goes once the base branch has it off.",
   "github-actions": GITHUB_ACTIONS_LOGOUT,
   qodo: "Open the PR turning Qodo's review wait off?",
 };
@@ -867,9 +898,9 @@ const confirmText = (card: AppCard): string =>
  * credential while it is open; only when the base branch already reads no
  * Linear or Jira tracker is the credential removed. Doppler and Qodo: the
  * PR alone, there is no token. Vercel, Netlify and Buildkite: the stored token
- * removed. Slack: the PR switching it off, keeping the stored settings while
- * it is open; only when the base branch already has Slack off are they
- * removed. GitHub Actions: a notice, no request.
+ * removed. Slack and Discord: the PR switching it off, keeping the stored
+ * settings while it is open; only when the base branch already has it off
+ * are they removed. GitHub Actions: a notice, no request.
  */
 function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
   const remove = useCommand("/api/connectors/remove");
@@ -902,15 +933,16 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const removed = await remove.send<ConnectorRemoveResult>({ connector });
     onNotice(tokenRemoveNotice(removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
-  const slack = async () => {
-    const out = await remove.send<ProposeProjectResult>(SLACK_OFF_BODY, {}, CONNECTOR_ROUTE);
+  // Slack and Discord share one plugins switch-off: the PR first, the stored settings only once the base has it off.
+  const chat = async (connector: "slack" | "discord") => {
+    const out = await remove.send<ProposeProjectResult>(connector === "slack" ? SLACK_OFF_BODY : DISCORD_OFF_BODY, {}, CONNECTOR_ROUTE);
     const result = out.ok ? out.value : null;
-    if (!slackSettingsFree(result)) {
-      onNotice(slackDisconnectNotice(result, null, out.ok ? null : noticeText(out.error)));
+    if (!chatSettingsFree(result)) {
+      onNotice(chatDisconnectNotice(card.name, result, null, out.ok ? null : noticeText(out.error)));
       return;
     }
-    const removed = await remove.send<ConnectorRemoveResult>({ connector: "slack" });
-    onNotice(slackDisconnectNotice(result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
+    const removed = await remove.send<ConnectorRemoveResult>({ connector });
+    onNotice(chatDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
   const qodo = async () => {
     const out = await remove.send<ProposeProjectResult>(QODO_OFF_BODY, {}, CONNECTOR_ROUTE);
@@ -922,7 +954,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
     else if (card.id === "vercel" || card.id === "netlify" || card.id === "buildkite") await token(card.id);
-    else if (card.id === "slack") await slack();
+    else if (card.id === "slack" || card.id === "discord") await chat(card.id);
     else if (card.id === "qodo") await qodo();
     else if (card.id === "github-actions") onNotice(GITHUB_ACTIONS_DISCONNECT_NOTICE);
     setConfirming(false);
@@ -1038,6 +1070,8 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
           <BuildkiteAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "slack" ? (
           <SlackAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "discord" ? (
+          <DiscordAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "github-actions" ? (
           <GithubActionsAdd detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
         ) : adding?.id === "qodo" ? (

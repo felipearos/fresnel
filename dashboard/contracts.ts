@@ -2620,6 +2620,8 @@ export interface ConnectorView {
 export interface ConnectorSlotView {
   id: string;
   title: string;
+  /** Whether more than one Connector may be on in the Slot at once: only chat (Slack and Discord together), ADR 0001. */
+  several: boolean;
   connectors: ConnectorView[];
 }
 
@@ -2658,7 +2660,7 @@ export const NO_VERIFIER = "the project has no verifier";
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
-export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "netlify", "buildkite", "slack"] as const;
+export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "netlify", "buildkite", "slack", "discord"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /**
@@ -2666,7 +2668,7 @@ export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
  * on stdin, never argv. `org`/`project` are Sentry's (`project` and `host`
  * PostHog's, #163), `retryToken` Buildkite's optional second token (a secret
  * like `token`), `channel` Slack's, `site` Netlify's (its site id or
- * `*.netlify.app` name).
+ * `*.netlify.app` name). Discord sends only `token`, its webhook URL.
  */
 export interface ConnectorTokenRequest {
   token: string;
@@ -3761,10 +3763,10 @@ export const NOTHING_TO_CHANGE = "nothing to change";
 
 /**
  * `POST /api/settings/connector` (#161, #162): the project's issue tracker,
- * its secrets manager, its Slack notifications (the `plugins` list) or its
- * Qodo review wait (`qodo.enabled`), set on the base branch's
- * `.ralph/config.json` as a PR. Exactly one of the four per edit; `slack` and
- * `qodo` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
+ * its secrets manager, its Slack or Discord notifications (the `plugins`
+ * list) or its Qodo review wait (`qodo.enabled`), set on the base branch's
+ * `.ralph/config.json` as a PR. Exactly one of the five per edit; `slack`,
+ * `discord` and `qodo` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
  * issues; an object is the whole block, as the setup form's `trackerBlock`
  * writes it. `secrets` names the runner and its own keys; the config's
  * `withhold` list is carried over by `project-config`, never sent. Its result
@@ -3779,6 +3781,7 @@ export type ConnectorConfigEdit =
   | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } }
   | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" }
   | { slack: boolean }
+  | { discord: boolean }
   | { qodo: boolean }
   | { verifierDeploy: { source: "netlify"; site: string } };
 

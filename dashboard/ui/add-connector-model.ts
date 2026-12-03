@@ -148,7 +148,8 @@ export function disconnectable(connector: { id: string; builtin: boolean; state:
   // A token stored on this host but read by nothing (not chosen, or refused) keeps its Disconnect, or it could never be removed.
   const stored = connector.state === "connected" || connector.stored === true;
   // A chosen Slack whose settings are missing is still listed under plugins: the PR switching it off is the way back.
-  if (connector.id === "slack") return chosen(connector) || stored;
+  // Discord rides the same plugins switch, so it keeps the same way back.
+  if (connector.id === "slack" || connector.id === "discord") return chosen(connector) || stored;
   // PostHog: the sentinel's connected key, and also one stored after the sentinel stopped reading it.
   if (connector.id === "vercel" || connector.id === "netlify" || connector.id === "buildkite" || connector.id === "posthog") return stored;
   if (panel(connector.id)) return connector.state === "connected";
@@ -176,11 +177,35 @@ export function trackerSwitchHold(id: string, view: ConnectorsView): string | nu
   return null;
 }
 
+/**
+ * Why a Connector cannot be added while another in its Slot is connected: a
+ * Slot holds one Connector (ADR 0001), so a second error reporter, CI or
+ * deploy reader would be stored for nothing the loops read, or replace the
+ * one they read now. Only a Slot with `several` (chat: Slack and Discord
+ * together) takes more than one. Builtins never hold nor are held: they are
+ * always there and connect nothing. Null when nothing stands in the way.
+ */
+export function slotHold(id: string, view: ConnectorsView): string | null {
+  const slot = view.slots.find((candidate) => candidate.connectors.some((connector) => connector.id === id));
+  if (slot === undefined || slot.several) return null;
+  const self = slot.connectors.find((connector) => connector.id === id);
+  if (self === undefined || self.builtin || self.state === "connected") return null;
+  // A Sentry the verifier alone reads (its deploy check) does not fill the
+  // error-monitoring Slot the sentinel reads, so it holds no reporter back.
+  // A panel Connector (GitHub Actions) reads as connected from the host's gh
+  // login and any workflow file, and its Disconnect changes nothing: letting
+  // it hold Buildkite would leave a hold the operator could never clear.
+  const other = slot.connectors.find(
+    (connector) => connector.id !== id && !connector.builtin && !panel(connector.id) && connector.state === "connected" && connector.via !== "verifier",
+  );
+  return other === undefined ? null : `Disconnect ${other.name} first: the ${slot.title} Slot holds one Connector`;
+}
+
 /** Every Connector in the view as a card, in the view's order. */
 export function appCards(view: ConnectorsView): AppCard[] {
   return view.slots.flatMap((slot) =>
     slot.connectors.map((connector): AppCard => {
-      const hold = connector.state === "connected" ? null : trackerSwitchHold(connector.id, view);
+      const hold = connector.state === "connected" ? null : (trackerSwitchHold(connector.id, view) ?? slotHold(connector.id, view));
       const action = cardAction(connector);
       return {
         id: connector.id,
@@ -585,11 +610,37 @@ export function slackRequest(form: SlackForm): { connector: "slack"; token: stri
   return { connector: "slack", token: form.token.trim(), channel: form.channel.trim() };
 }
 
+export interface DiscordForm {
+  token: string;
+}
+
+export const EMPTY_DISCORD: DiscordForm = { token: "" };
+
 /**
- * What follows a Vercel, Netlify, Buildkite or Slack save: a refusal to show,
- * the token stored and nothing more to do, or the config PR still to open
- * (Slack when the config does not list it under plugins yet, Netlify when the
- * verifier does not read that site yet).
+ * A Discord channel webhook: Discord's own hosts (and its ptb/canary
+ * clients'), so a pasted channel link or another site's URL is caught here
+ * before the test posts anywhere.
+ */
+const DISCORD_WEBHOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\//;
+
+export function discordProblems(form: DiscordForm): Partial<Record<keyof DiscordForm, string>> {
+  const url = form.token.trim();
+  if (url === "") return { token: "Paste the Discord channel webhook URL." };
+  if (!DISCORD_WEBHOOK.test(url)) return { token: "Use the channel webhook URL (https://discord.com/api/webhooks/…)." };
+  return {};
+}
+
+/** Discord's test and save body; null while the webhook URL has a problem. */
+export function discordRequest(form: DiscordForm): { connector: "discord"; token: string } | null {
+  if (Object.keys(discordProblems(form)).length > 0) return null;
+  return { connector: "discord", token: form.token.trim() };
+}
+
+/**
+ * What follows a Vercel, Netlify, Buildkite, Slack or Discord save: a refusal
+ * to show, the token stored and nothing more to do, or the config PR still to
+ * open (Slack and Discord when the config does not list it under plugins yet,
+ * Netlify when the verifier does not read that site yet).
  */
 export function afterTokenSave(name: string, result: ConnectorSaveResult): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
@@ -597,9 +648,11 @@ export function afterTokenSave(name: string, result: ConnectorSaveResult): After
   return { kind: "open-pr" };
 }
 
-/** The connector route's bodies switching Slack or Qodo on or off in the project config. */
+/** The connector route's bodies switching Slack, Discord or Qodo on or off in the project config. */
 export const SLACK_ON_BODY = { slack: true } as const;
 export const SLACK_OFF_BODY = { slack: false } as const;
+export const DISCORD_ON_BODY = { discord: true } as const;
+export const DISCORD_OFF_BODY = { discord: false } as const;
 export const QODO_ON_BODY = { qodo: true } as const;
 export const QODO_OFF_BODY = { qodo: false } as const;
 
@@ -616,36 +669,39 @@ export function tokenRemoveNotice(removal: ConnectorRemoveResult | null, failure
 }
 
 /**
- * Whether Slack's stored settings may go now: only when the base branch
- * already has Slack off (the PR switching it off was refused as nothing to
- * change). While that PR is open, or merged but the loops not restarted, a
- * running loop still notifies through them, so an opened or reused PR keeps
- * them, the way `trackerCredentialFree` keeps a tracker's credential. This
- * judges from the PR alone: the store's remove re-checks the project's
- * checkout and refuses while it still lists slack in `plugins` (base branch
- * not yet pulled there), which `slackDisconnectNotice` shows as a bad notice.
+ * Whether a chat plugin's (Slack's, Discord's) stored settings may go now:
+ * only when the base branch already has it off (the PR switching it off was
+ * refused as nothing to change). While that PR is open, or merged but the
+ * loops not restarted, a running loop still notifies through them, so an
+ * opened or reused PR keeps them, the way `trackerCredentialFree` keeps a
+ * tracker's credential. This judges from the PR alone: the store's remove
+ * re-checks the project's checkout and refuses while it still lists the
+ * plugin in `plugins` (base branch not yet pulled there), which
+ * `chatDisconnectNotice` shows as a bad notice.
  */
-export const slackSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
+export const chatSettingsFree = (result: ProposeProjectResult | null): boolean => trackerCredentialFree(result);
+export const slackSettingsFree = chatSettingsFree;
+export const discordSettingsFree = chatSettingsFree;
 
 /**
- * What a Slack disconnect says: the PR switching it off, which keeps the
- * stored settings until it merges, or, when the base branch already has it
- * off, what became of the settings; else why nothing changed.
+ * What a chat plugin's disconnect says, by its name: the PR switching it off,
+ * which keeps the stored settings until it merges, or, when the base branch
+ * already has it off, what became of the settings; else why nothing changed.
  */
-export function slackDisconnectNotice(result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
+export function chatDisconnectNotice(name: string, result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice {
   const kept = "so the stored settings are kept.";
   const stays = "The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.";
-  if (result === null) return { tone: "bad", text: `The PR switching Slack off could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
+  if (result === null) return { tone: "bad", text: `The PR switching ${name} off could not be opened (${failure ?? "the server answered nothing"}), ${kept}` };
   switch (result.outcome) {
     case "proposed":
-      return { tone: "warn", text: `Opened the PR switching Slack off. ${stays}`, url: result.pr.url };
+      return { tone: "warn", text: `Opened the PR switching ${name} off. ${stays}`, url: result.pr.url };
     case "reused":
-      return { tone: "warn", text: `The PR switching Slack off is already open. ${stays}`, url: result.pr.url };
+      return { tone: "warn", text: `The PR switching ${name} off is already open. ${stays}`, url: result.pr.url };
     case "pr-failed":
-      return { tone: "warn", text: `The branch may be pushed, but the PR switching Slack off was not opened (${result.why}), ${kept}` };
+      return { tone: "warn", text: `The branch may be pushed, but the PR switching ${name} off was not opened (${result.why}), ${kept}` };
     case "refused": {
-      if (!slackSettingsFree(result)) return { tone: "bad", text: `The PR switching Slack off was refused (${result.why}), ${kept}` };
-      const lead = "Slack is already off in the project config.";
+      if (!chatSettingsFree(result)) return { tone: "bad", text: `The PR switching ${name} off was refused (${result.why}), ${kept}` };
+      const lead = `${name} is already off in the project config.`;
       if (removal === null || !("removed" in removal)) {
         const why = removal !== null && "message" in removal ? removal.message : (failure ?? "the server answered nothing");
         return { tone: "bad", text: `${lead} The stored settings were not removed: ${why}` };
@@ -654,6 +710,14 @@ export function slackDisconnectNotice(result: ProposeProjectResult | null, remov
     }
   }
 }
+
+/** What a Slack disconnect says (`chatDisconnectNotice` by Slack's name). */
+export const slackDisconnectNotice = (result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice =>
+  chatDisconnectNotice("Slack", result, removal, failure);
+
+/** What a Discord disconnect says (`chatDisconnectNotice` by Discord's name). */
+export const discordDisconnectNotice = (result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice =>
+  chatDisconnectNotice("Discord", result, removal, failure);
 
 /** What a Qodo disconnect says: the PR alone, there is no token. */
 export function qodoDisconnectNotice(result: ProposeProjectResult | null, failure: string | null = null): SaveNotice {

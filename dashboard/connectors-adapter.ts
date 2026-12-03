@@ -127,7 +127,9 @@ function slot(value: unknown, problems: string[]): ConnectorSlotView | null {
       else connectors.push(narrowed);
     }
   }
-  return { id, title: text(value.title) ?? id, connectors };
+  // Anything but a literal true reads as one-at-a-time: a report from before
+  // the field (or a malformed one) must not offer a second chat Connector.
+  return { id, title: text(value.title) ?? id, several: value.several === true, connectors };
 }
 
 /** Narrow `connectors.ts --json`; anything off-shape is a problem, never a throw. */

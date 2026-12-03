@@ -130,12 +130,13 @@ reach. The Connectors page changes them through `--set-connector` instead
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
 `file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
 sets `withhold` itself is refused); `null` removes
-the tracker block. It also takes `{ "slack": true | false }`, which adds or
-removes `"slack"` in `plugins`, and `{ "qodo": true | false }`, which removes
-the `qodo` block or writes `{ "enabled": false }` (#162), and `{
-"verifierDeploy": { "source": "netlify", "site": "…" } }`, which replaces
-`verifier.deploy` whole and is refused for a project with no `verifier`
-block (#164). It too lands only as a config PR a person merges.
+the tracker block. It also takes `{ "slack": true | false }` and `{
+"discord": true | false }` (#165), which add or remove that name in
+`plugins`, `{ "qodo": true | false }`, which removes the `qodo` block or
+writes `{ "enabled": false }` (#162), and `{ "verifierDeploy": { "source":
+"netlify", "site": "…" } }`, which replaces `verifier.deploy` whole and is
+refused for a project with no `verifier` block (#164). It too lands only as a
+config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
@@ -2713,6 +2714,7 @@ bun ~/ralph/connectors/store.ts test|save vercel --project <id>     # {"token"}
 bun ~/ralph/connectors/store.ts test|save netlify --project <id>    # {"token","site"?}
 bun ~/ralph/connectors/store.ts test|save buildkite --project <id>  # {"token","retryToken"?}
 bun ~/ralph/connectors/store.ts test|save slack --project <id>      # {"token","channel"}
+bun ~/ralph/connectors/store.ts test|save discord --project <id>    # {"token"}: the channel webhook URL
 bun ~/ralph/connectors/store.ts remove <connector> --project <id>
 ```
 
@@ -2724,8 +2726,9 @@ file is refused). Each stored field stands in for one role secret: Sentry's
 `RALPH_SENTINEL_POSTHOG_TOKEN` (#163), Vercel's for the verifier's
 Vercel token, Netlify's for the verifier's Netlify token (#164),
 Buildkite's `token` and `retryToken` for
-`RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, and Slack's
-for `RALPH_SLACK_BOT_TOKEN` (#162). `connectors/store.ts` tests each before
+`RALPH_BUILDKITE_READ_TOKEN` and `RALPH_BUILDKITE_RETRY_TOKEN`, Slack's
+for `RALPH_SLACK_BOT_TOKEN` (#162), and Discord's webhook URL, its `token`,
+for `RALPH_DISCORD_WEBHOOK_URL` (#165). `connectors/store.ts` tests each before
 `save` keeps it: Sentry and PostHog with the sentinel's own check (refusing
 one that can write), Vercel against the verifier's Vercel project (refused when the
 verifier does not read Vercel), Netlify against the site it is given, else
@@ -2738,7 +2741,8 @@ refuses or that has the wrong scopes is dropped with a note, not a refusal;
 one whose check fails on an outage, a timeout or a 5xx is kept with a note; a
 pasted one is refused), Slack with `auth.test` (refused when its
 `x-oauth-scopes` header has neither `chat:write` nor a legacy bot token's
-`bot`) and a channel id. It prints one
+`bot`) and a channel id, Discord by the webhook's URL shape and a GET of
+the webhook, which reads it without posting. It prints one
 JSON line and never prints a token. When a loop starts,
 `secrets/read.ts` hands the stored token over only when the secrets manager
 answers that it has no entry: a manager entry wins, and an unreadable manager
@@ -2798,7 +2802,13 @@ settings while the loops may still read them: a Disconnect once the base
 branch has Slack off removes them, and `connectors/store.ts remove slack`
 refuses while the project's checkout still lists `slack` in `plugins` (or
 its config cannot be read), saying to pull the base branch and restart the
-loops first. Buildkite's Add waits for a required
+loops first. Discord (#165) does the same with one field, the channel's
+webhook URL, adding `discord` to `plugins`. Each Slot holds one Connector,
+except chat and notifications (ADR 0001): Slack and Discord can be on
+together, and each alert goes to both. In any other Slot, a card's Add waits
+while another non-builtin Connector there is connected and names it to
+disconnect first (a Sentry only the verifier reads holds nothing back), and
+`connectors.ts --json` marks each Slot `several: true | false`. Buildkite's Add waits for a required
 `buildkite/<pipeline>` check, and a token stored but no longer read keeps
 its Disconnect. Qodo is a switch: Connect and Disconnect open
 the PR writing `"qodo": { "enabled": false }` or taking it out (an absent
@@ -4104,6 +4114,18 @@ creates the store record, so a dashboard save that landed meanwhile wins), while
 `status` hook the dashboard runs reads it in place. A `RALPH_SLACK_BOT_TOKEN`
 from the secrets manager wins over the stored token; an alert of a kind the
 settings do not post is dropped before the secrets manager is asked.
+
+The `discord` plugin (#165) posts the same alerts, in the same words, to a
+Discord channel webhook: its settings are
+`~/.config/ralph/connectors/<project id>/discord.json` (mode 0600), with
+`token` (the webhook URL, which is the secret) and optionally `kinds` and a
+`template` over the same placeholders (the default writes the PR as a
+Markdown link wrapped in `<…>`, so Discord shows no preview); mentions in
+the text never ping. The Add connector modal writes it and opens the PR adding
+`discord` to `plugins`. A `RALPH_DISCORD_WEBHOOK_URL` from the secrets manager
+wins over the stored URL. With `slack` and `discord` both listed, each alert
+is offered to both; one failing is that plugin's health, never the other's
+post or the loop.
 
 ```bash
 bun ~/ralph/plugins/plugins.ts status        # which plugins are on, their health and panel lines
