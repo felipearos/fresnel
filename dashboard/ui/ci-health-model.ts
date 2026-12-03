@@ -25,12 +25,13 @@ import {
 } from "../contracts";
 
 /**
- * How many case rows the flake table draws.
+ * How many case rows a page of the flake table draws.
  *
- * Only `cases` is capped. The incidents, the parked tickets and the reverts
+ * Only `cases` is paged. The incidents, the parked tickets and the reverts
  * are each bounded by their nature — a project with twelve open infra
  * incidents has one problem, not twelve — and a hidden incident would be the
- * one row worth seeing.
+ * one row worth seeing. Every case stays reachable: the table pages and
+ * filters them rather than cutting the list.
  */
 export const CASE_ROW_LIMIT = 12;
 
@@ -55,8 +56,6 @@ export interface CiHealthPanelView {
   readAt: string | null;
   /** One row per ci-doctor on the roster, in roster order. */
   doctors: CiHealthDoctorRow[];
-  /** Cases past `CASE_ROW_LIMIT`, so a truncated table says so. */
-  moreCases: number;
 }
 
 /**
@@ -77,11 +76,10 @@ export function ciHealthPanel(data: Dashboard): CiHealthPanelView | null {
   const read = data.ciHealth ?? null;
   const health = read?.view ?? null;
   return {
-    health: health === null ? null : { ...health, cases: health.cases.slice(0, CASE_ROW_LIMIT) },
+    health,
     problem: read === null ? "the adapter supplied no CI health read" : read.problem,
     readAt: read?.readAt ?? null,
     doctors: rows.map((entry) => ({ loop: entry.loop, case: entry.case })),
-    moreCases: health === null ? 0 : Math.max(0, health.cases.length - CASE_ROW_LIMIT),
   };
 }
 
@@ -575,8 +573,8 @@ export function ciStrip(health: CiHealthView, nowMs: number): CiStripTile[] {
  *
  * A zero part is dropped rather than printed: `0 incidents` beside a list of
  * flakes is a figure to read past, and the card only lists what is there.
- * `cases` is the whole count, the rows past `CASE_ROW_LIMIT` included, so the
- * summary agrees with the table's `+N more` rather than with what fits.
+ * `cases` is the whole count, every page of the table included, so the
+ * summary agrees with the pager rather than with what one page shows.
  */
 export function attentionSummary(counts: { incidents: number; cases: number; parked: number }): string | null {
   const parts = [

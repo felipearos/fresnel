@@ -1481,7 +1481,13 @@ them, and refuses the writes.
   raised yet), `unreadable`, or `no-checkout`. Always a 200 for a roster loop.
 - `GET /api/notifications` — every loop's feed, `recent` (the newest 50 across
   them) and the total `unread`. The overview draws it as the **Notifications**
-  panel.
+  panel. With `?offset=&limit=` (limit at most 100), plus any of `unread=1`,
+  `loop`, `kind` and `q` (words matched in the subject, body, kind, loop and
+  ticket), `recent` is that page of the filtered alerts instead, and `page`
+  says where it sits: `total` matching, `all` and `unread` over every alert
+  the feeds hold, and the `loops` and `kinds` among them for the filter bar.
+  The panel asks for 15 at a time; a server that leaves `page` out (the demo,
+  the remote snapshot) gets filtered and paged on the page itself.
 - `POST /api/notifications/read` — `{ "loop": "ralph", "through": "<ISO time>" }`:
   every alert of that loop at or before `through` is read. The page sends the
   newest unread alert's time, so one raised meanwhile stays unread. The mark is

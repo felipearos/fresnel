@@ -46,6 +46,11 @@ import {
   droppedTip,
   droppedWord,
   drawnIssues,
+  filterTree,
+  matchCount,
+  rootIndexOf,
+  STANDALONE_PER_PAGE,
+  standaloneRoots,
   forPerson,
   forYouRows,
   inFlightTip,
@@ -53,7 +58,12 @@ import {
   since,
   staleNote,
   stuckTip,
+  treeNumbers,
+  TREE_SHOWS,
+  type TreeShow,
 } from "./backlog-model";
+import { matchesQuery, pageOf, paginate } from "./pager-model";
+import { FilterChips, Pager, SearchBox } from "./pager";
 
 /* ------------------------------------------------------------- primitives */
 
@@ -982,17 +992,20 @@ const countNodes = (nodes: FrontierTreeNode[]): number =>
 
 function TreeGroupView({
   group,
+  whole = group,
   repoUrl,
   reasons,
   dropped,
 }: {
   group: FrontierTreeGroup;
+  /** The group before the filter cut it, for its counts. */
+  whole?: FrontierTreeGroup;
   repoUrl: string | null;
   reasons: Map<number, StuckReason>;
   dropped: Map<number, FrontierDroppedReference[]>;
 }) {
   const { nowMs } = useContext(Clock);
-  const open = countNodes(group.roots);
+  const open = countNodes(whole.roots);
   const done = group.total - open;
   const heading = group.spec ? (group.spec.title ?? `#${group.spec.number}`) : (group.roots[0]?.title ?? "standalone");
   const notes: string[] = [];
@@ -1055,19 +1068,90 @@ function TreeGroupView({
   );
 }
 
-function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | null; id: string }) {
+/** Finished specs a page of their folded section draws. */
+const FINISHED_PER_PAGE = 15;
+
+const SHOW_LABEL: Record<TreeShow, string> = { open: "Open", blocked: "Blocked", you: "For you", all: "All" };
+
+function Tree({
+  view,
+  repoUrl,
+  id,
+  show,
+  onShow,
+  query,
+  onQuery,
+  standaloneAt,
+  onStandaloneAt,
+}: {
+  view: FrontierView;
+  repoUrl: string | null;
+  id: string;
+  show: TreeShow;
+  onShow: (show: TreeShow) => void;
+  query: string;
+  onQuery: (query: string) => void;
+  /** The standalone list's page, held by the panel so a jump to a ticket can turn it. */
+  standaloneAt: number;
+  onStandaloneAt: (page: number) => void;
+}) {
   const reasons = stuckReasonsByNumber(view);
   const dropped = droppedByNumber(view);
-  const live = view.tree.filter((group) => !group.complete && group.spec !== null);
-  const finished = view.tree.filter((group) => group.complete);
+  const [finishedAt, setFinishedAt] = useState(0);
+  const open = view.tree.filter((group) => !group.complete);
+  const shown = filterTree(open, query, show);
+  const live = shown.filter((group) => group.spec !== null);
+  // The spec's own counts read off the unfiltered group, so "42 tickets, 30
+  // done" does not shrink when the filter hides the closed ones.
+  const whole = new Map(open.filter((group) => group.spec !== null).map((group) => [group.spec!.number, group]));
+  // Finished specs are closed by definition: only the text narrows them.
+  const finished = filterTree(
+    view.tree.filter((group) => group.complete),
+    query,
+    "all",
+  ).concat(
+    query.trim() === ""
+      ? []
+      : view.tree.filter(
+          (group) =>
+            group.complete &&
+            group.roots.length === 0 &&
+            group.spec !== null &&
+            matchesQuery(query, group.spec.number, group.spec.title),
+        ),
+  );
+  const finishedPage = paginate(finished, finishedAt, FINISHED_PER_PAGE);
   // A parentless ticket is its own group in the script; on a page, a row each
   // under one heading reads better than a heading each.
-  const standalone = view.tree
-    .filter((group) => !group.complete && group.spec === null)
-    .flatMap((group) => group.roots);
+  const standalone = standaloneRoots(shown);
+  // Nest before paging, so a held ticket stays under its holder at a page break.
+  const standalonePage = paginate(nestHeld(standalone), standaloneAt, STANDALONE_PER_PAGE);
+  const counts = (value: TreeShow) => matchCount(open, query, value);
   if (view.tree.length === 0) return <Quiet>No specs or tickets to draw.</Quiet>;
+  const nothing = live.length === 0 && standalone.length === 0;
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <FilterChips
+          label="Show tickets"
+          value={show}
+          onChange={(next) => {
+            onShow(next);
+            onStandaloneAt(0);
+          }}
+          options={TREE_SHOWS.map((value) => ({ value, label: SHOW_LABEL[value], count: counts(value) }))}
+        />
+        <SearchBox
+          value={query}
+          onChange={(next) => {
+            onQuery(next);
+            setFinishedAt(0);
+            onStandaloneAt(0);
+          }}
+          placeholder="#number or title"
+          label="Search the backlog"
+        />
+      </div>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <GitMerge className="size-3 text-status-done" aria-hidden />
@@ -1087,9 +1171,31 @@ function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | nul
         ))}
       </p>
       <div id={id} className="rounded-xl border">
+        {nothing && (
+          <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+            No open ticket matches.{" "}
+            <button
+              type="button"
+              className="underline underline-offset-2 hover:text-foreground"
+              onClick={() => {
+                onShow("all");
+                onQuery("");
+              }}
+            >
+              Show everything
+            </button>
+          </p>
+        )}
         <ul className="divide-y">
           {live.map((group) => (
-            <TreeGroupView key={group.spec!.number} group={group} repoUrl={repoUrl} reasons={reasons} dropped={dropped} />
+            <TreeGroupView
+              key={group.spec!.number}
+              group={group}
+              whole={whole.get(group.spec!.number)}
+              repoUrl={repoUrl}
+              reasons={reasons}
+              dropped={dropped}
+            />
           ))}
           {standalone.length > 0 && (
             <li className="py-1.5">
@@ -1100,7 +1206,7 @@ function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | nul
                 </span>
               </p>
               <ul className="mt-0.5">
-                {nestHeld(standalone).map((node, index, drawn) => (
+                {standalonePage.rows.map((node, index, drawn) => (
                   <TreeRow
                     key={node.number}
                     node={node}
@@ -1112,6 +1218,7 @@ function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | nul
                   />
                 ))}
               </ul>
+              <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5" />
             </li>
           )}
         </ul>
@@ -1119,10 +1226,18 @@ function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | nul
       {finished.length > 0 && (
         <Section title="Finished specs" detail="every child has closed" count={finished.length}>
           <ul className="divide-y">
-            {finished.map((group) => (
-              <TreeGroupView key={group.spec?.number ?? "solo"} group={group} repoUrl={repoUrl} reasons={reasons} dropped={dropped} />
+            {finishedPage.rows.map((group) => (
+              <TreeGroupView
+                key={group.spec?.number ?? "solo"}
+                group={group}
+                whole={view.tree.find((full) => full.complete && full.spec?.number === group.spec?.number)}
+                repoUrl={repoUrl}
+                reasons={reasons}
+                dropped={dropped}
+              />
             ))}
           </ul>
+          <Pager page={finishedPage} onPage={setFinishedAt} noun="specs" className="border-t px-4 py-2" />
         </Section>
       )}
     </div>
@@ -1130,27 +1245,16 @@ function Tree({ view, repoUrl, id }: { view: FrontierView; repoUrl: string | nul
 }
 
 function ViewToggle({ mode, onChange }: { mode: "tree" | "buckets"; onChange: (mode: "tree" | "buckets") => void }) {
-  const button = (value: "tree" | "buckets", label: string) => (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={() => onChange(value)}
-      aria-pressed={mode === value}
-      className={cn(
-        "h-auto rounded-md border-0 px-2.5 py-1 font-normal tracking-normal normal-case transition-colors",
-        mode === value
-          ? "bg-muted font-medium hover:bg-muted dark:hover:bg-muted"
-          : "text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent",
-      )}
-    >
-      {label}
-    </Button>
-  );
   return (
-    <div className="inline-flex items-center gap-0.5 rounded-lg border p-0.5">
-      {button("tree", "By spec")}
-      {button("buckets", "By state")}
-    </div>
+    <FilterChips
+      label="Group by"
+      value={mode}
+      onChange={onChange}
+      options={[
+        { value: "tree", label: "By spec" },
+        { value: "buckets", label: "By state" },
+      ]}
+    />
   );
 }
 
@@ -1220,6 +1324,26 @@ export function Backlog({
     setJump(target);
   };
   const toPanel = (target: string) => () => setJump(target);
+  // What the By spec tree draws: closed tickets hidden by default, since they
+  // are most of a long-running spec's rows. The choice is remembered.
+  const [show, setShow] = useState<TreeShow>(() => {
+    try {
+      const saved = localStorage.getItem("ralph.backlog.show");
+      return TREE_SHOWS.includes(saved as TreeShow) ? (saved as TreeShow) : "open";
+    } catch {
+      return "open";
+    }
+  });
+  const chooseShow = (next: TreeShow) => {
+    setShow(next);
+    try {
+      localStorage.setItem("ralph.backlog.show", next);
+    } catch {
+      // A blocked store only loses the remembered filter.
+    }
+  };
+  const [query, setQuery] = useState("");
+  const [standaloneAt, setStandaloneAt] = useState(0);
   // A blocker's number jumps to its row, which only the tree draws: from the
   // By state view it switches to the tree and scrolls once it has drawn.
   const drawn = view === null ? new Set<number>() : drawnIssues(view);
@@ -1227,6 +1351,19 @@ export function Backlog({
   clock.drawn = drawn;
   clock.showIssue = (issue) => {
     if (mode !== "tree") choose("tree");
+    if (view !== null) {
+      const open = view.tree.filter((group) => !group.complete);
+      let cut = filterTree(open, query, show);
+      // A row the filter hides cannot be scrolled to: clear the filter for it.
+      if (!treeNumbers(cut).has(issue)) {
+        setShow("all");
+        setQuery("");
+        cut = open;
+      }
+      // Nor can a row on another page of the standalone list: turn to its page.
+      const at = rootIndexOf(nestHeld(standaloneRoots(cut)), issue);
+      if (at >= 0) setStandaloneAt(pageOf(at, STANDALONE_PER_PAGE));
+    }
     setShowing(issue);
   };
   useEffect(() => {
@@ -1338,7 +1475,17 @@ export function Backlog({
             )}
 
             {mode === "tree" ? (
-              <Tree view={view} repoUrl={repoUrl} id={anchor("tree")} />
+              <Tree
+                view={view}
+                repoUrl={repoUrl}
+                id={anchor("tree")}
+                show={show}
+                onShow={chooseShow}
+                query={query}
+                onQuery={setQuery}
+                standaloneAt={standaloneAt}
+                onStandaloneAt={setStandaloneAt}
+              />
             ) : (
               <div className="space-y-3">
                 <Section id={anchor("ready")} title="Ready now" detail="one agent per group, in parallel" count={readyCount} open>

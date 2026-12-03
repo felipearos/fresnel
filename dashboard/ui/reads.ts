@@ -6,6 +6,7 @@
  * a DOM. Pure: the caller hands in the project (and whether this is the remote
  * page), so nothing here touches `window` or `document`.
  */
+import { alertQueryString, type AlertPageQuery } from "../alert-filter";
 import type {
   AgentsView,
   BridgeStatusView,
@@ -224,8 +225,14 @@ export function loopControlRead(project: string | null, loop: string): ReadTarge
   return polled(scoped(project, `/api/loops/${encodeURIComponent(loop)}/control`));
 }
 
-export function notificationsRead(project: string | null): ReadTarget<NotificationsView> {
-  return polled(scoped(project, "/api/notifications"));
+/**
+ * The merged feed. With a page query the server pages and filters every
+ * loop's alerts (`page` in its answer); a server that does not page ignores
+ * the query and answers the newest alerts, which the page then filters itself.
+ */
+export function notificationsRead(project: string | null, query: AlertPageQuery | null = null): ReadTarget<NotificationsView> {
+  const path = scoped(project, "/api/notifications");
+  return polled(query === null ? path : `${path}?${alertQueryString(query)}`);
 }
 
 export function loopNotificationsRead(project: string | null, loop: string): ReadTarget<NotificationFeed> {

@@ -10,6 +10,7 @@
  * per-loop fallback, the setup defaults): a prefetch has no data to read it
  * from. Nothing behind a click either (a sheet, a dialog, a tab).
  */
+import { FIRST_ALERT_PAGE } from "./feed-model";
 import type { Screen } from "./route-tree";
 import {
   agentsRead,
@@ -74,7 +75,7 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
       // The CI health and the learnings the overview leaves out (#67).
       return [fullDashboardRead(project)];
     case "notifications":
-      return [notificationsRead(project)];
+      return [notificationsRead(project, FIRST_ALERT_PAGE)];
     case "usage":
       return [usageRead(project)];
     case "evals":

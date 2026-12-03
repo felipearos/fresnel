@@ -7,13 +7,16 @@
  * draws. Every decision it makes is in `ci-health-model.ts`; this file only
  * draws.
  */
-import type { CiCaseView, CiParkedView, Dashboard } from "../contracts";
+import { useState } from "react";
+
+import type { CiCaseKind, CiCaseView, CiParkedView, Dashboard } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import {
   anyWaits,
+  CASE_ROW_LIMIT,
   attentionSummary,
   caseTone,
   caseWord,
@@ -32,6 +35,8 @@ import {
   type CiTrendView,
 } from "./ci-health-model";
 import { IssueLink, PullLink, Quiet } from "./label";
+import { matchesQuery, paginate } from "./pager-model";
+import { FilterChips, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
 
 const TONE_TEXT = {
@@ -103,9 +108,56 @@ const PILL = "rounded-full border px-2 py-0.5 text-[10px] font-medium normal-cas
  * `caseTone` makes it the row an operator must act on whatever else it cost,
  * and a tinted number in the middle of a row is easy to read past.
  */
-function Cases({ cases, more, repoUrl }: { cases: CiCaseView[]; more: number; repoUrl: string | null }) {
+function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null }) {
+  const [kind, setKind] = useState<CiCaseKind | "all">("all");
+  const [query, setQuery] = useState("");
+  const [at, setAt] = useState(0);
+  const kinds = [...new Set(cases.map((entry) => entry.kind))];
+  const matching = cases.filter(
+    (entry) =>
+      (kind === "all" || entry.kind === kind) &&
+      matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
+  );
+  const shown = paginate(matching, at, CASE_ROW_LIMIT);
+  // A control stays while its filter is on, so a refresh that shrinks the
+  // list never hides the way to clear it.
+  const long = cases.length > CASE_ROW_LIMIT || query !== "";
+  const kindChips = kinds.length > 1 || kind !== "all";
   return (
     <>
+      {(long || kindChips) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          {kindChips && (
+            <FilterChips
+              label="Kind"
+              value={kind}
+              onChange={(next) => {
+                setKind(next);
+                setAt(0);
+              }}
+              options={[
+                { value: "all" as const, label: "All", count: cases.length },
+                ...kinds.map((value) => ({
+                  value,
+                  label: value,
+                  count: cases.filter((entry) => entry.kind === value).length,
+                })),
+              ]}
+            />
+          )}
+          {long && (
+            <SearchBox
+              value={query}
+              onChange={(next) => {
+                setQuery(next);
+                setAt(0);
+              }}
+              placeholder="Test, ticket or holder"
+              label="Search flakes"
+            />
+          )}
+        </div>
+      )}
       <Table>
         <TableHeader>
           <TableRow>
@@ -117,7 +169,14 @@ function Cases({ cases, more, repoUrl }: { cases: CiCaseView[]; more: number; re
           </TableRow>
         </TableHeader>
         <TableBody>
-          {cases.map((entry) => {
+          {shown.rows.length === 0 && (
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={5} className="py-6 text-center text-xs text-muted-foreground">
+                No case matches.
+              </TableCell>
+            </TableRow>
+          )}
+          {shown.rows.map((entry) => {
             const test = testName(entry.subject);
             const cost = costParts(entry);
             return (
@@ -177,7 +236,7 @@ function Cases({ cases, more, repoUrl }: { cases: CiCaseView[]; more: number; re
           })}
         </TableBody>
       </Table>
-      {more > 0 && <Quiet>+{more} more, by what they have cost.</Quiet>}
+      <Pager page={shown} onPage={setAt} noun="cases, by what they have cost" className="mt-2" />
     </>
   );
 }
@@ -440,7 +499,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
       ? null
       : attentionSummary({
           incidents: health.incidents.length,
-          cases: health.cases.length + panel.moreCases,
+          cases: health.cases.length,
           parked: health.parked.length,
         });
   return (
@@ -498,7 +557,7 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
 
               {health.cases.length > 0 && (
                 <Section title="flakes and regressions">
-                  <Cases cases={health.cases} more={panel.moreCases} repoUrl={repoUrl} />
+                  <Cases cases={health.cases} repoUrl={repoUrl} />
                 </Section>
               )}
 

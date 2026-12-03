@@ -6,19 +6,24 @@
  * cannot be reached, or a record that cannot be read, is a sentence in the
  * panel — never an exception that takes the page down with it.
  */
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Bell, CheckCheck, History, LoaderCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import type { NotificationView } from "../contracts";
+import type { NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
   DELIVERY_TONE,
   deliveryLine,
+  ALERTS_PER_PAGE,
+  alertListView,
+  alertPageQuery,
   emptyFeed,
   historyNotes,
+  NO_ALERT_FILTER,
+  type AlertFilter,
   newestAt,
   outcomeTone,
   refusalLine,
@@ -30,6 +35,7 @@ import { CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
+import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -195,9 +201,84 @@ function AlertRow({
   );
 }
 
+/**
+ * A feed with its filter bar and pager: unread or all, by loop (on the
+ * overview), by kind, and by text. Its filter and page are the caller's, so
+ * the overview can ask the server for them; `server` is the server's page,
+ * when it sent one.
+ */
+function AlertList({
+  alerts,
+  showLoop,
+  row,
+  filter,
+  onFilter,
+  at,
+  onAt,
+  server = null,
+}: {
+  alerts: NotificationView[];
+  showLoop: boolean;
+  row: (alert: NotificationView) => ReactNode;
+  filter: AlertFilter;
+  onFilter: (filter: AlertFilter) => void;
+  at: number;
+  onAt: (page: number) => void;
+  server?: NotificationsPage | null;
+}) {
+  const view = alertListView(alerts, filter, at, server);
+  // A new filter starts from the first page: the reader is looking for something else now.
+  const change = (next: Partial<AlertFilter>) => {
+    onFilter({ ...filter, ...next });
+    onAt(0);
+  };
+  const controls = view.all > ALERTS_PER_PAGE || view.unread > 0 || view.narrowed;
+  return (
+    <div className="space-y-3">
+      {controls && (
+        <div className="flex flex-wrap items-center gap-2">
+          <FilterChips
+            label="Read state"
+            value={filter.unreadOnly ? "unread" : "all"}
+            onChange={(value) => change({ unreadOnly: value === "unread" })}
+            options={[
+              { value: "all", label: "All", count: view.all },
+              { value: "unread", label: "Unread", count: view.unread },
+            ]}
+          />
+          {showLoop && view.loops.length > 1 && (
+            <FacetSelect label="Loop" every="All loops" value={filter.loop} options={view.loops} onChange={(loop) => change({ loop })} />
+          )}
+          {view.kinds.length > 1 && (
+            <FacetSelect label="Kind" every="All kinds" value={filter.kind} options={view.kinds} onChange={(kind) => change({ kind })} />
+          )}
+          <SearchBox value={filter.query} onChange={(query) => change({ query })} placeholder="Subject, body or #ticket" label="Search alerts" />
+          {view.narrowed && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              onClick={() => change(NO_ALERT_FILTER)}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+      {view.page.rows.length === 0 ? (
+        <Quiet>No alert matches.</Quiet>
+      ) : (
+        <ul className="divide-y">{view.page.rows.map(row)}</ul>
+      )}
+      <Pager page={view.page} onPage={onAt} noun="alerts" />
+    </div>
+  );
+}
+
 /** One loop's feed, on its page. */
 export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: string | null }) {
   const { data, error, reload } = recordOf(useLoopNotifications(loop));
+  const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
+  const [at, setAt] = useState(0);
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
 
   return (
@@ -223,11 +304,15 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
         ) : data.notifications.length === 0 ? (
           <Quiet tone={emptyFeed(data.problem).tone}>{emptyFeed(data.problem).text}</Quiet>
         ) : (
-          <ul className="divide-y">
-            {data.notifications.map((alert) => (
-              <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />
-            ))}
-          </ul>
+          <AlertList
+            alerts={data.notifications}
+            filter={filter}
+            onFilter={setFilter}
+            at={at}
+            onAt={setAt}
+            showLoop={false}
+            row={(alert) => <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />}
+          />
         )}
       </CardContent>
     </Card>
@@ -242,7 +327,14 @@ export function NotificationsOverview({
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
 }) {
-  const { data, error, reload } = recordOf(useNotifications());
+  const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
+  const [at, setAt] = useState(0);
+  const { data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
+  // A new filter or page is a new URL, which starts out loading: keep drawing
+  // the last answer until it lands, so the list does not blink to "Loading…".
+  const last = useRef<NotificationsView | null>(null);
+  if (fresh !== null) last.current = fresh;
+  const data = fresh ?? last.current;
   const unreadable = data?.loops.filter((feed) => feed.problem?.kind === "unreadable") ?? [];
 
   return (
@@ -265,19 +357,31 @@ export function NotificationsOverview({
       <CardContent className="space-y-3 px-5">
         {data === null ? (
           <Quiet tone={error === null ? "neutral" : "warn"}>{error === null ? "Loading…" : `The feed could not be loaded: ${error}`}</Quiet>
-        ) : data.recent.length === 0 ? (
+        ) : (data.page?.all ?? data.recent.length) === 0 ? (
           <Quiet>No loop has raised an alert yet.</Quiet>
         ) : (
-          <ul className="divide-y">
-            {data.recent.map((alert) => (
-              <AlertRow
-                key={`${alert.loop}:${alert.id}`}
-                alert={alert}
-                repoUrl={repoUrls[alert.loop] ?? null}
-                onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
-              />
-            ))}
-          </ul>
+          <>
+            {fresh === null && error !== null && (
+              <Quiet tone="warn">This filter or page could not be loaded: {error}. Showing the last answer.</Quiet>
+            )}
+            <AlertList
+              alerts={data.recent}
+              server={data.page ?? null}
+              filter={filter}
+              onFilter={setFilter}
+              at={at}
+              onAt={setAt}
+              showLoop
+              row={(alert) => (
+                <AlertRow
+                  key={`${alert.loop}:${alert.id}`}
+                  alert={alert}
+                  repoUrl={repoUrls[alert.loop] ?? null}
+                  onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
+                />
+              )}
+            />
+          </>
         )}
         {unreadable.map((feed) => (
           <Quiet key={feed.loop} tone="warn">
