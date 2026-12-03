@@ -17,7 +17,7 @@ const CATALOG: readonly { slot: string; title: string; connectors: readonly [id:
   { slot: "error-monitoring", title: "Error monitoring", connectors: [["sentry", "Sentry", false], ["posthog", "PostHog", false]] },
   { slot: "deploys", title: "Deploys", connectors: [["github-deployments", "GitHub Deployments", true], ["vercel", "Vercel", false], ["netlify", "Netlify", false]] },
   { slot: "ci", title: "CI", connectors: [["buildkite", "Buildkite", false], ["github-actions", "GitHub Actions", false]] },
-  { slot: "chat", title: "Chat and notifications", connectors: [["slack", "Slack", false]] },
+  { slot: "chat", title: "Chat and notifications", connectors: [["slack", "Slack", false], ["discord", "Discord", false]] },
   { slot: "secrets", title: "Secrets", connectors: [["dotenv", "dotenv", true], ["doppler", "Doppler", false]] },
   { slot: "code-review", title: "Code review", connectors: [["qodo", "Qodo", false]] },
 ];
@@ -49,6 +49,8 @@ function chosenOf(context: DemoPageContext): { chosen: Chosen; problems: string[
         "github-actions": { state: "not-connected", as: null, detail: "A workflow file exists, and the config's required checks name none of its jobs." },
         // Connected, as the plugin doctor's own check says (`doctor.ts`); the channel it posts to is the doctor's finding.
         slack: connected("factory-bot", "High-priority alerts are posted to the channel the Slack plugin names."),
+        // Chat holds several at once: Discord on beside Slack, so the page draws two on in one Slot.
+        discord: connected("webhook", "High-priority alerts are posted to the channel the webhook belongs to."),
         doppler: connected("example-org / kitchen-sink / dev", "The loops' named secrets are read from this config."),
         dotenv: { state: "not-connected", as: null, detail: "No dotenv file is named: the secrets come from Doppler." },
         qodo: connected("example-org", "Each PR's review findings are read before the coder hands it over."),

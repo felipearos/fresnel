@@ -39,6 +39,21 @@ describe("connectorsPage", () => {
     expect(page.empty).toBe(false);
   });
 
+  it("carries whether a Slot holds several Connectors at once", () => {
+    const page = connectorsPage(
+      view({
+        slots: [
+          { id: "chat", title: "Chat and notifications", several: true, connectors: [connector("slack", { slot: "chat" }), connector("discord", { slot: "chat" })] },
+          { id: "ci", title: "CI", several: false, connectors: [connector("buildkite", { slot: "ci" })] },
+        ],
+      }),
+    );
+    expect(page.slots.map((slot) => [slot.id, slot.several])).toEqual([
+      ["chat", true],
+      ["ci", false],
+    ]);
+  });
+
   it("maps each state to its tone and label", () => {
     const page = connectorsPage(
       view({
