@@ -127,9 +127,9 @@ RALPH_LOOP_NAME=ralph bun ~/ralph/loop/preflight.ts --labels |
 RALPH_LOOP_NAME=ralph bun ~/ralph/loop/preflight.ts
 \`\`\`
 
-\`preflight.ts --labels\` only prints the labels the loop needs; the loop above creates the missing ones and leaves existing labels alone. The last command is the real check.
+\`preflight.ts --labels\` only prints the labels the loop needs; the loop above creates the missing ones and leaves existing labels alone. Creating those labels is this step, so go ahead without asking, and tell me which ones you created. The last command is the real check.
 
-Report every check preflight ran and its result. For a failing check, explain what it means and propose the fix. Apply a fix yourself only when it stays inside this checkout (a missing directory, for example). Ask me before anything that changes the repository's settings, my credentials or files outside the checkout. A file named in \`refuseFiles\` (often .env.local) refuses startup on purpose: tell me it is there, don't delete or rename it.
+Report every check preflight ran and its result. For a failing check, explain what it means and propose the fix. Apply a fix yourself only when it stays inside this checkout (a missing directory, for example). Ask me before anything else that changes the repository on GitHub, my credentials or files outside the checkout. A file named in \`refuseFiles\` (often .env.local) refuses startup on purpose: tell me it is there, don't delete or rename it.
 
 Preflight confirms \`claude\` (or \`codex\`) is on PATH, not that it is signed in. Remind me to check that before starting a loop.
 `,
@@ -200,7 +200,7 @@ Then ask me what I want: pause, resume, stop, sleep the whole project, or update
 
 - Pause, resume and stop are commands a loop reads from its inbox, between iterations. They never interrupt a model turn. The loop's page in the dashboard (\`bun ~/ralph/dashboard/server.ts\`) sends them. To send one by hand, follow "Controlling a loop" in the operations manual: one JSON file written atomically into .ralph/control/inbox/. Check the recorded outcome afterwards; a command that was written is not a stop that was confirmed.
 - Never use \`pkill\` or a pattern-matched \`kill\`. Every loop on the machine runs the same ralph.sh, so a pattern match hits all of them. For an emergency, the dashboard's Stop now is the tool, and I should be the one to press it.
-- To hold a whole project:
+- To hold a whole project. Sleep is a soft hold: each loop finishes the iteration it is in, the pull request it is shipping included, then waits. If I need work to cease at once, that is Stop now, not sleep.
 
 \`\`\`bash
 bun ~/ralph/loop/project-sleep.ts sleep --why "<the reason>"
@@ -239,7 +239,7 @@ RALPH_LOOP_NAME=<name> bun ~/ralph/loop/preflight.ts
 RALPH_LOOP_NAME=<name> bun ~/ralph/frontier/frontier-gate.ts --once
 \`\`\`
 
-Which model and runner each stage uses is in ~/ralph/models/models.json. Don't change it unless I ask; \`bun run lineup\` in ~/ralph opens the editor for it.
+Which model and runner each stage uses is in ~/ralph/models/models.json. Don't change it unless I ask; \`bun ~/ralph/lineup/server.ts\` serves the editor for it.
 `,
   ),
 };

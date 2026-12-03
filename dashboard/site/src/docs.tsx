@@ -248,6 +248,10 @@ bun ~/ralph/dashboard/server.ts   # http://127.0.0.1:8791`}</Code>
               <Code>{`bun ~/ralph/loop/project-sleep.ts sleep --why "CI is being migrated"
 bun ~/ralph/loop/project-sleep.ts status
 bun ~/ralph/loop/project-sleep.ts wake`}</Code>
+              <P>
+                Sleep is a soft hold: each loop finishes the iteration it is in, the pull request it is shipping
+                included, then waits. When work has to cease at once, use Stop now.
+              </P>
               <P>Update the harness when no loop is mid-iteration:</P>
               <Code>{`git -C ~/ralph pull --ff-only`}</Code>
               <P>
@@ -259,8 +263,8 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
             <Section id="crew" step={9}>
               <P>
                 The roster is <C>loops</C> in <C>config.json</C>. Several coders can share one backlog: each
-                claims its ticket under a lease and its own <C>-wip</C> label. Other roles are added the same
-                way.
+                claims its ticket under a lease and its own <C>-wip</C> label. Other roles join the same
+                list, written as objects.
               </P>
               <Code label=".ralph/config.json">{`"loops": ["ralph", "rafa", { "name": "tria", "role": "triager" }]`}</Code>
               <Fields
@@ -280,11 +284,16 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                 <A href={`${REPO_URL}/blob/main/docs/adding-an-agent.md`}>Adding an agent</A> walks through a
                 loop in any role.
               </P>
+              <Note>
+                A roster entry is not enough for every role. A <C>pr-medic</C>, <C>verifier</C>,{" "}
+                <C>sentinel</C> or <C>clerk</C> also needs its own block in <C>config.json</C>, and the config
+                is refused without it, which stops every loop of the project from starting.
+              </Note>
               <P>
                 Which runner and model each stage uses is set in <C>models/models.json</C>: Claude Code or Codex
                 for any stage, OpenCode for the executor. Edit it by hand or with the lineup editor:
               </P>
-              <Code>{`bun run lineup`}</Code>
+              <Code>{`bun ~/ralph/lineup/server.ts`}</Code>
             </Section>
 
             <Section id="services" step={10}>
@@ -440,25 +449,30 @@ function A({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** Copies `text()` when called; `copied` is true for a moment afterwards. */
-function useCopy(text: () => string): [boolean, () => void] {
-  const [copied, setCopied] = useState(false);
+type CopyState = "idle" | "copied" | "failed";
+
+/** Copies `text()` when called; the state says how it went for a moment afterwards. */
+function useCopy(text: () => string): [CopyState, () => void] {
+  const [state, setState] = useState<CopyState>("idle");
+  const settle = (next: CopyState) => {
+    setState(next);
+    setTimeout(() => setState("idle"), next === "copied" ? 1600 : 3000);
+  };
   const copy = () => {
-    // The clipboard is refused on an insecure origin; the text stays selectable either way.
-    navigator.clipboard?.writeText(text()).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1600);
-      },
-      () => {},
+    // No clipboard on an insecure origin, and a browser may refuse the write: say so, since a prompt
+    // is shown nowhere on the page to select by hand.
+    if (!navigator.clipboard) return settle("failed");
+    navigator.clipboard.writeText(text()).then(
+      () => settle("copied"),
+      () => settle("failed"),
     );
   };
-  return [copied, copy];
+  return [state, copy];
 }
 
 /** A labelled copy button: the page as Markdown, or a step's prompt for an agent. */
 function CopyButton({ icon: Icon, label, done, text }: { icon: LucideIcon; label: string; done: string; text: () => string }) {
-  const [copied, copy] = useCopy(text);
+  const [state, copy] = useCopy(text);
   return (
     <button
       type="button"
@@ -466,15 +480,22 @@ function CopyButton({ icon: Icon, label, done, text }: { icon: LucideIcon; label
       onClick={copy}
       className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border bg-card/60 px-3 text-[13px] text-muted-foreground transition-colors hover:border-primary/60 hover:text-foreground"
     >
-      {copied ? <Check className="size-3.5 text-ok" /> : <Icon className="size-3.5" />}
-      <span aria-live="polite">{copied ? done : label}</span>
+      {state === "copied" ? (
+        <Check className="size-3.5 text-ok" />
+      ) : state === "failed" ? (
+        <TriangleAlert className="size-3.5 text-warn" />
+      ) : (
+        <Icon className="size-3.5" />
+      )}
+      <span aria-live="polite">{state === "copied" ? done : state === "failed" ? "Copy failed" : label}</span>
     </button>
   );
 }
 
 /** A block of commands or config, with a copy button. A trailing `# comment` is dimmed. */
 function Code({ children, label }: { children: string; label?: string }) {
-  const [copied, copy] = useCopy(() => children);
+  const [state, copy] = useCopy(() => children);
+  const copied = state === "copied";
   return (
     <div data-md="code" data-code={children} data-label={label} className="group relative overflow-hidden rounded-lg border border-border bg-card">
       {label && (
@@ -501,13 +522,19 @@ function Code({ children, label }: { children: string; label?: string }) {
         type="button"
         data-md="skip"
         onClick={copy}
-        aria-label={copied ? "Copied" : "Copy to clipboard"}
+        aria-label={copied ? "Copied" : state === "failed" ? "Copy failed" : "Copy to clipboard"}
         className={
           "absolute right-2 flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:text-foreground " +
           (label ? "top-[46px]" : "top-2")
         }
       >
-        {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+        {copied ? (
+          <Check className="size-3.5 text-ok" />
+        ) : state === "failed" ? (
+          <TriangleAlert className="size-3.5 text-warn" />
+        ) : (
+          <Copy className="size-3.5" />
+        )}
       </button>
     </div>
   );
