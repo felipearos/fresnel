@@ -31,6 +31,7 @@ export type ConnectorCheck =
   | "linear-credential"
   | "jira-credential"
   | "sentry-token"
+  | "posthog-token"
   | "github-deployments"
   | "vercel-token"
   | "buildkite-token"
@@ -46,6 +47,7 @@ export const CONNECTORS = [
   { id: "linear", slot: "issue-tracker", name: "Linear", builtin: false, check: "linear-credential" },
   { id: "jira", slot: "issue-tracker", name: "Jira", builtin: false, check: "jira-credential" },
   { id: "sentry", slot: "error-monitoring", name: "Sentry", builtin: false, check: "sentry-token" },
+  { id: "posthog", slot: "error-monitoring", name: "PostHog", builtin: false, check: "posthog-token" },
   { id: "github-deployments", slot: "deploys", name: "GitHub Deployments", builtin: true, check: "github-deployments" },
   { id: "vercel", slot: "deploys", name: "Vercel", builtin: false, check: "vercel-token" },
   { id: "buildkite", slot: "ci", name: "Buildkite", builtin: false, check: "buildkite-token" },

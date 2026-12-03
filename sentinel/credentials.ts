@@ -1,25 +1,32 @@
 /**
  * The sentinel's named-secret checker (felipearos/ralph#681, spec #678): the
- * supervisor runs it before handing the Sentry read token to the sentinel's
- * gate, from the project's worktree, which is where the `sentinel` block —
- * the org, project and environment the token must read — comes from.
+ * supervisor runs it before handing a reporter read token (Sentry's, or
+ * PostHog's since #163) to the sentinel's gate, from the project's worktree,
+ * which is where the `sentinel` block — the reporter, project and
+ * environment the token must read — comes from.
  *
- *   bun sentinel/credentials.ts --check-token sentry   can the token read the configured project, and only read it?
+ *   bun sentinel/credentials.ts --check-token sentry|posthog   can the token read the configured project, and only read it?
  *
  * Exit codes: 0 usable (or unproved: the reporter could not be reached) · 1 refused · 64 usage.
  * The token itself is never printed: these messages land in the loop's log.
  */
 import { loadProjectConfig, sentinelRules, type SentinelRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
+import { createPostHogReporter, READ_ONLY_SCOPES as POSTHOG_READ_SCOPES } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
-import type { Fetch } from "../reporter/types";
+import type { Fetch, Reporter } from "../reporter/types";
 
 export const SENTRY_TOKEN_ENV = "RALPH_SENTINEL_SENTRY_TOKEN";
 
 /** Overridable so a test, or the gate's spawned test, can answer for Sentry locally. */
 export const SENTRY_API_ENV = "RALPH_SENTINEL_SENTRY_API";
 
-export const TOKEN_KINDS = ["sentry"] as const;
+export const POSTHOG_TOKEN_ENV = "RALPH_SENTINEL_POSTHOG_TOKEN";
+
+/** Overridable the way `SENTRY_API_ENV` is: a test answers for PostHog locally. */
+export const POSTHOG_API_ENV = "RALPH_SENTINEL_POSTHOG_API";
+
+export const TOKEN_KINDS = ["sentry", "posthog"] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 
 const PREFIX = "sentinel-credentials: ";
@@ -39,42 +46,55 @@ export interface CheckResult {
  * refused read to a quiet poll, so a bad token handed over this way costs a
  * quiet gate, not a wrong action; the next start proves it again.
  */
-const unproved = (why: string): CheckResult => ({
+const unproved = (name: string, why: string): CheckResult => ({
   code: 0,
-  message: `${PREFIX}Sentry could not be reached (${why}); handing the token over unproved, and the next start checks it again`,
+  message: `${PREFIX}${name} could not be reached (${why}); handing the token over unproved, and the next start checks it again`,
 });
 
+/** Each token kind's variable, name, and the read-only scopes a refusal advises. */
+const KINDS: Record<TokenKind, { env: string; name: string; scopes: string }> = {
+  sentry: { env: SENTRY_TOKEN_ENV, name: "Sentry", scopes: "project:read, event:read, org:read" },
+  posthog: { env: POSTHOG_TOKEN_ENV, name: "PostHog", scopes: POSTHOG_READ_SCOPES },
+};
+
 /**
- * `--check-token sentry`: the token reads what the project's `sentinel` block
- * names, and carries no write scope. `rules` is null when the project has no
+ * `--check-token sentry|posthog`: the token reads what the project's
+ * `sentinel` block names, and carries no write scope. A token of a kind the
+ * block does not read is refused, so a stray Sentry token is withheld from a
+ * sentinel that reads PostHog. `rules` is null when the project has no
  * block; the CLI loads it, a test hands it in.
  */
 export async function checkToken(
   kind: TokenKind,
   deps: { env: NodeJS.ProcessEnv; rules: SentinelRules | null; fetcher?: Fetch },
 ): Promise<CheckResult> {
-  if (kind !== "sentry") return { code: 64, message: `${PREFIX}unknown token kind ${JSON.stringify(kind)}` };
-  const token = deps.env[SENTRY_TOKEN_ENV]?.trim() ?? "";
-  if (token === "") return { code: 1, message: `${PREFIX}no ${SENTRY_TOKEN_ENV} in the environment` };
+  if (!(TOKEN_KINDS as readonly string[]).includes(kind)) return { code: 64, message: `${PREFIX}unknown token kind ${JSON.stringify(kind)}` };
+  const { env: tokenEnv, name, scopes } = KINDS[kind];
+  const token = deps.env[tokenEnv]?.trim() ?? "";
+  if (token === "") return { code: 1, message: `${PREFIX}no ${tokenEnv} in the environment` };
   const { rules } = deps;
   if (rules === null) return { code: 1, message: `${PREFIX}the project's .ralph/config.json has no 'sentinel' block` };
-  const { org, project, environment } = rules.reporter;
-  const reporter = createSentryReporter({
-    org,
-    project,
-    environment,
-    token,
-    fetcher: deps.fetcher ?? fetch,
-    apiBase: deps.env[SENTRY_API_ENV]?.trim() || undefined,
-  });
+  if (rules.reporter.kind !== kind) {
+    return {
+      code: 1,
+      message: `${PREFIX}the sentinel reads ${KINDS[rules.reporter.kind].name}, not ${name}; withholding ${tokenEnv}`,
+    };
+  }
+  const { org, project, host, environment } = rules.reporter;
+  const fetcher = deps.fetcher ?? fetch;
+  const reporter: Reporter =
+    kind === "posthog"
+      ? createPostHogReporter({ host: deps.env[POSTHOG_API_ENV]?.trim() || host || undefined, project, environment, token, fetcher })
+      : createSentryReporter({ org, project, environment, token, fetcher, apiBase: deps.env[SENTRY_API_ENV]?.trim() || undefined });
+  const target = kind === "posthog" ? `project ${project}` : `${org}/${project}`;
   const access = await reporter.checkAccess();
   const result: CheckResult = !access.reachable
-    ? unproved(access.why)
+    ? unproved(name, access.why)
     : access.access === "ok"
-      ? { code: 0, message: `${PREFIX}Sentry token ok, reads ${org}/${project} with ${access.scopes.join(", ") || "no scopes"}` }
+      ? { code: 0, message: `${PREFIX}${name} token ok, reads ${target} with ${access.scopes.join(", ") || "no scopes"}` }
       : {
           code: 1,
-          message: `${PREFIX}Sentry refused ${SENTRY_TOKEN_ENV} for ${org}/${project}: ${access.why}; store a read-only token (project:read, event:read, org:read)`,
+          message: `${PREFIX}${name} refused ${tokenEnv} for ${target}: ${access.why}; store a read-only token (${scopes})`,
         };
   // A vendor error message could echo the header back; never let it reach a log.
   return { ...result, message: result.message.split(token).join("<redacted>") };
@@ -93,7 +113,7 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   const kind = argv[1];
   if (argv.length !== 2 || argv[0] !== "--check-token" || !(TOKEN_KINDS as readonly string[]).includes(kind ?? "")) {
-    console.error("usage: bun sentinel/credentials.ts --check-token sentry");
+    console.error("usage: bun sentinel/credentials.ts --check-token sentry|posthog");
     process.exitCode = 64;
   } else {
     const loaded = rulesAt(projectRoot());

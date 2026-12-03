@@ -2,7 +2,7 @@
 /**
  * The Add connector modal's decisions (#160). `.tsx` has no tests, so the
  * search and Slot filter, the "N added" count, each card's action, the Sentry
- * form's checks and what follows a save or a disconnect are pinned here.
+ * and PostHog forms' checks and what follows a save or a disconnect are pinned here.
  */
 import { describe, expect, it } from "vitest";
 
@@ -27,6 +27,7 @@ import {
   afterTokenSave,
   buildkiteRequest,
   disconnectable,
+  switchesSentinelOff,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_NO_WORKFLOW,
   QODO_NEEDS_STEP,
@@ -47,7 +48,12 @@ import {
   slackSettingsFree,
   vercelRequest,
   ALREADY_CONFIGURED,
+  alreadyConfigured,
+  EMPTY_POSTHOG,
   EMPTY_SENTRY,
+  postHogConnectBody,
+  postHogProblems,
+  postHogTokenRequest,
   addedCount,
   afterSave,
   appCards,
@@ -175,6 +181,74 @@ describe("the Sentry form", () => {
   it("says who a tested token reads as, or the refusal", () => {
     expect(testNotice({ ok: true, as: "ana@example.com", message: "" }).text).toBe("Connected as ana@example.com");
     expect(testNotice({ ok: false, message: "Sentry refused the token" })).toEqual({ tone: "bad", text: "Sentry refused the token" });
+  });
+});
+
+describe("the PostHog form (#163)", () => {
+  const good = { token: "phx_abc", project: "4242", host: "", loop: "senti" };
+
+  it("asks for a key and a project id, the loop only when a PR may open; the host is optional", () => {
+    expect(Object.keys(postHogProblems(EMPTY_POSTHOG, { needsLoop: false })).sort()).toEqual(["project", "token"]);
+    expect(Object.keys(postHogProblems(EMPTY_POSTHOG, { needsLoop: true })).sort()).toEqual(["loop", "project", "token"]);
+    expect(postHogProblems(good, { needsLoop: true })).toEqual({});
+    expect(postHogProblems(EMPTY_POSTHOG, { needsLoop: false }).token).toBe("Paste a PostHog personal API key.");
+  });
+
+  it("refuses a project id that is not digits, and a host with a path or another scheme", () => {
+    expect(postHogProblems({ ...good, project: "acme" }, { needsLoop: false }).project).toBe("Use the PostHog project id: digits only.");
+    expect(postHogProblems({ ...good, project: "42a" }, { needsLoop: false }).project).toBeDefined();
+    expect(postHogProblems({ ...good, host: "https://eu.posthog.com" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://posthog.example.org:8000" }, { needsLoop: false })).toEqual({});
+    expect(postHogProblems({ ...good, host: "https://eu.posthog.com/project/4242" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, host: "ftp://eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, host: "eu.posthog.com" }, { needsLoop: false }).host).toBeDefined();
+    expect(postHogProblems({ ...good, loop: "Senti" }, { needsLoop: true }).loop).toBeDefined();
+  });
+
+  it("builds the test and save body, trimmed, the host only when filled, and none while a field is wrong", () => {
+    expect(postHogTokenRequest({ ...good, token: " phx_abc ", project: " 4242 " })).toEqual({ connector: "posthog", token: "phx_abc", project: "4242" });
+    expect(postHogTokenRequest({ ...good, host: " https://eu.posthog.com " })).toEqual({ connector: "posthog", token: "phx_abc", project: "4242", host: "https://eu.posthog.com" });
+    expect(postHogTokenRequest({ ...good, project: "" })).toBeNull();
+    expect(postHogTokenRequest({ ...good, loop: "" })).not.toBeNull();
+  });
+
+  it("opens the setup PR reading the PostHog project, the host only when filled", () => {
+    expect(postHogConnectBody({ ...good, loop: " senti " })).toEqual({ connect: { reporter: { kind: "posthog", project: "4242" } }, loop: "senti" });
+    expect(postHogConnectBody({ ...good, host: "https://eu.posthog.com" })).toEqual({
+      connect: { reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com" } },
+      loop: "senti",
+    });
+  });
+
+  it("names PostHog in what follows a save, a setup PR and a held connect", () => {
+    expect(afterSave({ saved: true, as: "project 4242", configured: true, message: "" }, "PostHog")).toEqual({
+      kind: "done",
+      notice: { tone: "good", text: alreadyConfigured("PostHog") },
+    });
+    expect(alreadyConfigured("PostHog")).toContain("PostHog is already set up");
+    expect(setupNotice({ outcome: "proposed", pr: PR }, "PostHog").text).toContain("PostHog is read once it merges");
+    expect(heldByPendingPr(PR, "PostHog")!.text).toContain("then connect PostHog");
+    // Sentry's words stay as they were.
+    expect(setupNotice({ outcome: "proposed", pr: PR }).text).toContain("Sentry is read once it merges");
+  });
+
+  it("disconnects a PostHog the sentinel reads, as Sentry", () => {
+    const view = (fields: Partial<ConnectorView>): ConnectorsView => ({
+      ...VIEW,
+      slots: [{ id: "error-monitoring", title: "Error monitoring", connectors: [connector("posthog", "error-monitoring", fields)] }],
+    });
+    expect(appCards(view({ state: "connected", as: "project 4242", via: "sentinel" }))[0]!).toMatchObject({ action: "added", disconnectable: true });
+    expect(appCards(view({ state: "not-connected", detail: "PostHog is configured but no token is stored" }))[0]!).toMatchObject({ action: "add", disconnectable: false });
+  });
+
+  it("keeps the Disconnect of a PostHog key stored after the sentinel stopped reading it", () => {
+    const orphan = { id: "posthog", builtin: false, state: "not-connected" as const, detail: "not chosen: the sentinel does not read PostHog" };
+    expect(disconnectable({ ...orphan, stored: true })).toBe(true);
+    expect(disconnectable(orphan)).toBe(false);
+    // Its Disconnect removes the key alone: switching the sentinel off would hit the reporter it reads now.
+    expect(switchesSentinelOff(orphan)).toBe(false);
+    expect(switchesSentinelOff({ state: "connected", detail: "the sentinel reads PostHog and its token is stored" })).toBe(true);
+    expect(switchesSentinelOff({ state: "unknown", detail: "the key was refused" })).toBe(true);
   });
 });
 

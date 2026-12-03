@@ -1096,6 +1096,26 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(() => connectSentinel(sentriedText, { reporter })).toThrow("'sentinel' is already set up");
   });
 
+  it("connects a PostHog reporter, replacing another kind's keys but keeping the environment (#163)", () => {
+    const unblocked = { ...SENTRIED, sentinel: undefined };
+    const posthog = { kind: "posthog", project: "4242", host: "https://eu.posthog.com" };
+    expect(JSON.parse(connectSentinel(JSON.stringify(unblocked), { reporter: posthog })).sentinel).toEqual({ reporter: posthog });
+    const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
+    const off = disconnectSentinel(JSON.stringify(withEnvironment));
+    const switched = JSON.parse(connectSentinel(off, { reporter: { kind: "posthog", project: "4242" } }));
+    // An act-mode sentinel must not start reading every environment because its reporter changed.
+    expect(switched.sentinel.reporter).toEqual({ kind: "posthog", project: "4242", environment: "production" });
+    expect(switched.sentinel.enabled).toBe(true);
+    const back = JSON.parse(connectSentinel(disconnectSentinel(JSON.stringify(switched)), { reporter: { kind: "sentry", org: "acme", project: "web" } }));
+    expect(back.sentinel.reporter).toEqual({ kind: "sentry", org: "acme", project: "web", environment: "production" });
+  });
+
+  it("drops an old PostHog host when connecting again without one (#163)", () => {
+    const eu = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com" } } };
+    const again = JSON.parse(connectSentinel(disconnectSentinel(JSON.stringify(eu)), { reporter: { kind: "posthog", project: "77" } }));
+    expect(again.sentinel.reporter).toEqual({ kind: "posthog", project: "77" });
+  });
+
   it("keeps a switched-off reporter's environment when connecting again", () => {
     const withEnvironment = { ...SENTRIED, sentinel: { ...SENTRIED.sentinel, reporter: { ...SENTRIED.sentinel.reporter, environment: "production" } } };
     const off = disconnectSentinel(JSON.stringify(withEnvironment));
@@ -1879,7 +1899,7 @@ describe("the sentinel block", () => {
     expect(validateProjectConfig(withSentinel(MINIMAL))).toEqual([]);
     expect(validateProjectConfig(withSentinel([]))).toEqual(["'sentinel' must be an object of the sentinel's reporter and rules"]);
     expect(validateProjectConfig(withSentinel({}))).toEqual([
-      "'sentinel.reporter' must be an object with a 'kind' of 'sentry', an 'org' and a 'project'; got undefined",
+      "'sentinel.reporter' must be an object with a 'kind' of 'sentry' (an 'org' and a 'project') or 'posthog' (a 'project'); got undefined",
     ]);
   });
 
@@ -1892,10 +1912,44 @@ describe("the sentinel block", () => {
     ]);
     expect(problemsOf({ reporter: { kind: "bugsnag", org: "Acme", project: "web", environment: "", x: 1 } })).toEqual([
       "unknown key 'sentinel.reporter.x'",
-      "'sentinel.reporter.kind' must be 'sentry'; got \"bugsnag\"",
+      "'sentinel.reporter.kind' must be 'sentry' or 'posthog'; got \"bugsnag\"",
       "'sentinel.reporter.org' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got \"Acme\"",
       "'sentinel.reporter.environment' must be a non-empty string; got \"\"",
     ]);
+  });
+
+  it("takes a PostHog reporter: a numeric project, an optional host, no org (#163)", () => {
+    const rules = (raw: Record<string, unknown>) => sentinelRules(parseProjectConfig(JSON.stringify(raw)));
+    const posthog = { reporter: { kind: "posthog", project: "4242" } };
+    expect(validateProjectConfig(withSentinel(posthog))).toEqual([]);
+    expect(rules(withSentinel(posthog))!.reporter).toEqual({ kind: "posthog", org: "", project: "4242", host: null, environment: null });
+    const hosted = { reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com", environment: "production" } };
+    expect(validateProjectConfig(withSentinel(hosted))).toEqual([]);
+    expect(rules(withSentinel(hosted))!.reporter).toEqual({
+      kind: "posthog",
+      org: "",
+      project: "4242",
+      host: "https://eu.posthog.com",
+      environment: "production",
+    });
+    expect(validateProjectConfig(withSentinel({ reporter: { kind: "posthog", project: "4242", host: "https://eu.posthog.com/" } }))).toEqual([]);
+  });
+
+  it("refuses a PostHog reporter with a non-numeric project, Sentry's org or a bad host, and a Sentry one with a host", () => {
+    expect(problemsOf({ reporter: { kind: "posthog", project: "web" } })).toEqual([
+      "'sentinel.reporter.project' must be a PostHog project id (digits); got \"web\"",
+    ]);
+    expect(problemsOf({ reporter: { kind: "posthog", project: "4242", org: "acme" } })).toEqual([
+      "unknown key 'sentinel.reporter.org': 'org' is Sentry's alone",
+    ]);
+    expect(problemsOf({ reporter: { kind: "sentry", org: "acme", project: "web", host: "https://eu.posthog.com" } })).toEqual([
+      "unknown key 'sentinel.reporter.host': 'host' is PostHog's alone",
+    ]);
+    for (const host of ["eu.posthog.com", "ftp://eu.posthog.com", "http://eu.posthog.com", "https://user:pw@eu.posthog.com", "https://eu.posthog.com/api", "https://eu.posthog.com/?x=1", 42]) {
+      expect(problemsOf({ reporter: { kind: "posthog", project: "4242", host } })).toEqual([
+        `'sentinel.reporter.host' must be an https URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(host)}`,
+      ]);
+    }
   });
 
   it("refuses a bad mode, a non-whole threshold, a non-positive lookback and unknown keys", () => {
@@ -1912,7 +1966,7 @@ describe("the sentinel block", () => {
   it("fills every default, and is null with no block", () => {
     const rules = (raw: Record<string, unknown>) => sentinelRules(parseProjectConfig(JSON.stringify(raw)));
     expect(rules(withSentinel(MINIMAL))).toEqual({
-      reporter: { kind: "sentry", org: "acme", project: "web", environment: null },
+      reporter: { kind: "sentry", org: "acme", project: "web", host: null, environment: null },
       enabled: true,
       lookbackHours: 24,
       minEvents: 10,
@@ -1933,7 +1987,7 @@ describe("the sentinel block", () => {
       language: "es",
     };
     expect(problemsOf(full)).toEqual([]);
-    expect(rules(withSentinel(full))).toEqual(full);
+    expect(rules(withSentinel(full))).toEqual({ ...full, reporter: { ...full.reporter, host: null } });
     // The language follows the screenshots locale, as the verifier's does.
     expect(rules({ ...withSentinel(MINIMAL), screenshots: { viewport: "phone", serve: "bun dev --port {port}", locale: "es" } })!.language).toBe("es");
     expect(sentinelRules(parseProjectConfig(JSON.stringify(LOGGD)))).toBeNull();

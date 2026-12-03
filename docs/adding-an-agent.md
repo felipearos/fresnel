@@ -23,7 +23,7 @@ main checkout `/home/faros/loggd`, loop worktrees under
 | 7 | Give it a lineup in `models.json` | harness `~/ralph/models.json` | falls back to the project's/file's `default` block |
 | 8 | Route it in `jav.json` (only if Jav is on) | harness `~/ralph/jav.json` | loop picks nothing; its gate waits forever |
 | 9 | `bun install` in the worktree | loop worktree | gates (`test`, `typecheck`, `build`) fail inside the first iteration |
-| 10 | Check secrets and refused files (a verifier: its read tokens and test account; a sentinel: `RALPH_SENTINEL_SENTRY_TOKEN`) | loop worktree, secrets manager, `~/.config/ralph/screenshots` | preflight refuses (`doppler-scope`, `repository-state`, `verifier-credentials`); a verifier with no test account never ends a watch `verified`; a sentinel with no usable token is not refused — its gate logs `no Sentry token` on every poll, forever |
+| 10 | Check secrets and refused files (a verifier: its read tokens and test account; a sentinel: `RALPH_SENTINEL_SENTRY_TOKEN`, or `RALPH_SENTINEL_POSTHOG_TOKEN` for PostHog) | loop worktree, secrets manager, `~/.config/ralph/screenshots` | preflight refuses (`doppler-scope`, `repository-state`, `verifier-credentials`); a verifier with no test account never ends a watch `verified`; a sentinel with no usable token is not refused — its gate logs `no Sentry token` on every poll, forever |
 | 11 | Run preflight and the frontier gate by hand | loop worktree | you learn about 6–10 from a failed overnight start |
 | 12 | Start it and verify its identity | loop worktree | — |
 
@@ -50,7 +50,7 @@ another reviewed PR and another round of labels.
 | `pr-medic` | a red run on the operator's own pull request sits until the operator notices; no coder owns a branch it did not open. Gate, push fence and prompt are live (felipearos/ralph#246–#248); a project onboards it with a roster entry and its `PR_MEDIC_*` prompt sections (felipearos/ralph#249) |
 | `clerk` | reports arrive in a Slack channel and somebody files them in Jira by hand. It needs `RALPH_CLERK_SLACK_TOKEN` and `RALPH_CLERK_JIRA_TOKEN`; starts in `shadow`, and goes live by a reviewed `clerk.mode` edit plus `bun ~/ralph/clerk/cursor.ts --now` (docs/operations.md, "The clerk") |
 | `verifier` | merged changes reach production and nobody checks that they worked there or broke nothing. It needs a `verifier` block in `.ralph/config.json`, `RALPH_VERIFIER_SENTRY_TOKEN` (and `RALPH_VERIFIER_VERCEL_TOKEN` for a Vercel deploy source) and a production test account; starts in `observe`, and moves to `report` and then `act` by reviewed `verifier.mode` edits ([A verifier's prerequisites](#a-verifiers-prerequisites); docs/operations.md, "The verifier") |
-| `sentinel` | production errors sit in Sentry until somebody opens it, and nobody turns them into tickets. It needs a `sentinel` block in `.ralph/config.json` and `RALPH_SENTINEL_SENTRY_TOKEN`; starts in `observe`, and moves to `file` by a reviewed `sentinel.mode` edit ([A sentinel's prerequisites](#a-sentinels-prerequisites); docs/operations.md, "The sentinel") |
+| `sentinel` | production errors sit in Sentry or PostHog until somebody opens it, and nobody turns them into tickets. It needs a `sentinel` block in `.ralph/config.json` and `RALPH_SENTINEL_SENTRY_TOKEN` (`RALPH_SENTINEL_POSTHOG_TOKEN` for PostHog); starts in `observe`, and moves to `file` by a reviewed `sentinel.mode` edit ([A sentinel's prerequisites](#a-sentinels-prerequisites); docs/operations.md, "The sentinel") |
 
 [Roles](operations.md#roles) describes what each one does and never does. Two
 consequences worth knowing before you commit to one:
@@ -226,8 +226,11 @@ none; unknown keys are refused, in the block and in `reporter`:
 }
 ```
 
-- Required: `reporter.kind` (`"sentry"`, the only kind), `reporter.org` and
-  `reporter.project` (Sentry slugs: lowercase letters, digits, `-` or `_`).
+- Required: `reporter.kind` (`"sentry"` or `"posthog"`). Sentry takes
+  `reporter.org` and `reporter.project` (Sentry slugs: lowercase letters,
+  digits, `-` or `_`). PostHog takes `reporter.project`, the numeric project
+  id, and an optional `reporter.host` (`https://eu.posthog.com`, or a
+  self-hosted URL; PostHog Cloud US when absent), and no `org`.
   `reporter.environment` is optional, a non-empty string; without it every
   environment's errors count.
 - Optional, with their defaults: `enabled` `true` (`false` switches the
@@ -261,20 +264,31 @@ the tracker, as for every role (step 6).
 **The read token** (step 10). `RALPH_SENTINEL_SENTRY_TOKEN`, a read-only
 Sentry token with `event:read`, `project:read` and `org:read`; a token with any
 scope not ending `:read` is refused, and so is one whose scopes Sentry does not
-report. Store it in the project's secrets manager scope (Loggd: Doppler
+report. A PostHog sentinel reads `RALPH_SENTINEL_POSTHOG_TOKEN` instead: a
+personal API key with only `error_tracking:read`, `query:read` and
+`project:read` (a write scope or the all-access `*` is refused). Each check
+refuses the token of a reporter the config does not name. Store it in the project's secrets manager scope (Loggd: Doppler
 `loggd-web/dev`), or in the supervisor's environment when the project has none.
 Only the gate is handed it, never the model session. Check it with the token
 exported:
 
 ```bash
-bun ~/ralph/sentinel/credentials.ts --check-token sentry
+bun ~/ralph/sentinel/credentials.ts --check-token sentry    # or: --check-token posthog
 ```
+
+The supervisor reads both names on every sentinel start, so the one the
+config does not use shows once as `warning — no RALPH_SENTINEL_…_TOKEN`; the
+sentinel works without it. `RALPH_SENTINEL_SENTRY_API` and
+`RALPH_SENTINEL_POSTHOG_API` point the check and the gate at another API base
+(a test's local emulator).
 
 Skipped or refused → **preflight does not deny the start.** A token its check
 refused is withheld by `ralph.sh`, and with no token the gate logs
 `sentinel-gate: no Sentry token — RALPH_SENTINEL_SENTRY_TOKEN is not set at
 <time> — waiting 300s …` on every poll, all night (`--once` prints it as
-`nothing to do — no Sentry token — …`), so read `loop.stdout` after the start.
+`nothing to do — no Sentry token — …`; a PostHog sentinel says `no PostHog
+token — RALPH_SENTINEL_POSTHOG_TOKEN is not set`), so read `loop.stdout` after
+the start.
 A token the secrets manager could not hand over at startup (a keyring still
 locked at boot) is not final, unlike one that is absent or that its check
 refused. The supervisor reads it again before each gate poll and each
@@ -586,10 +600,11 @@ bun install
   ([A verifier's prerequisites](#a-verifiers-prerequisites)); preflight denies
   `verifier-credentials` without the tokens, and checks the test account not at
   all.
-- A sentinel also needs `RALPH_SENTINEL_SENTRY_TOKEN`
+- A sentinel also needs `RALPH_SENTINEL_SENTRY_TOKEN` (`RALPH_SENTINEL_POSTHOG_TOKEN`
+  for PostHog)
   ([A sentinel's prerequisites](#a-sentinels-prerequisites)); preflight does
   not check it, so a missing or refused token shows only as the gate's
-  `no Sentry token` line on every poll.
+  `no Sentry token` (or `no PostHog token`) line on every poll.
 
 ## 11. Preflight and frontier gate, by hand
 

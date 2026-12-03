@@ -128,7 +128,7 @@ describe("connectorStatuses", () => {
   it("marks every Connector unknown when the config cannot load", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ config: new Error("cannot read /srv/acme-app/.ralph/config.json (ENOENT)") }));
     const all = report.slots.flatMap((slot) => slot.connectors);
-    expect(all).toHaveLength(13);
+    expect(all).toHaveLength(14);
     for (const connector of all) expect(connector.state, connector.id).toBe("unknown");
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]).toContain("cannot read /srv/acme-app/.ralph/config.json");
@@ -252,10 +252,10 @@ describe("connectorStatuses", () => {
       expect(find(report, "vercel").state).toBe("not-connected");
     });
 
-    it("marks Vercel, Buildkite and Slack stored, in any state, when their store file exists; a failed check is not stored", async () => {
+    it("marks Vercel, Buildkite, Slack and PostHog stored, in any state, when their store file exists; a failed check is not stored", async () => {
       const unwatched = config();
-      const report = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: ["vercel", "buildkite", "slack"] }));
-      for (const id of ["vercel", "buildkite", "slack"]) {
+      const report = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: ["vercel", "buildkite", "slack", "posthog"] }));
+      for (const id of ["vercel", "buildkite", "slack", "posthog"]) {
         expect(find(report, id)).toMatchObject({ state: "not-connected", stored: true });
         expect(find(report, id).detail.startsWith(NOT_CHOSEN_PREFIX)).toBe(true);
       }
@@ -267,7 +267,7 @@ describe("connectorStatuses", () => {
       expect(find(connected, "vercel").stored).toBeUndefined();
       expect(find(connected, "sentry").stored).toBeUndefined();
       const none = await connectorStatuses({ root: ROOT }, deps({ config: unwatched }));
-      for (const id of ["vercel", "buildkite", "slack"]) expect(find(none, id).stored).toBeUndefined();
+      for (const id of ["vercel", "buildkite", "slack", "posthog"]) expect(find(none, id).stored).toBeUndefined();
       const thrown = await connectorStatuses({ root: ROOT }, deps({ config: unwatched, storedFiles: new Error("EACCES") }));
       for (const id of ["vercel", "buildkite", "slack"]) expect(find(thrown, id)).toMatchObject({ state: "not-connected" });
       for (const id of ["vercel", "buildkite", "slack"]) expect(find(thrown, id).stored).toBeUndefined();
@@ -391,6 +391,60 @@ describe("connectorStatuses", () => {
         const secrets = { RALPH_SENTINEL_SENTRY_TOKEN: { kind: "unread", why: "doppler timed out" } as SecretRead };
         const report = await connectorStatuses({ root: ROOT }, deps({ config: sentinelDopplered, secrets, stored: { kind: "ok", token: TOKEN } }));
         expect(find(report, "sentry").state).toBe("unknown");
+      });
+    });
+
+    describe("PostHog (#163)", () => {
+      const posthog = (reporter: Record<string, unknown>, enabled?: boolean) =>
+        ({
+          ...config({ sentinel: { ...(enabled === undefined ? {} : { enabled }), reporter: { kind: "posthog", ...reporter } } } as Partial<ProjectConfig>),
+          secrets: { runner: "doppler", project: "acme-app", config: "prd", withhold: [] },
+        }) as ProjectConfig;
+
+      it("sits in the error-monitoring Slot right after Sentry", async () => {
+        const report = await connectorStatuses({ root: ROOT }, deps());
+        const slot = report.slots.find((entry) => entry.id === "error-monitoring")!;
+        expect(slot.connectors.map((connector) => connector.id)).toEqual(["sentry", "posthog"]);
+        expect(find(report, "posthog")).toMatchObject({ name: "PostHog", builtin: false });
+      });
+
+      it("connects as the project, and its host when set, when the sentinel reads PostHog and its token is stored", async () => {
+        const secrets: Record<string, SecretRead> = { RALPH_SENTINEL_POSTHOG_TOKEN: { kind: "value", value: TOKEN } };
+        const cloud = await connectorStatuses({ root: ROOT }, deps({ config: posthog({ project: "4242" }), secrets }));
+        expect(find(cloud, "posthog")).toMatchObject({ state: "connected", as: "project 4242", via: "sentinel" });
+        const eu = await connectorStatuses({ root: ROOT }, deps({ config: posthog({ project: "4242", host: "https://eu.posthog.com" }), secrets }));
+        expect(find(eu, "posthog")).toMatchObject({ state: "connected", as: "project 4242 on https://eu.posthog.com" });
+        expect(find(eu, "sentry").detail).toMatch(/^not chosen: /);
+        expect(JSON.stringify(eu)).not.toContain(TOKEN);
+      });
+
+      it("connects from the host connector store, saying the token is stored on this host", async () => {
+        const storedBy = { RALPH_SENTINEL_POSTHOG_TOKEN: { kind: "ok", token: TOKEN } } as const;
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: posthog({ project: "4242" }), storedBy }));
+        expect(find(report, "posthog")).toMatchObject({ state: "connected", as: "project 4242" });
+        expect(find(report, "posthog").detail).toContain("stored on this host");
+      });
+
+      it("says no token is stored when configured without one", async () => {
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: posthog({ project: "4242" }) }));
+        expect(find(report, "posthog")).toMatchObject({ state: "not-connected", as: null });
+        expect(find(report, "posthog").detail).toContain("RALPH_SENTINEL_POSTHOG_TOKEN");
+        expect(find(report, "posthog").detail).not.toMatch(/^not chosen: /);
+      });
+
+      it("never folds an unread token into not-connected", async () => {
+        const secrets: Record<string, SecretRead> = { RALPH_SENTINEL_POSTHOG_TOKEN: { kind: "unread", why: "doppler timed out" } };
+        const report = await connectorStatuses({ root: ROOT }, deps({ config: posthog({ project: "4242" }), secrets }));
+        expect(find(report, "posthog").state).toBe("unknown");
+        expect(find(report, "posthog").detail).toContain("doppler timed out");
+      });
+
+      it("is not chosen when the sentinel reads Sentry, is switched off, or is absent", async () => {
+        const secrets: Record<string, SecretRead> = { RALPH_SENTINEL_POSTHOG_TOKEN: { kind: "value", value: TOKEN } };
+        for (const cfg of [watched, posthog({ project: "4242" }, false), config()]) {
+          const report = await connectorStatuses({ root: ROOT }, deps({ config: cfg, secrets }));
+          expect(find(report, "posthog")).toMatchObject({ state: "not-connected", detail: "not chosen: the sentinel does not read PostHog" });
+        }
       });
     });
 

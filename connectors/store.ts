@@ -13,6 +13,7 @@
  * the norm. A missing file is an answer ("not connected"), not a failure.
  *
  *   bun connectors/store.ts test   sentry    --project <id>   < {"token":…,"org"?:…,"project"?:…}
+ *   bun connectors/store.ts test   posthog   --project <id>   < {"token":…,"project"?:…,"host"?:…}
  *   bun connectors/store.ts test   vercel    --project <id>   < {"token":…}
  *   bun connectors/store.ts test   buildkite --project <id>   < {"token":…,"retryToken"?:…}
  *   bun connectors/store.ts test   slack     --project <id>   < {"token":…,"channel":"C…"}
@@ -27,10 +28,10 @@ import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, r
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
+import { isReporterHost, loadProjectConfig, POSTHOG_PROJECT_ID, sentinelRules, verifierRules, type ProjectConfig, type SentinelRules, type VerifierRules } from "../loop/project-config";
 import { projectRoot } from "../loop/paths";
 import type { Fetch } from "../reporter/types";
-import { checkToken, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { checkToken, POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 
 type Env = Record<string, string | undefined>;
 
@@ -52,6 +53,7 @@ const BUILDKITE_RETRY_TOKEN_ENV = "RALPH_BUILDKITE_RETRY_TOKEN";
  */
 export const STORABLE_CONNECTORS = {
   sentry: { token: SENTRY_TOKEN_ENV },
+  posthog: { token: POSTHOG_TOKEN_ENV },
   vercel: { token: VERCEL_TOKEN_ENV },
   buildkite: { token: BUILDKITE_READ_TOKEN_ENV, retryToken: BUILDKITE_RETRY_TOKEN_ENV },
   slack: { token: SLACK_TOKEN_ENV },
@@ -239,7 +241,7 @@ export function removeStoredToken(projectId: string, connector: StorableConnecto
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 
-export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|vercel|buildkite|slack> --project <id>";
+export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|posthog|vercel|buildkite|slack> --project <id>";
 
 const VERBS = ["test", "save", "remove"] as const;
 type Verb = (typeof VERBS)[number];
@@ -289,15 +291,22 @@ const refused = (message: string): StoreRun => ({ code: 1, stdout: `${JSON.strin
 
 const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!;
 
-/** The rules for an org/project named on stdin: the defaults `sentinelRules` gives any block, every environment read. */
-function explicitRules(org: string, project: string): SentinelRules {
-  const config = { sentinel: { reporter: { kind: "sentry", org, project } } } as ProjectConfig;
-  return { ...sentinelRules(config)!, reporter: { kind: "sentry", org, project, environment: null } };
+type ReporterKind = SentinelRules["reporter"]["kind"];
+
+/**
+ * The rules for a reporter named on stdin: the defaults `sentinelRules` gives
+ * any block, every environment read. `org` is Sentry's ("" for PostHog),
+ * `host` PostHog's (null for Sentry, and for PostHog Cloud US).
+ */
+function explicitRules(kind: ReporterKind, org: string, project: string, host: string | null): SentinelRules {
+  const config = { sentinel: { reporter: { kind, project } } } as ProjectConfig;
+  return { ...sentinelRules(config)!, reporter: { kind, org, project, host, environment: null } };
 }
 
-/** Whether the project's own config already reads Sentry through an active sentinel block. */
-function configuredFrom(rules: SentinelRules | null): boolean {
-  return rules !== null && rules.enabled && rules.reporter.kind === "sentry" && rules.reporter.org !== "" && rules.reporter.project !== "";
+/** Whether the project's own config already reads reporter `kind` through an active sentinel block. */
+function configuredFrom(rules: SentinelRules | null, kind: ReporterKind): boolean {
+  if (rules === null || !rules.enabled || rules.reporter.kind !== kind || rules.reporter.project === "") return false;
+  return kind === "posthog" || rules.reporter.org !== "";
 }
 
 /** The stdin fields: `token`, and the connector's other string fields. */
@@ -306,6 +315,7 @@ type Input = { token: string } & Record<string, string | undefined>;
 /** The string fields each connector reads from stdin beside `token`. */
 const INPUT_FIELDS: Record<StorableConnector, readonly string[]> = {
   sentry: ["org", "project"],
+  posthog: ["project", "host"],
   vercel: [],
   buildkite: ["retryToken"],
   slack: ["channel"],
@@ -342,6 +352,7 @@ type Checker = (projectId: string, input: Input, deps: StoreDeps) => Promise<Che
 
 const CHECKERS: Record<StorableConnector, Checker> = {
   sentry: checkSentry,
+  posthog: checkPostHog,
   vercel: checkVercel,
   buildkite: checkBuildkite,
   slack: checkSlack,
@@ -441,6 +452,8 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
   } catch (error) {
     ownProblem = `the project's config could not be read: ${firstLine(error)}`;
   }
+  const other = otherReporter(own, "sentry");
+  if (other !== null) return refused(other);
 
   let rules: SentinelRules;
   if (org !== undefined || project !== undefined) {
@@ -449,10 +462,10 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
     // A project that already reads Sentry is read where its config says: a
     // token proved against another org/project would be stored, reported as
     // set up, and then withheld by the loop's own check of the real one.
-    if (configuredFrom(own) && (own!.reporter.org !== org || own!.reporter.project !== project)) {
+    if (configuredFrom(own, "sentry") && (own!.reporter.org !== org || own!.reporter.project !== project)) {
       return refused(`the project's sentinel already reads ${own!.reporter.org}/${own!.reporter.project}; test the token against that, or change the config by hand`);
     }
-    rules = explicitRules(org, project);
+    rules = explicitRules("sentry", org, project, null);
   } else if (ownProblem !== null) {
     return refused(`${ownProblem}; name the Sentry 'org' and 'project' instead`);
   } else if (own === null || own.reporter.org === "" || own.reporter.project === "") {
@@ -469,7 +482,76 @@ async function checkSentry(_projectId: string, input: Input, deps: StoreDeps): P
   const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
   if (check.code !== 0) return refused(message);
   // An unproved check (Sentry unreachable) stores anyway, as the supervisor hands such a token over; the message says so.
-  return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own), record: { token } };
+  return { as: `${rules.reporter.org}/${rules.reporter.project}`, message, configured: configuredFrom(own, "sentry"), record: { token } };
+}
+
+/** PostHog Cloud US when absent, and a trailing slash ignored: `https://eu.posthog.com/` is the config's `https://eu.posthog.com`. */
+const POSTHOG_DEFAULT_HOST = "https://us.posthog.com";
+/**
+ * Why a key for `kind` is refused while an active sentinel reads the other
+ * reporter, or null. Its setup PR would be refused ("already set up"), so the
+ * key would sit on the host with nothing reading it and no card to remove it.
+ * A switched-off sentinel is not one: connecting re-enables it on the new kind.
+ */
+function otherReporter(own: SentinelRules | null, kind: ReporterKind): string | null {
+  if (own === null || !own.enabled || own.reporter.kind === kind) return null;
+  const names: Record<ReporterKind, string> = { sentry: "Sentry", posthog: "PostHog" };
+  return `the project's sentinel reads ${names[own.reporter.kind]}; disconnect ${names[own.reporter.kind]} first, then connect ${names[kind]}. Nothing was stored`;
+}
+
+function sameHost(a: string | null, b: string | null): boolean {
+  const norm = (host: string | null) => (host ?? POSTHOG_DEFAULT_HOST).replace(/\/+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+async function checkPostHog(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  const { token } = input;
+  const project = input.project?.trim() === "" ? undefined : input.project?.trim();
+  const host = input.host?.trim() === "" ? undefined : input.host?.trim();
+
+  // The project's own rules: the target when stdin names none, and what `configured` reports on.
+  let own: SentinelRules | null = null;
+  let ownProblem: string | null = null;
+  try {
+    own = deps.loadRules();
+  } catch (error) {
+    ownProblem = `the project's config could not be read: ${firstLine(error)}`;
+  }
+  const configured = configuredFrom(own, "posthog");
+  const other = otherReporter(own, "posthog");
+  if (other !== null) return refused(other);
+
+  let rules: SentinelRules;
+  if (project !== undefined || host !== undefined) {
+    if (project === undefined) return refused("name the PostHog 'project' when naming its 'host'");
+    if (!POSTHOG_PROJECT_ID.test(project)) return refused("'project' must be a PostHog project id (digits)");
+    if (host !== undefined && !isReporterHost(host)) return refused("'host' must be an https URL with no path, like 'https://eu.posthog.com'");
+    // A project that already reads PostHog is read where its config says: a
+    // token proved against another project or host would be stored, reported
+    // as set up, and then withheld by the loop's own check of the real one.
+    if (configured && (own!.reporter.project !== project || !sameHost(own!.reporter.host, host ?? null))) {
+      const where = `project ${own!.reporter.project}${own!.reporter.host !== null ? ` on ${own!.reporter.host}` : ""}`;
+      return refused(`the project's sentinel already reads PostHog ${where}; test the token against that, or change the config by hand`);
+    }
+    rules = explicitRules("posthog", "", project, host ?? null);
+  } else if (ownProblem !== null) {
+    return refused(`${ownProblem}; name the PostHog 'project' instead`);
+  } else if (!configured) {
+    return refused("no PostHog project: name 'project', or give the project a 'sentinel' block that reads PostHog");
+  } else {
+    rules = own!;
+  }
+
+  const check = await checkToken("posthog", {
+    env: { ...deps.env, [POSTHOG_TOKEN_ENV]: token },
+    rules,
+    fetcher: deps.fetcher,
+  });
+  const message = check.message.startsWith(CHECK_PREFIX) ? check.message.slice(CHECK_PREFIX.length) : check.message;
+  if (check.code !== 0) return refused(message);
+  // An unproved check (PostHog unreachable) stores anyway, as Sentry's does; the message says so.
+  const as = `project ${rules.reporter.project}${rules.reporter.host !== null ? ` on ${rules.reporter.host}` : ""}`;
+  return { as, message, configured, record: { token } };
 }
 
 async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {

@@ -10,7 +10,7 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import { FIXTURE_VALUE, writeFakeDoppler } from "./doppler-fixture";
 import { defaultReadDeps, main, type ReadDeps } from "./read";
 import type { StoredTokenReading } from "../connectors/store";
-import { SENTRY_TOKEN_ENV } from "../sentinel/credentials";
+import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 
 subprocessSuite("bun secrets/read.ts, with a fake doppler on PATH");
 
@@ -181,6 +181,17 @@ describe("the host connector store fallback (#160)", () => {
     let other = "";
     expect(await main([SENTRY_TOKEN_ENV], { ...env, RALPH_PROJECT_ID: "acme-other" }, { stdout: (text) => (other += text), stderr: () => {} })).toBe(3);
     expect(other).toBe("");
+  });
+
+  it("hands over a stored PostHog key through the default deps (#163)", async () => {
+    const xdg = scratchDir("ralph-read-store-");
+    const dir = join(xdg, "ralph", "connectors", "acme-app");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "posthog.json"), JSON.stringify({ token: STORED_TOKEN }), { mode: 0o600 });
+    let stdout = "";
+    const code = await main([POSTHOG_TOKEN_ENV], { XDG_CONFIG_HOME: xdg, RALPH_PROJECT_ID: "acme-app" }, { stdout: (text) => (stdout += text), stderr: () => {} });
+    expect(code).toBe(0);
+    expect(stdout).toBe(STORED_TOKEN);
   });
 
   it("reads as absent when the store module cannot be loaded, as a harness copy without connectors/ does", async () => {

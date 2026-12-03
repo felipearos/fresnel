@@ -2648,18 +2648,20 @@ export const QODO_NO_STEP = "does not mention qodo-review.ts";
  * of `connectors/store.ts`'s `STORABLE_CONNECTORS` keys: the page cannot
  * import the harness, so `contract-parity.test.ts` pins the two together.
  */
-export const STORABLE_CONNECTOR_IDS = ["sentry", "vercel", "buildkite", "slack"] as const;
+export const STORABLE_CONNECTOR_IDS = ["sentry", "posthog", "vercel", "buildkite", "slack"] as const;
 export type StorableConnectorId = (typeof STORABLE_CONNECTOR_IDS)[number];
 
 /**
  * What the page posts to test or save a Connector's token; it reaches the CLI
- * on stdin, never argv. `org`/`project` are Sentry's, `retryToken` Buildkite's
- * optional second token (a secret like `token`), `channel` Slack's.
+ * on stdin, never argv. `org`/`project` are Sentry's (`project` and `host`
+ * PostHog's, #163), `retryToken` Buildkite's optional second token (a secret
+ * like `token`), `channel` Slack's.
  */
 export interface ConnectorTokenRequest {
   token: string;
   org?: string;
   project?: string;
+  host?: string;
   retryToken?: string;
   channel?: string;
 }
