@@ -16,7 +16,8 @@ import { useMemo, useState } from "react";
 import { Clock, Ellipsis } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ModelUpdateAnswer, ModelUpdateResult } from "../../lineup/contracts";
 import { CommandNotice, useCommand } from "./command";
@@ -88,88 +89,125 @@ export function ModelUpdatesPanel() {
   const quiet = panel?.quiet ?? [];
   const locked = answer.disabled || busy !== null;
   const why = answer.why ?? undefined;
+  const headline =
+    asking.length > 0
+      ? `${asking.length} ${asking.length === 1 ? "agent runs" : "agents run"} an older model`
+      : quiet.length > 0
+        ? "Agents on an older model"
+        : null;
+  const latest = data === null ? [] : Object.entries(data.latest);
   return (
-    <Card className="border-amber-500/40">
-      <CardHeader>
-        <CardTitle>
-          {asking.length > 0
-            ? `${asking.length} ${asking.length === 1 ? "agent runs" : "agents run"} an older model`
-            : quiet.length > 0
-              ? "Agents on an older model"
-              : "Model updates"}
-        </CardTitle>
-        <CardDescription>
-          {data !== null && Object.keys(data.latest).length > 0 && (
-            <>
-              Latest:{" "}
-              <span className="font-mono">
-                {Object.entries(data.latest)
-                  .map(([family, id]) => `${family} → ${id}`)
-                  .join(" · ")}
-              </span>
-              .{" "}
-            </>
-          )}
+    <Card className="gap-4 py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="text-sm">Model updates</CardTitle>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {headline !== null && <span className="text-status-warn">{headline}</span>}
           <span className="inline-flex items-center gap-1">
-            <Clock aria-hidden className="size-3.5" />
+            <Clock aria-hidden className="size-3" />
             Applies at each agent's next start; nothing here restarts one.
           </span>
-        </CardDescription>
+        </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {asking.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={locked} title={why} onClick={() => void sendAll("update")}>
-              {busy === "*" ? "Saving…" : asking.length === 1 ? "Update" : `Update all ${asking.length}`}
-            </Button>
-            <Button size="sm" variant="outline" disabled={locked} title={why} onClick={() => void sendAll("auto")}>
-              {asking.length === 1 ? "Always keep it updated" : "Always update all"}
-            </Button>
-          </div>
+      <CardContent className="space-y-5 px-5">
+        {latest.length > 0 && (
+          <Section title="Latest">
+            <ul className="flex flex-wrap gap-1.5" aria-label="Latest model per family">
+              {latest.map(([family, id]) => (
+                <li key={family}>
+                  <Badge variant="outline" className="gap-1 font-mono text-[11px] font-normal">
+                    <span className="text-muted-foreground">{family}</span>
+                    {id}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          </Section>
         )}
-        {bulk !== null && <p className="text-xs text-destructive">{bulk}</p>}
         {asking.length > 0 && (
-          <ul className="border" aria-label="Agents on an older model">
-            {asking.map((card) => (
-              <AskingRow
-                key={card.key}
-                card={card}
-                busy={busy === card.key}
-                disabled={locked}
-                why={why}
-                outcome={outcomes[card.key]}
-                onAnswer={(choice) => void send(card, choice)}
-              />
-            ))}
-          </ul>
+          <Section
+            title="Older model"
+            count={asking.length}
+            actions={
+              <>
+                <Button size="xs" disabled={locked} title={why} onClick={() => void sendAll("update")}>
+                  {busy === "*" ? "Saving…" : asking.length === 1 ? "Update" : `Update all ${asking.length}`}
+                </Button>
+                <Button size="xs" variant="outline" disabled={locked} title={why} onClick={() => void sendAll("auto")}>
+                  {asking.length === 1 ? "Always keep it updated" : "Always update all"}
+                </Button>
+              </>
+            }
+          >
+            {bulk !== null && <p className="text-xs text-destructive">{bulk}</p>}
+            <ul className="divide-y" aria-label="Agents on an older model">
+              {asking.map((card) => (
+                <AskingRow
+                  key={card.key}
+                  card={card}
+                  busy={busy === card.key}
+                  disabled={locked}
+                  why={why}
+                  outcome={outcomes[card.key]}
+                  onAnswer={(choice) => void send(card, choice)}
+                />
+              ))}
+            </ul>
+          </Section>
         )}
         {quiet.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            {quiet.map((card) => (
-              <div key={card.key} className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">{card.name}</span>
-                <span className="font-mono text-xs">{card.agent.outdated.map(stageChange).join(", ")}</span>
-                <span>· {card.quiet}</span>
-                <Button size="xs" variant="ghost" disabled={locked} title={why} onClick={() => void send(card, "ask")}>
-                  Ask again
-                </Button>
-                <OutcomeLine outcome={outcomes[card.key]} />
-              </div>
-            ))}
-          </div>
+          <Section title="Not asking" count={quiet.length}>
+            <ul className="divide-y">
+              {quiet.map((card) => (
+                <li key={card.key} className={ROW}>
+                  <span className="font-mono font-medium">{card.name}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{card.agent.outdated.map(stageChange).join(", ")}</span>
+                  <span className="text-xs text-muted-foreground">{card.quiet}</span>
+                  <Button size="xs" variant="ghost" className="ml-auto" disabled={locked} title={why} onClick={() => void send(card, "ask")}>
+                    Ask again
+                  </Button>
+                  <OutcomeLine outcome={outcomes[card.key]} />
+                </li>
+              ))}
+            </ul>
+          </Section>
         )}
         {moved.length > 0 && (
-          <ul className="space-y-1 border-t pt-3 text-xs text-status-info" aria-label="Waiting for the next start">
-            {moved.map((entry) => (
-              <li key={entry.key} className="flex items-start gap-1.5">
-                <Clock aria-hidden className="mt-px size-3.5 shrink-0" />
-                <span>{entry.text}</span>
-              </li>
-            ))}
-          </ul>
+          <Section title="Waiting for the next start" count={moved.length}>
+            <ul className="divide-y" aria-label="Waiting for the next start">
+              {moved.map((entry) => (
+                <li key={entry.key} className={`${ROW} text-xs text-status-info`}>
+                  <Clock aria-hidden className="size-3 shrink-0 self-center" />
+                  <span>{entry.text}</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+const ROW = "flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0";
+
+/** A section heading with its count, in the weight the other Agents-page panels use. */
+function Section({ title, count, actions, children }: { title: string; count?: number; actions?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          {title}
+          {count !== undefined && (
+            <>
+              {" "}
+              · <span className="tabular-nums">{count}</span>
+            </>
+          )}
+        </p>
+        {actions !== undefined && <span className="ml-auto flex items-center gap-1.5">{actions}</span>}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -189,14 +227,16 @@ function AskingRow({
   onAnswer: (choice: ModelUpdateAnswer) => void;
 }) {
   return (
-    <li className="border-b px-3 py-2 last:border-b-0">
+    <li className="py-2 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="min-w-0 flex-1">
-          <span className="font-mono text-sm font-medium">{card.name}</span>
-          {card.kind !== "agent" && <span className="text-xs text-muted-foreground"> · {card.kind}</span>}
+          <span className="text-sm">
+            <span className="font-mono font-medium">{card.name}</span>
+            {card.kind !== "agent" && <span className="text-xs text-muted-foreground"> · {card.kind}</span>}
+          </span>
           <span className="block font-mono text-xs text-muted-foreground">{card.agent.outdated.map(stageChange).join(" · ")}</span>
         </span>
-        <span className="flex items-center gap-1.5">
+        <span className="flex items-center gap-1">
           <Button size="xs" variant="outline" disabled={disabled} title={why ?? `Update to ${card.targets.join(", ")}`} onClick={() => onAnswer("update")}>
             {busy ? "Saving…" : "Update"}
           </Button>
@@ -205,8 +245,8 @@ function AskingRow({
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="icon" variant="ghost" className="size-6" disabled={disabled} aria-label={`More answers for ${card.name}`} title={why ?? "More answers"}>
-                <Ellipsis className="size-3.5" />
+              <Button size="icon-xs" variant="ghost" disabled={disabled} aria-label={`More answers for ${card.name}`} title={why ?? "More answers"}>
+                <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-72">
@@ -227,9 +267,9 @@ function AskingRow({
 
 function OutcomeLine({ outcome }: { outcome: Outcome | undefined }) {
   if (outcome === undefined) return null;
-  if (outcome.kind === "done") return <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">{outcome.text}</p>;
+  if (outcome.kind === "done") return <p className="mt-1 basis-full text-xs text-status-good">{outcome.text}</p>;
   return (
-    <div className="mt-1 text-xs text-destructive">
+    <div className="mt-1 basis-full text-xs text-destructive">
       <CommandNotice error={outcome.error} />
     </div>
   );
