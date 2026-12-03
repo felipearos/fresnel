@@ -413,10 +413,11 @@ function TaskTable({
   const columns = 5 + (showLoop ? 1 : 0) + (unpriced ? 1 : 0);
   return (
     <div className="space-y-2">
-      {tasks.length > TASKS_PER_PAGE && (
+      {/* Kept while a filter is on, so a refresh that shrinks the list never hides the way to clear it. */}
+      {(tasks.length > TASKS_PER_PAGE || filtered) && (
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox value={query} onChange={search} placeholder="Issue, stage or model" label="Search tasks" />
-          {showLoop && loops.length > 1 && (
+          {showLoop && (loops.length > 1 || loop !== ALL_LOOPS) && (
             <FacetSelect
               label="Loop"
               every="All loops"

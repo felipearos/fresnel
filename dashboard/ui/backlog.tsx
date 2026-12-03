@@ -47,6 +47,7 @@ import {
   droppedWord,
   drawnIssues,
   filterTree,
+  matchCount,
   rootIndexOf,
   STANDALONE_PER_PAGE,
   standaloneRoots,
@@ -1123,8 +1124,9 @@ function Tree({
   // A parentless ticket is its own group in the script; on a page, a row each
   // under one heading reads better than a heading each.
   const standalone = standaloneRoots(shown);
-  const standalonePage = paginate(standalone, standaloneAt, STANDALONE_PER_PAGE);
-  const counts = (value: TreeShow) => treeNumbers(filterTree(open, query, value)).size;
+  // Nest before paging, so a held ticket stays under its holder at a page break.
+  const standalonePage = paginate(nestHeld(standalone), standaloneAt, STANDALONE_PER_PAGE);
+  const counts = (value: TreeShow) => matchCount(open, query, value);
   if (view.tree.length === 0) return <Quiet>No specs or tickets to draw.</Quiet>;
   const nothing = live.length === 0 && standalone.length === 0;
   return (
@@ -1204,7 +1206,7 @@ function Tree({
                 </span>
               </p>
               <ul className="mt-0.5">
-                {nestHeld(standalonePage.rows).map((node, index, drawn) => (
+                {standalonePage.rows.map((node, index, drawn) => (
                   <TreeRow
                     key={node.number}
                     node={node}
@@ -1359,7 +1361,7 @@ export function Backlog({
         cut = open;
       }
       // Nor can a row on another page of the standalone list: turn to its page.
-      const at = rootIndexOf(standaloneRoots(cut), issue);
+      const at = rootIndexOf(nestHeld(standaloneRoots(cut)), issue);
       if (at >= 0) setStandaloneAt(pageOf(at, STANDALONE_PER_PAGE));
     }
     setShowing(issue);

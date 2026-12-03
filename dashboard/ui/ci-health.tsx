@@ -119,12 +119,15 @@ function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null
       matchesQuery(query, entry.subject, entry.issue, entry.pr, entry.heldBy, stateWord(entry.state)),
   );
   const shown = paginate(matching, at, CASE_ROW_LIMIT);
-  const long = cases.length > CASE_ROW_LIMIT;
+  // A control stays while its filter is on, so a refresh that shrinks the
+  // list never hides the way to clear it.
+  const long = cases.length > CASE_ROW_LIMIT || query !== "";
+  const kindChips = kinds.length > 1 || kind !== "all";
   return (
     <>
-      {(long || kinds.length > 1) && (
+      {(long || kindChips) && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          {kinds.length > 1 && (
+          {kindChips && (
             <FilterChips
               label="Kind"
               value={kind}

@@ -17,6 +17,7 @@ import {
   droppedWord,
   duration,
   filterTree,
+  matchCount,
   rootIndexOf,
   standaloneRoots,
   treeNumbers,
@@ -390,6 +391,19 @@ describe("filterTree", () => {
     expect(numbers(filterTree(tree, "login fix", "all"))).toEqual([1, 2]);
     expect(numbers(filterTree(tree, "auth", "all"))).toEqual([1, 2, 3]);
     expect(filterTree(tree, "nothing like it", "all")).toEqual([]);
+  });
+
+  it("keeps an open spec with no child tickets yet, and finds it by its number", () => {
+    const tree = [group(40, [], "Empty spec"), group(1, [node(2, { state: "done" })])];
+    expect(numbers(filterTree(tree, "", "open"))).toEqual([40]);
+    expect(numbers(filterTree(tree, "#40", "all"))).toEqual([40]);
+    expect(filterTree(tree, "", "you")).toEqual([]);
+  });
+
+  it("counts only the tickets that pass, not their specs or context rows", () => {
+    const tree = [group(1, [node(2, { state: "done" }, [node(3, { state: "blocked" })])])];
+    expect(matchCount(tree, "", "blocked")).toBe(1);
+    expect(matchCount(tree, "", "all")).toBe(2);
   });
 
   it("shows only what waits on the operator on you", () => {

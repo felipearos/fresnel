@@ -357,26 +357,31 @@ export function NotificationsOverview({
       <CardContent className="space-y-3 px-5">
         {data === null ? (
           <Quiet tone={error === null ? "neutral" : "warn"}>{error === null ? "Loading…" : `The feed could not be loaded: ${error}`}</Quiet>
-        ) : data.recent.length === 0 ? (
+        ) : (data.page?.all ?? data.recent.length) === 0 ? (
           <Quiet>No loop has raised an alert yet.</Quiet>
         ) : (
-          <AlertList
-            alerts={data.recent}
-            server={data.page ?? null}
-            filter={filter}
-            onFilter={setFilter}
-            at={at}
-            onAt={setAt}
-            showLoop
-            row={(alert) => (
-              <AlertRow
-                key={`${alert.loop}:${alert.id}`}
-                alert={alert}
-                repoUrl={repoUrls[alert.loop] ?? null}
-                onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
-              />
+          <>
+            {fresh === null && error !== null && (
+              <Quiet tone="warn">This filter or page could not be loaded: {error}. Showing the last answer.</Quiet>
             )}
-          />
+            <AlertList
+              alerts={data.recent}
+              server={data.page ?? null}
+              filter={filter}
+              onFilter={setFilter}
+              at={at}
+              onAt={setAt}
+              showLoop
+              row={(alert) => (
+                <AlertRow
+                  key={`${alert.loop}:${alert.id}`}
+                  alert={alert}
+                  repoUrl={repoUrls[alert.loop] ?? null}
+                  onLoop={(loop) => navigate(`/loops/${encodeURIComponent(loop)}`)}
+                />
+              )}
+            />
+          </>
         )}
         {unreadable.map((feed) => (
           <Quiet key={feed.loop} tone="warn">

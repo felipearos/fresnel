@@ -235,11 +235,22 @@ export function showsNode(node: Pick<FrontierTreeNode, "state" | "stuck" | "huma
 }
 
 /**
+ * Whether a spec's own heading passes the filter: its state (a spec still in
+ * the open tree is open unless it says otherwise; a person never works one,
+ * so it never passes "you") and the text typed.
+ */
+function showsSpec(spec: NonNullable<FrontierTreeGroup["spec"]>, query: string, show: TreeShow): boolean {
+  const state = show === "you" ? false : showsNode({ state: spec.state ?? "open", stuck: spec.stuck, human: null }, show);
+  return state && matchesQuery(query, spec.number, spec.title);
+}
+
+/**
  * The tree cut to what passes the filter. A ticket stays when it passes both
  * halves (its state and the text typed), or when a ticket nested under it
  * does, so a match never draws without the chain of blockers above it. A
  * spec whose own number or title matches the text lets every child through
- * the text half. A group with nothing left is dropped.
+ * the text half. A group with nothing left is dropped, unless its spec
+ * itself passes: a spec with no child tickets yet still draws.
  */
 export function filterTree(groups: readonly FrontierTreeGroup[], query: string, show: TreeShow): FrontierTreeGroup[] {
   if (show === "all" && query.trim() === "") return [...groups];
@@ -253,9 +264,31 @@ export function filterTree(groups: readonly FrontierTreeGroup[], query: string, 
         return hit || children.length > 0 ? [{ ...node, children }] : [];
       });
     const roots = prune(group.roots);
-    if (roots.length > 0) kept.push({ ...group, roots });
+    if (roots.length > 0 || (group.spec !== null && group.roots.length === 0 && showsSpec(group.spec, query, show))) {
+      kept.push({ ...group, roots });
+    }
   }
   return kept;
+}
+
+/**
+ * How many tickets pass the filter on their own: what a filter chip counts.
+ * Not the spec headings, and not the tickets kept only to give a match the
+ * chain of blockers above it.
+ */
+export function matchCount(groups: readonly FrontierTreeGroup[], query: string, show: TreeShow): number {
+  let count = 0;
+  for (const group of groups) {
+    const specHit = group.spec !== null && query.trim() !== "" && matchesQuery(query, group.spec.number, group.spec.title);
+    const walk = (nodes: readonly FrontierTreeNode[]) => {
+      for (const node of nodes) {
+        if (showsNode(node, show) && (specHit || matchesQuery(query, node.number, node.title))) count += 1;
+        walk(node.children);
+      }
+    };
+    walk(group.roots);
+  }
+  return count;
 }
 
 /** Every ticket and spec number the filtered tree still draws. */
@@ -283,7 +316,7 @@ export function standaloneRoots(groups: readonly FrontierTreeGroup[]): FrontierT
 }
 
 /** The index of the root whose subtree holds `issue`, or -1. */
-export function rootIndexOf(roots: readonly FrontierTreeNode[], issue: number): number {
-  const holds = (node: FrontierTreeNode): boolean => node.number === issue || node.children.some(holds);
+export function rootIndexOf<N extends { number: number; children: readonly N[] }>(roots: readonly N[], issue: number): number {
+  const holds = (node: N): boolean => node.number === issue || node.children.some(holds);
   return roots.findIndex(holds);
 }
