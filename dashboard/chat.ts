@@ -45,6 +45,7 @@ import { randomUUID } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
+import { buildConnectorSeed, connectorBranch, connectorPushCommand, connectorSeedTitle, connectorSlug, type ConnectorSlot } from "./chat-connector-seed";
 import { buildSeed, HANDBACK_DRAFT_PROMPT, modeNotice, NO_EVIDENCE, SEED_LOG_LINES, seedOutline, type ChatEvidence, type SeedOutlineItem } from "./chat-seed";
 import { createRedactor, readLogTail, type OutputIO } from "./iteration-output";
 
@@ -342,12 +343,33 @@ export const CHAT_COMMAND = {
    * which approves what the settings do not deny (that a settings deny still
    * bites under it is what `runners/claude-executor-rails-probe.sh` proves),
    * `--strict-mcp-config` and `--setting-sources project`. Its `--settings`
-   * are `fixSettings`, the executor's whole deny list and more. This is the
-   * only place the bypass is spelt, and only `commandArgs("fix")` reaches it;
-   * the route refuses a Fix turn while the loop's supervisor is alive
-   * (`chat-fix.ts`).
+   * are `fixSettings`, the executor's whole deny list and more. Only
+   * `commandArgs("fix")` reaches it, and the route refuses a Fix turn while
+   * the loop's supervisor is alive (`chat-fix.ts`). The bypass is spelt once
+   * more, in `create` below, which only `createArgs` reaches (#167).
    */
   fix: [
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--dangerously-skip-permissions",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project",
+  ],
+  /**
+   * A Create with agent chat's flags (#167): a loop ORCHESTRATOR's own, as
+   * `ralph.sh` passes them — `--dangerously-skip-permissions` under the
+   * orchestrator's rails (`ORCHESTRATOR_SETTINGS`, given as `--settings` by
+   * `runTurn`), `--strict-mcp-config` so the agent gets no MCP server (ADR
+   * 0001) and `--setting-sources project`. It writes a connector, commits,
+   * pushes its branch and opens the PR, which is what a loop's orchestrator
+   * does every night; it does that in a clone of its own
+   * (`connectorWorktree`), never in the harness checkout the loops and this
+   * dashboard run from, so nothing it writes is live before the PR merges,
+   * and under the OS sandbox (`createSandboxSettings`).
+   */
+  create: [
     "--output-format",
     "stream-json",
     "--verbose",
@@ -429,6 +451,9 @@ export const ASK_MODE = {
 
 /** The executor's rails, whose `Read(...)` denies Ask mode reuses. */
 export const EXECUTOR_SETTINGS = "runners/claude-executor-settings.json";
+
+/** The loop orchestrator's rails, which a Create with agent chat runs under (#167). */
+export const ORCHESTRATOR_SETTINGS = "runners/claude-orchestrator-settings.json";
 
 /**
  * Read denies the executor never needed: it runs under `env -i` in a
@@ -637,6 +662,39 @@ export interface SandboxRoots {
  * in a linked loop worktree with its own `node_modules` (`BUN_TMPDIR` points
  * bun at the private temp dir; without it `bunx` failed with EROFS). No
  * network: a gate that needs a service is a gate the loop runs, not the chat.
+ *
+ * CREATE (#167, `createSandboxSettings`): a Create with agent turn skips
+ * permissions, so its deny lists are tripwires and this is its boundary.
+ * Probed against the CLI (2.1.332) on this host, with the settings
+ * `createSettings` builds around a scratch clone and a scratch dir standing
+ * in for the harness:
+ *
+ *   - `touch <harness>/x`: "Read-only file system", rc=1.
+ *   - `python3 -c "open('<harness>/dashboard/x','w')"` (a write the
+ *     permission tripwires do not parse; a plain `touch` there is refused by
+ *     them first): "OSError: [Errno 30] Read-only file system". So the
+ *     harness's `dashboard/connector-push.sh`, the one unsandboxed command,
+ *     cannot be rewritten by the agent. The clone's `.git` is NOT denied:
+ *     nothing outside the sandbox reads it as a repository any more.
+ *   - `touch <clone>/ok`: rc=0, the file was there afterwards.
+ *   - `gh auth status` sandboxed: "You are not logged into any GitHub
+ *     hosts" — the home mask hides gh's token.
+ *   - `excludedCommands` matches EXACTLY: with `gh auth status` standing in
+ *     as the excluded command, `gh auth status` ran outside the sandbox
+ *     ("✓ Logged in to github.com"), while `gh auth status --active` and
+ *     `FOO=1 gh auth status` stayed in it ("not logged into any GitHub
+ *     hosts"). The same holds for a script path with arguments: with a
+ *     stand-in `<harness>/dashboard/connector-push.sh` that runs
+ *     `gh auth status`, `<harness>/dashboard/connector-push.sh <clone>
+ *     connector/acme-x1` ran outside ("✓ Logged in to github.com"), and the
+ *     same line plus ` extra` stayed in ("You are not logged into any GitHub
+ *     hosts"). So `CREATE_UNSANDBOXED`'s one clone- and branch-pinned script
+ *     is the only command with the network and the token; a `gh pr merge`, a
+ *     `gh api`, a `git push` or the script on another clone or branch stays
+ *     sandboxed.
+ *   - Two turns at once in ONE working directory race on bwrap's mask files
+ *     (`.claude/settings.json`: "Can't open source"); a chat runs one turn
+ *     at a time in its own clone, so this does not arise.
  */
 export const SANDBOX = {
   base: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false },
@@ -739,6 +797,164 @@ export function toolRootsOf(bunPath: string): string[] {
  */
 export type ChatMode = "ask" | "fix";
 export const CHAT_MODES: readonly ChatMode[] = ["ask", "fix"];
+
+/**
+ * A Create with agent turn's flags after `-p` (#167): the orchestrator's set,
+ * its rails file, and the lineup's default model and effort when it named
+ * one. The first turn has no `--resume`: the session is fresh.
+ */
+export function createArgs(create: Pick<ChatCreate, "model" | "effort">, settings: string): string[] {
+  const args = [...CHAT_COMMAND.create, "--settings", settings];
+  if (create.model !== null) args.push("--model", create.model);
+  if (create.effort !== null) args.push("--effort", create.effort);
+  return args;
+}
+
+/**
+ * The tripwires a Create with agent turn trips before its sandbox (#167),
+ * beyond the orchestrator's own denies. The seed asks the agent to work only
+ * in its clone and to stop at the PR; these refuse the obvious spellings of
+ * the rest by name:
+ *
+ *   - no edit or write under the harness checkout the loops and this
+ *     dashboard run from (`//<path>/**` is the CLI's absolute-path form);
+ *   - no merge, no queue and no review of its own PR: `gh pr merge`, a
+ *     `gh pr comment` (the merge queue is enqueued by one), `gh pr review`,
+ *     and `gh api`, which could do any of them; no push to main or forced.
+ *
+ * Both spellings of each Bash rule, as `runners/claude-orchestrator-settings.json`
+ * writes them. TRIPWIRES, not the boundary: `gh --repo o/r pr merge`, a
+ * `bash -c` or an alias spells around a prefix deny. The boundary is the OS
+ * sandbox (`createSandboxSettings`): no network and no `gh` token inside it,
+ * no write to the harness, and only the one clone- and branch-pinned script
+ * of `CREATE_UNSANDBOXED` outside it.
+ */
+export function createDenies(harness: string): string[] {
+  const root = `/${harness.replace(/\/+$/, "")}/**`;
+  // `gh issue comment` too: a PR is an issue, and the merge queue is joined
+  // by a comment on it.
+  const commands = [
+    "gh pr merge",
+    "gh pr comment",
+    "gh pr review",
+    "gh issue comment",
+    "gh api",
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push --force",
+    "git push -f",
+    "git push origin +",
+  ];
+  return [
+    `Edit(${root})`,
+    `Write(${root})`,
+    `NotebookEdit(${root})`,
+    ...commands.flatMap((command) => [`Bash(${command} *)`, `Bash(${command}:*)`]),
+    // A refspec onto main from any local ref (`git push origin x:main`).
+    "Bash(git push *:main)",
+  ];
+}
+
+/**
+ * The only command a Create turn runs OUTSIDE its sandbox (#167), exact, no
+ * wildcard: `dashboard/connector-push.sh <clone> <branch>`, both pinned per
+ * chat. It needs the network and `gh`'s token file, which the sandbox's home
+ * mask hides; nothing else may have either. It is ONE dashboard-owned script,
+ * not `git push` and `gh pr create`, because those would read the clone's git
+ * dir outside the sandbox, and the agent can write all of it (`config`,
+ * `commondir`, hooks, or a whole new `.git` — a `core.sshCommand`, a
+ * `core.fsmonitor` or a `!cmd` credential helper there would run unsandboxed);
+ * no per-file deny closes that. The script trusts nothing in the clone: it
+ * fetches the branch into a fresh bare repo of its own and pushes and opens
+ * the PR from there. It sits in the harness, which the sandbox never lets the
+ * agent write, so the agent cannot change what it runs. No `gh pr merge`, no
+ * `gh api`, no other ref, and no `--body-file`: the PR's title and
+ * description come from the branch's first commit. Spelled by
+ * `connectorPushCommand`, as the seed spells it to the agent.
+ */
+export const CREATE_UNSANDBOXED = (harness: string, clone: string, branch: string): string[] => [
+  connectorPushCommand(harness, clone, branch),
+];
+
+/**
+ * The `sandbox` block of a Create turn (#167), drawn like Fix's around a
+ * clone whose `.git` is inside it (`gitDirs` null). Writes: the clone (the
+ * working directory, the CLI's default) and the private temp dir; never the
+ * harness, which is what keeps `CREATE_UNSANDBOXED`'s script trusted. The
+ * clone's own `.git` is writable: nothing outside the sandbox reads it as a
+ * repository (the script only fetches from it). No network.
+ */
+export function createSandboxSettings(roots: SandboxRoots, branch: string): Record<string, unknown> {
+  const gitDirs = present([roots.gitDirs.common, roots.gitDirs.own]);
+  return {
+    ...SANDBOX.base,
+    excludedCommands: CREATE_UNSANDBOXED(roots.harness, roots.worktree, branch),
+    filesystem: {
+      denyRead: [...SANDBOX.denyRead],
+      allowRead: [roots.worktree, roots.harness, ...gitDirs, roots.tmp, ...roots.tools],
+      allowWrite: [roots.tmp],
+      denyWrite: [roots.harness, ...gitDirs],
+    },
+    network: { allowedDomains: [] },
+  };
+}
+
+/**
+ * A Create with agent turn's `--settings`: the orchestrator's rails file with
+ * `createDenies` added, and the OS sandbox (`createSandboxSettings`) under
+ * them. Throws on a file that is not JSON or holds no `permissions.deny`
+ * list, and the caller withholds the turn.
+ */
+export function createSettings(orchestratorSettings: string, roots: SandboxRoots, branch: string): string {
+  const parsed = JSON.parse(orchestratorSettings) as { permissions?: { deny?: unknown } } & Record<string, unknown>;
+  const deny = parsed?.permissions?.deny;
+  if (!Array.isArray(deny) || !deny.every((rule) => typeof rule === "string")) {
+    throw new Error(`${ORCHESTRATOR_SETTINGS} holds no permissions.deny list`);
+  }
+  return JSON.stringify({
+    ...parsed,
+    permissions: {
+      ...parsed.permissions,
+      deny: [...deny, ...createDenies(roots.harness)],
+      // As Fix and Ask: a shell read outside the working directories is
+      // refused, and it is what masks the home directory from the sandbox.
+      blockReadsOutsideWorkingDirectories: true,
+    },
+    sandbox: createSandboxSettings(roots, branch),
+  });
+}
+
+/**
+ * The names a Create turn's environment keeps: the shell's own, the locale,
+ * the user's config dirs and agent socket, and `claude`'s own settings and
+ * credentials (`ANTHROPIC_*`, `CLAUDE_*`), which the session already runs on.
+ */
+const CREATE_ENV_NAME =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LANGUAGE|TZ|TMPDIR|SSH_AUTH_SOCK|BUN_INSTALL|LC_[A-Z_]+|XDG_[A-Z_]+|ANTHROPIC_[A-Z0-9_]+|CLAUDE_[A-Z0-9_]+)$/;
+
+/**
+ * A Create with agent turn's environment (#167): an allowlist of the
+ * dashboard's, as `executorEnv` is. A loop orchestrator runs with the
+ * project's withheld names stripped (`ralph.sh`'s `RALPH_ENV_FILTER`); this
+ * chat has no project secrets to run under, and its agent skips permissions,
+ * so whatever the dashboard's own environment holds (a database URL, a
+ * service key) would be one `env` away. `gh` and `git` keep working: they
+ * authenticate from the host's own config under `HOME`.
+ */
+export function createEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && CREATE_ENV_NAME.test(name)) out[name] = value;
+  }
+  return out;
+}
+
+/** Mode switches, Stop & fix and Unblock & resume are a loop's; a Create chat has none (#167). */
+function refuseLoopStep(chat: Pick<ChatRecord, "create">, step: string): void {
+  if (chat.create !== null) {
+    throw new ChatError(409, "CreateChat", `${step} is for a loop's chat; a Create with agent chat runs under the orchestrator's rails throughout`);
+  }
+}
 
 /** The flags that are not the mode's rails: Ask's pinned set, or the executor's for Fix. */
 export function commandArgs(mode: ChatMode): readonly string[] {
@@ -857,6 +1073,8 @@ export const SEED_TIMEOUT_MS = 30_000;
 
 /** A turn whose `claude` never exits is killed rather than pinning the chat. */
 export const TURN_TIMEOUT_MS = 10 * 60_000;
+/** A Create with agent turn writes, tests and opens a PR, so it is given longer (#167). */
+export const CREATE_TURN_TIMEOUT_MS = 40 * 60_000;
 /**
  * And then, if the turn STILL has not ended, it is withheld.
  *
@@ -910,6 +1128,30 @@ export interface ChatEvent {
   outcome?: HandbackOutcome;
 }
 
+/**
+ * What a Create with agent chat is writing (#167): the Custom connector, the
+ * branch and worktree it writes it in, and the lineup's default orchestrator
+ * model it runs on (null when the lineup could not be read or names another
+ * runner: the host's `claude` default then).
+ */
+export interface ChatCreate {
+  app: string;
+  slot: ConnectorSlot;
+  title: string;
+  branch: string;
+  worktree: string;
+  model: string | null;
+  effort: string | null;
+}
+
+/** The lineup's default agent for a Create chat, as `models/models.ts --json` resolves it. */
+export interface ChatLineup {
+  model: string | null;
+  effort: string | null;
+  /** Why no model is passed, when none is. */
+  why: string | null;
+}
+
 export interface StartedChat {
   id: string;
   /** The session this chat forks FROM, or null when it starts fresh. */
@@ -919,6 +1161,8 @@ export interface StartedChat {
   why: string | null;
   /** What the first turn sends, section by section, for the panel to list before it is sent. */
   outline: SeedOutlineItem[];
+  /** Set on a Create with agent chat (#167); null on a loop's. */
+  create: ChatCreate | null;
 }
 
 export interface ChatView extends StartedChat {
@@ -963,6 +1207,8 @@ export type SpawnChat = (
   cwd: string,
   mode: ChatMode,
   env: Record<string, string>,
+  /** "create" for a Create with agent turn (#167): the runner gives it `createEnv`. */
+  kind?: "create",
 ) => import("node:child_process").ChildProcess;
 
 export interface ChatDeps {
@@ -984,6 +1230,18 @@ export interface ChatDeps {
   /** Tool install roots a Fix turn's sandbox may read (`toolRootsOf`); none by default. */
   toolRoots?: readonly string[];
   io?: ChatFileIO;
+  /**
+   * Makes a Create chat's checkout (#167): a new clone of `harness` at `dir`,
+   * its `.git` inside it, on a new `branch` from origin/main, installed.
+   * Rejects with the reason when it cannot; absent, Create with agent is
+   * refused.
+   */
+  connectorWorktree?: (input: { harness: string; dir: string; branch: string }) => Promise<void>;
+  /** Where Create chats' worktrees go; one directory per chat beneath it. */
+  connectorRoot?: string;
+  /** The lineup's default orchestrator for `project`; never rejects. */
+  lineup?: (project: string | null) => Promise<ChatLineup>;
+  createTurnTimeoutMs?: number;
 }
 
 /** Everything a chat reads or writes on disk, injectable for the tests. */
@@ -993,6 +1251,8 @@ interface ChatRecord {
   id: string;
   /** Which project's handler minted this chat; another project's may not read it. */
   project: string | null;
+  /** A Create with agent chat's connector (#167): orchestrator rails, no mode switch, no handback. */
+  create: ChatCreate | null;
   loop: ChatLoop;
   base: SessionResolution;
   ticket: number | null;
@@ -1062,6 +1322,7 @@ export class ChatSessions {
   private readonly harness: string;
   private readonly seedTimeoutMs: number;
   private readonly turnTimeoutMs: number;
+  private readonly createTurnTimeoutMs: number;
   private readonly draftTimeoutMs: number;
   private readonly graceMs: number;
   private readonly idleMs: number;
@@ -1081,6 +1342,7 @@ export class ChatSessions {
     this.newId = deps.newId ?? ((): string => randomUUID());
     this.io = deps.io ?? nodeFs;
     this.turnTimeoutMs = deps.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+    this.createTurnTimeoutMs = deps.createTurnTimeoutMs ?? CREATE_TURN_TIMEOUT_MS;
     this.draftTimeoutMs = deps.draftTimeoutMs ?? CHAT_DRAFT.timeoutMs;
     this.graceMs = deps.graceMs ?? TURN_GRACE_MS;
     this.idleMs = deps.idleMs ?? CHAT_IDLE_MS;
@@ -1127,6 +1389,7 @@ export class ChatSessions {
     this.chats.set(id, {
       id,
       project,
+      create: null,
       loop,
       base,
       ticket: target.kind === "ticket" ? target.ticket : evidence.ticket,
@@ -1154,7 +1417,85 @@ export class ChatSessions {
       turns: 0,
       touched: this.now().getTime(),
     });
-    return { id, session: base.session, source: base.source, why: base.why, outline };
+    return { id, session: base.session, source: base.source, why: base.why, outline, create: null };
+  }
+
+  /**
+   * Open a Create with agent chat (#167): a FRESH session — nothing is
+   * resumed or forked — in a new clone of the harness, seeded with the
+   * Custom connector prompt for `slot`, on the lineup's default orchestrator.
+   *
+   * The lineup is read first: when it names no model `claude` can run (a
+   * non-claude runner, no orchestrator model, an unreadable lineup), the chat
+   * is refused and nothing is made — it never falls back to the host's
+   * default model. The clone is made before the chat exists, so a refusal
+   * leaves no chat behind; a clone that was made stays after the chat ends,
+   * because the branch in it is the agent's work and may hold commits not yet
+   * pushed.
+   */
+  async startCreate(app: string, slot: ConnectorSlot, project: string | null = null): Promise<StartedChat> {
+    this.sweep();
+    const make = this.deps.connectorWorktree;
+    const root = this.deps.connectorRoot;
+    if (make === undefined || root === undefined) {
+      throw new ChatError(409, "CreateUnavailable", "this dashboard cannot make a clone of the harness, so Create with agent is not available");
+    }
+    const lineup: ChatLineup = this.deps.lineup === undefined ? { model: null, effort: null, why: "no lineup reader" } : await this.deps.lineup(project);
+    if (lineup.model === null) {
+      throw new ChatError(
+        409,
+        "LineupUnavailable",
+        `Create with agent runs on the lineup's default agent, and there is none it can run: ${lineup.why ?? "the lineup named no orchestrator model"}`,
+      );
+    }
+    const id = this.newId();
+    const branch = connectorBranch(app, id);
+    const worktree = join(root, `${connectorSlug(app)}-${id.slice(0, 8)}`);
+    try {
+      await make({ harness: this.harness, dir: worktree, branch });
+    } catch (error) {
+      throw new ChatError(502, "WorktreeFailed", `the connector's clone could not be made at ${worktree}: ${message(error)}`);
+    }
+    const title = connectorSeedTitle(app, slot);
+    const create: ChatCreate = { app, slot, title, branch, worktree, model: lineup.model, effort: lineup.effort };
+    const why = `a Create with agent chat starts a fresh session on ${lineup.model}, the lineup's default agent`;
+    const base: SessionResolution = unresolved(why);
+    const outline: SeedOutlineItem[] = [{ section: "connector", label: title, note: `branch ${branch}, in ${worktree}`, found: true }];
+    this.chats.set(id, {
+      id,
+      project,
+      create,
+      loop: { name: `connector/${connectorSlug(app)}`, worktree, stopReason: null },
+      base,
+      ticket: null,
+      mode: "ask",
+      handingBack: false,
+      handbackStamp: null,
+      stopKey: null,
+      told: "ask",
+      seed: buildConnectorSeed({ app, slot, branch, worktree, harness: this.harness }),
+      outline,
+      seeding: null,
+      fork: null,
+      status: "idle",
+      events: [],
+      // Beside the worktree, not in it: the agent runs the suite there, and
+      // vitest's guard fails a run during which anything under `.ralph/`
+      // changed (`test-support/test-ralph-logs.global.ts`).
+      transcript: `${worktree}.chat-${id}.jsonl`,
+      transcriptProblem: null,
+      waiters: [],
+      filter: null,
+      turn: null,
+      deadline: null,
+      fed: 0,
+      out: 0,
+      carry: "",
+      endMarker: null,
+      turns: 0,
+      touched: this.now().getTime(),
+    });
+    return { id, session: null, source: null, why, outline, create };
   }
 
   /**
@@ -1189,6 +1530,7 @@ export class ChatSessions {
       source: chat.base.source,
       why: chat.base.why,
       outline: chat.outline,
+      create: chat.create,
       mode: chat.mode,
       stopping: chat.stopKey !== null,
       status: chat.status,
@@ -1285,6 +1627,7 @@ export class ChatSessions {
    */
   async draft(id: string, project: string | null = null): Promise<string> {
     const chat = this.get(id, project);
+    refuseLoopStep(chat, "Unblock & resume");
     this.mayTurn(chat);
     const from = chat.events.length;
     this.emit(chat, "handback", "asked the agent for an operator-decision summary", undefined, { step: "draft", outcome: "asked" });
@@ -1393,6 +1736,10 @@ export class ChatSessions {
 
   /** Start this turn's filter and its `claude`, with `input` on its stdin. */
   private runTurn(chat: ChatRecord, input: string, mode: ChatMode, draft: boolean): void {
+    if (chat.create !== null) {
+      this.runCreateTurn(chat, chat.create, input);
+      return;
+    }
     // Read every turn rather than once, so a fixed file is picked up without
     // a dashboard restart. Fail closed: no executor denies, no turn.
     let executor: string[];
@@ -1424,6 +1771,54 @@ export class ChatSessions {
       this.withhold(chat, `the chat could not start: ${message(error)}`);
       return;
     }
+    this.attach(chat, child, input, draft ? this.draftTimeoutMs : this.turnTimeoutMs);
+  }
+
+  /**
+   * One Create with agent turn (#167): the orchestrator's flags and rails
+   * (`CHAT_COMMAND.create`, `ORCHESTRATOR_SETTINGS`), the lineup's default
+   * model, in the chat's own clone of the harness, under the OS sandbox
+   * (`createSandboxSettings`). Fails closed like every turn: rails that
+   * cannot be read mean no turn, and a CLI that refuses to start without its
+   * sandbox withholds the chat (`attach`).
+   */
+  private runCreateTurn(chat: ChatRecord, create: ChatCreate, input: string): void {
+    // Parsed, not just read: a malformed rails file handed to a session that
+    // skips permissions could be a session with no denies at all.
+    // The clone's `.git` is a directory inside it, so it has no git dirs
+    // elsewhere to open: `gitDirs` is null on both sides.
+    const roots: SandboxRoots = {
+      worktree: create.worktree,
+      harness: this.harness,
+      gitDirs: { own: null, common: null },
+      tmp: chatTmpDir(chat.id),
+      tools: this.deps.toolRoots ?? [],
+    };
+    let settings: string;
+    try {
+      settings = createSettings(this.io.readFileSync(join(this.harness, ORCHESTRATOR_SETTINGS), "utf8") as string, roots, create.branch);
+    } catch (error) {
+      this.withhold(chat, `the orchestrator's rails could not be loaded from ${ORCHESTRATOR_SETTINGS}, so no turn runs: ${message(error)}`);
+      return;
+    }
+    if (this.startFilter(chat) === null) return;
+    const args = ["-p", ...createArgs(create, settings)];
+    if (chat.fork !== null) args.push(CHAT_COMMAND.resume, chat.fork);
+    let child: import("node:child_process").ChildProcess;
+    try {
+      // Its environment is an allowlist of the dashboard's (`createEnv`,
+      // applied by the runner for the "create" kind), with what its sandbox
+      // needs laid over it.
+      child = this.deps.claude(args, create.worktree, "ask", sandboxEnv(roots), "create");
+    } catch (error) {
+      this.withhold(chat, `the chat could not start: ${message(error)}`);
+      return;
+    }
+    this.attach(chat, child, input, this.createTurnTimeoutMs);
+  }
+
+  /** Feed a started turn's `claude` its input, read its output, and bound it by `timeoutMs`. */
+  private attach(chat: ChatRecord, child: import("node:child_process").ChildProcess, input: string, timeoutMs: number): void {
     const { stdin, stdout, stderr } = child;
     if (stdout === null) {
       this.withhold(chat, "the chat has no output to read");
@@ -1498,7 +1893,7 @@ export class ChatSessions {
       chat.deadline = setTimeout(() => {
         if (chat.status === "running") this.withhold(chat, "output withheld: the turn did not finish, and its output could not be vouched for");
       }, this.graceMs);
-    }, draft ? this.draftTimeoutMs : this.turnTimeoutMs);
+    }, timeoutMs);
   }
 
   /**
@@ -1513,6 +1908,7 @@ export class ChatSessions {
    */
   setMode(id: string, mode: ChatMode, why: string, project: string | null = null): ChatView {
     const chat = this.get(id, project);
+    refuseLoopStep(chat, "Switching mode");
     if (chat.status === "withheld") {
       throw new ChatError(409, "ChatWithheld", "this chat's output was withheld; start a new one");
     }
@@ -1533,6 +1929,7 @@ export class ChatSessions {
    */
   beginStop(id: string, project: string | null = null): { key: string; send: boolean } {
     const chat = this.get(id, project);
+    refuseLoopStep(chat, "Stop & fix");
     if (chat.status === "withheld") {
       throw new ChatError(409, "ChatWithheld", "this chat's output was withheld; start a new one");
     }
@@ -1929,14 +2326,15 @@ const lineCount = (text: string): number => (text === "" ? 0 : text.split("\n").
 export function createChatRunner(config: { bunPath: string; cliDir: string; env?: NodeJS.ProcessEnv }): ChatDeps {
   const env = config.env ?? process.env;
   return {
-    claude: (args, cwd, mode, sandbox) =>
+    claude: (args, cwd, mode, sandbox, kind) =>
       spawn(CHAT_COMMAND.bin, args, {
         cwd,
         // stdin is the operator's message; see `CHAT_COMMAND.args`.
         stdio: ["pipe", "pipe", "pipe"],
         // A Fix turn gets the executor's cleared environment, never ours;
-        // both get what their sandbox needs laid over it (`sandboxEnv`).
-        env: { ...(mode === "fix" ? executorEnv(env, config.cliDir) : env), ...sandbox },
+        // both get what their sandbox needs laid over it (`sandboxEnv`). A
+        // Create turn gets an allowlist of ours (`createEnv`).
+        env: { ...(kind === "create" ? createEnv(env) : mode === "fix" ? executorEnv(env, config.cliDir) : env), ...sandbox },
       }),
     redactor: createRedactor({
       bunPath: config.bunPath,

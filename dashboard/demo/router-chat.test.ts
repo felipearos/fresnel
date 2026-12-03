@@ -75,9 +75,9 @@ describe("the demo's chat", () => {
     await turn(router, "tiny-cli", "demo-1", "What are you doing?");
     const page = await events(router, "tiny-cli", "demo-1", 0);
     expect(page.status).toBe("idle");
-    expect(page.events.map((event) => event.kind)).toEqual(["seed", "operator", "agent", "agent", "turn-end"]);
-    expect(page.events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5]);
-    expect(page.next).toBe(5);
+    expect(page.events.map((event) => event.kind)).toEqual(["seed", "operator", "agent", "agent", "agent", "agent", "turn-end"]);
+    expect(page.events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(page.next).toBe(7);
     expect(page.events.every((event) => event.at === new Date(NOW).toISOString())).toBe(true);
     expect(page.events[1]!.text).toBe("What are you doing?");
     const reply = replyOf(page.events);
@@ -85,9 +85,18 @@ describe("the demo's chat", () => {
     expect(reply).toContain("ralph, the coder");
     expect(reply).toContain("working on #102");
     expect(reply).toContain("implement phase");
+    // Before it answers it looks around, as a live agent would: its loop's state and its log, each answered.
+    const parts = page.events
+      .filter((event) => event.kind === "agent")
+      .flatMap((event) => (JSON.parse(event.text) as { message?: { content: Record<string, unknown>[] } }).message?.content ?? []);
+    expect(parts.filter((part) => part.type === "tool_use").map((part) => part.name)).toEqual(["Bash", "Read"]);
+    const results = parts.filter((part) => part.type === "tool_result");
+    expect(results.map((part) => part.tool_use_id)).toEqual(["demo-state", "demo-log"]);
+    expect(JSON.parse(results[0]!.content as string)).toMatchObject({ loop: "ralph", issue: 102 });
+    expect(results[1]!.content).toContain("working on #102");
 
     const view = (await (await router(new Request(`${BASE}/api/p/tiny-cli/chat/demo-1`))).json()) as ChatView;
-    expect(view.events).toHaveLength(5);
+    expect(view.events).toHaveLength(7);
   });
 
   it("answers from the asked project and loop: a blocked loop on another project, and an idle one", async () => {
@@ -109,8 +118,8 @@ describe("the demo's chat", () => {
 
     // The second turn has no seed, and the stream reads on from where the page left it.
     await turn(router, "pocket", idle.id, "hello");
-    const second = await events(router, "pocket", idle.id, 5);
-    expect(second.events.map((event) => event.kind)).toEqual(["operator", "agent", "agent", "turn-end"]);
+    const second = await events(router, "pocket", idle.id, 7);
+    expect(second.events.map((event) => event.kind)).toEqual(["operator", "agent", "agent", "agent", "agent", "turn-end"]);
     expect(replyOf(second.events)).toContain("ada, the coder on pocket");
   });
 
@@ -180,6 +189,56 @@ describe("the demo's chat", () => {
     for (const tail of ["mode", "stop-and-fix", "handback"]) {
       const response = await post(router, `/api/p/tiny-cli/chat/${id}/${tail}`, { confirm: true });
       expect(response.status).toBe(501);
+    }
+  });
+
+  it("starts a Create with agent chat (#167): no loop, the connector outline, and turns that write no code", async () => {
+    const router = routerOf();
+    const response = await post(router, "/api/p/tiny-cli/chat", { create: { app: " Acme Pager ", slot: "error-monitoring" } });
+    expect(response.status, await response.clone().text()).toBe(201);
+    const started = (await response.json()) as StartedChat;
+    expect(started).toMatchObject({
+      id: "demo-1",
+      session: null,
+      source: null,
+      create: {
+        app: "Acme Pager",
+        slot: "error-monitoring",
+        title: "Create Acme Pager (Error monitoring)",
+        branch: "connector/acme-pager-demo",
+        worktree: "/home/demo/connector-worktrees/acme-pager-demo",
+        model: null,
+        effort: null,
+      },
+    });
+    expect(started.outline.map((item) => item.section)).toEqual(["connector"]);
+
+    const view = (await (await router(new Request(`${BASE}/api/p/tiny-cli/chat/demo-1`))).json()) as ChatView;
+    expect(view).toMatchObject({ loop: "", ticket: null, status: "idle", create: started.create });
+
+    await turn(router, "tiny-cli", "demo-1", "go ahead");
+    const page = await events(router, "tiny-cli", "demo-1", 0);
+    expect(page.events.map((event) => event.kind)).toEqual(["seed", "operator", "agent", "agent", "turn-end"]);
+    expect(page.events[0]!.text).toContain("Acme Pager");
+    const reply = replyOf(page.events);
+    expect(reply).toContain("Acme Pager");
+    expect(reply).toContain("write no code");
+  });
+
+  it("refuses a create with a loop, a bad app or a bad Slot, as the live route does", async () => {
+    const router = routerOf();
+    const refusals = [
+      { loop: "ralph", create: { app: "Acme", slot: "ci" } },
+      { ticket: 3, create: { app: "Acme", slot: "ci" } },
+      { create: "Acme" },
+      { create: { app: "-acme", slot: "ci" } },
+      { create: { app: "acme/pager", slot: "ci" } },
+      { create: { app: "Acme", slot: "pager" } },
+      { create: { app: "Acme" } },
+    ];
+    for (const body of refusals) {
+      const response = await post(router, "/api/p/tiny-cli/chat", body);
+      expect(response.status, JSON.stringify(body)).toBe(400);
     }
   });
 });

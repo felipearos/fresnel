@@ -1,6 +1,8 @@
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes } from "react";
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { Streamdown } from "streamdown";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -10,8 +12,8 @@ export type MessageProps = HTMLAttributes<HTMLDivElement> & {
 export const Message = ({ className, from, ...props }: MessageProps) => (
   <div
     className={cn(
-      "group flex w-full max-w-[95%] flex-col gap-2",
-      from === "user" ? "is-user ml-auto justify-end" : "is-assistant",
+      "group/message flex w-full flex-col gap-1.5",
+      from === "user" ? "is-user ml-auto max-w-[85%] items-end" : "is-assistant",
       className
     )}
     {...props}
@@ -27,9 +29,9 @@ export const MessageContent = ({
 }: MessageContentProps) => (
   <div
     className={cn(
-      "is-user:dark flex w-fit min-w-0 max-w-full flex-col gap-2 overflow-hidden text-sm",
-      "group-[.is-user]:ml-auto group-[.is-user]:rounded-lg group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-3 group-[.is-user]:text-foreground",
-      "group-[.is-assistant]:text-foreground",
+      "flex w-fit min-w-0 max-w-full flex-col gap-2 text-sm",
+      "group-[.is-user]/message:rounded-2xl group-[.is-user]/message:rounded-br-md group-[.is-user]/message:border group-[.is-user]/message:bg-secondary group-[.is-user]/message:px-4 group-[.is-user]/message:py-2.5 group-[.is-user]/message:text-foreground",
+      "group-[.is-assistant]/message:w-full group-[.is-assistant]/message:text-foreground",
       className
     )}
     {...props}
@@ -37,6 +39,58 @@ export const MessageContent = ({
     {children}
   </div>
 );
+
+/**
+ * The quiet line under a message: when it was sent, how long it took, and
+ * its actions. The actions stay out of the way until the message is hovered
+ * or focused, as in T3 Code and Claude.
+ */
+export const MessageMeta = ({ className, ...props }: HTMLAttributes<HTMLDivElement>) => (
+  <div
+    className={cn(
+      "flex min-h-6 items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums",
+      "group-[.is-user]/message:justify-end",
+      className
+    )}
+    {...props}
+  />
+);
+
+export const MessageActions = ({ className, ...props }: HTMLAttributes<HTMLDivElement>) => (
+  <div
+    className={cn(
+      "flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100",
+      className
+    )}
+    {...props}
+  />
+);
+
+/** Copy `text` to the clipboard, saying so for a moment. */
+export function CopyButton({ text, label = "Copy", className }: { text: string; label?: string; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      aria-label={copied ? "Copied" : label}
+      title={copied ? "Copied" : label}
+      className={cn("size-6 text-muted-foreground hover:text-foreground", className)}
+      onClick={() => {
+        // A page served over plain http on a LAN name has no clipboard; the button then just does nothing.
+        void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => undefined);
+      }}
+    >
+      {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+    </Button>
+  );
+}
 
 export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 

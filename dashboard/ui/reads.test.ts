@@ -102,6 +102,9 @@ describe("named reads", () => {
 
   it("reads the feed and the agents every five seconds, scoped as api() scopes", () => {
     expect(notificationsRead("loggd")).toEqual({ url: "/api/p/loggd/notifications", intervalMs: POLL_MS });
+    expect(notificationsRead("loggd", { filter: { unreadOnly: true, loop: null, kind: null, query: "" }, offset: 15, limit: 15 }).url).toBe(
+      "/api/p/loggd/notifications?offset=15&limit=15&unread=1",
+    );
     expect(notificationsRead(null)).toEqual({ url: "/api/notifications", intervalMs: POLL_MS });
     expect(loopNotificationsRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/notifications", intervalMs: POLL_MS });
     expect(loopNotificationsRead(null, "rafa")).toEqual({ url: "/api/loops/rafa/notifications", intervalMs: POLL_MS });

@@ -11,6 +11,7 @@
 import type {
   ChatEvent,
   ChatEventsPage,
+  ChatCreate,
   ChatMode,
   ChatStatus,
   ChatView,
@@ -131,7 +132,8 @@ export type AgentPiece =
   | { kind: "tool"; text: string; id: string | null; name: string; input: string }
   /** `text` is the first line; `full` the whole result, capped, for the expanded card. */
   | { kind: "tool-result"; text: string; error: boolean; id: string | null; full: string }
-  | { kind: "result"; text: string; error: boolean }
+  /** `cost` (USD) and `ms` (the turn's wall time) when the CLI reported them, for the answer's footer. */
+  | { kind: "result"; text: string; error: boolean; cost?: number; ms?: number }
   | { kind: "stderr"; text: string }
   | { kind: "raw"; text: string };
 
@@ -222,7 +224,10 @@ export function agentPieces(line: string): AgentPiece[] {
   if (fields.type === "result") {
     const error = fields.is_error === true || (typeof fields.subtype === "string" && fields.subtype !== "success");
     const cost = typeof fields.total_cost_usd === "number" ? ` · $${fields.total_cost_usd.toFixed(2)}` : "";
-    return [{ kind: "result", text: error ? `turn ended: ${String(fields.subtype ?? "error")}${cost}` : `turn finished${cost}`, error }];
+    const piece: Extract<AgentPiece, { kind: "result" }> = { kind: "result", text: error ? `turn ended: ${String(fields.subtype ?? "error")}${cost}` : `turn finished${cost}`, error };
+    if (typeof fields.total_cost_usd === "number") piece.cost = fields.total_cost_usd;
+    if (typeof fields.duration_ms === "number" && fields.duration_ms >= 0) piece.ms = fields.duration_ms;
+    return [piece];
   }
   return [];
 }
@@ -262,6 +267,144 @@ export function answerBlocks(pieces: readonly AgentPiece[], open = false): Answe
   return blocks;
 }
 
+/** One tool call, as `answerBlocks` folds it. */
+export type ToolBlock = Extract<AnswerBlock, { kind: "tool" }>;
+
+/**
+ * An answer as the transcript lays it out: prose, and the tool calls between
+ * it gathered into one work log each, the way an agent's run reads in a
+ * coding tool — what it did folded under what it said. The turn's `result`
+ * line is taken out into `footer`: it is bookkeeping about the turn
+ * (finished, what it cost), not part of the answer.
+ */
+export type AnswerSegment = Exclude<AnswerBlock, { kind: "tool" } | { kind: "result" }> | { kind: "work"; tools: ToolBlock[] };
+
+export function answerSegments(blocks: readonly AnswerBlock[]): { segments: AnswerSegment[]; footer: Extract<AnswerBlock, { kind: "result" }> | null } {
+  const segments: AnswerSegment[] = [];
+  let footer: Extract<AnswerBlock, { kind: "result" }> | null = null;
+  for (const block of blocks) {
+    if (block.kind === "result") {
+      footer = block;
+      continue;
+    }
+    if (block.kind !== "tool") {
+      segments.push(block);
+      continue;
+    }
+    const last = segments.at(-1);
+    if (last?.kind === "work") last.tools.push(block);
+    else segments.push({ kind: "work", tools: [block] });
+  }
+  return { segments, footer };
+}
+
+/** What a tool call does, by its name: the verb a work log counts it under. */
+export type ToolKind = "command" | "read" | "edit" | "search" | "web" | "task" | "other";
+
+const TOOL_KINDS: Record<string, ToolKind> = {
+  Bash: "command",
+  BashOutput: "command",
+  KillShell: "command",
+  Read: "read",
+  NotebookRead: "read",
+  Edit: "edit",
+  MultiEdit: "edit",
+  Write: "edit",
+  NotebookEdit: "edit",
+  Grep: "search",
+  Glob: "search",
+  LS: "search",
+  WebFetch: "web",
+  WebSearch: "web",
+  Task: "task",
+  Agent: "task",
+  TodoWrite: "task",
+};
+
+export const toolKind = (name: string): ToolKind => TOOL_KINDS[name] ?? "other";
+
+const KIND_PHRASE: Record<ToolKind, [one: string, many: string]> = {
+  command: ["Ran a command", "Ran # commands"],
+  read: ["Read a file", "Read # files"],
+  edit: ["Edited a file", "Edited # files"],
+  search: ["Searched once", "Searched # times"],
+  web: ["Looked something up", "Looked # things up"],
+  task: ["Ran a task", "Ran # tasks"],
+  other: ["Used a tool", "Used # tools"],
+};
+
+/**
+ * A work log's one-line header: what the calls did, by kind, in the order
+ * each kind first appears ("Ran 2 commands, read a file"), and how many
+ * failed. Three kinds at most; the rest fold into "and N more".
+ */
+export function workSummary(tools: readonly Pick<ToolBlock, "name" | "state">[]): string {
+  const counts = new Map<ToolKind, number>();
+  for (const tool of tools) counts.set(toolKind(tool.name), (counts.get(toolKind(tool.name)) ?? 0) + 1);
+  const phrases = [...counts].map(([kind, count]) => {
+    const [one, many] = KIND_PHRASE[kind];
+    return count === 1 ? one : many.replace("#", String(count));
+  });
+  const shown = phrases.slice(0, 3).map((phrase, index) => (index === 0 ? phrase : phrase.charAt(0).toLowerCase() + phrase.slice(1)));
+  const rest = phrases.length - shown.length;
+  const failed = tools.filter((tool) => tool.state === "error").length;
+  return `${shown.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}${failed > 0 ? ` · ${failed} failed` : ""}`;
+}
+
+/**
+ * The input an expanded tool row shows, or "" when its one line already says
+ * all of it: a call with one field whose whole value is that line ("Ran git
+ * status"). A multi-line command, a value cut to fit the line, or a call with
+ * several fields keeps its input, so nothing a call was asked is hidden.
+ */
+export function expandedInput(input: string, line: string | null): string {
+  if (line === null) return input;
+  try {
+    const parsed: unknown = JSON.parse(input);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return input;
+    const values = Object.values(parsed);
+    return values.length === 1 && values[0] === line ? "" : input;
+  } catch {
+    // Capped past its end: not whole JSON, so it is shown as it came.
+    return input;
+  }
+}
+
+/** What a failed call's expanded row says went wrong: its own words, or "refused" when it gave none. */
+export const toolError = (output: string | null): string => (output === null || output.trim() === "" ? "refused" : output);
+
+/**
+ * The composer's text after a send the server refused: the question comes
+ * back so it is not lost, unless the operator has started another one while
+ * the send was out — that newer draft is theirs and stays.
+ */
+export const draftAfterRefusal = (current: string, sent: string): string => (current === "" ? sent : current);
+
+/**
+ * A duration the way a chat says it: "4s", "1m 12s", "2h 5m". Null for
+ * anything that is not a duration (a missing or reversed clock).
+ */
+export function elapsedLabel(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/**
+ * How long an answer took: the CLI's own figure when its result carried one,
+ * else the stream's clock from the operator's line to the turn's end. Null
+ * while it is still open, or when neither clock is there.
+ */
+export function answerTook(entry: Pick<Extract<Entry, { kind: "agent" }>, "started" | "ended" | "open">, footer: { ms?: number } | null): string | null {
+  if (entry.open) return null;
+  if (footer?.ms !== undefined) return elapsedLabel(footer.ms);
+  if (entry.started === null || entry.ended === null) return null;
+  return elapsedLabel(Date.parse(entry.ended) - Date.parse(entry.started));
+}
+
 export type StatusTone = "neutral" | "good" | "warn" | "bad" | "info";
 
 /**
@@ -276,7 +419,7 @@ export type StatusTone = "neutral" | "good" | "warn" | "bad" | "info";
 export type Entry =
   | { kind: "operator"; seq: number; at: string; text: string; fix: boolean }
   | { kind: "seed"; seq: number; at: string; text: string }
-  | { kind: "agent"; seq: number; at: string; pieces: AgentPiece[]; fix: boolean; open: boolean }
+  | { kind: "agent"; seq: number; at: string; pieces: AgentPiece[]; fix: boolean; open: boolean; started: string | null; ended: string | null }
   | { kind: "status"; seq: number; at: string; source: "mode" | "stop" | "handback" | "withheld"; tone: StatusTone; label: string; text: string };
 
 const HANDBACK_TONE: Record<HandbackOutcome, StatusTone> = {
@@ -304,8 +447,14 @@ export function transcript(events: readonly ChatEvent[]): Entry[] {
   const entries: Entry[] = [];
   let fix = false;
   let answer: Extract<Entry, { kind: "agent" }> | null = null;
-  const close = (): void => {
-    if (answer !== null) answer.open = false;
+  // When the operator's newest line was sent: an answer's clock runs from
+  // there, so its footer says how long the agent took, thinking included.
+  let asked: string | null = null;
+  const close = (at: string | null = null): void => {
+    if (answer !== null) {
+      answer.open = false;
+      answer.ended = at;
+    }
     answer = null;
   };
   for (const event of events) {
@@ -315,6 +464,7 @@ export function transcript(events: readonly ChatEvent[]): Entry[] {
         break;
       case "operator":
         close();
+        asked = event.at;
         entries.push({ kind: "operator", seq: event.seq, at: event.at, text: event.text, fix });
         break;
       case "seed":
@@ -322,18 +472,18 @@ export function transcript(events: readonly ChatEvent[]): Entry[] {
         break;
       case "agent": {
         if (answer === null) {
-          answer = { kind: "agent", seq: event.seq, at: event.at, pieces: [], fix, open: true };
+          answer = { kind: "agent", seq: event.seq, at: event.at, pieces: [], fix, open: true, started: asked, ended: null };
           entries.push(answer);
         }
         answer.pieces.push(...agentPieces(event.text));
         break;
       }
       case "turn-end":
-        close();
+        close(event.at);
         fix = false;
         break;
       case "withheld":
-        close();
+        close(event.at);
         fix = false;
         entries.push({ kind: "status", seq: event.seq, at: event.at, source: "withheld", tone: "bad", label: "Withheld", text: event.text });
         break;
@@ -502,7 +652,7 @@ export function reduceChat(state: ChatState, action: ChatAction): ChatState {
       const events = merge(state.events, view.events);
       return {
         ...state,
-        chat: { id: view.id, session: view.session, source: view.source, why: view.why, outline: view.outline },
+        chat: { id: view.id, session: view.session, source: view.source, why: view.why, outline: view.outline, create: view.create },
         loop: view.loop,
         ticket: view.ticket,
         mode: view.mode,
@@ -630,6 +780,14 @@ export interface ChatControls {
    * during (409) — the operator may have asked the agent about dirty files.
    */
   post: Control;
+  /**
+   * The Ask / Fix switch and the Unblock & resume controls are drawn at all:
+   * false on a Create with agent chat (#167), which runs under the
+   * orchestrator's rails throughout and has no loop to stop or hand back to —
+   * the server refuses `/mode`, `/stop-and-fix` and `/handback` on it.
+   */
+  modeShown: boolean;
+  handbackShown: boolean;
   /** Unblock & resume is waiting for the agent's first answer, which the panel says in words under it. */
   unblockNeedsChat: boolean;
   /** The chat cannot go on (withheld, closed, swept, or never started): the panel offers a new one instead of a composer. */
@@ -643,12 +801,21 @@ const off = (why: string): Control => ({ enabled: false, why });
 
 /**
  * Which buttons may be pressed, given the chat and whether the loop's
- * supervisor is alive (`live`, from the dashboard's own poll).
+ * supervisor is alive (`live`, from the dashboard's own poll). `create` says
+ * the chat is a Create with agent one before the server's answer does
+ * (`state.chat.create`), so its sheet never draws a loop's controls.
  *
  * One request at a time: a turn, a mode switch, a stop or a handback in
  * flight disables the rest, as the server would refuse them (409) anyway.
  */
-export function chatControls(state: ChatState, live: boolean): ChatControls {
+export function chatControls(state: ChatState, live: boolean, create = false): ChatControls {
+  // A create chat never switches mode or stops a loop: what is left (the
+  // composer, a busy or ended chat) is a stopped loop's chat in Ask.
+  if (create || (state.chat?.create ?? null) !== null) return createControls(loopControls({ ...state, mode: "ask", stopping: false }, false));
+  return loopControls(state, live);
+}
+
+function loopControls(state: ChatState, live: boolean): ChatControls {
   const endedWhy =
     state.status === "withheld"
       ? "the chat's output was withheld; start a new one"
@@ -726,7 +893,42 @@ export function chatControls(state: ChatState, live: boolean): ChatControls {
 
   const post = blocked !== null ? off(blocked) : on;
 
-  return { composer, fix, ask, stopAndFix, fixHint, unblock, post, unblockNeedsChat, ended, banner };
+  return { composer, fix, ask, stopAndFix, fixHint, unblock, post, unblockNeedsChat, ended, banner, modeShown: true, handbackShown: true };
+}
+
+/** What a Create with agent chat refuses: everything that needs a loop. */
+const CREATE_WHY = "a Create with agent chat has no loop to stop or hand back to";
+
+/** A loop chat's controls with the loop's own taken away: only the composer and a new chat remain. */
+function createControls(controls: ChatControls): ChatControls {
+  return {
+    ...controls,
+    fix: off(CREATE_WHY),
+    ask: off(CREATE_WHY),
+    stopAndFix: { shown: false, ...off(CREATE_WHY) },
+    fixHint: null,
+    unblock: off(CREATE_WHY),
+    post: off(CREATE_WHY),
+    unblockNeedsChat: false,
+    modeShown: false,
+    handbackShown: false,
+  };
+}
+
+/**
+ * A Create with agent chat's header (#167): the title the modal gave it (or
+ * the server's), and once started, where it runs. Null `detail` until the
+ * server has made the worktree.
+ */
+export function createHeader(create: { title: string }, started: ChatCreate | null): { title: string; detail: string | null; note: string } {
+  return {
+    title: started?.title ?? create.title,
+    detail:
+      started === null
+        ? null
+        : `Fresh session on ${started.model ?? "the host's default model"} in its clone ${started.worktree} on branch ${started.branch}.`,
+    note: "Nothing it writes is active until its PR is merged.",
+  };
 }
 
 /**

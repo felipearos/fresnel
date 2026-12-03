@@ -8,6 +8,7 @@ import {
   blockingLoop,
   chatControls,
   confirmFailed,
+  createHeader,
   handbackProgress,
   initialChat,
   loopOfBlockLabel,
@@ -20,6 +21,14 @@ import {
   talkState,
   transcript,
   answerBlocks,
+  answerSegments,
+  answerTook,
+  draftAfterRefusal,
+  elapsedLabel,
+  expandedInput,
+  toolError,
+  toolKind,
+  workSummary,
   TOOL_TEXT_MAX,
   type ChatAction,
   type ChatState,
@@ -40,7 +49,7 @@ const event = (kind: ChatEvent["kind"], text = "", extra: Partial<ChatEvent> = {
 const ready = (overrides: Partial<ChatState> = {}): ChatState => ({
   ...initialChat,
   connection: "open",
-  chat: { id: "c1", session: "abcdef12-3456", source: "iter-20261007T105001.log → supervisor-run.log", why: null, outline: [] },
+  chat: { id: "c1", session: "abcdef12-3456", source: "iter-20261007T105001.log → supervisor-run.log", why: null, outline: [], create: null },
   loop: "remo",
   ticket: 1040,
   status: "idle",
@@ -228,7 +237,81 @@ describe("the transcript", () => {
 
   it("keeps an answer open until its turn ends", () => {
     const entries = transcript([event("operator", "hi"), event("agent", "plain text from the CLI")]);
-    expect(entries[1]).toMatchObject({ kind: "agent", open: true, pieces: [{ kind: "raw", text: "plain text from the CLI" }] });
+    expect(entries[1]).toMatchObject({ kind: "agent", open: true, pieces: [{ kind: "raw", text: "plain text from the CLI" }], ended: null });
+  });
+
+  it("clocks an answer from the operator's line to its turn's end", () => {
+    const at = (iso: string) => ({ at: iso });
+    const entries = transcript([
+      event("operator", "hi", at("2026-10-07T10:00:00.000Z")),
+      event("agent", "thinking", at("2026-10-07T10:00:03.000Z")),
+      event("turn-end", "", at("2026-10-07T10:01:15.000Z")),
+    ]);
+    expect(entries[1]).toMatchObject({ kind: "agent", started: "2026-10-07T10:00:00.000Z", ended: "2026-10-07T10:01:15.000Z" });
+    const answer = entries[1] as Extract<(typeof entries)[number], { kind: "agent" }>;
+    expect(answerTook(answer, null)).toBe("1m 15s");
+    // The CLI's own figure wins when its result carried one.
+    expect(answerTook(answer, { ms: 4200 })).toBe("4s");
+    expect(answerTook({ ...answer, open: true }, null)).toBeNull();
+    expect(answerTook({ ...answer, started: null }, null)).toBeNull();
+  });
+
+  it("gathers the tool calls between prose into one work log, and takes the result out as the footer", () => {
+    const tool = (name: string, state: "running" | "done" | "error" = "done") => ({ kind: "tool" as const, summary: name, name, input: "", output: null, state });
+    const { segments, footer } = answerSegments([
+      { kind: "text", text: "Looking." },
+      tool("Bash"),
+      tool("Read"),
+      { kind: "text", text: "Found it." },
+      tool("Edit", "error"),
+      { kind: "result", text: "turn finished · $0.04", error: false, cost: 0.04 },
+    ]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["text", "work", "text", "work"]);
+    expect(segments[1]).toMatchObject({ tools: [{ name: "Bash" }, { name: "Read" }] });
+    expect(footer).toMatchObject({ cost: 0.04 });
+    expect(answerSegments([{ kind: "text", text: "hi" }]).footer).toBeNull();
+  });
+
+  it("says what a work log did, by kind, in the order each kind first appears", () => {
+    const calls = (...names: string[]) => names.map((name) => ({ name, state: "done" as const }));
+    expect(workSummary(calls("Bash"))).toBe("Ran a command");
+    expect(workSummary(calls("Bash", "Read", "Bash", "Read", "Read"))).toBe("Ran 2 commands, read 3 files");
+    expect(workSummary(calls("Grep", "Edit", "WebFetch", "Task", "mcp__x"))).toBe("Searched once, edited a file, looked something up, and 2 more");
+    expect(workSummary([{ name: "Edit", state: "error" }, { name: "Edit", state: "done" }])).toBe("Edited 2 files · 1 failed");
+    expect(toolKind("MultiEdit")).toBe("edit");
+    expect(toolKind("mcp__github__create_issue")).toBe("other");
+  });
+
+  it("hides a tool's input only when its row already shows all of it", () => {
+    const one = (value: string) => JSON.stringify({ command: value }, null, 2);
+    expect(expandedInput(one("git status"), "git status")).toBe("");
+    // A multi-line command and a value cut to fit the row keep their input.
+    expect(expandedInput(one("echo a\necho b"), "echo a")).toBe(one("echo a\necho b"));
+    expect(expandedInput(one(`ls ${"x".repeat(200)}`), "ls xxx…")).toBe(one(`ls ${"x".repeat(200)}`));
+    const two = JSON.stringify({ file_path: "a.ts", old_string: "x" }, null, 2);
+    expect(expandedInput(two, "a.ts")).toBe(two);
+    expect(expandedInput('{"command": "cut', "cut")).toBe('{"command": "cut');
+    expect(expandedInput(one("git status"), null)).toBe(one("git status"));
+  });
+
+  it("gives a failed call with no output a reason", () => {
+    expect(toolError(null)).toBe("refused");
+    expect(toolError("  ")).toBe("refused");
+    expect(toolError("Permission denied")).toBe("Permission denied");
+  });
+
+  it("brings a refused question back, unless a newer draft was started meanwhile", () => {
+    expect(draftAfterRefusal("", "why did it stop?")).toBe("why did it stop?");
+    expect(draftAfterRefusal("and what next?", "why did it stop?")).toBe("and what next?");
+  });
+
+  it("says a duration the way a chat does", () => {
+    expect(elapsedLabel(0)).toBe("0s");
+    expect(elapsedLabel(59_999)).toBe("59s");
+    expect(elapsedLabel(72_000)).toBe("1m 12s");
+    expect(elapsedLabel(2 * 3_600_000 + 5 * 60_000)).toBe("2h 5m");
+    expect(elapsedLabel(-1)).toBeNull();
+    expect(elapsedLabel(Number.NaN)).toBeNull();
   });
 
   it("reads stream-json into pieces, and anything else as it came", () => {
@@ -240,8 +323,8 @@ describe("the transcript", () => {
     ).toEqual([
       { kind: "tool-result", text: "Permission to use Edit has been denied", error: true, id: null, full: "Permission to use Edit has been denied" },
     ]);
-    expect(agentPieces(JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.123 }))).toEqual([
-      { kind: "result", text: "turn finished · $0.12", error: false },
+    expect(agentPieces(JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.123, duration_ms: 4200 }))).toEqual([
+      { kind: "result", text: "turn finished · $0.12", error: false, cost: 0.123, ms: 4200 },
     ]);
     expect(agentPieces(JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true }))).toEqual([
       { kind: "result", text: "turn ended: error_max_turns", error: true },
@@ -326,6 +409,57 @@ const stopAnswer = (outcome: StopAndFixAnswer["outcome"], stopping: boolean): St
 });
 
 describe("the buttons", () => {
+  const created = {
+    app: "Acme CRM",
+    slot: "error-monitoring" as const,
+    title: "Create Acme CRM (Error monitoring)",
+    branch: "connector/acme-crm",
+    worktree: "/tmp/acme-crm",
+    model: null,
+    effort: null,
+  };
+  const createChat = (overrides: Partial<ChatState> = {}): ChatState =>
+    ready({ chat: { id: "c2", session: null, source: null, why: null, outline: [], create: created }, loop: null, ticket: null, ...overrides });
+
+  it("offers a Create with agent chat no mode switch, no Stop & fix and no handback, and lets it be talked to when idle", () => {
+    for (const live of [false, true]) {
+      const controls = chatControls(createChat(), live);
+      expect(controls.modeShown).toBe(false);
+      expect(controls.handbackShown).toBe(false);
+      expect(controls.fix.enabled).toBe(false);
+      expect(controls.stopAndFix.shown).toBe(false);
+      expect(controls.unblock.enabled).toBe(false);
+      expect(controls.fixHint).toBeNull();
+      expect(controls.unblockNeedsChat).toBe(false);
+      expect(controls.composer.enabled).toBe(true);
+      expect(controls.banner).toBeNull();
+    }
+    expect(chatControls(createChat({ status: "running" }), false).composer.enabled).toBe(false);
+    expect(chatControls(createChat({ status: "withheld" }), false).ended).toBe(true);
+  });
+
+  it("knows a create chat by the sheet's word before the server answers", () => {
+    const starting = chatControls({ ...initialChat, pending: "start" }, false, true);
+    expect(starting).toMatchObject({ modeShown: false, handbackShown: false, stopAndFix: { shown: false } });
+    expect(starting.composer.enabled).toBe(false);
+  });
+
+  it("leaves a loop chat's mode switch and handback shown", () => {
+    expect(chatControls(ready(), true)).toMatchObject({ modeShown: true, handbackShown: true });
+  });
+
+  it("titles a create chat and says where it runs once started", () => {
+    expect(createHeader({ title: "Create Acme CRM (Error monitoring)" }, null)).toEqual({
+      title: "Create Acme CRM (Error monitoring)",
+      detail: null,
+      note: "Nothing it writes is active until its PR is merged.",
+    });
+    expect(createHeader(created, created).detail).toBe("Fresh session on the host's default model in its clone /tmp/acme-crm on branch connector/acme-crm.");
+    expect(createHeader(created, { ...created, model: "claude-opus-5-5" }).detail).toBe(
+      "Fresh session on claude-opus-5-5 in its clone /tmp/acme-crm on branch connector/acme-crm.",
+    );
+  });
+
   it("offers Fix on a stopped loop and Stop & fix, not Fix, on a running one", () => {
     const stopped = chatControls(ready(), false);
     expect(stopped.fix.enabled).toBe(true);

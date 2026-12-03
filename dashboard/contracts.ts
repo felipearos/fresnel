@@ -1593,8 +1593,8 @@ export const CI_RETRY_PER_DAY_DEFAULT = 6;
  * an absence, and it reads as zero. The case is KEPT — its kind, state and
  * subject are the row's point and they are checked. The consequence is worth
  * knowing: a case whose costs are unreadable sorts to the bottom of a table
- * capped at `CASE_ROW_LIMIT`, so drift hides a case rather than announcing
- * itself. `dashboard/ci-health.test.ts` pins the behaviour.
+ * paged at `CASE_ROW_LIMIT`, so drift buries a case on the last page rather
+ * than announcing itself. `dashboard/ci-health.test.ts` pins the behaviour.
  */
 export interface CiCaseView {
   /** The store key, e.g. `flake:src/a.test.ts > flaps`. Unique, so the React key. */
@@ -2955,13 +2955,43 @@ export interface NotificationFeed {
   problem: RecordProblem | null;
 }
 
+/** One value of a filter on the merged feed, and how many alerts carry it. */
+export interface NotificationsFacet {
+  value: string;
+  count: number;
+}
+
+/**
+ * Where a requested page sits in the merged feed, when the request asked for
+ * one (`?offset=&limit=`, with `unread`, `loop`, `kind` and `q` to filter).
+ * Every count is over all the alerts the feeds hold, not just this page.
+ */
+export interface NotificationsPage {
+  /** Alerts that pass the filter. */
+  total: number;
+  offset: number;
+  limit: number;
+  /** Every alert the feeds hold, filtered or not. */
+  all: number;
+  /** Unread alerts among them. */
+  unread: number;
+  /** The loops and kinds among them, most frequent first, for the filter's options. */
+  loops: NotificationsFacet[];
+  kinds: NotificationsFacet[];
+}
+
 /** `GET /api/notifications`: every loop's feed, and the newest alerts across them. */
 export interface NotificationsView {
   generatedAt: string;
   loops: NotificationFeed[];
-  /** Every loop's alerts merged, newest first, at most 50. */
+  /**
+   * Every loop's alerts merged, newest first: at most 50, or, when the
+   * request asked for a page, that page of the filtered alerts.
+   */
   recent: NotificationView[];
   unread: number;
+  /** Present only when the request asked for a page; a server that does not page leaves it out. */
+  page?: NotificationsPage;
 }
 
 export const HISTORY_SOURCES = ["command", "signal", "repair"] as const;
@@ -4078,11 +4108,27 @@ export interface StartedChat {
   why: string | null;
   /** What the first turn sends, section by section, for the panel to list before it is sent. */
   outline: SeedOutlineItem[];
+  /** Set on a Create with agent chat (#167); null on a loop's. */
+  create: ChatCreate | null;
+}
+
+/** The Custom connector a Create with agent chat writes (#167), as `chat.ts` keeps it. */
+export interface ChatCreate {
+  app: string;
+  slot: "issue-tracker" | "error-monitoring" | "deploys" | "ci" | "chat" | "secrets" | "code-review";
+  /** The sheet's title: `Create <app> (<Slot title>)`. */
+  title: string;
+  branch: string;
+  worktree: string;
+  /** The lineup's default orchestrator model, or null for the host's `claude` default. */
+  model: string | null;
+  effort: string | null;
 }
 
 /** One section of the first turn's evidence seed, without its text (`chat-seed.ts`'s `seedOutline`). */
 export interface SeedOutlineItem {
-  section: "block" | "stop" | "journal" | "log";
+  /** `connector` is a Create with agent chat's one section (#167). */
+  section: "block" | "stop" | "journal" | "log" | "connector";
   label: string;
   note: string | null;
   found: boolean;

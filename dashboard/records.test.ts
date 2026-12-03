@@ -176,6 +176,42 @@ describe("the notification feed", () => {
       ["ralph", "r:a"],
     ]);
     expect(merged.unread).toBe(1);
+    expect(merged.page).toBeUndefined();
+  });
+
+  it("answers one filtered page, with counts over every alert, when asked for one", () => {
+    const ralph = notificationFeed("ralph", {
+      feed: lines(
+        raised("r:a", "2026-09-22T10:00:00.000Z"),
+        raised("r:b", "2026-09-22T10:10:00.000Z", { kind: "pr-merged", subject: "PR merged" }),
+        raised("r:c", "2026-09-22T10:20:00.000Z"),
+      ),
+      readMark: missing,
+    });
+    const rafa = notificationFeed("rafa", {
+      feed: lines(raised("f:a", "2026-09-22T12:00:00.000Z", { loop: "rafa" })),
+      readMark: read(JSON.stringify({ version: 1, readThrough: "2026-09-22T12:00:00.000Z" })),
+    });
+    const filter = { unreadOnly: false, loop: null, kind: "gate-failure", query: "" };
+    const merged = mergeFeeds([ralph, rafa], "2026-09-22T13:00:00.000Z", { filter, offset: 1, limit: 1 });
+
+    // gate-failure, newest first: f:a, r:c, r:a; the page is the second of them.
+    expect(merged.recent.map((entry) => entry.id)).toEqual(["r:c"]);
+    expect(merged.page).toEqual({
+      total: 3,
+      offset: 1,
+      limit: 1,
+      all: 4,
+      unread: 3,
+      loops: [
+        { value: "ralph", count: 3 },
+        { value: "rafa", count: 1 },
+      ],
+      kinds: [
+        { value: "gate-failure", count: 3 },
+        { value: "pr-merged", count: 1 },
+      ],
+    });
   });
 });
 

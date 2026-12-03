@@ -1,7 +1,8 @@
 /**
  * The unblocker chat over HTTP, under `/api/p/:project/`.
  *
- *   POST   /api/chat                   `{ loop, ticket? }` → `{ id, session, source, why }`
+ *   POST   /api/chat                   `{ loop, ticket? }` → `{ id, session, source, why }`;
+ *                                       `{ create: { app, slot } }` → a Create with agent chat (#167)
  *   POST   /api/chat/:id/turn          `{ text }` → 202; the answer arrives on the stream
  *   GET    /api/chat/:id/events?after= the stream, long-polled
  *   GET    /api/chat/:id               the chat and everything said in it
@@ -38,6 +39,7 @@ import { handBack, type HandbackResult } from "./chat-handback";
 import type { HandbackAdapter } from "./chat-handback-adapter";
 import type { ChatEvidence } from "./chat-seed";
 import { targetFor } from "./control-routes";
+import { CONNECTOR_SLOTS, connectorAppName, isConnectorSlot, type ConnectorSlot } from "./chat-connector-seed";
 
 export const CHAT_PATH = "/api/chat";
 const CHAT_ID_PATH = /^\/api\/chat\/([^/]+)(\/turn|\/events|\/mode|\/stop-and-fix|\/handback)?$/;
@@ -87,6 +89,27 @@ export interface StopAndFixAnswer {
 }
 
 export const isChatPath = (pathname: string): boolean => pathname === CHAT_PATH || CHAT_ID_PATH.test(pathname);
+
+/**
+ * `{ create: { app, slot } }`: a Create with agent chat (#167), which names no
+ * loop — it resumes nobody's session. `loop` beside it is refused rather than
+ * ignored, so a client never believes it opened a loop's chat.
+ */
+export function parseCreate(fields: Record<string, unknown>): { app: string; slot: ConnectorSlot } | null {
+  if (fields.create === undefined) return null;
+  if (fields.loop !== undefined || fields.ticket !== undefined) {
+    throw invalid("'create' opens a fresh chat of its own: send it without 'loop' or 'ticket'");
+  }
+  const create = fields.create;
+  if (typeof create !== "object" || create === null || Array.isArray(create)) throw invalid("'create' must be an object: { app, slot }");
+  const { app: rawApp, slot } = create as Record<string, unknown>;
+  const app = connectorAppName(rawApp);
+  if (app === null) {
+    throw invalid("'create.app' must be 1 to 40 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit");
+  }
+  if (!isConnectorSlot(slot)) throw invalid(`'create.slot' must be one of ${CONNECTOR_SLOTS.map((entry) => entry.id).join(", ")}`);
+  return { app, slot };
+}
 
 /** `{ loop, ticket? }`: which loop, and the ticket when the block is a ticket's. */
 export function parseStart(body: unknown): { loop: string; target: ChatTarget } {
@@ -174,7 +197,10 @@ export async function handleChatRoute(request: Request, pathname: string, option
   try {
     if (pathname === CHAT_PATH) {
       if (request.method !== "POST") return methodNotAllowed("POST");
-      const { loop, target } = parseStart(await readBody(request));
+      const body = await readBody(request);
+      const create = typeof body === "object" && body !== null && !Array.isArray(body) ? parseCreate(body as Record<string, unknown>) : null;
+      if (create !== null) return json(await options.chats.startCreate(create.app, create.slot, options.project ?? null), 201);
+      const { loop, target } = parseStart(body);
       // The roster read is what refuses an unknown loop, and the same call
       // gives the checkout the chat runs in: a loop with no checkout has no
       // worktree to resume a session in, and is refused with that reason.
@@ -203,6 +229,14 @@ export async function handleChatRoute(request: Request, pathname: string, option
       if (options.chats.view(chat, project).mode === "fix") await requireStopped(chat, options);
       options.chats.send(chat, text, project);
       return new Response(null, { status: 202 });
+    }
+
+    // A Create with agent chat has no loop: its mode, stop and handback are
+    // refused here, before any of them looks a loop up on the roster.
+    if ((tail === "/mode" || tail === "/stop-and-fix" || tail === "/handback") && request.method === "POST") {
+      if (options.chats.view(chat, project).create !== null) {
+        throw new ChatError(409, "CreateChat", "a Create with agent chat has no loop to switch, stop or hand back to; it runs under the orchestrator's rails throughout");
+      }
     }
 
     if (tail === "/mode") {

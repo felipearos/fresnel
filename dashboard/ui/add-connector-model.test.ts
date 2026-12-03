@@ -7,9 +7,15 @@
 import { describe, expect, it } from "vitest";
 
 import { NO_VERIFIER, QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
+import { CONNECTOR_SLOTS } from "../chat-connector-seed";
 import { EMPTY_TRACKER } from "./onboarding-model";
 import {
   ALL_SLOTS,
+  CREATE_APP_BAD,
+  CREATE_APP_EMPTY,
+  CREATE_SLOT_MISSING,
+  CREATE_SLOTS,
+  createAgentDraft,
   CONFIG_CONNECTOR_IDS,
   dopplerDisconnectBody,
   trackerDisconnectBody,
@@ -831,5 +837,29 @@ describe("one Connector per Slot, except chat (#165)", () => {
 
   it("holds nothing for an id the view does not have", () => {
     expect(slotHold("nowhere", VIEW)).toBeNull();
+  });
+});
+
+describe("the Create with agent card (#167)", () => {
+  it("offers the seven Slots in catalog order, the server's own list", () => {
+    expect(CREATE_SLOTS.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets", "code-review"]);
+    expect(CREATE_SLOTS).toEqual(CONNECTOR_SLOTS);
+    expect(CREATE_SLOTS.every((slot) => slot.title !== "")).toBe(true);
+  });
+
+  it("starts with the trimmed app, the Slot and the sheet's title", () => {
+    expect(createAgentDraft("  Acme Pager ", "error-monitoring")).toEqual({ ok: true, app: "Acme Pager", slot: "error-monitoring", title: "Create Acme Pager (Error monitoring)" });
+    expect(createAgentDraft("acme.io_v2-x", "ci")).toMatchObject({ ok: true, app: "acme.io_v2-x" });
+    expect(createAgentDraft("A".repeat(40), "chat")).toMatchObject({ ok: true });
+  });
+
+  it("holds the button with a reason until the app and the Slot are valid", () => {
+    expect(createAgentDraft("", "ci")).toEqual({ ok: false, why: CREATE_APP_EMPTY });
+    expect(createAgentDraft("   ", "ci")).toEqual({ ok: false, why: CREATE_APP_EMPTY });
+    for (const bad of ["-acme", ".acme", "acme/pager", "acme`rm`", "A".repeat(41), "ácme"]) {
+      expect(createAgentDraft(bad, "ci"), bad).toEqual({ ok: false, why: CREATE_APP_BAD });
+    }
+    expect(createAgentDraft("Acme", "")).toEqual({ ok: false, why: CREATE_SLOT_MISSING });
+    expect(createAgentDraft("Acme", "pager")).toEqual({ ok: false, why: CREATE_SLOT_MISSING });
   });
 });
