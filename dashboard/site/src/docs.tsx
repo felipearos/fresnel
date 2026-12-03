@@ -1,10 +1,15 @@
-import { ArrowRight, ArrowUpRight, Check, Copy, TriangleAlert } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, ArrowUpRight, Bot, Check, Copy, FileText, TriangleAlert, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DEMO_URL, Footer, Nav, REPO_URL } from "./chrome";
+import { pageMarkdown } from "./docs-markdown";
+import { AGENT_PROMPTS } from "./docs-prompts";
 
 /** Every fact here comes from `README.md` and `docs/operations.md`; change them together. */
 const MANUAL_URL = `${REPO_URL}/blob/main/docs/operations.md`;
+
+const LEDE =
+  "From a clone to an agent working your backlog. The first three steps touch nothing of yours, so you can look at the dashboard over canned projects before any agent gets a token.";
 
 const SECTIONS = [
   { id: "requirements", title: "Requirements" },
@@ -22,6 +27,7 @@ const SECTIONS = [
 
 export function Docs() {
   const active = useActiveSection();
+  const article = useRef<HTMLElement>(null);
   return (
     <div className="min-h-dvh overflow-x-clip">
       <Nav current="Docs" />
@@ -35,14 +41,20 @@ export function Docs() {
             Install Fresnel and run your first loop
           </h1>
           <p className="mt-5 text-[17px] leading-relaxed text-muted-foreground sm:text-lg">
-            From a clone to an agent working your backlog. The first three steps touch nothing of yours, so you
-            can look at the dashboard over canned projects before any agent gets a token.
+            {LEDE}
           </p>
+          <div className="mt-7 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <CopyButton icon={FileText} label="Copy page" done="Page copied" text={() => (article.current ? pageMarkdown(article.current, LEDE) : "")} />
+            <p className="text-[13px] text-muted-foreground">
+              As Markdown. Each step also has a <span className="text-foreground">Copy for agent</span> prompt that
+              has a coding agent do that step with you.
+            </p>
+          </div>
         </header>
 
         <div className="mt-12 grid gap-10 pb-24 sm:mt-16 sm:pb-32 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-16">
           <Toc active={active} />
-          <article className="min-w-0 max-w-3xl">
+          <article ref={article} className="min-w-0 max-w-3xl">
             <Section id="requirements" step={1}>
               <P>
                 The harness is a Bun and bash program that runs on the machine where your agents run. Looking
@@ -304,7 +316,7 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                   Where things live and the five house rules.
                 </DocLink>
               </div>
-              <div className="mt-10 flex flex-wrap gap-3">
+              <div data-md="skip" className="mt-10 flex flex-wrap gap-3">
                 <Button asChild size="lg">
                   <a href={DEMO_URL}>
                     Try the demo <ArrowRight className="size-4" />
@@ -390,14 +402,18 @@ function Toc({ active }: { active: string }) {
 
 function Section({ id, step, children }: { id: string; step: number; children: ReactNode }) {
   const title = SECTIONS.find((section) => section.id === id)!.title;
+  const agentPrompt = AGENT_PROMPTS[id];
   return (
     <section id={id} className="scroll-mt-24 border-t border-border/60 py-12 first:border-t-0 first:pt-0 sm:py-14">
-      <div className="font-mono text-[12px] text-accent-ink">{String(step).padStart(2, "0")}</div>
-      <h2 className="mt-2 text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[30px]">
-        <a href={`#${id}`} className="hover:text-accent-ink">
-          {title}
-        </a>
-      </h2>
+      <div data-md="skip" className="font-mono text-[12px] text-accent-ink">{String(step).padStart(2, "0")}</div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <h2 className="text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[30px]">
+          <a href={`#${id}`} className="hover:text-accent-ink">
+            {title}
+          </a>
+        </h2>
+        {agentPrompt && <CopyButton icon={Bot} label="Copy for agent" done="Prompt copied" text={() => agentPrompt} />}
+      </div>
       <div className="mt-5 flex flex-col gap-5">{children}</div>
     </section>
   );
@@ -424,12 +440,12 @@ function A({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** A block of commands or config, with a copy button. A trailing `# comment` is dimmed. */
-function Code({ children, label }: { children: string; label?: string }) {
+/** Copies `text()` when called; `copied` is true for a moment afterwards. */
+function useCopy(text: () => string): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     // The clipboard is refused on an insecure origin; the text stays selectable either way.
-    navigator.clipboard?.writeText(children).then(
+    navigator.clipboard?.writeText(text()).then(
       () => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1600);
@@ -437,8 +453,30 @@ function Code({ children, label }: { children: string; label?: string }) {
       () => {},
     );
   };
+  return [copied, copy];
+}
+
+/** A labelled copy button: the page as Markdown, or a step's prompt for an agent. */
+function CopyButton({ icon: Icon, label, done, text }: { icon: LucideIcon; label: string; done: string; text: () => string }) {
+  const [copied, copy] = useCopy(text);
   return (
-    <div className="group relative overflow-hidden rounded-lg border border-border bg-card">
+    <button
+      type="button"
+      data-md="skip"
+      onClick={copy}
+      className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border bg-card/60 px-3 text-[13px] text-muted-foreground transition-colors hover:border-primary/60 hover:text-foreground"
+    >
+      {copied ? <Check className="size-3.5 text-ok" /> : <Icon className="size-3.5" />}
+      <span aria-live="polite">{copied ? done : label}</span>
+    </button>
+  );
+}
+
+/** A block of commands or config, with a copy button. A trailing `# comment` is dimmed. */
+function Code({ children, label }: { children: string; label?: string }) {
+  const [copied, copy] = useCopy(() => children);
+  return (
+    <div data-md="code" data-code={children} data-label={label} className="group relative overflow-hidden rounded-lg border border-border bg-card">
       {label && (
         <div className="border-b border-border/70 px-4 py-2 font-mono text-[12px] text-muted-foreground">{label}</div>
       )}
@@ -461,6 +499,7 @@ function Code({ children, label }: { children: string; label?: string }) {
       </pre>
       <button
         type="button"
+        data-md="skip"
         onClick={copy}
         aria-label={copied ? "Copied" : "Copy to clipboard"}
         className={
@@ -506,7 +545,7 @@ function Checklist({ title, items }: { title: string; items: ReactNode[] }) {
 
 function Note({ children }: { children: ReactNode }) {
   return (
-    <div className="flex gap-3 rounded-lg border border-[oklch(0.75_0.12_75/0.35)] bg-[oklch(0.75_0.12_75/0.06)] px-4 py-3.5">
+    <div data-md="note" className="flex gap-3 rounded-lg border border-[oklch(0.75_0.12_75/0.35)] bg-[oklch(0.75_0.12_75/0.06)] px-4 py-3.5">
       <TriangleAlert className="mt-[3px] size-4 shrink-0 text-warn" />
       <p className="text-[14px] leading-[1.65] text-card-foreground/90">{children}</p>
     </div>
@@ -515,7 +554,7 @@ function Note({ children }: { children: ReactNode }) {
 
 function DocLink({ href, title, children }: { href: string; title: string; children: ReactNode }) {
   return (
-    <a href={href} className="group rounded-lg border border-border bg-card/60 p-5 transition-colors hover:border-primary/60">
+    <a data-md="link" href={href} className="group rounded-lg border border-border bg-card/60 p-5 transition-colors hover:border-primary/60">
       <div className="flex items-center justify-between gap-3 text-[15px] font-medium text-foreground">
         {title}
         <ArrowUpRight className="size-4 text-muted-foreground transition-colors group-hover:text-foreground" />
