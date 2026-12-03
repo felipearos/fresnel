@@ -2,7 +2,8 @@
  * A stand-in `op` executable for the tests that run the real process path
  * (`onepassword.test.ts`, `read.test.ts`). It answers `op read` by the field
  * name, the reference's last path segment, and `op item get` with one fixed
- * item, so one script covers every outcome the classification knows.
+ * item, so one script covers every outcome the classification knows. Like the
+ * real `op`, a reference without a section misses a field inside one.
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +12,9 @@ import type { SecretArrangement } from "./contract";
 import { FIXTURE_VALUE } from "./doppler-fixture";
 
 export { FIXTURE_VALUE };
+
+/** A field inside a custom section: `op read op://V/I/<label>` misses it, as the real CLI's reference needs the section. */
+export const SECTION_FIELD = { label: "IN_SECTION", value: "tok_section" };
 
 /** The item `op item get` answers with: what the export CLI is tested against. */
 export const FIXTURE_ITEM = {
@@ -22,6 +26,7 @@ export const FIXTURE_ITEM = {
     { id: "f3", label: "not an env name", type: "STRING", value: "skipped" },
     { id: "f4", label: "EMPTY", type: "CONCEALED", value: "" },
     { id: "f5", label: "API_TOKEN", type: "CONCEALED", value: "tok_second" },
+    { id: "f6", section: { id: "s1", label: "API" }, type: "CONCEALED", ...SECTION_FIELD },
   ],
 };
 
@@ -34,7 +39,7 @@ export const FIXTURE_ITEM = {
  * - SILENT: exit 1 with nothing said.
  * - HANG: a child that outlives any deadline. Not exec'd, so the shell keeps
  *   a grandchild holding the pipes — what the runner's group kill is for.
- * - anything else: `op`'s "isn't a field" error.
+ * - anything else, IN_SECTION too: `op`'s "isn't a field" error.
  *
  * `op item get ... --format json --reveal`: {@link FIXTURE_ITEM}.
  */
@@ -75,6 +80,9 @@ export function writeFakeOp(dir: string): string {
  * - an unread name: the signed-out error, exit 1.
  * - anything else: `op`'s "isn't a field" error, exit 1.
  *
+ * `op item get ... --format json --reveal` answers with the stored names as
+ * the item's fields, so a name the reference misses is still found absent.
+ *
  * The store is looked up by the JavaScript runtime running the tests
  * (`process.execPath -e`), which writes the value itself so no shell
  * substitution trims its edges; it answers by exit code (0 stored, 3 unread,
@@ -90,11 +98,20 @@ export function writeStoreOp(dir: string, arrangement: SecretArrangement): strin
     "if (Object.hasOwn(stored, name)) { fs.writeSync(1, stored[name]); process.exit(0); }",
     "process.exit(unread.includes(name) ? 3 : 4);",
   ].join(" ");
+  const itemLookup = [
+    "const fs = require('node:fs');",
+    "const { stored } = JSON.parse(fs.readFileSync(process.env.OP_STORE, 'utf8'));",
+    "const fields = Object.entries(stored).map(([label, value], i) => ({ id: 'f' + i, label, type: 'CONCEALED', value }));",
+    "fs.writeSync(1, JSON.stringify({ id: 'abc123', fields }));",
+  ].join(" ");
   const script = join(dir, "op");
   writeFileSync(
     script,
     [
       "#!/usr/bin/env bash",
+      'if [[ "$1" == "item" && "$2" == "get" ]]; then',
+      `  OP_STORE=${JSON.stringify(store)} exec ${JSON.stringify(process.execPath)} -e ${JSON.stringify(itemLookup)}`,
+      "fi",
       'if [[ "$1" != "read" || "$2" != "--no-newline" ]]; then echo "[ERROR] 2026/12/02 10:00:00 unexpected op $*" >&2; exit 1; fi',
       "ref=$3",
       "item_ref=${ref%/*}",

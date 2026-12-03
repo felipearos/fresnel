@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { secretSourceContract } from "./contract";
-import { FIXTURE_ITEM, FIXTURE_VALUE, writeFakeOp, writeStoreOp } from "./onepassword-fixture";
+import { FIXTURE_ITEM, FIXTURE_VALUE, SECTION_FIELD, writeFakeOp, writeStoreOp } from "./onepassword-fixture";
 import { EXIT_UNREADABLE, EXIT_USAGE, exportRecords, main, onePasswordSource } from "./onepassword";
 import { MAX_WHY_CHARS, secretSourceFor, type ProcessRunner, type RunResult } from "./source";
 
@@ -17,11 +17,17 @@ const failed = (stderr: string, code = 1): RunResult => ({ code, stdout: "", std
 const notAField = (name: string): string =>
   `[ERROR] 2026/12/02 10:00:00 could not read secret 'op://v/i/${name}': error initializing client: "${name}" isn't a field in the "i" item\n`;
 
-/** A runner answering by the field name in `op read --no-newline op://V/I/<NAME>`, recording each argv. */
-const fakeRunner = (answer: (name: string) => RunResult | Error, calls: string[][] = []): ProcessRunner =>
+/** An item holding no field: what `op item get` answers unless a test says otherwise. */
+const EMPTY_ITEM = ok(JSON.stringify({ id: "abc123", fields: [] }));
+
+/**
+ * A runner answering `op read --no-newline op://V/I/<NAME>` by the field name
+ * and `op item get` with `item`, recording each argv.
+ */
+const fakeRunner = (answer: (name: string) => RunResult | Error, calls: string[][] = [], item: RunResult | Error = EMPTY_ITEM): ProcessRunner =>
   async (argv) => {
     calls.push(argv);
-    const result = answer((argv[3] ?? "").split("/").pop() ?? "");
+    const result = argv[1] === "item" ? item : answer((argv[3] ?? "").split("/").pop() ?? "");
     if (result instanceof Error) throw result;
     return result;
   };
@@ -104,6 +110,36 @@ describe("1password secret source", () => {
     expect(await read(failed('"TOKEN" ISN\'T A FIELD in the "i" item'))).toEqual({ kind: "absent" });
   });
 
+  it("finds a field inside a custom section through the whole item when the reference misses it", async () => {
+    const calls: string[][] = [];
+    const item = ok(JSON.stringify({ fields: [{ id: "x1", section: { id: "s1", label: "API" }, label: "TOKEN", type: "CONCEALED", value: " tok_section\n" }] }));
+    const source = onePasswordSource({ vault: "acme-vault", item: "acme-item", run: fakeRunner(() => failed(notAField("TOKEN")), calls, item) });
+    expect(await source.read("TOKEN")).toEqual({ kind: "value", value: " tok_section\n" });
+    expect(calls).toEqual([
+      ["op", "read", "--no-newline", "op://acme-vault/acme-item/TOKEN"],
+      ["op", "item", "get", "acme-item", "--vault", "acme-vault", "--format", "json", "--reveal"],
+    ]);
+  });
+
+  it("reads a missed reference as unread when the whole item cannot be read either, never with a value", async () => {
+    const missed = (item: RunResult | Error) =>
+      onePasswordSource({ vault: "v", item: "i", run: fakeRunner(() => failed(notAField("TOKEN")), [], item) }).read("TOKEN");
+    expect(await missed(failed("[ERROR] 2026/12/02 10:00:00 You are not currently signed in.\n"))).toEqual({
+      kind: "unread",
+      why: "You are not currently signed in.",
+    });
+    expect(await missed({ code: null, stdout: "", stderr: "", timedOut: true })).toEqual({ kind: "unread", why: "the read timed out" });
+    expect(await missed(new Error("spawn op ENOENT"))).toEqual({ kind: "unread", why: "spawn op ENOENT" });
+    expect(await missed(ok('{"title":"sk_live_secret_value"'))).toEqual({ kind: "unread", why: "op did not answer with an item" });
+    expect(await missed(failed(""))).toEqual({ kind: "absent" });
+  });
+
+  it("never reads a built-in field out of the whole item", async () => {
+    const item = ok(JSON.stringify({ fields: [{ id: "k1", purpose: "PASSWORD", label: "TOKEN", value: "hunter2" }] }));
+    const source = onePasswordSource({ vault: "v", item: "i", run: fakeRunner(() => failed(notAField("TOKEN")), [], item) });
+    expect(await source.read("TOKEN")).toEqual({ kind: "absent" });
+  });
+
   it("reads a missing item or vault as unread: a setup fault every name shares", async () => {
     expect(await read(failed('[ERROR] 2026/12/02 10:00:00 "i" isn\'t an item in the "v" vault\n'))).toEqual({
       kind: "unread",
@@ -183,6 +219,11 @@ describe("1password secret source, through the default runner and a fake op", ()
     expect(await source().read("SILENT")).toEqual({ kind: "absent" });
   });
 
+  it("reads a field inside a custom section, as the exporter exports it", async () => {
+    withFakeOp();
+    expect(await source().read(SECTION_FIELD.label)).toEqual({ kind: "value", value: SECTION_FIELD.value });
+  });
+
   it("gives up on a hung CLI at its deadline, grandchildren and all", async () => {
     withFakeOp();
     expect(await source(300).read("HANG")).toEqual({ kind: "unread", why: "the read timed out" });
@@ -208,7 +249,7 @@ describe("bun secrets/onepassword.ts export", () => {
       sink: { stdout: (text: string) => (out.stdout += text), stderr: (text: string) => (out.stderr += text) },
     };
   };
-  const EXPECTED = `STORED=${FIXTURE_VALUE}\0API_TOKEN=tok_api\0`;
+  const EXPECTED = `STORED=${FIXTURE_VALUE}\0API_TOKEN=tok_api\0${SECTION_FIELD.label}=${SECTION_FIELD.value}\0`;
 
   it("keeps env-named, non-empty fields, the first of a repeated label winning", () => {
     expect(exportRecords(JSON.stringify(FIXTURE_ITEM))).toBe(EXPECTED);
