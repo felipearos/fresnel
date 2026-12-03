@@ -44,16 +44,16 @@ const BODY: [Screen, string[], string[]?][] = [
   // The remote does not relay labels; its page draws "local only".
   [{ page: "labels" }, ["/api/p/acme-widgets/labels"], []],
   // Top level, not under the project, and local only like labels.
-  [{ page: "automations" }, ["/api/automations"], []],
+  [{ page: "host-settings", section: "automations" }, ["/api/automations"], []],
   // Nor the Connectors.
-  [{ page: "connectors" }, ["/api/p/acme-widgets/connectors"], []],
+  [{ page: "settings", section: "connectors" }, ["/api/p/acme-widgets/connectors"], []],
   // The full lists the overview leaves out (#67).
   [{ page: "backlog" }, ["/api/p/acme-widgets/frontier"]],
   [{ page: "ci" }, ["/api/p/acme-widgets/dashboard"]],
   [{ page: "learnings" }, ["/api/p/acme-widgets/dashboard"]],
   [{ page: "ownership" }, []],
   [{ page: "reconciliation" }, []],
-  [{ page: "settings" }, ["/api/p/acme-widgets/settings", "/api/p/acme-widgets/settings/prompts"]],
+  [{ page: "settings", section: "general" }, ["/api/p/acme-widgets/settings", "/api/p/acme-widgets/settings/prompts"]],
   [{ page: "states" }, []],
 ];
 

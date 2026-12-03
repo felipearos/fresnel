@@ -276,33 +276,43 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     expect(await addAgent.isDisabled()).toBe(true);
     expect(await page.getByText(LOCAL_ONLY).count()).toBeGreaterThanOrEqual(1);
 
-    // The project's settings page, at the sidebar's foot. Its config edits
-    // relay (9B), so Project, Gates and Worktree setup are edited in place
-    // and proposed as one PR through the machine; Remove project, Clean up
-    // worktrees, the folder and Run execute on the host, so they are left out
-    // with a lock where an action would be, never drawn disabled.
-    await page.getByRole("link", { name: "Project settings", exact: true }).click();
+    // Settings, at the sidebar's foot, opens the project's General page. Its
+    // config edits relay (9B), so General, Gates and Worktree setup are edited
+    // in place and proposed as one PR through the machine; Remove project,
+    // Clean up worktrees, the folder and Run execute on the host, so they are
+    // left out with a lock where an action would be, never drawn disabled.
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByText("Config changes go to the machine as a PR. Run, the worktrees folder and cleanup are local only.").waitFor();
-    await page.getByRole("heading", { name: "Gates" }).waitFor();
+    const displayName = page.getByRole("textbox", { name: "Display name" });
+    await displayName.waitFor();
+    expect(await displayName.inputValue()).toBe("Preview");
+    // The draft is the whole project's: typed on General, it is still there on Gates.
+    await displayName.fill("Preview app");
+    await page.getByRole("link", { name: "Gates", exact: true }).click();
+    await page.getByRole("heading", { name: "Gates", exact: true, level: 2 }).waitFor();
     await page.getByText("Run is local only").waitFor();
+    await page.getByRole("textbox", { name: "Gate 2 command" }).waitFor();
+    await page.getByRole("link", { name: "Worktrees", exact: true }).click();
+    await page.getByRole("heading", { name: "Worktrees", exact: true, level: 2 }).waitFor();
+    await page.getByRole("link", { name: "Danger zone", exact: true }).click();
+    await page.getByText("Removing a project is local only.").waitFor();
     for (const name of ["Remove project…", "Clean up…", "Run test", "Run lint", "Run all", "Change"]) {
       expect(await page.getByRole("button", { name, exact: true }).count(), name).toBe(0);
     }
-    const displayName = page.locator("#settings-project").getByRole("textbox", { name: "Display name" });
-    expect(await displayName.inputValue()).toBe("Preview");
-    await page.locator("#settings-gates").getByRole("textbox", { name: "Gate 2 command" }).waitFor();
     // A relayed proposal: the edit goes to the machine, which answers the PR it opened.
     await drive("relay", { delayMs: 3000 });
-    await displayName.fill("Preview app");
     await page.getByRole("button", { name: "Review and open PR" }).click();
     await page.getByRole("dialog").getByRole("button", { name: /^Open PR against main$/ }).click();
     await page.getByText("Queued: waiting for the machine to open the PR…").waitFor();
     await shot(page, "remote-settings-queued.png");
     await page.getByRole("link", { name: "Open the PR" }).waitFor({ timeout: 15_000 });
     await drive("relay", { delayMs: 0 });
-    await page.getByRole("heading", { name: "Prompts" }).waitFor();
+    await page.getByRole("link", { name: "Prompts", exact: true }).click();
+    await page.getByRole("heading", { name: "Prompts", exact: true, level: 2 }).waitFor();
     await page.getByText(".ralph/preview-prompt.md").waitFor();
     await page.getByRole("tab", { name: "coder (as rafa)" }).waitFor();
+    // Settings hides the project's header actions; Back returns to its pages.
+    await page.getByRole("link", { name: /^Back to / }).click();
 
     // Add project, the dashed tile after the projects in the rail.
     const addProject = page.getByRole("button", { name: /Add project/ });

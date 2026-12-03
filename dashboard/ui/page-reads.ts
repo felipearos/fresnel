@@ -80,8 +80,11 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
     case "evals":
       return [evalsRead(project), evalSetRead(project)];
     case "settings":
+      // Local only too: the remote does not relay the Connectors read.
+      if (screen.section === "connectors") return remote ? [] : [connectorsRead(project)];
       return [settingsRead(project), promptsRead(project)];
-    case "automations": {
+    case "host-settings": {
+      if (screen.section !== "automations") return [];
       // Top level and local only, like the route; the remote page draws "local only".
       const target = automationsRead(remote);
       return target === null ? [] : [target];
@@ -89,9 +92,6 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
     case "labels":
       // The remote does not relay the labels read; its page draws "local only".
       return remote ? [] : [labelsRead(project)];
-    case "connectors":
-      // Local only too: the remote does not relay the Connectors read.
-      return remote ? [] : [connectorsRead(project)];
     default:
       return [];
   }
