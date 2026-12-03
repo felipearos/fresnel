@@ -142,7 +142,10 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
         <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh} aria-label="Refresh">
           <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
         </Button>
-        <Button size="sm" onClick={() => setEditing(emptyDraft(project))}>
+        {/* Not before the list lands: a draft started blind could duplicate
+            one the page has not drawn yet, and its project picker would
+            offer only this project. */}
+        <Button size="sm" disabled={loading} onClick={() => setEditing(emptyDraft(project))}>
           <Plus className="size-3.5" />
           New automation
         </Button>

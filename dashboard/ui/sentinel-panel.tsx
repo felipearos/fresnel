@@ -107,7 +107,14 @@ export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | 
   // A failed poll after a good one keeps the last answer; only a first failure has nothing to draw.
   const data = read.state === "loading" ? null : read.data;
   if (read.state === "loading") {
-    const sentinelless = roster.state === "ready" && !roster.data.roster.some((entry) => entry.role === "sentinel");
+    // Only a roster read cleanly, with every role known, can say there is no
+    // sentinel: a read problem, an empty roster or a role it could not narrow
+    // might still hide one, so those keep the placeholder.
+    const sentinelless =
+      roster.state === "ready" &&
+      roster.data.problem === null &&
+      roster.data.roster.length > 0 &&
+      roster.data.roster.every((entry) => entry.role !== null && entry.role !== "sentinel");
     return sentinelless ? null : <SentinelLoading />;
   }
   // Nothing on a first failure: the read is asked on every project, and with
