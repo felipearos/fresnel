@@ -1,32 +1,37 @@
 {
-  "asOf": "2026-12-01",
+  "asOf": "2026-12-02",
   "since": "2026-08-18",
-  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/fresnel (formerly software-factory), felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3. Qodo: qodo read pr-review-session findings for every merged PR of felipearos/software-factory.",
-  "total": 1262,
+  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/fresnel (formerly software-factory), felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3. Qodo (snapshot of 2026-12-01): qodo read pr-review-session findings for every merged PR of felipearos/software-factory.",
+  "total": 1298,
   "months": [
     { "label": "Aug", "merged": 48 },
-    { "label": "Sep", "merged": 307 },
-    { "label": "Oct", "merged": 383 },
-    { "label": "Nov", "merged": 505 }
+    { "label": "Sep", "merged": 309 },
+    { "label": "Oct", "merged": 381 },
+    { "label": "Nov", "merged": 511 }
   ],
-  "current": { "label": "Dec", "merged": 19, "projected": 830, "projection": "the last 7 days' pace (27/day) over 31 days" },
+  "current": { "label": "Dec", "merged": 49, "projected": 860, "projection": "the last 7 days' pace (28/day) over 31 days" },
   "projects": [
-    { "name": "Loggd", "merged": 939 },
-    { "name": "the factory itself", "merged": 242 },
+    { "name": "Loggd", "merged": 946 },
+    { "name": "the factory itself", "merged": 271 },
     { "name": "a client project", "merged": 81 }
   ],
   "coders": [
-    { "name": "ralph", "merged": 406 },
-    { "name": "rafa", "merged": 347 },
-    { "name": "rulo", "merged": 185 },
-    { "name": "remo", "merged": 179 },
-    { "name": "testo", "merged": 120 },
-    { "name": "rita", "merged": 25 }
+    { "name": "ralph", "merged": 413 },
+    { "name": "rafa", "merged": 357 },
+    { "name": "rulo", "merged": 186 },
+    { "name": "remo", "merged": 180 },
+    { "name": "testo", "merged": 122 },
+    { "name": "rita", "merged": 25 },
+    { "name": "remi", "merged": 8 },
+    { "name": "rosa", "merged": 4 },
+    { "name": "rico", "merged": 1 },
+    { "name": "runa", "merged": 1 },
+    { "name": "rene", "merged": 1 }
   ],
   "hours": {
     "timezone": "UTC−3",
     "workday": [9, 19],
-    "merged": [47, 49, 52, 38, 40, 34, 37, 38, 34, 44, 38, 57, 47, 43, 66, 59, 64, 64, 72, 86, 60, 66, 64, 63],
+    "merged": [47, 49, 52, 38, 40, 34, 37, 38, 36, 46, 40, 57, 50, 43, 66, 61, 67, 68, 75, 89, 61, 73, 67, 64],
     "weekendShare": 17
   },
   "qodo": {
