@@ -84,7 +84,7 @@ const UNMEASURED = new Set(["unreadable", "rounds-exhausted", "head-mismatch", "
  * Null when `.git` could not be read at all. That is the one case the panel
  * reports as unknown rather than as empty.
  */
-function commonDirOf(root: string): string | null {
+export function commonDirOf(root: string): string | null {
   const dotGit = join(resolve(root), ".git");
   let stat: ReturnType<typeof statSync>;
   try {

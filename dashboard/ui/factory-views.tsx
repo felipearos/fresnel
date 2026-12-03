@@ -6,7 +6,7 @@
  * `factory-views-model.ts`, so the views can only differ in layout, never in
  * what they say an agent is doing.
  */
-import { ChevronRight } from "lucide-react";
+import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPullRequest, RotateCcw } from "lucide-react";
 import { createContext, type CSSProperties, type ReactNode, useContext } from "react";
 
 import type { DashboardLoop, LoopRole, Phase, PullState } from "../contracts";
@@ -15,9 +15,20 @@ import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { duration } from "./backlog-model";
 import { AGENT_WORD, type AgentState, type ProjectRead } from "./factory-model";
 import {
   age,
@@ -34,6 +45,7 @@ import {
   STAGE_COLUMNS,
   type StageColumn,
   type TicketChip,
+  type TrailStep,
   type TicketAsk,
   ticketAsks,
   type Track,
@@ -45,6 +57,7 @@ import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
 import { Tip } from "./tip";
+import { toast } from "./toast";
 import { useTimeFormat } from "./use-reads";
 
 export const ROLE_TITLE: Record<LoopRole, string> = {
@@ -719,40 +732,240 @@ const COLUMN_LIMIT = 6;
 
 const CHIP = "inline-flex h-6 items-center gap-1.5 rounded-md border px-1.5 text-xs";
 
-function Chip({ chip, project }: { chip: TicketChip; project: string }) {
-  const lines = [
-    `#${chip.number} ${chip.title}`,
-    chip.agent ? `${chip.agent.loop} · ${AGENT_WORD[chip.agent.state]}` : null,
-    chip.pr ? `PR #${chip.pr.number} · ${chip.pr.state}` : null,
-    chip.held,
-  ].filter((line): line is string => line !== null);
+const PR_WORD: Record<PullState, string> = {
+  merged: "merged",
+  queued: "in the merge queue",
+  green: "checks green",
+  testing: "checks running",
+  failing: "checks failing",
+  open: "open",
+};
+
+const STEP_TONE: Record<TrailStep["tone"], string> = {
+  bad: "text-status-bad",
+  good: "text-status-good",
+  muted: "text-muted-foreground",
+};
+
+function TrailLine({ step }: { step: TrailStep }) {
+  const tf = useTimeFormat();
   return (
-    <Tip content={lines.join("\n")} className="font-mono">
-      <span
-        className={cn(
-          CHIP,
-          chip.agent && chip.agent.state !== "down" && "border-factory/60 bg-factory/10",
-          chip.agent?.state === "blocked" && "border-status-bad/50 bg-status-bad/10",
-          chip.pr?.state === "merged" && "border-status-good/30 text-status-good",
-          chip.held !== null && "border-dashed text-muted-foreground",
-        )}
-      >
-        {chip.url ? (
-          <a href={chip.url} target="_blank" rel="noreferrer" className="font-mono hover:underline">
-            #{chip.number}
-          </a>
-        ) : (
-          <span className="font-mono">#{chip.number}</span>
-        )}
-        {chip.pr && chip.pr.state !== "merged" && <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />}
-        {chip.agent && (
-          <InAppLink href={chip.agent.href} className="inline-flex items-center gap-1 font-medium text-foreground hover:underline">
-            <AgentFace project={project} loop={chip.agent.loop} className="size-4" />
-            {chip.agent.loop}
-          </InAppLink>
-        )}
+    <div className="grid grid-cols-[16px_1fr_auto] items-center gap-2 py-px">
+      {step.n !== null ? (
+        <span
+          className={cn(
+            "grid size-4 place-items-center rounded-full text-[9px]",
+            step.live ? "bg-factory text-white" : step.tone === "bad" ? "bg-status-bad/20 text-status-bad" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {step.n}
+        </span>
+      ) : step.kind === "ci" && step.tone === "bad" ? (
+        <RotateCcw aria-label="bounced" className="mx-auto size-3 text-status-bad" />
+      ) : (
+        <span aria-hidden className={cn("mx-auto size-1.5 rounded-full bg-current", STEP_TONE[step.tone])} />
+      )}
+      <span className="truncate">
+        <span className={step.kind === "iteration" ? undefined : STEP_TONE[step.tone]}>{step.label}</span>{" "}
+        <span className="text-muted-foreground">{tf.time(step.startedAt)}</span>
       </span>
-    </Tip>
+      <span className="text-muted-foreground tabular-nums">
+        {duration(step.ms)}
+        {step.live ? "…" : ""}
+      </span>
+    </div>
+  );
+}
+
+/** What a pipeline chip says on hover: the ticket, who holds it, its PR, and how it has gone since the claim. */
+function ChipCard({ chip }: { chip: TicketChip }) {
+  const tf = useTimeFormat();
+  const trail = chip.trail;
+  const rows: [string, ReactNode][] = [];
+  if (chip.agent) rows.push(["Agent", `${chip.agent.loop} · ${AGENT_WORD[chip.agent.state]}`]);
+  if (chip.pr && chip.pr.state !== "merged") {
+    rows.push([
+      "Checks",
+      <span className="inline-flex items-center gap-1.5">
+        <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />
+        {PR_WORD[chip.pr.state]}
+      </span>,
+    ]);
+  }
+  if (chip.held) rows.push(["Held", chip.held]);
+  if (trail !== null && trail.iterations > 0) {
+    rows.push([
+      "Iteration",
+      <span>
+        {trail.iterations}
+        {trail.bounces !== null && trail.bounces > 0 && (
+          <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}>
+            {" "}
+            · {trail.bounces} CI bounce{trail.bounces === 1 ? "" : "s"}
+          </span>
+        )}
+      </span>,
+    ]);
+  }
+  if (trail !== null && trail.ms !== null) {
+    rows.push(["On ticket", `${duration(trail.ms)}${trail.claimedAt ? ` · since ${tf.time(trail.claimedAt)}` : ""}`]);
+  }
+  const waited = [
+    trail !== null && trail.ciMs > 0 ? `CI ${duration(trail.ciMs)}` : null,
+    trail !== null && trail.queueMs > 0 ? `queue ${duration(trail.queueMs)}` : null,
+  ].filter((part): part is string => part !== null);
+  return (
+    <div className="w-80 font-mono text-[11px]">
+      <div className="border-b border-border px-3 pt-2.5 pb-2">
+        <div className="text-muted-foreground">
+          #{chip.number}
+          {chip.pr ? ` · PR #${chip.pr.number}` : ""}
+        </div>
+        <div className="mt-0.5 line-clamp-2 font-sans text-xs leading-snug font-semibold">{chip.title}</div>
+      </div>
+      {rows.length > 0 && (
+        <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 px-3 py-2">
+          {rows.map(([key, value]) => (
+            <div key={key} className="contents">
+              <dt className="font-sans text-muted-foreground">{key}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {trail !== null && trail.steps.length > 0 && (
+        <div className="border-t border-border px-3 pt-1.5 pb-2">
+          <div className="mb-1 font-sans text-[10px] tracking-wide text-muted-foreground uppercase">
+            Timeline{trail.earlier > 0 ? ` · ${trail.earlier} earlier` : ""}
+          </div>
+          {trail.steps.map((step, index) => (
+            // Two waits can end in the same second; the order is the identity.
+            // oxlint-disable-next-line react/no-array-index-key
+            <TrailLine key={index} step={step} />
+          ))}
+        </div>
+      )}
+      {waited.length > 0 && (
+        <div className="border-t border-border bg-muted/50 px-3 py-1.5 text-muted-foreground">waited on {waited.join(" · ")}</div>
+      )}
+    </div>
+  );
+}
+
+const MENU_ITEM = "py-1.5 text-[13px]";
+
+function copy(text: string, what: string) {
+  const done = (ok: boolean) =>
+    toast(ok ? { tone: "success", title: `Copied ${what}`, key: "chip-copy" } : { tone: "error", title: `Could not copy ${what}`, key: "chip-copy" });
+  if (navigator.clipboard === undefined) return done(false);
+  navigator.clipboard.writeText(text).then(
+    () => done(true),
+    () => done(false),
+  );
+}
+
+const openOut = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
+
+/** What a right click on a pipeline chip offers: the hover card says, this menu does. */
+function ChipMenu({ chip, project }: { chip: TicketChip; project: string }) {
+  const build = chip.trail?.failedBuild ?? null;
+  const links = [
+    chip.url === null ? null : { label: `#${chip.number}`, url: chip.url, what: "the ticket link" },
+    chip.pr?.url ? { label: `PR #${chip.pr.number}`, url: chip.pr.url, what: "the PR link" } : null,
+  ].filter((link): link is { label: string; url: string; what: string } => link !== null);
+  return (
+    <ContextMenuContent className="min-w-56 p-1">
+      {chip.url !== null && (
+        <ContextMenuItem className={MENU_ITEM} onSelect={() => openOut(chip.url!)}>
+          <ExternalLink />
+          Open #{chip.number}
+        </ContextMenuItem>
+      )}
+      {chip.pr?.url && (
+        <ContextMenuItem className={MENU_ITEM} onSelect={() => openOut(chip.pr!.url!)}>
+          <GitPullRequest />
+          Open PR #{chip.pr.number}
+        </ContextMenuItem>
+      )}
+      {build !== null && (
+        <ContextMenuItem className={MENU_ITEM} onSelect={() => openOut(build)}>
+          <CircleX className="text-status-bad" />
+          Open failed build
+        </ContextMenuItem>
+      )}
+      {(chip.url !== null || chip.pr?.url || build !== null) && <ContextMenuSeparator />}
+      {chip.agent && (
+        <ContextMenuItem asChild className={MENU_ITEM}>
+          <InAppLink href={chip.agent.href}>
+            <Activity />
+            Go to {chip.agent.loop}
+          </InAppLink>
+        </ContextMenuItem>
+      )}
+      <ContextMenuItem asChild className={MENU_ITEM}>
+        <InAppLink href={`/p/${encodeURIComponent(project)}`}>
+          <FolderOpen />
+          Go to {project}
+        </InAppLink>
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuSub>
+        <ContextMenuSubTrigger className={MENU_ITEM}>
+          <Copy />
+          Copy
+        </ContextMenuSubTrigger>
+        <ContextMenuSubContent className="min-w-44 p-1">
+          <ContextMenuItem className={MENU_ITEM} onSelect={() => copy(`#${chip.number}`, `#${chip.number}`)}>
+            #{chip.number}
+          </ContextMenuItem>
+          {links.map((link) => (
+            <ContextMenuItem key={link.url} className={MENU_ITEM} onSelect={() => copy(link.url, link.what)}>
+              {link.label} link
+            </ContextMenuItem>
+          ))}
+        </ContextMenuSubContent>
+      </ContextMenuSub>
+    </ContextMenuContent>
+  );
+}
+
+function Chip({ chip, project }: { chip: TicketChip; project: string }) {
+  return (
+    <ContextMenu>
+      <Tip
+        content={<ChipCard chip={chip} />}
+        className="block max-w-none overflow-hidden border border-border bg-popover p-0 whitespace-normal text-popover-foreground shadow-md"
+        arrowClassName="bg-popover fill-popover"
+      >
+        <ContextMenuTrigger asChild>
+          <span
+            className={cn(
+              CHIP,
+              chip.agent && chip.agent.state !== "down" && "border-factory/60 bg-factory/10",
+              chip.agent?.state === "blocked" && "border-status-bad/50 bg-status-bad/10",
+              chip.pr?.state === "merged" && "border-status-good/30 text-status-good",
+              chip.held !== null && "border-dashed text-muted-foreground",
+            )}
+          >
+            {chip.url ? (
+              <a href={chip.url} target="_blank" rel="noreferrer" className="font-mono hover:underline">
+                #{chip.number}
+              </a>
+            ) : (
+              <span className="font-mono">#{chip.number}</span>
+            )}
+            {chip.pr && chip.pr.state !== "merged" && <span className={cn("block size-1.5 rounded-full", PR_DOT[chip.pr.state])} />}
+            {chip.agent && (
+              <InAppLink href={chip.agent.href} className="inline-flex items-center gap-1 font-medium text-foreground hover:underline">
+                <AgentFace project={project} loop={chip.agent.loop} className="size-4" />
+                {chip.agent.loop}
+              </InAppLink>
+            )}
+          </span>
+        </ContextMenuTrigger>
+      </Tip>
+      <ChipMenu chip={chip} project={project} />
+    </ContextMenu>
   );
 }
 

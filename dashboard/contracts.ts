@@ -1007,6 +1007,55 @@ export interface FrontierRead {
   pulls?: PullRowView[] | null;
   /** Why `pulls` is null: `gh` could not be read, or its answer drifted from the shape the rows need. */
   pullsProblem?: string | null;
+  /**
+   * How each in-flight ticket has gone since its claim: its iterations, from
+   * the speed ledger (`loop/speed.ts`), and every CI or merge wait on its PR,
+   * from the wait results `ralph.sh` files under each worktree's `.ralph/logs`.
+   * Only tickets in `view.inFlight`. Absent or null is unknown, and the
+   * pipeline then draws no iteration count.
+   */
+  trails?: TicketTrailView[] | null;
+}
+
+/** One iteration a loop ran on a ticket, as the speed ledger records it. */
+export interface TicketIterationView {
+  loop: string;
+  /** The supervisor's iteration number within its run; null when unrecorded. */
+  iteration: number | null;
+  startedAt: string;
+  /** Null while it runs, or when it ended without a record. */
+  endedAt: string | null;
+  /** The sigil it ended on (`DONE`, `RETRY_LATER`, …); null while it runs. */
+  outcome: string | null;
+}
+
+/** One wait on the ticket's PR: a CI run (`ci`) or the merge queue (`merge`). */
+export interface TicketWaitView {
+  pr: number;
+  mode: "ci" | "merge";
+  /** `pr-wait.ts`'s outcome: `green`, `red`, `merged`, `timeout`, … */
+  outcome: string;
+  /** When the wait ended: the result file's mtime. */
+  endedAt: string;
+  seconds: number;
+  /** The checks that failed, by name; empty unless it went red. */
+  failed: string[];
+  /** The first failed check's link (its CI build), when it gave one. */
+  failedUrl: string | null;
+}
+
+/**
+ * A ticket's trail since its latest claim. `bounces` counts the CI waits that
+ * came back red: each one sent the PR back to a fresh session to fix.
+ */
+export interface TicketTrailView {
+  issue: number;
+  /** The latest claim's time; null when the ledger holds no claim for it. */
+  claimedAt: string | null;
+  iterations: TicketIterationView[];
+  waits: TicketWaitView[];
+  /** Null when the PR read failed, so no wait could be tied to the ticket. */
+  bounces: number | null;
 }
 
 /** How many open PRs the `gh pr list` read asks for; a list this long may be cut short. */
@@ -1414,11 +1463,11 @@ export interface OverviewLoop extends Omit<DashboardLoop, "presence"> {
 export type FrontierOverviewView = Omit<FrontierView, "tree">;
 
 /**
- * The frontier read without the PR states and rows, which only the Backlog view
- * and the side panel draw (`GET /api/frontier` carries them), and with the
- * tree-less view.
+ * The frontier read without the PR states, the PR rows and the ticket trails,
+ * which only the Backlog and Pipeline views and the side panel draw
+ * (`GET /api/frontier` carries them), and with the tree-less view.
  */
-export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls" | "pullsProblem" | "view"> {
+export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls" | "pullsProblem" | "trails" | "view"> {
   view: FrontierOverviewView | null;
 }
 
