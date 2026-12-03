@@ -94,7 +94,7 @@ export const STOREFRONT: CrewSpec = {
     "Price history and sale badges",
     "Email capture and consent",
   ],
-  strays: { orphaned: ["fay-loop"], prunable: ["tmp-bisect-16102", "spike-edge-cache"] },
+  strays: { orphaned: ["fay-loop"], prunable: ["tmp-bisect-34102", "spike-edge-cache"] },
   redRates: { pr: 1 / 25, main: 1 / 200 },
   standingPulls: [
     { title: "Bump the image library past the CVE", head: "deps/npm/image-lib-0.35.2", author: "deps-bot", state: "green", review: "review-required", additions: 12, deletions: 12, idleHours: 5 },
@@ -114,7 +114,8 @@ export const STOREFRONT: CrewSpec = {
   initialUntriaged: 10,
   openBacklogCap: 150,
   firstIssue: 12001,
-  firstPr: 16001,
+  // Above every issue number a warmed world can reach: on GitHub a PR and an issue never share one.
+  firstPr: 30001,
   firstBuild: 30001,
 };
 

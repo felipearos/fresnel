@@ -107,8 +107,8 @@ const PROJECTS: Record<string, ProjectLearnings> = {
         change: "Reserve the banner's height so nothing moves under the click.",
         verify: "30 green runs in a row on main.",
         again: [
-          [2, "on PR #16212"],
-          [1, "on PR #16240"],
+          [2, "on PR #34212"],
+          [1, "on PR #34240"],
           [0, "on main"],
         ],
       },
@@ -126,7 +126,7 @@ const PROJECTS: Record<string, ProjectLearnings> = {
         seen: "lib/image.test.ts passes locally and fails in CI with 'encoder not found'.",
         workaround: "Skip the AVIF cases when the encoder is missing; the WebP ones still run.",
         fix: "#12011",
-        again: [[4, "on PR #16170"]],
+        again: [[4, "on PR #34170"]],
       },
       {
         title: "Translations land without their keys in the fallback locale",
@@ -141,7 +141,7 @@ const PROJECTS: Record<string, ProjectLearnings> = {
         seen: "The verifier's first check-in ran before the preview was up and read the previous build.",
         workaround: "The verifier waits for the deploy's own check, not a fixed delay.",
         fix: null,
-        again: [[6, "after PR #16102"]],
+        again: [[6, "after PR #34102"]],
       },
     ],
     fixed: [

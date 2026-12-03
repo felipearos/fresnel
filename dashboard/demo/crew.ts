@@ -214,7 +214,8 @@ export const ACME_SHOP: CrewSpec = {
   initialUntriaged: 2,
   openBacklogCap: 12,
   firstIssue: 1001,
-  firstPr: 2001,
+  // Above every issue number a warmed world can reach: on GitHub a PR and an issue never share one.
+  firstPr: 5001,
   firstBuild: 5001,
 };
 
@@ -1348,14 +1349,18 @@ function median(values: readonly number[]): number | null {
 
 /**
  * What the coders' iterations waited on CI and on the queue, as the live read
- * folds it from their logs: every merged ticket waited from its PR's opening
- * to green on CI, then from green to its merge on the queue.
+ * folds it from their logs: a ticket waited from its PR's opening to green on
+ * CI, then from green to its merge on the queue.
  */
 function ciWaitsOf(sim: Simulation, elapsed: number): NonNullable<DemoProjectFacts["ciWaits"]> {
   const window = (length: number) => {
-    const merged = sim.tickets.filter((ticket) => ticket.mergeAt <= elapsed && ticket.mergeAt > elapsed - length);
-    const ci = merged.map((ticket) => (ticket.greenAt - ticket.prOpenAt) / MINUTE);
-    const queue = merged.map((ticket) => (ticket.mergeAt - ticket.greenAt) / MINUTE).filter((minutes) => minutes > 0);
+    const within = (at: number): boolean => at <= elapsed && at > elapsed - length;
+    // Each wait counts in the window it ended in: CI's at green, whether or not the PR has merged yet; the queue's at the merge.
+    const ci = sim.tickets.filter((ticket) => within(ticket.greenAt)).map((ticket) => (ticket.greenAt - ticket.prOpenAt) / MINUTE);
+    const queue = sim.tickets
+      .filter((ticket) => within(ticket.mergeAt))
+      .map((ticket) => (ticket.mergeAt - ticket.greenAt) / MINUTE)
+      .filter((minutes) => minutes > 0);
     return { ciIterations: ci.length, ciMinutes: median(ci), queueIterations: queue.length, queueMinutes: median(queue) };
   };
   return { day: window(DAY_MS), week: window(7 * DAY_MS), unreadable: [] };

@@ -587,6 +587,14 @@ describe("the crew engine", () => {
     expect(Date.parse(warm.project.addedAt)).toBe(NOW - CREW_WARM_MS);
     expect(Object.keys((warm.ciStore as { metrics: object }).metrics).length).toBeGreaterThanOrEqual(14);
     expect(warm.ciWaits?.week.ciIterations).toBeGreaterThan(100);
+    // GitHub numbers issues and PRs from one counter: after two weeks no ticket shares a number with a PR, a standing one included.
+    for (const id of ["storefront", "acme-shop"]) {
+      const { frontier } = factsOf(createWorld(DEMO_SEED, [], [], CREW_WARM_MS), NOW, id)[0]!.snapshot;
+      const issues = new Set([...frontier!.view!.tree.flatMap((group) => [...(group.spec === null ? [] : [group.spec.number]), ...group.roots.map((node) => node.number)]), ...(frontier!.prs ?? []).map((entry) => entry.issue)]);
+      const pulls = [...(frontier!.prs ?? []).map((entry) => entry.pr), ...(frontier!.pulls ?? []).map((pull) => pull.number)];
+      expect(pulls.length).toBeGreaterThan(0);
+      for (const pull of pulls) expect(issues.has(pull), `${id} #${pull}`).toBe(false);
+    }
     // The same engine, the same spec: only the clock's start and the red rates differ.
     const { learnings: _learnings, ...snapshot } = warm.snapshot;
     expect(snapshot).toEqual(crewFacts(STOREFRONT, DEMO_SEED, CREW_WARM_MS, NOW).snapshot);
@@ -661,6 +669,12 @@ describe("the crew engine", () => {
     for (const pull of at(3 * HOUR)) {
       const later = at(3 * HOUR + MINUTE).find((entry) => entry.number === pull.number);
       if (later !== undefined) expect([later.additions, later.deletions]).toEqual([pull.additions, pull.deletions]);
+    }
+    // A CI wait counts where it ended, at green: a PR green and not yet merged is in the CI median already, and in no queue one.
+    for (let elapsed = HOUR; elapsed <= 6 * HOUR; elapsed += 5 * MINUTE) {
+      const facts = crewFacts(STOREFRONT, DEMO_SEED, elapsed, NOW);
+      expect(facts.ciWaits!.day.ciIterations).toBeGreaterThanOrEqual(facts.ciWaits!.day.queueIterations);
+      expect(facts.ciWaits!.week.ciIterations).toBeGreaterThanOrEqual(facts.ciWaits!.day.ciIterations);
     }
     const { reconciliation } = crewFacts(STOREFRONT, DEMO_SEED, HOUR, NOW).snapshot;
     expect(reconciliation.orphaned).toEqual(["/home/demo/worktrees/storefront/fay-loop"]);
