@@ -121,11 +121,14 @@ function ProjectMark({ id }: { id: string }) {
 }
 
 /** A project, by its mark and name, linking to its Agents page. */
-function ProjectName({ id, quiet = false }: { id: string; quiet?: boolean }) {
+function ProjectName({ id, quiet = false, compact = false }: { id: string; quiet?: boolean; compact?: boolean }) {
   return (
-    <InAppLink href={`/p/${encodeURIComponent(id)}`} className="group/project inline-flex max-w-full min-w-0 items-center gap-2 align-middle">
+    <InAppLink href={`/p/${encodeURIComponent(id)}`} title={id} className="group/project inline-flex max-w-full min-w-0 items-center gap-2 align-middle">
       <ProjectMark id={id} />
-      <span className={cn("truncate text-sm group-hover/project:underline", quiet ? "text-muted-foreground" : "font-medium")}>{id}</span>
+      {/* Compact, a narrow screen keeps the mark alone; the name stays for a screen reader. */}
+      <span className={cn("truncate text-sm group-hover/project:underline", quiet ? "text-muted-foreground" : "font-medium", compact && "max-sm:sr-only")}>
+        {id}
+      </span>
     </InAppLink>
   );
 }
@@ -527,8 +530,9 @@ function AgentRow({ item, nowMs }: { item: AttentionItem; nowMs: number }) {
         <AgentFace project={item.project} loop={item.loop} className={cn(item.state === "down" && "opacity-50 grayscale")} />
         <span className="truncate">{item.loop}</span>
       </InAppLink>
-      <span className="hidden w-56 min-w-0 shrink-0 sm:block">
-        <ProjectName id={item.project} quiet />
+      {/* Never hidden: two projects can each run a loop of the same name. */}
+      <span className="min-w-0 shrink-0 sm:w-56">
+        <ProjectName id={item.project} quiet compact />
       </span>
       <span className="min-w-0 flex-1 truncate text-muted-foreground">
         {item.issue !== null && <span className="font-mono text-xs">#{item.issue} </span>}

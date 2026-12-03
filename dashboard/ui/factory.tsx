@@ -300,7 +300,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               <p className="flex items-start gap-2 text-xs text-status-warn">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <span>
-                  Not read: {failed.join(", ")}. What this page shows of {failed.length === 1 ? "it" : "them"} is the last read that answered.
+                  Not read: {failed.join(", ")}. Anything this page shows of {failed.length === 1 ? "it" : "them"} is from an earlier read.
                 </span>
               </p>
             )}
