@@ -5,6 +5,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { cn } from "@/lib/utils";
 import { initialOutput, parseOutputEvent, reduceOutput, type Connection } from "./output-model";
 import { api } from "./api";
+import { SkeletonLines } from "./loading";
 
 const CONNECTION: Record<Connection, { label: string; dot: string }> = {
   connecting: { label: "connecting", dot: "bg-muted-foreground" },
@@ -66,10 +67,14 @@ export function LiveOutput({ loop, className }: { loop: string; className?: stri
               </p>
             </div>
           </div>
+        ) : empty && state.connection === "connecting" ? (
+          // The log's own frame with placeholder lines, not "Nothing printed
+          // yet": until the stream opens, nobody knows whether it has printed.
+          <div className="rounded-md border bg-muted/30 p-4">
+            <SkeletonLines count={4} />
+          </div>
         ) : empty ? (
-          <p className="text-sm text-muted-foreground">
-            {state.connection === "connecting" ? "Connecting…" : (state.reason ?? "Nothing printed yet.")}
-          </p>
+          <p className="text-sm text-muted-foreground">{state.reason ?? "Nothing printed yet."}</p>
         ) : (
           <>
             {state.reason && <p className="mb-2 text-xs text-muted-foreground">{state.reason}</p>}

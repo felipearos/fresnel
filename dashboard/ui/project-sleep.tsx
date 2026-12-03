@@ -18,8 +18,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
+import { Loading } from "./loading";
 import {
   asleepLine,
   settleToggle,
@@ -32,6 +34,7 @@ import {
   whyHint,
   type WakeChoice,
 } from "./project-sleep-model";
+import { LOCAL_ONLY } from "./remote-model";
 import { toast } from "./toast";
 import { useProjectSleep, useTimeFormat, useTimeZone } from "./use-reads";
 import { zoneLabel } from "./wake-time";
@@ -228,6 +231,16 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
   const [confirming, setConfirming] = useState(false);
   const [waking, setWaking] = useState(false);
 
+  // Still reading: hold the button's place rather than pop it into the header
+  // later. The remote page never reads (the route is local only), and a 404
+  // stays hidden, so only a read in flight on this machine gets the placeholder.
+  if (read.state === "loading" && why !== LOCAL_ONLY) {
+    return (
+      <Loading label="Checking sleep…">
+        <Skeleton className="h-8 w-28" />
+      </Loading>
+    );
+  }
   if (state.kind === "hidden") return null;
   if (state.kind === "unknown") {
     return (

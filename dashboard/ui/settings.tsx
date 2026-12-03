@@ -106,6 +106,7 @@ import {
 } from "./gate-run-model";
 import { HelpTip } from "./help-tip";
 import { InAppLink } from "./in-app-link";
+import { Loading, SkeletonFields } from "./loading";
 import { gateRunUrl, worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
@@ -298,13 +299,9 @@ export function ProjectSettings({ project, section }: { project: string; section
       )}
       {draftSection && <SettingsPrStrip project={project} items={strip} loops={runningLoops(view)} onDismiss={readOnly ? null : dismissPr} />}
       <div className="min-w-0 space-y-8 pb-4">
+        {/* The section's heading is the page's own and draws at once; only its fields wait on the read. */}
         {draftSection &&
-          (read.state === "loading" ? (
-            <div className="space-y-3">
-              <Skeleton className="h-24" />
-              <Skeleton className="h-40" />
-            </div>
-          ) : read.state === "error" && read.data === null ? (
+          (read.state === "error" && read.data === null ? (
             <Alert variant="destructive" className="bg-transparent">
               <CircleAlert />
               <AlertTitle>The settings could not be read</AlertTitle>
@@ -312,43 +309,52 @@ export function ProjectSettings({ project, section }: { project: string; section
                 <p className="whitespace-pre-wrap">{read.message}</p>
               </AlertDescription>
             </Alert>
-          ) : view !== null && model !== null ? (
-            section === "general" ? (
-              <FormSection title="Project" blurb="Shown on the rail; loops branch from the base branch and open their PRs against it." icon={SlidersHorizontal}>
+          ) : section === "general" ? (
+            <FormSection title="Project" blurb="Shown on the rail; loops branch from the base branch and open their PRs against it." icon={SlidersHorizontal}>
+              {view === null || model === null ? (
+                <SkeletonFields count={2} className="grid gap-4 sm:grid-cols-2" />
+              ) : (
                 <ProjectBand view={view} model={model} draft={draft} change={change} problems={problems} readOnly={readOnly} />
-              </FormSection>
-            ) : section === "gates" ? (
-              <FormSection
-                title="Gate commands"
-                blurb={gateRunFailed(gateRun.run) ? "The last run failed: see the gate below." : "Run tries a saved gate in the main checkout."}
-                icon={ShieldCheck}
-                help={
-                  <>
-                    Each gate is a one-line command the harness exports as <span className="font-mono">$RALPH_GATE_&lt;NAME&gt;</span> and a loop runs
-                    before it hands work off. Run tries a saved gate in the main checkout.
-                  </>
-                }
-              >
-                {view.config === null || draft === null ? (
-                  <p className="text-sm text-muted-foreground">The config has problems (see General), so there are no gates to show. Fix it on the base branch.</p>
-                ) : (
-                  <GatesBand
-                    view={view}
-                    draft={draft}
-                    change={change}
-                    problems={problems}
-                    readOnly={readOnly}
-                    gateRun={gateRun}
-                    suggestions={suggestions}
-                  />
-                )}
-              </FormSection>
-            ) : (
-              <FormSection
-                title="Setup"
-                blurb={prunable > 0 ? `${prunable} worktree(s) can be cleaned up.` : "The folder agents work in, and the steps a new worktree runs."}
-                icon={FolderGit2}
-              >
+              )}
+            </FormSection>
+          ) : section === "gates" ? (
+            <FormSection
+              title="Gate commands"
+              blurb={gateRunFailed(gateRun.run) ? "The last run failed: see the gate below." : "Run tries a saved gate in the main checkout."}
+              icon={ShieldCheck}
+              help={
+                <>
+                  Each gate is a one-line command the harness exports as <span className="font-mono">$RALPH_GATE_&lt;NAME&gt;</span> and a loop runs
+                  before it hands work off. Run tries a saved gate in the main checkout.
+                </>
+              }
+            >
+              {/* A draft not seeded yet (the render before the seeding effect) is the read still landing, not a broken config. */}
+              {view === null || (view.config !== null && draft === null) ? (
+                <SkeletonFields count={3} className="grid gap-4" />
+              ) : view.config === null || draft === null ? (
+                <p className="text-sm text-muted-foreground">The config has problems (see General), so there are no gates to show. Fix it on the base branch.</p>
+              ) : (
+                <GatesBand
+                  view={view}
+                  draft={draft}
+                  change={change}
+                  problems={problems}
+                  readOnly={readOnly}
+                  gateRun={gateRun}
+                  suggestions={suggestions}
+                />
+              )}
+            </FormSection>
+          ) : (
+            <FormSection
+              title="Setup"
+              blurb={prunable > 0 ? `${prunable} worktree(s) can be cleaned up.` : "The folder agents work in, and the steps a new worktree runs."}
+              icon={FolderGit2}
+            >
+              {view === null || model === null ? (
+                <SkeletonFields count={2} className="grid gap-4" />
+              ) : (
                 <WorktreesBand
                   project={project}
                   view={view}
@@ -360,9 +366,9 @@ export function ProjectSettings({ project, section }: { project: string; section
                   reload={settings.reload}
                   suggestions={suggestions}
                 />
-              </FormSection>
-            )
-          ) : null)}
+              )}
+            </FormSection>
+          ))}
         {section === "agents" && <ClaudeAccounts project={project} show="agents" />}
         {section === "connectors" && <ConnectorsPage />}
         {section === "prompts" && (
@@ -1740,12 +1746,8 @@ function Prompts({ project }: { project: string }) {
   const model = read.state === "loading" || read.data === null ? null : promptsModel(read.data, role);
   return (
     <div className="space-y-4">
-      {read.state === "loading" ? (
-        <div className="space-y-3">
-          <Skeleton className="h-16" />
-          <Skeleton className="h-40" />
-        </div>
-      ) : read.state === "error" && read.data === null ? (
+      {/* The two headings are the section's own and draw at once; the fragments and the render wait on the read. */}
+      {read.state === "error" && read.data === null ? (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
           <AlertTitle>The prompts could not be read</AlertTitle>
@@ -1753,9 +1755,9 @@ function Prompts({ project }: { project: string }) {
             <p className="whitespace-pre-wrap">{read.message}</p>
           </AlertDescription>
         </Alert>
-      ) : model === null ? null : (
+      ) : (
         <>
-          {model.problems.length > 0 && (
+          {model !== null && model.problems.length > 0 && (
             <Alert className="bg-transparent">
               <TriangleAlert className={TONE_TEXT.warn} />
               <AlertTitle>The prompts have problems</AlertTitle>
@@ -1772,7 +1774,9 @@ function Prompts({ project }: { project: string }) {
           )}
           <div className="space-y-2">
             <h4 className="text-xs font-medium text-muted-foreground">Fragments</h4>
-            {model.fragments.length === 0 ? (
+            {model === null ? (
+              <PromptSourcesLoading count={3} />
+            ) : model.fragments.length === 0 ? (
               <p className="text-xs text-muted-foreground">The config names no prompt fragments.</p>
             ) : (
               model.fragments.map((fragment) => (
@@ -1782,7 +1786,17 @@ function Prompts({ project }: { project: string }) {
           </div>
           <div className="space-y-2">
             <h4 className="text-xs font-medium text-muted-foreground">Rendered prompt</h4>
-            {model.chosen === null ? (
+            {model === null ? (
+              <>
+                {/* The role tabs to come; the row under them announces the load. */}
+                <div aria-hidden="true" className="flex flex-wrap gap-1">
+                  {[0, 1, 2].map((tab) => (
+                    <Skeleton key={tab} className="h-7 w-16" />
+                  ))}
+                </div>
+                <PromptSourcesLoading count={1} />
+              </>
+            ) : model.chosen === null ? (
               <p className="text-xs text-muted-foreground">No role to render: the roster names no loops.</p>
             ) : (
               <>
@@ -1802,6 +1816,20 @@ function Prompts({ project }: { project: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/** Fragments or a render still to come, each the bordered row `PromptSource` draws folded. */
+function PromptSourcesLoading({ count }: { count: number }) {
+  return (
+    <Loading label="Loading the prompts…" className="flex flex-col gap-2">
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} className="flex items-center gap-2 rounded-md border px-3 py-2.5">
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="h-3 w-40" />
+        </div>
+      ))}
+    </Loading>
   );
 }
 

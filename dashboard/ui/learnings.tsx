@@ -18,10 +18,12 @@ import { Check, ChevronRight, Hourglass } from "lucide-react";
 import type { Dashboard, LearningFiledView } from "../contracts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useCommand } from "./command";
 import { plainNotice } from "./command-model";
 import { Quiet } from "./label";
+import { Loading } from "./loading";
 import {
   fileNow,
   filingOutcome,
@@ -246,6 +248,35 @@ function Body({ panel, filter }: { panel: LearningsPanelView; filter: LearningsF
         </Collapsible>
       )}
     </>
+  );
+}
+
+/** Widths the placeholder titles cycle through, so the list does not read as a ruled block. */
+const TITLE_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-5/12", "w-7/12"] as const;
+
+/**
+ * The learnings page before the full dashboard answers: the card and its
+ * title draw at once, and placeholder entries sit where the list goes, each
+ * shaped as `Entry` draws one (a chevron, a title, the fix column).
+ */
+export function LearningsLoading() {
+  return (
+    <Card className="gap-3 py-5 shadow-none">
+      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5">
+        <CardTitle className="text-sm">Learnings</CardTitle>
+      </CardHeader>
+      <CardContent className="px-5">
+        <Loading label="Loading learnings…">
+          {TITLE_WIDTHS.map((width) => (
+            <div key={width} className="flex items-center gap-3 border-t py-2.5">
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/50" />
+              <Skeleton className={cn("h-3.5", width)} />
+              <Skeleton className="ml-auto h-3.5 w-14 shrink-0" />
+            </div>
+          ))}
+        </Loading>
+      </CardContent>
+    </Card>
   );
 }
 

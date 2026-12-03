@@ -11,10 +11,12 @@ import { CircleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Quiet } from "./label";
+import { Loading } from "./loading";
 import { PanelLink } from "./panel-link";
 import { sentinelPanel, type SentinelRow } from "./sentinel-model";
-import { useSentinelPanel } from "./use-reads";
+import { useAgents, useSentinelPanel } from "./use-reads";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
@@ -65,13 +67,59 @@ function IssueLine({ row }: { row: SentinelRow }) {
   );
 }
 
+/**
+ * The card while its first read is out: its title, and placeholder lines
+ * where the cap, a group's heading and its rows go.
+ */
+function SentinelLoading() {
+  return (
+    <Card className="gap-4 py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="text-sm">Sentinel</CardTitle>
+        <Skeleton className="h-3 w-36" />
+      </CardHeader>
+      <CardContent className="px-5">
+        <Loading label="Loading what the sentinel has seen…">
+          <div className="space-y-2">
+            <Skeleton className="h-3 w-20" />
+            <ul className="divide-y">
+              {["w-2/3", "w-1/2"].map((width) => (
+                <li key={width} className={ROW}>
+                  <Skeleton className={`h-3.5 ${width}`} />
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="ml-auto h-3 w-10" />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Loading>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function SentinelPanel({ repoUrls }: { repoUrls: Record<string, string | null> }) {
   const { read } = useSentinelPanel();
+  // The Agents page reads the roster anyway (Add agent's), and it usually
+  // answers first: it tells a project with no sentinel, whose card would only
+  // flash, from one whose card is on its way.
+  const roster = useAgents().read;
   // A failed poll after a good one keeps the last answer; only a first failure has nothing to draw.
   const data = read.state === "loading" ? null : read.data;
-  // Nothing until a read answers, and nothing on a first failure either: the
-  // read is asked on every project, and with no answer nobody knows whether
-  // this one has a sentinel at all. A failure after a good read keeps it.
+  if (read.state === "loading") {
+    // Only a roster read cleanly, with every role known, can say there is no
+    // sentinel: a read problem, an empty roster or a role it could not narrow
+    // might still hide one, so those keep the placeholder.
+    const sentinelless =
+      roster.state === "ready" &&
+      roster.data.problem === null &&
+      roster.data.roster.length > 0 &&
+      roster.data.roster.every((entry) => entry.role !== null && entry.role !== "sentinel");
+    return sentinelless ? null : <SentinelLoading />;
+  }
+  // Nothing on a first failure: the read is asked on every project, and with
+  // no answer nobody knows whether this one has a sentinel at all. A failure
+  // after a good read keeps it.
   if (data === null) return null;
   // Every loop works one repo; any loop's link is the ticket's.
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;

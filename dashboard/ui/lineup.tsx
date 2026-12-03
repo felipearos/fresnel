@@ -43,7 +43,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { HarnessMark, harnessName } from "./harness-marks";
@@ -55,6 +54,7 @@ import { CommandNotice, LocalOnlyNote, send, useCommand, useCommandAvailability 
 import { noticeText, type CommandError } from "./command-model";
 import { useLineup, useLineupCatalog, useTimeFormat } from "./use-reads";
 import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
+import { LineupLoading } from "./split-loading";
 
 /* ------------------------------------------------------------ config edits */
 
@@ -585,15 +585,8 @@ export function LineupEditor({
     );
   }
 
-  if (!read || !draft) {
-    return (
-      <div className="space-y-3">
-        {[0, 1, 2, 3, 4].map((index) => (
-          <Skeleton key={index} className="h-28" />
-        ))}
-      </div>
-    );
-  }
+  // The editor's own frame with placeholder rows, the shape the sheet drew while this chunk loaded.
+  if (!read || !draft) return <LineupLoading />;
 
   const { schema } = read;
   // Worded from the draft, so "Go back to shared" reads as done before it is saved.

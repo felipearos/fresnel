@@ -37,7 +37,7 @@ import {
   type VerifierForm,
 } from "./verifier-model";
 import { agentSwitch, killSwitchCopy, rulesSaveCopy, switchNotice } from "./rules-save-model";
-import { DirtyNote, FixNote, KillSwitch, ModeCards, SaveBanner, SensitivityControl, UnitField, type ModeOption } from "./rules-ui";
+import { DirtyNote, FixNote, KillSwitch, ModeCards, RulesLoading, SaveBanner, SensitivityControl, SensitivityLoading, UnitField, type ModeOption } from "./rules-ui";
 import { ConnectPanel } from "./connect-panel";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import type { CommandError } from "./command-model";
@@ -106,12 +106,22 @@ export function VerifierSettings({ loop = null, onDirtyChange }: { loop?: string
     );
   }
 
+  // The form's own fields at once, disabled; only what the read says is a placeholder.
   if (!read || !draft || !base) {
     return (
-      <div className="space-y-3">
-        <Skeleton className="h-16" />
-        <Skeleton className="h-40" />
-      </div>
+      <RulesLoading label="Loading the verifier's rules…">
+        <ModeCards id="verifier-mode" label="What it may do" value="" options={MODES} onChange={() => {}} />
+        <SensitivityLoading />
+        <section className="space-y-2">
+          <h3 className="text-sm font-medium">What it follows</h3>
+          {["Follow loop PRs", "Follow human PRs"].map((label) => (
+            <div key={label} className="flex items-center gap-3">
+              <Skeleton className="size-4 shrink-0 rounded-[4px]" />
+              <span className="text-sm">{label}</span>
+            </div>
+          ))}
+        </section>
+      </RulesLoading>
     );
   }
 

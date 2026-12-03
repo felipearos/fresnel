@@ -33,6 +33,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { IssueLink, PullLink } from "./label";
+import { SkeletonRows, SkeletonStats } from "./loading";
 import { issueHref, issueRef } from "./issue-link";
 import { isPlainClick } from "./in-app-link";
 import { PanelLink } from "./panel-link";
@@ -1260,6 +1261,40 @@ function ViewToggle({ mode, onChange }: { mode: "tree" | "buckets"; onChange: (m
 
 /* ------------------------------------------------------------------ panel */
 
+/** The backlog's heading and what it is, with the read's own controls beside it; none of it waits on a read. */
+function BacklogIntro({ children }: { children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-2">
+      <div>
+        <h2 className="text-sm font-medium">Backlog</h2>
+        <p className="text-sm text-muted-foreground">
+          The frontier as the loops read it: what starts now, what waits behind a pick, what is claimed and what is
+          blocked.
+        </p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The backlog page before the frontier answers: the heading and the counts'
+ * names draw at once, the counts and the tree's rows wait. Only the counts
+ * the page always draws are named; the conditional ones (stuck, need a
+ * migration) would promise rows that may not exist.
+ */
+export function BacklogLoading() {
+  return (
+    <section className="space-y-3">
+      <BacklogIntro />
+      <SkeletonStats labels={["ready", "in flight", "occupied", "blocked", "for you"]} />
+      <div className="rounded-xl border px-3 py-3">
+        <SkeletonRows count={6} />
+      </div>
+    </section>
+  );
+}
+
 export function Backlog({
   frontier,
   repoUrls,
@@ -1384,14 +1419,7 @@ export function Backlog({
   return (
     <Clock.Provider value={clock}>
       <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium">Backlog</h2>
-            <p className="text-sm text-muted-foreground">
-              The frontier as the loops read it: what starts now, what waits behind a pick, what is claimed and what is
-              blocked.
-            </p>
-          </div>
+        <BacklogIntro>
           <div className="flex items-center gap-3">
             {frontier && (
               <Tip content={tf.stamp(frontier.readAt)}>
@@ -1400,7 +1428,7 @@ export function Backlog({
             )}
             {view && <ViewToggle mode={mode} onChange={choose} />}
           </div>
-        </div>
+        </BacklogIntro>
 
         {frontier === null ? (
           <Quiet>Unknown: this server does not read the frontier.</Quiet>

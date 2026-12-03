@@ -14,11 +14,13 @@ import type { HostSettingsRequest, HostSettingsView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
 import { LocalOnlyNote, useCommand } from "./command";
 import { plainNotice } from "./command-model";
 import { browserTimeZone, isKnownTimeZone, sameZone, timeZoneOptions, zoneClock } from "./host-settings-model";
+import { Loading } from "./loading";
 import { TONE_TEXT } from "./shell-parts";
 import { useHostSettings, useTimeZone } from "./use-reads";
 
@@ -124,22 +126,29 @@ function TimeZoneSection() {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <Select
-                value={mode}
-                disabled={view === null || command.disabled}
-                onValueChange={(next) => {
-                  setSaid(null);
-                  setMode(next as Mode);
-                }}
-              >
-                <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Time zone mode" title={command.why ?? undefined}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="automatic">{`Automatic (${browser})`}</SelectItem>
-                  <SelectItem value="named">A named zone</SelectItem>
-                </SelectContent>
-              </Select>
+              {/* Until the read answers the mode is unknown: "Automatic" here would claim a setting nobody read. */}
+              {view === null ? (
+                <Loading label="Loading the time zone…">
+                  <Skeleton className="h-8 w-72 max-w-full" />
+                </Loading>
+              ) : (
+                <Select
+                  value={mode}
+                  disabled={view === null || command.disabled}
+                  onValueChange={(next) => {
+                    setSaid(null);
+                    setMode(next as Mode);
+                  }}
+                >
+                  <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Time zone mode" title={command.why ?? undefined}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="automatic">{`Automatic (${browser})`}</SelectItem>
+                    <SelectItem value="named">A named zone</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
               {mode === "named" && (
                 <>
                   <Input
@@ -168,7 +177,8 @@ function TimeZoneSection() {
               {said !== null && <span className={cn("text-xs", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</span>}
             </div>
             {mode === "named" && pick !== "" && !pickKnown && <p className={cn("text-xs", TONE_TEXT.warn)}>Not a time zone this browser knows: pick one from the list.</p>}
-            <ZoneClock zone={effective} now={now} label="Now:" />
+            {/* The effective zone falls back to the browser's until the stored one is read, so its clock waits too. */}
+            {view === null ? <Skeleton aria-hidden="true" className="h-3.5 w-56" /> : <ZoneClock zone={effective} now={now} label="Now:" />}
             {/* The pick not saved yet, so its clock can be checked before it applies to every page. */}
             {changed && (mode === "automatic" ? browser !== effective : pickKnown && !sameZone(wanted, effective)) && (
               <ZoneClock zone={mode === "automatic" ? browser : pick} now={now} label="After saving:" />

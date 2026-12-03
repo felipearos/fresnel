@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { CopyButton, Message, MessageActions, MessageContent, MessageMeta, MessageResponse } from "@/components/ai-elements/message";
@@ -42,6 +43,7 @@ import { cn } from "@/lib/utils";
 import { page } from "./api";
 import { CommandNotice } from "./command";
 import { InAppLink } from "./in-app-link";
+import { Loading } from "./loading";
 import { useTimeFormat } from "./use-reads";
 import type { Chat } from "./chat";
 import {
@@ -393,7 +395,10 @@ function EntryView({ entry, loop }: { entry: Entry; loop: string }) {
 
 /**
  * The empty chat: who is on the other end, what the first message will
- * carry, and the questions an operator asks first, one press each.
+ * carry, and the questions an operator asks first, one press each. `outline`
+ * is null while the session is still being found: the chat draws its own
+ * shape at once, with the outline's rows as placeholders and the questions
+ * disabled until it starts.
  */
 function EmptyChat({
   loop,
@@ -403,20 +408,41 @@ function EmptyChat({
   onAsk,
 }: {
   loop: string;
-  outline: SeedOutlineItem[];
+  outline: SeedOutlineItem[] | null;
   disabled: boolean;
   /** A Create with agent chat (#167): its title; it has no loop to ask about. */
   create: string | null;
   onAsk: (text: string) => void;
 }) {
   return (
-    <div data-chat-empty="" className="flex flex-col items-center gap-5 pt-6 text-center sm:pt-12">
+    <div data-chat-empty={outline === null ? undefined : ""} className="flex flex-col items-center gap-5 pt-6 text-center sm:pt-12">
       <Blobatar name={create ?? loop} className="size-16" blobatar={{ expression: unsure, animate: "always" }} />
       <div className="space-y-1.5">
         <h3 className="text-lg font-semibold tracking-tight">{create === null ? `Ask ${loop} what happened` : "Describe the connector"}</h3>
         {create === null && <p className="mx-auto max-w-md text-sm text-muted-foreground">Read-only: nothing you say here reaches the loop until you unblock it.</p>}
       </div>
-      {outline.length > 0 && (
+      {/* The width sits outside the status element: in this centred column it would otherwise shrink to the placeholder lines. */}
+      {outline === null && (
+        <div className="w-full max-w-md">
+          <Loading label={create === null ? "Finding the session behind the block…" : "Making the connector's worktree…"}>
+            <div className="space-y-2 rounded-xl border bg-card/50 p-4 text-left text-xs">
+              <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
+                <Paperclip className="size-3.5" /> Sent with your first message
+              </p>
+              <ul className="space-y-1.5">
+                {/* A create chat's outline is its one connector row; a loop's lists the evidence it found. */}
+                {(create === null ? ["w-40", "w-56", "w-32"] : ["w-56"]).map((width) => (
+                  <li key={width} className="flex items-center gap-2">
+                    <Skeleton className="size-3.5 shrink-0 rounded-full" />
+                    <Skeleton className={`h-3 ${width}`} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </Loading>
+        </div>
+      )}
+      {outline !== null && outline.length > 0 && (
         <div className="w-full max-w-md space-y-2 rounded-xl border bg-card/50 p-4 text-left text-xs" data-chat-outline="">
           <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
             <Paperclip className="size-3.5" /> Sent with your first message
@@ -955,10 +981,11 @@ export function ChatSheet({
 
         <Conversation className="min-h-0" data-chat-transcript="">
           <ConversationContent className={cn(COLUMN, "gap-6 px-4 py-6 sm:px-6")} scrollClassName="scroll-fade-y">
-            {entries.length === 0 && state.chat !== null && !ended && (
+            {/* While the start is out too: a refused start has ended, and says so in the header instead. */}
+            {entries.length === 0 && !ended && (
               <EmptyChat
                 loop={loop}
-                outline={state.chat.outline}
+                outline={state.chat?.outline ?? null}
                 disabled={!controls.composer.enabled}
                 create={header?.title ?? null}
                 onAsk={(text) => void ask(text)}

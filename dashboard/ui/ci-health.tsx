@@ -12,6 +12,7 @@ import { useState } from "react";
 import type { CiCaseKind, CiCaseView, CiParkedView, Dashboard } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import {
@@ -35,6 +36,7 @@ import {
   type CiTrendView,
 } from "./ci-health-model";
 import { IssueLink, PullLink, Quiet } from "./label";
+import { Loading, SkeletonLines, SkeletonRows } from "./loading";
 import { matchesQuery, paginate } from "./pager-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
@@ -709,6 +711,47 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
             </li>
           ))}
         </ul>
+      </PanelCard>
+    </div>
+  );
+}
+
+/** The strip's four questions, in `ciStrip`'s order: known before any answer is. */
+const STRIP_LABELS = ["Main", "Infra incidents", "CI time lost · 24h", "Retries today"] as const;
+
+/**
+ * The CI health page before the full dashboard answers: the heading, the
+ * strip's questions and the cards' titles draw at once, and only the answers
+ * wait. "Needs attention" is left out, since it is absent whenever nothing
+ * needs it, and a placeholder for it would promise something to act on.
+ */
+export function CiHealthLoading() {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="text-sm font-semibold">CI health</h2>
+      </div>
+      <Loading label="Loading CI health…" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {STRIP_LABELS.map((label) => (
+          <div key={label} className="min-w-0 rounded-lg border p-3">
+            <p className="text-xs font-medium text-muted-foreground">{label}</p>
+            <Skeleton className="mt-2 h-7 w-16" />
+            <Skeleton className="mt-2 h-3 w-24" />
+          </div>
+        ))}
+      </Loading>
+      <PanelCard title="What it costs">
+        <SkeletonLines count={3} />
+      </PanelCard>
+      <PanelCard title="History" action="14 days">
+        <Section title="known-flake reds and parked tickets">
+          <Loading>
+            <Skeleton className="h-24 w-full" />
+          </Loading>
+        </Section>
+      </PanelCard>
+      <PanelCard title="The doctors">
+        <SkeletonRows count={2} />
       </PanelCard>
     </div>
   );

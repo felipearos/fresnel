@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ import { TONE_TEXT } from "./shell-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
+import { Loading, SkeletonTable } from "./loading";
 import { matchesQuery, paginate } from "./pager-model";
 import { FacetSelect, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
@@ -675,6 +677,10 @@ function ProjectSpendTable({ account }: { account: AccountUsageView }) {
 const COST_NOTE =
   "Costs are reported by the runners. Tokens without a reported cost, including Codex tokens, are shown as unpriced.";
 
+const INTRO = "What the loops cost, and how close each plan is to its limit.";
+
+const TASKS_CAPTION = "One issue in one loop, from the usage ledger's step labels · all logs";
+
 const MACHINE_NOTE =
   "Every Claude and Codex session on this machine, loops or not, as UsageBar's cost view reads it: an estimate, priced as if billed at full API rates.";
 
@@ -825,7 +831,7 @@ export function UsageOverview({
   return (
     <section className="space-y-4" aria-label="Usage">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-sm text-muted-foreground">What the loops cost, and how close each plan is to its limit.</p>
+        <p className="text-sm text-muted-foreground">{INTRO}</p>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {(account !== undefined || machineSpend !== undefined) && (
             <ScopeSwitch scope={scope} onScope={setScope} projects={account !== undefined} machine={machineSpend !== undefined} />
@@ -849,7 +855,7 @@ export function UsageOverview({
           <Breakdown
             tabs={tabs}
             captions={{
-              tasks: "One issue in one loop, from the usage ledger's step labels · all logs",
+              tasks: TASKS_CAPTION,
               loops: "Each loop's reported cost · all logs",
               projects: "Each project's reported cost, from its own loops' logs",
               models: rangeCaption,
@@ -866,6 +872,120 @@ export function UsageOverview({
           </Breakdown>
         </>
       )}
+    </section>
+  );
+}
+
+/** The task table's headings before any task is read: the columns every report draws. */
+const TASK_COLUMNS = ["Task", "Loop", "Cost", "Where it went", "Iterations", "Last activity"] as const;
+
+/** The trailing windows the Spend strip reads for this project at the 30-day range the page opens on. */
+const KPI_LABELS = [rangeLabel(30), "Last 7 days", "Last 24 hours", "Last 5 hours"] as const;
+
+/**
+ * The Usage page before its report answers: the intro, the Limits and Spend
+ * card titles, the Spend strip's labels and the breakdown's tabs and task
+ * headings are known without it, so they draw at once and only the readings
+ * wait. It takes this project's shape, the scope the page opens on: which
+ * other scopes exist (and so the scope switch) is in the report.
+ */
+export function UsageLoading() {
+  return (
+    <section className="space-y-4" aria-label="Usage">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-sm text-muted-foreground">{INTRO}</p>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {/* Disabled, not hidden: a refresh has nothing to do until the first read lands. */}
+          <Button size="sm" variant="outline" disabled>
+            <RotateCw className="size-3.5" />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      <Card className="gap-4 py-5 shadow-none">
+        <CardHeader className="px-5">
+          <CardTitle className="text-sm">Limits</CardTitle>
+        </CardHeader>
+        <CardContent className="px-5">
+          {/* A row per provider, its meters beneath it, as LimitRowItem lays them out. */}
+          <Loading label="Loading limits…" className="divide-y">
+            {[0, 1].map((row) => (
+              <div key={row} className="space-y-3 py-3 first:pt-0 last:pb-0">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="size-4 shrink-0 rounded-full" />
+                    <Skeleton className="h-3.5 w-24" />
+                    <Skeleton className="ml-auto h-3 w-28" />
+                  </div>
+                  <Skeleton className="ml-6 h-3 w-48" />
+                </div>
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-4 pl-6 sm:grid-cols-2 lg:grid-cols-3">
+                  {[0, 1].map((meter) => (
+                    <div key={meter} className="space-y-1.5">
+                      <Skeleton className="h-3 w-20" />
+                      <Skeleton className="h-1.5 w-full rounded-full" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </Loading>
+        </CardContent>
+      </Card>
+
+      <Card className="gap-5 py-5 shadow-none">
+        <CardHeader className="px-5">
+          <CardTitle className="text-sm">Spend</CardTitle>
+          <CardDescription>This project's loops</CardDescription>
+          <CardAction>
+            <Skeleton className="h-8 w-56 rounded-md" />
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-5 px-5">
+          <Loading label="Loading spend…" className="space-y-5">
+            <div className="grid grid-cols-2 overflow-hidden rounded-lg border md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+              {KPI_LABELS.map((label, index) => (
+                <div
+                  key={label}
+                  className={cn(
+                    "min-w-0 px-4 py-3",
+                    index % 2 === 1 && "border-l",
+                    index >= 2 && "border-t md:border-t-0",
+                    index >= 1 && "md:border-l",
+                  )}
+                >
+                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <Skeleton className={cn("mt-1.5", index === 0 ? "h-7 w-24" : "h-6 w-20")} />
+                </div>
+              ))}
+            </div>
+            <div className="space-y-3">
+              <h3 className="text-xs font-medium text-muted-foreground">Daily cost</h3>
+              <Skeleton className="h-40 w-full" />
+            </div>
+          </Loading>
+        </CardContent>
+      </Card>
+
+      <Card className="gap-0 py-5 shadow-none">
+        {/* The tabs this project's breakdown opens with; they switch once there are rows to switch between. */}
+        <Tabs value="tasks" className="gap-4">
+          <div className="flex flex-wrap items-center gap-2 px-5">
+            <TabsList>
+              {["Tasks", "Loops", "Models", "Days"].map((label) => (
+                <TabsTrigger key={label} value={label.toLowerCase()} disabled>
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <span className="ml-auto text-xs text-muted-foreground">{TASKS_CAPTION}</span>
+          </div>
+          <TabsContent value="tasks" className="px-5">
+            <SkeletonTable columns={TASK_COLUMNS} rows={5} className="-mx-5 rounded-none border-x-0 border-b-0" />
+          </TabsContent>
+        </Tabs>
+      </Card>
     </section>
   );
 }

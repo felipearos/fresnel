@@ -129,11 +129,15 @@ function RepoList({
       </div>
       <div className="max-h-56 overflow-y-auto">
         {repos.state === "loading" ? (
-          <div className="grid gap-2 p-3" role="status" aria-label="Listing your repositories">
-            <Skeleton className="h-7" />
-            <Skeleton className="h-7" />
-            <Skeleton className="h-7 opacity-60" />
-          </div>
+          // Shaped as the rows they stand for: a name, a description under it.
+          <ul role="status" aria-label="Listing your repositories">
+            {["w-40", "w-32", "w-48"].map((width, index) => (
+              <li key={width} aria-hidden="true" className={cn("grid gap-1.5 border-b border-border/50 px-3 py-2 last:border-b-0", index === 2 && "opacity-60")}>
+                <Skeleton className={cn("h-3.5", width)} />
+                <Skeleton className="h-3 w-2/3" />
+              </li>
+            ))}
+          </ul>
         ) : shown.length === 0 ? (
           <p className="px-3 py-3.5 text-xs text-muted-foreground">
             {total === 0 ? "You have no repositories of your own." : "None of your repos match."} A full{" "}
@@ -208,10 +212,13 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
       </div>
       <div className="max-h-48 overflow-y-auto">
         {sources.state === "loading" ? (
-          <div className="grid gap-2 p-3" role="status" aria-label="Looking for checkouts">
-            <Skeleton className="h-6" />
-            <Skeleton className="h-6 opacity-60" />
-          </div>
+          <ul role="status" aria-label="Looking for checkouts">
+            {["w-56", "w-44"].map((width, index) => (
+              <li key={width} aria-hidden="true" className={cn("border-b border-border/50 px-3 py-2 last:border-b-0", index === 1 && "opacity-60")}>
+                <Skeleton className={cn("h-3.5", width)} />
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul>
             {checkouts.map(({ path, registered }) => {
@@ -621,7 +628,15 @@ export function AddProjectDialog({
                 ) : (
                   <>
                     Clones <span className="font-medium text-foreground">{target.repo}</span> into{" "}
-                    <code className="font-mono">{target.folder}</code>, then adds it.
+                    {/* Until the scan names the default folder, `target.folder` is built on a guessed "~": it waits instead. */}
+                    {parent === null && sources.state === "loading" ? (
+                      <span className="inline-block h-3 w-32 animate-pulse rounded-md bg-muted align-middle">
+                        <span className="sr-only">the default folder</span>
+                      </span>
+                    ) : (
+                      <code className="font-mono">{target.folder}</code>
+                    )}
+                    , then adds it.
                     {/* Offered once the default is known, so Change never starts from a guess. */}
                     {parent === null && sources.state !== "loading" && (
                       <>

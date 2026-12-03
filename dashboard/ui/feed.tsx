@@ -35,6 +35,7 @@ import { CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
+import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
 
@@ -300,7 +301,11 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
       </CardHeader>
       <CardContent className="px-5">
         {data === null ? (
-          <Quiet tone={error === null ? "neutral" : "warn"}>{error === null ? "Loading…" : `The feed could not be loaded: ${error}`}</Quiet>
+          error === null ? (
+            <SkeletonRows count={3} />
+          ) : (
+            <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
+          )
         ) : data.notifications.length === 0 ? (
           <Quiet tone={emptyFeed(data.problem).tone}>{emptyFeed(data.problem).text}</Quiet>
         ) : (
@@ -331,7 +336,7 @@ export function NotificationsOverview({
   const [at, setAt] = useState(0);
   const { data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
   // A new filter or page is a new URL, which starts out loading: keep drawing
-  // the last answer until it lands, so the list does not blink to "Loading…".
+  // the last answer until it lands, so the list does not blink back to placeholders.
   const last = useRef<NotificationsView | null>(null);
   if (fresh !== null) last.current = fresh;
   const data = fresh ?? last.current;
@@ -356,7 +361,11 @@ export function NotificationsOverview({
       </CardHeader>
       <CardContent className="space-y-3 px-5">
         {data === null ? (
-          <Quiet tone={error === null ? "neutral" : "warn"}>{error === null ? "Loading…" : `The feed could not be loaded: ${error}`}</Quiet>
+          error === null ? (
+            <SkeletonRows count={3} />
+          ) : (
+            <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
+          )
         ) : (data.page?.all ?? data.recent.length) === 0 ? (
           <Quiet>No loop has raised an alert yet.</Quiet>
         ) : (
@@ -409,7 +418,11 @@ export function AuditHistory({ loop }: { loop: string }) {
       </CardHeader>
       <CardContent className="space-y-3 px-5">
         {data === null || notes === null ? (
-          <Quiet tone={error === null ? "neutral" : "warn"}>{error === null ? "Loading…" : `The history could not be loaded: ${error}`}</Quiet>
+          error === null ? (
+            <SkeletonRows count={3} />
+          ) : (
+            <Quiet tone="warn">The history could not be loaded: {error}</Quiet>
+          )
         ) : data.entries.length === 0 ? (
           <Quiet>{notes.empty}</Quiet>
         ) : (

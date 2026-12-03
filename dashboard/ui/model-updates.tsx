@@ -47,7 +47,9 @@ export function ModelUpdatesPanel() {
   const panel = useMemo(() => (data === null ? null : updatePanel(data, Date.now(), tf.date)), [data, tf]);
 
   // Nothing outdated, a read that failed, or the remote page: no panel at all,
-  // unless something just moved and still waits for its next start.
+  // unless something just moved and still waits for its next start. Nor while
+  // the read is out: almost every answer is "nothing outdated", so a
+  // placeholder would mostly draw a card only to take it away again.
   const empty = panel === null || (panel.asking.length === 0 && panel.quiet.length === 0);
   if (empty && moved.length === 0) return null;
 

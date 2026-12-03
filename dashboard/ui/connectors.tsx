@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { AddConnectorDialog, type CreateWithAgentStart } from "./add-connector";
 import { isRemote } from "./api";
 import { ChatSheet, TalkButton, useCreateChat } from "./chat";
@@ -25,6 +26,7 @@ import type { TalkState } from "./chat-model";
 import { ConnectorMark } from "./connector-marks";
 import { connectorsPage, type ConnectorRow } from "./connectors-model";
 import { Quiet } from "./label";
+import { Loading, SkeletonCard } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { useConnectors } from "./use-reads";
 
@@ -120,15 +122,18 @@ function ConnectorsList() {
     presses.current += 1;
     setCreating({ ...start, key: presses.current });
   };
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view = read.data;
+  const loading = read.state === "loading";
+  const view = loading ? null : read.data;
   // Not loading and no data can only be a first read that failed.
-  if (view === null) {
+  if (!loading && view === null) {
     const why = read.state === "error" ? read.message : "no answer";
     return <Quiet>The Connectors could not be read ({why}). They are read on the machine running the loops.</Quiet>;
   }
   const stale = read.state === "error" ? read.message : null;
-  const page = connectorsPage(view);
+  // `null` only while the first read is out: the intro and the buttons draw
+  // at once, the Slot cards as placeholders. Add connector waits for the
+  // read, since its modal lists what this project already has.
+  const page = view === null ? null : connectorsPage(view);
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -138,18 +143,19 @@ function ConnectorsList() {
             <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} onStatus={onCreateStatus} />
           </span>
         )}
-        <Button size="sm" variant="outline" className={creating === null ? "ml-auto" : undefined} onClick={() => setAdding(true)}>
+        <Button size="sm" variant="outline" className={creating === null ? "ml-auto" : undefined} disabled={view === null} onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
           Add connector
         </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={refresh}>
+        <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh}>
           <RotateCw className="size-3.5" />
           Refresh
         </Button>
       </div>
-      <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />
+      {view !== null && <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />}
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
-      {page.problems.length > 0 && (
+      {page === null && <SlotCardsPlaceholder />}
+      {page !== null && page.problems.length > 0 && (
         <Alert className="bg-transparent">
           <TriangleAlert />
           <AlertTitle>Some Connectors could not be read</AlertTitle>
@@ -162,8 +168,8 @@ function ConnectorsList() {
           </AlertDescription>
         </Alert>
       )}
-      {page.empty && page.problems.length === 0 && <Quiet>No Connectors could be read.</Quiet>}
-      {page.slots.map((slot) => (
+      {page !== null && page.empty && page.problems.length === 0 && <Quiet>No Connectors could be read.</Quiet>}
+      {page?.slots.map((slot) => (
         <Card key={slot.id} className="gap-4 py-5 shadow-none">
           <CardHeader className="px-5">
             <CardTitle className="text-sm">
@@ -184,5 +190,35 @@ function ConnectorsList() {
         </Card>
       ))}
     </div>
+  );
+}
+
+/**
+ * How many Connectors each Slot card lists today, in the catalog's order
+ * (`connectors/catalog.ts`). Only the placeholder's shape: the titles and
+ * rows come from the read, so a catalog change costs a jump, not a lie.
+ */
+const SLOT_ROWS = [4, 1, 2, 2, 1, 2, 1] as const;
+
+/** The Slot cards while the first read is out: a title and a row per Connector, as `Row` lays one out. */
+function SlotCardsPlaceholder() {
+  return (
+    <Loading label="Loading the Connectors…">
+      <div className="space-y-4">
+        {SLOT_ROWS.map((rows, card) => (
+          <SkeletonCard key={card}>
+            <div className="divide-y">
+              {Array.from({ length: rows }, (_, row) => (
+                <div key={row} className="flex items-center gap-2 py-2.5 first:pt-0 last:pb-0">
+                  <Skeleton className="size-4 shrink-0 rounded-full" />
+                  <Skeleton className={cn("h-3.5", row % 2 === 0 ? "w-28" : "w-20")} />
+                  <Skeleton className="ml-auto h-3 w-24" />
+                </div>
+              ))}
+            </div>
+          </SkeletonCard>
+        ))}
+      </div>
+    </Loading>
   );
 }

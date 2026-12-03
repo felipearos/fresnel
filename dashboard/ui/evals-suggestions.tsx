@@ -15,11 +15,11 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import type { EvalSuggestionView } from "../contracts";
 import { missingLine, suggestionAddForm, suggestionLabel } from "./evals-model";
 import { AddCaseCard } from "./evals-set";
 import { Quiet } from "./label";
+import { SkeletonCards } from "./loading";
 import { useEvalSuggestions, useTimeFormat } from "./use-reads";
 
 function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSuggestionView; onChanged: () => void; onAdded: (line: string) => void }) {
@@ -71,8 +71,9 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
 export function EvalSuggestionsScreen() {
   const { read, refresh } = useEvalSuggestions();
   const [added, setAdded] = useState<string | null>(null);
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view = read.data;
+  const loading = read.state === "loading";
+  // `null` while the first read is out too: the intro draws at once, card placeholders hold the suggestions.
+  const view = loading ? null : read.data;
   const missing = view === null ? null : missingLine(view.missing);
   return (
     <div className="space-y-4">
@@ -87,6 +88,7 @@ export function EvalSuggestionsScreen() {
         </Alert>
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
+      {loading && <SkeletonCards count={3} className="md:grid-cols-1 xl:grid-cols-1" />}
       {added !== null && <p className="text-xs text-status-good">{added}</p>}
       {missing !== null && <p className="text-xs text-status-warn">{missing}</p>}
       {view?.pending === true && <Quiet>Reading the merged PRs and the tracker; the suggestions appear on the next refresh.</Quiet>}

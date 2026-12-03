@@ -39,6 +39,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 import type {
   IntakeLinkView,
@@ -113,6 +114,9 @@ function Stale<T>({ read }: { read: Read<T> }) {
 /* ------------------------------------------------------------ data table */
 
 const PAGE_SIZES = [10, 25, 50, 100];
+/** Rows a table draws while its read is out, and the widths they cycle through so they do not read as one ruled block. */
+const PLACEHOLDER_ROWS = 8;
+const PLACEHOLDER_WIDTHS = ["w-16", "w-24", "w-12", "w-20"] as const;
 
 /**
  * A shadcn table over TanStack Table: every column sorts on a header click,
@@ -120,7 +124,14 @@ const PAGE_SIZES = [10, 25, 50, 100];
  * page when the filters change; the minute's refresh keeps the page, since
  * the data array is new on every render and TanStack's own reset would fire.
  */
-function DataTable<T>({ columns, data, empty, resetKey }: { columns: ColumnDef<T>[]; data: T[]; empty: string; resetKey?: string }) {
+function DataTable<T>({ columns, data, empty, resetKey, loading = false }: {
+  columns: ColumnDef<T>[];
+  data: T[];
+  empty: string;
+  resetKey?: string;
+  /** The read is still out: the real headings draw, placeholder rows hold the body, and `empty` is not said yet. */
+  loading?: boolean;
+}) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 25 });
   const table = useReactTable({
@@ -143,7 +154,12 @@ function DataTable<T>({ columns, data, empty, resetKey }: { columns: ColumnDef<T
   const first = data.length === 0 ? 0 : pagination.pageIndex * pagination.pageSize + 1;
   const last = Math.min(data.length, (pagination.pageIndex + 1) * pagination.pageSize);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden" aria-busy={loading || undefined}>
+      {loading && (
+        <span role="status" className="sr-only">
+          Cargando…
+        </span>
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden border [&>[data-slot=table-container]]:min-h-0 [&>[data-slot=table-container]]:overflow-auto">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-background">
@@ -172,7 +188,17 @@ function DataTable<T>({ columns, data, empty, resetKey }: { columns: ColumnDef<T
             ))}
           </TableHeader>
           <TableBody>
-            {table.getRowModel().rows.length === 0 ? (
+            {loading ? (
+              Array.from({ length: PLACEHOLDER_ROWS }, (_, row) => (
+                <TableRow key={row} aria-hidden="true" className="hover:bg-transparent">
+                  {columns.map((_, cell) => (
+                    <TableCell key={cell}>
+                      <Skeleton className={cn("h-3.5", PLACEHOLDER_WIDTHS[(row + cell) % PLACEHOLDER_WIDTHS.length])} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : table.getRowModel().rows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={columns.length} className="py-6 text-center text-muted-foreground">
                   {empty}
@@ -446,17 +472,26 @@ function FilterSelect({
   );
 }
 
-function Tickets({ view }: { view: IntakeView }) {
+/** One empty list for a view not read yet, so the memos below do not rerun on every render. */
+const NO_TICKETS: IntakeTicketView[] = [];
+
+/**
+ * `view` is null while the first read is out: the filters and the tabs draw
+ * at once (they need no data, and what is typed into them stays when the
+ * read lands), the counts and rows as placeholders.
+ */
+function Tickets({ view }: { view: IntakeView | null }) {
   const [tab, setTab] = useState<IntakeTab>("recientes");
   const [filters, setFilters] = useState<IntakeFilters>(NO_FILTERS);
-  const options = useMemo(() => filterOptions(view.tickets), [view.tickets]);
+  const tickets = view?.tickets ?? NO_TICKETS;
+  const options = useMemo(() => filterOptions(tickets), [tickets]);
   const set = (field: keyof IntakeFilters) => (value: string) => setFilters((current) => ({ ...current, [field]: value }));
   // A search looks for one ticket whatever its state, so starting one shows every tab's rows.
   const search = (value: string) => {
     if (filters.text.trim() === "" && value.trim() !== "") setTab("todos");
     set("text")(value);
   };
-  const filtered = useMemo(() => applyFilters(view.tickets, filters), [view.tickets, filters]);
+  const filtered = useMemo(() => applyFilters(tickets, filters), [tickets, filters]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
@@ -477,18 +512,19 @@ function Tickets({ view }: { view: IntakeView }) {
         <TabsList className="shrink-0">
           {TICKET_TABS.map((entry) => (
             <TabsTrigger key={entry.id} value={entry.id}>
-              {entry.title} ({ticketsOf(entry.id, filtered).length})
+              {entry.title}{" "}
+              {view === null ? <Skeleton className="inline-block h-3 w-5 align-middle" /> : `(${ticketsOf(entry.id, filtered).length})`}
             </TabsTrigger>
           ))}
         </TabsList>
         {TICKET_TABS.map((entry) => (
           <TabsContent key={entry.id} value={entry.id} className="flex min-h-0 flex-col gap-2 overflow-hidden">
-            {entry.id === "recientes" && view.canvasRowCap !== null && (
+            {entry.id === "recientes" && view !== null && view.canvasRowCap !== null && (
               <p className="text-xs text-muted-foreground">
                 Los mismos tickets que muestra el canvas del canal, que tiene un máximo de {view.canvasRowCap} filas por sección.
               </p>
             )}
-            <DataTable columns={TICKET_COLUMNS} data={ticketsOf(entry.id, filtered)} empty={entry.empty} resetKey={JSON.stringify(filters)} />
+            <DataTable columns={TICKET_COLUMNS} data={ticketsOf(entry.id, filtered)} empty={entry.empty} resetKey={JSON.stringify(filters)} loading={view === null} />
           </TabsContent>
         ))}
       </Tabs>
@@ -637,7 +673,30 @@ function PrecisionTables({ view }: { view: IntakePrecisionView }) {
   );
 }
 
-function MetricsTables({ view }: { view: IntakeMetricsView }) {
+/** `view` is null while the metrics are read: the tabs and headings draw, placeholder rows hold each table. */
+function MetricsTables({ view }: { view: IntakeMetricsView | null }) {
+  if (view === null) {
+    return (
+      <Tabs defaultValue="reporter" className="min-h-0 flex-1 overflow-hidden">
+        <MetricsTabList />
+        <TabsContent value="reporter" className="flex min-h-0 overflow-hidden">
+          <DataTable columns={reportColumns("Reportero", reporterLabel)} data={[]} empty="" loading />
+        </TabsContent>
+        <TabsContent value="app" className="flex min-h-0 overflow-hidden">
+          <DataTable columns={reportColumns("App", (row) => row.key)} data={[]} empty="" loading />
+        </TabsContent>
+        <TabsContent value="week" className="flex min-h-0 overflow-hidden">
+          <DataTable columns={reportColumns("Semana", (row) => row.key)} data={[]} empty="" loading />
+        </TabsContent>
+        <TabsContent value="participation" className="flex min-h-0 overflow-hidden">
+          <DataTable columns={PARTICIPATION_COLUMNS} data={[]} empty="" loading />
+        </TabsContent>
+        <TabsContent value="precision" className="flex min-h-0 overflow-hidden">
+          <DataTable columns={PRECISION_FIELD_COLUMNS} data={[]} empty="" loading />
+        </TabsContent>
+      </Tabs>
+    );
+  }
   if (!view.available) {
     return (
       <Alert>
@@ -648,13 +707,7 @@ function MetricsTables({ view }: { view: IntakeMetricsView }) {
   }
   return (
     <Tabs defaultValue="reporter" className="min-h-0 flex-1 overflow-hidden">
-      <TabsList className="max-w-full shrink-0 overflow-x-auto">
-        <TabsTrigger value="reporter">Por reportero</TabsTrigger>
-        <TabsTrigger value="app">Por app</TabsTrigger>
-        <TabsTrigger value="week">Por semana</TabsTrigger>
-        <TabsTrigger value="participation">Participación</TabsTrigger>
-        <TabsTrigger value="precision">Precisión</TabsTrigger>
-      </TabsList>
+      <MetricsTabList />
       <TabsContent value="reporter" className="flex min-h-0 overflow-hidden">
         <DataTable columns={reportColumns("Reportero", reporterLabel)} data={view.byReporter} empty="Sin reportes registrados." />
       </TabsContent>
@@ -675,6 +728,19 @@ function MetricsTables({ view }: { view: IntakeMetricsView }) {
         <p className="text-xs text-muted-foreground">Se omitieron {view.skippedLines} líneas ilegibles del registro.</p>
       )}
     </Tabs>
+  );
+}
+
+/** The metrics' tabs, the same before and after the read. */
+function MetricsTabList() {
+  return (
+    <TabsList className="max-w-full shrink-0 overflow-x-auto">
+      <TabsTrigger value="reporter">Por reportero</TabsTrigger>
+      <TabsTrigger value="app">Por app</TabsTrigger>
+      <TabsTrigger value="week">Por semana</TabsTrigger>
+      <TabsTrigger value="participation">Participación</TabsTrigger>
+      <TabsTrigger value="precision">Precisión</TabsTrigger>
+    </TabsList>
   );
 }
 
@@ -824,7 +890,16 @@ function Metrics({ project }: { project: string }) {
   // session to a 401 and flash a refresh failure over numbers about to go.
   const again = sessionRead.refresh;
 
-  if (session.state === "loading") return <Skeleton className="h-32 w-full" />;
+  // Until the session answers, whether this browser sees the tables or the
+  // password form is unknown, so the slot holds a neutral block, not either one.
+  if (session.state === "loading") {
+    return (
+      <div role="status" aria-busy="true">
+        <span className="sr-only">Comprobando el acceso…</span>
+        <Skeleton aria-hidden="true" className="h-32 w-full" />
+      </div>
+    );
+  }
   if (session.state === "error" && session.data === null) {
     return (
       <Alert variant="destructive">
@@ -871,7 +946,7 @@ function Metrics({ project }: { project: string }) {
           <AlertDescription>{metrics.message}</AlertDescription>
         </Alert>
       ) : (
-        <Skeleton className="h-32 w-full" />
+        <MetricsTables view={null} />
       )}
     </div>
   );
@@ -1052,16 +1127,14 @@ export function IntakePage({ project }: { project: string }) {
           </div>
           <div className={section === "tickets" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}>
             <Stale read={tickets} />
-            {view === null ? (
-              tickets.state === "error" ? (
-                <Alert variant="destructive">
-                  <AlertTitle>No se pudieron cargar los tickets</AlertTitle>
-                  <AlertDescription>{tickets.message}</AlertDescription>
-                </Alert>
-              ) : (
-                <Skeleton className="h-48 w-full" />
-              )
-            ) : !view.available ? (
+            {/* Loading and ready draw the same `Tickets` in the same slot, so
+                filters typed before the read lands survive it. */}
+            {view === null && tickets.state === "error" ? (
+              <Alert variant="destructive">
+                <AlertTitle>No se pudieron cargar los tickets</AlertTitle>
+                <AlertDescription>{tickets.message}</AlertDescription>
+              </Alert>
+            ) : view !== null && !view.available ? (
               <Alert>
                 <AlertTitle>Sin tickets</AlertTitle>
                 <AlertDescription>{view.reason ?? "Todavía no hay tickets."}</AlertDescription>

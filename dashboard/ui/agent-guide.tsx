@@ -13,9 +13,11 @@
 import { BookOpen, ChevronDown } from "lucide-react";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { GuideView } from "../contracts";
 import { parseGuide, substituteGuide, type GuideTable } from "./guide-model";
+import { Loading } from "./loading";
 import { useAgentGuide } from "./use-reads";
 
 /** `GET /api/agents/guide`, read once: a file in the harness checkout. */
@@ -85,10 +87,28 @@ export function AgentGuide({ name }: { name: string | null }) {
     );
   }
   if (view === null) {
+    // The guide's own frame: its heading, the source line, and a closed fold
+    // per section, each with its title still to come.
     return (
-      <section className="space-y-2 rounded-xl border bg-card p-4" aria-label="Adding an agent">
+      <section className="space-y-3 rounded-xl border bg-card p-4" aria-label="Adding an agent">
         <Heading />
-        <p className="text-xs text-muted-foreground">Reading the guide…</p>
+        <Loading label="Reading the guide…">
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-2/3" />
+            </div>
+            {["w-24", "w-48", "w-40", "w-56", "w-36"].map((width) => (
+              <div key={width} className="flex items-center gap-1.5 rounded-lg border px-3 py-2">
+                <ChevronDown className="size-4 shrink-0 -rotate-90 text-muted-foreground" />
+                {/* A line box as tall as the trigger's text, so each fold opens at its real height. */}
+                <span className="flex h-5 flex-1 items-center">
+                  <Skeleton className={`h-3.5 ${width}`} />
+                </span>
+              </div>
+            ))}
+          </div>
+        </Loading>
       </section>
     );
   }

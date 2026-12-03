@@ -34,7 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
-import { LocalOnlyNote, useCommand } from "./command";
+import { LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
 import { noticeText } from "./command-model";
 import {
   ALL_AGENTS,
@@ -65,6 +65,8 @@ import {
   type SourceTag,
   type SpentAlert,
 } from "./claude-accounts-model";
+import { SkeletonTable } from "./loading";
+import { LOCAL_ONLY } from "./remote-model";
 import { Dot, TONE_TEXT } from "./shell-parts";
 import { useClaudeAccounts, useTimeFormat } from "./use-reads";
 
@@ -121,11 +123,13 @@ function AccountsLink({ children }: { children: React.ReactNode }) {
 
 export function ClaudeAccounts({ project, show, className }: { project: string; show: Show; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
-  // Loading, the remote page (which reads nothing), or a server without the route.
-  if (read.state === "loading") return null;
+  // The route is local only, so its lock says whether this is the remote page.
+  const remote = useCommandAvailability(PATH).why === LOCAL_ONLY;
+  // The remote page (which reads nothing, so stays loading), or a server without the route.
+  if (read.state === "loading" && remote) return null;
   if (read.state === "error" && read.status === 404) return null;
   // A failed poll after a good one keeps the last answer.
-  const view: ClaudeAccountsView | null = read.data;
+  const view: ClaudeAccountsView | null = read.state === "loading" ? null : read.data;
   const now = Date.now();
   const agents = show === "agents";
   return (
@@ -138,7 +142,10 @@ export function ClaudeAccounts({ project, show, className }: { project: string; 
     >
       <div className="space-y-3" aria-label="Claude accounts">
         <LocalOnlyNote route={PATH} />
-        {view === null ? (
+        {/* Loading draws the section at once, the rows to come in the table they fill. */}
+        {read.state === "loading" ? (
+          <SkeletonTable columns={agents ? ["Agent", "Account"] : ["Account", "Status"]} rows={3} className="rounded-none border-0" />
+        ) : view === null ? (
           <p className={cn("text-xs", TONE_TEXT.bad)}>{read.state === "error" ? read.message : "Unreadable"}</p>
         ) : view.problem !== null ? (
           <p className={cn("text-xs", TONE_TEXT.bad)}>{view.problem}</p>

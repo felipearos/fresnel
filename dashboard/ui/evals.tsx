@@ -20,7 +20,6 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -81,6 +80,7 @@ import { Field, RunFormCard } from "./evals-run-form";
 import { AddCaseCard, EvalSetScreen, writeNotice } from "./evals-set";
 import { EvalSuggestionsScreen } from "./evals-suggestions";
 import { Quiet } from "./label";
+import { SkeletonCard, SkeletonCards, SkeletonFields } from "./loading";
 import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
 import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
@@ -702,8 +702,8 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
   const setView: EvalSetView | null = setRead.state === "loading"
     ? null
     : setRead.data ?? { version: null, details: false, cases: [], noiseFloor: NO_NOISE_FLOOR, calibrationSuggestions: [], problem: setRead.state === "error" ? setRead.message : null };
-  const view = read.state === "loading" ? null : read.data;
-  if (read.state === "loading") return <Skeleton className="h-64" />;
+  const loading = read.state === "loading";
+  const view = loading ? null : read.data;
   return (
     <div className="space-y-4">
       {view?.problem && (
@@ -714,8 +714,15 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
         </Alert>
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
-      <RunFormCard key={view === null ? "empty" : "read"} view={view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
-      {(view?.runs ?? []).length === 0 ? (
+      {/* The form seeds its defaults from the first read and is keyed on it, so
+          drawing it before then would redraw it under anyone typing: a
+          placeholder holds its place until the read answers. */}
+      {loading ? (
+        <RunsPlaceholder />
+      ) : (
+        <RunFormCard key={view === null ? "empty" : "read"} view={view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
+      )}
+      {loading ? null : (view?.runs ?? []).length === 0 ? (
         <Quiet>No eval run yet. Name a merged PR above and Start, or build a test set first.</Quiet>
       ) : (
         view!.runs.map((run) => (
@@ -733,5 +740,17 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
         ))
       )}
     </div>
+  );
+}
+
+/** The Runs screen while its first read is out: the New run card's fields, then run cards one under another. */
+function RunsPlaceholder() {
+  return (
+    <>
+      <SkeletonCard>
+        <SkeletonFields count={3} />
+      </SkeletonCard>
+      <SkeletonCards count={2} className="md:grid-cols-1 xl:grid-cols-1" />
+    </>
   );
 }

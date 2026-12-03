@@ -36,6 +36,7 @@ import {
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import { DirtyNote, SaveBanner } from "./rules-ui";
 import type { CommandError } from "./command-model";
+import { Loading } from "./loading";
 import { useJav, useTimeFormat } from "./use-reads";
 
 type SaveState =
@@ -44,6 +45,106 @@ type SaveState =
   | { kind: "saved"; at: Date }
   | { kind: "failed"; problems: string[] }
   | { kind: "refused"; error: CommandError };
+
+/** What "Who takes what" says above its table, the same before the routing is read as after. */
+function RoutesIntro() {
+  return (
+    <p className="text-sm text-muted-foreground">
+      Tick the labels each loop takes. A loop can take several; several loops can share one. A loop
+      with no ticks of its own takes what <span className="font-mono">any other coder</span> takes.
+      Only coders are listed: a triager or a CI doctor takes no frontier work, so it holds no route.
+    </p>
+  );
+}
+
+/**
+ * The routing sheet before its read answers: the switch's card, both
+ * sections' headings and what they say, the add-label field and the footer,
+ * all disabled; placeholders only for what the read holds (on or off, the
+ * labels, the loops and their ticks, where the routing is saved).
+ */
+function JavLoading() {
+  return (
+    <Loading label="Loading the routing…">
+      {/* Disabled as a whole: nothing here is the routing yet, so nothing may be ticked or typed. */}
+      <fieldset disabled className="pointer-events-none min-w-0 space-y-6">
+        <div className="flex items-start gap-3 rounded-md border p-4">
+          <Skeleton className="mt-0.5 size-4 shrink-0 rounded-[4px]" />
+          <div className="flex-1 space-y-1.5">
+            <span className="block text-sm font-medium">Route tickets by difficulty</span>
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-2/3" />
+          </div>
+        </div>
+
+        <section className="space-y-3">
+          <h3 className="text-sm font-medium">Difficulty labels</h3>
+          <p className="text-sm text-muted-foreground">The GitHub labels your triager applies to ready-for-agent tickets.</p>
+          <div className="flex flex-wrap gap-2">
+            {["w-28", "w-32", "w-24"].map((width) => (
+              <Skeleton key={width} className={`h-5 ${width} rounded-md`} />
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Input placeholder="difficulty:medium" className="max-w-xs font-mono" />
+            <Button size="sm" variant="outline">
+              <Plus />
+              Add
+            </Button>
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <h3 className="text-sm font-medium">Who takes what</h3>
+          <RoutesIntro />
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>Loop</TableHead>
+                {[0, 1, 2].map((column) => (
+                  <TableHead key={column} className="text-center">
+                    <Skeleton className="mx-auto h-3.5 w-24" />
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {["w-16", "w-12", "w-20", "w-28"].map((width) => (
+                <TableRow key={width} className="hover:bg-transparent">
+                  <TableCell>
+                    <Skeleton className={`h-3.5 ${width}`} />
+                  </TableCell>
+                  {[0, 1, 2].map((column) => (
+                    <TableCell key={column} className="text-center">
+                      <Skeleton className="mx-auto size-4 rounded-[4px]" />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+
+        <div className="flex gap-2 text-xs text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0" />
+          <div className="flex-1 space-y-1.5 pt-0.5">
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+        </div>
+
+        <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
+          <Button size="sm">Save routing</Button>
+          <LocalOnlyNote route="/api/jav/save" />
+          <Button size="sm" variant="ghost">
+            <RotateCcw />
+            Discard
+          </Button>
+        </div>
+      </fieldset>
+    </Loading>
+  );
+}
 
 /**
  * `intake` is what the routing page cannot work out for itself: how many ready
@@ -97,14 +198,7 @@ export function JavSettings({
     );
   }
 
-  if (!read || !draft) {
-    return (
-      <div className="space-y-3">
-        <Skeleton className="h-16" />
-        <Skeleton className="h-40" />
-      </div>
-    );
-  }
+  if (!read || !draft) return <JavLoading />;
 
   // A failed re-read keeps the superseded data as its last, so it must end the wait too, or Save would stay held.
   const pending = waiting;
@@ -244,11 +338,7 @@ export function JavSettings({
 
       <section className="space-y-3">
         <h3 className="text-sm font-medium">Who takes what</h3>
-        <p className="text-sm text-muted-foreground">
-          Tick the labels each loop takes. A loop can take several; several loops can share one. A loop
-          with no ticks of its own takes what <span className="font-mono">any other coder</span> takes.
-          Only coders are listed: a triager or a CI doctor takes no frontier work, so it holds no route.
-        </p>
+        <RoutesIntro />
         {draft.labels.length === 0 ? (
           <p className="text-sm text-muted-foreground">Add a label first.</p>
         ) : (

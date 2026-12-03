@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CHUNK_RELOAD_KEY, chunkFailure } from "./lazy-model";
+import { SkeletonCards } from "./loading";
 
 /*
  * The heavier screens (settings, evals, the lineup editor, onboarding, the
@@ -17,9 +18,23 @@ import { CHUNK_RELOAD_KEY, chunkFailure } from "./lazy-model";
 /** The props a module's exported component takes. */
 type PropsOf<T> = T extends ComponentType<infer P> ? P : never;
 
-/** What a screen shows while its chunk loads: the same block the pages show while their read loads. */
+/**
+ * What a screen shows while its chunk loads. It serves every split screen, so
+ * it cannot know their headings: it draws the shape most of them open with (a
+ * heading, an intro line, a few cards) rather than one grey block, and the
+ * page that replaces it does not jump as far.
+ */
 export function ScreenLoading() {
-  return <Skeleton className="h-64" />;
+  return (
+    <div className="space-y-6">
+      {/* The cards below announce the load; the heading lines are decoration. */}
+      <div aria-hidden="true" className="space-y-2">
+        <Skeleton className="h-6 w-48" />
+        <Skeleton className="h-3.5 w-2/3 max-w-xl" />
+      </div>
+      <SkeletonCards count={3} />
+    </div>
+  );
 }
 
 /** What a screen shows when its chunk would not load twice running: the page itself keeps working. */

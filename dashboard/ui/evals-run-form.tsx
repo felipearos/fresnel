@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { EvalInboxWriteResult, EvalSetView, EvalsView, EvalStartResult } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
@@ -40,6 +41,7 @@ import {
   type RunForm,
 } from "./evals-model";
 import { Quiet } from "./label";
+import { Loading, SkeletonLines } from "./loading";
 
 export const Field = ({ label, children, className, problem }: { label: string; children: React.ReactNode; className?: string; problem?: string }) => (
   <label className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)}>
@@ -72,8 +74,9 @@ function saveForm(project: string | null, form: RunForm): void {
 
 /** The test set's controls: which cases a set run replays, and the set's version. */
 function SetControls({ form, setView, set }: { form: RunForm; setView: EvalSetView | null; set: (patch: Partial<RunForm>) => void }) {
-  if (setView === null) return <Quiet>Reading the test set…</Quiet>;
-  const tags = setTagsOffered(setView.cases);
+  // `setView` is null while the set is read: the Cases choice needs only the
+  // form, so it draws at once and placeholders hold the set's version and rows.
+  const tags = setView === null ? [] : setTagsOffered(setView.cases);
   const toggle = (list: string[], value: string) => (list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value]);
   return (
     <div className="space-y-3">
@@ -88,10 +91,17 @@ function SetControls({ form, setView, set }: { form: RunForm; setView: EvalSetVi
             </SelectContent>
           </Select>
         </Field>
-        <span className="pb-2 text-xs text-muted-foreground">Set <span className="font-mono">{setShortVersion(setView.version)}</span> · {setView.cases.length} case{setView.cases.length === 1 ? "" : "s"}</span>
+        {setView === null ? (
+          <Loading label="Reading the test set…" className="pb-2.5">
+            <Skeleton className="h-3.5 w-32" />
+          </Loading>
+        ) : (
+          <span className="pb-2 text-xs text-muted-foreground">Set <span className="font-mono">{setShortVersion(setView.version)}</span> · {setView.cases.length} case{setView.cases.length === 1 ? "" : "s"}</span>
+        )}
       </div>
-      {setView.problem !== null && <p className="font-mono text-xs break-all text-status-warn">{setView.problem}</p>}
-      {form.setMode === "tags" && (
+      {setView === null && form.setMode !== "all" && <SkeletonLines count={3} />}
+      {setView !== null && setView.problem !== null && <p className="font-mono text-xs break-all text-status-warn">{setView.problem}</p>}
+      {setView !== null && form.setMode === "tags" && (
         tags.length === 0 ? <Quiet>No case carries a tag.</Quiet> : (
           <div className="flex flex-wrap gap-1.5">
             {tags.map((tag) => (
@@ -102,7 +112,7 @@ function SetControls({ form, setView, set }: { form: RunForm; setView: EvalSetVi
           </div>
         )
       )}
-      {form.setMode === "subset" && (
+      {setView !== null && form.setMode === "subset" && (
         <ul className="max-h-72 space-y-1 overflow-y-auto">
           {setView.cases.map((entry) => {
             const retired = entry.status === "retired";
