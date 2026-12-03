@@ -139,7 +139,9 @@ export function devViteConfig(options: DevOptions): InlineConfig {
       // already allows: the tailnet's, and the operator's extra ones.
       allowedHosts: [".ts.net", ...options.hosts],
       proxy: {
-        "/api": {
+        // A regex, not the "/api" prefix: that would also swallow the UI's own
+        // `/api.ts` module and serve a blank page.
+        "^/api(/|$)": {
           target: options.target,
           // The target's host fence must judge the name the browser used.
           changeOrigin: false,

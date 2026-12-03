@@ -5,7 +5,7 @@
  * before closing over unsaved edits. The words are `agents-menu-model.ts`'s.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Bot, ChevronDown } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 
 import type { DashboardOverview } from "../contracts";
 import { triagers } from "../contracts";
@@ -116,11 +116,16 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
         }}
       >
         <DropdownMenuTrigger asChild>
-          <Button size="sm" variant="outline" aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}>
-            <span className={cn("size-1.5 rounded-full", DOT[tone])} aria-hidden />
-            <Bot className="size-3.5" />
-            Agents
-            <ChevronDown className="size-3" />
+          <Button
+            size="icon"
+            variant="ghost"
+            className="relative size-8 text-muted-foreground"
+            aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
+            title="Verifier, Sentinel and Difficulty routing"
+          >
+            <SlidersHorizontal className="size-4" />
+            {/* The worst of the three, on the icon's corner like a rail tile's health. */}
+            <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-2 ring-background", DOT[tone])} aria-hidden />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">

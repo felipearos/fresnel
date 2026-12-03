@@ -43,7 +43,6 @@ import type {
   IssueHistoryView,
   IssueState,
   PresenceView,
-  ProjectHealthView,
   ProjectSetupView,
   ProjectView,
   StopKind,
@@ -134,13 +133,15 @@ import {
 } from "./use-reads";
 import { landingProject, pagePath, parseLocation } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
+import { HealthPills, ProjectCrumb } from "./project-header";
+import { loopHealth } from "./project-header-model";
 import { isPlainClick, usePreloadHref } from "./in-app-link";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
 import { ModelUpdatesPanel } from "./model-updates";
-import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, useProjectSleeps, type ProjectSleeps } from "./project-sleep";
+import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, type ProjectSleeps } from "./project-sleep";
 import { sleepState } from "./project-sleep-model";
-import { railView } from "./project-rail-model";
+import { railView, type RailView } from "./project-rail-model";
 import { lazyDialog, lazyNamed } from "./lazy";
 import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
@@ -609,12 +610,19 @@ type Feed<T> = Read<T>;
  * set up shows where its setup stands instead: its reads fail by design until
  * the config lands, which is not an outage.
  *
- * On the remote dashboard "Updated" is when the machine pushed the snapshot,
- * not when the page fetched it, and a snapshot over a minute old says so.
+ * Locally a fresh read says how it is kept fresh: **Live** on the change
+ * stream, **Polling** (amber) off it, **Connecting…** before it opens, with the
+ * update time in the tooltip. On the remote dashboard "Updated" is when the
+ * machine pushed the snapshot, not when the page fetched it, and a snapshot
+ * over a minute old says so.
  */
-function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStamp | null }) {
+function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
   const tf = useTimeFormat();
+  // Locally a fresh read on a live stream needs no clock: "Live" says it, and
+  // the time waits in the tooltip. The remote page keeps the push time, which
+  // is how old its snapshot is.
+  const quiet = stamp !== null && !stamp.stale && !isRemote();
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
       {setup !== null && feed.state !== "ready" ? (
@@ -627,6 +635,21 @@ function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStam
           <Dot tone="bad" />
           <span className="text-status-bad">Unavailable: {feed.message}</span>
         </>
+      ) : stamp !== null && quiet ? (
+        <span
+          className="flex items-center gap-2"
+          title={
+            live === "fallback"
+              ? `Updated ${tf.timeSeconds(stamp.at)}. Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`
+              : `Updated ${tf.timeSeconds(stamp.at)}`
+          }
+        >
+          {/* Only an open stream earns "Live"; amber while it polls, the one time the time matters. */}
+          <Dot tone={live === "live" ? "good" : live === "fallback" ? "warn" : "neutral"} pulse={live === "live"} />
+          <span className={live === "fallback" ? TONE_TEXT.warn : undefined}>
+            {live === "live" ? "Live" : live === "fallback" ? "Polling" : "Connecting…"}
+          </span>
+        </span>
       ) : stamp !== null ? (
         <>
           <Dot tone={stamp.stale ? "warn" : "good"} pulse={!stamp.stale} />
@@ -642,22 +665,6 @@ function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStam
         </>
       )}
     </div>
-  );
-}
-
-/**
- * Beside the stamp, only when the page is not hearing changes as they happen:
- * a live stream needs no word, and "Updated" already says how fresh it is.
- */
-function LiveNote({ status }: { status: LiveStatus }) {
-  if (status !== "fallback") return null;
-  return (
-    <span
-      className="text-xs text-muted-foreground"
-      title={`Live updates are off: the page fell back to reading the dashboard every ${POLL_MS / 1000} seconds.`}
-    >
-      Live updates off · polling
-    </span>
   );
 }
 
@@ -862,15 +869,15 @@ function Stat({ label, value, tone = "neutral" }: { label: string; value: number
 
 function Summary({ data }: { data: DashboardOverview }) {
   const { loops } = data;
-  const count = (tone: Tone) => loops.filter((entry) => toneOf(entry.loopStatus) === tone).length;
+  const health = loopHealth(loops.map((entry) => toneOf(entry.loopStatus)));
   // Tickets whose code is done and wait on a person: the one kind of stuck an
   // operator can clear from here without triage.
   const migrations = data.frontier?.view ? stuckGroups(data.frontier.view, new Date(data.generatedAt).getTime()).migration.length : 0;
   return (
     <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
-      <Stat label="healthy" value={count("good") + count("info")} tone="good" />
-      <Stat label="attention" value={count("warn")} tone="warn" />
-      <Stat label="failing" value={count("bad")} tone="bad" />
+      <Stat label="healthy" value={health.healthy} tone="good" />
+      <Stat label="attention" value={health.attention} tone="warn" />
+      <Stat label="failing" value={health.failing} tone="bad" />
       <Stat label="unknown" value={loops.filter((entry) => entry.loopStatus === "unknown").length} />
       {data.ownership.contested.length > 0 && (
         <Stat label="contested tickets" value={data.ownership.contested.length} tone="bad" />
@@ -1904,9 +1911,8 @@ function AppSidebar({
   navigate,
   project,
   projects,
-  health,
+  rail,
   setup,
-  rest,
   go,
   onSent,
 }: {
@@ -1917,10 +1923,10 @@ function AppSidebar({
   navigate: (path: string) => void;
   project: string;
   projects: readonly ProjectView[] | null;
-  health: readonly ProjectHealthView[] | null;
+  /** The project rail, computed once in ProjectApp and shared with the header's switcher. */
+  rail: RailView;
   /** Where the project's setup stands; null when it is ready or not known. */
   setup: SetupStamp | null;
-  rest: string;
   go: (path: string) => void;
 }) {
   const data = feed.state === "loading" ? null : feed.data;
@@ -1935,11 +1941,6 @@ function AppSidebar({
       }
     : {};
   const onFloor = screen.page === "factory";
-  const selectedSleep = useProjectSleeps().of(project) ?? null;
-  const tf = useTimeFormat();
-  // On the host's settings a tile opens that project's agents: `/settings`
-  // there is the host's page, and the project's own settings are not its twin.
-  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep, formatInstant: tf.stamp, timeZone: tf.zone });
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -2306,6 +2307,20 @@ function ProjectApp({
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
+  // One rail for the sidebar and the header's switcher. On the host's settings
+  // a tile opens that project's agents: `/settings` there is the host's page,
+  // and the project's own settings are not its twin.
+  const rail = railView({
+    projects,
+    selected: project,
+    rest: screen.page === "host-settings" ? "/" : rest,
+    health,
+    selectedLoops: roster?.loops ?? null,
+    onFloor: screen.page === "factory",
+    selectedSleep: sleeps.of(project) ?? null,
+    formatInstant: tf.stamp,
+    timeZone: tf.zone,
+  });
   // The side panel: per-project tabs, and the split's width remembered across visits.
   const [panel, setPanel] = usePanelState(project);
   // The panel opens only where the page and the panel both get their minimum
@@ -2346,22 +2361,23 @@ function ProjectApp({
             navigate={navigate}
             project={project}
             projects={projects}
-            health={health}
+            rail={rail}
             setup={stamp}
-            rest={rest}
             go={go}
             onSent={refresh}
           />
           <SidebarInset ref={setInset}>
             <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
-              {screen.page !== "factory" && (
+              {screen.page !== "factory" && <SidebarTrigger className="-ml-1" />}
+              {screen.page === "factory" ? (
+                <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
+              ) : (
                 <>
-                  <SidebarTrigger className="-ml-1" />
-                  <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+                  <ProjectCrumb project={project} title={titleOf(screen)} rail={rail} go={go} />
+                  <HealthPills loops={roster?.loops ?? null} onOpen={() => navigate("/")} />
                 </>
               )}
-              <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
               {screen.page === "factory" && (
                 <div className="ml-auto">
                   <AddProjectButton go={go} />
@@ -2369,13 +2385,12 @@ function ProjectApp({
               )}
               {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}
               {screen.page !== "factory" && (
-                <div className="ml-auto flex items-center gap-3">
-                  <div className="hidden items-center gap-2 sm:flex">
-                    <FeedStamp feed={feed} setup={stamp} />
-                    <LiveNote status={liveStatus} />
+                <div className="ml-auto flex items-center gap-1">
+                  <div className="mr-2 hidden items-center gap-2 sm:flex">
+                    <FeedStamp feed={feed} setup={stamp} live={liveStatus} />
                   </div>
                   {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
-                  <ProjectSleepToggle project={project} />
+                  <ProjectSleepToggle project={project} compact />
                   {/* Verifier, Sentinel and Difficulty routing, each with its state, behind one button. */}
                   <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
                   <Button
