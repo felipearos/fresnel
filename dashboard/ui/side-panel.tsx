@@ -34,11 +34,13 @@ import {
 } from "lucide-react";
 
 import { OPEN_PULLS_LIMIT, type FrontierRead, type PullRowView, type PullState } from "../contracts";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { issueHref, issueRef, trackerKind } from "./issue-link";
+import { issueRef, trackerKind } from "./issue-link";
 import type { Read } from "./query-reads";
 import {
   closeTab,
@@ -60,6 +62,14 @@ import {
 import { TrackerMark } from "./tracker-marks";
 import { Tip } from "./tip";
 import { useFrontier } from "./use-reads";
+import { lazyNamed } from "./lazy";
+
+/*
+ * The PR tab carries the Markdown renderer and the diff view, so it is its own
+ * chunk, fetched the first time a PR tab opens. Import it only through here.
+ */
+const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", <ListSkeleton />);
+const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", <ListSkeleton />);
 import { typingOrBusy } from "./key-guard";
 
 /* ------------------------------------------------------------------ state */
@@ -105,13 +115,13 @@ export function usePanelState(project: string): [PanelState, (next: (state: Pane
 
 const TRACKER_WORD = { github: "GitHub Issues", linear: "Linear", jira: "Jira", local: "Tickets" } as const;
 
-function TrackerIcon({ className }: { className?: string }) {
+export function TrackerIcon({ className }: { className?: string }) {
   const kind = trackerKind();
   if (kind === "local") return <Ticket className={className} aria-hidden />;
   return <TrackerMark kind={kind} className={className} />;
 }
 
-const GROUP_ICON: Record<TicketGroup, { icon: LucideIcon; tone: string }> = {
+export const GROUP_ICON: Record<TicketGroup, { icon: LucideIcon; tone: string }> = {
   "needs-you": { icon: Hand, tone: "text-status-warn" },
   blocked: { icon: Ban, tone: "text-status-bad" },
   "in-flight": { icon: LoaderCircle, tone: "text-factory-wait" },
@@ -119,7 +129,7 @@ const GROUP_ICON: Record<TicketGroup, { icon: LucideIcon; tone: string }> = {
   waiting: { icon: CircleDashed, tone: "text-muted-foreground" },
 };
 
-const CHECK_LOOK: Record<PullState, { icon: LucideIcon; tone: string; word: string }> = {
+export const CHECK_LOOK: Record<PullState, { icon: LucideIcon; tone: string; word: string }> = {
   failing: { icon: CircleX, tone: "text-status-bad", word: "a check failed" },
   testing: { icon: LoaderCircle, tone: "text-status-warn", word: "checks running" },
   green: { icon: CircleCheck, tone: "text-status-good", word: "checks passed" },
@@ -128,7 +138,7 @@ const CHECK_LOOK: Record<PullState, { icon: LucideIcon; tone: string; word: stri
   open: { icon: CircleDashed, tone: "text-muted-foreground", word: "no checks yet" },
 };
 
-const REVIEW_LOOK = {
+export const REVIEW_LOOK = {
   approved: { icon: Check, tone: "text-status-good", word: "Approved" },
   "changes-requested": { icon: FileDiff, tone: "text-status-bad", word: "Changes requested" },
   "review-required": { icon: CircleDashed, tone: "text-muted-foreground", word: "Review required" },
@@ -144,7 +154,7 @@ const PULL_GROUP_LOOK: Record<PullGroup, { icon: LucideIcon; tone: string }> = {
 };
 
 /** The time rows measure their age against, moved on once a minute so an open panel's ages keep up. */
-function useNow(): number {
+export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -153,7 +163,7 @@ function useNow(): number {
   return now;
 }
 
-function PullIcon({ pull, className }: { pull: Pick<PullRowView, "draft">; className?: string }) {
+export function PullIcon({ pull, className }: { pull: Pick<PullRowView, "draft">; className?: string }) {
   return pull.draft ? (
     <GitPullRequestDraft className={cn("text-muted-foreground", className)} aria-hidden />
   ) : (
@@ -182,16 +192,18 @@ export function ProjectSidePanel(props: {
   setState: (next: (state: PanelState) => PanelState) => void;
 }) {
   const { project, ...rest } = props;
-  return <SidePanel {...rest} frontier={useFrontier(project).read} />;
+  return <SidePanel {...rest} project={project} frontier={useFrontier(project).read} />;
 }
 
 export function SidePanel({
+  project,
   tracker,
   repoUrl,
   frontier,
   state,
   setState,
 }: {
+  project: string;
   tracker: TrackerState;
   repoUrl: string | null;
   frontier: Read<FrontierRead | null>;
@@ -201,7 +213,8 @@ export function SidePanel({
   const data = frontier.state === "loading" ? null : frontier.data;
   const pulls = data?.pulls ?? null;
   // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
-  const linked = trackerKind() === "github";
+  // Until this project's read has named its tracker, the global one may be another project's.
+  const linked = tracker === "known" && trackerKind() === "github";
   const tickets = useMemo(() => (data?.view ? ticketRows(data.view, linked ? data.prs : null) : null), [data, linked]);
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
@@ -220,18 +233,42 @@ export function SidePanel({
 
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} />;
-  else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
+  // A PR tab reads its PR on its own: a failed or slow project read costs it only the list row.
+  else if (tab.kind === "pull") {
+    body = (
+      <PullDetailPanel
+        key={tab.number}
+        project={project}
+        number={tab.number}
+        row={pulls?.find((row) => row.number === tab.number) ?? null}
+        repoUrl={repoUrl}
+        linked={linked}
+        open={open}
+      />
+    );
+  } else if (tab.kind === "ticket") {
+    // A ticket tab reads its ticket on its own too, through the tracker CLI.
+    body = (
+      <TicketDetailPanel
+        key={tab.number}
+        project={project}
+        number={tab.number}
+        row={tickets?.find((row) => row.number === tab.number) ?? null}
+        repoUrl={repoUrl}
+        pulls={linked ? pulls : null}
+        status={linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null}
+        open={open}
+      />
+    );
+  } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
   else if (frontier.state === "loading" || tracker === "loading") body = <ListSkeleton />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
   else if (tab.kind === "pulls") body = <PullList pulls={pulls} problem={data?.pullsProblem ?? null} tickets={tickets} linked={linked} open={open} />;
-  else if (tab.kind === "ticket") {
-    body = <TicketDetail row={tickets?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} pulls={linked ? pulls : null} open={open} />;
-  } else body = <PullDetail pull={pulls?.find((row) => row.number === tab.number) ?? null} number={tab.number} repoUrl={repoUrl} linked={linked} open={open} />;
 
   return (
     <aside aria-label="Side panel" className="flex h-full min-w-0 flex-col bg-background">
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
-        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
           {state.tabs.map((each, index) => (
             <PanelTabButton
               key={`${each.kind}:${"number" in each ? each.number : ""}`}
@@ -283,8 +320,15 @@ export function SidePanel({
   );
 }
 
-function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="ml-1 border px-1 font-mono text-[10px] text-muted-foreground">{children}</kbd>;
+export function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd
+      data-slot="kbd"
+      className="pointer-events-none ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none [[data-slot=tooltip-content]_&]:bg-background/20 [[data-slot=tooltip-content]_&]:text-background"
+    >
+      {children}
+    </kbd>
+  );
 }
 
 function PanelTabButton({
@@ -343,8 +387,10 @@ function PanelTabButton({
         if (event.button === 1) onClose();
       }}
       className={cn(
-        "group/tab flex h-7 max-w-40 shrink-0 cursor-pointer items-center gap-1 pr-2 pl-1 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        "group/tab flex h-7 max-w-40 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-transparent pr-2 pl-1 text-xs font-medium transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        active
+          ? "border-border bg-background text-foreground shadow-xs dark:border-input dark:bg-input/30"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <span className="grid size-4 shrink-0 place-items-center">
@@ -352,7 +398,7 @@ function PanelTabButton({
         <button
           type="button"
           aria-label={`Close ${title}`}
-          className="hidden size-4 place-items-center hover:bg-muted group-hover/tab:grid"
+          className="hidden size-4 place-items-center rounded-sm text-muted-foreground transition-colors group-hover/tab:grid hover:bg-muted-foreground/15 hover:text-foreground"
           onClick={(event) => {
             event.stopPropagation();
             onClose();
@@ -372,11 +418,11 @@ function Launcher({ open }: { open: (tab: PanelTab) => void }) {
     <div className="grid flex-1 place-items-center p-6">
       <div className="w-full max-w-60">
         <p className="mb-2 px-2.5 text-sm text-muted-foreground">Open a list</p>
-        <button type="button" onClick={() => open({ kind: "tickets" })} className="flex h-8 w-full items-center gap-2.5 px-2.5 text-sm hover:bg-accent/60">
+        <button type="button" onClick={() => open({ kind: "tickets" })} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
           <TrackerIcon className="size-3.5 text-muted-foreground" />
           {TRACKER_WORD[trackerKind()]}
         </button>
-        <button type="button" onClick={() => open({ kind: "pulls" })} className="flex h-8 w-full items-center gap-2.5 px-2.5 text-sm hover:bg-accent/60">
+        <button type="button" onClick={() => open({ kind: "pulls" })} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
           <GitPullRequestArrow className="size-3.5 text-muted-foreground" />
           Pull requests
         </button>
@@ -396,7 +442,7 @@ function ListSkeleton() {
   );
 }
 
-function Quiet({ children }: { children: ReactNode }) {
+export function Quiet({ children }: { children: ReactNode }) {
   return <p className="px-4 py-10 text-center text-xs text-muted-foreground">{children}</p>;
 }
 
@@ -415,10 +461,11 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <label className="flex h-8 min-w-0 flex-1 items-center gap-2 border border-transparent bg-input/40 px-2.5 text-muted-foreground focus-within:border-border">
-      <Search className="size-3.5 shrink-0" aria-hidden />
-      <input
+    <div className="relative min-w-0 flex-1">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <Input
         ref={ref}
+        aria-label={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
@@ -428,27 +475,31 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
           }
         }}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
+        className="h-8 pr-9 pl-8"
       />
-      <Kbd>/</Kbd>
-    </label>
+      <span className="absolute top-1/2 right-1.5 -translate-y-1/2">
+        <Kbd>/</Kbd>
+      </span>
+    </div>
   );
 }
 
-function GroupHeader({ icon, label, count }: { icon: ReactNode; label: string; count: number }) {
+export function GroupHeader({ icon, label, count }: { icon: ReactNode; label: string; count: number }) {
   return (
-    <div className="flex items-center gap-2 px-1 pt-3 pb-1 text-xs font-medium text-muted-foreground/80">
+    <div className="flex items-center gap-2 px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
       {icon}
       {label}
-      <span className="font-mono font-normal text-muted-foreground/50">{count}</span>
+      <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px] font-normal tabular-nums">
+        {count}
+      </Badge>
       <span className="h-px flex-1 bg-border/60" />
     </div>
   );
 }
 
-function Row({ glyph, onClick, line1, line2 }: { glyph: ReactNode; onClick: () => void; line1: ReactNode; line2: ReactNode }) {
+export function Row({ glyph, onClick, line1, line2 }: { glyph: ReactNode; onClick: () => void; line1: ReactNode; line2: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className="flex w-full gap-2 px-2 py-1.5 text-left hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none">
+    <button type="button" onClick={onClick} className="flex w-full gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
       <span className="flex w-4 shrink-0 justify-center pt-0.5">{glyph}</span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">{line1}</span>
@@ -458,9 +509,9 @@ function Row({ glyph, onClick, line1, line2 }: { glyph: ReactNode; onClick: () =
   );
 }
 
-const Sep = () => <span className="text-muted-foreground/40">·</span>;
+export const Sep = () => <span className="text-muted-foreground/40">·</span>;
 
-function Diffstat({ pull }: { pull: Pick<PullRowView, "additions" | "deletions"> }) {
+export function Diffstat({ pull }: { pull: Pick<PullRowView, "additions" | "deletions"> }) {
   return (
     <span className="shrink-0 font-mono text-[11px]">
       <span className="text-status-good">+{pull.additions}</span> <span className="text-status-bad">−{pull.deletions}</span>
@@ -541,7 +592,7 @@ const HUMAN_WORD = {
 } as const;
 
 /** One short line saying why a ticket no loop is on sits where it does. */
-function ticketNote(row: TicketRow): string | null {
+export function ticketNote(row: TicketRow): string | null {
   if (row.human !== null) return HUMAN_WORD[row.human];
   if (row.stuck !== null) return `Stuck: ${row.stuck}`;
   if (row.blockers.length > 0) return `Blocked by ${row.blockers.map(issueRef).join(", ")}`;
@@ -633,7 +684,7 @@ function PullList({
 
 /* ---------------------------------------------------------------- details */
 
-function DetailHeader({ back, crumb, href, children }: { back: () => void; crumb: ReactNode; href: string | null; children?: ReactNode }) {
+export function DetailHeader({ back, crumb, href, children }: { back: () => void; crumb: ReactNode; href: string | null; children?: ReactNode }) {
   return (
     <div className="flex h-11 shrink-0 items-center gap-1.5 pr-3 pl-2 text-xs">
       <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Back to the list" onClick={back}>
@@ -641,7 +692,7 @@ function DetailHeader({ back, crumb, href, children }: { back: () => void; crumb
       </Button>
       {crumb}
       {href && (
-        <a href={href} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground" aria-label="Open in a new tab">
+        <a href={href} target="_blank" rel="noreferrer" className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none" aria-label="Open in a new tab">
           <ExternalLink className="size-3" />
         </a>
       )}
@@ -651,7 +702,7 @@ function DetailHeader({ back, crumb, href, children }: { back: () => void; crumb
   );
 }
 
-function Props({ rows }: { rows: [LucideIcon, string, ReactNode][] }) {
+export function Props({ rows }: { rows: [LucideIcon, string, ReactNode][] }) {
   return (
     <dl className="grid grid-cols-[6rem_1fr] gap-x-2 gap-y-1 px-4 pb-3 text-xs">
       {rows.map(([Icon, label, value]) => (
@@ -667,7 +718,7 @@ function Props({ rows }: { rows: [LucideIcon, string, ReactNode][] }) {
   );
 }
 
-function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+export function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   const [shut, setShut] = useState(false);
   return (
     <section className="border-t border-border/60">
@@ -675,190 +726,18 @@ function Section({ title, count, children }: { title: string; count?: number; ch
         type="button"
         onClick={() => setShut(!shut)}
         aria-expanded={!shut}
-        className="sticky top-0 flex w-full items-center gap-1.5 bg-background px-4 py-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+        className="sticky top-0 flex w-full items-center gap-1.5 bg-background px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
       >
         <ChevronDown className={cn("size-3 transition-transform", shut && "-rotate-90")} aria-hidden />
         {title}
-        {count !== undefined && <span className="font-mono font-normal text-muted-foreground/50">{count}</span>}
+        {count !== undefined && (
+          <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px] font-normal tabular-nums">
+            {count}
+          </Badge>
+        )}
       </button>
       {!shut && <div className="px-4 pb-4 text-sm">{children}</div>}
     </section>
   );
 }
 
-/** A number the panel holds no row for: closed, merged or not read yet. Its page is still a click away. */
-function Gone({ what, back, href }: { what: string; back: () => void; href: string | null }) {
-  return (
-    <>
-      <DetailHeader back={back} crumb={<span className="font-mono">{what}</span>} href={href} />
-      <Quiet>{what} is no longer open, or has not been read yet.</Quiet>
-    </>
-  );
-}
-
-function TicketDetail({
-  row,
-  number,
-  repoUrl,
-  pulls,
-  open,
-}: {
-  row: TicketRow | null;
-  number: number;
-  repoUrl: string | null;
-  pulls: PullRowView[] | null;
-  open: (tab: PanelTab) => void;
-}) {
-  const back = () => open({ kind: "tickets" });
-  if (row === null) return <Gone what={issueRef(number)} back={back} href={issueHref(repoUrl, number)} />;
-  const look = GROUP_ICON[row.group];
-  const linked = (pulls ?? []).filter((pull) => pull.closes.includes(row.number));
-  const note = ticketNote(row);
-  return (
-    <>
-      <DetailHeader
-        back={back}
-        href={issueHref(repoUrl, row.number)}
-        crumb={
-          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            <TrackerIcon className="size-3" />
-            <span className="font-mono text-foreground">{issueRef(row.number)}</span>
-          </span>
-        }
-      />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="px-4 pt-1 pb-3">
-          <h2 className="text-base leading-snug font-semibold">{row.title}</h2>
-          {row.spec && (
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Under <span className="font-mono">{issueRef(row.spec.number)}</span> {row.spec.title}
-            </p>
-          )}
-        </div>
-        <Props
-          rows={[
-            [look.icon, "Status", <span className={cn("inline-flex items-center gap-1.5", look.tone)}><look.icon className="size-3.5" aria-hidden />{TICKET_GROUP_WORD[row.group]}</span>],
-            [Bot, "Agent", row.loop ? <span className="font-mono">{row.loop}</span> : <span className="text-muted-foreground">Unclaimed</span>],
-            ...(note ? [[CircleDot, "Why", <span className="text-muted-foreground">{note}</span>] as [LucideIcon, string, ReactNode]] : []),
-          ]}
-        />
-        {pulls !== null && (
-        <Section title="Pull requests" count={linked.length}>
-          {linked.length === 0 && <p className="text-xs text-muted-foreground">None open.</p>}
-          <div className="space-y-1">
-            {linked.map((pull) => {
-              const check = CHECK_LOOK[pull.state];
-              return (
-                <button
-                  key={pull.number}
-                  type="button"
-                  onClick={() => open({ kind: "pull", number: pull.number })}
-                  className="flex w-full items-center gap-2 border border-border/60 px-2.5 py-2 text-left hover:bg-accent/60"
-                >
-                  <PullIcon pull={pull} className="size-3.5" />
-                  <span className="font-mono text-xs text-muted-foreground">#{pull.number}</span>
-                  <span className="truncate text-sm">{pull.title}</span>
-                  <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[11px]">
-                    <check.icon className={cn("size-3", check.tone)} aria-label={check.word} />
-                    <Diffstat pull={pull} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Section>
-        )}
-      </div>
-    </>
-  );
-}
-
-function PullDetail({
-  pull,
-  number,
-  repoUrl,
-  linked,
-  open,
-}: {
-  pull: PullRowView | null;
-  number: number;
-  repoUrl: string | null;
-  linked: boolean;
-  open: (tab: PanelTab) => void;
-}) {
-  const back = () => open({ kind: "pulls" });
-  const now = useNow();
-  if (pull === null) return <Gone what={`#${number}`} back={back} href={repoUrl === null ? null : `${repoUrl}/pull/${number}`} />;
-  const check = CHECK_LOOK[pull.state];
-  const review = pull.review ? REVIEW_LOOK[pull.review] : null;
-  const href = repoUrl ? `${repoUrl}/pull/${pull.number}` : null;
-  return (
-    <>
-      <DetailHeader
-        back={back}
-        href={href}
-        crumb={
-          <span className="inline-flex items-center gap-1.5">
-            {repoUrl && <span className="font-medium text-muted-foreground">{repoUrl.replace(/^https?:\/\/[^/]+\//, "")}</span>}
-            <span className={cn("font-mono", pull.draft ? "text-muted-foreground" : "text-status-good")}>#{pull.number}</span>
-          </span>
-        }
-      >
-        {href && (
-          <Button variant="outline" size="sm" className="h-7 text-xs" asChild>
-            <a href={`${href}/files`} target="_blank" rel="noreferrer">
-              <FileDiff className="size-3.5" />
-              Files
-            </a>
-          </Button>
-        )}
-      </DetailHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="px-4 pt-1 pb-3">
-          <h2 className="text-base leading-snug font-semibold">{pull.title}</h2>
-          <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {pull.author && <span className="font-mono text-foreground">{pull.author}</span>}
-            <Sep />
-            {pull.draft ? "Draft" : "Open"}
-            {pull.updatedAt && (
-              <>
-                <Sep />
-                updated {shortAge(pull.updatedAt, now)} ago
-              </>
-            )}
-          </p>
-          <p className="mt-3 flex items-center gap-2 font-mono text-xs text-muted-foreground/80">
-            <span className="truncate">{pull.head}</span>
-            <span className="ml-auto">
-              <Diffstat pull={pull} />
-            </span>
-          </p>
-        </div>
-        <Props
-          rows={[
-            [check.icon, "Checks", <span className={cn("inline-flex items-center gap-1.5", check.tone)}><check.icon className="size-3.5" aria-hidden />{check.word}</span>],
-            [Check, "Review", review ? <span className={cn("inline-flex items-center gap-1.5", review.tone)}><review.icon className="size-3.5" aria-hidden />{review.word}</span> : <span className="text-muted-foreground">None required</span>],
-          ]}
-        />
-        {linked && (
-        <Section title="Closes" count={pull.closes.length}>
-            {pull.closes.length === 0 && <p className="text-xs text-muted-foreground">No linked ticket.</p>}
-            <div className="space-y-1">
-              {pull.closes.map((issue) => (
-                <button
-                  key={issue}
-                  type="button"
-                  onClick={() => open({ kind: "ticket", number: issue })}
-                  className="flex w-full items-center gap-2 border border-border/60 px-2.5 py-2 text-left hover:bg-accent/60"
-                >
-                  <TrackerIcon className="size-3.5 text-muted-foreground" />
-                  <span className="font-mono text-xs">{issueRef(issue)}</span>
-                </button>
-              ))}
-            </div>
-          </Section>
-        )}
-      </div>
-    </>
-  );
-}

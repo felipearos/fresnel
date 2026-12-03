@@ -109,6 +109,10 @@ import type { EvalsAdapter } from "./evals-adapter";
 import { handleEvalsRoute } from "./evals-routes";
 import type { IntakeAdapter } from "./intake-adapter";
 import { handleIntakeRoute } from "./intake-routes";
+import type { PullDetailAdapter } from "./pull-detail-adapter";
+import { handlePullDetailRoute } from "./pull-detail-routes";
+import type { TicketDetailAdapter } from "./ticket-detail-adapter";
+import { handleTicketDetailRoute } from "./ticket-detail-routes";
 import {
   handleLifecycleRoute,
   RESTART_PATH,
@@ -175,6 +179,10 @@ export interface ProjectScope {
   jav?: JavAdapter;
   /** The clerk's intake page, under `/api/intake*` (felipearos/ralph#459). Absent, those paths are 404. */
   intake?: IntakeAdapter;
+  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
+  pulls?: PullDetailAdapter;
+  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is 404. */
+  tickets?: TicketDetailAdapter;
   /**
    * The project's sleep at `/api/sleep`: one marker every loop of the project
    * reads at its iteration boundary. Absent, the path is 404.
@@ -442,6 +450,10 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   account?: (own: PlanUsageView | null, ownSpend: OwnSpend | undefined) => Promise<AccountUsageView>;
   /** The clerk's intake page, read-only. */
   intake?: IntakeAdapter;
+  /** The side panel's PR tab, under `/api/pull*`, local only. Absent, those paths are 404. */
+  pulls?: PullDetailAdapter;
+  /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is 404. */
+  tickets?: TicketDetailAdapter;
   /** The project's sleep, read and set through the harness's CLI. */
   sleep?: ProjectSleepAdapter;
   /** The host's Claude accounts, read and set through the harness's CLI. */
@@ -484,6 +496,8 @@ function createProjectHandler({
   lineup,
   jav,
   intake,
+  pulls,
+  tickets,
   sleep,
   claudeAccounts,
   connectors,
@@ -615,6 +629,14 @@ function createProjectHandler({
       }
       if (intake !== undefined) {
         const routed = await handleIntakeRoute(request, pathname, intake);
+        if (routed !== null) return routed;
+      }
+      if (pulls !== undefined) {
+        const routed = await handlePullDetailRoute(request, pathname, pulls);
+        if (routed !== null) return routed;
+      }
+      if (tickets !== undefined) {
+        const routed = await handleTicketDetailRoute(request, pathname, tickets);
         if (routed !== null) return routed;
       }
       if (sleep !== undefined) {
@@ -989,6 +1011,8 @@ export function createHandler({
         ...(scope.lineup === undefined ? {} : { lineup: scope.lineup }),
         ...(scope.jav === undefined ? {} : { jav: scope.jav }),
         ...(scope.intake === undefined ? {} : { intake: scope.intake }),
+        ...(scope.pulls === undefined ? {} : { pulls: scope.pulls }),
+        ...(scope.tickets === undefined ? {} : { tickets: scope.tickets }),
         ...(scope.sleep === undefined ? {} : { sleep: scope.sleep }),
         ...(scope.claudeAccounts === undefined ? {} : { claudeAccounts: scope.claudeAccounts }),
         ...(scope.connectors === undefined ? {} : { connectors: scope.connectors }),

@@ -49,6 +49,8 @@ import {
 } from "./chat";
 import { REDACT_COMMAND } from "./iteration-output";
 import { INTAKE_SURFACE } from "./intake-adapter";
+import { PULL_DETAIL_SURFACE } from "./pull-detail-adapter";
+import { TICKET_DETAIL_SURFACE } from "./ticket-detail-adapter";
 import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
@@ -167,6 +169,10 @@ const ALLOWED: Record<string, string[]> = {
     "./connectors-adapter",
     "./connectors-routes",
     "./projects",
+    "./pull-detail-adapter",
+    "./pull-detail-routes",
+    "./ticket-detail-adapter",
+    "./ticket-detail-routes",
     "./records-routes",
     "./reconcile",
     "./route-table",
@@ -211,6 +217,8 @@ const ALLOWED: Record<string, string[]> = {
     "./claude-accounts-adapter",
     "./connectors-adapter",
     "./projects",
+    "./pull-detail-adapter",
+    "./ticket-detail-adapter",
     "./records-adapter",
     "./reconcile",
     "./server",
@@ -293,6 +301,13 @@ const ALLOWED: Record<string, string[]> = {
   // read-only argv shapes, and its route is GET over that and nothing else.
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
   "intake-routes.ts": ["./contracts", "./intake-adapter"],
+  // The side panel's PR tab: four read-only `gh` argv shapes through the
+  // executor, and a GET-only route over them.
+  "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
+  "pull-detail-routes.ts": ["./pull-detail-adapter"],
+  // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
+  "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
+  "ticket-detail-routes.ts": ["./ticket-detail-adapter"],
   // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
   // and its route validates a body and calls one of them. The route reads a
   // wake time with the page's own pure grammar (`ui/wake-time.ts`), so the two
@@ -650,6 +665,8 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(CLAUDE_ACCOUNTS_SURFACE).map(([key, value]) => [`accounts.${key}`, value] as const),
     ...Object.entries(AUTOMATIONS_SURFACE).map(([key, value]) => [`automations.${key}`, value] as const),
     ...Object.entries(CONNECTORS_SURFACE).map(([key, value]) => [`connectors.${key}`, value] as const),
+    ...Object.entries(PULL_DETAIL_SURFACE).map(([key, value]) => [`pull.${key}`, value] as const),
+    ...Object.entries(TICKET_DETAIL_SURFACE).map(([key, value]) => [`ticket.${key}`, value] as const),
   ]);
   const argvOf = ({ script, command, args }: Argv): Argv =>
     script === undefined ? { command, args: [...args] } : { script, args: [...args] };
@@ -712,6 +729,10 @@ describe("the declared read surfaces are a closed list", () => {
       "intake.tickets",
       "jav.read",
       "jav.save",
+      "pull.diff",
+      "pull.reviewComments",
+      "pull.timeline",
+      "pull.view",
       "runtime.claims",
       "runtime.following",
       "runtime.frontier",
@@ -732,6 +753,7 @@ describe("the declared read surfaces are a closed list", () => {
       "sleep.sleep",
       "sleep.status",
       "sleep.wake",
+      "ticket.view",
       "usagebar.cost",
       "usagebar.usage",
     ]);
@@ -801,6 +823,22 @@ describe("the declared read surfaces are a closed list", () => {
       "connectors.test": { script: "connectors/store.ts", args: ["test"] },
       "connectors.save": { script: "connectors/store.ts", args: ["save"] },
       "connectors.remove": { script: "connectors/store.ts", args: ["remove"] },
+      // The side panel's PR tab: the adapter appends only the PR number, or
+      // the REST path naming it; `gh api` is pinned to GET.
+      "pull.view": {
+        command: "gh",
+        args: [
+          "pr",
+          "view",
+          "--json",
+          "number,title,body,url,state,isDraft,author,headRefName,baseRefName,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,reviewDecision,mergeable,mergeStateStatus,labels,assignees,reviewRequests,reviews,latestReviews,comments,commits,files,statusCheckRollup,closingIssuesReferences",
+        ],
+      },
+      "pull.diff": { command: "gh", args: ["pr", "diff", "--color", "never"] },
+      "pull.timeline": { command: "gh", args: ["api", "--method", "GET", "--paginate", "--slurp"] },
+      "pull.reviewComments": { command: "gh", args: ["api", "--method", "GET", "--paginate", "--slurp"] },
+      // The ticket tab: the project's tracker reads one ticket; the adapter appends only its number.
+      "ticket.view": { script: "tracker/tracker.ts", args: ["view", "--json"] },
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(CONNECTOR_STORE_PROJECT_FLAG).toBe("--project");
@@ -896,7 +934,7 @@ describe("the adapter's command surface is read-only", () => {
     // still matched by name. The executor is the one module of the read path
     // that may reach `node:child_process`; the CLI reader only drives the port
     // it is handed.
-    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "connectors-adapter.ts"]) {
+    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts"]) {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(source(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)/);
     }
