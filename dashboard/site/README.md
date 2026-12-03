@@ -1,7 +1,8 @@
 # dashboard/site
 
-The public landing page, live at <https://fresnel-factory.vercel.app>. It is a
-static Vite + React page apart from the dashboard, and it links to the playable
+The public landing page, live at <https://fresnel-factory.vercel.app>, with its
+install guide at `/docs`. It is a
+static Vite + React site apart from the dashboard, and it links to the playable
 demo, which is its own Vercel project at <https://fresnel-demo.vercel.app>
 (`bun run demo:build`, see `dashboard/README.md`).
 
@@ -10,6 +11,11 @@ bun run site:dev     # Vite dev server with HMR
 bun run site:build   # static build into dashboard/site/dist/ (ignored)
 ```
 
+- Two HTML entries and no router: `index.html` (the landing page,
+  `src/app.tsx`) and `docs/index.html` (the install guide at `/docs/`,
+  `src/docs.tsx`). `src/chrome.tsx` is the nav and footer they share. The
+  guide restates `README.md` and `docs/operations.md`: a change to the install
+  steps, the example config or a command it shows updates `src/docs.tsx` too.
 - `src/app.tsx` holds the page's sections; `src/vignettes.tsx` the small
   animated scenes under the crew and pipeline; `src/numbers.tsx` the charts,
   drawn from `docs/images/data.json` so they match the README's cards.

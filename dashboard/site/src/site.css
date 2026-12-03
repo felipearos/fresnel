@@ -29,6 +29,9 @@ body {
     var(--background);
 }
 
+/* Commands are read character by character: no `--` or `||` ligatures. */
+pre, code, .font-mono { font-variant-ligatures: none; }
+
 .text-gradient {
   background: linear-gradient(180deg, oklch(0.98 0 0) 30%, oklch(0.98 0 0 / 0.55));
   -webkit-background-clip: text;

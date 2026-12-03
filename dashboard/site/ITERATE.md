@@ -39,7 +39,8 @@ the playable demo it sells is at https://fresnel-demo.vercel.app.
 
 Crew and pipeline vignettes, native charts from `data.json`, hero motion and
 ticket-flow strip, mobile menu sheet, WebP shots, Open Graph image and meta,
-self-hosted fonts, a "Where human judgment stays" section, footer columns.
+self-hosted fonts, a "Where human judgment stays" section, footer columns,
+an install guide at `/docs/` (`src/docs.tsx`).
 
 ## Next
 
