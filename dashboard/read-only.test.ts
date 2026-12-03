@@ -343,10 +343,12 @@ const ALLOWED: Record<string, string[]> = {
   "interrupt-adapter.ts": ["node:fs", "node:path", "./contracts"],
   // The notification feed and audit history: a pure projection, the one
   // module that names their files (reads, and the feed's read mark), and the
-  // routes over them. No subprocess and no ralph module.
-  "records.ts": ["./contracts"],
+  // routes over them. No subprocess and no ralph module. `./alert-filter` is
+  // the pure filter and pager the page shares, over the contracts alone.
+  "alert-filter.ts": ["./contracts"],
+  "records.ts": ["./alert-filter", "./contracts"],
   "records-adapter.ts": ["node:fs", "node:path", "./records"],
-  "records-routes.ts": ["./command-requests", "./contracts", "./control-routes", "./records-adapter", "./records"],
+  "records-routes.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-routes", "./records-adapter", "./records"],
   // The loop reconciler (#346): it restarts a loop whose supervisor died
   // without an ending, through the very modules the Start button uses —
   // `./agents`'s gate into `./lifecycle`'s start — and reads the bound back

@@ -2,7 +2,18 @@
  * The words and tones of the notification feed and the audit history, kept
  * out of the components so they can be tested without rendering.
  */
-import type { DeliveryView, HistoryEntryView, HistoryView, NotificationFeed, NotificationView, RecordProblem } from "../contracts";
+import type {
+  DeliveryView,
+  HistoryEntryView,
+  HistoryView,
+  NotificationFeed,
+  NotificationsFacet,
+  NotificationsPage,
+  NotificationView,
+  RecordProblem,
+} from "../contracts";
+import { alertFacet, filterAlerts, NO_ALERT_FILTER, type AlertFilter, type AlertPageQuery } from "../alert-filter";
+import { paginate, type Page } from "./pager-model";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "neutral";
 
@@ -96,4 +107,69 @@ export function historyNotes(view: HistoryView): { empty: string; warnings: stri
     ? "No checkout is attributed to this loop, so it keeps no history."
     : "No commands, signals or repairs have been recorded for this loop.";
   return { empty, warnings };
+}
+
+/* ------------------------------------------------------------ the filter */
+
+export { alertFacet, filterAlerts, NO_ALERT_FILTER, type AlertFilter } from "../alert-filter";
+
+/** Alerts a page of the feed draws. */
+export const ALERTS_PER_PAGE = 15;
+
+/** The overview's first page, unfiltered: the URL the live stream refreshes. */
+export const FIRST_ALERT_PAGE: AlertPageQuery = { filter: NO_ALERT_FILTER, offset: 0, limit: ALERTS_PER_PAGE };
+
+/** The page query for page `at` of `filter`. */
+export const alertPageQuery = (filter: AlertFilter, at: number): AlertPageQuery => ({
+  filter,
+  offset: Math.max(0, at) * ALERTS_PER_PAGE,
+  limit: ALERTS_PER_PAGE,
+});
+
+/** What the filter bar and the list draw: one page, and the counts beside the controls. */
+export interface AlertListView {
+  page: Page<NotificationView>;
+  /** Every alert there is, filtered or not, and the unread among them. */
+  all: number;
+  unread: number;
+  loops: NotificationsFacet[];
+  kinds: NotificationsFacet[];
+  /** The filter hides some alerts. */
+  narrowed: boolean;
+}
+
+/**
+ * The list's view. Given the server's page, `alerts` already is that page of
+ * the filtered feed and the counts are the server's, over every alert it
+ * holds; without one (a server that does not page), it filters and pages
+ * `alerts` here.
+ */
+export function alertListView(
+  alerts: readonly NotificationView[],
+  filter: AlertFilter,
+  at: number,
+  server: NotificationsPage | null = null,
+): AlertListView {
+  if (server !== null) {
+    const limit = Math.max(1, server.limit);
+    const pages = Math.max(1, Math.ceil(server.total / limit));
+    const from = alerts.length === 0 ? 0 : server.offset + 1;
+    return {
+      page: { rows: [...alerts], page: Math.floor(server.offset / limit), pages, from, to: server.offset + alerts.length, total: server.total },
+      all: server.all,
+      unread: server.unread,
+      loops: server.loops,
+      kinds: server.kinds,
+      narrowed: server.total !== server.all,
+    };
+  }
+  const matching = filterAlerts(alerts, filter);
+  return {
+    page: paginate(matching, at, ALERTS_PER_PAGE),
+    all: alerts.length,
+    unread: alerts.filter((alert) => !alert.read).length,
+    loops: alertFacet(alerts, "loop"),
+    kinds: alertFacet(alerts, "kind"),
+    narrowed: matching.length !== alerts.length,
+  };
 }

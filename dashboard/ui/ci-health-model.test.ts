@@ -175,18 +175,11 @@ describe("the CI health panel", () => {
     const many = (count: number): CiCaseView[] =>
       Array.from({ length: count }, (_, index) => kase({ key: `flake:${index}`, subject: String(index) }));
 
-    it("draws every case when there are few enough", () => {
-      const panel = ciHealthPanel(dashboard([loop("doc", "ci-doctor")], read({ view: view({ cases: many(3) }) })));
-      expect(panel?.health?.cases).toHaveLength(3);
-      expect(panel?.moreCases).toBe(0);
-    });
-
-    it("truncates at the row limit and counts the rest, so the table says it was cut", () => {
+    it("keeps every case, past the page size too, for the table to page through", () => {
       const panel = ciHealthPanel(
         dashboard([loop("doc", "ci-doctor")], read({ view: view({ cases: many(CASE_ROW_LIMIT + 5) }) })),
       );
-      expect(panel?.health?.cases).toHaveLength(CASE_ROW_LIMIT);
-      expect(panel?.moreCases).toBe(5);
+      expect(panel?.health?.cases).toHaveLength(CASE_ROW_LIMIT + 5);
     });
 
     it("never truncates the incidents, the parked tickets or the reverts", () => {
@@ -195,7 +188,6 @@ describe("the CI health panel", () => {
       );
       const panel = ciHealthPanel(dashboard([loop("doc", "ci-doctor")], read({ view: view({ incidents }) })));
       expect(panel?.health?.incidents).toHaveLength(CASE_ROW_LIMIT + 2);
-      expect(panel?.moreCases).toBe(0);
     });
   });
 });

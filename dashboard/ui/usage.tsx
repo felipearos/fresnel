@@ -28,6 +28,8 @@ import { TONE_TEXT } from "./shell-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
+import { matchesQuery, paginate } from "./pager-model";
+import { FacetSelect, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
 
 export { compactTokens, usd } from "./usage-format";
@@ -326,7 +328,9 @@ function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | nu
   );
 }
 
-const TASKS_SHOWN = 8;
+/** Rows a page of the task table draws. */
+const TASKS_PER_PAGE = 10;
+const ALL_LOOPS = "__all__";
 
 /** The first stages the factory's blue carries; any past these share the muted grey. */
 const STAGE_COLORS = ["var(--factory-wait)", "var(--factory)", "var(--status-done)", "var(--status-info)"];
@@ -375,14 +379,59 @@ function TaskTable({
   nowMs: number;
 }) {
   const tf = useTimeFormat();
-  const [all, setAll] = useState(false);
+  const [query, setQuery] = useState("");
+  const [loop, setLoop] = useState(ALL_LOOPS);
+  const [at, setAt] = useState(0);
   const colors = useMemo(() => stageColors(tasks), [tasks]);
   if (tasks.length === 0) return <p className="text-sm text-muted-foreground">No task has reported a cost yet.</p>;
-  const shown = all ? tasks : tasks.slice(0, TASKS_SHOWN);
   // A column every row leaves empty is noise: it shows only when a task has unpriced tokens.
   const unpriced = tasks.some((task) => task.unpricedTokens > 0);
+  const loops = [...new Set(tasks.map((task) => task.loop))].sort();
+  const matching = tasks.filter(
+    (task) =>
+      (loop === ALL_LOOPS || task.loop === loop) &&
+      matchesQuery(
+        query,
+        task.issue,
+        task.issue === null ? "no issue" : null,
+        task.loop,
+        ...task.stages.map((stage) => stage.stage),
+        ...task.models.map((model) => model.model),
+      ),
+  );
+  const shown = paginate(matching, at, TASKS_PER_PAGE);
+  // A new filter starts from the first page: the reader is looking for something else now.
+  const search = (next: string) => {
+    setQuery(next);
+    setAt(0);
+  };
+  const pick = (next: string) => {
+    setLoop(next);
+    setAt(0);
+  };
+  const filtered = query !== "" || loop !== ALL_LOOPS;
+  const columns = 5 + (showLoop ? 1 : 0) + (unpriced ? 1 : 0);
   return (
     <div className="space-y-2">
+      {tasks.length > TASKS_PER_PAGE && (
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchBox value={query} onChange={search} placeholder="Issue, stage or model" label="Search tasks" />
+          {showLoop && loops.length > 1 && (
+            <FacetSelect
+              label="Loop"
+              every="All loops"
+              value={loop === ALL_LOOPS ? null : loop}
+              options={loops.map((name) => ({ value: name }))}
+              onChange={(next) => pick(next ?? ALL_LOOPS)}
+            />
+          )}
+          {filtered && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {matching.length} of {tasks.length} tasks
+            </span>
+          )}
+        </div>
+      )}
       <div className="-mx-5 overflow-x-auto border-t">
         <Table>
           <TableHeader>
@@ -397,7 +446,14 @@ function TaskTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shown.map((task) => (
+            {shown.rows.length === 0 && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={columns} className="py-6 text-center text-xs text-muted-foreground">
+                  No task matches.
+                </TableCell>
+              </TableRow>
+            )}
+            {shown.rows.map((task) => (
               <TableRow key={`${task.loop}:${task.issue ?? "none"}`}>
                 <TableCell className="pl-5">
                   <IssueCell task={task} repoUrl={repoUrls[task.loop] ?? null} />
@@ -453,12 +509,7 @@ function TaskTable({
         </Table>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {tasks.length > TASKS_SHOWN && (
-          <Button size="sm" variant="ghost" className="-ml-2 h-7 px-2 text-xs text-muted-foreground" onClick={() => setAll(!all)}>
-            {all ? `Show the latest ${TASKS_SHOWN}` : `Show all ${tasks.length} tasks`}
-          </Button>
-        )}
-        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {[...colors].map(([stage, color]) => (
             <span key={stage} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
@@ -466,6 +517,7 @@ function TaskTable({
             </span>
           ))}
         </span>
+        <Pager page={shown} onPage={setAt} noun="tasks" className="ml-auto" />
       </div>
     </div>
   );

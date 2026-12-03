@@ -154,6 +154,14 @@ describe("the notification feed routes", () => {
     expect(all.body.recent.map((entry) => entry.id)).toEqual([alert!.id]);
     // A roster loop with no checkout is listed, with why it has no feed.
     expect(all.body.loops.find((entry) => entry.loop === "rafa")?.problem).toMatchObject({ kind: "no-checkout" });
+    // The bare route pages nothing; a page query gets one filtered page and its counts.
+    expect(all.body.page).toBeUndefined();
+    const paged = await get<NotificationsView>(handler, "/api/notifications?offset=0&limit=15&unread=1&kind=gate-failure");
+    expect(paged.body.recent.map((entry) => entry.id)).toEqual([alert!.id]);
+    expect(paged.body.page).toMatchObject({ total: 1, offset: 0, limit: 15, all: 1, unread: 1 });
+    const none = await get<NotificationsView>(handler, "/api/notifications?offset=0&limit=15&kind=pr-merged");
+    expect(none.body.recent).toEqual([]);
+    expect(none.body.page).toMatchObject({ total: 0, all: 1 });
 
     const marked = await handler(
       new Request("http://127.0.0.1/api/notifications/read", { method: "POST", body: JSON.stringify({ loop: "ralph", through: alert!.at }) }),

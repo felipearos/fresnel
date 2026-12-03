@@ -2,7 +2,18 @@
 import { describe, expect, it } from "vitest";
 
 import type { HistoryView, NotificationFeed, NotificationView } from "../contracts";
-import { deliveryLine, emptyFeed, historyNotes, newestAt, outcomeTone, unreadMarks } from "./feed-model";
+import {
+  alertFacet,
+  alertListView,
+  deliveryLine,
+  emptyFeed,
+  filterAlerts,
+  historyNotes,
+  newestAt,
+  NO_ALERT_FILTER,
+  outcomeTone,
+  unreadMarks,
+} from "./feed-model";
 
 const alert = (id: string, at: string, read = false, deliveries: NotificationView["deliveries"] = []): NotificationView => ({
   id,
@@ -72,5 +83,50 @@ describe("the history's words", () => {
       empty: "No commands, signals or repairs have been recorded for this loop.",
       warnings: ["signals: the Stop now audit could not be read: EACCES"],
     });
+  });
+});
+
+describe("the feed's filter", () => {
+  const alerts: NotificationView[] = [
+    { ...alert("a", "2026-12-01T10:00:00Z"), loop: "remo", kind: "pr-merged", subject: "PR merged", ticket: 7 },
+    { ...alert("b", "2026-12-01T11:00:00Z", true), loop: "rafa", kind: "ticket-blocked", subject: "Blocked on #9" },
+    { ...alert("c", "2026-12-01T12:00:00Z"), loop: "remo", kind: "ticket-blocked", subject: "Blocked again", body: "migration needed" },
+  ];
+  const ids = (list: NotificationView[]) => list.map((entry) => entry.id);
+
+  it("passes everything with no filter", () => {
+    expect(ids(filterAlerts(alerts, NO_ALERT_FILTER))).toEqual(["a", "b", "c"]);
+  });
+
+  it("narrows by unread, loop, kind and text together", () => {
+    expect(ids(filterAlerts(alerts, { ...NO_ALERT_FILTER, unreadOnly: true }))).toEqual(["a", "c"]);
+    expect(ids(filterAlerts(alerts, { ...NO_ALERT_FILTER, loop: "remo", kind: "ticket-blocked" }))).toEqual(["c"]);
+    expect(ids(filterAlerts(alerts, { ...NO_ALERT_FILTER, query: "migration" }))).toEqual(["c"]);
+    expect(ids(filterAlerts(alerts, { ...NO_ALERT_FILTER, query: "#7" }))).toEqual(["a"]);
+  });
+
+  it("lists a field's values most frequent first", () => {
+    expect(alertFacet(alerts, "loop")).toEqual([
+      { value: "remo", count: 2 },
+      { value: "rafa", count: 1 },
+    ]);
+  });
+});
+
+describe("the list's view", () => {
+  const many = Array.from({ length: 20 }, (_, index) => ({ ...alert(`a${index}`, "2026-12-01T10:00:00Z", index % 2 === 0), loop: index < 5 ? "remo" : "rafa" }));
+
+  it("filters and pages the alerts itself when the server sent no page", () => {
+    const view = alertListView(many, { ...NO_ALERT_FILTER, unreadOnly: true }, 0);
+    expect(view.page.total).toBe(10);
+    expect(view.page.rows).toHaveLength(10);
+    expect(view).toMatchObject({ all: 20, unread: 10, narrowed: true });
+  });
+
+  it("draws the server's page as it is, with the server's counts", () => {
+    const server = { total: 40, offset: 15, limit: 15, all: 700, unread: 600, loops: [{ value: "remo", count: 700 }], kinds: [] };
+    const view = alertListView(many.slice(0, 15), NO_ALERT_FILTER, 1, server);
+    expect(view.page).toMatchObject({ page: 1, pages: 3, from: 16, to: 30, total: 40 });
+    expect(view).toMatchObject({ all: 700, unread: 600, narrowed: true });
   });
 });

@@ -16,6 +16,10 @@ import {
   drawnIssues,
   droppedWord,
   duration,
+  filterTree,
+  rootIndexOf,
+  standaloneRoots,
+  treeNumbers,
   forPerson,
   forYouRows,
   inFlightTip,
@@ -333,5 +337,94 @@ describe("drawnIssues", () => {
 
   it("leaves out a finished spec, whose rows fold away", () => {
     expect(drawnIssues({ tree: [group(30, [node(31)], true)] }).size).toBe(0);
+  });
+});
+
+describe("filterTree", () => {
+  const node = (
+    number: number,
+    over: Partial<FrontierTreeNode> = {},
+    children: FrontierTreeNode[] = [],
+  ): FrontierTreeNode => ({
+    number,
+    title: `ticket ${number}`,
+    state: "open",
+    stuck: null,
+    detail: null,
+    otherBlockers: [],
+    heldBy: null,
+    frees: 0,
+    human: null,
+    ...over,
+    children,
+  });
+  const group = (spec: number | null, roots: FrontierTreeNode[], title: string | null = null): FrontierTreeGroup => ({
+    spec: spec === null ? null : { number: spec, title, state: null, detail: null, stuck: null, blockers: [] },
+    under: null,
+    subSpecs: [],
+    total: roots.length,
+    complete: false,
+    specStillOpen: false,
+    roots,
+  });
+  const numbers = (groups: FrontierTreeGroup[]) => [...treeNumbers(groups)].sort((a, b) => a - b);
+
+  it("draws everything on all with no text", () => {
+    const tree = [group(1, [node(2, { state: "done" })])];
+    expect(filterTree(tree, "", "all")).toEqual(tree);
+  });
+
+  it("hides closed tickets on open, and drops a spec left empty", () => {
+    const tree = [group(1, [node(2, { state: "done" }), node(3)]), group(10, [node(11, { state: "done" })])];
+    expect(numbers(filterTree(tree, "", "open"))).toEqual([1, 3]);
+  });
+
+  it("keeps a closed blocker above an open match, so the chain still reads", () => {
+    const tree = [group(1, [node(2, { state: "done" }, [node(3, { state: "blocked" })])])];
+    expect(numbers(filterTree(tree, "", "blocked"))).toEqual([1, 2, 3]);
+  });
+
+  it("finds a ticket by number or title words, and a spec's title lets its children through", () => {
+    const tree = [group(1, [node(2, { title: "Fix the login flow" }), node(3)], "Auth rework")];
+    expect(numbers(filterTree(tree, "#3", "all"))).toEqual([1, 3]);
+    expect(numbers(filterTree(tree, "login fix", "all"))).toEqual([1, 2]);
+    expect(numbers(filterTree(tree, "auth", "all"))).toEqual([1, 2, 3]);
+    expect(filterTree(tree, "nothing like it", "all")).toEqual([]);
+  });
+
+  it("shows only what waits on the operator on you", () => {
+    const tree = [group(null, [node(5, { human: "needs-info" }), node(6), node(7, { human: "held", state: "done" })])];
+    expect(numbers(filterTree(tree, "", "you"))).toEqual([5]);
+  });
+});
+
+describe("standaloneRoots and rootIndexOf", () => {
+  const node = (number: number, children: FrontierTreeNode[] = []): FrontierTreeNode => ({
+    number,
+    title: `#${number}`,
+    state: "open",
+    stuck: null,
+    detail: null,
+    otherBlockers: [],
+    heldBy: null,
+    frees: 0,
+    human: null,
+    children,
+  });
+  const group = (spec: number | null, roots: FrontierTreeNode[]): FrontierTreeGroup => ({
+    spec: spec === null ? null : { number: spec, title: null, state: null, detail: null, stuck: null, blockers: [] },
+    under: null,
+    subSpecs: [],
+    total: roots.length,
+    complete: false,
+    specStillOpen: false,
+    roots,
+  });
+
+  it("joins the parentless groups and finds the root that holds a nested ticket", () => {
+    const roots = standaloneRoots([group(1, [node(2)]), group(null, [node(5)]), group(null, [node(6, [node(7)])])]);
+    expect(roots.map((root) => root.number)).toEqual([5, 6]);
+    expect(rootIndexOf(roots, 7)).toBe(1);
+    expect(rootIndexOf(roots, 2)).toBe(-1);
   });
 });

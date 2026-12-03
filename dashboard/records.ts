@@ -13,6 +13,7 @@
  * is not an entry is skipped; a record that cannot be read is a `problem` on
  * the view, never an exception, so neither view can fail the page.
  */
+import { alertFacet, filterAlerts, type AlertPageQuery } from "./alert-filter";
 import {
   INTERRUPT_CHECKS,
   type DeliveryView,
@@ -233,13 +234,31 @@ export function notificationFeed(loop: string, raw: RawFeed): NotificationFeed {
   return { loop, notifications: shown, unread: shown.filter((entry) => !entry.read).length, readThrough, problem: null };
 }
 
-/** Every loop's feed, and the newest alerts across all of them. */
-export function mergeFeeds(loops: NotificationFeed[], generatedAt: string): NotificationsView {
-  const recent = loops
-    .flatMap((feed) => feed.notifications)
-    .sort(newestFirst)
-    .slice(0, RECENT_LIMIT);
-  return { generatedAt, loops, recent, unread: loops.reduce((sum, feed) => sum + feed.unread, 0) };
+/**
+ * Every loop's feed, and the newest alerts across all of them: at most
+ * `RECENT_LIMIT`, or, given a page query, that page of the filtered alerts
+ * with the counts the filter bar draws.
+ */
+export function mergeFeeds(loops: NotificationFeed[], generatedAt: string, query: AlertPageQuery | null = null): NotificationsView {
+  const all = loops.flatMap((feed) => feed.notifications).sort(newestFirst);
+  const unread = loops.reduce((sum, feed) => sum + feed.unread, 0);
+  if (query === null) return { generatedAt, loops, recent: all.slice(0, RECENT_LIMIT), unread };
+  const matching = filterAlerts(all, query.filter);
+  return {
+    generatedAt,
+    loops,
+    recent: matching.slice(query.offset, query.offset + query.limit),
+    unread,
+    page: {
+      total: matching.length,
+      offset: query.offset,
+      limit: query.limit,
+      all: all.length,
+      unread: all.filter((alert) => !alert.read).length,
+      loops: alertFacet(all, "loop"),
+      kinds: alertFacet(all, "kind"),
+    },
+  };
 }
 
 /* ------------------------------------------------------------ the history */

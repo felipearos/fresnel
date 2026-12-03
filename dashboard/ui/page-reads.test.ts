@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { pageReads } from "./page-reads";
+import { FIRST_ALERT_PAGE } from "./feed-model";
 import {
   agentsRead,
   bridgeStatusRead,
@@ -39,7 +40,8 @@ const BODY: [Screen, string[], string[]?][] = [
     { page: "loop", name: "rafa" },
     ["/api/p/acme-widgets/usage", "/api/p/acme-widgets/loops/rafa/notifications", "/api/p/acme-widgets/loops/rafa/history", "/api/p/acme-widgets/loops/rafa"],
   ],
-  [{ page: "notifications" }, ["/api/p/acme-widgets/notifications"]],
+  // The first page of the merged feed: the server pages it (a remote ignores the query).
+  [{ page: "notifications" }, ["/api/p/acme-widgets/notifications?offset=0&limit=15"]],
   [{ page: "usage" }, ["/api/p/acme-widgets/usage"]],
   // The remote does not relay labels; its page draws "local only".
   [{ page: "labels" }, ["/api/p/acme-widgets/labels"], []],
@@ -102,7 +104,7 @@ describe("pageReads", () => {
         loopPanelRead(P, "rafa"),
         frontierRead(P),
         fullDashboardRead(P),
-        notificationsRead(P),
+        notificationsRead(P, FIRST_ALERT_PAGE),
         labelsRead(P),
         automationsRead(false),
         connectorsRead(P),
