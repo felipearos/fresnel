@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, devOptionsFromEnv, devViteConfig, parseDevArgs } from "./dev";
+import { API_PROXY_KEY, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, devOptionsFromEnv, devViteConfig, parseDevArgs } from "./dev";
 
 describe("parseDevArgs", () => {
   it("takes the target as a separate value or after =", () => {
@@ -75,8 +75,15 @@ describe("devViteConfig", () => {
     expect(allowed).toContain("box.example");
   });
 
+  it("proxies /api and /api/..., never the UI's own /api.ts module", () => {
+    const key = new RegExp(API_PROXY_KEY);
+    expect(key.test("/api")).toBe(true);
+    expect(key.test("/api/p/x/loops")).toBe(true);
+    expect(key.test("/api.ts")).toBe(false);
+  });
+
   it("proxies /api to the target with the browser's Host and no websocket", () => {
-    expect(config.server?.proxy?.["/api"]).toMatchObject({
+    expect(config.server?.proxy?.[API_PROXY_KEY]).toMatchObject({
       target: "http://127.0.0.1:8791",
       changeOrigin: false,
       ws: false,

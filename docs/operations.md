@@ -3997,7 +3997,7 @@ it is halfway through), then holds before its next one, as if paused (`sleep`
 in its pane, `paused` on the dashboard). A loop idling in its gate or a
 backoff hands back and holds too, so it does not claim new work. Waking the
 project lets them all go on at their next poll, every
-`RALPH_CONTROL_POLL_SECONDS`. The dashboard's **Sleep project** button does
+`RALPH_CONTROL_POLL_SECONDS`. The dashboard's moon button (**Sleep project**) does
 the same thing.
 
 The sleep is one marker, `ralph-sleep.json` in git's common directory beside

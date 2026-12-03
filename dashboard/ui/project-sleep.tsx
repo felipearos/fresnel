@@ -215,7 +215,11 @@ export async function wakeProject(project: string, refresh: () => void): Promise
   return settled.ok;
 }
 
-export function ProjectSleepToggle({ project }: { project: string }) {
+/**
+ * `compact` is the header's: awake, a quiet moon icon (the dialog still asks
+ * first); asleep, the labelled Wake button, since that state is the one to see.
+ */
+export function ProjectSleepToggle({ project, compact = false }: { project: string; compact?: boolean }) {
   const tf = useTimeFormat();
   const { read, refresh } = useProjectSleep(project);
   const sleeps = useProjectSleeps();
@@ -254,16 +258,30 @@ export function ProjectSleepToggle({ project }: { project: string }) {
   }
   return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={disabled}
-        title={why ?? "Pause every agent of the project at its next iteration boundary"}
-        onClick={() => setConfirming(true)}
-      >
-        <Moon className="size-3.5" />
-        Sleep project
-      </Button>
+      {compact ? (
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-8 text-muted-foreground"
+          disabled={disabled}
+          aria-label="Sleep project"
+          title={why ?? "Sleep project: pause every agent at its next iteration boundary"}
+          onClick={() => setConfirming(true)}
+        >
+          <Moon className="size-4" />
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          title={why ?? "Pause every agent of the project at its next iteration boundary"}
+          onClick={() => setConfirming(true)}
+        >
+          <Moon className="size-3.5" />
+          Sleep project
+        </Button>
+      )}
       <ProjectSleepDialog project={project} open={confirming} onOpenChange={setConfirming} onSettled={sleeps.refresh} />
     </>
   );

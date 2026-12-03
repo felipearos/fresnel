@@ -1097,7 +1097,7 @@ them, and refuses the writes.
   A malformed body is a 400 `ControlRequestError`; a CLI that
   failed or printed something unreadable is a 200 view with `problem` set,
   never a 500. Local only: the remote dashboard answers both with its 403 and
-  the remote page shows no toggle. The top bar's **Sleep project** button
+  the remote page shows no toggle. The top bar's moon (**Sleep project**)
   asks for confirmation first, with a **Wake** choice (when I wake it, in
   1/4/8 h, tomorrow at 08:00, or at a picked time) built in the global Time
   zone setting's zone, which the dialog names with the resulting instant;
@@ -2495,7 +2495,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   keys follow the roster without reopening the stream (`setReads`). While the
   stream is open, `livePoll` slows each mapped read's poll to 60 seconds, as
   a fallback only. An error or `unavailable` restores each
-  read's own interval, and the header then says "Live updates off · polling".
+  read's own interval, and the header's **Live** dot then reads **Polling**,
+  the reason in its tooltip.
   A stream the browser gave up on is reopened with a backoff, and a reopen
   refreshes once for the changes it missed.
   A hidden tab polls nothing (#725): the store takes the page's visibility
@@ -2595,10 +2596,21 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   a direct commit became a PR). It also words the kill switch (#789), the
   sensitivity presets' names, a Connect's answer, and the card line
   `Off: disabled in config`.
+- `ui/project-header.tsx`, `ui/project-header-model.ts` — the project
+  header's left half: the breadcrumb (`loggd ⇅ / Agents`), whose project opens
+  a switcher listing the rail's tiles and keeping the page, and the health
+  pills (healthy, attention, failing; zero counts hidden, wide screens only)
+  that open the Agents page. The model's `loopHealth` is the one split the
+  Agents page's summary counts too. The right half stays in `ui/app.tsx`: the
+  stamp (locally a fresh read says **Live**, **Polling** in amber off the
+  stream, or **Connecting…** before it opens, with the time in its tooltip; a
+  stale or failed read, and the remote page, spell out "Updated <time>", with
+  "· polling" beside it off the stream), the
+  sleep moon, the Agents menu and the side panel toggle.
 - `ui/agents-menu.tsx`, `ui/agents-menu-model.ts` — the header's **Agents**
-  button, in place of separate Verifier, Sentinel and Routing buttons. Its dot
-  is the worst state among the three; each row says its sheet's state before
-  it opens (`on · observe`, `off`, `not set up`, `1 problem`), or why there is
+  icon button (sliders, labelled `Agents: …`), in place of separate Verifier,
+  Sentinel and Routing buttons. Its corner dot is the worst state among the
+  three; each row says its sheet's state before it opens (`on · observe`, `off`, `not set up`, `1 problem`), or why there is
   no sheet (`no loop`, `local only`). The verifier and sentinel rows read the
   rules-only routes, mounted only for a rostered role on the local dashboard.
 - `ui/rules-ui.tsx` — what the three sheets share: the kill switch strip
