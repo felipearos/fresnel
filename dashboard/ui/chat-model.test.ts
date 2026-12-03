@@ -372,9 +372,9 @@ describe("the buttons", () => {
       detail: null,
       note: "Nothing it writes is active until its PR is merged.",
     });
-    expect(createHeader(created, created).detail).toBe("Fresh session on the host's default model in worktree /tmp/acme-crm on branch connector/acme-crm.");
+    expect(createHeader(created, created).detail).toBe("Fresh session on the host's default model in its clone /tmp/acme-crm on branch connector/acme-crm.");
     expect(createHeader(created, { ...created, model: "claude-opus-5-5" }).detail).toBe(
-      "Fresh session on claude-opus-5-5 in worktree /tmp/acme-crm on branch connector/acme-crm.",
+      "Fresh session on claude-opus-5-5 in its clone /tmp/acme-crm on branch connector/acme-crm.",
     );
   });
 

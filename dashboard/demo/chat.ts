@@ -66,7 +66,7 @@ function demoCreate(fields: Record<string, unknown>): { app: string; slot: Conne
 
 /** A Create with agent chat's canned answer: the demo has no agent to write the Connector. */
 export function demoCreateReply(app: string, slot: ConnectorSlot): string {
-  return `(demo) In the live dashboard I would write a Custom connector for ${app} in the \`${slot}\` Slot, in a fresh worktree, and open a PR. This is the demo, so I write no code and open no PR.`;
+  return `(demo) In the live dashboard I would write a Custom connector for ${app} in the \`${slot}\` Slot, in a fresh clone of the harness, under a sandbox, and open a PR. This is the demo, so I write no code and open no PR.`;
 }
 
 /** What the loop is doing now, in one clause, from the dashboard's own view of it. */

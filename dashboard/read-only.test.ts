@@ -277,7 +277,7 @@ const ALLOWED: Record<string, string[]> = {
     "./control-routes",
   ],
   // Create with agent (#167): the seed is pure text and imports nothing; the
-  // adapter makes the chat's harness worktree and reads the lineup, through
+  // adapter makes the chat's harness clone and reads the lineup, through
   // the executor like every adapter (`CONNECTOR_CHAT_SURFACE`).
   "chat-connector-seed.ts": [],
   "connector-chat-adapter.ts": ["node:os", "node:path", "./contracts", "./executor"],
@@ -1236,14 +1236,20 @@ describe("the loop reconciler's command surface", () => {
 });
 
 describe("the Create with agent chat's adapter (#167)", () => {
-  it("runs exactly a fetch of main, a worktree add on a new branch from origin/main, and the lineup read", () => {
+  it("runs exactly a fetch of main, a shared clone on a new branch from origin/main, bun install, and the lineup read", () => {
     expect(CONNECTOR_CHAT_SURFACE).toEqual({
       git: {
         command: "git",
         fetch: ["fetch", "--quiet", "origin", "main"],
-        worktreeAdd: ["worktree", "add", "--no-track", "-b"],
-        base: "origin/main",
+        clone: ["clone", "--quiet", "--shared", "--no-checkout"],
+        fetchBase: ["fetch", "--quiet"],
+        base: "refs/remotes/origin/main",
+        checkout: ["checkout", "--quiet", "--no-track", "-b"],
+        head: "FETCH_HEAD",
+        originUrl: ["remote", "get-url", "origin"],
+        setOrigin: ["remote", "set-url", "origin"],
       },
+      install: ["install", "--frozen-lockfile"],
       models: { script: "models/models.ts", json: "--json" },
     });
   });

@@ -2,7 +2,7 @@
 /**
  * The Create with agent adapter (#167) over a recording `Executor`: no real
  * git and no real `models.ts`, so what is pinned is exactly the invocations
- * the dashboard makes — the whole of its write is one new worktree.
+ * the dashboard makes — the whole of its write is one new clone and its install.
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,42 +52,81 @@ const ENV: Env = {
 const orchestrator = (stage: Record<string, unknown>): string => JSON.stringify({ stages: { orchestrator: stage } });
 
 describe("worktree", () => {
-  it("fetches main, then adds a worktree on a new branch from origin/main, both in the harness", async () => {
+  const ORIGIN = "https://github.com/example-org/acme-harness.git";
+  /** Every step answers 0; the origin read answers the harness's remote. */
+  const answer =
+    (fails?: (invocation: Invocation) => boolean) =>
+    (invocation: Invocation): ExecResult => {
+      if (fails?.(invocation)) return { status: 128, stdout: "", stderr: `fatal: ${invocation.args.join(" ")} broke\n` };
+      return invocation.args[0] === "remote" && invocation.args[1] === "get-url" ? ok(`${ORIGIN}\n`) : ok();
+    };
+
+  it("fetches main, clones the harness shared, checks out a new branch from origin/main, points origin, and installs", async () => {
     const dir = join(scratchDir(), "acme-crm-0123abcd");
-    const { calls, exec } = recording(() => ok());
+    const { calls, exec } = recording(answer());
     const adapter = createConnectorChatAdapter({ exec, bunPath: "/opt/bun", env: ENV });
 
     await adapter.worktree({ harness: "/srv/ralph", dir, branch: "connector/acme-crm-0123abcd" });
 
     expect(calls.map(({ command, args, cwd }) => ({ command, args, cwd }))).toEqual([
       { command: "git", args: ["fetch", "--quiet", "origin", "main"], cwd: "/srv/ralph" },
-      { command: "git", args: ["worktree", "add", "--no-track", "-b", "connector/acme-crm-0123abcd", dir, "origin/main"], cwd: "/srv/ralph" },
+      { command: "git", args: ["remote", "get-url", "origin"], cwd: "/srv/ralph" },
+      { command: "git", args: ["clone", "--quiet", "--shared", "--no-checkout", "/srv/ralph", dir], cwd: "/srv/ralph" },
+      { command: "git", args: ["fetch", "--quiet", "/srv/ralph", "refs/remotes/origin/main"], cwd: dir },
+      { command: "git", args: ["checkout", "--quiet", "--no-track", "-b", "connector/acme-crm-0123abcd", "FETCH_HEAD"], cwd: dir },
+      { command: "git", args: ["remote", "set-url", "origin", ORIGIN], cwd: dir },
+      { command: "/opt/bun", args: ["install", "--frozen-lockfile"], cwd: dir },
     ]);
-    // `git worktree add` is the whole write: the adapter makes no directory of its own.
+    // The install has the time a cold one needs.
+    expect(calls.at(-1)?.timeoutMs).toBeGreaterThanOrEqual(300_000);
+    // `git clone` is the whole write: the adapter makes no directory of its own.
     expect(existsSync(dir)).toBe(false);
   });
 
-  it("still adds the worktree when the fetch fails", async () => {
+  it("still clones when the fetch of main fails", async () => {
     const dir = join(scratchDir(), "wt");
-    const { calls, exec } = recording(({ args }) => (args[0] === "fetch" ? { status: 128, stdout: "", stderr: "could not resolve host" } : ok()));
+    const { calls, exec } = recording(answer(({ args, cwd }) => args[0] === "fetch" && cwd === "/srv/ralph"));
     const adapter = createConnectorChatAdapter({ exec, bunPath: "/opt/bun", env: ENV });
 
     await adapter.worktree({ harness: "/srv/ralph", dir, branch: "connector/acme-1" });
 
-    expect(calls.map(({ args }) => args[0])).toEqual(["fetch", "worktree"]);
+    expect(calls.map(({ args }) => args[0])).toEqual(["fetch", "remote", "clone", "fetch", "checkout", "remote", "install"]);
     expect(existsSync(dir)).toBe(false);
   });
 
-  it("rejects with git's stderr when the add fails, and makes no directory", async () => {
+  it("rejects, naming the step, when the harness's origin cannot be read, and clones nothing", async () => {
     const dir = join(scratchDir(), "wt");
-    const { exec } = recording(({ args }) =>
-      args[0] === "worktree" ? { status: 128, stdout: "", stderr: "fatal: a branch named 'connector/acme-1' already exists\n" } : ok(),
-    );
+    const { calls, exec } = recording(answer(({ args }) => args[1] === "get-url"));
     const adapter = createConnectorChatAdapter({ exec, bunPath: "/opt/bun", env: ENV });
 
     await expect(adapter.worktree({ harness: "/srv/ralph", dir, branch: "connector/acme-1" })).rejects.toThrow(
-      "fatal: a branch named 'connector/acme-1' already exists",
+      "reading the harness's origin failed: fatal: remote get-url origin broke",
     );
+    expect(calls.map(({ args }) => args[0])).toEqual(["fetch", "remote"]);
+  });
+
+  it("rejects when the origin read answers nothing", async () => {
+    const { exec } = recording(() => ok());
+    const adapter = createConnectorChatAdapter({ exec, bunPath: "/opt/bun", env: ENV });
+
+    await expect(adapter.worktree({ harness: "/srv/ralph", dir: join(scratchDir(), "wt"), branch: "connector/acme-1" })).rejects.toThrow(
+      "reading the harness's origin failed",
+    );
+  });
+
+  it.each([
+    ["git clone", (invocation: Invocation) => invocation.args[0] === "clone", ["fetch", "remote", "clone"]],
+    ["fetching main into the clone", (invocation: Invocation) => invocation.args[0] === "fetch" && invocation.args[2] === "/srv/ralph", ["fetch", "remote", "clone", "fetch"]],
+    ["git checkout", (invocation: Invocation) => invocation.args[0] === "checkout", ["fetch", "remote", "clone", "fetch", "checkout"]],
+    ["setting the clone's origin", (invocation: Invocation) => invocation.args[1] === "set-url", ["fetch", "remote", "clone", "fetch", "checkout", "remote"]],
+    ["bun install", (invocation: Invocation) => invocation.args[0] === "install", ["fetch", "remote", "clone", "fetch", "checkout", "remote", "install"]],
+  ] as const)("rejects with the reason when %s fails, and runs nothing after it", async (step, fails, ran) => {
+    const dir = join(scratchDir(), "wt");
+    const { calls, exec } = recording(answer(fails));
+    const adapter = createConnectorChatAdapter({ exec, bunPath: "/opt/bun", env: ENV });
+
+    await expect(adapter.worktree({ harness: "/srv/ralph", dir, branch: "connector/acme-1" })).rejects.toThrow(`${step} failed: fatal:`);
+    expect(calls.map(({ args }) => args[0])).toEqual(ran);
     expect(existsSync(dir)).toBe(false);
   });
 });
@@ -125,6 +164,8 @@ describe("parseLineup", () => {
     expect(read.model).toBeNull();
     expect(read.effort).toBeNull();
     expect(read.why).toContain("codex");
+    // Named as a runner even when it gives no model.
+    expect(parseLineup(orchestrator({ runner: "opencode" })).why).toContain("opencode");
   });
 
   it("says why on an answer that is not JSON or names no orchestrator", () => {

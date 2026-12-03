@@ -4,7 +4,7 @@ import { MessageSquare } from "lucide-react";
 import type { ChatCreate, ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { api } from "./api";
+import { apiPath } from "./project-model";
 import { send } from "./command";
 import { screenProject } from "./screen-project";
 import { DialogLoading, lazyDialog } from "./lazy";
@@ -28,9 +28,11 @@ const RETRY_MS = 3000;
  * One GET of the chat's own state. Reads are not commands, so they stay a
  * plain fetch; the answer is decoded the way a command's is, so a refusal
  * carries the same `CommandError` (and its status, for the 404 → gone check).
+ * Scoped to the chat's own project, not the one on screen (see `useChat`).
  */
-async function readChat<T>(path: string, signal?: AbortSignal): Promise<Result<T | null, CommandError>> {
-  const response = await fetch(api(path), { cache: "no-store", ...(signal === undefined ? {} : { signal }) });
+async function readChat<T>(project: string | null, path: string, signal?: AbortSignal): Promise<Result<T | null, CommandError>> {
+  const url = project === null ? path : apiPath(project, path);
+  const response = await fetch(url, { cache: "no-store", ...(signal === undefined ? {} : { signal }) });
   return decodeAnswer<T>(response, signal);
 }
 
@@ -63,9 +65,11 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   // answers after the real unmount is ended as it lands.
   const held = useRef<string | null>(null);
   const mounted = useRef(true);
-  // The project the chat was started in, fixed at mount: a project switch
-  // re-points `screenProject()` before this page's cleanup runs, and a DELETE
-  // sent to the new project 404s and leaves the agent running.
+  // The project the chat was started in, fixed at mount. Every request the
+  // chat makes (start, reads, turns, close) goes there: a project switch
+  // re-points `screenProject()` while this chat can stay mounted (or before
+  // its cleanup runs), and a request sent to the new project 404s and leaves
+  // the agent running.
   const project = useRef(screenProject());
   useEffect(() => {
     held.current = id;
@@ -84,7 +88,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
 
   const refresh = useCallback(async (chat: string) => {
     try {
-      const answer = await readChat<ChatView>(chatPaths.view(chat));
+      const answer = await readChat<ChatView>(project.current, chatPaths.view(chat));
       if (answer.ok) {
         if (answer.value !== null) dispatch({ type: "view", view: answer.value });
       } else if (answer.error.status === 404) dispatch({ type: "connection", connection: "gone" });
@@ -106,7 +110,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     starting.current = true;
     dispatch({ type: "pending", pending: "start" });
     (async () => {
-      const answer = await send<StartedChat>("/api/chat", JSON.parse(body));
+      const answer = await send<StartedChat>("/api/chat", JSON.parse(body), { project: project.current ?? undefined });
       starting.current = false;
       if (endOnUnmount && !mounted.current && answer.ok && answer.value !== null) {
         void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current ?? undefined });
@@ -128,7 +132,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     (async () => {
       while (!controller.signal.aborted) {
         try {
-          const answer = await readChat<ChatEventsPage>(chatPaths.events(id, after), controller.signal);
+          const answer = await readChat<ChatEventsPage>(project.current, chatPaths.events(id, after), controller.signal);
           if (!answer.ok) {
             if (answer.error.status === 404) {
               dispatch({ type: "connection", connection: "gone" });
@@ -170,7 +174,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   /** One write to the chat, with its refusal shown in the server's words; null when it was refused. */
   const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown): Promise<{ data: T | null } | null> => {
     dispatch({ type: "pending", pending });
-    const answer = await send<T>(path, body, { params: { id: chat } });
+    const answer = await send<T>(path, body, { params: { id: chat }, project: project.current ?? undefined });
     if (answer.ok) return { data: answer.value };
     dispatch({ type: "refused", error: answer.error });
     return null;
@@ -226,13 +230,13 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     /** End this chat and start another: what a withheld or swept chat leaves the operator. */
     restart: async () => {
       // Its failure is not shown: the chat is dropped either way, and the server sweeps an orphan.
-      if (id !== null) await send<null>("/api/chat/<id>", undefined, { params: { id } });
+      if (id !== null) await send<null>("/api/chat/<id>", undefined, { params: { id }, project: project.current ?? undefined });
       dispatch({ type: "reset" });
     },
     draft: async () => {
       if (id === null) return;
       dispatch({ type: "handback-open" });
-      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id } });
+      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id }, project: project.current ?? undefined });
       if (answer.ok && answer.value !== null) {
         dispatch({ type: "drafted", text: answer.value.draft, note: null });
         return;
@@ -246,7 +250,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       if (id === null || begun === null || confirming.current) return;
       confirming.current = true;
       dispatch({ type: "confirm-begin" });
-      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id } });
+      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id }, project: project.current ?? undefined });
       if (!answer.ok) dispatch({ type: "confirm-failed", error: answer.error });
       else if (answer.value === null) dispatch({ type: "confirm-failed", error: EMPTY_ANSWER });
       else dispatch({ type: "handback-answer", result: answer.value });

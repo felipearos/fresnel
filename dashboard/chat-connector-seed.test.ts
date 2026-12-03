@@ -30,7 +30,13 @@ describe("buildConnectorSeed", () => {
     expect(seed).toContain(guide.contract);
     expect(seed).toContain(guide.example);
     expect(seed).toContain("docs/adr/0001-connectors-fill-slots-not-agent-tools.md");
-    expect(seed).toContain("gh pr create --base main");
+    // The two commands its sandbox lets out, spelled exactly as `CREATE_UNSANDBOXED` pins them.
+    expect(seed).toContain(`\`git push origin ${BRANCH}\``);
+    expect(seed).toContain(`\`gh pr create --fill-first --base main --head ${BRANCH}\``);
+    expect(seed).toContain("FIRST commit");
+    expect(seed).toMatch(/Never merge, queue, review or comment/);
+    // The dashboard installed; the turn has no network to.
+    expect(seed).not.toContain("bun install");
     expect(seed).toContain(BRANCH);
     expect(seed).toContain(WORKTREE);
     expect(seed).toContain(`Never touch ${HARNESS}`);

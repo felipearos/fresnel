@@ -20,8 +20,14 @@ import {
   createArgs,
   createDenies,
   createEnv,
+  createSandboxSettings,
   createSettings,
+  CREATE_UNSANDBOXED,
+  chatTmpDir,
   ORCHESTRATOR_SETTINGS,
+  SANDBOX,
+  sandboxEnv,
+  type SandboxRoots,
   type ChatEvent,
   type ChatLineup,
 } from "./chat";
@@ -119,6 +125,8 @@ interface Rig {
   harness: string;
   root: string;
   made: { harness: string; dir: string; branch: string }[];
+  /** What each turn's `claude` was handed: its sandbox env and its kind. */
+  spawned: { sandbox: Record<string, string>; kind: string | undefined }[];
 }
 
 function rig(
@@ -127,6 +135,8 @@ function rig(
     /** The rails file's text; `false` writes none. */
     rails?: string | false;
     worktree?: "ok" | "reject" | "absent";
+    /** The CLI refuses to start without its sandbox, as `failIfUnavailable` makes it. */
+    noSandbox?: boolean;
   } = {},
 ): Rig {
   const dir = scratchDir();
@@ -139,13 +149,19 @@ function rig(
   const made: Rig["made"] = [];
   const lineup = options.lineup ?? { model: "claude-test-model", effort: "high", why: null };
   const worktree = options.worktree ?? "ok";
+  const spawned: Rig["spawned"] = [];
   const chats = new ChatSessions({
-    claude: (args, cwd) =>
-      spawn(claude.bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ARGV_DIR: claude.argvDir } }),
+    claude: (args, cwd, _mode, sandbox, kind) => {
+      spawned.push({ sandbox, kind });
+      return options.noSandbox === true
+        ? spawn("bash", ["-c", "cat >/dev/null; echo 'Error: sandbox required but unavailable' >&2; exit 1"], { cwd, stdio: ["pipe", "pipe", "pipe"] })
+        : spawn(claude.bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ARGV_DIR: claude.argvDir } });
+    },
     redactor: () => spawn("cat", [], { stdio: ["pipe", "pipe", "pipe"] }),
     harness,
     newId: () => ID,
     connectorRoot: root,
+    toolRoots: ["/home/acme/.bun"],
     lineup: async () => lineup,
     ...(worktree === "absent"
       ? {}
@@ -153,14 +169,14 @@ function rig(
           connectorWorktree: async (input: { harness: string; dir: string; branch: string }): Promise<void> => {
             made.push(input);
             if (worktree === "reject") throw new Error("fatal: a branch named 'connector/acme-crm-0123abcd' already exists");
-            // `git worktree add` makes the directory, and with it the parent the
+            // `git clone` makes the directory, and with it the parent the
             // chat's transcript is appended in.
             mkdirSync(input.dir, { recursive: true });
           },
         }),
   });
   sessions.push(chats);
-  return { chats, claude, harness, root, made };
+  return { chats, claude, harness, root, made, spawned };
 }
 
 /** Wait for the chat to settle, or for it to be withheld. */
@@ -205,17 +221,18 @@ describe("starting a Create with agent chat", () => {
     expect(made).toEqual([{ harness, dir: worktree, branch: "connector/acme-crm-0123abcd" }]);
   });
 
-  it("says it runs on the host's default model when the lineup names none", async () => {
-    const { chats, claude } = rig({ lineup: { model: null, effort: null, why: "the lineup names no orchestrator model" } });
-    const started = await chats.startCreate("Acme CRM", "ci");
-    expect(started.create?.model).toBeNull();
-    expect(started.why).toContain("the host's default");
-
-    chats.send(started.id, "go");
-    await settled(chats, started.id);
-    const argv = claude.argvOf(0);
-    expect(argv).not.toContain("--model");
-    expect(argv).not.toContain("--effort");
+  it.each([
+    ["names no model", { model: null, effort: null, why: "the lineup names no orchestrator model" }, "names no orchestrator model"],
+    ["runs on another runner", { model: null, effort: null, why: "the lineup's default orchestrator runs on codex, and the chat runs claude" }, "codex"],
+    ["cannot be read", { model: null, effort: null, why: "the lineup could not be read: exit 1" }, "could not be read"],
+  ])("is refused, making no clone and no chat, when the lineup %s", async (_what, lineup, why) => {
+    const { chats, made, claude } = rig({ lineup });
+    const error = await refusal(() => chats.startCreate("Acme CRM", "ci"));
+    expect([error.status, error.name]).toEqual([409, "LineupUnavailable"]);
+    expect(error.message).toContain(why);
+    expect(made).toEqual([]);
+    expect(() => chats.view(ID)).toThrow();
+    expect(claude.turns()).toBe(0);
   });
 
   it("leaves no chat behind when the worktree cannot be made", async () => {
@@ -235,7 +252,7 @@ describe("starting a Create with agent chat", () => {
 
 describe("a Create with agent chat's turns", () => {
   it("runs a fresh session under the orchestrator's rails in the connector's worktree, then resumes it", async () => {
-    const { chats, claude, harness } = rig();
+    const { chats, claude, harness, spawned } = rig();
     const started = await chats.startCreate("Acme CRM", "error-monitoring");
     const create = started.create!;
 
@@ -244,7 +261,15 @@ describe("a Create with agent chat's turns", () => {
 
     const first = claude.argvOf(0);
     expect(first[0]).toBe("-p");
-    const settings = createSettings(RAILS, harness);
+    // Sandboxed around the clone, whose `.git` is inside it.
+    const roots: SandboxRoots = {
+      worktree: create.worktree,
+      harness,
+      gitDirs: { own: null, common: null },
+      tmp: chatTmpDir(started.id),
+      tools: ["/home/acme/.bun"],
+    };
+    const settings = createSettings(RAILS, roots, create.branch);
     expect(first.slice(1)).toEqual(createArgs(create, settings));
     expect(first.slice(1)).toEqual([...CHAT_COMMAND.create, "--settings", settings, "--model", "claude-test-model", "--effort", "high"]);
     // The rails' own denies and every Create deny, as one JSON string.
@@ -252,6 +277,9 @@ describe("a Create with agent chat's turns", () => {
     for (const rule of [...RAILS_DENY, ...createDenies(harness)]) expect(deny).toContain(rule);
     expect(first).toContain("--strict-mcp-config");
     for (const flag of ["--resume", "--fork-session", "--tools", "--allowedTools"]) expect(first).not.toContain(flag);
+    expect(settingsOf(first).sandbox).toEqual(createSandboxSettings(roots, create.branch));
+    // The runner lays `createEnv` under this; the sandbox's own needs go over it.
+    expect(spawned[0]).toEqual({ sandbox: sandboxEnv(roots), kind: "create" });
 
     // The worktree, not the harness: nothing the agent writes is live before its PR merges.
     expect(claude.pwdOf(0)).toBe(realpathSync(create.worktree));
@@ -259,9 +287,9 @@ describe("a Create with agent chat's turns", () => {
 
     const stdin = claude.stdinOf(0);
     expect(stdin).toContain(CONNECTOR_ADR);
-    expect(stdin).toContain("gh pr create --base main");
-    expect(stdin).toContain(create.branch);
-    expect(stdin.indexOf("build it for our API v2")).toBeGreaterThan(stdin.indexOf("gh pr create --base main"));
+    expect(stdin).toContain(`gh pr create --fill-first --base main --head ${create.branch}`);
+    expect(stdin).toContain(`git push origin ${create.branch}`);
+    expect(stdin.indexOf("build it for our API v2")).toBeGreaterThan(stdin.indexOf("gh pr create --fill-first"));
     expect(stdin.trimEnd().endsWith("build it for our API v2")).toBe(true);
 
     // Beside the worktree, never in it: the agent's own suite guards `.ralph/`.
@@ -277,6 +305,20 @@ describe("a Create with agent chat's turns", () => {
     expect(second).not.toContain("--fork-session");
     expect(claude.stdinOf(1)).not.toContain(CONNECTOR_ADR);
     expect(settingsOf(second).permissions.deny).toEqual(settingsOf(first).permissions.deny);
+    expect(settingsOf(second).sandbox).toEqual(settingsOf(first).sandbox);
+  });
+
+  it("withholds the chat when the CLI refuses to start without its sandbox", async () => {
+    const { chats } = rig({ noSandbox: true });
+    const started = await chats.startCreate("Acme CRM", "error-monitoring");
+
+    chats.send(started.id, "go");
+    const events = await settled(chats, started.id);
+
+    expect(chats.view(started.id).status).toBe("withheld");
+    const withheld = events.filter((event) => event.kind === "withheld");
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]!.text).toContain("OS sandbox is unavailable");
   });
 
   it("withholds the turn, and never runs claude, when the orchestrator's rails cannot be read", async () => {
@@ -335,23 +377,64 @@ describe("a Create with agent turn's rails and environment", () => {
       "Bash(git push --force:*)",
       "Bash(git push -f *)",
       "Bash(git push -f:*)",
+      "Bash(git push origin + *)",
+      "Bash(git push origin +:*)",
+      "Bash(git push *:main)",
     ]);
     expect(createDenies("/h/")).toEqual(createDenies("/h"));
   });
 
-  it("adds the Create denies to the rails and keeps every other key", () => {
-    const settings = JSON.parse(createSettings(RAILS, "/h")) as Record<string, unknown> & {
-      permissions: { deny: string[]; allow: string[] };
+  /** A Create chat's clone: its `.git` is inside it. */
+  const ROOTS: SandboxRoots = {
+    worktree: "/c/acme-crm-0123abcd",
+    harness: "/h",
+    gitDirs: { own: null, common: null },
+    tmp: "/tmp/ralph-chat-c1",
+    tools: ["/home/acme/.bun"],
+  };
+  const BRANCH = "connector/acme-crm-0123abcd";
+
+  it("adds the Create denies and the sandbox to the rails and keeps every other key", () => {
+    const settings = JSON.parse(createSettings(RAILS, ROOTS, BRANCH)) as Record<string, unknown> & {
+      permissions: { deny: string[]; allow: string[]; blockReadsOutsideWorkingDirectories: boolean };
     };
     expect(settings.model).toBe("fixture");
     expect(settings.permissions.allow).toEqual(["Read"]);
     expect(settings.permissions.deny).toEqual([...RAILS_DENY, ...createDenies("/h")]);
+    expect(settings.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+    expect(settings.sandbox).toEqual(createSandboxSettings(ROOTS, BRANCH));
+  });
+
+  it("sandboxes the turn: fail closed, no network, no write to the harness or the clone's git config and hooks", () => {
+    expect(createSandboxSettings(ROOTS, BRANCH)).toEqual({
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: [`git push origin ${BRANCH}`, `gh pr create --fill-first --base main --head ${BRANCH}`],
+      filesystem: {
+        denyRead: [...SANDBOX.denyRead],
+        allowRead: ["/c/acme-crm-0123abcd", "/h", "/tmp/ralph-chat-c1", "/home/acme/.bun"],
+        allowWrite: ["/tmp/ralph-chat-c1"],
+        denyWrite: ["/h", "/c/acme-crm-0123abcd/.git/config", "/c/acme-crm-0123abcd/.git/hooks"],
+      },
+      network: { allowedDomains: [] },
+    });
+  });
+
+  it("lets exactly two commands out of the sandbox, both pinned to the chat's branch, with no wildcard", () => {
+    const out = CREATE_UNSANDBOXED(BRANCH);
+    expect(out).toEqual([`git push origin ${BRANCH}`, `gh pr create --fill-first --base main --head ${BRANCH}`]);
+    for (const command of out) {
+      expect(command).not.toContain("*");
+      expect(command).not.toMatch(/merge|api|--body-file|main:/);
+    }
   });
 
   it("throws on rails that are not JSON or hold no deny list of strings", () => {
-    expect(() => createSettings("{", "/h")).toThrow();
-    expect(() => createSettings(JSON.stringify({ permissions: {} }), "/h")).toThrow(ORCHESTRATOR_SETTINGS);
-    expect(() => createSettings(JSON.stringify({ permissions: { deny: [1] } }), "/h")).toThrow(ORCHESTRATOR_SETTINGS);
+    expect(() => createSettings("{", ROOTS, BRANCH)).toThrow();
+    expect(() => createSettings(JSON.stringify({ permissions: {} }), ROOTS, BRANCH)).toThrow(ORCHESTRATOR_SETTINGS);
+    expect(() => createSettings(JSON.stringify({ permissions: { deny: [1] } }), ROOTS, BRANCH)).toThrow(ORCHESTRATOR_SETTINGS);
   });
 
   it("keeps only the allowlisted names of the environment", () => {

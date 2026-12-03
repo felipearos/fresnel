@@ -152,9 +152,9 @@ export function buildConnectorSeed(input: ConnectorSeedInput): string {
   const title = slotTitle(slot);
   const guide = SLOT_GUIDES[slot];
   return [
-    `You are in a FRESH session, in a fresh git worktree of the Fresnel harness at ${worktree}, on branch \`${branch}\`, made from origin/main.`,
+    `You are in a FRESH session, in a fresh git clone of the Fresnel harness at ${worktree}, on branch \`${branch}\`, made from origin/main.`,
     `Work only there. Never touch ${harness}: it is the live checkout the loops and the dashboard run from.`,
-    "Run `bun install --frozen-lockfile` there first: a fresh worktree has no node_modules.",
+    "Its dependencies are installed already; your commands run in a sandbox with no network.",
     "",
     `Your task: write a Custom connector for ${app} that fills the ${title} Slot (\`${slot}\`).`,
     "",
@@ -173,8 +173,9 @@ export function buildConnectorSeed(input: ConnectorSeedInput): string {
     "3. Add its catalog entry in `connectors/catalog.ts` (in CONNECTORS, with its Slot) and its check in `connectors/status.ts`.",
     "4. Run `bun run typecheck` and `bun run lint`, and fix what they report.",
     "5. Update the doc that describes it, in the same change (the AGENTS.md rule).",
-    `6. Commit with the subject \`connectors: ${app} ${slot} connector (custom)\`.`,
-    `7. Push \`${branch}\` and open a PR against main with \`gh pr create --base main\`.`,
+    `6. Commit with the subject \`connectors: ${app} ${slot} connector (custom)\`. Write the PR's description in the body of that FIRST commit's message: the PR takes its title and description from it.`,
+    `7. Push with exactly \`git push origin ${branch}\`, and open the PR with exactly \`gh pr create --fill-first --base main --head ${branch}\`.`,
+    "   Those two commands, spelled exactly so, are the only ones that reach the network. Never merge, queue, review or comment on the PR: a person does that.",
     "",
     "Nothing you write is active until that PR is merged: the Connector appears on the Connectors page only then.",
     "Never write a token, key or password into the repository; tokens live in the host connector store (`connectors/store.ts`), which the operator fills from the dashboard.",

@@ -777,7 +777,7 @@ export function createHeader(create: { title: string }, started: ChatCreate | nu
     detail:
       started === null
         ? null
-        : `Fresh session on ${started.model ?? "the host's default model"} in worktree ${started.worktree} on branch ${started.branch}.`,
+        : `Fresh session on ${started.model ?? "the host's default model"} in its clone ${started.worktree} on branch ${started.branch}.`,
     note: "Nothing it writes is active until its PR is merged.",
   };
 }
