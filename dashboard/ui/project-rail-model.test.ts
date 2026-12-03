@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DashboardLoop, HealthAgentView, ProjectHealthView, ProjectView } from "../contracts";
-import { projectHue, projectMarks, railView } from "./project-rail-model";
+import { projectHue, projectMarks, RAIL_AGENTS, RAIL_AGENTS_PER_ROW, railView } from "./project-rail-model";
 
 // The page's formatter, stubbed so a test does not depend on the host's zone.
 const formatInstant = () => "14:02";
@@ -99,11 +99,27 @@ describe("the project rail", () => {
     expect(rail.dormant.map((tile) => tile.id)).toEqual(["dormant"]);
   });
 
-  it("draws six squares and counts the rest", () => {
-    const many = Array.from({ length: 9 }, (_, index) => agent(`a${index}`));
-    const rail = railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false, formatInstant });
-    expect(rail.live[0]).toMatchObject({ id: "acme", more: 3 });
-    expect(rail.live[0]!.agents).toHaveLength(6);
+  const withAgents = (count: number) => {
+    const many = Array.from({ length: count }, (_, index) => agent(`a${index}`));
+    return railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false, formatInstant }).live[0]!;
+  };
+
+  it("draws every agent up to two full rows of dots, filling the first row first", () => {
+    const shape = (count: number) => {
+      const tile = withAgents(count);
+      return [tile.agents.length, tile.more, tile.columns];
+    };
+    expect(shape(3)).toEqual([3, 0, 3]);
+    expect(shape(RAIL_AGENTS_PER_ROW)).toEqual([6, 0, 6]);
+    expect(shape(7)).toEqual([7, 0, 6]);
+    expect(shape(RAIL_AGENTS)).toEqual([12, 0, 6]);
+  });
+
+  it("past two rows, gives the last dot slot to the plus and counts the rest", () => {
+    // Thirteen agents: eleven dots, the "+" in the twelfth slot standing for two.
+    expect(withAgents(RAIL_AGENTS + 1)).toMatchObject({ more: 2, columns: RAIL_AGENTS_PER_ROW });
+    expect(withAgents(RAIL_AGENTS + 1).agents).toHaveLength(RAIL_AGENTS - 1);
+    expect(withAgents(20)).toMatchObject({ more: 9 });
   });
 
   it("wears a moon on an asleep project, says since when and why, and calls a working agent still finishing", () => {
