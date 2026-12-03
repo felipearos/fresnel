@@ -42,14 +42,30 @@ stays the same; edit its `SHOTS` list to add or move one.
 bun dashboard/site/scripts/shots.ts                 # every shot, from the live demo
 bun dashboard/site/scripts/shots.ts review-loop     # one shot, by name
 RALPH_SHOTS_BASE=http://127.0.0.1:8795 bun dashboard/site/scripts/shots.ts   # from `bun run dashboard:demo`
+bun dashboard/site/scripts/shots.ts --gallery ~/shots   # the gallery, as PNGs into that folder
 ```
+
+The demo's own bar is hidden in every shot, and each shot gets a browser
+context of its own, so one shot's open panel never shows in the next.
+
+`--gallery <dir>` takes the wider set (the script's `GALLERY` list), for
+posts and docs rather than this page: the All projects views, every page of
+the busy `storefront`, the Jira and Linear backlogs, the bad day, the gallery
+of every state, and, from the local dashboard (`RALPH_SHOTS_DASHBOARD`,
+default `http://127.0.0.1:8791`), what the demo does not serve: a ticket and
+a PR in full and the PR's diff, on the factory's own public repository
+(`RALPH_SHOTS_TICKET`, `RALPH_SHOTS_PULL`). A dashboard shot is cropped to
+the page and the side panel, so the Projects rail and the sidebar, which name
+every project on the machine, never reach an image. The PNGs go to the
+folder you name, never under `public/`. One page that fails to draw is
+reported at the end and does not stop the rest.
 
 | Shot | Page | Used in | What must show |
 | --- | --- | --- | --- |
 | `factory` (+ `-1440`) | `/factory` | Hero | All projects, agents at work |
-| `backlog` (+ `-1440`) | `/p/acme-shop/backlog`, By spec | How a ticket ships | The spec tree with ready tickets |
+| `backlog` (+ `-1440`) | `/p/storefront/backlog`, By spec | How a ticket ships | The spec tree: shipped, in-flight and ready tickets under their specs |
 | `review-backlog` | `/p/acme-shop/backlog`, By state | Review what it shipped (left) | For you, Ready now, and In flight with a loop holding a ticket |
-| `review-pulls` | local dashboard, `/p/software-factory/backlog`, side panel on Pull requests | Review what it shipped (right) | Open PRs with their diffstats; only the factory's own repo |
+| `review-pulls` | `/p/storefront/backlog`, side panel on Pull requests | Review what it shipped (right) | Open PRs with their diffstats: the coders' own and the standing ones |
 | `review-loop` | `/p/acme-shop/loops/ralph` | Not on the page now | The "Now · Phase" strip, the stat tiles and the issues table |
 
 Retake them when the dashboard's look changes, or when a page a shot shows
@@ -63,11 +79,10 @@ panel shifts out of frame). After a retake, open each image and check:
 - The simulation had time to work: In flight shows a row, the loop shows a
   phase. Rerun the one shot if not; the demo is a live simulation and its state
   differs from run to run.
-- Only the demo's fictional projects appear (acme-shop and its siblings), never
-  a real project or client name. `review-pulls` is the one exception: it shows
-  the factory's own public repo from the local dashboard (the demo does not
-  serve the side panel yet), cropped to the panel. Read every PR title in it
-  before you commit, and move it to the demo once the demo has the panel.
+- Only the demo's fictional projects appear (storefront, acme-shop and their
+  siblings), never a real project or client name. The gallery's `5x-live-*`
+  shots are the one exception: they show the factory's own public repository
+  from the local dashboard. Read every title in them before you publish one.
 
 The animated agent windows in `src/agents.tsx` and the run timeline in
 `src/flow.tsx` are drawn, not screenshots: the windows use the crew cards'

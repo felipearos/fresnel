@@ -49,12 +49,14 @@ import { BAD_DAY_ID, type DemoCommand } from "./bad-day";
 import { badDayFacts } from "./bad-day-facts";
 import { ACME_SHOP, crewFacts, type CrewSpec, type RosterChange } from "./crew";
 import { LEDGER_API, POCKET, STOREFRONT } from "./fleet";
+import { demoLearnings } from "./learnings";
 import { NEW_DOCS, NEW_DOCS_ID, addedSpec, needsSetupFacts } from "./onboarding";
 import { SHOWCASE_ID } from "./page-context";
 import { NIGHT_BATCH_ID, STATUS_PAGE_ID, nightBatchFacts, statusPageFacts } from "./quiet";
 import { showcaseFacts } from "./showcase";
 import {
   HISTORY_LIMIT,
+  HOUR,
   HOST,
   IDLE_MS,
   JOURNAL_WINDOW,
@@ -88,6 +90,12 @@ export interface DemoWorld {
   readonly commands: readonly DemoCommand[];
   /** The operator's roster and onboarding edits (#104), in the order they were issued. */
   readonly edits: readonly DemoEdit[];
+  /**
+   * How long the crew engine's seeded projects had already run when the world
+   * was created (`CREW_WARM_MS` in the browser, 0 for a world that starts
+   * empty). Fixed for the world's life.
+   */
+  readonly warmMs: number;
 }
 
 /**
@@ -243,25 +251,42 @@ function filedAt(index: number, runs: readonly TicketRun[]): number | null {
   return trigger === undefined ? null : trigger.claimAt;
 }
 
-export function createWorld(seed: number, commands: readonly DemoCommand[] = [], edits: readonly DemoEdit[] = []): DemoWorld {
-  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0, commands, edits };
+export function createWorld(seed: number, commands: readonly DemoCommand[] = [], edits: readonly DemoEdit[] = [], warmMs = 0): DemoWorld {
+  return { seed: Number.isFinite(seed) ? Math.trunc(seed) : DEMO_SEED, elapsedMs: 0, commands, edits, warmMs: Number.isFinite(warmMs) && warmMs > 0 ? warmMs : 0 };
 }
 
 /** The world `simMs` later. Pure; a negative or non-finite step is no step, since time never runs back. */
 export function advance(world: DemoWorld, simMs: number): DemoWorld {
   const step = Number.isFinite(simMs) && simMs > 0 ? simMs : 0;
-  return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands, edits: world.edits };
+  return { seed: world.seed, elapsedMs: world.elapsedMs + step, commands: world.commands, edits: world.edits, warmMs: world.warmMs };
 }
 
 export function elapsedOf(world: DemoWorld): number {
   return world.elapsedMs;
 }
 
-/** The crew engine's projects, in rail order after `tiny-cli`. */
-const CREW_SPECS = [ACME_SHOP, STOREFRONT, POCKET, LEDGER_API] as const;
+/**
+ * The crew engine's projects, in rail order. The busy `storefront` leads the
+ * rail, so a first visit (which opens the first project) lands on a factory at
+ * work rather than on `tiny-cli`'s single coder.
+ */
+const CREW_SPECS = [STOREFRONT, ACME_SHOP, POCKET, LEDGER_API] as const;
+
+/**
+ * How long the crew engine's seeded projects have already run when the
+ * browser's world is created (`DemoWorld.warmMs`): a first visit opens on two
+ * weeks of merges, CI history, triage and verifier watches, not on iteration
+ * 1 of an empty day. The engine replays them from this much earlier, so every
+ * stamp before the visit reads as that much older; the world's own clock,
+ * commands and edits still start at 0. An onboarding project is not warmed:
+ * it starts when it is set up. A warmed project runs at its spec's calmer
+ * `redRates`; a world that starts empty keeps the engine's defaults, which
+ * show every path within its first minutes.
+ */
+export const CREW_WARM_MS = 14 * 24 * HOUR;
 
 /** Every demo project's id, in rail order, without replaying any of them. */
-export const DEMO_PROJECT_IDS: readonly string[] = [PROJECT_ID, ...CREW_SPECS.map((spec) => spec.id), BAD_DAY_ID, SHOWCASE_ID, NIGHT_BATCH_ID, STATUS_PAGE_ID, NEW_DOCS_ID];
+export const DEMO_PROJECT_IDS: readonly string[] = [...CREW_SPECS.map((spec) => spec.id), PROJECT_ID, BAD_DAY_ID, SHOWCASE_ID, NIGHT_BATCH_ID, STATUS_PAGE_ID, NEW_DOCS_ID];
 
 /** A project that starts unset (#104): `new-docs` or one the operator added, with when it was added and how. */
 interface Onboarded {
@@ -389,7 +414,14 @@ function onboardedFacts(world: DemoWorld, project: Onboarded, nowMs: number): De
 export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoProjectFacts[] {
   const wanted = (id: string): boolean => only === undefined || id === only;
   const crew = CREW_SPECS.filter((spec) => wanted(spec.id)).map((spec) =>
-    crewFacts(spec, world.seed, world.elapsedMs, nowMs, rosterChangesOf(world, spec.id)),
+    // The roster edits are stamped on the world's clock; the engine's runs `warmMs` ahead of it.
+    crewFacts(
+      world.warmMs > 0 ? spec : { ...spec, redRates: undefined },
+      world.seed,
+      world.elapsedMs + world.warmMs,
+      nowMs,
+      rosterChangesOf(world, spec.id).map((change) => ({ ...change, at: change.at + world.warmMs })),
+    ),
   );
   const badDay = wanted(BAD_DAY_ID) ? [legacyFacts(world, nowMs)] : [];
   // Fixed facts beside the clock: the gallery of every state, the sleeping project and the one waiting on its setup PR.
@@ -400,7 +432,10 @@ export function factsOf(world: DemoWorld, nowMs: number, only?: string): DemoPro
   ];
   const onboarded = onboardedOf(world).filter((project) => wanted(project.spec.id)).map((project) => onboardedFacts(world, project, nowMs));
   const tiny = wanted(PROJECT_ID) ? [tinyFacts(world, nowMs)] : [];
-  return [...tiny, ...crew, ...badDay, ...fixed, ...onboarded];
+  // Every project reads its learnings; `kitchen-sink` brings its own, an entry in every state.
+  return [...crew, ...tiny, ...badDay, ...fixed, ...onboarded].map((facts) =>
+    facts.snapshot.learnings === undefined ? { ...facts, snapshot: { ...facts.snapshot, learnings: demoLearnings(facts.project.id, nowMs) } } : facts,
+  );
 }
 
 /** `legacy-portal`'s facts: the bad day replayed with the operator's commands, its history and checkouts beside them. */

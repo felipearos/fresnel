@@ -90,13 +90,14 @@ describe("the demo router", () => {
     const answer = await read(router, "/api/projects");
     expect(answer.status).toBe(200);
     expect(answer.type).toContain("application/json");
-    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
+    expect(JSON.parse(answer.body).projects.map((project: { id: string }) => project.id)).toEqual(["storefront", "acme-shop", "pocket", "ledger-api", "tiny-cli", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
   });
 
   it("answers the scoped and the unscoped project paths alike", async () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
-    const scoped = await read(router, "/api/p/tiny-cli/loops");
+    // An unscoped path answers for the first project on the rail.
+    const scoped = await read(router, "/api/p/storefront/loops");
     expect(scoped.status).toBe(200);
     expect((await read(router, "/api/loops")).body).toBe(scoped.body);
   });
@@ -104,7 +105,7 @@ describe("the demo router", () => {
   it("answers setup, sleep and agents from the world's facts, not from literals of its own", async () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
-    const [facts] = factsOf(createWorld(DEMO_SEED), T0);
+    const [facts] = factsOf(createWorld(DEMO_SEED), T0, "tiny-cli");
     expect(JSON.parse((await read(router, "/api/p/tiny-cli/setup")).body)).toEqual(facts!.setup);
     expect(JSON.parse((await read(router, "/api/p/tiny-cli/sleep")).body)).toEqual(facts!.sleep);
     const agents = JSON.parse((await read(router, "/api/p/tiny-cli/agents")).body);
@@ -246,10 +247,10 @@ describe("the demo router", () => {
     const time = clock();
     const router = createDemoRouter({ now: time.now, store: memoryStore() });
     const all = JSON.parse((await read(router, "/api/projects/health")).body);
-    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
+    expect(all.projects.map((project: { project: string }) => project.project)).toEqual(["storefront", "acme-shop", "pocket", "ledger-api", "tiny-cli", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
     const selected = JSON.parse((await read(router, "/api/projects/health?selected=tiny-cli")).body);
     expect(selected.selected).toBe("tiny-cli");
-    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
+    expect(selected.projects.map((project: { project: string }) => project.project)).toEqual(["storefront", "acme-shop", "pocket", "ledger-api", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
   });
 
   it("starts fresh over a stored world from the future or past the age cap", async () => {
@@ -396,7 +397,7 @@ describe("the demo router", () => {
       const dashboard = await body<Dashboard>(router, "/api/p/acme-shop/dashboard");
       const nowMs = T0 + ms;
       const facts = factsOf(advance(createWorld(DEMO_SEED), ms * DEMO_SPEED), nowMs).find((entry) => entry.project.id === "acme-shop")!;
-      expect(dashboard.ciHealth?.view).toEqual(foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs));
+      expect(dashboard.ciHealth?.view).toEqual(foldCiHealth(facts.ciStore, CI_RETRY_PER_DAY_DEFAULT, nowMs, facts.ciWaits));
       expect(dashboard.ciHealth?.problem).toBeNull();
       expect(ciHealthPanel(dashboard)).not.toBeNull();
       if (dashboard.ciHealth?.view?.cases.some((kase) => kase.kind === "flake")) flaked = true;

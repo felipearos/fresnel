@@ -13,7 +13,7 @@
  *   `DEMO_CLOCK_PATH`) and resets the world.
  */
 import { createDemoRouter, DEMO_CLOCK_PATH, DEMO_RESET_PATH, type DemoStore } from "./router";
-import { DEMO_SPEED } from "./world";
+import { CREW_WARM_MS, DEMO_SPEED } from "./world";
 
 /** Where the visitor's world is kept between visits. */
 const STORAGE_KEY = "software-factory.demo";
@@ -47,7 +47,8 @@ const store: DemoStore = {
 };
 
 // One router for the page: the world it advances is the one every view reads.
-const answer = createDemoRouter({ now: () => Date.now(), store });
+// Warmed: the busy projects open on two weeks of history rather than on an empty first minute.
+const answer = createDemoRouter({ now: () => Date.now(), store, warmMs: CREW_WARM_MS });
 
 const originalFetch = window.fetch.bind(window);
 
