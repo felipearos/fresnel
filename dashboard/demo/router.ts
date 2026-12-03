@@ -124,13 +124,15 @@ import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../r
 import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { demoAutomations } from "./automations";
-import type { JsonObject, LineupPreview, LineupRead, LineupSave, ResolvedLineup } from "../../lineup/contracts";
+import type { HarnessCatalogView, JsonObject, LineupPreview, LineupRead, LineupSave, ModelUpdatesView, ResolvedLineup } from "../../lineup/contracts";
 import { createDemoChat, type DemoChatPath } from "./chat";
 import { demoLineupIssues, demoLineupProblems, demoMergeProjectView, demoProjectView, demoReadsBlock, demoResolveLineup } from "./lineup";
 import { LINEUP_SCHEMAS } from "./lineup-rules";
+import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import { demoConnectors } from "./connectors";
 import type { DemoPageContext } from "./page-context";
 import { answerPage, DEMO_PAGE_ROWS } from "./pages";
+import { refusalReason } from "./refusals";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -194,6 +196,8 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/lineup",
   "POST /api/lineup/preview",
   "POST /api/lineup/save",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
   "GET /api/sleep",
   "GET /api/agents",
   "GET /api/projects",
@@ -444,7 +448,9 @@ function routeOf(pathname: string, scope: "global" | "project"): RouteMatch | nu
   }
 }
 
-const notInDemo = (): Response => json({ error: "NotInDemo", message: "The demo does not do this yet." }, 501);
+/** A row the demo refuses, with the reason the visitor reads (`refusals.ts`). */
+const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
+  json({ error: "NotInDemo", message: refusalReason(`${row.method} ${row.path}`) }, 501);
 const notFound = (): Response => json({ error: "not found" }, 404);
 const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
 
@@ -505,8 +511,17 @@ const PROJECT_EDIT_ROWS = new Set([
   "POST /api/setup",
 ]);
 
-/** The lineup editor's rows the demo answers (#105); the catalogue, the edit and the model updates stay refused. */
-const LINEUP_ROWS = new Set(["GET /api/lineup", "POST /api/lineup/preview", "POST /api/lineup/save"]);
+/**
+ * The lineup editor's rows the demo answers (#105), with the catalogue and the
+ * model updates read (#106); the raw edit and an update's answer stay refused.
+ */
+const LINEUP_ROWS = new Set([
+  "GET /api/lineup",
+  "POST /api/lineup/preview",
+  "POST /api/lineup/save",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
+]);
 
 /** The chat rows `./chat` answers; the rest of the chat's routes are refused. */
 const CHAT_ROWS = new Set(["/api/chat", "/api/chat/<id>", "/api/chat/<id>/events", "/api/chat/<id>/turn"]);
@@ -1490,6 +1505,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
   const lineupRow = async (facts: DemoProjectFacts, key: string, request: Request, nowMs: number): Promise<Response> => {
     try {
       if (key === "GET /api/lineup") return lineupReadRow(facts, new URL(request.url).searchParams);
+      // `?refresh` asks the live server to re-ask each harness; the demo's catalogue is fixed, so it is ignored.
+      if (key === "GET /api/lineup/catalog") return json(demoLineupCatalog(nowMs) satisfies HarnessCatalogView);
+      if (key === "GET /api/lineup/updates") return json(demoModelUpdates(DEMO_LINEUP_ROOT, facts.project.id) satisfies ModelUpdatesView);
       return await lineupWriteRow(facts, key === "POST /api/lineup/save", request, nowMs);
     } catch (error) {
       if (error instanceof LineupRefusal) return json({ error: error.error, message: error.message }, error.status);
@@ -1744,7 +1762,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       if (error instanceof Refusal) return refusalOf(error);
       throw error;
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** `POST /api/projects`: the folder or repository registered as a project that needs setup. */
@@ -1813,7 +1831,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       if (error instanceof Refusal) return refusalOf(error);
       throw error;
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** One project-scoped row, answered from that project's facts. */
@@ -1876,12 +1894,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.
       const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? servedFeeds(facts, generatedAt, nowMs) : null;
-      if (source === null) return notInDemo();
+      if (source === null) return notInDemo(row);
       const projected = PROJECTIONS[row.projection](source, { loop, search });
       if (projected.found) return json(projected.body);
       return json({ error: projected.why ?? `no loop '${loop}'` }, 404);
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** One global row: the project list and the switcher's health. */
@@ -1899,7 +1917,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       const projected = PROJECTIONS[row.projection](full, { loop: "", search });
       return projected.found ? json(projected.body) : notFound();
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** The row for this method, the live 405 when the path has others, or the refusal. */
@@ -1911,7 +1929,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         headers: { "content-type": "application/json; charset=utf-8", allow: match.rows.map((entry) => entry.method).join(", ") },
       });
     }
-    return ANSWERED.has(`${row.method} ${row.path}`) ? row : notInDemo();
+    return ANSWERED.has(`${row.method} ${row.path}`) ? row : notInDemo(row);
   };
 
   return async (request: Request): Promise<Response> => {

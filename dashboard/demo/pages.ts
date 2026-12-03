@@ -25,6 +25,7 @@ import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalS
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
 import type { DemoPageContext } from "./page-context";
+import { DOCTOR_REPAIR_REFUSED, refusalReason } from "./refusals";
 import {
   demoAddProgress,
   demoAgentGuide,
@@ -185,10 +186,10 @@ async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequ
         throw invalid(`unknown doctor action '${String(action)}'; expected one of ${DOCTOR_ACTIONS.join(", ")}`);
       }
       // A repair or Fix all would have to change the project: refused, as every write on these pages is.
-      if (action !== "diagnose") break;
+      if (action !== "diagnose") return json({ error: "NotInDemo", message: DOCTOR_REPAIR_REFUSED }, 501);
       if (!context.roster.some((entry) => entry.name === loop)) return json({ error: `no loop '${loop}'` }, 404);
       return json(demoDoctor(context, loop));
     }
   }
-  return json({ error: "NotInDemo", message: "The demo does not do this yet." }, 501);
+  return json({ error: "NotInDemo", message: refusalReason(key) }, 501);
 }
