@@ -1745,7 +1745,19 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
           return json({ removed: false } satisfies TrackerRemoveResult);
         case "POST /api/setup/secrets/test": {
           const body = await onboardingBody(request);
-          if (body.runner !== "doppler") throw new Refusal(422, "InvalidSecrets", "the secrets runner to connect must be doppler");
+          if (body.runner === "1password") {
+            return json({
+              ok: true,
+              runner: "1password",
+              account: "operator@example.org · example.1password.com",
+              vaults: [
+                { id: "dmo4vault0000000000000001", name: id },
+                { id: "dmo4vault0000000000000002", name: "Shared" },
+                { id: "dmo4vault0000000000000003", name: "Acme (prod)" },
+              ],
+            } satisfies SecretsConnectReport);
+          }
+          if (body.runner !== "doppler") throw new Refusal(422, "InvalidSecrets", "the secrets runner to connect must be doppler or 1password");
           const project = typeof body.project === "string" && body.project.trim() !== "" ? body.project.trim() : null;
           return json({
             ok: true,

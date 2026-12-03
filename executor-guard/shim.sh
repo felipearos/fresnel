@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The executor's package runners, each asked about before it runs.
 #
-# Every name in `bin/` is a symlink to this file and sits first on the
-# executor's PATH, so `bun run test` typed by the executor — directly, through
-# `bash -lc`, or from inside a package script — lands here first. The verdict
+# Every package runner's name in `bin/` is a symlink to this file and sits
+# first on the executor's PATH (`bin/op` is the exception: a standalone
+# refusal of the 1Password CLI, #166), so `bun run test` typed by the
+# executor — directly, through `bash -lc`, or from inside a package script —
+# lands here first. The verdict
 # is guard.ts's; this file only finds the real binary behind itself, asks, and
 # either refuses or `exec`s it with the arguments untouched.
 #

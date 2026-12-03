@@ -821,12 +821,14 @@ export const holdsOaMove = (rules: Pick<ClerkRules, "mode" | "holdOaMove">): boo
 /**
  * Where a project's application environment comes from: Doppler (`project`
  * and `config` name the scope), a dotenv file (`file`, relative to the
- * project root or absolute; #49) for a host with no secrets manager, or
- * nothing at all (`none`).
+ * project root or absolute; #49) for a host with no secrets manager, one
+ * 1Password item whose fields are the variables (`vault` and `item` name it,
+ * read through the host's `op` sign-in; #166), or nothing at all (`none`).
  */
 export type SecretsConfig =
   | { runner: "doppler"; project: string; config: string; withhold: string[] }
   | { runner: "dotenv"; file: string; withhold: string[] }
+  | { runner: "1password"; vault: string; item: string; withhold: string[] }
   | { runner: "none"; withhold: string[] };
 
 export class ProjectConfigError extends Error {
@@ -906,6 +908,17 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
+/**
+ * A 1Password vault or item name that `op read` takes as one segment of an
+ * `op://<vault>/<item>/<NAME>` reference: only letters, digits, spaces, `.`,
+ * `_` and `-` (`op read` refuses any other character, though `op item get`
+ * takes it, so such a name would load the environment and fail every named
+ * read), no leading or trailing space, and no leading `-` (`op` would take
+ * it for a flag). A name with other characters is given by its id.
+ */
+const isOnePasswordName = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9._ -]+$/.test(value) && value.trim() === value && !value.startsWith("-");
+
 /** A newline in a value that becomes one line of a report or one shell word. */
 const ONE_LINE_BREAK = /[\n\r]/;
 
@@ -984,18 +997,33 @@ export function validateProjectConfig(raw: unknown): string[] {
       problems.push("'secrets' must be an object");
     } else {
       const runner = secrets.runner;
-      if (runner !== "doppler" && runner !== "dotenv" && runner !== "none") {
-        problems.push("'secrets.runner' must be 'doppler', 'dotenv' or 'none'");
+      if (runner !== "doppler" && runner !== "dotenv" && runner !== "1password" && runner !== "none") {
+        problems.push("'secrets.runner' must be 'doppler', 'dotenv', '1password' or 'none'");
       }
       const allowed =
         runner === "none"
           ? ["runner", "withhold"]
           : runner === "dotenv"
             ? ["runner", "file", "withhold"]
-            : ["runner", "project", "config", "withhold"];
+            : runner === "1password"
+              ? ["runner", "vault", "item", "withhold"]
+              : ["runner", "project", "config", "withhold"];
       for (const key of Object.keys(secrets)) {
         if (!allowed.includes(key)) {
-          problems.push(`unknown key 'secrets.${key}'${runner === "none" || runner === "dotenv" ? ` for runner '${runner}'` : ""}`);
+          problems.push(
+            `unknown key 'secrets.${key}'${runner === "none" || runner === "dotenv" || runner === "1password" ? ` for runner '${runner}'` : ""}`,
+          );
+        }
+      }
+      // Joined into `op://<vault>/<item>/<NAME>`, which `op read` accepts only
+      // in letters, digits, spaces, `.`, `_` and `-`; any other name is given
+      // by its id. Inner spaces are fine.
+      if (runner === "1password") {
+        for (const key of ["vault", "item"] as const) {
+          const value = secrets[key];
+          if (!isOnePasswordName(value)) {
+            problems.push(`'secrets.${key}' must be a 1Password ${key} name or id (letters, digits, spaces, '.', '_' and '-')`);
+          }
         }
       }
       // The path reaches ralph.sh through an exported variable and the
@@ -3115,6 +3143,8 @@ export function exportLines(config: ProjectConfig, root: string, id: string = cu
     `export RALPH_SECRETS_PROJECT=${shellQuote(config.secrets.runner === "doppler" ? config.secrets.project : "")}`,
     `export RALPH_SECRETS_CONFIG=${shellQuote(config.secrets.runner === "doppler" ? config.secrets.config : "")}`,
     `export RALPH_SECRETS_FILE=${shellQuote(config.secrets.runner === "dotenv" ? resolve(root, config.secrets.file) : "")}`,
+    `export RALPH_SECRETS_VAULT=${shellQuote(config.secrets.runner === "1password" ? config.secrets.vault : "")}`,
+    `export RALPH_SECRETS_ITEM=${shellQuote(config.secrets.runner === "1password" ? config.secrets.item : "")}`,
     `export RALPH_WITHHELD_SECRETS=${shellQuote(config.secrets.withhold.join(" "))}`,
     `export RALPH_REFUSE_FILES=${shellQuote(config.refuseFiles.join(" "))}`,
     `export RALPH_ENV_CHECK=${shellQuote(config.envCheck.map(shellQuote).join(" "))}`,

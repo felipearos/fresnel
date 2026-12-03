@@ -291,7 +291,11 @@ describe("the Slack plugin", () => {
     const dotenv = { ...env, RALPH_SECRETS_RUNNER: "none", RALPH_NAMED_SECRETS_RUNNER: "dotenv" };
     await notify(root, ALERT, dotenv, fetcher, LOAD_DEPS, source({ kind: "value", value: "xoxb-dotenv" }));
     expect(posts.at(-1)!.auth).toBe("Bearer xoxb-dotenv");
-    expect(asked).toEqual(["doppler", "dotenv"]);
+    // A 1Password project holds the token as a field of its configured item.
+    const onePassword = { ...env, RALPH_SECRETS_RUNNER: "1password", RALPH_SECRETS_VAULT: "v", RALPH_SECRETS_ITEM: "i" };
+    await notify(root, ALERT, onePassword, fetcher, LOAD_DEPS, source({ kind: "value", value: "xoxb-1password" }));
+    expect(posts.at(-1)!.auth).toBe("Bearer xoxb-1password");
+    expect(asked).toEqual(["doppler", "dotenv", "1password"]);
 
     for (const answer of [{ kind: "absent" } as const, { kind: "unread", why: "doppler did not answer" } as const, new Error("spawn failed")]) {
       expect(await notify(root, ALERT, doppler, fetcher, LOAD_DEPS, source(answer))).toEqual({ ok: true });

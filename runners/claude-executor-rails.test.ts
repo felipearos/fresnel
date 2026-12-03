@@ -240,6 +240,26 @@ const DELIBERATE: Array<[source: string, command: string, rule: RegExp]> = [
   ["merge", "gh pr merge 1434 --squash", /^gh/],
 ];
 
+/**
+ * `op` reached without spelling it first (#166): through `env`, or by its
+ * absolute path. A shell or `xargs` is caught by the refusing
+ * `executor-guard/bin/op` on the executor's PATH instead.
+ */
+const OP_INDIRECT = [
+  "env op read op://v/i/f",
+  "env OP_ACCOUNT=acme op read op://v/i/f",
+  "/usr/bin/op item get x --reveal",
+  "/opt/1Password/op read op://Loops/acme/RALPH_TOKEN",
+  "/usr/local/bin/op",
+];
+
+/** Commands with `op` inside a word or a path, which the rules above must leave alone. */
+const OP_NEIGHBOURS = [
+  "git log --oneline -5",
+  "cat docs/op/notes.md",
+  "env NODE_ENV=test bun x vitest run loop/loop-state.test.ts",
+];
+
 describe("claude executor rails", () => {
   it.each(HARMLESS)("allows the harmless command from %s", (_source, command) => {
     expect(denyingRules(command)).toEqual([]);
@@ -248,6 +268,38 @@ describe("claude executor rails", () => {
   it.each(DELIBERATE)("still denies the command from %s", (_source, command, rule) => {
     const denying = denyingRules(command);
     expect(denying.some((pattern) => rule.test(pattern))).toBe(true);
+  });
+
+  it.each([
+    "op item get acme --vault Loops --format json --reveal",
+    "op read op://Loops/acme/RALPH_TOKEN",
+    "bun run typecheck && op whoami",
+    'bun "$RALPH_HOME/secrets/onepassword.ts" export Loops acme',
+    '"$RALPH_HOME/secrets/onepassword-run.sh" env',
+    ...OP_INDIRECT,
+  ])("denies the 1Password command `%s` (#166)", (command) => {
+    expect(denyingRules(command)).not.toEqual([]);
+  });
+
+  it.each([
+    "bun x vitest run secrets/onepassword.test.ts",
+    "git diff origin/main -- secrets/onepassword.ts",
+    "bun loop/loop-state.ts --json",
+    ...OP_NEIGHBOURS,
+  ])("allows `%s` beside the 1Password rules", (command) => {
+    expect(denyingRules(command)).toEqual([]);
+  });
+
+  it("denies the 1Password CLI under the codex and opencode runners too (#166)", () => {
+    expect(readFileSync(join(HOME, "runners/codex-executor.sh"), "utf8")).toContain(
+      'prefix_rule(pattern = ["op"], decision = "forbidden")',
+    );
+    const opencode = readFileSync(join(HOME, "runners/opencode-executor.jsonc"), "utf8");
+    expect(opencode).toContain('"op *": "deny"');
+    expect(opencode).toContain('"*onepassword*": "deny"');
+    for (const key of ["env op *", "env * op *", "*/op *", "*/op"]) expect(opencode).toContain(`"${key}": "deny"`);
+    // `*op *` would also refuse `loop ` and `stop `.
+    expect(opencode).not.toContain('"*op *"');
   });
 
   it("keeps both spellings of every stash subcommand it refuses", () => {
@@ -415,12 +467,32 @@ describe("claude orchestrator rails", () => {
   // Both holes were proved by deleting `Bash(doppler:*)` and
   // `Read(~/.doppler/**)` from both files and watching the whole suite stay
   // green. So pin the set itself, the way the stash block above pins its own.
-  it("denies the secrets CLI, its store, the tracker credential, the Slack token, the connector store, the secret reader and the screenshot account, and nothing else", () => {
+  it("denies the secrets CLIs, their stores, the 1Password exporter, the tracker credential, the Slack token, the connector store, the secret reader and the screenshot account, and nothing else", () => {
     expect(harness).toEqual([
       "Bash(doppler *)",
       "Bash(doppler:*)",
       "Bash(* ~/.doppler/*)",
       "Read(~/.doppler/**)",
+      // The 1Password CLI and its config dir (#166): `op` runs under the host's
+      // sign-in, so it would read back what `secrets.withhold` stripped.
+      "Bash(op *)",
+      "Bash(op:*)",
+      // ...and the spellings `op *` misses: through `env`, or by path (#166).
+      "Bash(env op *)",
+      "Bash(env op:*)",
+      "Bash(env * op *)",
+      "Bash(*/op *)",
+      "Bash(*/op)",
+      "Bash(* ~/.config/op/*)",
+      "Read(~/.config/op/**)",
+      // The 1Password exporter and the wrapper print an item's values: only
+      // ralph.sh runs them, never a session (#166).
+      "Bash(bun *secrets/onepassword.ts*)",
+      "Bash(* bun *secrets/onepassword.ts*)",
+      // The wrapper's path is usually quoted (`"$RALPH_HOME/secrets/…" env`),
+      // which leaves a `"` between `.sh` and the space.
+      "Bash(*secrets/onepassword-run.sh *)",
+      'Bash(*secrets/onepassword-run.sh" *)',
       // The tracker credential (#335): the session reaches Linear or Jira only through tracker.ts.
       "Bash(* ~/.config/ralph/trackers/*)",
       "Read(~/.config/ralph/trackers/**)",
@@ -460,6 +532,13 @@ describe("claude orchestrator rails", () => {
     "bun secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
     "cd /tmp && timeout 60 bun --no-env-file secrets/read.ts RALPH_SENTINEL_SENTRY_TOKEN",
     "cat ~/.config/ralph/screenshots/acme-pwa.env",
+    "op item get acme --vault Loops --format json --reveal",
+    "op read op://Loops/acme/RALPH_TOKEN",
+    "bun run typecheck && op whoami",
+    "cat ~/.config/op/config",
+    'bun "$RALPH_HOME/secrets/onepassword.ts" export Loops acme',
+    '"$RALPH_HOME/secrets/onepassword-run.sh" env',
+    ...OP_INDIRECT,
   ])("denies `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).not.toEqual([]);
   });
@@ -479,6 +558,13 @@ describe("claude orchestrator rails", () => {
     'bun "$RALPH_HOME/connectors/connectors.ts" --json',
     "bun x vitest run connectors/store.test.ts",
     "cat ~/ralph/connectors/GLOSSARY.md",
+    // The 1Password rules name the CLI and the two files, not anything near them.
+    "bun x vitest run secrets/onepassword.test.ts",
+    "git diff origin/main -- secrets/onepassword.ts",
+    "bun loop/loop-state.ts --json",
+    "bun ralph-stop.ts",
+    "git log --oneline -5 -- loop/",
+    ...OP_NEIGHBOURS,
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, harnessRules)).toEqual([]);
   });

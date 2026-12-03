@@ -113,6 +113,9 @@ export function secretsHold(form: SetupForm): string | null {
   if (form.secretsRunner === "doppler" && (form.secretsProject.trim() === "" || form.secretsConfig.trim() === "")) {
     return "pick the Doppler project and config";
   }
+  if (form.secretsRunner === "1password" && (form.secretsVault.trim() === "" || form.secretsItem.trim() === "")) {
+    return "pick the 1Password vault and name the item";
+  }
   return null;
 }
 
@@ -155,6 +158,8 @@ const PLAIN: readonly [RegExp, (...groups: string[]) => string][] = [
   [/^'gates\.([^']+)' must be a one-line command$/, (name) => `Gate ${name} needs a one-line command.`],
   [/^gate name '([^']+)' must be lowercase kebab-case$/, (name) => `Gate name ${name} must be lowercase-with-dashes.`],
   [/^'secrets\.file' must be the path of the dotenv file$/, () => "Name the dotenv file."],
+  [/^'secrets\.vault' must be a 1Password vault name or id \(letters, digits, spaces, '\.', '_' and '-'\)$/, () => "Pick the 1Password vault."],
+  [/^'secrets\.item' must be a 1Password item name or id \(letters, digits, spaces, '\.', '_' and '-'\)$/, () => "Name the 1Password item."],
   [
     /^'(.+)' is ignored by (.+):(\d+) \('(.+)'\), so setup could not commit it; un-ignore it on (.+) first$/,
     (path, source, line, _pattern, base) => `${path} is git-ignored (${source}:${line}), so setup can't commit it. Un-ignore it on ${base} first.`,
@@ -232,9 +237,11 @@ export function sectionStatuses({ form, detected, tracker, trackerSaved, problem
       ? form.secretsFile.trim()
       : form.secretsRunner === "doppler"
         ? `Doppler · ${form.secretsProject.trim()}/${form.secretsConfig.trim()}`
-        : form.secretsRunner === "none"
-          ? "none"
-          : form.secretsRunner;
+        : form.secretsRunner === "1password"
+          ? `1Password · ${form.secretsVault.trim()}/${form.secretsItem.trim()}`
+          : form.secretsRunner === "none"
+            ? "none"
+            : form.secretsRunner;
   const secretsRow = row("secrets", secretsHold(form), secretsDetail);
 
   return [repository, loopsRow, trackerRow, secretsRow];
@@ -267,7 +274,9 @@ export function recapLine(recap: SetupRecap): string {
         ? `secrets from ${secrets.file}`
         : secrets.runner === "doppler" && "project" in secrets
           ? `Doppler ${secrets.project}/${secrets.config}`
-          : `secrets via ${secrets.runner}`;
+          : secrets.runner === "1password" && "vault" in secrets
+            ? `1Password ${secrets.vault}/${secrets.item}`
+            : `secrets via ${secrets.runner}`;
   return [trackerText(recap.tracker), plural(recap.loops.length, "loop"), checks, secretsText].join(" · ");
 }
 

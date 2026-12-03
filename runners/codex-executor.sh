@@ -116,6 +116,7 @@ mkdir -p "$STAGE_CODEX_HOME/rules"
 cat > "$STAGE_CODEX_HOME/rules/executor.rules" <<'RULES'
 prefix_rule(pattern = ["gh"], decision = "forbidden")
 prefix_rule(pattern = ["doppler"], decision = "forbidden")
+prefix_rule(pattern = ["op"], decision = "forbidden")
 prefix_rule(pattern = ["psql"], decision = "forbidden")
 prefix_rule(pattern = ["supabase"], decision = "forbidden")
 prefix_rule(pattern = ["git", ["commit", "push", "checkout", "switch", "reset", "clean", "merge", "rebase", "stash", "worktree"]], decision = "forbidden")

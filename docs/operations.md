@@ -78,7 +78,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `repo`, `owner` | GitHub repository and the login claims are assigned to |
 | `baseBranch` | every freshness check and base read is against `origin/<baseBranch>` |
 | `displayName` | used in journal commit subjects |
-| `secrets.runner` | `doppler` (explicit `project`/`config` scope), `dotenv` (a `file` on the host; see "Environment") or `none` |
+| `secrets.runner` | `doppler` (explicit `project`/`config` scope), `dotenv` (a `file` on the host; see "Environment"), `1password` (a `vault` and `item`; see "Environment") or `none` |
 | `secrets.withhold` | names stripped from every child after injection — a deny list |
 | `refuseFiles` | files whose presence refuses startup (they would shadow the env) |
 | `envCheck` | argv run inside the project, under the injected env, before every child; `[]` for none |
@@ -128,7 +128,7 @@ echo '{ "baseBranch": "dev" }' |
 reach. The Connectors page changes them through `--set-connector` instead
 (#161), which reads `{ "tracker": <block> | null }` and/or `{ "secrets": {
 "runner": "doppler", "project": "…", "config": "…" } }` (or `dotenv` with its
-`file`, or `none`) and keeps the existing `secrets.withhold` (an edit that
+`file`, `1password` with its `vault` and `item`, or `none`) and keeps the existing `secrets.withhold` (an edit that
 sets `withhold` itself is refused); `null` removes
 the tracker block. It also takes `{ "slack": true | false }` and `{
 "discord": true | false }` (#165), which add or remove that name in
@@ -2759,7 +2759,9 @@ monitoring, deploys, CI, chat and notifications, secrets, code review — each
 `.ralph/config.json` and what this host holds, reusing the existing readers:
 the tracker credential under `~/.config/ralph/trackers/`, the secrets runner
 (a named secret is read only to learn that it exists), the Slack plugin's
-settings, and the `gh` and `doppler` sign-ins. `unknown` means a read failed,
+settings, and the `gh`, `doppler` and `op` sign-ins (`op whoami`, then `op
+vault list` when whoami says signed out, as the 1Password desktop app's
+integration does before a command has authorised the process). `unknown` means a read failed,
 never that the Connector is absent. A project with no secrets runner reads its
 token-backed Connectors as `unknown`: their tokens ride in the loops' own
 launch environment, which the dashboard cannot see. Its **Add connector**
@@ -2775,7 +2777,9 @@ switch-off keeps the token. Linear and Jira (#161) connect through the
 setup form's own tracker form (the credential stored on Connect), then open
 the config PR writing the `tracker` block (`POST /api/settings/connector`);
 Doppler connects through the host's `doppler login`, never a pasted token, and
-opens the PR writing the `secrets` runner. Their Disconnect opens the PR
+opens the PR writing the `secrets` runner; 1Password connects the same way
+through the host's `op` sign-in (`op whoami`, `op vault list`), the vault
+picked and the item typed, and opens the same PR. Their Disconnect opens the PR
 taking the block out, naming the card clicked (`from`) so a card the base
 branch has moved past is refused instead of taking out the new tracker or
 runner; for Linear and Jira the stored credential stays while the loops may
@@ -3385,6 +3389,46 @@ but the file stays readable by the loop's user, and `.ralph/config.json` names
 it: like Doppler's own fence, that is a tripwire, not a boundary. So do not
 put a name you would `withhold` in the file at all; `withhold` strips the
 environment, not the file. Keep the file outside the worktree.
+
+#### A 1Password item
+
+A project whose secrets live in 1Password names one item; each of its fields
+is one variable, the field's label the name:
+
+```json
+"secrets": { "runner": "1password", "vault": "acme-loops", "item": "acme-app", "withhold": ["ACME_ADMIN_TOKEN"] }
+```
+
+It reads through the host's own `op` sign-in (`op signin`, or the desktop
+app's CLI integration), the way Doppler uses `doppler login`: no token is
+ever configured, and the dashboard's 1Password card connects by asking `op
+whoami` and `op vault list`, then takes the vault picked and the item typed.
+`vault` and `item` are names (or ids) of letters, digits, spaces, `.`, `_`
+and `-`, with no leading or trailing space and no leading `-`, since they
+become `op://<vault>/<item>/<NAME>` and `op read` accepts nothing else in a
+segment; a vault or item whose name has other characters (`acme (prod)`) is
+given by its id. A whoami that says signed out while `op vault list`
+answers is the desktop app's integration, and connects with no account named. The preflight requires `op` on PATH, and
+`ralph.sh` exports `RALPH_SECRETS_VAULT` and `RALPH_SECRETS_ITEM`.
+
+Every child runs under `secrets/onepassword-run.sh <vault> <item> --`, which
+reads the item once (`bun secrets/onepassword.ts export`, i.e. `op item get
+--format json --reveal`), exports each field whose label is an environment
+variable name with the shell builtin and execs the command, as
+`dotenv-run.sh` does; `withhold` is stripped after it. A named secret a role
+reads (`secrets/read.ts`) is one `op read --no-newline
+op://<vault>/<item>/<NAME>`; a field inside a custom section, which that
+reference misses, is then looked for in the whole item as the export reads it.
+A field the item does not hold is absent, while a missing item or vault and a
+signed-out or locked `op` are unread, so the supervisor waits and says why. A Login's or Secure Note's built-in fields (`username`,
+`password`, `notesPlain`) are never exported nor read by name: only the
+item's custom fields are secrets. Every failed probe of the item waits (with the usual stall
+alert), never stops the loop, at startup too: a desktop app still locked after
+a reboot holds the loop until someone unlocks it.
+No session runs `op`, the exporter or the wrapper itself: the permission rails
+deny them by spelling (`op …`, `env op …`, `/usr/bin/op …`), and the executor
+also finds a refusing `op` ([executor-guard/bin/op](../executor-guard/bin/op))
+first on its PATH, so `env op` and shells cannot reach the host's sign-in.
 
 Migration generation is allowed; SQL execution and migration application remain
 human-owned. The executor receives `env -i` plus its explicit allowlist and no

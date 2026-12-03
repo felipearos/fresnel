@@ -26,8 +26,8 @@
  * secret that way. The one handed in by the secrets manager
  * (`RALPH_DISCORD_WEBHOOK_URL`) takes precedence over the stored one, as
  * Slack's bot token does: from the plugin's environment when it is there,
- * else, for `notify`, read through the loop's secrets runner (Doppler or a
- * dotenv file; `secrets/source.ts`), since plugins are not run under
+ * else, for `notify`, read through the loop's secrets runner (Doppler, a
+ * dotenv file or 1Password; `secrets/source.ts`), since plugins are not run under
  * `doppler run`. A secret that is absent or cannot be read keeps the stored
  * URL. The kinds and template still come from the store, so without a stored
  * record the plugin cannot post. The `status` hook never asks the manager.
@@ -112,7 +112,7 @@ export type ManagedSource = (runner: SecretsRunner, env: Env) => SecretSource;
  */
 async function managedUrl(env: Env, source: ManagedSource): Promise<string | null> {
   const runner = env.RALPH_NAMED_SECRETS_RUNNER || env.RALPH_SECRETS_RUNNER;
-  if (runner !== "doppler" && runner !== "dotenv") return null;
+  if (runner !== "doppler" && runner !== "dotenv" && runner !== "1password") return null;
   try {
     const read = await source(runner, env).read("RALPH_DISCORD_WEBHOOK_URL");
     return read.kind === "value" && read.value.trim() !== "" ? read.value.trim() : null;

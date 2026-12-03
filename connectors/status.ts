@@ -22,14 +22,16 @@ import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCE
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
 import { pipelineFromChecks } from "../ci/bk-log";
+import { onePasswordSource } from "../secrets/onepassword";
 import { dopplerSource, runProcess, secretSourceFor, type ProcessRunner, type SecretRead, type SecretSource, type SecretsRunner } from "../secrets/source";
 
 /** The token a Buildkite check's log is read with (`bk-log.ts`). */
 export const BUILDKITE_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
 
-/** Bounds on the subprocesses (`gh`, `doppler`, Slack's status hook): a hung one must not hang the report. */
+/** Bounds on the subprocesses (`gh`, `doppler`, `op`, Slack's status hook): a hung one must not hang the report. */
 export const GH_TIMEOUT_MS = 10_000;
 export const DOPPLER_TIMEOUT_MS = 10_000;
+export const OP_TIMEOUT_MS = 10_000;
 export const PLUGIN_TIMEOUT_MS = 10_000;
 
 /** What the Slack plugin's status line says: posting to a channel, missing settings, or no answer. */
@@ -177,13 +179,16 @@ export const defaultDeps: ConnectorsDeps = {
     return ran.ok ? parseDiscordStatus(ran.stdout) : { kind: "unread", why: ran.why };
   },
   readDotenvFile,
-  // Doppler is held to the same 10s as the CLI's other calls: its own default
-  // (30s) would outlast the dashboard's budget for the whole report, and one
-  // slow read would blank every row instead of reading as one unknown.
+  // Doppler and 1Password are held to the same 10s as the CLI's other calls:
+  // their own defaults would outlast the dashboard's budget for the whole
+  // report, and one slow read would blank every row instead of reading as one
+  // unknown.
   secretSource: (runner, env) =>
     runner === "doppler"
       ? dopplerSource({ project: env.RALPH_SECRETS_PROJECT ?? "", config: env.RALPH_SECRETS_CONFIG ?? "", timeoutMs: DOPPLER_TIMEOUT_MS })
-      : secretSourceFor(runner, env),
+      : runner === "1password"
+        ? onePasswordSource({ vault: env.RALPH_SECRETS_VAULT ?? "", item: env.RALPH_SECRETS_ITEM ?? "", timeoutMs: OP_TIMEOUT_MS })
+        : secretSourceFor(runner, env),
   run: runProcess,
   listWorkflows: (root) => readdirSync(join(root, ".github", "workflows")),
   readText: (path) => readFileSync(path, "utf8"),
@@ -242,6 +247,23 @@ export function dopplerWorkplace(stdout: string): string | null {
   }
 }
 
+/**
+ * The account `op whoami --format json` names: its `email`, with the sign-in
+ * address (`url`) when it gives one, or null when its JSON is not that shape.
+ */
+export function onePasswordAccount(stdout: string): string | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (typeof value !== "object" || value === null) return null;
+    const email = (value as { email?: unknown }).email;
+    if (typeof email !== "string" || email.trim() === "") return null;
+    const url = (value as { url?: unknown }).url;
+    return typeof url === "string" && url.trim() !== "" ? `${email.trim()} · ${url.trim()}` : email.trim();
+  } catch {
+    return null;
+  }
+}
+
 /** The environment a named-secret read sees, mapped from the config the way `ralph.sh` exports it. */
 function secretsEnv(config: ProjectConfig, root: string, env: Record<string, string | undefined>): Record<string, string | undefined> {
   const secrets = config.secrets;
@@ -250,6 +272,8 @@ function secretsEnv(config: ProjectConfig, root: string, env: Record<string, str
     RALPH_SECRETS_PROJECT: secrets.runner === "doppler" ? secrets.project : "",
     RALPH_SECRETS_CONFIG: secrets.runner === "doppler" ? secrets.config : "",
     RALPH_SECRETS_FILE: secrets.runner === "dotenv" ? resolve(root, secrets.file) : "",
+    RALPH_SECRETS_VAULT: secrets.runner === "1password" ? secrets.vault : "",
+    RALPH_SECRETS_ITEM: secrets.runner === "1password" ? secrets.item : "",
   };
 }
 
@@ -621,6 +645,33 @@ async function dopplerCheck(reads: Reads): Promise<Judgement> {
  */
 export const QODO_NO_STEP = "does not mention qodo-review.ts";
 
+async function onePasswordCheck(reads: Reads): Promise<Judgement> {
+  const secrets = reads.config.secrets;
+  if (secrets.runner !== "1password") return notChosen(`the project's secrets runner is ${secrets.runner}`);
+  // whoami (and, when it says signed out, the vault list): neither returns a secret value.
+  const me = await runBounded(reads.deps.run, ["op", "whoami", "--format", "json"], OP_TIMEOUT_MS);
+  if (!me.ok) {
+    // op says "You are not currently signed in" (or that the session expired)
+    // when nobody is signed in on this host; anything else is not fixed by
+    // signing in, so it stays unknown.
+    if (/not (currently )?signed in|signin|sign in|session expired|unauthori[sz]ed|authenticat/i.test(me.why)) {
+      // Through the desktop app's CLI integration whoami says "not signed
+      // in" until another command has authorised the process, while `op
+      // vault list` answers (names only, no secret value): a listing means
+      // op is signed in, under no account it names.
+      const vaults = await runBounded(reads.deps.run, ["op", "vault", "list", "--format", "json"], OP_TIMEOUT_MS);
+      if (vaults.ok) {
+        return { state: "connected", as: null, detail: `the project's secrets come from 1Password (${secrets.vault}/${secrets.item}) and op answers through the desktop app` };
+      }
+      return { state: "not-connected", as: null, detail: `1Password is not signed in on this host (${me.why})` };
+    }
+    return { state: "unknown", as: null, detail: `op whoami failed: ${me.why}` };
+  }
+  const account = onePasswordAccount(me.stdout);
+  if (account === null) return { state: "unknown", as: null, detail: "op whoami answered, but not with an account" };
+  return { state: "connected", as: account, detail: `the project's secrets come from 1Password (${secrets.vault}/${secrets.item}) and op is signed in` };
+}
+
 /**
  * Why a deploy connector is not chosen when the project has no active
  * verifier at all. Exported because the dashboard holds Add on exactly this
@@ -710,6 +761,8 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
       return dotenvCheck(reads);
     case "doppler-login":
       return dopplerCheck(reads);
+    case "op-signin":
+      return onePasswordCheck(reads);
     case "qodo-fragment":
       return qodoCheck(reads);
   }

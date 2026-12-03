@@ -597,6 +597,18 @@ case "$RALPH_SECRETS_RUNNER" in
     # has already refused a missing, unreadable, malformed or tracked file.
     RALPH_SECRETS_CMD=(bash "${RALPH_HOME}/secrets/dotenv-run.sh" "$RALPH_SECRETS_FILE" --)
     ;;
+  1password)
+    # One 1Password item holds the project's variables, a field per name
+    # (#166). `onepassword-run.sh` reads it through the host's own `op`
+    # sign-in and exports its fields the way `dotenv-run.sh` exports a file,
+    # so the withhold filter below runs after it exactly as after `doppler run`.
+    if ! command -v op >/dev/null 2>&1; then
+      echo "${LOOP_DISPLAY}: op is not on PATH, so an iteration would have no environment." >&2
+      echo "       Install the 1Password CLI, run op signin, and re-run." >&2
+      exit 1
+    fi
+    RALPH_SECRETS_CMD=(bash "${RALPH_HOME}/secrets/onepassword-run.sh" "$RALPH_SECRETS_VAULT" "$RALPH_SECRETS_ITEM" --)
+    ;;
   none) RALPH_SECRETS_CMD=() ;;
   *)
     echo "${LOOP_DISPLAY}: unsupported secrets runner '${RALPH_SECRETS_RUNNER}'." >&2
@@ -1370,6 +1382,11 @@ await_secrets_scope() {
           ;;
         *) dotenv_refused_at="" ;;
       esac
+      failure="unavailable"
+    elif [ "$RALPH_SECRETS_RUNNER" = "1password" ]; then
+      # The Doppler classifier does not know `op`'s words, and a signed-out or
+      # locked 1Password clears when the operator signs in again: every
+      # failure is a wait, with the alert below, never a stop (#166).
       failure="unavailable"
     else
       failure="$(bun "${RALPH_HOME}/loop/preflight.ts" --doppler-failure < "$probe_err" 2>/dev/null || true)"
@@ -2477,6 +2494,7 @@ for role_secret in "$@"; do
     secret_from=" from the secrets manager"
     [ "$RALPH_NAMED_SECRETS_RUNNER" = "doppler" ] && secret_from=" from Doppler"
     [ "$RALPH_NAMED_SECRETS_RUNNER" = "dotenv" ] && secret_from=" from ${RALPH_SECRETS_FILE}"
+    [ "$RALPH_NAMED_SECRETS_RUNNER" = "1password" ] && secret_from=" from 1Password ${RALPH_SECRETS_VAULT}/${RALPH_SECRETS_ITEM}"
     [ "$RALPH_NAMED_SECRETS_RUNNER" = "none" ] && secret_from=""
     say "${LOOP_DISPLAY}: warning — ${role_secret} could not be read${secret_from} (${secret_unread% }); it is read again before the next gate poll or iteration."
     RALPH_ROLE_SECRETS_UNREAD="${RALPH_ROLE_SECRETS_UNREAD:+${RALPH_ROLE_SECRETS_UNREAD} }${role_secret}"
@@ -2971,6 +2989,15 @@ EOF
       ;;
   esac
 done
+
+# 1Password has no startup scope check of its own (Doppler's is the
+# preflight's `doppler-scope`), and a desktop app still locked after a reboot
+# is the common way its read fails: wait on the per-turn probe first, so a
+# locked or signed-out `op` holds the start with an alert rather than stopping
+# the loop below (#166).
+if [ "$RALPH_SECRETS_RUNNER" = "1password" ]; then
+  await_secrets_scope
+fi
 
 # Fail before creating transcript pipelines; per-child checks below also cover
 # secret changes between iterations and recovery turns.

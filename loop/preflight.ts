@@ -467,11 +467,13 @@ const REQUIRED_TOOLS: { name: string; why: string; remedy: string }[] = [
 
 /**
  * Where a credential check says a secret should be set: the Doppler scope, the
- * configured dotenv file, or "" when the project has no secrets runner.
+ * configured dotenv file, the 1Password vault and item, or "" when the
+ * project has no secrets runner.
  */
 function secretsScope(config: ProjectConfig | null): string {
   if (config?.secrets.runner === "doppler") return ` in Doppler ${config.secrets.project}/${config.secrets.config}`;
   if (config?.secrets.runner === "dotenv") return ` in ${config.secrets.file}`;
+  if (config?.secrets.runner === "1password") return ` in 1Password ${config.secrets.vault}/${config.secrets.item}`;
   return "";
 }
 
@@ -484,6 +486,11 @@ const SECRETS_TOOLS: Record<string, { name: string; why: string; remedy: string 
     name: "doppler",
     why: "the iteration runs under `doppler run`",
     remedy: "install the Doppler CLI and re-run",
+  },
+  "1password": {
+    name: "op",
+    why: "the iteration runs under the 1Password CLI (secrets/onepassword-run.sh)",
+    remedy: "install the 1Password CLI (op), run op signin, and re-run",
   },
 };
 

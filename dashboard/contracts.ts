@@ -3188,8 +3188,13 @@ export interface SetupRecap {
   requiredChecks: string[];
   /** `github`, or the Linear team / Jira project the loops claim from. */
   tracker: { kind: "github" } | { kind: "linear" | "jira"; key: string };
-  /** `none`, the dotenv file, or the Doppler project/config. */
-  secrets: { runner: "none" } | { runner: "dotenv"; file: string } | { runner: "doppler"; project: string; config: string } | { runner: string };
+  /** `none`, the dotenv file, the Doppler project/config, or the 1Password vault/item. */
+  secrets:
+    | { runner: "none" }
+    | { runner: "dotenv"; file: string }
+    | { runner: "doppler"; project: string; config: string }
+    | { runner: "1password"; vault: string; item: string }
+    | { runner: string };
 }
 
 /** `GET /api/p/:project/setup/defaults`: a candidate config pre-filled from git, `gh` and `package.json`. */
@@ -3223,14 +3228,16 @@ export interface SetupDefaultsView {
 
 /**
  * `POST /api/p/:project/setup/secrets/test`: what the host's secrets manager
- * can see. Doppler is the one the harness runs today; it signs in with its own
- * CLI (`doppler login`), so the request carries no token.
+ * can see: Doppler, or 1Password. Each signs in with its own CLI (`doppler
+ * login`, `op signin`), so the request carries no token.
  */
-export interface SecretsConnectRequest {
-  runner: "doppler";
-  /** List this project's configs too. */
-  project?: string;
-}
+export type SecretsConnectRequest =
+  | {
+      runner: "doppler";
+      /** List this project's configs too. */
+      project?: string;
+    }
+  | { runner: "1password" };
 
 export type SecretsConnectReport =
   | {
@@ -3243,6 +3250,18 @@ export type SecretsConnectReport =
       configs?: string[];
       /** Why the named project's configs could not be read; the sign-in and project list still stand. */
       configsError?: string;
+    }
+  | {
+      ok: true;
+      runner: "1password";
+      /** Who `op whoami` says is signed in, with the account's URL when it names one. */
+      account: string;
+      /**
+       * The vaults `op vault list` shows that account, each by id and name;
+       * never an item or a value. The id is what the config takes for a vault
+       * whose name it refuses (`Acme (prod)`).
+       */
+      vaults: { id: string; name: string }[];
     }
   | { ok: false; reason: "missing" | "signed-out" | "unreachable"; message: string };
 
@@ -4012,8 +4031,13 @@ export const NOTHING_TO_CHANGE = "nothing to change";
 export type ConnectorConfigEdit =
   | { tracker: Record<string, unknown> }
   | { tracker: null; from?: "linear" | "jira" }
-  | { secrets: { runner: "doppler"; project: string; config: string } | { runner: "dotenv"; file: string } }
-  | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" }
+  | {
+      secrets:
+        | { runner: "doppler"; project: string; config: string }
+        | { runner: "dotenv"; file: string }
+        | { runner: "1password"; vault: string; item: string };
+    }
+  | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" | "1password" }
   | { slack: boolean }
   | { discord: boolean }
   | { qodo: boolean }

@@ -10,7 +10,7 @@ import { Ban, CheckCircle2, KeyRound, Ticket } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { SetupDefaultsView } from "../contracts";
-import { ConnectorTile, DopplerConnect, DotenvPicker, TrackerConnect } from "./connector-forms";
+import { ConnectorTile, DopplerConnect, DotenvPicker, OnePasswordConnect, TrackerConnect } from "./connector-forms";
 import { chooseSecrets, chooseTracker, SECRETS_CARDS, secretsChoice, TRACKER_CARDS, trackerChoice } from "./connector-cards-model";
 import { FormSection } from "./form-section";
 import type { SetupForm, TrackerDraft } from "./onboarding-model";
@@ -149,6 +149,17 @@ export function SecretsSlotSection({
                       edit({
                         ...(patch.project !== undefined ? { secretsProject: patch.project } : {}),
                         ...(patch.config !== undefined ? { secretsConfig: patch.config } : {}),
+                      })
+                    }
+                  />
+                )}
+                {on && card.choice === "1password" && (
+                  <OnePasswordConnect
+                    value={{ vault: form.secretsVault, item: form.secretsItem }}
+                    onChange={(patch) =>
+                      edit({
+                        ...(patch.vault !== undefined ? { secretsVault: patch.vault } : {}),
+                        ...(patch.item !== undefined ? { secretsItem: patch.item } : {}),
                       })
                     }
                   />

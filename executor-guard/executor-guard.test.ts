@@ -16,7 +16,7 @@
  * command it refused.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -290,6 +290,41 @@ describe("the shim on PATH", () => {
     const result = run("bun x vitest run");
     expect(result.stdout).toContain("vitest ran: run");
     expect(result.stderr).toMatch(/executor guard failed/);
+  });
+});
+
+describe("the refusing op on PATH (#166)", () => {
+  /**
+   * `op` runs under the host's 1Password sign-in. Behind the shims sits a fake
+   * `op` that leaves a marker when it runs, so a refusal proves the real one
+   * was never reached, whatever spelling looked it up on PATH.
+   */
+  function withFakeOp() {
+    const root = mkdtempSync(join(tmpdir(), "executor-guard-op-"));
+    roots.push(root);
+    const marker = join(root, "op-ran");
+    writeFileSync(join(root, "op"), `#!/usr/bin/env bash\ntouch "${marker}"\necho "op ran: $*"\n`);
+    chmodSync(join(root, "op"), 0o755);
+    const run = (args: string[]) =>
+      spawnSync(args[0]!, args.slice(1), {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, PATH: `${SHIMS}:${root}:${process.env.PATH ?? ""}` },
+      });
+    return { marker, run };
+  }
+
+  it.each([
+    ["env op", ["env", "op", "read", "op://v/i/f"]],
+    ["a shell", ["bash", "-c", "op whoami"]],
+  ])("refuses `op` reached through %s before the real one runs", (_how, args) => {
+    const { marker, run } = withFakeOp();
+    const result = run(args);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("1Password");
+    expect(result.stdout).not.toContain("op ran");
+    expect(existsSync(marker)).toBe(false);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, parseDiscordStatus, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type DiscordStatus, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, onePasswordAccount, parseDiscordStatus, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type DiscordStatus, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -23,6 +23,8 @@ interface Fakes {
   secrets?: Record<string, SecretRead>;
   gh?: RunResult | Error;
   doppler?: RunResult;
+  /** One answer for every op command, or one per argv. */
+  op?: RunResult | ((argv: string[]) => RunResult);
   workflows?: string[] | Error;
   fragment?: string;
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
@@ -39,11 +41,13 @@ interface Fakes {
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false });
 
-function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
+function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][]; sourceEnvs: Record<string, string | undefined>[] } {
   const calls: string[][] = [];
+  const sourceEnvs: Record<string, string | undefined>[] = [];
   const enoent = Object.assign(new Error("ENOENT: no such directory"), { code: "ENOENT" });
   return {
     calls,
+    sourceEnvs,
     loadConfig: () => {
       const value = fakes.config ?? config();
       if (value instanceof Error) throw value;
@@ -67,16 +71,23 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][] } {
       return discord;
     },
     readDotenvFile: () => fakes.dotenv ?? { kind: "missing" },
-    secretSource: () => ({
-      kind: "fake",
-      read: async (name) => fakes.secrets?.[name] ?? { kind: "absent" },
-    }),
+    secretSource: (_runner, env) => {
+      sourceEnvs.push(env);
+      return {
+        kind: "fake",
+        read: async (name) => fakes.secrets?.[name] ?? { kind: "absent" },
+      };
+    },
     run: async (argv) => {
       calls.push(argv);
       if (argv[0] === "gh") {
         const gh = fakes.gh ?? ok("acme-bot\n");
         if (gh instanceof Error) throw gh;
         return gh;
+      }
+      if (argv[0] === "op") {
+        if (typeof fakes.op === "function") return fakes.op(argv);
+        return fakes.op ?? { code: 1, stdout: "", stderr: "op: not found", timedOut: false };
       }
       return fakes.doppler ?? { code: 1, stdout: "", stderr: "doppler: not found", timedOut: false };
     },
@@ -134,7 +145,7 @@ describe("connectorStatuses", () => {
   it("marks every Connector unknown when the config cannot load", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ config: new Error("cannot read /srv/acme-app/.ralph/config.json (ENOENT)") }));
     const all = report.slots.flatMap((slot) => slot.connectors);
-    expect(all).toHaveLength(16);
+    expect(all).toHaveLength(17);
     for (const connector of all) expect(connector.state, connector.id).toBe("unknown");
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]).toContain("cannot read /srv/acme-app/.ralph/config.json");
@@ -642,6 +653,90 @@ describe("connectorStatuses", () => {
       expect(find(signedOut, "doppler").state).toBe("not-connected");
       const down = await connectorStatuses({ root: ROOT }, deps({ config: doppler, doppler: { code: null, stdout: "", stderr: "", timedOut: true } }));
       expect(find(down, "doppler").state).toBe("unknown");
+    });
+
+    const onePassword = config({ secrets: { runner: "1password", vault: "acme-vault", item: "acme-app", withhold: [] } });
+
+    it("leaves 1Password not chosen, without running op, unless the runner is 1password", async () => {
+      const fake = deps({ config: doppler });
+      const report = await connectorStatuses({ root: ROOT }, fake);
+      expect(find(report, "1password")).toMatchObject({ state: "not-connected", as: null, builtin: false });
+      expect(find(report, "1password").detail).toContain("not chosen: the project's secrets runner is doppler");
+      expect(fake.calls.filter((argv) => argv[0] === "op")).toEqual([]);
+    });
+
+    it("connects 1Password as the signed-in account, asking op only who is signed in", async () => {
+      const fake = deps({ config: onePassword, op: ok(JSON.stringify({ email: "ops@example.org", url: "acme.1password.com", user_uuid: "U1" })) });
+      const report = await connectorStatuses({ root: ROOT }, fake);
+      expect(find(report, "1password")).toMatchObject({ state: "connected", as: "ops@example.org · acme.1password.com" });
+      expect(find(report, "1password").detail).toBe("the project's secrets come from 1Password (acme-vault/acme-app) and op is signed in");
+      expect(fake.calls.filter((argv) => argv[0] === "op")).toEqual([["op", "whoami", "--format", "json"]]);
+      expect(find(report, "doppler").state).toBe("not-connected");
+    });
+
+    it("connects 1Password through the desktop app when whoami says signed out but the vault list answers", async () => {
+      const signedOut = { code: 1, stdout: "", stderr: "[ERROR] account is not signed in", timedOut: false };
+      const fake = deps({
+        config: onePassword,
+        op: (argv) => (argv[1] === "vault" ? ok(JSON.stringify([{ id: "v1", name: "acme-vault" }])) : signedOut),
+      });
+      const report = await connectorStatuses({ root: ROOT }, fake);
+      expect(find(report, "1password")).toMatchObject({ state: "connected", as: null });
+      expect(find(report, "1password").detail).toBe("the project's secrets come from 1Password (acme-vault/acme-app) and op answers through the desktop app");
+      expect(fake.calls.filter((argv) => argv[0] === "op")).toEqual([
+        ["op", "whoami", "--format", "json"],
+        ["op", "vault", "list", "--format", "json"],
+      ]);
+      // Both refused: still signed out, and nothing else is asked.
+      const neither = deps({ config: onePassword, op: signedOut });
+      expect(find(await connectorStatuses({ root: ROOT }, neither), "1password").state).toBe("not-connected");
+      expect(neither.calls.filter((argv) => argv[0] === "op")).toEqual([
+        ["op", "whoami", "--format", "json"],
+        ["op", "vault", "list", "--format", "json"],
+      ]);
+    });
+
+    it("reads a signed-out op as not connected, any other failure and bad JSON as unknown", async () => {
+      const signedOut = await connectorStatuses(
+        { root: ROOT },
+        deps({ config: onePassword, op: { code: 1, stdout: "", stderr: "[ERROR] You are not currently signed in. Please run `op signin --help` for instructions", timedOut: false } }),
+      );
+      expect(find(signedOut, "1password").state).toBe("not-connected");
+      expect(find(signedOut, "1password").detail).toContain("1Password is not signed in on this host (");
+      const expired = await connectorStatuses({ root: ROOT }, deps({ config: onePassword, op: { code: 1, stdout: "", stderr: "[ERROR] session expired", timedOut: false } }));
+      expect(find(expired, "1password").state).toBe("not-connected");
+      const locked = await connectorStatuses({ root: ROOT }, deps({ config: onePassword, op: { code: 1, stdout: "", stderr: "[ERROR] account is not signed in", timedOut: false } }));
+      expect(find(locked, "1password").state).toBe("not-connected");
+      const down = await connectorStatuses({ root: ROOT }, deps({ config: onePassword, op: { code: null, stdout: "", stderr: "", timedOut: true } }));
+      expect(find(down, "1password").state).toBe("unknown");
+      expect(find(down, "1password").detail).toContain("op whoami failed: op did not answer within");
+      const missing = await connectorStatuses({ root: ROOT }, deps({ config: onePassword }));
+      expect(find(missing, "1password").state).toBe("unknown");
+      const garbled = await connectorStatuses({ root: ROOT }, deps({ config: onePassword, op: ok("not json") }));
+      expect(find(garbled, "1password")).toMatchObject({ state: "unknown", as: null });
+    });
+
+    it("hands the secret source the 1Password vault and item, and empty ones for any other runner", async () => {
+      const fake = deps({ config: onePassword, op: ok(JSON.stringify({ email: "ops@example.org" })) });
+      await connectorStatuses({ root: ROOT }, fake);
+      expect(fake.sourceEnvs[0]).toMatchObject({ RALPH_SECRETS_VAULT: "acme-vault", RALPH_SECRETS_ITEM: "acme-app", RALPH_SECRETS_PROJECT: "" });
+      const other = deps({ config: doppler });
+      await connectorStatuses({ root: ROOT }, other);
+      expect(other.sourceEnvs[0]).toMatchObject({ RALPH_SECRETS_VAULT: "", RALPH_SECRETS_ITEM: "" });
+    });
+  });
+
+  describe("onePasswordAccount", () => {
+    it("names the email, with the sign-in address when op gives one", () => {
+      expect(onePasswordAccount(JSON.stringify({ email: "ops@example.org" }))).toBe("ops@example.org");
+      expect(onePasswordAccount(JSON.stringify({ email: "ops@example.org", url: "https://acme.1password.com" }))).toBe("ops@example.org · https://acme.1password.com");
+    });
+
+    it("is null when the JSON is not an account", () => {
+      expect(onePasswordAccount("not json")).toBeNull();
+      expect(onePasswordAccount("null")).toBeNull();
+      expect(onePasswordAccount(JSON.stringify({ email: "" }))).toBeNull();
+      expect(onePasswordAccount(JSON.stringify({ url: "acme.1password.com" }))).toBeNull();
     });
   });
 

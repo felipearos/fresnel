@@ -146,13 +146,13 @@ repository, the Claude Code CLI (or Codex) signed in, and a project worktree.
    `bun ~/ralph/dashboard/server.ts` (http://127.0.0.1:8791).
 
 [`docs/operations.md`](docs/operations.md#per-project-setup) covers every
-config field, secrets (Doppler or a dotenv file), required checks, and
+config field, secrets (Doppler, 1Password or a dotenv file), required checks, and
 recovery. [`docs/adding-an-agent.md`](docs/adding-an-agent.md) walks through adding a
 loop in any role.
 
 Optional services, each needing its own account: Buildkite or GitHub Actions
 (CI logs), Sentry (sentinel, verifier) or PostHog (sentinel), Linear or Jira (tracker), Slack
-(clerk), Qodo (PR review as a merge condition), Doppler (secrets).
+(clerk), Qodo (PR review as a merge condition), Doppler or 1Password (secrets).
 
 ## Where human judgment stays
 

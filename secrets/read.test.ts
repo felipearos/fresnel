@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { FIXTURE_VALUE, writeFakeDoppler } from "./doppler-fixture";
+import { writeFakeOp } from "./onepassword-fixture";
 import { defaultReadDeps, main, type ReadDeps } from "./read";
 import type { StoredTokenReading } from "../connectors/store";
 import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV } from "../sentinel/credentials";
@@ -68,6 +69,17 @@ describe("bun secrets/read.ts", () => {
     writeFileSync(file, 'API_TOKEN="tok_file"\n');
     const env = { RALPH_NAMED_SECRETS_RUNNER: "dotenv", RALPH_SECRETS_FILE: file, API_TOKEN: "tok_env" };
     expect(readSecret(["API_TOKEN"], env)).toMatchObject({ status: 0, stdout: "tok_file" });
+    expect(readSecret(["NOT_THERE"], env)).toMatchObject({ status: 3, stdout: "" });
+  });
+
+  it("reads the configured 1Password item through op under the 1password runner", () => {
+    const env = {
+      PATH: `${writeFakeOp(scratchDir("ralph-read-op-"))}:${process.env.PATH ?? ""}`,
+      RALPH_NAMED_SECRETS_RUNNER: "1password",
+      RALPH_SECRETS_VAULT: "acme-vault",
+      RALPH_SECRETS_ITEM: "acme-item",
+    };
+    expect(readSecret(["STORED"], env)).toMatchObject({ status: 0, stdout: FIXTURE_VALUE });
     expect(readSecret(["NOT_THERE"], env)).toMatchObject({ status: 3, stdout: "" });
   });
 

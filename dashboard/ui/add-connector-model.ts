@@ -76,7 +76,7 @@ export const NOT_ADDABLE = "Not addable from here yet";
  * PR writes the tracker or secrets block, and for Linear and Jira the
  * credential is stored on this host by the same Connect setup uses.
  */
-export const CONFIG_CONNECTOR_IDS = ["linear", "jira", "doppler"] as const;
+export const CONFIG_CONNECTOR_IDS = ["linear", "jira", "doppler", "1password"] as const;
 
 export type ConfigConnectorId = (typeof CONFIG_CONNECTOR_IDS)[number];
 
@@ -439,6 +439,13 @@ export function dopplerConnectBody(scope: { project: string; config: string }): 
   return { secrets: { runner: "doppler", project, config } };
 }
 
+/** The connector route's body that opens the setup PR running the loops under 1Password; null while the vault or item is blank. */
+export function onePasswordConnectBody(vault: string, item: string): { secrets: { runner: "1password"; vault: string; item: string } } | null {
+  const scope = { vault: vault.trim(), item: item.trim() };
+  if (scope.vault === "" || scope.item === "") return null;
+  return { secrets: { runner: "1password", ...scope } };
+}
+
 /**
  * The bodies that open the PR taking the tracker or the secrets runner back
  * out. Each names the card clicked in `from`, so the server refuses a stale
@@ -447,6 +454,7 @@ export function dopplerConnectBody(scope: { project: string; config: string }): 
  */
 export const trackerDisconnectBody = (from: "linear" | "jira") => ({ tracker: null, from }) as const;
 export const dopplerDisconnectBody = () => ({ secrets: { runner: "none" }, from: "doppler" }) as const;
+export const onePasswordDisconnectBody = () => ({ secrets: { runner: "none" }, from: "1password" }) as const;
 
 const STORED = "Token stored on this host. ";
 
@@ -744,6 +752,22 @@ export function qodoDisconnectNotice(result: ProposeProjectResult | null, failur
  */
 export const GITHUB_ACTIONS_LOGOUT = "GitHub Actions stores nothing here: disconnect it with gh auth logout on this host";
 export const GITHUB_ACTIONS_DISCONNECT_NOTICE: SaveNotice = { tone: "warn", text: GITHUB_ACTIONS_LOGOUT };
+
+/** What a 1Password disconnect says: the PR alone, there is no token. */
+export function onePasswordDisconnectNotice(result: ProposeProjectResult | null, failure: string | null = null): SaveNotice {
+  if (result === null) return { tone: "bad", text: `The PR taking 1Password out could not be opened: ${failure ?? "the server answered nothing"}` };
+  switch (result.outcome) {
+    case "proposed":
+      return { tone: "warn", text: "Opened the PR taking 1Password out: the loops stop running under it once it merges and they restart.", url: result.pr.url };
+    case "reused":
+      return { tone: "warn", text: "The PR taking 1Password out is already open: the loops stop running under it once it merges and they restart.", url: result.pr.url };
+    case "refused":
+      if (result.why.startsWith(NOTHING_TO_CHANGE)) return { tone: "good", text: "1Password is already out of the project config." };
+      return { tone: "bad", text: `The PR taking 1Password out was refused: ${result.why}` };
+    case "pr-failed":
+      return { tone: "warn", text: `The branch may be pushed, but the PR taking 1Password out was not opened: ${result.why}` };
+  }
+}
 
 /* ------------------------------------------------------ create with agent */
 

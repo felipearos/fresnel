@@ -103,7 +103,7 @@ describe("validating .ralph/config.json", () => {
       validateProjectConfig({ ...LOGGD, secrets: { runner: "none", project: "p", withhold: [] } }),
     ).toContain("unknown key 'secrets.project' for runner 'none'");
     expect(validateProjectConfig({ ...LOGGD, secrets: { ...LOGGD.secrets, runner: "vault" } })).toContain(
-      "'secrets.runner' must be 'doppler', 'dotenv' or 'none'",
+      "'secrets.runner' must be 'doppler', 'dotenv', '1password' or 'none'",
     );
   });
 
@@ -116,6 +116,24 @@ describe("validating .ralph/config.json", () => {
     expect(dotenv({ file: "a\nb" })).toContain("'secrets.file' must be the path of the dotenv file");
     expect(dotenv({ file: "a\0b" })).toContain("'secrets.file' must be the path of the dotenv file");
     expect(dotenv({ file: "x.env", project: "p" })).toContain("unknown key 'secrets.project' for runner 'dotenv'");
+  });
+
+  it("accepts a 1password runner naming its vault and item, and refuses a name that cannot be one op:// segment", () => {
+    const onePassword = (secrets: object) =>
+      validateProjectConfig({ ...LOGGD, secrets: { runner: "1password", vault: "Acme Vault", item: "acme secrets", withhold: [], ...secrets } });
+    expect(onePassword({})).toEqual([]);
+    for (const good of ["Acme Loops", "acme-app.v2", "kz3l4abcdxyz7", "acme_ops"]) {
+      expect(onePassword({ vault: good, item: good })).toEqual([]);
+    }
+    // `op read` takes only letters, digits, spaces, `.`, `_` and `-` in a
+    // segment, and a leading `-` would be a flag to `op`.
+    for (const bad of [undefined, "", "   ", "a/b", "a?b", "a#b", "a\nb", "a\0b", "a\tb", "a\u007fb", " lead", "trail ", "acme (prod)", "a:b", "-prod"]) {
+      expect(onePassword({ vault: bad })).toContain("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')");
+      expect(onePassword({ item: bad })).toContain("'secrets.item' must be a 1Password item name or id (letters, digits, spaces, '.', '_' and '-')");
+    }
+    expect(onePassword({ vault: 7 })).toContain("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')");
+    expect(onePassword({ project: "p" })).toContain("unknown key 'secrets.project' for runner '1password'");
+    expect(onePassword({ file: "x.env" })).toContain("unknown key 'secrets.file' for runner '1password'");
   });
 
   it("refuses withheld names that are not environment variable names", () => {
@@ -521,6 +539,18 @@ describe("the exports ralph.sh evals", () => {
     expect(file(LOGGD.secrets)).toBe("");
   });
 
+  it("exports the 1Password vault and item, and empty ones for any other runner", () => {
+    const scope = (secrets: object) =>
+      evalIn(
+        exportLines(parseProjectConfig(JSON.stringify({ ...LOGGD, secrets })), "/work/acme", "acme"),
+        'printf "%s|%s|%s" "$RALPH_SECRETS_RUNNER" "$RALPH_SECRETS_VAULT" "$RALPH_SECRETS_ITEM"',
+      );
+    expect(scope({ runner: "1password", vault: "Acme Vault", item: "acme app.v2 secrets", withhold: [] })).toBe("1password|Acme Vault|acme app.v2 secrets");
+    expect(scope({ runner: "dotenv", file: "x.env", withhold: [] })).toBe("dotenv||");
+    expect(scope({ runner: "none", withhold: [] })).toBe("none||");
+    expect(scope(LOGGD.secrets)).toBe("doppler||");
+  });
+
   it("round-trips the withhold list, envCheck argv and check names through bash", () => {
     const lines = exportLines(parseProjectConfig(JSON.stringify(LOGGD)), "/work/loggd");
     expect(
@@ -721,6 +751,8 @@ describe("the exports ralph.sh evals", () => {
       "RALPH_SECRETS_PROJECT",
       "RALPH_SECRETS_CONFIG",
       "RALPH_SECRETS_FILE",
+      "RALPH_SECRETS_VAULT",
+      "RALPH_SECRETS_ITEM",
       "RALPH_WITHHELD_SECRETS",
       "RALPH_REFUSE_FILES",
       "RALPH_ENV_CHECK",
@@ -1306,6 +1338,12 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   it("editConnectors switches doppler to none, keeping withhold and dropping project and config", () => {
     const edited = JSON.parse(editConnectors(loggdText, { secrets: { runner: "none" } }));
     expect(edited.secrets).toEqual({ runner: "none", withhold: LOGGD.secrets.withhold });
+    expect({ ...edited, secrets: LOGGD.secrets }).toEqual(LOGGD);
+  });
+
+  it("editConnectors switches doppler to 1password, keeping withhold and dropping project and config", () => {
+    const edited = JSON.parse(editConnectors(loggdText, { secrets: { runner: "1password", vault: "Acme Vault", item: "acme-secrets" } }));
+    expect(edited.secrets).toEqual({ runner: "1password", vault: "Acme Vault", item: "acme-secrets", withhold: LOGGD.secrets.withhold });
     expect({ ...edited, secrets: LOGGD.secrets }).toEqual(LOGGD);
   });
 

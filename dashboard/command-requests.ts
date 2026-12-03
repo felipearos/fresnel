@@ -757,7 +757,23 @@ export const parseProjectEdit = (raw: unknown): ProjectEdit => {
 };
 
 /** A secrets runner's own keys, as `project-config` reads them; `withhold` is carried over there, never sent. */
-const SECRETS_RUNNER_KEYS: Record<string, readonly string[]> = { doppler: ["project", "config"], dotenv: ["file"], none: [] };
+const SECRETS_RUNNER_KEYS: Record<string, readonly string[]> = {
+  doppler: ["project", "config"],
+  dotenv: ["file"],
+  "1password": ["vault", "item"],
+  none: [],
+};
+
+/**
+ * A 1Password vault or item name that `op read` takes as one segment of an
+ * `op://<vault>/<item>/<NAME>` reference: non-empty, only letters, digits,
+ * spaces, `.`, `_` and `-`, no leading or trailing space, no leading `-` (a
+ * flag to `op`); a name with other characters is given by its id. The
+ * harness's own rule (`isOnePasswordName` in `loop/project-config.ts`),
+ * copied because the dashboard never imports ralph TypeScript.
+ */
+const isOnePasswordName = (value: string): boolean =>
+  /^[A-Za-z0-9._ -]+$/.test(value) && value.trim() === value && !value.startsWith("-");
 
 /**
  * The shape of a Connectors edit (`POST /api/settings/connector`, #161), and
@@ -807,7 +823,7 @@ export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
   const secrets = raw.secrets;
   const runner = isObject(secrets) ? secrets.runner : undefined;
   if (!isObject(secrets) || typeof runner !== "string" || !Object.hasOwn(SECRETS_RUNNER_KEYS, runner)) {
-    throw invalid("'secrets' must be an object whose 'runner' is 'doppler', 'dotenv' or 'none'");
+    throw invalid("'secrets' must be an object whose 'runner' is 'doppler', 'dotenv', '1password' or 'none'");
   }
   const own = SECRETS_RUNNER_KEYS[runner]!;
   const extra = Object.keys(secrets).filter((key) => key !== "runner" && !own.includes(key));
@@ -818,8 +834,16 @@ export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
   if (runner !== "none" && from !== undefined) throw invalid("'from' goes only with a disconnect: 'tracker: null' or 'secrets.runner: none'");
   if (runner === "doppler") return { secrets: { runner, project: secrets.project as string, config: secrets.config as string } };
   if (runner === "dotenv") return { secrets: { runner, file: secrets.file as string } };
+  if (runner === "1password") {
+    for (const key of own) {
+      if (!isOnePasswordName(secrets[key] as string)) throw invalid(`'secrets.${key}' must be a 1Password ${key} name or id (letters, digits, spaces, '.', '_' and '-')`);
+    }
+    return { secrets: { runner, vault: secrets.vault as string, item: secrets.item as string } };
+  }
   if (from === undefined) return { secrets: { runner: "none" } };
-  if (from !== "doppler" && from !== "dotenv") throw invalid("'from' with 'secrets.runner: none' must be 'doppler' or 'dotenv'");
+  if (from !== "doppler" && from !== "dotenv" && from !== "1password") {
+    throw invalid("'from' with 'secrets.runner: none' must be 'doppler', 'dotenv' or '1password'");
+  }
   return { secrets: { runner: "none" }, from };
 };
 

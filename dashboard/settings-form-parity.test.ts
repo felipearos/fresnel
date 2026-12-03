@@ -13,11 +13,14 @@ import {
   WORKTREE_SETUP_EDIT_KEYS,
   WORKTREE_SETUP_MAX_SECONDS,
   parseProjectConfig,
+  validateProjectConfig,
 } from "../loop/project-config";
 import { gateNameProblems } from "./agents";
 import { SETUP_DEFAULT_TIMEOUT_SECONDS } from "./agents-adapter";
 import { PROJECT_EDIT_KEYS as ROUTE_EDIT_KEYS } from "./agents-routes";
+import { parseConnectorEdit } from "./command-requests";
 import { checkWorktreesFolder } from "./projects";
+import { isOnePasswordName, vaultOptions } from "./ui/onboarding-model";
 import {
   RESERVED_GATE_NAMES as FORM_RESERVED_GATE_NAMES,
   gateListProblems,
@@ -328,5 +331,59 @@ describe("the Gates edit's other copies match their originals", () => {
   ];
   it.each(LISTS)("the form and the server name %s alike", (_label, gates) => {
     expect(gateListProblems(gates)).toEqual(gateNameProblems(gates));
+  });
+});
+
+/**
+ * The 1Password vault picker (#166) is shared by setup and the Add connector
+ * modal, and copies the harness's `isOnePasswordName`. A vault `op vault list`
+ * shows must be offered as a value the config takes: by name when the rule
+ * accepts it, by id otherwise, so a name like `Acme (prod)` is never a dead
+ * end between the picker and validation.
+ */
+describe("the 1Password vault picker offers only vaults the config accepts", () => {
+  const LISTED = [
+    { id: "q7l2xkz4vault0000000000001", name: "Widget" },
+    { id: "q7l2xkz4vault0000000000002", name: "Acme (prod)" },
+    { id: "q7l2xkz4vault0000000000003", name: "Bob's vault" },
+    { id: "q7l2xkz4vault0000000000004", name: "-leading" },
+  ];
+  const configProblems = (vault: string): string[] =>
+    validateProjectConfig({ ...FIXTURE, secrets: { runner: "1password", vault, item: "acme-app", withhold: [] } }).filter((problem) =>
+      problem.includes("secrets."),
+    );
+
+  it("offers a vault by id when its name has a parenthesis or an apostrophe, labelled with the name", () => {
+    expect(vaultOptions(LISTED, "")).toEqual([
+      { value: "Widget", label: "Widget" },
+      { value: "q7l2xkz4vault0000000000002", label: "Acme (prod) (by id)" },
+      { value: "q7l2xkz4vault0000000000003", label: "Bob's vault (by id)" },
+      { value: "q7l2xkz4vault0000000000004", label: "-leading (by id)" },
+    ]);
+  });
+
+  it("every offered value validates, through setup's config check and the Add connector edit", () => {
+    for (const { value } of vaultOptions(LISTED, "")) {
+      expect(configProblems(value)).toEqual([]);
+      expect(parseConnectorEdit({ secrets: { runner: "1password", vault: value, item: "acme-app" } })).toEqual({
+        secrets: { runner: "1password", vault: value, item: "acme-app" },
+      });
+    }
+    // The names the picker swapped for ids are exactly the ones the config refuses.
+    expect(configProblems("Acme (prod)")).not.toEqual([]);
+    expect(configProblems("Bob's vault")).not.toEqual([]);
+  });
+
+  it("keeps a configured vault this sign-in does not list, matched by id or by name", () => {
+    expect(vaultOptions(LISTED, "q7l2xkz4vault0000000000002").map(({ value }) => value)).not.toContain("Acme (prod)");
+    expect(vaultOptions(LISTED, "q7l2xkz4vault0000000000002")).toHaveLength(LISTED.length);
+    expect(vaultOptions(LISTED, "Widget")).toHaveLength(LISTED.length);
+    expect(vaultOptions(LISTED, "Ops")[0]).toEqual({ value: "Ops", label: "Ops" });
+  });
+
+  it("copies the harness's name rule", () => {
+    for (const name of ["Widget", "acme env", "a.b_c-d", "Acme (prod)", "Bob's", "-x", " lead", "trail ", "", "a/b"]) {
+      expect(isOnePasswordName(name)).toBe(configProblems(name).length === 0);
+    }
   });
 });

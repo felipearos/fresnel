@@ -1921,7 +1921,7 @@ function trackerUnchanged(edit: Record<string, unknown> | null, base: Record<str
   return canonicalJson(resolvedTracker(merged)) === canonicalJson(base);
 }
 
-const CONNECTOR_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira", doppler: "Doppler", dotenv: "dotenv" };
+const CONNECTOR_NAMES: Record<string, string> = { linear: "Linear", jira: "Jira", doppler: "Doppler", dotenv: "dotenv", "1password": "1Password" };
 const connectorName = (id: string): string => CONNECTOR_NAMES[id] ?? id;
 
 /** The tracker, secrets manager or switch a connector edit names, in a PR title's words. */
@@ -1936,7 +1936,7 @@ function connectorWords(edit: ConnectorConfigEdit): string {
     return `issue tracker → ${name}`;
   }
   const runner = edit.secrets.runner;
-  return `secrets → ${runner === "doppler" ? "Doppler" : runner}`;
+  return `secrets → ${runner === "doppler" || runner === "1password" ? connectorName(runner) : runner}`;
 }
 
 /**
@@ -2014,7 +2014,7 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
   // (not as nothing-to-change, which would free a tracker credential).
   if (from !== undefined && ("tracker" in edit || "secrets" in edit)) {
     const current = "tracker" in edit ? base.value.tracker?.kind : base.value.secrets?.runner;
-    const rivals: readonly string[] = "tracker" in edit ? ["linear", "jira"] : ["doppler", "dotenv"];
+    const rivals: readonly string[] = "tracker" in edit ? ["linear", "jira"] : ["doppler", "dotenv", "1password"];
     if (typeof current === "string" && current !== from && rivals.includes(current)) {
       return refused(`${base.value.baseBranch} now reads ${connectorName(current)}, not ${connectorName(from)}: reload the Connectors page`);
     }

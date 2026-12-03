@@ -1,9 +1,9 @@
 /**
  * The one seam every named secret a loop reads goes through
  * (felipearos/ralph#759): Doppler, a dotenv file on the host (`dotenv.ts`,
- * felipearos/software-factory#49), the plain environment when the project
- * runs no secrets manager, and whatever manager comes next
- * (Infisical, 1Password, a host file) as one more `SecretSource`. The
+ * felipearos/software-factory#49), one 1Password item (`onepassword.ts`), the
+ * plain environment when the project runs no secrets manager, and whatever
+ * manager comes next (Infisical, a host file) as one more `SecretSource`. The
  * supervisor's re-read of an unread secret is written against this interface,
  * so a new source gets it without touching `ralph.sh`.
  *
@@ -14,6 +14,7 @@
 import { spawn } from "node:child_process";
 
 import { dotenvSource } from "./dotenv";
+import { onePasswordSource } from "./onepassword";
 
 /**
  * What one read of a named secret came back with.
@@ -32,16 +33,17 @@ export type SecretRead =
   | { kind: "unread"; why: string };
 
 export interface SecretSource {
-  /** Which manager answers: "doppler", "dotenv", "environment", "fake". */
+  /** Which manager answers: "doppler", "dotenv", "1password", "environment", "fake". */
   readonly kind: string;
   read(name: string): Promise<SecretRead>;
 }
 
 /**
  * The runners `ralph.sh` knows: Doppler, a dotenv file (its path in
- * `RALPH_SECRETS_FILE`), and none, which reads the environment.
+ * `RALPH_SECRETS_FILE`), one 1Password item (`RALPH_SECRETS_VAULT` and
+ * `RALPH_SECRETS_ITEM`), and none, which reads the environment.
  */
-export type SecretsRunner = "doppler" | "dotenv" | "none";
+export type SecretsRunner = "doppler" | "dotenv" | "1password" | "none";
 
 /** What a finished (or abandoned) child process left behind. */
 export interface RunResult {
@@ -200,5 +202,10 @@ export function secretSourceFor(
   // An unset path reads as a missing file, so every read answers unread and
   // the supervisor waits, rather than quietly finding nothing.
   if (runner === "dotenv") return dotenvSource(env.RALPH_SECRETS_FILE ?? "");
+  // An unset vault or item makes `op` answer "isn't a vault/item", which reads
+  // as unread: the supervisor waits and says why.
+  if (runner === "1password") {
+    return onePasswordSource({ vault: env.RALPH_SECRETS_VAULT ?? "", item: env.RALPH_SECRETS_ITEM ?? "" });
+  }
   return environmentSource(env);
 }

@@ -17,7 +17,9 @@
  * `check-ignore` of the setup files and of the root's dotenv files, `show`
  * of the setup branch's config, `gh pr view` of the setup PR's checks, the
  * harness's `project-config --json`, Doppler's `me`, `projects` and
- * `configs` (the CLI's own sign-in; no token passes through here), and the
+ * `configs` (the CLI's own sign-in; no token passes through here), the
+ * 1Password CLI's `op whoami` and `op vault list` (its own sign-in too; never
+ * an item or a value), and the
  * host's folder dialog (`zenity`, or `osascript` on macOS), which only prints
  * the folder chosen.
  * Writes, each onto something the dashboard creates: `gh repo clone` into a
@@ -169,6 +171,16 @@ export const ONBOARDING_SURFACE = {
     configs: (project: string): string[] => ["configs", "--project", project, "--json"],
   },
   /**
+   * The Secrets connector's reads of the host's 1Password CLI, which signs in
+   * with `op signin`: who it is signed in as and the vaults it can see. Never
+   * an item, a field or a value.
+   */
+  onepassword: {
+    command: "op",
+    whoami: ["whoami", "--format", "json"],
+    vaults: ["vault", "list", "--format", "json"],
+  },
+  /**
    * The Tracker connector's two harness calls (#338). The request, token
    * included, goes on stdin; argv carries no secret.
    */
@@ -212,6 +224,11 @@ export interface OnboardingAdapter {
    * could not be run or did not answer in time (the executor's timeout).
    */
   doppler(args: readonly string[]): Promise<ExecResult>;
+  /**
+   * `op <args>`, run from the host's home. A null status is a CLI that could
+   * not be run or did not answer in time (the executor's timeout).
+   */
+  onepassword(args: readonly string[]): Promise<ExecResult>;
   /** The host's folder dialog opened at `home`, and what the operator did with it. */
   pickFolder(): Promise<FolderPick>;
 }
@@ -277,6 +294,7 @@ export function createOnboardingAdapter(config: OnboardingAdapterConfig): Onboar
         input,
       }),
     doppler: (args) => exec(invocation(ONBOARDING_SURFACE.doppler.command, home, args)),
+    onepassword: (args) => exec(invocation(ONBOARDING_SURFACE.onepassword.command, home, args)),
     pickFolder: async () => {
       const platform = config.platform ?? process.platform;
       const picker = platform === "linux" || platform === "darwin" ? ONBOARDING_SURFACE.folderPicker[platform] : null;
@@ -582,7 +600,9 @@ export function parseSetupRecap(text: string): SetupRecap | null {
         ? { runner, file: str(secrets.file) }
         : runner === "doppler"
           ? { runner, project: str(secrets.project), config: str(secrets.config) }
-          : { runner },
+          : runner === "1password"
+            ? { runner, vault: str(secrets.vault), item: str(secrets.item) }
+            : { runner },
   };
 }
 
@@ -592,6 +612,43 @@ export function parseDopplerMe(stdout: string): string | null {
     const value: unknown = JSON.parse(stdout);
     if (!isRecord(value)) return null;
     return isRecord(value.workplace) && typeof value.workplace.name === "string" ? value.workplace.name : "";
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Who `op whoami --format json` says is signed in: the `email`, with
+ * ` · <url>` when it names the account's URL; null when it names no one or
+ * is not JSON. The same reading as the harness's connector status, kept here
+ * because the dashboard never imports ralph TypeScript.
+ */
+export function parseOpWhoami(stdout: string): string | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (!isRecord(value) || typeof value.email !== "string" || value.email.trim() === "") return null;
+    const email = value.email.trim();
+    const url = typeof value.url === "string" ? value.url.trim() : "";
+    return url === "" ? email : `${email} · ${url}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The vaults `op vault list --format json` lists, each by id and name (an
+ * entry without both skipped), or null when it is not a JSON list. The id is
+ * kept because a vault whose name the config rule refuses is configured by it.
+ */
+export function parseOpVaults(stdout: string): { id: string; name: string }[] | null {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (!Array.isArray(value)) return null;
+    return value.flatMap((entry) =>
+      isRecord(entry) && typeof entry.id === "string" && entry.id !== "" && typeof entry.name === "string" && entry.name !== ""
+        ? [{ id: entry.id, name: entry.name }]
+        : [],
+    );
   } catch {
     return null;
   }

@@ -6,11 +6,11 @@
  * connected Sentry card disconnects the same two ways back. PostHog (#163),
  * the sentinel's other error reporter, connects and disconnects the same way.
  *
- * Linear, Jira and Doppler (#161) connect through the same cards and forms
- * project setup draws (`connector-forms.tsx`): Linear and Jira store their
- * credential on Connect, then open the setup PR writing the tracker block;
- * Doppler opens the PR writing the secrets runner. Their Disconnect opens the
- * PR taking the block back out; for Linear and Jira the stored credential
+ * Linear, Jira, Doppler (#161) and 1Password (#166) connect through the same
+ * cards and forms project setup draws (`connector-forms.tsx`): Linear and Jira
+ * store their credential on Connect, then open the setup PR writing the
+ * tracker block; Doppler and 1Password open the PR writing the secrets runner.
+ * Their Disconnect opens the PR taking the block back out; for Linear and Jira the stored credential
  * stays while the loops may still read it, and is removed by a Disconnect
  * once the base branch reads no Linear or Jira tracker.
  *
@@ -92,6 +92,9 @@ import {
   configNotice,
   dopplerConnectBody,
   dopplerDisconnectNotice,
+  onePasswordConnectBody,
+  onePasswordDisconnectBody,
+  onePasswordDisconnectNotice,
   trackerConnectBody,
   trackerCredentialFree,
   trackerDisconnectNotice,
@@ -120,7 +123,7 @@ import {
 } from "./add-connector-model";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
-import { ConnectorTile, DopplerConnect, TrackerConnect, type DopplerScope } from "./connector-forms";
+import { ConnectorTile, DopplerConnect, OnePasswordConnect, TrackerConnect, type DopplerScope, type OnePasswordScope } from "./connector-forms";
 import { ConnectorMark } from "./connector-marks";
 import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
 import type { SaveNotice } from "./rules-save-model";
@@ -568,6 +571,51 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
   );
 }
 
+/** The 1Password form: setup's own OnePasswordConnect, then the setup PR running the loops under it. */
+function OnePasswordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  const propose = useCommand(CONNECTOR_ROUTE);
+  const [scope, setScope] = useState<OnePasswordScope>({ vault: "", item: "" });
+  const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [done, setDone] = useState(false);
+  const body = onePasswordConnectBody(scope.vault, scope.item);
+
+  const open = async () => {
+    if (body === null) return;
+    const result = await propose.send<ProposeProjectResult>(body);
+    if (!result.ok || result.value === null) {
+      if (!result.ok && result.error.kind === "Aborted") return;
+      setNotice({ tone: "bad", text: `The setup PR was not opened: ${result.ok ? "the server answered nothing" : noticeText(result.error)}` });
+      return;
+    }
+    setNotice(configNotice("1Password", result.value, { stored: false }));
+    if (configSettled(result.value)) setDone(true);
+    onChanged();
+  };
+
+  return (
+    <div className="space-y-4">
+      <FormHead id="1password" title="Connect 1Password" onBack={onBack} />
+      {notice !== null && <SaveBanner notice={notice} />}
+      {!done && (
+        <>
+          <OnePasswordConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              disabled={body === null || propose.disabled || propose.pending}
+              title={body === null ? "First pick the 1Password vault and name the item." : (propose.why ?? undefined)}
+              onClick={open}
+            >
+              {propose.pending ? "Opening…" : "Open setup PR"}
+            </Button>
+            <LocalOnlyNote route={CONNECTOR_ROUTE} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** One field of a token form: a password field is cleared once the token is stored. */
 interface TokenFieldSpec<K extends string> {
   key: K;
@@ -885,6 +933,7 @@ const CONFIRM: Record<string, string> = {
   discord: "Open the PR switching Discord off? Its stored webhook goes once the base branch has it off.",
   "github-actions": GITHUB_ACTIONS_LOGOUT,
   qodo: "Open the PR turning Qodo's review wait off?",
+  "1password": "Open the PR taking 1Password out of the project config?",
 };
 
 /** A reporter key the sentinel no longer reads is only removed: its confirm says so, not that the sentinel goes off. */
@@ -900,7 +949,7 @@ const confirmText = (card: AppCard): string =>
  * a PostHog key the sentinel no longer reads is removed alone, no PR.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
- * Linear or Jira tracker is the credential removed. Doppler and Qodo: the
+ * Linear or Jira tracker is the credential removed. Doppler, 1Password and Qodo: the
  * PR alone, there is no token. Vercel, Netlify and Buildkite: the stored token
  * removed. Slack and Discord: the PR switching it off, keeping the stored
  * settings while it is open; only when the base branch already has it off
@@ -952,6 +1001,10 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = await remove.send<ProposeProjectResult>(QODO_OFF_BODY, {}, CONNECTOR_ROUTE);
     onNotice(qodoDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
+  const onePassword = async () => {
+    const out = await remove.send<ProposeProjectResult>(onePasswordDisconnectBody(), {}, CONNECTOR_ROUTE);
+    onNotice(onePasswordDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
+  };
   const run = async () => {
     if ((card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)) await token(card.id);
     else if (card.id === "sentry" || card.id === "posthog") await reporter(card.id);
@@ -961,6 +1014,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     else if (card.id === "slack" || card.id === "discord") await chat(card.id);
     else if (card.id === "qodo") await qodo();
     else if (card.id === "github-actions") onNotice(GITHUB_ACTIONS_DISCONNECT_NOTICE);
+    else if (card.id === "1password") await onePassword();
     setConfirming(false);
     onChanged();
   };
@@ -1144,6 +1198,8 @@ export function AddConnectorDialog({
           <GithubActionsAdd detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
         ) : adding?.id === "qodo" ? (
           <QodoAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "1password" ? (
+          <OnePasswordAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : (
           <div className="space-y-4">
             {notice !== null && <SaveBanner notice={notice} />}

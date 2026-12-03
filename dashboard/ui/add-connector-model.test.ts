@@ -22,6 +22,9 @@ import {
   configNotice,
   dopplerConnectBody,
   dopplerDisconnectNotice,
+  onePasswordConnectBody,
+  onePasswordDisconnectBody,
+  onePasswordDisconnectNotice,
   trackerConnectBody,
   trackerCredentialFree,
   trackerDisconnectNotice,
@@ -401,10 +404,17 @@ describe("Linear, Jira and Doppler", () => {
     expect(dopplerConnectBody({ project: "", config: "prd" })).toBeNull();
   });
 
+  it("builds the 1Password body, trimmed, and none while a field is blank", () => {
+    expect(onePasswordConnectBody(" Ops ", " acme env ")).toEqual({ secrets: { runner: "1password", vault: "Ops", item: "acme env" } });
+    expect(onePasswordConnectBody("Ops", " ")).toBeNull();
+    expect(onePasswordConnectBody("", "acme env")).toBeNull();
+  });
+
   it("takes the tracker or the secrets runner out with the disconnect bodies", () => {
     expect(trackerDisconnectBody("linear")).toEqual({ tracker: null, from: "linear" });
     expect(trackerDisconnectBody("jira")).toEqual({ tracker: null, from: "jira" });
     expect(dopplerDisconnectBody()).toEqual({ secrets: { runner: "none" }, from: "doppler" });
+    expect(onePasswordDisconnectBody()).toEqual({ secrets: { runner: "none" }, from: "1password" });
   });
 
   it("says what the setup PR came to, with the stored token when there was one", () => {
@@ -467,6 +477,19 @@ describe("Linear, Jira and Doppler", () => {
     expect(dopplerDisconnectNotice(refused)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
     expect(dopplerDisconnectNotice(failed).tone).toBe("warn");
     expect(dopplerDisconnectNotice(null, "Network down").text).toContain("Network down");
+  });
+
+  it("says what a 1Password disconnect's PR came to", () => {
+    expect(onePasswordDisconnectNotice(proposed)).toEqual({
+      tone: "warn",
+      text: "Opened the PR taking 1Password out: the loops stop running under it once it merges and they restart.",
+      url: PR.url,
+    });
+    expect(onePasswordDisconnectNotice(reused)).toMatchObject({ tone: "warn", url: PR.url });
+    expect(onePasswordDisconnectNotice(nothing)).toEqual({ tone: "good", text: "1Password is already out of the project config." });
+    expect(onePasswordDisconnectNotice(refused)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
+    expect(onePasswordDisconnectNotice(failed).tone).toBe("warn");
+    expect(onePasswordDisconnectNotice(null, "Network down").text).toContain("Network down");
   });
 });
 

@@ -67,6 +67,11 @@
       "Bash(supabase *)", "Bash(supabase:*)",
       "Bash(bunx supabase *)", "Bash(bunx supabase:*)",
       "Bash(doppler *)", "Bash(doppler:*)",
+      "Bash(op *)", "Bash(op:*)",
+      "Bash(env op *)", "Bash(env op:*)", "Bash(env * op *)",
+      "Bash(*/op *)", "Bash(*/op)",
+      "Bash(bun *secrets/onepassword.ts*)", "Bash(* bun *secrets/onepassword.ts*)",
+      "Bash(*secrets/onepassword-run.sh *)", "Bash(*secrets/onepassword-run.sh\" *)",
 
       "Bash(*test:e2e*)",
       "Bash(*playwright *)", "Bash(*playwright)", "Bash(*playwright@*)",

@@ -18,7 +18,7 @@ const CATALOG: readonly { slot: string; title: string; connectors: readonly [id:
   { slot: "deploys", title: "Deploys", connectors: [["github-deployments", "GitHub Deployments", true], ["vercel", "Vercel", false], ["netlify", "Netlify", false]] },
   { slot: "ci", title: "CI", connectors: [["buildkite", "Buildkite", false], ["github-actions", "GitHub Actions", false]] },
   { slot: "chat", title: "Chat and notifications", connectors: [["slack", "Slack", false], ["discord", "Discord", false]] },
-  { slot: "secrets", title: "Secrets", connectors: [["dotenv", "dotenv", true], ["doppler", "Doppler", false]] },
+  { slot: "secrets", title: "Secrets", connectors: [["dotenv", "dotenv", true], ["doppler", "Doppler", false], ["1password", "1Password", false]] },
   { slot: "code-review", title: "Code review", connectors: [["qodo", "Qodo", false]] },
 ];
 
@@ -53,6 +53,7 @@ function chosenOf(context: DemoPageContext): { chosen: Chosen; problems: string[
         discord: connected("webhook", "High-priority alerts are posted to the channel the webhook belongs to."),
         doppler: connected("example-org / kitchen-sink / dev", "The loops' named secrets are read from this config."),
         dotenv: { state: "not-connected", as: null, detail: "No dotenv file is named: the secrets come from Doppler." },
+        "1password": { state: "not-connected", as: null, detail: "not chosen: the project's secrets runner is doppler" },
         qodo: connected("example-org", "Each PR's review findings are read before the coder hands it over."),
       },
       problems: ["The Vercel connector could not be read: the API answered 503 (Service Unavailable)."],

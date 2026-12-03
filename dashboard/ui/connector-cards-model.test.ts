@@ -29,9 +29,9 @@ describe("the tracker cards", () => {
 });
 
 describe("the secrets cards", () => {
-  it("offer none, dotenv and Doppler, every one choosable", () => {
-    expect(SECRETS_CARDS.map(({ id }) => id)).toEqual(["none", "dotenv", "doppler"]);
-    expect(SECRETS_CARDS.map(({ choice }) => choice)).toEqual(["none", "dotenv", "doppler"]);
+  it("offer none, dotenv, Doppler and 1Password, every one choosable", () => {
+    expect(SECRETS_CARDS.map(({ id }) => id)).toEqual(["none", "dotenv", "doppler", "1password"]);
+    expect(SECRETS_CARDS.map(({ choice }) => choice)).toEqual(["none", "dotenv", "doppler", "1password"]);
   });
 
   it("chooses the card the form's runner names", () => {

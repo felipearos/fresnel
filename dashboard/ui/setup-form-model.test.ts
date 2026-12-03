@@ -81,6 +81,10 @@ describe("where a problem belongs, in plain words", () => {
     expect(problemText("'.ralph/plan.md' is ignored by .gitignore:3 ('plan.md'), so setup could not commit it; un-ignore it on main first")).toBe(
       ".ralph/plan.md is git-ignored (.gitignore:3), so setup can't commit it. Un-ignore it on main first.",
     );
+    expect(problemText("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("Pick the 1Password vault.");
+    expect(problemText("'secrets.item' must be a 1Password item name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("Name the 1Password item.");
+    expect(problemSection("'secrets.vault' must be a 1Password vault name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("secrets");
+    expect(problemSection("'secrets.item' must be a 1Password item name or id (letters, digits, spaces, '.', '_' and '-')")).toBe("secrets");
     expect(problemText("something new")).toBe("something new");
   });
 });
@@ -137,6 +141,14 @@ describe("the header's checklist", () => {
     expect(secretsHold(form({ secretsRunner: "doppler", secretsProject: "widget" }))).toBe("pick the Doppler project and config");
     expect(secretsHold(form({ secretsRunner: "doppler", secretsProject: "widget", secretsConfig: "prd" }))).toBeNull();
   });
+
+  it("holds 1Password until its vault and item are named, then shows them", () => {
+    expect(secretsHold(form({ secretsRunner: "1password", secretsVault: "Ops" }))).toBe("pick the 1Password vault and name the item");
+    expect(secretsHold(form({ secretsRunner: "1password", secretsItem: "widget env" }))).toBe("pick the 1Password vault and name the item");
+    const named = form({ secretsRunner: "1password", secretsVault: " Ops ", secretsItem: "widget env" });
+    expect(secretsHold(named)).toBeNull();
+    expect(statuses({ form: named })[3]).toMatchObject({ done: true, detail: "1Password · Ops/widget env" });
+  });
 });
 
 describe("the pending card", () => {
@@ -170,6 +182,9 @@ describe("the pending card", () => {
     expect(recapLine(recap)).toBe("Linear WID · 1 loop · waits for build, test · secrets from .env.local");
     expect(recapLine({ loops: ["a", "b"], requiredChecks: [], tracker: { kind: "github" }, secrets: { runner: "none" } })).toBe(
       "GitHub issues · 2 loops · merges when the gates pass · no secrets",
+    );
+    expect(recapLine({ ...recap, secrets: { runner: "1password", vault: "Ops", item: "widget env" } })).toBe(
+      "Linear WID · 1 loop · waits for build, test · 1Password Ops/widget env",
     );
   });
 });

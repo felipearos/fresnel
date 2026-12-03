@@ -177,6 +177,12 @@ describe("the Discord plugin", () => {
     const doppler = { ...env, RALPH_SECRETS_RUNNER: "doppler" };
     expect(await notify(root, ALERT, doppler, fetcher, source({ kind: "value", value: managed }))).toEqual({ ok: true });
     expect(posts.at(-1)!.url).toBe(managed);
+    // A 1Password project holds the URL as a field of its configured item.
+    asked.length = 0;
+    const onePassword = { ...env, RALPH_SECRETS_RUNNER: "1password", RALPH_SECRETS_VAULT: "v", RALPH_SECRETS_ITEM: "i" };
+    expect(await notify(root, ALERT, onePassword, fetcher, source({ kind: "value", value: managed }))).toEqual({ ok: true });
+    expect(posts.at(-1)!.url).toBe(managed);
+    expect(asked).toEqual(["1password"]);
     for (const answer of [{ kind: "absent" } as const, { kind: "unread", why: "doppler did not answer" } as const, new Error("spawn failed")]) {
       expect(await notify(root, ALERT, doppler, fetcher, source(answer))).toEqual({ ok: true });
       expect(posts.at(-1)!.url).toBe(WEBHOOK);
