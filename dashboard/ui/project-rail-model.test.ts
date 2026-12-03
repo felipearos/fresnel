@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DashboardLoop, HealthAgentView, ProjectHealthView, ProjectView } from "../contracts";
-import { projectHue, projectMarks, railView } from "./project-rail-model";
+import { projectHue, projectMarks, RAIL_AGENTS, RAIL_AGENTS_PER_ROW, railView } from "./project-rail-model";
 
 // The page's formatter, stubbed so a test does not depend on the host's zone.
 const formatInstant = () => "14:02";
@@ -99,11 +99,25 @@ describe("the project rail", () => {
     expect(rail.dormant.map((tile) => tile.id)).toEqual(["dormant"]);
   });
 
-  it("draws six squares and counts the rest", () => {
-    const many = Array.from({ length: 9 }, (_, index) => agent(`a${index}`));
-    const rail = railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false, formatInstant });
-    expect(rail.live[0]).toMatchObject({ id: "acme", more: 3 });
-    expect(rail.live[0]!.agents).toHaveLength(6);
+  const withAgents = (count: number) => {
+    const many = Array.from({ length: count }, (_, index) => agent(`a${index}`));
+    return railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false, formatInstant }).live[0]!;
+  };
+
+  it("draws every agent up to two full rows of dots", () => {
+    expect(withAgents(7)).toMatchObject({ id: "acme", more: 0 });
+    expect(withAgents(7).agents).toHaveLength(7);
+    expect(withAgents(RAIL_AGENTS)).toMatchObject({ more: 0 });
+    expect(withAgents(RAIL_AGENTS).agents).toHaveLength(RAIL_AGENTS);
+  });
+
+  it("past two rows, gives the last dot slot to the plus and counts the rest", () => {
+    // Thirteen agents: eleven dots, the "+" in the twelfth slot standing for two.
+    const tile = withAgents(RAIL_AGENTS + 1);
+    expect(tile.agents).toHaveLength(RAIL_AGENTS - 1);
+    expect(tile.more).toBe(2);
+    expect(tile.agents.length + 1).toBe(RAIL_AGENTS_PER_ROW * 2);
+    expect(withAgents(20)).toMatchObject({ more: 9 });
   });
 
   it("wears a moon on an asleep project, says since when and why, and calls a working agent still finishing", () => {

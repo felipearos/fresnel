@@ -1,7 +1,7 @@
 /**
  * The project rail: the narrow column at the sidebar's left edge. The All
  * projects floor sits at the top; every project below is a lettered tile with
- * its health dot and a dot per agent; the ones with nothing running are
+ * its health dot and a dot per agent, two rows at most; the ones with nothing running are
  * dimmed below a rule; adding a project is the last tile. The view comes from
  * `project-rail-model.ts`.
  *
@@ -30,7 +30,7 @@ import { lazyDialog } from "./lazy";
 import { useCommandAvailability } from "./command";
 import type { AgentState } from "./factory-model";
 import { pagePath, type HealthTone } from "./project-model";
-import type { RailTile, RailView } from "./project-rail-model";
+import { RAIL_AGENTS_PER_ROW, type RailTile, type RailView } from "./project-rail-model";
 import { ProjectSleepDialog, ProjectSleepMenuItems, useProjectSleeps, wakeProject } from "./project-sleep";
 import { usePreloadHref } from "./in-app-link";
 import { typingOrBusy } from "./key-guard";
@@ -278,11 +278,21 @@ function ProjectTile({
         }
         below={
           tile.agents.length > 0 && (
-            <span aria-hidden className="flex items-center gap-0.5">
+            // Up to two rows of six, filled row by row, busiest first; past twelve agents the
+            // last slot is a dot-sized "+", so the block stays a row of six wide (40px, inside the 56px rail).
+            <span
+              aria-hidden
+              className="grid gap-0.5"
+              style={{ gridTemplateColumns: `repeat(${Math.min(tile.agents.length + (tile.more > 0 ? 1 : 0), RAIL_AGENTS_PER_ROW)}, 5px)` }}
+            >
               {tile.agents.map((state, index) => (
-                <span key={index} className={cn("block size-1 rounded-full", MARK_LOOK[state])} />
+                <span key={index} className={cn("block size-[5px] rounded-full", MARK_LOOK[state])} />
               ))}
-              {tile.more > 0 && <span className="ml-px text-xs leading-none text-muted-foreground">+</span>}
+              {tile.more > 0 && (
+                <svg data-more viewBox="0 0 5 5" className="block size-[5px] text-muted-foreground">
+                  <path d="M2.5 0v5M0 2.5h5" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
             </span>
           )
         }
