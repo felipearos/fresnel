@@ -1,7 +1,9 @@
 /**
  * The notification feed and the audit history over HTTP.
  *
- *   GET  /api/notifications              every loop's feed, and the newest alerts across them.
+ *   GET  /api/notifications              every loop's feed, and the newest alerts across them;
+ *                                        `?offset=&limit=` (with `unread=1`, `loop`, `kind`,
+ *                                        `q`) asks for one filtered page of them instead.
  *   GET  /api/loops/:name/notifications  one loop's feed.
  *   GET  /api/loops/:name/history        one loop's audit history.
  *   POST /api/notifications/read         `{ "loop", "through" }`: mark that loop's
@@ -17,7 +19,8 @@ import type { Dashboard, HistoryView, MarkReadResult, NotificationFeed, Notifica
 import { ControlRouteError, json, parseMarkRead, readBody } from "./command-requests";
 import { targetFor } from "./control-routes";
 import type { RecordsAdapter } from "./records-adapter";
-import { historyView, mergeFeeds, notificationFeed } from "./records";
+import { parseAlertQuery } from "./alert-filter";
+import { historyView, mergeFeeds, notificationFeed, RECENT_LIMIT } from "./records";
 
 export const NOTIFICATIONS_PATH = "/api/notifications";
 export const MARK_READ_PATH = "/api/notifications/read";
@@ -74,7 +77,8 @@ export async function handleRecordsRoute(
 
   if (pathname === NOTIFICATIONS_PATH) {
     const feeds = loops.map((panel) => feedFor(options.records, panel.loop, panel.present ? panel.worktree : null));
-    return json(mergeFeeds(feeds, generatedAt) satisfies NotificationsView);
+    const query = parseAlertQuery(new URL(request.url).searchParams, RECENT_LIMIT);
+    return json(mergeFeeds(feeds, generatedAt, query) satisfies NotificationsView);
   }
 
   const [, encoded, which] = LOOP_RECORD_PATH.exec(pathname)!;

@@ -13,6 +13,8 @@
  * `useReadBusy`: the read store is gone (#738), and the Query layer is the
  * page's only read layer.
  */
+import type { AlertPageQuery } from "../alert-filter";
+import { FIRST_ALERT_PAGE } from "./feed-model";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type {
@@ -379,7 +381,7 @@ function liveReads(project: string, p: string | null, loops: readonly string[]):
       ...loops.map((loop) => loopPanelRead(project, loop).url),
     ],
     controls: controlsRead(p).url,
-    notifications: [notificationsRead(p).url, ...loops.map((loop) => loopNotificationsRead(p, loop).url)],
+    notifications: [notificationsRead(p, FIRST_ALERT_PAGE).url, ...loops.map((loop) => loopNotificationsRead(p, loop).url)],
     agents: agentsRead(p).url,
     "_/health": projectsHealthRead(project).url,
   };
@@ -551,7 +553,8 @@ export function useLoopControl(loop: string): Polled<ControlView> {
   const read = useSyncExternalStore(binding.subscribe, binding.getSnapshot, loadingSnapshot);
   return { read, refresh: binding.refresh };
 }
-export const useNotifications = (): Polled<NotificationsView> => usePolled(notificationsRead(shellProject()));
+export const useNotifications = (query: AlertPageQuery = FIRST_ALERT_PAGE): Polled<NotificationsView> =>
+  usePolled(notificationsRead(shellProject(), query));
 export const useLoopNotifications = (loop: string): Polled<NotificationFeed> => usePolled(loopNotificationsRead(shellProject(), loop));
 export const useLoopHistory = (loop: string): Polled<HistoryView> => usePolled(loopHistoryRead(shellProject(), loop));
 /** Carries the busy flag for the roster PR step's Refresh, which spins while a read is out. */
