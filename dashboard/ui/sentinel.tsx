@@ -19,7 +19,6 @@ import { SENTINEL_RULE_DEFAULTS, type ProposeSentinelResult, type SentinelMode }
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import {
   SENTINEL_PRESETS,
@@ -37,7 +36,7 @@ import {
   type SentinelForm,
 } from "./sentinel-form-model";
 import { agentSwitch, killSwitchCopy, rulesSaveCopy, switchNotice } from "./rules-save-model";
-import { DirtyNote, FixNote, KillSwitch, ModeCards, SaveBanner, SensitivityControl, UnitField, type ModeOption } from "./rules-ui";
+import { DirtyNote, FixNote, KillSwitch, ModeCards, RulesLoading, SaveBanner, SensitivityControl, SensitivityLoading, UnitField, UnitFieldLoading, type ModeOption } from "./rules-ui";
 import { ConnectPanel } from "./connect-panel";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import type { CommandError } from "./command-model";
@@ -47,6 +46,14 @@ const MODES: readonly ModeOption[] = [
   { value: "observe", label: "Observe", hint: "Drafts a ticket for each issue over the bar and files nothing." },
   { value: "file", label: "File", hint: "Files ready-for-human tickets, up to the daily cap.", danger: true },
 ];
+
+/** The daily cap's words, the same before the rules are read as after. */
+const DAILY_CAP = {
+  label: "Daily cap",
+  unit: "tickets / day",
+  hint: "It files up to this many in a day (UTC), then stops and alerts.",
+  fallback: `${SENTINEL_RULE_DEFAULTS.maxPerDay}`,
+} as const;
 
 type Result = { kind: "none" } | { kind: "notice"; notice: SaveNotice } | { kind: "refused"; verb: string; error: CommandError };
 
@@ -104,12 +111,14 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
     );
   }
 
+  // The form's own fields at once, disabled; only what the read says is a placeholder.
   if (!read || !draft || !base) {
     return (
-      <div className="space-y-3">
-        <Skeleton className="h-16" />
-        <Skeleton className="h-40" />
-      </div>
+      <RulesLoading label="Loading the sentinel's rules…">
+        <ModeCards id="sentinel-mode" label="What it may do" value="" options={MODES} onChange={() => {}} />
+        <UnitFieldLoading {...DAILY_CAP} wide />
+        <SensitivityLoading />
+      </RulesLoading>
     );
   }
 
@@ -251,10 +260,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
 
       <UnitField
         id="sentinel-max-per-day"
-        label="Daily cap"
-        unit="tickets / day"
-        hint="It files up to this many in a day (UTC), then stops and alerts."
-        fallback={`${SENTINEL_RULE_DEFAULTS.maxPerDay}`}
+        {...DAILY_CAP}
         wide
         value={draft.maxPerDay}
         error={problems.maxPerDay}

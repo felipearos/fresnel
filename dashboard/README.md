@@ -2317,6 +2317,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `RALPH_DASHBOARD_DEV_HOST`:`RALPH_DASHBOARD_DEV_PORT` (default
   `127.0.0.1:8794`, beside the remote preview's 8793; a busy port fails
   rather than moving, and port `0` picks a free one the printed line names).
+  It forwards `/api` and the paths below it, never a module whose name only
+  starts with it (`ui/api.ts`), which a plain prefix sent to the target.
   The proxy is transparent: the browser's `Host`, `Origin` and
   `Sec-Fetch-Site` reach the target unchanged, so the server's `UnknownHost`
   and `CrossOrigin` refusals still judge the page's own request, and streams
@@ -2672,7 +2674,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/lazy.tsx` — `lazyNamed` and `lazyDialog`, which load a module's
   exported component on demand as its own chunk (#119): settings, evals, the
   lineup editor, setup, agents, add-project, the states gallery and the intake
-  are fetched the first time they render, behind a `Skeleton`, so the first
+  are fetched the first time they render, behind a placeholder, so the first
   load carries only the overview and loop pages. `lazyDialog` waits for the
   dialog's first open. A static import of one of those modules from the shell
   pulls it back into the entry; `remote/vercel-config.test.ts` builds the
@@ -2680,6 +2682,18 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   gone after a redeploy under an open tab) reloads the page once, then shows
   a Reload notice in place instead of taking the route down; the rule is
   `ui/lazy-model.ts`'s.
+- `ui/loading.tsx`, `ui/split-loading.tsx` — what a page draws while a read
+  is out. Every page draws what it knows without data at once (its intro,
+  headings, card titles, table headers, buttons, disabled until the read
+  lands) and a placeholder only in the slots a read fills, so it opens at its
+  own shape rather than as one grey block. A page never shows an empty state
+  or a zero before its read answers. `loading.tsx` holds the shared shapes
+  (`SkeletonRows`, `SkeletonTable` with the real column headings,
+  `SkeletonCard`, `SkeletonStats`, `SkeletonFields`), each inside a
+  `role="status"` that names the wait to a screen reader. `split-loading.tsx`
+  holds the shapes of the split screens (the Add agent row, the lineup
+  editor), outside their chunks, so drawing one does not pull its screen into
+  the first load.
 - `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
   now, Resume work, gates, claims), their notices and the loop header, kept
   out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery

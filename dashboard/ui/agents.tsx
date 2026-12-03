@@ -50,6 +50,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ADD_STEPS, LOOP_ROLES, ROLE_SUMMARIES, type LoopRole } from "../contracts";
 import type {
@@ -402,10 +403,13 @@ const ROLE_ICON: Record<LoopRole, LucideIcon> = {
 function RolePicker({
   role,
   counts,
+  reading = false,
   onPick,
 }: {
   role: LoopRole;
   counts: Partial<Record<LoopRole, number>>;
+  /** The roster's first read is out: each count is a placeholder, not a green "none yet". */
+  reading?: boolean;
   onPick: (role: LoopRole) => void;
 }) {
   return (
@@ -429,7 +433,13 @@ function RolePicker({
             <span className="flex items-center gap-2">
               <Icon aria-hidden className={cn("size-4 shrink-0", picked ? "text-foreground" : "text-muted-foreground")} />
               <span className="font-mono text-xs font-semibold">{option}</span>
-              <span className={cn("flex-1 text-[10px]", count ? "text-muted-foreground" : TONE_TEXT.good)}>{roleCountText(count)}</span>
+              {reading ? (
+                <span className="flex-1">
+                  <Skeleton className="h-2.5 w-12" />
+                </span>
+              ) : (
+                <span className={cn("flex-1 text-[10px]", count ? "text-muted-foreground" : TONE_TEXT.good)}>{roleCountText(count)}</span>
+              )}
               {picked && <Check aria-hidden className="size-4 shrink-0" />}
             </span>
             <span className="mt-1 line-clamp-2 block pl-6 text-xs text-muted-foreground">{ROLE_SUMMARIES[option]}</span>
@@ -606,6 +616,7 @@ const prName = (card: PendingCard | null): string => card?.pr?.title ?? "the PR"
 function AddAgentFlow({
   target,
   view,
+  reading,
   refreshing,
   onClose,
   onChanged,
@@ -613,6 +624,8 @@ function AddAgentFlow({
 }: {
   target: FlowTarget;
   view: AgentsView | null;
+  /** The agents view has not been read yet (a failed first read is not this): the role counts wait for it. */
+  reading: boolean;
   /** A read of the agents view is out: the roster PR step's Refresh spins meanwhile. */
   refreshing: boolean;
   onClose: () => void;
@@ -903,7 +916,7 @@ function AddAgentFlow({
                 <div className="space-y-1.5 pt-1">
                   <Label>Role</Label>
                   <p className="text-xs text-muted-foreground">Hard to undo once the roster PR merges, so each role says what it does.</p>
-                  <RolePicker role={role} counts={counts} onPick={setRole} />
+                  <RolePicker role={role} counts={counts} reading={reading} onPick={setRole} />
                 </div>
                 <div className="border px-3 py-2.5 text-xs">
                   <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Create agent will make</p>
@@ -945,6 +958,7 @@ function AddAgentFlow({
                 <RolePicker
                   role={role}
                   counts={counts}
+                  reading={reading}
                   onPick={(picked) => {
                     setRole(picked);
                     setRolePicked(true);
@@ -1434,6 +1448,7 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
           key={flow.kind === "new" ? "new" : flow.name}
           target={flow}
           view={view}
+          reading={agents.read.state === "loading"}
           refreshing={agents.busy}
           onClose={() => setFlow(null)}
           onChanged={changed}

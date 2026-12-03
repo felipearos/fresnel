@@ -21,13 +21,13 @@ import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { EvalOpenPrResult, EvalProposalRowView } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
 import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
 import { Quiet } from "./label";
+import { SkeletonTable } from "./loading";
 import { useEvalProposals, useTimeFormat } from "./use-reads";
 
 const TONE_CLASS: Record<ProposalTone, string> = {
@@ -143,10 +143,14 @@ function ProposalRow({ row, onOpenRun, onOpenTab }: { row: EvalProposalRowView; 
   );
 }
 
+/** The proposals table's headings, shared with its placeholder. */
+const PROPOSAL_COLUMNS = ["Proposal", "Status", "Why and verdict", "Runs"] as const;
+
 export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
   const { read } = useEvalProposals();
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view = read.data;
+  const loading = read.state === "loading";
+  // `null` while the first read is out too: the intro draws at once, a table placeholder holds the rows.
+  const view = loading ? null : read.data;
   const proposals = view?.proposals ?? [];
   return (
     <div className="space-y-4">
@@ -159,6 +163,7 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
         </Alert>
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
+      {loading && <SkeletonTable columns={PROPOSAL_COLUMNS} rows={3} className="rounded-none border-0" />}
       {view !== null && view.problem === null && proposals.length === 0 && (
         <Quiet>No proposals yet: Improve quality or Cut cost under a finished test-set run's Analyst starts one.</Quiet>
       )}
@@ -166,10 +171,7 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Proposal</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Why and verdict</TableHead>
-              <TableHead>Runs</TableHead>
+              {PROPOSAL_COLUMNS.map((column) => <TableHead key={column}>{column}</TableHead>)}
               <TableHead><span className="sr-only">Actions</span></TableHead>
             </TableRow>
           </TableHeader>

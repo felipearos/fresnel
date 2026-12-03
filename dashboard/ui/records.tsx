@@ -23,6 +23,7 @@ import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
+import { SkeletonTable } from "./loading";
 import type { TimeFormat } from "./time-format";
 import { compactTokens } from "./usage";
 import { useTimeFormat } from "./use-reads";
@@ -95,17 +96,38 @@ export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: 
 
 /* -------------------------------------------------------------- ownership */
 
+/** The ownership table's columns, drawn before its rows have been read too. */
+const OWNERSHIP_COLUMNS = ["Issue", "Owner", "Status", "Claims", "Working", "Title"] as const;
+
 /**
  * Every claimed or in-flight ticket on the machine and the loop that owns it.
  * A contested ticket — two loops contending for it — is the row to look for.
+ * `null` is the dashboard still on its first read: the heading and the
+ * table's columns draw at once and only its rows wait, never an empty list.
  */
 export function Ownership({
   ownership,
   repoUrls,
 }: {
-  ownership: Dashboard["ownership"];
+  ownership: Dashboard["ownership"] | null;
   repoUrls: Record<string, string | null>;
 }) {
+  const intro = (
+    <div>
+      <h2 className="text-sm font-medium">Ownership</h2>
+      <p className="text-sm text-muted-foreground">
+        Claimed and in-flight tickets across every loop on this machine, and which loop owns each.
+      </p>
+    </div>
+  );
+  if (ownership === null) {
+    return (
+      <section className="space-y-3">
+        {intro}
+        <SkeletonTable columns={OWNERSHIP_COLUMNS} rows={4} />
+      </section>
+    );
+  }
   const blind = Object.entries(ownership.sources)
     .filter(([, health]) => health !== "ok")
     .map(([source]) => source);
@@ -113,12 +135,7 @@ export function Ownership({
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   return (
     <section className="space-y-3">
-      <div>
-        <h2 className="text-sm font-medium">Ownership</h2>
-        <p className="text-sm text-muted-foreground">
-          Claimed and in-flight tickets across every loop on this machine, and which loop owns each.
-        </p>
-      </div>
+      {intro}
       {blind.length > 0 && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />

@@ -56,6 +56,12 @@ export interface RailView {
   live: RailTile[];
   /** Projects whose every agent is down, or that have none: dimmed below a rule. */
   dormant: RailTile[];
+  /**
+   * No project list yet: the rail holds placeholder tiles where the projects
+   * go rather than drawing an empty rail. An unreadable list looks the same
+   * from here (both are null), so it keeps the placeholders too.
+   */
+  loading: boolean;
 }
 
 const VOWELS = new Set(["a", "e", "i", "o", "u"]);
@@ -226,5 +232,5 @@ export function railView({
     const quiet = notSetUp || (states !== null && states.every((state) => state === "down") && tone !== "bad");
     (quiet && !tile.active ? dormant : live).push(tile);
   }
-  return { live, dormant };
+  return { live, dormant, loading: projects === null };
 }

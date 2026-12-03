@@ -15,6 +15,7 @@ import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { AGENT_WORD, type AgentState, type ProjectRead } from "./factory-model";
@@ -39,6 +40,7 @@ import {
   tracks,
 } from "./factory-views-model";
 import { InAppLink } from "./in-app-link";
+import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
@@ -188,7 +190,8 @@ function Panel({
   children,
 }: {
   title: string;
-  count: number;
+  /** A node only for the placeholder a loading view draws in its place. */
+  count: number | ReactNode;
   detail?: string;
   mark?: ReactNode;
   open?: boolean;
@@ -233,6 +236,9 @@ function Count({ label, value, tone, onJump }: { label: string; value: number; t
   );
 }
 
+/** The figures' labels, in the order `Counts` draws them, so its placeholder carries the same ones. */
+const COUNT_LABELS = ["working", "waiting on CI", "idle", "need you", "queued", "shipped 24h"] as const;
+
 /** The floor in six figures, above every view. `onInbox` opens the list the "need you" figure counts. */
 export function Counts({ reads, nowMs, onInbox }: { reads: readonly ProjectRead[]; nowMs: number; onInbox: () => void }) {
   const { live, dormant } = projectSummaries(reads, nowMs);
@@ -241,14 +247,19 @@ export function Counts({ reads, nowMs, onInbox }: { reads: readonly ProjectRead[
   const sum = (pick: (project: ProjectSummary) => number) => [...live, ...dormant].reduce((total, project) => total + pick(project), 0);
   return (
     <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
-      <Count label="working" value={groups.moving.length} tone="text-factory" />
-      <Count label="waiting on CI" value={groups.waiting.length} tone="text-factory-wait" />
-      <Count label="idle" value={groups.idle.length} tone="text-foreground" />
-      <Count label="need you" value={groups["needs-you"].length + asks.length} tone="text-status-bad" onJump={onInbox} />
-      <Count label="queued" value={sum((project) => project.tickets.queued)} tone="text-foreground" />
-      <Count label="shipped 24h" value={sum((project) => project.tickets.shipped)} tone="text-status-good" />
+      <Count label={COUNT_LABELS[0]} value={groups.moving.length} tone="text-factory" />
+      <Count label={COUNT_LABELS[1]} value={groups.waiting.length} tone="text-factory-wait" />
+      <Count label={COUNT_LABELS[2]} value={groups.idle.length} tone="text-foreground" />
+      <Count label={COUNT_LABELS[3]} value={groups["needs-you"].length + asks.length} tone="text-status-bad" onJump={onInbox} />
+      <Count label={COUNT_LABELS[4]} value={sum((project) => project.tickets.queued)} tone="text-foreground" />
+      <Count label={COUNT_LABELS[5]} value={sum((project) => project.tickets.shipped)} tone="text-status-good" />
     </div>
   );
+}
+
+/** The six figures before any project has answered: their labels at once, the figures to come. */
+export function CountsLoading() {
+  return <SkeletonStats labels={COUNT_LABELS} />;
 }
 
 /* ---------------------------------------------------------------- needs you */
@@ -545,10 +556,13 @@ function AgentRow({ item, nowMs }: { item: AttentionItem; nowMs: number }) {
   );
 }
 
+/** The inbox groups folded under a toggle rather than listed: many agents, rarely news. */
+const INBOX_FOLDED: readonly AttentionGroup[] = ["idle", "down"];
+
 export function Inbox({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number }) {
   const groups = attention(reads, nowMs);
   const asks = ticketAsks(reads, nowMs);
-  const folded: readonly AttentionGroup[] = ["idle", "down"];
+  const folded = INBOX_FOLDED;
   const nothing = groups["needs-you"].length === 0 && asks.length === 0;
   return (
     <div className="space-y-3">
@@ -804,23 +818,30 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
           </TableBody>
         </Table>
       </Framed>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span className={cn(CHIP, "h-4 w-6 border-factory/60 bg-factory/10 px-0")} />
-          an agent is on it
+      <PipelineKey />
+    </div>
+  );
+}
+
+/** What the pipeline's chips and dots mean; it needs no read, so its placeholder draws it too. */
+function PipelineKey() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5">
+        <span className={cn(CHIP, "h-4 w-6 border-factory/60 bg-factory/10 px-0")} />
+        an agent is on it
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <span className={cn(CHIP, "h-4 w-6 border-dashed px-0")} />
+        held back
+      </span>
+      {(["testing", "green", "failing", "queued"] as const).map((state) => (
+        <span key={state} className="inline-flex items-center gap-1.5">
+          <span className={cn("block size-1.5 rounded-full", PR_DOT[state])} />
+          {state === "queued" ? "PR in the merge queue" : `PR ${state}`}
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className={cn(CHIP, "h-4 w-6 border-dashed px-0")} />
-          held back
-        </span>
-        {(["testing", "green", "failing", "queued"] as const).map((state) => (
-          <span key={state} className="inline-flex items-center gap-1.5">
-            <span className={cn("block size-1.5 rounded-full", PR_DOT[state])} />
-            {state === "queued" ? "PR in the merge queue" : `PR ${state}`}
-          </span>
-        ))}
-        <span>The agents under a project are on no ticket.</span>
-      </div>
+      ))}
+      <span>The agents under a project are on no ticket.</span>
     </div>
   );
 }
@@ -881,11 +902,14 @@ export function Timeline({
   nowMs,
   windowMs,
   maxGapMs,
+  loading = false,
 }: {
   history: readonly Sample[];
   nowMs: number;
   windowMs: number;
   maxGapMs: number;
+  /** No project has answered yet: an empty history is not yet "no agent has been mid-iteration". */
+  loading?: boolean;
 }) {
   const tf = useTimeFormat();
   const all = tracks(history, nowMs, maxGapMs);
@@ -901,7 +925,9 @@ export function Timeline({
   ];
   return (
     <div className="space-y-3">
-      {all.length === 0 ? (
+      {all.length === 0 && loading ? (
+        <TracksLoading />
+      ) : all.length === 0 ? (
         <Empty>No agent has been mid-iteration since the page started watching.</Empty>
       ) : (
         <div className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4">
@@ -936,5 +962,211 @@ export function Timeline({
         each poll; this browser keeps the last {Math.round(windowMs / 3_600_000)} h.
       </p>
     </div>
+  );
+}
+
+/* ---------------------------------------------------------------- loading */
+
+/*
+ * What each view draws before every project's first read answers. The
+ * project ids come with the project list, before any read, so rows and cards
+ * carry their real marks and names and only the agents and tickets wait; no
+ * view says "no agents" or a zero before it has read any.
+ */
+
+const LOADING_LABEL = "Reading every project…";
+
+/** The ids a placeholder draws a row or card for: the known ones, or three unnamed while the project list itself loads. */
+const placeholderIds = (ids: readonly string[]): readonly (string | null)[] => (ids.length > 0 ? ids : [null, null, null]);
+
+/**
+ * A project's mark and name where it is known, placeholders of their size
+ * where not. Not `ProjectName`: a link inside a placeholder the screen reader
+ * is told to skip would still take keyboard focus.
+ */
+function PlaceholderName({ id }: { id: string | null }) {
+  if (id === null) {
+    return (
+      <span className="inline-flex items-center gap-2 align-middle">
+        <Skeleton className="size-6 rounded-md" />
+        <Skeleton className="h-3.5 w-24" />
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex max-w-full min-w-0 items-center gap-2 align-middle">
+      <ProjectMark id={id} />
+      <span className="truncate text-sm font-medium">{id}</span>
+    </span>
+  );
+}
+
+/** The overview before it has read: a card per project, shaped as `ProjectCard`, its agents and tickets to come. */
+export function OverviewLoading({ ids }: { ids: readonly string[] }) {
+  return (
+    <Loading label={LOADING_LABEL} className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {placeholderIds(ids).map((id, index) => (
+        <Card key={id ?? index} size="sm">
+          <CardHeader>
+            <CardTitle className="min-w-0">
+              <PlaceholderName id={id} />
+            </CardTitle>
+            <Skeleton className="h-3 w-36" />
+            <CardAction>
+              <Skeleton className="h-6 w-16" />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {[0, 1].map((row) => (
+              <div key={row} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <Skeleton className="size-5 rounded-full" />
+                  <Skeleton className="h-3.5 w-12" />
+                </span>
+                <Skeleton className={cn("h-3.5", row === 0 ? "w-3/4" : "w-1/2")} />
+                <Skeleton className="h-5 w-20 rounded-full" />
+              </div>
+            ))}
+          </CardContent>
+          <CardFooter className="mt-auto">
+            <div className="w-full space-y-2">
+              <Skeleton className="h-1.5 w-full rounded-full" />
+              <Skeleton className="h-3 w-40" />
+            </div>
+          </CardFooter>
+        </Card>
+      ))}
+    </Loading>
+  );
+}
+
+/**
+ * The inbox before it has read: the groups it always draws, with their marks
+ * and titles, their counts and agents to come. Whether anything needs the
+ * operator is read too, so that panel waits rather than say "nothing".
+ */
+export function InboxLoading() {
+  return (
+    <div className="space-y-3">
+      {ATTENTION_GROUPS.map((group) => {
+        if (group === "needs-you" || INBOX_FOLDED.includes(group)) return null;
+        return (
+          <Panel
+            key={group}
+            title={GROUP_TITLE[group]}
+            // A span, not `Skeleton`'s div: the panel's trigger is a button, which holds phrasing content only.
+            count={<span aria-hidden="true" className="inline-block h-3 w-4 animate-pulse rounded-md bg-muted align-middle" />}
+            mark={<AgentDot state={GROUP_STATE[group]} />}
+          >
+            <SkeletonRows count={2} className="px-4 py-3" />
+          </Panel>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The matrix before it has read: a row per project; which roles get a column is read too, so those heads wait. */
+export function MatrixLoading({ ids }: { ids: readonly string[] }) {
+  return (
+    <div className="space-y-3">
+      <Loading label={LOADING_LABEL}>
+        <Framed>
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "pl-4")}>Project</TableHead>
+                {[0, 1, 2].map((column) => (
+                  <TableHead key={column} className={HEAD}>
+                    <Skeleton className="h-3 w-16" />
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {placeholderIds(ids).map((id, index) => (
+                <TableRow key={id ?? index} className="hover:bg-transparent">
+                  <TableCell className="max-w-56 pl-4 align-top">
+                    <PlaceholderName id={id} />
+                  </TableCell>
+                  {[0, 1, 2].map((column) => (
+                    <TableCell key={column} className="align-top">
+                      <span className="inline-flex items-center gap-1.5 py-0.5">
+                        <Skeleton className="size-4 rounded-full" />
+                        <Skeleton className="h-3 w-14" />
+                      </span>
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Framed>
+      </Loading>
+      <StateLegend />
+    </div>
+  );
+}
+
+/** The pipeline before it has read: its real stage columns and key, a row per project with its tickets to come. */
+export function PipelineLoading({ ids }: { ids: readonly string[] }) {
+  return (
+    <div className="space-y-3">
+      <Loading label={LOADING_LABEL}>
+        <Framed>
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, "w-56 pl-4")}>Project</TableHead>
+                {STAGE_COLUMNS.map((column) => (
+                  <TableHead key={column} className={HEAD}>
+                    {COLUMN_TITLE[column]}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {placeholderIds(ids).map((id, index) => (
+                <TableRow key={id ?? index} className="hover:bg-transparent">
+                  <TableCell className="py-3 pl-4 align-top whitespace-normal">
+                    <PlaceholderName id={id} />
+                    <Skeleton className="mt-2 h-3 w-24" />
+                  </TableCell>
+                  {STAGE_COLUMNS.map((column) => (
+                    <TableCell key={column} className="py-3 align-top whitespace-normal">
+                      <div className="flex flex-wrap gap-1">
+                        <Skeleton className="h-6 w-12 rounded-md" />
+                        <Skeleton className="h-6 w-10 rounded-md" />
+                      </div>
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Framed>
+      </Loading>
+      <PipelineKey />
+    </div>
+  );
+}
+
+/** Timeline tracks still to come, laid out as the real ones: a face and a name, a bar. */
+function TracksLoading() {
+  return (
+    <Loading
+      label={LOADING_LABEL}
+      className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-xl border p-4"
+    >
+      {[0, 1, 2].map((track) => (
+        <div key={track} className="contents">
+          <span className="inline-flex items-center gap-1.5">
+            <Skeleton className="size-5 rounded-full" />
+            <Skeleton className="h-3.5 w-24" />
+          </span>
+          <Skeleton className="h-6 w-full rounded-md" />
+        </div>
+      ))}
+    </Loading>
   );
 }

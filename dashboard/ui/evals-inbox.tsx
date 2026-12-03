@@ -14,12 +14,12 @@ import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { EvalInboxRowView, EvalInboxWriteResult, EvalsView } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
 import { inboxCost } from "./evals-model";
 import { Quiet } from "./label";
+import { SkeletonTable } from "./loading";
 import { useEvalInbox, useEvals, useTimeFormat } from "./use-reads";
 
 /** A write's answer as the row's notice: the transport error, the CLI's refusal verbatim, or `done` (given the answer). */
@@ -116,11 +116,15 @@ function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowVie
   );
 }
 
+/** The inbox table's headings, shared with its placeholder. */
+const INBOX_COLUMNS = ["Runs", "Why", "Recommended by", "Expected usage"] as const;
+
 export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
   const { read, refresh } = useEvalInbox();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view = read.data;
+  const loading = read.state === "loading";
+  // `null` while the first read is out too: the intro draws at once, a table placeholder holds the rows.
+  const view = loading ? null : read.data;
   // The usage estimate needs the runs' medians; before they are in, a row says it has none.
   const history = evalsRead.state === "loading" ? null : evalsRead.data?.history ?? null;
   // A started entry leaves the inbox and appears in Runs, so both are read again.
@@ -137,6 +141,7 @@ export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void
         </Alert>
       )}
       {read.state === "error" && view === null && <Quiet>{read.message}</Quiet>}
+      {loading && <SkeletonTable columns={INBOX_COLUMNS} rows={3} className="rounded-none border-0" />}
       {view !== null && view.problem === null && entries.length === 0 && (
         <Quiet>Nothing waiting. Agents and the Run screen's Add to inbox put runs here; nothing here starts by itself.</Quiet>
       )}
@@ -144,10 +149,7 @@ export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Runs</TableHead>
-              <TableHead>Why</TableHead>
-              <TableHead>Recommended by</TableHead>
-              <TableHead>Expected usage</TableHead>
+              {INBOX_COLUMNS.map((column) => <TableHead key={column}>{column}</TableHead>)}
               <TableHead />
             </TableRow>
           </TableHeader>

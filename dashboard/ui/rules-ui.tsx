@@ -2,12 +2,12 @@
  * The pieces the header sheets (Verifier, Sentinel, Difficulty routing) share,
  * so the three cannot drift: the kill switch strip, the mode cards, the
  * sensitivity presets, a number field that marks its own problem, the result
- * banner a save leaves at the top, and a sheet that asks before it drops
- * unsaved edits. Every word that is judged lives in a `*-model.ts`, which is
+ * banner a save leaves at the top, a sheet that asks before it drops
+ * unsaved edits, and the shape a sheet draws while its rules are read. Every word that is judged lives in a `*-model.ts`, which is
  * tested; this file only draws.
  */
 import { useState, type ReactNode } from "react";
-import { CircleAlert, CircleCheck, ExternalLink, Power, TriangleAlert } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleCheck, ExternalLink, Info, Power, RotateCcw, TriangleAlert } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,10 +15,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import type { KillSwitchCopy, SaveNotice, Sensitivity } from "./rules-save-model";
 import { SENSITIVITIES, SENSITIVITY_LABELS } from "./rules-save-model";
+import { Loading } from "./loading";
 
 /* ------------------------------------------------------------ result banner */
 
@@ -361,5 +363,95 @@ export function FixNote({ count }: { count: number }) {
     <span className="text-xs text-status-bad">
       {count} {count === 1 ? "field" : "fields"} to fix
     </span>
+  );
+}
+
+/* ------------------------------------------------------------------ loading */
+
+/**
+ * A Verifier or Sentinel sheet while its rules are read: everything that does
+ * not depend on them (the strip's frame, the Rules divider, the sheet's own
+ * fields from `children`, Advanced, the footer's Reset) drawn at once and
+ * disabled, with a placeholder only where the read writes: On or Off and its
+ * verb, where a save lands, and whether Save commits or proposes. A sheet
+ * whose agent turns out not connected swaps it for the connect panel.
+ */
+export function RulesLoading({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Loading label={label}>
+      {/* Disabled as a whole: nothing here is the rules yet, so nothing may be picked. */}
+      <fieldset disabled className="pointer-events-none min-w-0 space-y-6">
+        <section className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-muted/60 px-3 py-2">
+            <Skeleton className="size-2 shrink-0 rounded-full" />
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="ml-auto h-8 w-28" />
+          </div>
+          <Skeleton className="h-3 w-3/4" />
+        </section>
+
+        <div className="border-t pt-4 text-xs font-medium text-muted-foreground">Rules · saved with the button below</div>
+
+        {children}
+
+        <Button variant="ghost" size="sm" className="-ml-2">
+          Advanced
+          <ChevronDown />
+        </Button>
+
+        <div className="flex gap-2 text-xs text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0" />
+          <div className="flex-1 space-y-1.5 pt-0.5">
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+        </div>
+
+        <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
+          <Skeleton className="h-8 w-24" />
+          <Button size="sm" variant="ghost">
+            <RotateCcw />
+            Reset
+          </Button>
+        </div>
+      </fieldset>
+    </Loading>
+  );
+}
+
+/** {@link SensitivityControl} before the thresholds are read: the presets, none picked, and no numbers yet. */
+export function SensitivityLoading() {
+  return (
+    <section className="space-y-1.5">
+      <Label>Sensitivity</Label>
+      <div className="flex">
+        <div className="inline-flex border p-0.5">
+          {SENSITIVITIES.map((preset) => (
+            <span key={preset} className="px-2.5 py-1 text-sm font-medium text-muted-foreground">
+              {SENSITIVITY_LABELS[preset]}
+            </span>
+          ))}
+        </div>
+      </div>
+      <Skeleton className="h-3 w-2/3" />
+    </section>
+  );
+}
+
+/** {@link UnitField} before its value is read: its label, unit and hint, and a placeholder in the box. */
+export function UnitFieldLoading({ label, unit, hint, fallback, wide }: { label: string; unit?: string; hint: string; fallback?: string; wide?: boolean }) {
+  return (
+    <div className="space-y-1.5">
+      <Label>{label}</Label>
+      <div className={cn("flex items-stretch", wide ? "max-w-60" : "max-w-40")}>
+        <div className={cn("flex h-9 flex-1 items-center border px-3", unit && "border-r-0")}>
+          <Skeleton className="h-3.5 w-8" />
+        </div>
+        {unit && (
+          <span className="inline-flex items-center border bg-muted px-2 text-xs whitespace-nowrap text-muted-foreground">{unit}</span>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">{fallback === undefined ? hint : `${hint} Default ${fallback}.`}</p>
+    </div>
   );
 }

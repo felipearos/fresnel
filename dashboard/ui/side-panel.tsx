@@ -41,6 +41,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { issueRef, trackerKind } from "./issue-link";
+import { Loading } from "./loading";
 import type { Read } from "./query-reads";
 import {
   closeTab,
@@ -67,9 +68,11 @@ import { lazyNamed } from "./lazy";
 /*
  * The PR tab carries the Markdown renderer and the diff view, so it is its own
  * chunk, fetched the first time a PR tab opens. Import it only through here.
+ * While it loads, the tab draws a detail's frame, not a list's: the panel that
+ * replaces it is a detail.
  */
-const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", <ListSkeleton />);
-const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", <ListSkeleton />);
+const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", <DetailLoading kind="pull" />);
+const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", <DetailLoading kind="ticket" />);
 import { typingOrBusy } from "./key-guard";
 
 /* ------------------------------------------------------------------ state */
@@ -261,7 +264,7 @@ export function SidePanel({
       />
     );
   } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
-  else if (frontier.state === "loading" || tracker === "loading") body = <ListSkeleton />;
+  else if (frontier.state === "loading" || tracker === "loading") body = <ListLoading tickets={tab.kind === "tickets"} />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
   else if (tab.kind === "pulls") body = <PullList pulls={pulls} problem={data?.pullsProblem ?? null} tickets={tickets} linked={linked} open={open} />;
 
@@ -431,13 +434,101 @@ function Launcher({ open }: { open: (tab: PanelTab) => void }) {
   );
 }
 
-function ListSkeleton() {
+/**
+ * A list tab before the frontier (or the tracker) answers: the list's own
+ * frame (its search box) at once, and placeholders only where its group
+ * header and rows go.
+ */
+function ListLoading({ tickets }: { tickets: boolean }) {
   return (
-    <div className="space-y-3 p-3">
-      <Skeleton className="h-8 w-full" />
-      {[0, 1, 2, 3, 4].map((index) => (
-        <Skeleton key={index} className="h-10 w-full" />
-      ))}
+    <>
+      <div className="flex shrink-0 items-center gap-1.5 p-3 pb-1">
+        <SearchBoxPlaceholder placeholder={tickets ? `Search ${TRACKER_WORD[trackerKind()]}` : "Search pull requests"} />
+      </div>
+      <Loading label={tickets ? "Loading the tickets…" : "Loading the pull requests…"} className="min-h-0 flex-1 overflow-hidden px-2 pb-4">
+        <div className="flex items-center gap-2 px-2 pt-3 pb-1">
+          <Skeleton className="size-3.5 rounded-full" />
+          <Skeleton className="h-3 w-20" />
+          <span className="h-px flex-1 bg-border/60" />
+        </div>
+        {[0, 1, 2, 3, 4].map((index) => (
+          <div key={index} className="flex gap-2 px-2 py-1.5">
+            <div className="flex w-4 shrink-0 justify-center pt-0.5">
+              <Skeleton className="size-3.5 rounded-full" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className={cn("h-3.5", index % 2 === 0 ? "w-3/4" : "w-1/2")} />
+              <Skeleton className="h-3 w-1/3" />
+            </div>
+          </div>
+        ))}
+      </Loading>
+    </>
+  );
+}
+
+/** The detail panels' sections, in their order: known before the chunk that draws them is. */
+const DETAIL_PARTS = { pull: ["Summary", "Timeline", "Code"], ticket: ["Labels", "Assignees"] } as const;
+
+/**
+ * A PR or ticket tab while its chunk loads, the first time one opens. The
+ * fallback is fixed when the chunk is declared, so it cannot know the number
+ * or how to go back: it draws the header's frame with the back button
+ * disabled, the PR's tab names or the ticket's property names, and
+ * placeholders where the title and body go.
+ */
+function DetailLoading({ kind }: { kind: "pull" | "ticket" }) {
+  return (
+    <>
+      <div className="flex h-11 shrink-0 items-center gap-1.5 pr-3 pl-2 text-xs">
+        <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Back to the list" disabled>
+          <ArrowLeft className="size-3.5" />
+        </Button>
+        <Skeleton className="h-3.5 w-14" />
+      </div>
+      <Loading label={kind === "pull" ? "Loading the pull request…" : "Loading the ticket…"} className="min-h-0 flex-1 overflow-hidden">
+        <div className="space-y-2.5 px-4 pt-1 pb-3">
+          <Skeleton className="h-5 w-3/4" />
+          <Skeleton className="h-4 w-1/2" />
+        </div>
+        {kind === "pull" ? (
+          <>
+            <div className="flex h-9 items-center gap-3 border-b px-4 text-xs font-medium text-muted-foreground">
+              {DETAIL_PARTS.pull.map((part) => (
+                <span key={part}>{part}</span>
+              ))}
+            </div>
+            <div className="space-y-3 p-4">
+              {[0, 1, 2, 3].map((index) => (
+                <Skeleton key={index} className="h-6 w-full" />
+              ))}
+            </div>
+          </>
+        ) : (
+          <dl className="grid grid-cols-[6rem_1fr] gap-x-2 gap-y-1 border-t px-4 py-3 text-xs">
+            {DETAIL_PARTS.ticket.map((part) => (
+              <div key={part} className="contents">
+                <dt className="flex min-h-6 items-center text-muted-foreground">{part}</dt>
+                <dd className="flex min-h-6 items-center">
+                  <Skeleton className="h-4 w-24" />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Loading>
+    </>
+  );
+}
+
+/** The search box's frame while the list it filters loads: there is nothing to search yet, so it takes no input. */
+function SearchBoxPlaceholder({ placeholder }: { placeholder: string }) {
+  return (
+    // Drawn like SearchBox's input (border, icon, the "/" hint), so the real one lands in place.
+    <div aria-hidden="true" className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md border border-input pr-1.5 pl-2.5 shadow-xs dark:bg-input/30">
+      <Search className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{placeholder}</span>
+      <Kbd>/</Kbd>
     </div>
   );
 }

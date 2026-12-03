@@ -23,6 +23,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,7 @@ import type { RailTile, RailView } from "./project-rail-model";
 import { ProjectSleepDialog, ProjectSleepMenuItems, useProjectSleeps, wakeProject } from "./project-sleep";
 import { usePreloadHref } from "./in-app-link";
 import { typingOrBusy } from "./key-guard";
+import { Loading } from "./loading";
 
 // Fetched the first time it opens, its own chunk (#119): the rail sits on every
 // page, and a static import of `./add-project` would pull it into the entry.
@@ -389,6 +391,17 @@ export function ProjectRail({
         <LayoutGrid className="size-4" />
       </RailItem>
       <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-sidebar-border" />
+      {view.loading && (
+        // Tile-sized, where the project tiles will stand, so the add tile does not jump down when they land.
+        <Loading label="Loading the projects…" className="flex w-full flex-col items-center gap-1">
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="flex w-full flex-col items-center gap-1 py-1">
+              <Skeleton className="size-9 rounded-lg" />
+              <Skeleton className="h-[5px] w-5 rounded-full" />
+            </div>
+          ))}
+        </Loading>
+      )}
       {view.live.map((tile) => (
         <ProjectTile key={tile.id} tile={tile} go={travel} pages={pages} />
       ))}

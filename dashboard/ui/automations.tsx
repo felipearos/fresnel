@@ -95,6 +95,7 @@ import {
   type ScopeFilter,
 } from "./automations-model";
 import { Quiet } from "./label";
+import { SkeletonTable } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot } from "./shell-parts";
 import { useAutomations, useProjects, useTimeFormat } from "./use-reads";
@@ -124,9 +125,11 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
   const [said, setSaid] = useState<Said>(null);
   const nowMs = Date.now();
 
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view: AutomationsView | null = read.data;
-  if (view === null) {
+  const loading = read.state === "loading";
+  // `null` only while the first read is out: the intro, the buttons, the tabs
+  // and the filters draw at once, and placeholders hold the table and figures.
+  const view: AutomationsView | null = loading ? null : read.data;
+  if (!loading && view === null) {
     const why = read.state === "error" ? read.message : "no answer";
     return <Quiet>The automations could not be read ({why}). They are read on the machine running the loops.</Quiet>;
   }
@@ -136,7 +139,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto max-w-prose text-xs text-muted-foreground">They run on this machine whether or not this page is open.</p>
-        <Button size="sm" variant="outline" disabled={busy} onClick={refresh} aria-label="Refresh">
+        <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh} aria-label="Refresh">
           <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
         </Button>
         <Button size="sm" onClick={() => setEditing(emptyDraft(project))}>
@@ -145,8 +148,8 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
         </Button>
       </div>
 
-      {!view.timer.active && <TimerBanner command={view.timer.installCommand} />}
-      {view.problem !== null && <p className="text-sm text-status-bad">{view.problem}</p>}
+      {view !== null && !view.timer.active && <TimerBanner command={view.timer.installCommand} />}
+      {view !== null && view.problem !== null && <p className="text-sm text-status-bad">{view.problem}</p>}
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); this is the list from the read before it.</p>}
       {said !== null && <p className={cn("text-sm", said.ok ? "text-muted-foreground" : "text-status-bad")}>{said.text}</p>}
 
@@ -184,19 +187,27 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
           </div>
         </div>
         <TabsContent value="automations" className="mt-3">
-          <AutomationsTable
-            automations={filterAutomations(view.automations, filter, query)}
-            nowMs={nowMs}
-            onEdit={(automation) => setEditing(draftOf(automation))}
-            onSaid={(next) => {
-              setSaid(next);
-              refresh();
-            }}
-          />
+          {view === null ? (
+            <SkeletonTable columns={AUTOMATION_COLUMNS} rows={4} className="rounded-none border-0" />
+          ) : (
+            <AutomationsTable
+              automations={filterAutomations(view.automations, filter, query)}
+              nowMs={nowMs}
+              onEdit={(automation) => setEditing(draftOf(automation))}
+              onSaid={(next) => {
+                setSaid(next);
+                refresh();
+              }}
+            />
+          )}
         </TabsContent>
         <TabsContent value="runs" className="mt-3 space-y-3">
-          <RunStatsCards runs={filterRuns(view.runs, view.automations, filter, "")} nowMs={nowMs} />
-          <RunsTable runs={filterRuns(view.runs, view.automations, filter, query)} />
+          <RunStatsCards runs={view === null ? null : filterRuns(view.runs, view.automations, filter, "")} nowMs={nowMs} />
+          {view === null ? (
+            <SkeletonTable columns={RUN_COLUMNS} rows={4} className="rounded-none border-0" />
+          ) : (
+            <RunsTable runs={filterRuns(view.runs, view.automations, filter, query)} />
+          )}
         </TabsContent>
       </Tabs>
 
@@ -243,6 +254,9 @@ function TimerBanner({ command }: { command: string }) {
 
 /* ---------------------------------------------------------- automations */
 
+/** The automations table's headings, shared with its placeholder so the two cannot drift. */
+const AUTOMATION_COLUMNS = ["Name", "Project", "Action", "Next run", "Last run"] as const;
+
 function AutomationsTable({
   automations,
   nowMs,
@@ -267,11 +281,9 @@ function AutomationsTable({
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Project</TableHead>
-          <TableHead>Action</TableHead>
-          <TableHead>Next run</TableHead>
-          <TableHead>Last run</TableHead>
+          {AUTOMATION_COLUMNS.map((column) => (
+            <TableHead key={column}>{column}</TableHead>
+          ))}
           <TableHead className="w-10">
             <span className="sr-only">Actions</span>
           </TableHead>
@@ -410,13 +422,14 @@ function AutomationRow({
 
 /* ----------------------------------------------------------------- runs */
 
-function RunStatsCards({ runs, nowMs }: { runs: AutomationRunView[]; nowMs: number }) {
-  const stats = runStats(runs, nowMs);
+/** `runs` is null while the first read is out: the labels draw, a placeholder holds each figure rather than a zero. */
+function RunStatsCards({ runs, nowMs }: { runs: AutomationRunView[] | null; nowMs: number }) {
+  const stats = runs === null ? null : runStats(runs, nowMs);
   const cards = [
-    { label: "Successful · 24h", value: stats.done24h, bad: false },
-    { label: "Failed · 24h", value: stats.failed24h, bad: true },
-    { label: "Successful · 7d", value: stats.done7d, bad: false },
-    { label: "Failed · 7d", value: stats.failed7d, bad: true },
+    { label: "Successful · 24h", value: stats?.done24h ?? null, bad: false },
+    { label: "Failed · 24h", value: stats?.failed24h ?? null, bad: true },
+    { label: "Successful · 7d", value: stats?.done7d ?? null, bad: false },
+    { label: "Failed · 7d", value: stats?.failed7d ?? null, bad: true },
   ];
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -424,13 +437,20 @@ function RunStatsCards({ runs, nowMs }: { runs: AutomationRunView[]; nowMs: numb
         <Card key={card.label} className="py-3">
           <CardContent className="px-4">
             <div className="text-xs text-muted-foreground">{card.label}</div>
-            <div className={cn("text-2xl font-semibold tabular-nums", card.bad && card.value > 0 && "text-status-bad")}>{card.value}</div>
+            {card.value === null ? (
+              <Skeleton className="my-1 h-6 w-10" />
+            ) : (
+              <div className={cn("text-2xl font-semibold tabular-nums", card.bad && card.value > 0 && "text-status-bad")}>{card.value}</div>
+            )}
           </CardContent>
         </Card>
       ))}
     </div>
   );
 }
+
+/** The runs table's headings, shared with its placeholder. */
+const RUN_COLUMNS = ["Run", "Automation", "Result", "Workspace"] as const;
 
 function RunsTable({ runs }: { runs: AutomationRunView[] }) {
   const tf = useTimeFormat();
@@ -439,10 +459,9 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>Run</TableHead>
-          <TableHead>Automation</TableHead>
-          <TableHead>Result</TableHead>
-          <TableHead>Workspace</TableHead>
+          {RUN_COLUMNS.map((column) => (
+            <TableHead key={column}>{column}</TableHead>
+          ))}
         </TableRow>
       </TableHeader>
       <TableBody>

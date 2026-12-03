@@ -84,15 +84,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
-import { Backlog } from "./backlog";
+import { Backlog, BacklogLoading } from "./backlog";
 import { Factory } from "./factory";
 import { TriagePanel } from "./triage";
 import { stuckGroups } from "./blocked-model";
 import { cardLead } from "./ci-health-model";
-import { CiHealthPage } from "./ci-health";
+import { CiHealthLoading, CiHealthPage } from "./ci-health";
 import { FollowingPanel } from "./following";
 import { SentinelPanel } from "./sentinel-panel";
-import { LearningsPanel } from "./learnings";
+import { LearningsLoading, LearningsPanel } from "./learnings";
 import { ConfigOffNote } from "./agent-switch";
 import { AgentsMenu } from "./agents-menu";
 import { IssueLink, LabelText } from "./label";
@@ -102,7 +102,8 @@ import { LiveOutput } from "./output";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { ClaimsList, JournalList, Ownership, RunnerFailure, TokenUsage, unattributedRows } from "./records";
-import { LoopUsage, UsageOverview } from "./usage";
+import { LoopUsage, UsageLoading, UsageOverview } from "./usage";
+import { Loading, SkeletonCard, SkeletonLines, SkeletonRows, SkeletonStats, SkeletonTable } from "./loading";
 import { compactTokens, usd } from "./usage-format";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
@@ -142,6 +143,7 @@ import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, type Proj
 import { sleepState } from "./project-sleep-model";
 import { railView, type RailView } from "./project-rail-model";
 import { lazyDialog, lazyNamed } from "./lazy";
+import { AgentsAdminLoading } from "./split-loading";
 import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
@@ -170,7 +172,7 @@ import { Controls, LoopHeader, OUTCOME_TONE } from "./controls";
 // carries only the overview and loop pages (#119). Import them only lazily:
 // a static import of any of these modules pulls it back into the entry.
 const StatesGallery = lazyNamed(() => import("./states"), "StatesGallery");
-const AgentsAdmin = lazyNamed(() => import("./agents"), "AgentsAdmin");
+const AgentsAdmin = lazyNamed(() => import("./agents"), "AgentsAdmin", <AgentsAdminLoading />);
 const CreateAgentCheckout = lazyNamed(() => import("./agents"), "CreateAgentCheckout", null);
 const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", null);
 const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
@@ -877,6 +879,9 @@ function Stat({ label, value, tone = "neutral" }: { label: string; value: number
   );
 }
 
+/** The figures `Summary` always draws, named before the roster is read; the rest appear only when non-zero. */
+const SUMMARY_LABELS = ["healthy", "attention", "failing", "unknown"] as const;
+
 function Summary({ data }: { data: DashboardOverview }) {
   const { loops } = data;
   const health = loopHealth(loops.map((entry) => toneOf(entry.loopStatus)));
@@ -912,7 +917,29 @@ function Summary({ data }: { data: DashboardOverview }) {
   );
 }
 
-function Reconciliation({ data }: { data: DashboardOverview }) {
+/**
+ * `null` is the dashboard still on its first read: the heading and the
+ * table's columns draw at once with placeholder rows. "Nothing to reconcile"
+ * waits for the read, since only the read can say there is nothing.
+ */
+function Reconciliation({ data }: { data: DashboardOverview | null }) {
+  const intro = (
+    <div>
+      <h2 className="text-sm font-medium">Reconciliation</h2>
+      <p className="text-sm text-muted-foreground">
+        Checkouts Git still lists that are gone or prunable, and loop records no roster loop owns. They are not
+        loops.
+      </p>
+    </div>
+  );
+  if (data === null) {
+    return (
+      <section className="space-y-3">
+        {intro}
+        <SkeletonTable columns={["State", "Path"]} rows={3} />
+      </section>
+    );
+  }
   const rows: { kind: string; path: string; detail?: string }[] = [
     ...data.reconciliation.orphaned.map((path) => ({ kind: "orphaned", path })),
     ...data.reconciliation.prunable.map((path) => ({ kind: "prunable", path })),
@@ -923,13 +950,7 @@ function Reconciliation({ data }: { data: DashboardOverview }) {
   }
   return (
     <section className="space-y-3">
-      <div>
-        <h2 className="text-sm font-medium">Reconciliation</h2>
-        <p className="text-sm text-muted-foreground">
-          Checkouts Git still lists that are gone or prunable, and loop records no roster loop owns. They are not
-          loops.
-        </p>
-      </div>
+      {intro}
       <div className="overflow-x-auto rounded-xl border">
         <Table>
           <TableHeader>
@@ -973,7 +994,7 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
 
 function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
   const { read: usage, refresh } = useUsage();
-  if (usage.state === "loading") return <Skeleton className="h-64" />;
+  if (usage.state === "loading") return <UsageLoading />;
   // A failed refresh keeps showing the last report it read.
   const report = usage.data;
   if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />;
@@ -1025,7 +1046,10 @@ function Overview({
         <>
           <AgentsAdmin onChanged={refresh} />
           <ModelUpdatesPanel />
-          {data && <Summary data={data} />}
+          {data ? <Summary data={data} /> : <SkeletonStats labels={SUMMARY_LABELS} />}
+          {/* No placeholder for these two while the roster loads: each is
+              absent on a project without its role, and a card that drew and
+              then vanished would be worse than one that arrives late. */}
           {data && <TriagePanel data={data} repoUrls={repoUrls} />}
           {data && <FollowingPanel data={data} repoUrls={repoUrls} />}
           <SentinelPanel repoUrls={repoUrls} />
@@ -1042,17 +1066,23 @@ function Overview({
     case "usage":
       return <UsagePage repoUrls={repoUrls} navigate={navigate} />;
     case "backlog":
-      return data ? <BacklogOverview project={project} data={data} repoUrls={repoUrls} /> : <Skeleton className="h-64" />;
+      return data ? <BacklogOverview project={project} data={data} repoUrls={repoUrls} /> : <BacklogLoading />;
     case "ci":
-      return <FullDashboardOverview project={project} draw={(full) => <CiHealthPage data={full} repoUrls={repoUrlsOf(full.loops)} />} />;
+      return (
+        <FullDashboardOverview
+          project={project}
+          loading={<CiHealthLoading />}
+          draw={(full) => <CiHealthPage data={full} repoUrls={repoUrlsOf(full.loops)} />}
+        />
+      );
     case "learnings":
-      return <FullDashboardOverview project={project} draw={(full) => <LearningsPanel data={full} />} />;
+      return <FullDashboardOverview project={project} loading={<LearningsLoading />} draw={(full) => <LearningsPanel data={full} />} />;
     case "evals":
       return <EvalsPage />;
     case "ownership":
-      return data ? <Ownership ownership={data.ownership} repoUrls={repoUrls} /> : <Skeleton className="h-64" />;
+      return <Ownership ownership={data?.ownership ?? null} repoUrls={repoUrls} />;
     case "reconciliation":
-      return data ? <Reconciliation data={data} /> : <Skeleton className="h-64" />;
+      return <Reconciliation data={data} />;
     case "labels":
       return <LabelsPage />;
   }
@@ -1072,7 +1102,7 @@ function BacklogOverview({
   repoUrls: Record<string, string | null>;
 }) {
   const view = fullListView(useFrontier(project).read);
-  if (view.kind === "loading") return <Skeleton className="h-64" />;
+  if (view.kind === "loading") return <BacklogLoading />;
   // A failed first read says so; a failed poll keeps drawing the last frontier.
   if (view.kind === "error") return <FullListError title="The backlog could not be read" message={view.message} />;
   return <Backlog frontier={view.data} repoUrls={repoUrls} nowMs={new Date(data.generatedAt).getTime()} loops={data.loops} />;
@@ -1093,11 +1123,20 @@ function FullListError({ title, message }: { title: string; message: string }) {
 
 /**
  * The CI and Learnings pages (#67): the overview leaves their lists out, so
- * they read the full dashboard, polled only while one is on screen.
+ * they read the full dashboard, polled only while one is on screen. Each page
+ * brings its own `loading` frame, drawn in its shape until the read answers.
  */
-function FullDashboardOverview({ project, draw }: { project: string; draw: (full: Dashboard) => React.ReactNode }) {
+function FullDashboardOverview({
+  project,
+  loading,
+  draw,
+}: {
+  project: string;
+  loading: React.ReactNode;
+  draw: (full: Dashboard) => React.ReactNode;
+}) {
   const view = fullListView(useFullDashboard(project).read);
-  if (view.kind === "loading") return <Skeleton className="h-64" />;
+  if (view.kind === "loading") return loading;
   if (view.kind === "error") return <FullListError title="The dashboard could not be read" message={view.message} />;
   return draw(view.data);
 }
@@ -1176,7 +1215,7 @@ function RawRecord({ value, className }: { value: unknown; className?: string })
 
 /** The control view's status word and the commands the loop recorded, newest first. */
 function ControlRecord({ status, nowMs }: { status: ControlView | null; nowMs: number }) {
-  if (status === null) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (status === null) return <SkeletonRows count={2} />;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
@@ -1309,6 +1348,92 @@ function LoopStats({
   );
 }
 
+/** The tiles `LoopStats` draws, named before the loop's row is read. */
+const LOOP_STAT_LABELS = ["Iteration", "This ticket", "Last 7 days", "Context"] as const;
+
+/**
+ * The loop page before its row of the roster answers. The name is in the
+ * address, so the header says it at once, with the face it always wears; the
+ * stat tiles, the Issues card and every Details row draw by their titles, and
+ * only what the read fills waits. The rows open and close as the real ones
+ * do and remember it under the same keys, so a row left open shows its cards'
+ * titles over placeholder bodies, and stays open when the row lands.
+ */
+function LoopDetailLoading({ name }: { name: string }) {
+  return (
+    <>
+      <header className="flex min-w-0 max-w-full items-center gap-4">
+        <Blobatar name={name} className="size-20" />
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight">{name}</h1>
+            <Loading label={`Loading ${name}…`} className="flex items-center gap-3">
+              <Skeleton className="h-5 w-16 rounded-full" />
+              <Skeleton className="h-5 w-16 rounded-full" />
+            </Loading>
+          </div>
+          <Skeleton className="h-3.5 w-56" />
+        </div>
+      </header>
+
+      <Loading className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {LOOP_STAT_LABELS.map((label) => (
+          <Card key={label} className="gap-1 px-4 py-3">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            <Skeleton className="h-7 w-16" />
+          </Card>
+        ))}
+      </Loading>
+
+      <Section title="Issues">
+        <SkeletonRows count={3} />
+      </Section>
+
+      <div className="space-y-2 pt-2">
+        <h2 className="text-sm font-medium text-muted-foreground">Details</h2>
+        <DetailRow id="activity" title="Activity" meta={<DetailMetaLoading />}>
+          <Section title="Agents">
+            <SkeletonRows count={2} />
+          </Section>
+          <Section title="Recent activity">
+            <SkeletonLines count={4} />
+          </Section>
+        </DetailRow>
+        <DetailRow id="raw-log" title="Raw log" meta="the iteration log, streamed while open">
+          <SkeletonCard title="Raw log" rows={2} />
+        </DetailRow>
+        <DetailRow id="notifications" title="Notifications" meta="alerts this loop raised">
+          <SkeletonCard title="Notifications" rows={3} />
+        </DetailRow>
+        <DetailRow id="control" title="Control history" meta="commands, stops and repairs">
+          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+            <SkeletonCard title="Control record" rows={2} />
+            <SkeletonCard title="History" rows={2} />
+          </div>
+        </DetailRow>
+        <DetailRow id="run" title="Run" meta={<DetailMetaLoading />}>
+          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+            {["Progress", "Tokens", "Identity", "Live presence", "Claims", "Journal"].map((title) => (
+              <Section key={title} title={title}>
+                <SkeletonLines count={3} />
+              </Section>
+            ))}
+          </div>
+        </DetailRow>
+      </div>
+    </>
+  );
+}
+
+/**
+ * A Details row's summary line while the loop's row is still being read. A
+ * span, not `Skeleton`'s div: the row's trigger is a button, which holds only
+ * phrasing content.
+ */
+function DetailMetaLoading() {
+  return <span data-slot="skeleton" className="inline-block h-3 w-32 animate-pulse rounded-md bg-muted align-middle" />;
+}
+
 function LoopDetail({
   project,
   name,
@@ -1382,14 +1507,7 @@ function LoopDetail({
   return (
     <>
       {!entry ? (
-        <div className="space-y-6">
-          <Skeleton className="h-9 w-40" />
-          <div className="grid gap-4 md:grid-cols-2">
-            {[0, 1, 2, 3].map((index) => (
-              <Skeleton key={index} className="h-48" />
-            ))}
-          </div>
-        </div>
+        <LoopDetailLoading name={name} />
       ) : (
         <>
           <header>
@@ -2145,7 +2263,7 @@ function DashboardApp() {
   // The host's settings apply before any project exists (or while the list is
   // unreadable), so they draw in a bare shell rather than wait on one.
   if (chrome === null && screen.page === "host-settings") return <BareShell title={HOST_SETTINGS_TITLE} />;
-  if (chrome === null) return <NoProjectYet projects={projects} go={go} />;
+  if (chrome === null) return <NoProjectYet projects={projects} go={go} opening={screen.page === "factory" ? "Opening All projects…" : undefined} />;
   // Keyed by project: switching remounts every page, so nothing on screen
   // belongs to the project that was shown before. One element for the floor
   // and a project's pages, so moving between the floor and the project whose
@@ -2188,9 +2306,12 @@ function BareShell({ title }: { title: string }) {
 function NoProjectYet({
   projects,
   go,
+  opening = "Opening your project…",
 }: {
   projects: ReturnType<typeof useProjects>["read"];
   go: (path: string, options?: { replace?: boolean }) => void;
+  /** What the wait leads to: the remembered project, or the floor, which waits on the same list. */
+  opening?: string;
 }) {
   const [adding, setAdding] = useState<AddTab | null>(null);
   const addLock = useCommandAvailability("/api/projects");
@@ -2228,7 +2349,18 @@ function NoProjectYet({
           <AlertDescription>{projects.message}</AlertDescription>
         </Alert>
       ) : (
-        <Skeleton className="h-24 w-full" />
+        // Still reading the list, or about to open the project it names: say
+        // which, over the shape of the projects it is reading, rather than a
+        // lone grey block in an empty screen.
+        <>
+          <div className="grid gap-1">
+            <h1 className="text-lg font-semibold">{opening}</h1>
+            <p className="text-sm text-muted-foreground">Reading the projects this machine runs.</p>
+          </div>
+          <div className="rounded-xl border px-4 py-3">
+            <SkeletonRows count={3} />
+          </div>
+        </>
       )}
     </div>
   );

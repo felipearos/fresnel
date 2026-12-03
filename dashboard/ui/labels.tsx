@@ -16,6 +16,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isRemote } from "./api";
 import { Quiet } from "./label";
+import { SkeletonRows } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { createCommand, labelHref, labelsPage, swatch } from "./labels-model";
 import { useLabels } from "./use-reads";
@@ -85,31 +86,33 @@ export function LabelsPage() {
  */
 function LabelsList() {
   const { read, refresh, busy } = useLabels();
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view = read.data;
+  const loading = read.state === "loading";
+  const view = loading ? null : read.data;
   // Not loading and no data can only be a first read that failed.
-  if (view === null) {
+  if (!loading && view === null) {
     const why = read.state === "error" ? read.message : "no answer";
     return <Quiet>The labels could not be read ({why}). They are read on the machine running the loops.</Quiet>;
   }
   // A minute between polls is long to look at stale labels without knowing.
   const stale = read.state === "error" ? read.message : null;
-  const page = labelsPage(view);
+  // `null` only while the first read is out: the intro, Refresh and the card
+  // frame draw at once, and placeholders hold the rows and the count.
+  const page = view === null ? null : labelsPage(view);
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <p className="text-sm text-muted-foreground">
           The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads —
           checked against{" "}
-          <span className="font-mono">{view.repo ?? "the repository"}</span>.
+          <span className="font-mono">{view?.repo ?? "the repository"}</span>.
         </p>
-        <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={refresh}>
+        <Button size="sm" variant="outline" className="ml-auto" disabled={busy || loading} onClick={refresh}>
           <RotateCw className="size-3.5" />
           Refresh
         </Button>
       </div>
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the labels from the read before it.</p>}
-      {view.problems.map((problem) => (
+      {view?.problems.map((problem) => (
         <p key={problem} className="text-xs text-status-warn">
           {problem}
         </p>
@@ -118,10 +121,14 @@ function LabelsList() {
         <CardHeader className="px-5">
           <CardTitle className="text-sm">
             Needed by the loops
-            <Badge variant="secondary" className="ml-2 tabular-nums">
-              {page.needed.length}
-            </Badge>
-            {page.missing > 0 && (
+            {page === null ? (
+              <Skeleton className="ml-2 inline-block h-5 w-6 align-middle" />
+            ) : (
+              <Badge variant="secondary" className="ml-2 tabular-nums">
+                {page.needed.length}
+              </Badge>
+            )}
+            {page !== null && page.missing > 0 && (
               <Badge variant="outline" className="ml-2 text-status-bad tabular-nums">
                 {page.missing} missing
               </Badge>
@@ -129,7 +136,9 @@ function LabelsList() {
           </CardTitle>
         </CardHeader>
         <CardContent className="px-5">
-          {page.needed.length === 0 ? (
+          {page === null || view === null ? (
+            <SkeletonRows count={6} />
+          ) : page.needed.length === 0 ? (
             <Quiet>No loop's labels could be read.</Quiet>
           ) : (
             <ul className="divide-y">
@@ -140,7 +149,7 @@ function LabelsList() {
           )}
         </CardContent>
       </Card>
-      {page.other.length > 0 && (
+      {page !== null && view !== null && page.other.length > 0 && (
         <Card className="gap-4 py-5 shadow-none">
           <CardHeader className="px-5">
             <CardTitle className="text-sm">

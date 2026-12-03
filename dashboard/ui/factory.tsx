@@ -34,17 +34,23 @@ import {
   AgentFace,
   agentKey,
   Counts,
+  CountsLoading,
   FloorContext,
   type FloorLook,
   Inbox,
+  InboxLoading,
   Matrix,
+  MatrixLoading,
   Overview,
+  OverviewLoading,
   Pipeline,
+  PipelineLoading,
   ROLE_TITLE,
   StateLegend,
   Timeline,
 } from "./factory-views";
 import { InAppLink } from "./in-app-link";
+import { Loading } from "./loading";
 import { projectMarks } from "./project-rail-model";
 import { FLOOR_POLL_MS } from "./reads";
 import { Tip } from "./tip";
@@ -208,6 +214,35 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
   );
 }
 
+/** The lanes before any project has answered: which agent types get a lane is read, so the frame and the legend draw and the lanes wait. */
+function LanesLoading() {
+  return (
+    <div className="space-y-3">
+      <Loading label="Reading every project…" className="flex flex-col overflow-hidden rounded-xl border md:flex-row">
+        {[0, 1, 2].map((lane) => (
+          <div key={lane} className={cn("min-w-0 flex-1 space-y-3 p-4 md:min-w-[9rem]", lane > 0 && "border-t md:border-t-0 md:border-l")}>
+            <div className="space-y-1.5">
+              <Skeleton className="h-3.5 w-20" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+            <div className="-mx-1 flex flex-wrap gap-y-1">
+              {[0, 1].map((agent) => (
+                <div key={agent} className="flex w-16 flex-col items-center gap-1 px-1 py-2">
+                  <Skeleton className="size-8 rounded-full" />
+                  <Skeleton className="h-3 w-10" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </Loading>
+      <StateLegend>
+        <Skeleton className="h-3.5 w-40" />
+      </StateLegend>
+    </div>
+  );
+}
+
 function stored<T>(key: string, read: (raw: string) => T, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -269,7 +304,8 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
   };
   const agents = useMemo(() => reads.reduce((sum, read) => sum + (read.dashboard?.loops.length ?? 0), 0), [reads]);
   // What every view draws a project and an agent from: the rail's letters, and the loop record behind each face.
-  const ids = (projects ?? []).map((project) => project.id).join("\n");
+  const projectIds = useMemo(() => (projects ?? []).map((project) => project.id), [projects]);
+  const ids = projectIds.join("\n");
   const look = useMemo((): FloorLook => {
     const loops = new Map<string, DashboardLoop>();
     for (const read of reads) for (const loop of read.dashboard?.loops ?? []) loops.set(agentKey(read.id, loop.loop), loop);
@@ -286,54 +322,50 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
               Every project&apos;s agents on one page: what needs you, who is on what and where each ticket stands.
             </p>
           </div>
-          {loaded && (
+          {loaded ? (
             <p className="text-xs text-muted-foreground tabular-nums">
               {reads.length} project{reads.length === 1 ? "" : "s"} · {agents} agent{agents === 1 ? "" : "s"}
             </p>
+          ) : (
+            <Skeleton aria-hidden="true" className="h-3.5 w-32" />
           )}
         </div>
-        {!loaded ? (
-          <Skeleton className="h-96" />
-        ) : (
-          <>
-            {failed.length > 0 && (
-              <p className="flex items-start gap-2 text-xs text-status-warn">
-                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                <span>
-                  Not read: {failed.join(", ")}. Anything this page shows of {failed.length === 1 ? "it" : "them"} is from an earlier read.
-                </span>
-              </p>
-            )}
-            <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} />
-            <Tabs value={view} onValueChange={choose} className="gap-4">
-              <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="View the factory">
-                {VIEWS.map(([id, title]) => (
-                  <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
-                    {title}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              <TabsContent value="overview">
-                <Overview reads={reads} nowMs={nowMs} />
-              </TabsContent>
-              <TabsContent value="inbox">
-                <Inbox reads={reads} nowMs={nowMs} />
-              </TabsContent>
-              <TabsContent value="matrix">
-                <Matrix reads={reads} nowMs={nowMs} />
-              </TabsContent>
-              <TabsContent value="pipeline">
-                <Pipeline reads={reads} nowMs={nowMs} />
-              </TabsContent>
-              <TabsContent value="timeline">
-                <Timeline history={history} nowMs={nowMs} windowMs={HISTORY_WINDOW_MS} maxGapMs={HISTORY_MAX_GAP_MS} />
-              </TabsContent>
-              <TabsContent value="lanes">
-                <Lanes reads={reads} nowMs={nowMs} />
-              </TabsContent>
-            </Tabs>
-          </>
+        {/* Until every project's first read answers, the figures' labels, the
+            tabs and each view's frame draw at once and only what the reads
+            fill waits, so the page opens at its own shape and never says "no
+            agents" or a zero before it has read any. */}
+        {loaded && failed.length > 0 && (
+          <p className="flex items-start gap-2 text-xs text-status-warn">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+              Not read: {failed.join(", ")}. Anything this page shows of {failed.length === 1 ? "it" : "them"} is from an earlier read.
+            </span>
+          </p>
         )}
+        {loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />}
+        <Tabs value={view} onValueChange={choose} className="gap-4">
+          <TabsList variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="View the factory">
+            {VIEWS.map(([id, title]) => (
+              <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
+                {title}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="overview">
+            {loaded ? <Overview reads={reads} nowMs={nowMs} /> : <OverviewLoading ids={projectIds} />}
+          </TabsContent>
+          <TabsContent value="inbox">{loaded ? <Inbox reads={reads} nowMs={nowMs} /> : <InboxLoading />}</TabsContent>
+          <TabsContent value="matrix">
+            {loaded ? <Matrix reads={reads} nowMs={nowMs} /> : <MatrixLoading ids={projectIds} />}
+          </TabsContent>
+          <TabsContent value="pipeline">
+            {loaded ? <Pipeline reads={reads} nowMs={nowMs} /> : <PipelineLoading ids={projectIds} />}
+          </TabsContent>
+          <TabsContent value="timeline">
+            <Timeline history={history} nowMs={nowMs} windowMs={HISTORY_WINDOW_MS} maxGapMs={HISTORY_MAX_GAP_MS} loading={!loaded} />
+          </TabsContent>
+          <TabsContent value="lanes">{loaded ? <Lanes reads={reads} nowMs={nowMs} /> : <LanesLoading />}</TabsContent>
+        </Tabs>
       </section>
     </FloorContext.Provider>
   );

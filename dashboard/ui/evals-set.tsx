@@ -63,6 +63,7 @@ import {
   type SetupStep,
 } from "./evals-model";
 import { Quiet } from "./label";
+import { SkeletonFields, SkeletonTable } from "./loading";
 import { screenProject } from "./screen-project";
 import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals, useTimeFormat } from "./use-reads";
 
@@ -221,7 +222,8 @@ function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSe
 function EditCaseForm({ row, details, onClose, onChanged }: { row: EvalSetRowView; details: boolean; onClose: () => void; onChanged: () => void }) {
   const remote = isRemote();
   const { read } = useEvalSetCase(remote ? null : row.id);
-  if (!remote && read.state === "loading") return <Skeleton className="h-24" />;
+  // The two fields the form opens on (tags, notes), held until the notes are read.
+  if (!remote && read.state === "loading") return <SkeletonFields count={2} />;
   if (!remote && read.state === "error") {
     return (
       <div className="space-y-2 text-xs">
@@ -617,6 +619,9 @@ function SetupChecklist({ steps, onAdd, onMeasure, onHide }: { steps: SetupStep[
   );
 }
 
+/** The case table's headings bar the details column, shared with its placeholder. */
+const CASE_COLUMNS = ["Case", "Tags", "Graders", "Last run", "Status"] as const;
+
 /**
  * The Test set screen: the cases first, under a toolbar that holds the noise
  * floor's state and the two forms (each in a side sheet), everything waiting
@@ -643,8 +648,12 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
       setReady(true);
     }
   }, [ready, loaded, runs, project]);
-  if (read.state === "loading") return <Skeleton className="h-64" />;
-  const view = read.data;
+  const loading = read.state === "loading";
+  // `null` while the first read is out too: the header's buttons and the
+  // table's headings draw at once, placeholders hold the version, the noise
+  // floor and the rows. The buttons stay off until then: both sheets' forms
+  // are keyed on the read, so one opened early would reset under the typing.
+  const view = loading ? null : read.data;
   // The arm count and panel come from the evals view; before it is in, the card opens on 3 and the default panel.
   const evals = evalsRead.state === "loading" ? null : evalsRead.data;
   const proposals = proposalsRead.state === "loading" ? [] : proposalsRead.data?.proposals ?? [];
@@ -655,6 +664,12 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {loading && (
+          <>
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-6 w-36 rounded-md" />
+          </>
+        )}
         {view !== null && (
           <p className="text-sm">
             <span className="font-medium">{setVersionLabel(view)}</span>
@@ -672,8 +687,8 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
           </button>
         )}
         <span className="flex-1" />
-        {view !== null && <Button size="sm" variant="outline" onClick={() => setSheet("noise")}>Measure noise floor</Button>}
-        <Button size="sm" onClick={() => setSheet("add")}><Plus /> Add case</Button>
+        {(loading || view !== null) && <Button size="sm" variant="outline" disabled={loading} onClick={() => setSheet("noise")}>Measure noise floor</Button>}
+        <Button size="sm" disabled={loading} onClick={() => setSheet("add")}><Plus /> Add case</Button>
       </div>
       {view?.problem && (
         <Alert className="bg-transparent">
@@ -706,17 +721,15 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
           </CollapsibleContent>
         </Collapsible>
       )}
-      {(view?.cases ?? []).length === 0 ? (
+      {loading ? (
+        <SkeletonTable columns={CASE_COLUMNS} rows={5} className="rounded-none border-0" />
+      ) : (view?.cases ?? []).length === 0 ? (
         <Quiet>No case in the set yet. Add case takes merged PRs; Suggestions lists the ones the loops struggled with.</Quiet>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Case</TableHead>
-              <TableHead>Tags</TableHead>
-              <TableHead>Graders</TableHead>
-              <TableHead>Last run</TableHead>
-              <TableHead>Status</TableHead>
+              {CASE_COLUMNS.map((column) => <TableHead key={column}>{column}</TableHead>)}
               {view!.details && <TableHead>Reason · notes</TableHead>}
               <TableHead />
             </TableRow>

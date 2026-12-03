@@ -86,6 +86,7 @@ import { api } from "./api";
 import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText } from "./command-model";
 import { RELAY_QUEUED } from "./remote-model";
+import { LineupLoading } from "./split-loading";
 import { useTimeFormat } from "./use-reads";
 import {
   type Tone,
@@ -99,8 +100,10 @@ import {
 } from "./shell-parts";
 
 // The lineup editor is its own chunk, fetched when first shown (#119):
-// a static import of `./lineup` would pull it into the entry.
-const LineupEditor = lazyNamed(() => import("./lineup"), "LineupEditor");
+// a static import of `./lineup` would pull it into the entry. While it loads,
+// the sheet draws the editor's own frame, not the generic screen's heading
+// and cards, so it keeps one shape through the chunk and the read after it.
+const LineupEditor = lazyNamed(() => import("./lineup"), "LineupEditor", <LineupLoading />);
 
 /* -------------------------------------------------------------- controls */
 
