@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { MessageSquare } from "lucide-react";
 
-import type { ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
+import type { ChatCreate, ChatEventsPage, ChatMode, ChatView, HandbackResult, StartedChat, StopAndFixAnswer } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { api } from "./api";
+import { apiPath } from "./project-model";
 import { send } from "./command";
+import { screenProject } from "./screen-project";
 import { DialogLoading, lazyDialog } from "./lazy";
 import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type CommandPath, type Result } from "./command-model";
 import {
@@ -27,10 +28,24 @@ const RETRY_MS = 3000;
  * One GET of the chat's own state. Reads are not commands, so they stay a
  * plain fetch; the answer is decoded the way a command's is, so a refusal
  * carries the same `CommandError` (and its status, for the 404 → gone check).
+ * Scoped to the chat's own project, not the one on screen (see `useChat`).
  */
-async function readChat<T>(path: string, signal?: AbortSignal): Promise<Result<T | null, CommandError>> {
-  const response = await fetch(api(path), { cache: "no-store", ...(signal === undefined ? {} : { signal }) });
+async function readChat<T>(project: string | null, path: string, signal?: AbortSignal): Promise<Result<T | null, CommandError>> {
+  const url = project === null ? path : apiPath(project, path);
+  const response = await fetch(url, { cache: "no-store", ...(signal === undefined ? {} : { signal }) });
   return decodeAnswer<T>(response, signal);
+}
+
+/**
+ * What a chat starts on: a loop's block (Talk), or a Create with agent chat
+ * (#167), a fresh session in its own worktree that writes a Custom connector.
+ */
+export type ChatStart = { kind: "loop"; loop: string; ticket: number | null } | { kind: "create"; app: string; slot: ChatCreate["slot"] };
+
+/** `POST /api/chat`'s body for a start: a loop's is unchanged since #251. */
+function startBody(start: ChatStart): Record<string, unknown> {
+  if (start.kind === "create") return { create: { app: start.app, slot: start.slot } };
+  return start.ticket === null ? { loop: start.loop } : { loop: start.loop, ticket: start.ticket };
 }
 
 /**
@@ -38,13 +53,42 @@ async function readChat<T>(path: string, signal?: AbortSignal): Promise<Result<T
  * Talk button, not by the sheet, so the button can say a chat is answering or
  * has an answer waiting while the sheet is closed.
  */
-function useChat(loop: string, ticket: number | null, open: boolean) {
+function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   const [state, dispatch] = useReducer(reduceChat, initialChat);
   const id = state.chat?.id ?? null;
 
+  // A Create chat is ended when its holder unmounts (a new press replaces it,
+  // or the operator leaves the page), so its agent never runs on unwatched.
+  // A loop's chat is not: the server sweeps it, as before. Only an id the
+  // server actually started is ended, so StrictMode's dev remount, which
+  // unmounts before any start has answered, ends nothing; a start that
+  // answers after the real unmount is ended as it lands.
+  const held = useRef<string | null>(null);
+  const mounted = useRef(true);
+  // The project the chat was started in, fixed at mount. Every request the
+  // chat makes (start, reads, turns, close) goes there: a project switch
+  // re-points `screenProject()` while this chat can stay mounted (or before
+  // its cleanup runs), and a request sent to the new project 404s and leaves
+  // the agent running.
+  const project = useRef(screenProject());
+  useEffect(() => {
+    held.current = id;
+  }, [id]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (!endOnUnmount || held.current === null) return;
+      const chat = held.current;
+      held.current = null;
+      // Its failure is not shown: nobody is left to see it, and the server sweeps an orphan.
+      void send<null>("/api/chat/<id>", undefined, { params: { id: chat }, project: project.current ?? undefined });
+    };
+  }, [endOnUnmount]);
+
   const refresh = useCallback(async (chat: string) => {
     try {
-      const answer = await readChat<ChatView>(chatPaths.view(chat));
+      const answer = await readChat<ChatView>(project.current, chatPaths.view(chat));
       if (answer.ok) {
         if (answer.value !== null) dispatch({ type: "view", view: answer.value });
       } else if (answer.error.status === 404) dispatch({ type: "connection", connection: "gone" });
@@ -58,18 +102,25 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
   // refusal, which is what runs this again.
   const starting = useRef(false);
   const refused = state.refusal !== null;
+  // The body as a string, so a caller that builds `start` each render does
+  // not re-run the effect.
+  const body = JSON.stringify(startBody(start));
   useEffect(() => {
     if (!open || id !== null || starting.current || refused) return;
     starting.current = true;
     dispatch({ type: "pending", pending: "start" });
     (async () => {
-      const answer = await send<StartedChat>("/api/chat", ticket === null ? { loop } : { loop, ticket });
+      const answer = await send<StartedChat>("/api/chat", JSON.parse(body), { project: project.current ?? undefined });
       starting.current = false;
+      if (endOnUnmount && !mounted.current && answer.ok && answer.value !== null) {
+        void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current ?? undefined });
+        return;
+      }
       if (!answer.ok) dispatch({ type: "refused", error: answer.error });
       else if (answer.value === null) dispatch({ type: "refused", error: EMPTY_ANSWER });
       else dispatch({ type: "started", chat: answer.value });
     })();
-  }, [open, id, loop, ticket, refused]);
+  }, [open, id, body, refused, endOnUnmount]);
 
   // The stream, long-polled while the chat exists — open or not, so a turn
   // that finishes while the sheet is closed is there when it reopens.
@@ -81,7 +132,7 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
     (async () => {
       while (!controller.signal.aborted) {
         try {
-          const answer = await readChat<ChatEventsPage>(chatPaths.events(id, after), controller.signal);
+          const answer = await readChat<ChatEventsPage>(project.current, chatPaths.events(id, after), controller.signal);
           if (!answer.ok) {
             if (answer.error.status === 404) {
               dispatch({ type: "connection", connection: "gone" });
@@ -123,7 +174,7 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
   /** One write to the chat, with its refusal shown in the server's words; null when it was refused. */
   const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown): Promise<{ data: T | null } | null> => {
     dispatch({ type: "pending", pending });
-    const answer = await send<T>(path, body, { params: { id: chat } });
+    const answer = await send<T>(path, body, { params: { id: chat }, project: project.current ?? undefined });
     if (answer.ok) return { data: answer.value };
     dispatch({ type: "refused", error: answer.error });
     return null;
@@ -179,13 +230,13 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
     /** End this chat and start another: what a withheld or swept chat leaves the operator. */
     restart: async () => {
       // Its failure is not shown: the chat is dropped either way, and the server sweeps an orphan.
-      if (id !== null) await send<null>("/api/chat/<id>", undefined, { params: { id } });
+      if (id !== null) await send<null>("/api/chat/<id>", undefined, { params: { id }, project: project.current ?? undefined });
       dispatch({ type: "reset" });
     },
     draft: async () => {
       if (id === null) return;
       dispatch({ type: "handback-open" });
-      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id } });
+      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id }, project: project.current ?? undefined });
       if (answer.ok && answer.value !== null) {
         dispatch({ type: "drafted", text: answer.value.draft, note: null });
         return;
@@ -199,7 +250,7 @@ function useChat(loop: string, ticket: number | null, open: boolean) {
       if (id === null || begun === null || confirming.current) return;
       confirming.current = true;
       dispatch({ type: "confirm-begin" });
-      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id } });
+      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id }, project: project.current ?? undefined });
       if (!answer.ok) dispatch({ type: "confirm-failed", error: answer.error });
       else if (answer.value === null) dispatch({ type: "confirm-failed", error: EMPTY_ANSWER });
       else dispatch({ type: "handback-answer", result: answer.value });
@@ -220,8 +271,25 @@ export type Chat = ReturnType<typeof useChat>;
  * shows on the button as unread.
  */
 export function useTalk(loop: string, ticket: number | null) {
+  return useChatButton({ kind: "loop", loop, ticket });
+}
+
+/**
+ * The Add connector modal's Create with agent chat (#167), started when it is
+ * first opened. The modal remounts it with a new `key` on each press, so every
+ * press is a fresh session; a null `start` never starts one. Unlike a loop's
+ * chat, it is ended (`DELETE /api/chat/<id>`) when it unmounts: the press
+ * that replaces it, or leaving the page, would otherwise leave its agent
+ * running with nobody to reopen it.
+ */
+export function useCreateChat(start: { app: string; slot: ChatCreate["slot"] } | null) {
+  return useChatButton(start === null ? null : { kind: "create", app: start.app, slot: start.slot }, true);
+}
+
+/** A chat and its open flag; a null `start` is never started, even when opened. */
+function useChatButton(start: ChatStart | null, endOnUnmount = false) {
   const [open, setOpen] = useState(false);
-  const chat = useChat(loop, ticket, open);
+  const chat = useChat(start ?? { kind: "loop", loop: "", ticket: null }, open && start !== null, endOnUnmount);
   const newest = chat.state.events.at(-1)?.seq ?? 0;
   const [seen, setSeen] = useState(0);
   useEffect(() => {

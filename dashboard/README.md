@@ -669,6 +669,48 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `.ralph/config.json` for a loop to read, may switch it: its save passes
   `connect-save --replace`, and Disconnect removes the credential there.
 
+  The modal's Custom section holds **Create with agent** (#167): an app name
+  and a Slot open the chat sheet as a fresh session, `POST /api/chat`
+  `{ create: { app, slot } }`. The server first reads the lineup: when its
+  default orchestrator is not a `claude` model it can run (another runner, no
+  orchestrator model, an unreadable lineup) the chat is refused, 409
+  `LineupUnavailable`, and nothing is made; it never falls back to the host's
+  default model. Then it makes a new clone of the harness
+  (`git clone --shared`, its `.git` inside it, so nothing the agent writes is
+  part of the harness's `.git`) on branch `connector/<slug>-<id>` from
+  `origin/main`, outside the checkout the loops and the dashboard run from,
+  runs `bun install --frozen-lockfile` in it (the turns have no network), and
+  seeds the first turn with `chat-connector-seed.ts`'s prompt for that Slot.
+  Its turns run on the lineup's default orchestrator model with a loop
+  orchestrator's own flags and rails
+  (`runners/claude-orchestrator-settings.json`, `--strict-mcp-config`) and
+  skip permissions, so the boundary is the OS sandbox
+  (`createSandboxSettings`, drawn like Fix's): no network, no `gh` token, no
+  write to the live harness checkout or to the clone's `.git/config` and
+  `.git/hooks`, and a turn on a host without bubblewrap and socat is
+  withheld. Exactly two commands run outside it, both pinned to the chat's
+  branch: `git push origin <branch>` and
+  `gh pr create --fill-first --base main --head <branch>` (the PR's title and
+  description come from the branch's first commit; no `--body-file`, which
+  could post a host file). `createDenies` stay as tripwires on the obvious
+  spellings: no edit under the harness, no `gh pr merge`, `gh pr comment` or
+  `gh issue comment` (the queue's door), `gh pr review`, `gh api`, push to
+  `main` or force-push. So the agent can commit, push and open the PR against
+  the harness, but not land it; nothing it writes is active until a person
+  merges that PR and the harness is deployed. No name-guard pre-push hook is
+  installed in the clone: the push runs outside the sandbox, and a hook (or a
+  `bun` run in the clone, which reads its `bunfig.toml` and `.env`) would run
+  agent-written code there; the PR's review catches a client name. Its
+  environment is an allowlist of the dashboard's (`createEnv`: the shell's,
+  locale, config dirs and `claude`'s own), and its transcript sits beside the
+  clone (`<clone>.chat-<id>.jsonl`), not inside it, so the agent's own
+  test runs never see it change. Such a chat has no loop: `/mode`,
+  `/stop-and-fix` and `/handback` answer 409 `CreateChat`. While one exists
+  the page shows its button, which reopens the sheet; a new press (asking
+  first if its agent is answering) or leaving the page ends it. The worktree
+  stays after the chat ends, since its branch is the agent's work; remove it
+  with `git worktree remove` once the PR is in.
+
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
   (at most `AUTOMATION_RUNS_LISTED`), and whether the systemd user timer that
@@ -1208,6 +1250,17 @@ them, and refuses the writes.
   supervisor log is appended to across restarts, and one on this host carries
   1,972 lineups. 404 for a loop off the roster, 409 for one with no
   checkout.
+
+  `{ "create": { "app": "Acme CRM", "slot": "ci" } }` instead opens a
+  **Create with agent** chat (#167, the Connectors section above): a fresh
+  session with no loop, whose answer carries `create` (app, Slot, title,
+  branch, worktree, model, effort; null on a loop's chat) and `session: null`.
+  Its first turn runs no `--resume` and no `--fork-session`; later turns
+  resume its own session. 400 for a bad app name or Slot, or `create` beside
+  `loop`/`ticket`; 409 `CreateUnavailable` when this dashboard cannot make a
+  clone; 409 `LineupUnavailable` when the lineup's default orchestrator is not
+  a `claude` model (nothing is made); 502 `WorktreeFailed` when the clone,
+  its checkout, its `origin` or its `bun install` failed, with the reason.
 - `POST /api/chat/:id/turn` — `{ "text": "why are you blocked?" }`, answered
   **202**: a turn takes as long as a model does, and the answer arrives on the
   events stream. The first turn runs `claude --resume <session>
@@ -1321,7 +1374,8 @@ them, and refuses the writes.
   - The per-chat temp dirs are left in `/tmp` (tmpfs, cleared at boot):
     the chat module deletes nothing.
 
-  A turn whose `claude` never exits is killed after ten minutes rather
+  A turn whose `claude` never exits is killed after ten minutes (forty for a
+  Create with agent turn, which writes, tests and opens a PR) rather
   than pinning the chat. 409 while a turn is still in flight, or once the
   chat is withheld.
 - `POST /api/chat/:id/mode` — `{ "mode": "fix", "confirm": true }` switches
@@ -2078,9 +2132,25 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `ChatSessions`, which runs the turns, pipes them through the live pane's
   redactor, and appends the transcript. It reaches no ralph module; the two
   processes it runs are `claude` and that redactor. `ASK_MODE`/`modeArgs`
-  are the Ask-mode rails.
+  are the Ask-mode rails. A Create with agent chat (#167) is `startCreate`
+  and `runCreateTurn`: `CHAT_COMMAND.create`, `createArgs`, `createSettings`
+  (`ORCHESTRATOR_SETTINGS` plus the `createDenies` tripwires, and
+  `createSandboxSettings`, the boundary, with `CREATE_UNSANDBOXED`'s two
+  branch-pinned commands outside it) and `createEnv` under `sandboxEnv`.
 - `chat-seed.ts` — the first turn's evidence preamble: pure text in, text out.
   It reads nothing and redacts nothing; `chat.ts` does both.
+- `chat-connector-seed.ts` — the Create with agent chat's first turn (#167):
+  per Slot, the interface a Custom connector implements, its contract tests,
+  an example to copy and ADR 0001, and the ask to open a PR. Pure; its Slot
+  ids are a copy of `connectors/catalog.ts`'s, kept equal by its test.
+- `connector-chat-adapter.ts` — what a Create with agent chat needs outside
+  the dashboard, through the executor: a `git clone --shared --no-checkout`
+  of the harness checkout (under `~/.local/share/ralph/connector-worktrees/`),
+  `git checkout --no-track -b connector/<slug>-<id>` from the harness's
+  `origin/main`, `origin` set to the harness's own remote, and
+  `bun install --frozen-lockfile`; no name-guard hook (it would run outside
+  the sandbox); and the lineup's default orchestrator from
+  `models/models.ts --json`.
 - `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
   and `chat-handback-adapter.ts`, which is the one module naming its `gh`
   writes, the journal publisher and the draft it writes for it.
