@@ -723,6 +723,8 @@ describe("Discord (#165)", () => {
     for (const host of ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"]) {
       expect(discordProblems({ token: `https://${host}/api/webhooks/123/abc` })).toEqual({});
     }
+    // The versioned path the store accepts too, so the form and the CLI agree.
+    expect(discordProblems({ token: "https://discord.com/api/v10/webhooks/123/abc" })).toEqual({});
   });
 
   it("sends the trimmed webhook as the token, or nothing while it has a problem", () => {
@@ -781,6 +783,8 @@ describe("one Connector per Slot, except chat (#165)", () => {
       slots: [{ id, title, several: false, connectors: [on(first[0], id, first[1]), off(second[0], id, second[1])] }],
     });
     expect(slotHold("github-actions", one("ci", "CI", ["buildkite", "Buildkite"], ["github-actions", "GitHub Actions"]))).toBe("Disconnect Buildkite first: the CI Slot holds one Connector");
+    // GitHub Actions reads as connected from any workflow file and the gh login, and its Disconnect changes nothing: it never holds Buildkite.
+    expect(slotHold("buildkite", one("ci", "CI", ["github-actions", "GitHub Actions"], ["buildkite", "Buildkite"]))).toBeNull();
     expect(slotHold("vercel", one("deploys", "Deploys", ["netlify", "Netlify"], ["vercel", "Vercel"]))).toBe("Disconnect Netlify first: the Deploys Slot holds one Connector");
     expect(slotHold("doppler", one("secrets", "Secrets", ["vault", "Vault"], ["doppler", "Doppler"]))).toBe("Disconnect Vault first: the Secrets Slot holds one Connector");
   });

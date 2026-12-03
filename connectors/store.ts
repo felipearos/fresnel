@@ -421,7 +421,7 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
 /**
  * Why a notify plugin's (Slack's, Discord's) stored settings must stay, or
  * null when they may go. The
- * dashboard removes them only once the base branch has Slack off, but it
+ * dashboard removes them only once the base branch has the plugin off, but it
  * judges that from the PR it tried to open; the checkout the loops run is
  * re-checked here, so a branch not yet pulled (or loops not yet restarted
  * on it) never loses the settings they still post with. A checkout with no

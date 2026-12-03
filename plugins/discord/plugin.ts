@@ -3,7 +3,7 @@
  * The Discord plugin: a loop's alerts posted to a channel the team reads
  * (#165), the same alerts the Slack plugin posts, through a channel webhook.
  *
- * Run by the plugin host (`ralph/plugins.ts`) as `plugin.ts <hook>` with the
+ * Run by the plugin host (`plugins/plugins.ts`) as `plugin.ts <hook>` with the
  * payload on stdin, and answers with one JSON line. Only `notify` does
  * anything: an alert of a kind the settings name — `pr-opened` unless they say
  * otherwise — becomes one message in the channel. `loop/push-notification.ts`
@@ -59,6 +59,14 @@ interface Settings {
 /** Discord markdown: the `<…>` around the link keeps Discord from unfurling a preview of the PR. */
 export const DEFAULT_TEMPLATE = "{loop} opened [PR #{pr}](<{url}>) for {ticket}: {title}";
 const POST_TIMEOUT_MS = 15_000;
+/** Discord refuses a webhook message whose `content` is longer (HTTP 400), so a long alert is cut, never lost. */
+export const CONTENT_LIMIT = 2000;
+
+/** `text` cut to Discord's limit, ending in an ellipsis when it was cut. */
+export function fitContent(text: string): string {
+  const chars = Array.from(text);
+  return chars.length <= CONTENT_LIMIT ? text : `${chars.slice(0, CONTENT_LIMIT - 1).join("")}…`;
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -131,7 +139,7 @@ export async function post(settings: Settings, text: string, fetcher: typeof fet
       method: "POST",
       headers: { "content-type": "application/json" },
       // No mention is parsed: a PR title naming `@everyone` must not ping the server.
-      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ content: fitContent(text), allowed_mentions: { parse: [] } }),
       signal: AbortSignal.timeout(POST_TIMEOUT_MS),
     });
     // Discord answers 204 No Content to a webhook post that landed.

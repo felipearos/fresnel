@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { storedTokenPath, writeStored } from "../../connectors/store";
 import type { SecretRead, SecretsRunner } from "../../secrets/source";
 import { notify as slackNotify } from "../slack/plugin";
-import { DEFAULT_TEMPLATE, loadSettings, notify, statusLine } from "./plugin";
+import { CONTENT_LIMIT, DEFAULT_TEMPLATE, fitContent, loadSettings, notify, statusLine } from "./plugin";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -62,6 +62,17 @@ describe("the Discord plugin", () => {
         body: { content: "Ralph: https://example.test/pr (#32) PR opened for #32", allowed_mentions: { parse: [] } },
       },
     ]);
+  });
+
+  it("cuts a long alert to Discord's 2000-character limit rather than have it refused", async () => {
+    const { root, env } = setup({ token: WEBHOOK, kinds: ["gate-failure"], template: "{title}" });
+    const { posts, fetcher } = discord();
+    const long = "x".repeat(5000);
+    expect(await notify(root, { kind: "gate-failure", subject: long, body: "", ticket: 32 }, env, fetcher)).toEqual({ ok: true });
+    const content = String((posts[0]!.body as { content: string }).content);
+    expect(Array.from(content)).toHaveLength(CONTENT_LIMIT);
+    expect(content.endsWith("…")).toBe(true);
+    expect(fitContent("short")).toBe("short");
   });
 
   it("says what the Slack plugin says for the same alert, in Discord's link syntax", async () => {

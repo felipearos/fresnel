@@ -192,7 +192,12 @@ export function slotHold(id: string, view: ConnectorsView): string | null {
   if (self === undefined || self.builtin || self.state === "connected") return null;
   // A Sentry the verifier alone reads (its deploy check) does not fill the
   // error-monitoring Slot the sentinel reads, so it holds no reporter back.
-  const other = slot.connectors.find((connector) => connector.id !== id && !connector.builtin && connector.state === "connected" && connector.via !== "verifier");
+  // A panel Connector (GitHub Actions) reads as connected from the host's gh
+  // login and any workflow file, and its Disconnect changes nothing: letting
+  // it hold Buildkite would leave a hold the operator could never clear.
+  const other = slot.connectors.find(
+    (connector) => connector.id !== id && !connector.builtin && !panel(connector.id) && connector.state === "connected" && connector.via !== "verifier",
+  );
   return other === undefined ? null : `Disconnect ${other.name} first: the ${slot.title} Slot holds one Connector`;
 }
 
@@ -616,7 +621,7 @@ export const EMPTY_DISCORD: DiscordForm = { token: "" };
  * clients'), so a pasted channel link or another site's URL is caught here
  * before the test posts anywhere.
  */
-const DISCORD_WEBHOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\//;
+const DISCORD_WEBHOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\//;
 
 export function discordProblems(form: DiscordForm): Partial<Record<keyof DiscordForm, string>> {
   const url = form.token.trim();
@@ -632,10 +637,10 @@ export function discordRequest(form: DiscordForm): { connector: "discord"; token
 }
 
 /**
- * What follows a Vercel, Netlify, Buildkite or Slack save: a refusal to show,
- * the token stored and nothing more to do, or the config PR still to open
- * (Slack when the config does not list it under plugins yet, Netlify when the
- * verifier does not read that site yet).
+ * What follows a Vercel, Netlify, Buildkite, Slack or Discord save: a refusal
+ * to show, the token stored and nothing more to do, or the config PR still to
+ * open (Slack and Discord when the config does not list it under plugins yet,
+ * Netlify when the verifier does not read that site yet).
  */
 export function afterTokenSave(name: string, result: ConnectorSaveResult): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };
@@ -643,7 +648,7 @@ export function afterTokenSave(name: string, result: ConnectorSaveResult): After
   return { kind: "open-pr" };
 }
 
-/** The connector route's bodies switching Slack or Qodo on or off in the project config. */
+/** The connector route's bodies switching Slack, Discord or Qodo on or off in the project config. */
 export const SLACK_ON_BODY = { slack: true } as const;
 export const SLACK_OFF_BODY = { slack: false } as const;
 export const DISCORD_ON_BODY = { discord: true } as const;
