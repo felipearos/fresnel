@@ -353,12 +353,23 @@ once. The closed switcher shows the total across other projects. Each project
 has its own adapter, so its frontier cache and its `gh` reads are its own:
 switching back to a project is instant while its cache is warm.
 
-The **Usage** page shows the selected project's loops' cost and tokens, and at
-the top the account-wide plan meters, labelled **all projects**: the newest
-rate-limit reading across every registered project's logs (each other project's
-read at most every 30s), so a quiet project never reads as a healthy plan. The
-harness records Codex tokens but no Codex plan limits, so the Codex meter says
-there is no reading.
+The **Usage** page opens with one header row: the spend scope (this project,
+all projects, or this machine) and Refresh. Under it, the **Limits** card lists
+every provider's plan limits, a row each as the Connectors page lists a Slot:
+UsageBar's reading where it has one, else the newest rate-limit reading across
+every registered project's logs (each other project's read at most every
+30s), labelled **Shared by every project**, so a quiet project never reads as
+a healthy plan, and Claude's weekly limit is never drawn twice from two
+sources. A meter carries UsageBar's pace mark (where usage would be by now at
+an even pace), and a row whose pace runs dry before its reset says so in amber
+even under 75%. Projects whose logs could not be read sit behind a Details
+disclosure. The **Spend** card follows the range switch: the range's total and
+the trailing 7-day, 24-hour and 5-hour figures in one strip (each against the
+range's daily average), daily bars with an average line, and the token split.
+One tabbed card holds the tables: Tasks (with each task's stage split as a
+bar) and Loops (with cost per run), or Projects on all projects, then Models
+and Days over the Spend range. A column every row leaves empty (Codex tokens,
+unpriced tokens) is hidden. The decisions live in `ui/usage-limits-model.ts`.
 
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR

@@ -484,6 +484,11 @@ function usageBarOf(context: DemoPageContext): UsageBarView {
           ],
           { plan: "pro", account: "ops@example.org", updatedAt: agoOf(context, 90_000) },
         ),
+        // Under 75%, yet on pace to run dry days before the reset: the row warns, the bar stays green.
+        provider("amp", [bar("Weekly", 58, WEEK_MINUTES, 3.5 * DAY, { pace: "22% in deficit | Expected 36% used | Runs out in 1d 6h" })], {
+          plan: "amp free",
+          updatedAt: agoOf(context, 2 * MINUTE),
+        }),
         // Near a limit, and a window that only says when it resets in words.
         provider("opencodego", [bar("Monthly", 78, 43_200, null, { resetDescription: "on the 1st" }), bar("Daily requests", 76, 1_440, 6.5 * HOUR)], {
           source: "api-key",
