@@ -279,7 +279,7 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
         )}
         {usagebar?.state === "unavailable" && (
           <p className="text-xs text-muted-foreground">
-            UsageBar could not be read: {usagebar.why}. Install UsageBar and enable providers to see every provider's limits here.
+            UsageBar is not available: {usagebar.why}. Install UsageBar and enable providers to see every provider's limits here.
           </p>
         )}
         {unread.length > 0 && (
@@ -287,8 +287,8 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
             <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
               <TriangleAlert className="mt-px size-3.5 shrink-0 text-status-warn" />
               <span className="flex-1">
-                {unread.length === 1 ? "1 project's logs" : `${unread.length} projects' logs`} could not be read, so the Claude
-                reading may be older than the newest one.
+                Not read: {unread.length === 1 ? "1 project's logs" : `${unread.length} projects' logs`}, so the Claude reading may
+                be older than the newest one.
               </span>
               <span className="inline-flex items-center gap-0.5 text-muted-foreground">
                 Details
