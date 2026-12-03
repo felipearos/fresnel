@@ -34,7 +34,7 @@ import {
   type Revert,
 } from "../ci-doctor/store";
 import { SPEED_KINDS } from "../loop/speed";
-import { SPEED_RELATIVE_PATH } from "./ticket-trails";
+import { CLOSES_CLAIM, SPEED_RELATIVE_PATH } from "./ticket-trails";
 import {
   AUTOMATION_LOOP_OPS as HARNESS_AUTOMATION_LOOP_OPS,
   AUTOMATION_RUN_STATUSES as HARNESS_AUTOMATION_RUN_STATUSES,
@@ -228,7 +228,10 @@ describe("the dashboard's copies of the harness enumerations", () => {
     // The trail starts at a claim, resets on a release or a merge, and pairs an
     // iteration's start with its end: a kind renamed there is a trail that
     // silently never starts or never ends.
-    for (const kind of ["claimed", "released", "merged", "iteration-start", "iteration-end"]) expect(SPEED_KINDS).toContain(kind);
+    for (const kind of ["claimed", "iteration-start", "iteration-end", ...CLOSES_CLAIM]) expect(SPEED_KINDS).toContain(kind);
+    // And it closes a claim on the same kinds the speed report does.
+    const closes = /const CLOSES_CLAIM[^=]*= new Set\((\[[^\]]*\])\)/.exec(harness)?.[1];
+    expect(closes === undefined ? null : (JSON.parse(closes) as string[]).sort()).toEqual([...CLOSES_CLAIM].sort());
   });
 
   it("reads the store version the harness writes, so a bump cannot silently empty the panel", () => {

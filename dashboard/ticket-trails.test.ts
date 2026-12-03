@@ -95,6 +95,24 @@ describe("readTicketTrails", () => {
     ]);
   });
 
+  it("starts afresh on a claim after a block, and keeps a merged PR's waits", () => {
+    const { main, loop } = project(
+      [
+        event("claimed", "2026-12-02T10:00:00.000Z"),
+        event("iteration-start", "2026-12-02T10:00:01.000Z", { iteration: 1 }),
+        event("blocked", "2026-12-02T11:00:00.000Z"),
+        event("claimed", "2026-12-03T13:00:00.000Z", { run: "run-2" }),
+        event("iteration-start", "2026-12-03T13:00:01.000Z", { iteration: 1, run: "run-2" }),
+      ],
+      [{ name: "pr-wait-20261203T130000-1-1-1.json", body: red("90"), at: "2026-12-03T13:40:00.000Z" }],
+    );
+    const merged = read([42]);
+    merged.prs = [{ issue: 42, pr: 90, state: "merged", draft: false, mergedAt: "2026-12-03T14:00:00Z" }];
+    const [trail] = readTicketTrails(merged, main, [loop], NOW)!;
+    expect(trail).toMatchObject({ claimedAt: "2026-12-03T13:00:00.000Z", bounces: 1 });
+    expect(trail!.iterations).toHaveLength(1);
+  });
+
   it("reads an empty trail when nothing was recorded, and null with no frontier view", () => {
     const { main } = project([], []);
     expect(readTicketTrails(read([42]), main, [main], NOW)).toEqual([{ issue: 42, claimedAt: null, iterations: [], waits: [], bounces: 0 }]);

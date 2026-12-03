@@ -34,6 +34,9 @@ export const SPEED_RELATIVE_PATH = join("ralph", "speed");
 /** How far back a wait is read when the ledger holds no claim to start from. */
 export const TRAIL_WINDOW_MS = 14 * DAY_MS;
 
+/** Mirrors `CLOSES_CLAIM` in `loop/speed.ts`: the kinds that end a claim's run on a ticket. */
+export const CLOSES_CLAIM: ReadonlySet<string> = new Set(["handed-off", "merged", "released", "blocked"]);
+
 interface LedgerEvent {
   kind: string;
   at: string;
@@ -43,6 +46,38 @@ interface LedgerEvent {
   run: string | null;
   iteration: number | null;
   outcome: string | null;
+}
+
+/**
+ * Each ledger file's parsed events, kept while its size and mtime stand. The
+ * ledger is append-only and read on every snapshot poll, so an unchanged file
+ * is not parsed again; a changed one is parsed whole, which is what a torn or
+ * rewritten file needs anyway.
+ */
+const ledgerCache = new Map<string, { size: number; mtimeMs: number; events: LedgerEvent[] }>();
+
+function parseLedger(body: string): LedgerEvent[] {
+  const events: LedgerEvent[] = [];
+  for (const line of body.split("\n")) {
+    if (line === "") continue;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isObject(raw)) continue;
+    const ticket = Number(text(raw.ticket));
+    const at = text(raw.at);
+    const kind = text(raw.kind);
+    const loop = text(raw.loop);
+    if (!Number.isInteger(ticket) || at === null || kind === null || loop === null) continue;
+    const ms = Date.parse(at);
+    if (Number.isNaN(ms)) continue;
+    const iteration = typeof raw.iteration === "number" && Number.isInteger(raw.iteration) ? raw.iteration : null;
+    events.push({ kind, at, ms, loop, ticket, run: text(raw.run), iteration, outcome: text(raw.outcome) });
+  }
+  return events;
 }
 
 /** The ledger's events for the tickets asked about, oldest first. */
@@ -56,30 +91,17 @@ function ledgerEvents(commonDir: string, tickets: ReadonlySet<number>): LedgerEv
   }
   const events: LedgerEvent[] = [];
   for (const name of names) {
-    let body: string;
+    const path = join(dir, name);
     try {
-      body = readFileSync(join(dir, name), "utf8");
+      const { size, mtimeMs } = statSync(path);
+      let kept = ledgerCache.get(path);
+      if (kept === undefined || kept.size !== size || kept.mtimeMs !== mtimeMs) {
+        kept = { size, mtimeMs, events: parseLedger(readFileSync(path, "utf8")) };
+        ledgerCache.set(path, kept);
+      }
+      for (const event of kept.events) if (tickets.has(event.ticket)) events.push(event);
     } catch {
       continue;
-    }
-    for (const line of body.split("\n")) {
-      if (line === "") continue;
-      let raw: unknown;
-      try {
-        raw = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (!isObject(raw)) continue;
-      const ticket = Number(text(raw.ticket));
-      const at = text(raw.at);
-      const kind = text(raw.kind);
-      const loop = text(raw.loop);
-      if (!Number.isInteger(ticket) || !tickets.has(ticket) || at === null || kind === null || loop === null) continue;
-      const ms = Date.parse(at);
-      if (Number.isNaN(ms)) continue;
-      const iteration = typeof raw.iteration === "number" && Number.isInteger(raw.iteration) ? raw.iteration : null;
-      events.push({ kind, at, ms, loop, ticket, run: text(raw.run), iteration, outcome: text(raw.outcome) });
     }
   }
   return events.sort((a, b) => a.ms - b.ms);
@@ -155,15 +177,23 @@ export function readTicketTrails(
   const commonDir = commonDirOf(root);
   const events = commonDir === null ? [] : ledgerEvents(commonDir, tickets);
   const prOf = new Map<number, number>();
-  for (const pull of frontier.prs ?? []) if (tickets.has(pull.issue) && pull.state !== "merged") prOf.set(pull.issue, pull.pr);
+  // The ticket's newest PR, merged or not: a ticket still in flight after its
+  // PR merged keeps the waits that got it there.
+  for (const pull of frontier.prs ?? []) if (tickets.has(pull.issue)) prOf.set(pull.issue, pull.pr);
 
-  // The claim each trail starts at: the first one since the ticket was last
-  // released or merged, so a loop that restarts and claims it again keeps its
-  // count, and a ticket worked again after a release starts a fresh one.
+  // The claim each trail starts at. A claim closes the way `loop/speed.ts`
+  // closes one (`CLOSES_CLAIM`): handed off, merged, released or blocked. The
+  // next claim after a close starts a fresh trail; a claim while one is open
+  // (a loop restarting on the ticket) keeps the count. With no claim since the
+  // last close, the last trail still stands.
   const claimMs = new Map<number, number>();
+  const closed = new Set<number>();
   for (const event of events) {
-    if (event.kind === "released" || event.kind === "merged") claimMs.delete(event.ticket);
-    else if (event.kind === "claimed" && !claimMs.has(event.ticket)) claimMs.set(event.ticket, event.ms);
+    if (CLOSES_CLAIM.has(event.kind)) closed.add(event.ticket);
+    else if (event.kind === "claimed" && (!claimMs.has(event.ticket) || closed.has(event.ticket))) {
+      claimMs.set(event.ticket, event.ms);
+      closed.delete(event.ticket);
+    }
   }
   const floor = nowMs - TRAIL_WINDOW_MS;
   const sinceOf = (ticket: number) => claimMs.get(ticket) ?? floor;

@@ -1585,7 +1585,9 @@ them, and refuses the writes.
   PR, from the `pr-wait-*.json` results in every root's and loop worktree's
   `.ralph/logs`), and `bounces`, the CI waits that came back red. It is
   filesystem reads only, rebuilt per snapshot rather than kept with the
-  census, and the Pipeline view's chip tooltips draw it. `view` carries `ready` (one staffing group per
+  census, and the Pipeline view's chip tooltips draw it; a right click on a
+  chip opens its actions (open the ticket, the PR or the failed build, go to
+  the agent or the project, copy the number or links). `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
   `blocked` (with `blockers`), `gates`, `stuck`, `stuckReasons`, `untriaged`

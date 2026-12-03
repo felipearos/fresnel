@@ -838,8 +838,10 @@ function ChipCard({ chip }: { chip: TicketChip }) {
           <div className="mb-1 font-sans text-[10px] tracking-wide text-muted-foreground uppercase">
             Timeline{trail.earlier > 0 ? ` · ${trail.earlier} earlier` : ""}
           </div>
-          {trail.steps.map((step) => (
-            <TrailLine key={`${step.kind}:${step.startedAt}`} step={step} />
+          {trail.steps.map((step, index) => (
+            // Two waits can end in the same second; the order is the identity.
+            // oxlint-disable-next-line react/no-array-index-key
+            <TrailLine key={index} step={step} />
           ))}
         </div>
       )}
@@ -891,7 +893,7 @@ function ChipMenu({ chip, project }: { chip: TicketChip; project: string }) {
           Open failed build
         </ContextMenuItem>
       )}
-      <ContextMenuSeparator />
+      {(chip.url !== null || chip.pr?.url || build !== null) && <ContextMenuSeparator />}
       {chip.agent && (
         <ContextMenuItem asChild className={MENU_ITEM}>
           <InAppLink href={chip.agent.href}>
