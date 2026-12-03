@@ -213,7 +213,8 @@ export function SidePanel({
   const data = frontier.state === "loading" ? null : frontier.data;
   const pulls = data?.pulls ?? null;
   // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
-  const linked = trackerKind() === "github";
+  // Until this project's read has named its tracker, the global one may be another project's.
+  const linked = tracker === "known" && trackerKind() === "github";
   const tickets = useMemo(() => (data?.view ? ticketRows(data.view, linked ? data.prs : null) : null), [data, linked]);
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
@@ -245,11 +246,8 @@ export function SidePanel({
         open={open}
       />
     );
-  } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
-  else if (frontier.state === "loading" || tracker === "loading") body = <ListSkeleton />;
-  else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
-  else if (tab.kind === "pulls") body = <PullList pulls={pulls} problem={data?.pullsProblem ?? null} tickets={tickets} linked={linked} open={open} />;
-  else if (tab.kind === "ticket") {
+  } else if (tab.kind === "ticket") {
+    // A ticket tab reads its ticket on its own too, through the tracker CLI.
     body = (
       <TicketDetailPanel
         key={tab.number}
@@ -262,7 +260,10 @@ export function SidePanel({
         open={open}
       />
     );
-  }
+  } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
+  else if (frontier.state === "loading" || tracker === "loading") body = <ListSkeleton />;
+  else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
+  else if (tab.kind === "pulls") body = <PullList pulls={pulls} problem={data?.pullsProblem ?? null} tickets={tickets} linked={linked} open={open} />;
 
   return (
     <aside aria-label="Side panel" className="flex h-full min-w-0 flex-col bg-background">
