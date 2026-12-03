@@ -81,7 +81,9 @@ export function reminders(changes: readonly Change[], addedLines: readonly strin
   }
 
   const surface = changes.filter((c) => !IGNORED.test(c.path) && DASHBOARD_SURFACE.test(c.path)).map((c) => c.path);
-  if (surface.length > 0 && !changes.some((c) => c.path.startsWith("dashboard/demo/"))) {
+  // A demo source or test answers it (parity.test.ts is where the answer is
+  // recorded); a Markdown edit under the demo says nothing about the routes.
+  if (surface.length > 0 && !changes.some((c) => c.path.startsWith("dashboard/demo/") && !c.path.endsWith(".md"))) {
     out.push(
       `the dashboard's routes or pages changed (${list(surface)}) but nothing under \`dashboard/demo/\` did: ` +
         "decide the demo's answer in `dashboard/demo/parity.test.ts` and run `dashboard/demo/click-through.e2e.test.ts`",

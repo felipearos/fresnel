@@ -17,8 +17,8 @@
  * Also the lineup editor's catalogue and model updates (`/api/lineup/catalog`,
  * `/api/lineup/updates`, #106), over the ids the demo lineup uses.
  *
- * Browser-safe: values from `../contracts` and `./page-context` only (and
- * erased types from `../../lineup/contracts`).
+ * Browser-safe: values from `../contracts`, `./page-context` and
+ * `./lineup-rules` only (and erased types from `../../lineup/contracts`).
  */
 import {
   javRoutedRoles,
@@ -40,6 +40,7 @@ import {
   type UsageBarWindowView,
 } from "../contracts";
 import type { HarnessCatalogView, ModelUpdatesView, RunnerCatalogView } from "../../lineup/contracts";
+import { LINEUP_SCHEMAS } from "./lineup-rules";
 import { SHOWCASE_ID, agoOf, variantOf, type DemoPageContext } from "./page-context";
 
 const MINUTE = 60_000;
@@ -620,10 +621,18 @@ export function demoUsage(context: DemoPageContext, projectIds: readonly string[
 /* ---------------------------------------------------------------- lineup */
 
 /**
- * The Claude ids the demo lineup's aliases resolve to: `DEMO_MODELS_JSON` and
- * `BUILT_IN_STAGES` name only these two, by id or by alias.
+ * Every Claude alias the demo's lineup rules accept, with the id it resolves
+ * to: read from the rules rather than repeated, so the picker offers every
+ * family the demo's validation takes and a bumped id moves the catalogue and
+ * the updates panel together.
  */
-const DEMO_CLAUDE_ALIASES: Readonly<Record<string, string>> = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" };
+const DEMO_CLAUDE_ALIASES: Readonly<Record<string, string>> = { ...LINEUP_SCHEMAS.coder.aliasTargets };
+
+/** `claude-opus-5-5` → `Opus 5.5`: the label the live catalogue gives an id. */
+function claudeLabel(id: string): string {
+  const [family = id, ...version] = id.replace(/^claude-/, "").split("-");
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${version.join(".")}`.trim();
+}
 
 /** The Claude efforts the demo host's catalogue offers, in the live catalogue's order. */
 export const DEMO_CLAUDE_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
@@ -648,8 +657,7 @@ export function demoLineupCatalog(nowMs: number): HarnessCatalogView {
     version: "2.4.1 (Claude Code)",
     models: [
       ...Object.entries(DEMO_CLAUDE_ALIASES).map(([alias, target]) => ({ id: alias, label: `alias for ${target}` })),
-      { id: "claude-opus-5-5", label: "Opus 5.5", efforts: claudeEfforts },
-      { id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: claudeEfforts },
+      ...[...new Set(Object.values(DEMO_CLAUDE_ALIASES))].map((id) => ({ id, label: claudeLabel(id), efforts: claudeEfforts })),
     ],
     efforts: claudeEfforts,
     aliases: { ...DEMO_CLAUDE_ALIASES },
@@ -686,7 +694,7 @@ export function demoModelUpdates(root: string, project: string): ModelUpdatesVie
   return {
     root,
     project,
-    latest: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" },
+    latest: { ...DEMO_CLAUDE_ALIASES },
     latestSource: "demo: baked model catalog",
     agents: [],
   };

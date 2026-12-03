@@ -259,8 +259,12 @@ describe("the lineup editor's catalogue and model updates (#106)", () => {
         if (prefix === "forbidden") expect(id).not.toContain("/");
       }
     }
-    // Every alias the catalogue names resolves where the rules say it does.
-    for (const [alias, target] of Object.entries(catalog.runners.claude!.aliases)) expect(schema.aliasTargets[alias]).toBe(target);
+    // Every alias the rules accept is offered, resolving where the rules say, and so is its target id.
+    const claude = catalog.runners.claude!;
+    expect(claude.aliases).toEqual(schema.aliasTargets);
+    const ids = claude.models.map((model) => model.id);
+    for (const [alias, target] of Object.entries(schema.aliasTargets)) expect(ids).toEqual(expect.arrayContaining([alias, target]));
+    expect(claude.models.find((model) => model.id === "claude-fable-5-2")?.label).toBe("Fable 5.2");
   });
 
   it("offers Claude every effort the live catalogue can, xhigh and max among them, on each model that takes one", () => {
@@ -277,6 +281,6 @@ describe("the lineup editor's catalogue and model updates (#106)", () => {
   it("names the demo's lineup root and lists no agent, as every block is on the latest model", () => {
     const updates = demoModelUpdates("/home/demo/ralph", "tiny-cli");
     expect(updates).toMatchObject({ root: "/home/demo/ralph", project: "tiny-cli", agents: [] });
-    for (const [family, id] of Object.entries(updates.latest)) expect(schema.aliasTargets[family]).toBe(id);
+    expect(updates.latest).toEqual(schema.aliasTargets);
   });
 });

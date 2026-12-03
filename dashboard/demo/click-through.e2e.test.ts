@@ -21,7 +21,9 @@
  * URL and the recorded calls, so one run shows them all.
  *
  * The browser is Playwright's chromium, found by `e2e-chromium.ts`; with none
- * on the host the suite is skipped.
+ * on the host the suite is skipped, except on Buildkite: there this suite is
+ * the demo's gate, so a CI host without a browser fails rather than passing
+ * with no page visited.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -292,6 +294,15 @@ async function sheetProblems(target: Page, name: string): Promise<string[]> {
   pageErrors = [];
   return problems;
 }
+
+describe.runIf(CHROMIUM === null && (process.env.BUILDKITE ?? "") !== "")("the demo gate on CI", () => {
+  it("has a chromium to click through with", () => {
+    expect.fail(
+      "no chromium on this Buildkite host, so the demo click-through would be skipped: " +
+        "install one with `bun x playwright-core install chromium` or point RALPH_TEST_E2E_CHROMIUM at one",
+    );
+  });
+});
 
 describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
   beforeAll(async () => {

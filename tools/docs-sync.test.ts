@@ -61,6 +61,18 @@ describe("reminders", () => {
     expect(reminders(modelOnly, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
   });
 
+  it("is not satisfied by a Markdown edit under the demo (#106)", () => {
+    const changes = [
+      { path: "dashboard/route-table.ts", added: false },
+      { path: "dashboard/README.md", added: false },
+      { path: "dashboard/demo/README.md", added: false },
+    ];
+    expect(reminders(changes, [], docs({ "AGENTS.md": AGENTS }))).toEqual([
+      "the dashboard's routes or pages changed (`dashboard/route-table.ts`) but nothing under `dashboard/demo/` did: " +
+        "decide the demo's answer in `dashboard/demo/parity.test.ts` and run `dashboard/demo/click-through.e2e.test.ts`",
+    ]);
+  });
+
   it("names a new source file AGENTS.md does not list", () => {
     const found = reminders([{ path: "widget.ts", added: true }], [], docs({ "AGENTS.md": AGENTS }));
     expect(found).toEqual(['new file `widget.ts` is not in AGENTS.md "Where things live"']);
