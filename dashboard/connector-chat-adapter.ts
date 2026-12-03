@@ -6,7 +6,8 @@
  * Both go through the `Executor`, as every other CLI the dashboard runs:
  *
  *   - the clone is `git clone --shared --no-checkout <harness> <dir>`, after a
- *     `git fetch` of main in the harness, then a fetch of the harness's
+ *     `git fetch` of main in the harness and a `mkdir -p` of the clones' root
+ *     (missing on a fresh host, and `git clone` makes no missing parent), then a fetch of the harness's
  *     `origin/main` into the clone and a checkout of a new `--no-track` branch
  *     from it, the clone's `origin` pointed at the harness's own remote, and
  *     `bun install --frozen-lockfile` (the turn has no network to install
@@ -15,14 +16,15 @@
  *     `.git`; `--shared` borrows the harness's objects read-only through
  *     alternates. A NEW checkout, never the one the loops and this dashboard
  *     run from, so nothing the agent writes is live before its PR merges. That
- *     is the whole write: `CONNECTOR_CHAT_SURFACE` is pinned argv by argv in
+ *     and the root are the whole write: `CONNECTOR_CHAT_SURFACE` is pinned argv by argv in
  *     `read-only.test.ts`, which also holds this module to no file write of
  *     its own.
  *   - No name-guard pre-push hook is installed in the clone
  *     (`tools/name-guard.ts --install`): the push runs OUTSIDE the turn's
- *     sandbox, and a hook — or a `bun` run with the clone as cwd, which reads
- *     its `bunfig.toml` and `.env` — would run agent-writable code there. The
- *     PR's review and CI are where a client name is caught.
+ *     sandbox, through `dashboard/connector-push.sh`, which runs no hook and
+ *     reads nothing of the clone's git dir as its own; a hook there would be
+ *     agent-writable code. The PR's review and CI are where a client name is
+ *     caught.
  *   - the lineup is `models/models.ts --json`, a read, resolved for a loop
  *     name no project rosters (`LINEUP_LOOP`), so it is the project's default
  *     block (or the file's), never a running loop's own.
@@ -31,7 +33,7 @@
  * route shows, and the lineup always answers, with `why` when it has no model.
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { Env } from "./contracts";
 import type { Executor } from "./executor";
@@ -50,6 +52,10 @@ export const CONNECTOR_CHAT_SURFACE = {
     originUrl: ["remote", "get-url", "origin"],
     setOrigin: ["remote", "set-url", "origin"],
   },
+  // The clones' root, made on the first chat: `git clone` makes the clone's
+  // own directory but not a missing parent, and on a fresh host the root
+  // does not exist yet.
+  mkdir: { command: "mkdir", args: ["-p"] },
   install: ["install", "--frozen-lockfile"],
   models: { script: "models/models.ts", json: "--json" },
 } as const;
@@ -124,6 +130,13 @@ export function createConnectorChatAdapter(config: ConnectorChatAdapterConfig) {
       const origin = url.stdout.trim();
       if (url.status !== 0 || origin === "") throw fail("reading the harness's origin", url);
       const steps: { step: string; command: string; args: string[]; cwd: string; timeoutMs: number }[] = [
+        {
+          step: "making the clones' directory",
+          command: CONNECTOR_CHAT_SURFACE.mkdir.command,
+          args: [...CONNECTOR_CHAT_SURFACE.mkdir.args, dirname(input.dir)],
+          cwd: input.harness,
+          timeoutMs: GIT_TIMEOUT_MS,
+        },
         { step: "git clone", command: git.command, args: [...git.clone, input.harness, input.dir], cwd: input.harness, timeoutMs: CLONE_TIMEOUT_MS },
         { step: "fetching main into the clone", command: git.command, args: [...git.fetchBase, input.harness, git.base], cwd: input.dir, timeoutMs: CLONE_TIMEOUT_MS },
         { step: "git checkout", command: git.command, args: [...git.checkout, input.branch, git.head], cwd: input.dir, timeoutMs: CLONE_TIMEOUT_MS },

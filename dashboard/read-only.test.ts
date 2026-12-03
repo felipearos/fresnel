@@ -1236,7 +1236,7 @@ describe("the loop reconciler's command surface", () => {
 });
 
 describe("the Create with agent chat's adapter (#167)", () => {
-  it("runs exactly a fetch of main, a shared clone on a new branch from origin/main, bun install, and the lineup read", () => {
+  it("runs exactly a fetch of main, a mkdir of the clones' root, a shared clone on a new branch from origin/main, bun install, and the lineup read", () => {
     expect(CONNECTOR_CHAT_SURFACE).toEqual({
       git: {
         command: "git",
@@ -1249,6 +1249,7 @@ describe("the Create with agent chat's adapter (#167)", () => {
         originUrl: ["remote", "get-url", "origin"],
         setOrigin: ["remote", "set-url", "origin"],
       },
+      mkdir: { command: "mkdir", args: ["-p"] },
       install: ["install", "--frozen-lockfile"],
       models: { script: "models/models.ts", json: "--json" },
     });

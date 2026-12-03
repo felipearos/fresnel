@@ -6,7 +6,7 @@
  */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createConnectorChatAdapter, LINEUP_LOOP, lineupEnv, parseLineup } from "./connector-chat-adapter";
@@ -71,6 +71,8 @@ describe("worktree", () => {
     expect(calls.map(({ command, args, cwd }) => ({ command, args, cwd }))).toEqual([
       { command: "git", args: ["fetch", "--quiet", "origin", "main"], cwd: "/srv/ralph" },
       { command: "git", args: ["remote", "get-url", "origin"], cwd: "/srv/ralph" },
+      // The clones' root: missing on a fresh host, and `git clone` makes no missing parent.
+      { command: "mkdir", args: ["-p", dirname(dir)], cwd: "/srv/ralph" },
       { command: "git", args: ["clone", "--quiet", "--shared", "--no-checkout", "/srv/ralph", dir], cwd: "/srv/ralph" },
       { command: "git", args: ["fetch", "--quiet", "/srv/ralph", "refs/remotes/origin/main"], cwd: dir },
       { command: "git", args: ["checkout", "--quiet", "--no-track", "-b", "connector/acme-crm-0123abcd", "FETCH_HEAD"], cwd: dir },
@@ -79,7 +81,7 @@ describe("worktree", () => {
     ]);
     // The install has the time a cold one needs.
     expect(calls.at(-1)?.timeoutMs).toBeGreaterThanOrEqual(300_000);
-    // `git clone` is the whole write: the adapter makes no directory of its own.
+    // The recorded clone and mkdir are the whole write: the adapter makes no directory of its own.
     expect(existsSync(dir)).toBe(false);
   });
 
@@ -90,7 +92,7 @@ describe("worktree", () => {
 
     await adapter.worktree({ harness: "/srv/ralph", dir, branch: "connector/acme-1" });
 
-    expect(calls.map(({ args }) => args[0])).toEqual(["fetch", "remote", "clone", "fetch", "checkout", "remote", "install"]);
+    expect(calls.map(({ args }) => args[0])).toEqual(["fetch", "remote", "-p", "clone", "fetch", "checkout", "remote", "install"]);
     expect(existsSync(dir)).toBe(false);
   });
 
@@ -115,11 +117,12 @@ describe("worktree", () => {
   });
 
   it.each([
-    ["git clone", (invocation: Invocation) => invocation.args[0] === "clone", ["fetch", "remote", "clone"]],
-    ["fetching main into the clone", (invocation: Invocation) => invocation.args[0] === "fetch" && invocation.args[2] === "/srv/ralph", ["fetch", "remote", "clone", "fetch"]],
-    ["git checkout", (invocation: Invocation) => invocation.args[0] === "checkout", ["fetch", "remote", "clone", "fetch", "checkout"]],
-    ["setting the clone's origin", (invocation: Invocation) => invocation.args[1] === "set-url", ["fetch", "remote", "clone", "fetch", "checkout", "remote"]],
-    ["bun install", (invocation: Invocation) => invocation.args[0] === "install", ["fetch", "remote", "clone", "fetch", "checkout", "remote", "install"]],
+    ["making the clones' directory", (invocation: Invocation) => invocation.command === "mkdir", ["fetch", "remote", "-p"]],
+    ["git clone", (invocation: Invocation) => invocation.args[0] === "clone", ["fetch", "remote", "-p", "clone"]],
+    ["fetching main into the clone", (invocation: Invocation) => invocation.args[0] === "fetch" && invocation.args[2] === "/srv/ralph", ["fetch", "remote", "-p", "clone", "fetch"]],
+    ["git checkout", (invocation: Invocation) => invocation.args[0] === "checkout", ["fetch", "remote", "-p", "clone", "fetch", "checkout"]],
+    ["setting the clone's origin", (invocation: Invocation) => invocation.args[1] === "set-url", ["fetch", "remote", "-p", "clone", "fetch", "checkout", "remote"]],
+    ["bun install", (invocation: Invocation) => invocation.args[0] === "install", ["fetch", "remote", "-p", "clone", "fetch", "checkout", "remote", "install"]],
   ] as const)("rejects with the reason when %s fails, and runs nothing after it", async (step, fails, ran) => {
     const dir = join(scratchDir(), "wt");
     const { calls, exec } = recording(answer(fails));

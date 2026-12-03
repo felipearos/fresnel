@@ -82,7 +82,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       const chat = held.current;
       held.current = null;
       // Its failure is not shown: nobody is left to see it, and the server sweeps an orphan.
-      void send<null>("/api/chat/<id>", undefined, { params: { id: chat }, project: project.current ?? undefined });
+      void send<null>("/api/chat/<id>", undefined, { params: { id: chat }, project: project.current });
     };
   }, [endOnUnmount]);
 
@@ -110,10 +110,10 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     starting.current = true;
     dispatch({ type: "pending", pending: "start" });
     (async () => {
-      const answer = await send<StartedChat>("/api/chat", JSON.parse(body), { project: project.current ?? undefined });
+      const answer = await send<StartedChat>("/api/chat", JSON.parse(body), { project: project.current });
       starting.current = false;
       if (endOnUnmount && !mounted.current && answer.ok && answer.value !== null) {
-        void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current ?? undefined });
+        void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current });
         return;
       }
       if (!answer.ok) dispatch({ type: "refused", error: answer.error });
@@ -174,7 +174,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   /** One write to the chat, with its refusal shown in the server's words; null when it was refused. */
   const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown): Promise<{ data: T | null } | null> => {
     dispatch({ type: "pending", pending });
-    const answer = await send<T>(path, body, { params: { id: chat }, project: project.current ?? undefined });
+    const answer = await send<T>(path, body, { params: { id: chat }, project: project.current });
     if (answer.ok) return { data: answer.value };
     dispatch({ type: "refused", error: answer.error });
     return null;
@@ -230,13 +230,13 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     /** End this chat and start another: what a withheld or swept chat leaves the operator. */
     restart: async () => {
       // Its failure is not shown: the chat is dropped either way, and the server sweeps an orphan.
-      if (id !== null) await send<null>("/api/chat/<id>", undefined, { params: { id }, project: project.current ?? undefined });
+      if (id !== null) await send<null>("/api/chat/<id>", undefined, { params: { id }, project: project.current });
       dispatch({ type: "reset" });
     },
     draft: async () => {
       if (id === null) return;
       dispatch({ type: "handback-open" });
-      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id }, project: project.current ?? undefined });
+      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id }, project: project.current });
       if (answer.ok && answer.value !== null) {
         dispatch({ type: "drafted", text: answer.value.draft, note: null });
         return;
@@ -250,7 +250,7 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       if (id === null || begun === null || confirming.current) return;
       confirming.current = true;
       dispatch({ type: "confirm-begin" });
-      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id }, project: project.current ?? undefined });
+      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id }, project: project.current });
       if (!answer.ok) dispatch({ type: "confirm-failed", error: answer.error });
       else if (answer.value === null) dispatch({ type: "confirm-failed", error: EMPTY_ANSWER });
       else dispatch({ type: "handback-answer", result: answer.value });

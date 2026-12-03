@@ -686,21 +686,26 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   (`runners/claude-orchestrator-settings.json`, `--strict-mcp-config`) and
   skip permissions, so the boundary is the OS sandbox
   (`createSandboxSettings`, drawn like Fix's): no network, no `gh` token, no
-  write to the live harness checkout or to the clone's `.git/config` and
-  `.git/hooks`, and a turn on a host without bubblewrap and socat is
-  withheld. Exactly two commands run outside it, both pinned to the chat's
-  branch: `git push origin <branch>` and
-  `gh pr create --fill-first --base main --head <branch>` (the PR's title and
-  description come from the branch's first commit; no `--body-file`, which
-  could post a host file). `createDenies` stay as tripwires on the obvious
+  write to the live harness checkout, and a turn on a host without
+  bubblewrap and socat is withheld. Exactly one command runs outside it,
+  pinned to the chat's clone and branch:
+  `<harness>/dashboard/connector-push.sh <clone> <branch>`. Not `git push`
+  and `gh pr create`: those read the clone's git dir, which the agent can
+  rewrite whole (a `core.sshCommand`, `core.fsmonitor` or credential helper
+  there would run unsandboxed). The script trusts nothing in the clone: it
+  fetches the branch into a fresh bare repo in its own temp dir, pushes it
+  from there with hooks off, and opens the PR with `gh pr create --repo`,
+  its title and description from the branch's first commit (no
+  `--body-file`, which could post a host file). It sits in the harness, which
+  the agent cannot write, so it cannot be changed under the chat. `createDenies` stay as tripwires on the obvious
   spellings: no edit under the harness, no `gh pr merge`, `gh pr comment` or
   `gh issue comment` (the queue's door), `gh pr review`, `gh api`, push to
   `main` or force-push. So the agent can commit, push and open the PR against
   the harness, but not land it; nothing it writes is active until a person
   merges that PR and the harness is deployed. No name-guard pre-push hook is
-  installed in the clone: the push runs outside the sandbox, and a hook (or a
-  `bun` run in the clone, which reads its `bunfig.toml` and `.env`) would run
-  agent-written code there; the PR's review catches a client name. Its
+  installed in the clone: the push script runs no hook, and one would be
+  agent-written code running outside the sandbox; the PR's review catches a
+  client name. Its
   environment is an allowlist of the dashboard's (`createEnv`: the shell's,
   locale, config dirs and `claude`'s own), and its transcript sits beside the
   clone (`<clone>.chat-<id>.jsonl`), not inside it, so the agent's own
@@ -2135,8 +2140,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   are the Ask-mode rails. A Create with agent chat (#167) is `startCreate`
   and `runCreateTurn`: `CHAT_COMMAND.create`, `createArgs`, `createSettings`
   (`ORCHESTRATOR_SETTINGS` plus the `createDenies` tripwires, and
-  `createSandboxSettings`, the boundary, with `CREATE_UNSANDBOXED`'s two
-  branch-pinned commands outside it) and `createEnv` under `sandboxEnv`.
+  `createSandboxSettings`, the boundary, with `CREATE_UNSANDBOXED`'s one
+  clone- and branch-pinned `connector-push.sh` outside it) and `createEnv` under `sandboxEnv`.
 - `chat-seed.ts` — the first turn's evidence preamble: pure text in, text out.
   It reads nothing and redacts nothing; `chat.ts` does both.
 - `chat-connector-seed.ts` — the Create with agent chat's first turn (#167):
@@ -2145,12 +2150,18 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   ids are a copy of `connectors/catalog.ts`'s, kept equal by its test.
 - `connector-chat-adapter.ts` — what a Create with agent chat needs outside
   the dashboard, through the executor: a `git clone --shared --no-checkout`
-  of the harness checkout (under `~/.local/share/ralph/connector-worktrees/`),
+  of the harness checkout (under `~/.local/share/ralph/connector-worktrees/`,
+  which a `mkdir -p` makes on the first chat),
   `git checkout --no-track -b connector/<slug>-<id>` from the harness's
   `origin/main`, `origin` set to the harness's own remote, and
   `bun install --frozen-lockfile`; no name-guard hook (it would run outside
   the sandbox); and the lineup's default orchestrator from
   `models/models.ts --json`.
+- `connector-push.sh` — the one command a Create with agent turn runs
+  outside its sandbox: fetches the chat's `connector/<slug>-<id>` branch from
+  its clone into a fresh bare repo, pushes it to the harness's GitHub origin
+  and opens the PR, never running git in the clone or reading its git dir
+  as a repository (`connector-push.test.ts` drives it against a hostile one).
 - `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
   and `chat-handback-adapter.ts`, which is the one module naming its `gh`
   writes, the journal publisher and the draft it writes for it.

@@ -287,9 +287,11 @@ describe("a Create with agent chat's turns", () => {
 
     const stdin = claude.stdinOf(0);
     expect(stdin).toContain(CONNECTOR_ADR);
-    expect(stdin).toContain(`gh pr create --fill-first --base main --head ${create.branch}`);
-    expect(stdin).toContain(`git push origin ${create.branch}`);
-    expect(stdin.indexOf("build it for our API v2")).toBeGreaterThan(stdin.indexOf("gh pr create --fill-first"));
+    // The seed names the one command the sandbox lets out, exactly as excluded.
+    const push = CREATE_UNSANDBOXED(harness, create.worktree, create.branch)[0]!;
+    expect(push).toBe(`${harness}/dashboard/connector-push.sh ${create.worktree} ${create.branch}`);
+    expect(stdin).toContain(`\`${push}\``);
+    expect(stdin.indexOf("build it for our API v2")).toBeGreaterThan(stdin.indexOf(push));
     expect(stdin.trimEnd().endsWith("build it for our API v2")).toBe(true);
 
     // Beside the worktree, never in it: the agent's own suite guards `.ralph/`.
@@ -405,26 +407,28 @@ describe("a Create with agent turn's rails and environment", () => {
     expect(settings.sandbox).toEqual(createSandboxSettings(ROOTS, BRANCH));
   });
 
-  it("sandboxes the turn: fail closed, no network, no write to the harness or the clone's git config and hooks", () => {
+  it("sandboxes the turn: fail closed, no network, no write to the harness", () => {
     expect(createSandboxSettings(ROOTS, BRANCH)).toEqual({
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       autoAllowBashIfSandboxed: false,
-      excludedCommands: [`git push origin ${BRANCH}`, `gh pr create --fill-first --base main --head ${BRANCH}`],
+      excludedCommands: [`/h/dashboard/connector-push.sh /c/acme-crm-0123abcd ${BRANCH}`],
       filesystem: {
         denyRead: [...SANDBOX.denyRead],
         allowRead: ["/c/acme-crm-0123abcd", "/h", "/tmp/ralph-chat-c1", "/home/acme/.bun"],
         allowWrite: ["/tmp/ralph-chat-c1"],
-        denyWrite: ["/h", "/c/acme-crm-0123abcd/.git/config", "/c/acme-crm-0123abcd/.git/hooks"],
+        // The harness keeps the push script trusted; the clone's `.git` is
+        // the agent's, as nothing outside the sandbox reads it as a repository.
+        denyWrite: ["/h"],
       },
       network: { allowedDomains: [] },
     });
   });
 
-  it("lets exactly two commands out of the sandbox, both pinned to the chat's branch, with no wildcard", () => {
-    const out = CREATE_UNSANDBOXED(BRANCH);
-    expect(out).toEqual([`git push origin ${BRANCH}`, `gh pr create --fill-first --base main --head ${BRANCH}`]);
+  it("lets exactly one command out of the sandbox: the harness's push script, pinned to the chat's clone and branch, with no wildcard", () => {
+    const out = CREATE_UNSANDBOXED("/h", "/c/acme-crm-0123abcd", BRANCH);
+    expect(out).toEqual([`/h/dashboard/connector-push.sh /c/acme-crm-0123abcd ${BRANCH}`]);
     for (const command of out) {
       expect(command).not.toContain("*");
       expect(command).not.toMatch(/merge|api|--body-file|main:/);

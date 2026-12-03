@@ -146,6 +146,15 @@ export interface ConnectorSeedInput {
   harness: string;
 }
 
+/**
+ * The one command that pushes the branch and opens its PR, as the seed spells
+ * it and `CREATE_UNSANDBOXED` (in `chat.ts`) lets out of the sandbox:
+ * `<harness>/dashboard/connector-push.sh <clone> <branch>`.
+ */
+export function connectorPushCommand(harness: string, clone: string, branch: string): string {
+  return `${harness.replace(/\/+$/, "")}/dashboard/connector-push.sh ${clone} ${branch}`;
+}
+
 /** The first turn of a "Create with agent" session. */
 export function buildConnectorSeed(input: ConnectorSeedInput): string {
   const { app, slot, branch, worktree, harness } = input;
@@ -174,8 +183,8 @@ export function buildConnectorSeed(input: ConnectorSeedInput): string {
     "4. Run `bun run typecheck` and `bun run lint`, and fix what they report.",
     "5. Update the doc that describes it, in the same change (the AGENTS.md rule).",
     `6. Commit with the subject \`connectors: ${app} ${slot} connector (custom)\`. Write the PR's description in the body of that FIRST commit's message: the PR takes its title and description from it.`,
-    `7. Push with exactly \`git push origin ${branch}\`, and open the PR with exactly \`gh pr create --fill-first --base main --head ${branch}\`.`,
-    "   Those two commands, spelled exactly so, are the only ones that reach the network. Never merge, queue, review or comment on the PR: a person does that.",
+    `7. Push and open the PR with exactly \`${connectorPushCommand(harness, worktree, branch)}\`.`,
+    "   That command, spelled exactly so, is the only one that reaches the network; `git push` and `gh pr create` do not. Never merge, queue, review or comment on the PR: a person does that.",
     "",
     "Nothing you write is active until that PR is merged: the Connector appears on the Connectors page only then.",
     "Never write a token, key or password into the repository; tokens live in the host connector store (`connectors/store.ts`), which the operator fills from the dashboard.",

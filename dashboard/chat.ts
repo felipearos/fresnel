@@ -45,7 +45,7 @@ import { randomUUID } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import { buildConnectorSeed, connectorBranch, connectorSeedTitle, connectorSlug, type ConnectorSlot } from "./chat-connector-seed";
+import { buildConnectorSeed, connectorBranch, connectorPushCommand, connectorSeedTitle, connectorSlug, type ConnectorSlot } from "./chat-connector-seed";
 import { buildSeed, HANDBACK_DRAFT_PROMPT, modeNotice, NO_EVIDENCE, SEED_LOG_LINES, seedOutline, type ChatEvidence, type SeedOutlineItem } from "./chat-seed";
 import { createRedactor, readLogTail, type OutputIO } from "./iteration-output";
 
@@ -670,9 +670,12 @@ export interface SandboxRoots {
  * in for the harness:
  *
  *   - `touch <harness>/x`: "Read-only file system", rc=1.
- *   - `touch <clone>/.git/hooks/x` and `echo y >> <clone>/.git/config`: both
- *     "Read-only file system", rc=1. Those two are denied by name because the
- *     two unsandboxed commands below read them outside the sandbox.
+ *   - `python3 -c "open('<harness>/dashboard/x','w')"` (a write the
+ *     permission tripwires do not parse; a plain `touch` there is refused by
+ *     them first): "OSError: [Errno 30] Read-only file system". So the
+ *     harness's `dashboard/connector-push.sh`, the one unsandboxed command,
+ *     cannot be rewritten by the agent. The clone's `.git` is NOT denied:
+ *     nothing outside the sandbox reads it as a repository any more.
  *   - `touch <clone>/ok`: rc=0, the file was there afterwards.
  *   - `gh auth status` sandboxed: "You are not logged into any GitHub
  *     hosts" — the home mask hides gh's token.
@@ -680,9 +683,15 @@ export interface SandboxRoots {
  *     as the excluded command, `gh auth status` ran outside the sandbox
  *     ("✓ Logged in to github.com"), while `gh auth status --active` and
  *     `FOO=1 gh auth status` stayed in it ("not logged into any GitHub
- *     hosts"). So `CREATE_UNSANDBOXED`'s two branch-pinned commands are the
- *     only ones with the network and the token; a `gh pr merge`, a `gh api`,
- *     another refspec or a `--body-file` stays sandboxed.
+ *     hosts"). The same holds for a script path with arguments: with a
+ *     stand-in `<harness>/dashboard/connector-push.sh` that runs
+ *     `gh auth status`, `<harness>/dashboard/connector-push.sh <clone>
+ *     connector/acme-x1` ran outside ("✓ Logged in to github.com"), and the
+ *     same line plus ` extra` stayed in ("You are not logged into any GitHub
+ *     hosts"). So `CREATE_UNSANDBOXED`'s one clone- and branch-pinned script
+ *     is the only command with the network and the token; a `gh pr merge`, a
+ *     `gh api`, a `git push` or the script on another clone or branch stays
+ *     sandboxed.
  *   - Two turns at once in ONE working directory race on bwrap's mask files
  *     (`.claude/settings.json`: "Can't open source"); a chat runs one turn
  *     at a time in its own clone, so this does not arise.
@@ -817,8 +826,8 @@ export function createArgs(create: Pick<ChatCreate, "model" | "effort">, setting
  * writes them. TRIPWIRES, not the boundary: `gh --repo o/r pr merge`, a
  * `bash -c` or an alias spells around a prefix deny. The boundary is the OS
  * sandbox (`createSandboxSettings`): no network and no `gh` token inside it,
- * no write to the harness, and only the two branch-pinned commands of
- * `CREATE_UNSANDBOXED` outside it.
+ * no write to the harness, and only the one clone- and branch-pinned script
+ * of `CREATE_UNSANDBOXED` outside it.
  */
 export function createDenies(harness: string): string[] {
   const root = `/${harness.replace(/\/+$/, "")}/**`;
@@ -847,36 +856,44 @@ export function createDenies(harness: string): string[] {
 }
 
 /**
- * The only commands a Create turn runs OUTSIDE its sandbox (#167): the push of
- * its own branch and the PR from it, exact, no wildcard. They need the network
- * and `gh`'s token file, which the sandbox's home mask hides; nothing else may
- * have either. No `gh pr merge`, no `gh api`, no other refspec, and no
- * `--body-file` (it could post any host file into a public PR): the PR's title
- * and description come from the branch's first commit (`--fill-first`).
+ * The only command a Create turn runs OUTSIDE its sandbox (#167), exact, no
+ * wildcard: `dashboard/connector-push.sh <clone> <branch>`, both pinned per
+ * chat. It needs the network and `gh`'s token file, which the sandbox's home
+ * mask hides; nothing else may have either. It is ONE dashboard-owned script,
+ * not `git push` and `gh pr create`, because those would read the clone's git
+ * dir outside the sandbox, and the agent can write all of it (`config`,
+ * `commondir`, hooks, or a whole new `.git` — a `core.sshCommand`, a
+ * `core.fsmonitor` or a `!cmd` credential helper there would run unsandboxed);
+ * no per-file deny closes that. The script trusts nothing in the clone: it
+ * fetches the branch into a fresh bare repo of its own and pushes and opens
+ * the PR from there. It sits in the harness, which the sandbox never lets the
+ * agent write, so the agent cannot change what it runs. No `gh pr merge`, no
+ * `gh api`, no other ref, and no `--body-file`: the PR's title and
+ * description come from the branch's first commit. Spelled by
+ * `connectorPushCommand`, as the seed spells it to the agent.
  */
-export const CREATE_UNSANDBOXED = (branch: string): string[] => [
-  `git push origin ${branch}`,
-  `gh pr create --fill-first --base main --head ${branch}`,
+export const CREATE_UNSANDBOXED = (harness: string, clone: string, branch: string): string[] => [
+  connectorPushCommand(harness, clone, branch),
 ];
 
 /**
  * The `sandbox` block of a Create turn (#167), drawn like Fix's around a
  * clone whose `.git` is inside it (`gitDirs` null). Writes: the clone (the
  * working directory, the CLI's default) and the private temp dir; never the
- * harness, and never the clone's `.git/config` or `.git/hooks`, which the two
- * `CREATE_UNSANDBOXED` commands read OUTSIDE the sandbox (a hook or a
- * `core.sshCommand` there would run unsandboxed). No network.
+ * harness, which is what keeps `CREATE_UNSANDBOXED`'s script trusted. The
+ * clone's own `.git` is writable: nothing outside the sandbox reads it as a
+ * repository (the script only fetches from it). No network.
  */
 export function createSandboxSettings(roots: SandboxRoots, branch: string): Record<string, unknown> {
   const gitDirs = present([roots.gitDirs.common, roots.gitDirs.own]);
   return {
     ...SANDBOX.base,
-    excludedCommands: CREATE_UNSANDBOXED(branch),
+    excludedCommands: CREATE_UNSANDBOXED(roots.harness, roots.worktree, branch),
     filesystem: {
       denyRead: [...SANDBOX.denyRead],
       allowRead: [roots.worktree, roots.harness, ...gitDirs, roots.tmp, ...roots.tools],
       allowWrite: [roots.tmp],
-      denyWrite: [roots.harness, ...gitDirs, join(roots.worktree, ".git", "config"), join(roots.worktree, ".git", "hooks")],
+      denyWrite: [roots.harness, ...gitDirs],
     },
     network: { allowedDomains: [] },
   };
