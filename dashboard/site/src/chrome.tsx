@@ -1,4 +1,5 @@
-import { ArrowRight, CodeXml as SourceIcon, Menu } from "lucide-react";
+import { ArrowRight, CodeXml as SourceIcon, Menu, Star } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { HEADLINES } from "./numbers";
@@ -10,6 +11,53 @@ export const REPO_URL = "https://github.com/felipearos/fresnel";
 export const DOCS_URL = "/docs/";
 
 export { SourceIcon };
+
+/** The repository's star count, or null until GitHub answers (and for good when it does not). */
+function useStars(): number | null {
+  const [stars, setStars] = useState<number | null>(null);
+  useEffect(() => {
+    const key = "fresnel-stars";
+    // One request per tab: GitHub allows an anonymous address 60 an hour.
+    try {
+      const cached = Number(sessionStorage.getItem(key));
+      if (cached > 0) return setStars(cached);
+    } catch {}
+    const controller = new AbortController();
+    fetch("https://api.github.com/repos/felipearos/fresnel", { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((repo: { stargazers_count?: unknown } | null) => {
+        const count = repo?.stargazers_count;
+        if (typeof count !== "number") return;
+        setStars(count);
+        try {
+          sessionStorage.setItem(key, String(count));
+        } catch {}
+      })
+      // Offline, rate-limited or blocked: the button still links to the repository.
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+  return stars;
+}
+
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** "Star" with the live count, linking to the repository, where the star itself is given. */
+export function StarButton({ className, size = "sm" }: { className?: string; size?: "sm" | "lg" }) {
+  const stars = useStars();
+  return (
+    <Button asChild variant="secondary" size={size} className={className}>
+      <a href={REPO_URL} aria-label={stars === null ? "Star Fresnel on GitHub" : `Star Fresnel on GitHub, ${stars} stars`}>
+        <Star className="size-4 text-warn" /> {size === "lg" ? "Star on GitHub" : "Star"}
+        {stars !== null && stars > 0 && (
+          <span className="border-l border-border pl-2 font-mono text-[12px] text-muted-foreground tabular-nums">
+            {compact.format(stars)}
+          </span>
+        )}
+      </a>
+    </Button>
+  );
+}
 
 export function Logo() {
   return (
@@ -62,6 +110,7 @@ function MobileMenu() {
             Try the demo <ArrowRight className="size-4" />
           </a>
         </Button>
+        <StarButton size="lg" className="mt-2 w-full" />
       </SheetContent>
     </Sheet>
   );
@@ -88,11 +137,7 @@ export function Nav({ current }: { current?: string }) {
           </nav>
         </div>
         <div className="flex items-center gap-2">
-          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <a href={REPO_URL}>
-              <SourceIcon className="size-4" /> Source
-            </a>
-          </Button>
+          <StarButton className="hidden sm:inline-flex" />
           <Button asChild size="sm">
             <a href={DEMO_URL}>Open demo</a>
           </Button>
