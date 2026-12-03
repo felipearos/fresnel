@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { LOOP_ROLES, javRoutedRoles, type LoopRole } from "../contracts";
 import { LINEUP_SCHEMAS } from "./lineup-rules";
-import { demoJav, demoLineupCatalog, demoModelUpdates, demoUsage } from "./models-pages";
+import { DEMO_CLAUDE_EFFORTS, demoJav, demoLineupCatalog, demoModelUpdates, demoUsage } from "./models-pages";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 
 const NOW_MS = Date.parse("2026-03-04T15:00:00.000Z");
@@ -261,6 +261,17 @@ describe("the lineup editor's catalogue and model updates (#106)", () => {
     }
     // Every alias the catalogue names resolves where the rules say it does.
     for (const [alias, target] of Object.entries(catalog.runners.claude!.aliases)) expect(schema.aliasTargets[alias]).toBe(target);
+  });
+
+  it("offers Claude every effort the live catalogue can, xhigh and max among them, on each model that takes one", () => {
+    const claude = demoLineupCatalog(NOW_MS).runners.claude!;
+    expect(claude.efforts).toEqual([...DEMO_CLAUDE_EFFORTS]);
+    expect(claude.efforts).toEqual(expect.arrayContaining(["xhigh", "max"]));
+    // Claude is a runner the rules pass an effort to, so the editor's effort field is live for it.
+    expect(Object.values(schema.effortRunnersFor ?? {}).some((runners) => runners.includes("claude"))).toBe(true);
+    for (const model of claude.models.filter((entry) => entry.id.startsWith(schema.claudeIdPrefix ?? "claude-"))) {
+      expect(model.efforts, model.id).toEqual([...DEMO_CLAUDE_EFFORTS]);
+    }
   });
 
   it("names the demo's lineup root and lists no agent, as every block is on the latest model", () => {

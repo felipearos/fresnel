@@ -35,6 +35,7 @@ import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 import { SHOWCASE_ID } from "./page-context";
+import { DEMO_CLOCK_PATH } from "./router";
 import { DEMO_PROJECT_IDS } from "./world";
 
 subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
@@ -79,6 +80,17 @@ const STORAGE_KEY = "software-factory.demo";
 /** How long a page may take to finish drawing on a loaded host. */
 const RENDER_TIMEOUT_MS = 30_000;
 
+/**
+ * How long one project's click-through may keep visiting pages, of its 240s
+ * budget. A visit can take a navigation and a render wait, 60s at worst, so
+ * past this the test stops visiting and reports what it skipped rather than
+ * being killed before it says anything.
+ */
+const PROJECT_DEADLINE_MS = 150_000;
+
+/** At 60x, how much faster than real time the simulated clock must at least run: a floor, not the exact speed. */
+const MIN_SPEEDUP = 20;
+
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -100,6 +112,8 @@ interface Unanswered {
 declare global {
   interface Window {
     __demoUnanswered?: Unanswered[];
+    /** Set on the document before Reset, so the test knows when a new one replaced it. */
+    __beforeReset?: boolean;
   }
 }
 
@@ -225,14 +239,55 @@ async function unansweredCalls(target: Page): Promise<Unanswered[]> {
 const describeCall = (call: Unanswered): string => `${call.method} ${call.path} -> ${call.status} ${call.message}`;
 
 /** Opens one URL and returns what went wrong on it: an error state, a page that never drew, unanswered calls. */
-async function visit(target: Page, path: string): Promise<string[]> {
+async function visit(target: Page, path: string): Promise<{ problems: string[]; drew: boolean }> {
   const problems: string[] = [];
   await target.goto(`${origin}${path}`);
-  if (!(await rendered(target))) problems.push(`${path}: did not finish rendering in ${RENDER_TIMEOUT_MS}ms`);
+  const drew = await rendered(target);
+  if (!drew) problems.push(`${path}: did not finish rendering in ${RENDER_TIMEOUT_MS}ms`);
   if (!drawsErrorsOnPurpose(path)) for (const line of await errorStates(target)) problems.push(`${path}: error state "${line}"`);
   for (const call of await unansweredCalls(target)) problems.push(`${path}: unanswered ${describeCall(call)}`);
   for (const failure of networkFailures) problems.push(`${path}: ${failure}`);
   for (const error of pageErrors) problems.push(`${path}: page error ${error}`);
+  networkFailures = [];
+  pageErrors = [];
+  return { problems, drew };
+}
+
+/** The demo's clock, read in the page through the demo's own fetch (`DEMO_CLOCK_PATH`). */
+async function demoClock(target: Page): Promise<{ speed: number; paused: boolean; elapsedMs: number }> {
+  return await target.evaluate(async (path) => {
+    const response = await fetch(path);
+    return (await response.json()) as { speed: number; paused: boolean; elapsedMs: number };
+  }, DEMO_CLOCK_PATH);
+}
+
+/**
+ * Waits until the sheet a click opened has drawn: content with text and no
+ * skeleton left (a lazy chunk or a read still loading). Then returns what
+ * went wrong in it: error-state text inside it, unanswered calls, network
+ * failures and page errors.
+ */
+async function sheetProblems(target: Page, name: string): Promise<string[]> {
+  const problems: string[] = [];
+  const sheet = target.locator('[data-slot="sheet-content"]');
+  try {
+    await target.waitForFunction(
+      () => {
+        const content = document.querySelector<HTMLElement>('[data-slot="sheet-content"]');
+        if (content === null || content.innerText.trim() === "") return false;
+        return content.querySelector('[data-slot="skeleton"]') === null;
+      },
+      undefined,
+      { timeout: RENDER_TIMEOUT_MS, polling: 100 },
+    );
+  } catch {
+    problems.push(`${name}: the sheet did not finish drawing in ${RENDER_TIMEOUT_MS}ms`);
+  }
+  const text = (await sheet.count()) > 0 ? await sheet.first().innerText() : "";
+  for (const line of text.split("\n").filter((entry) => ERROR_STATE.test(entry))) problems.push(`${name}: error state "${line.trim()}"`);
+  for (const call of await unansweredCalls(target)) problems.push(`${name}: unanswered ${describeCall(call)}`);
+  for (const failure of networkFailures) problems.push(`${name}: ${failure}`);
+  for (const error of pageErrors) problems.push(`${name}: page error ${error}`);
   networkFailures = [];
   pageErrors = [];
   return problems;
@@ -291,19 +346,63 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
 
   it("changes what it shows over time at 60x", async () => {
     const target = page!;
+    const speedSelect = "[data-demo-banner] select";
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
     expect(await rendered(target)).toBe(true);
-    await target.selectOption("[data-demo-banner] select", "60");
-    await expect.poll(() => target.inputValue("[data-demo-banner] select"), { timeout: RENDER_TIMEOUT_MS }).toBe("60");
-    const before = await target.locator("#root").innerText();
-    await expect.poll(() => target.locator("#root").innerText(), { timeout: 60_000, interval: 500 }).not.toBe(before);
+    await expect.poll(() => target.locator(speedSelect).isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    // The world is shared with the tests after this one: its speed goes back as it was.
+    const speedBefore = await target.inputValue(speedSelect);
+    try {
+      await target.selectOption(speedSelect, "60");
+      await expect.poll(() => target.inputValue(speedSelect), { timeout: RENDER_TIMEOUT_MS }).toBe("60");
+      await expect.poll(async () => (await demoClock(target)).speed, { timeout: RENDER_TIMEOUT_MS }).toBe(60);
+
+      // The control did something: the simulated clock runs well ahead of the real one.
+      // Real time is read around each clock read, so a slow read only makes the bar higher.
+      const realStart = Date.now();
+      const simStart = (await demoClock(target)).elapsedMs;
+      let last = { real: 0, sim: 0 };
+      await expect
+        .poll(
+          async () => {
+            const sim = (await demoClock(target)).elapsedMs - simStart;
+            const real = Date.now() - realStart;
+            last = { real, sim };
+            return real >= 1_000 && sim >= MIN_SPEEDUP * real;
+          },
+          { timeout: 60_000, interval: 250, message: `the simulated clock did not run ${MIN_SPEEDUP}x faster than real time: ${JSON.stringify(last)}` },
+        )
+        .toBe(true);
+
+      const before = await target.locator("#root").innerText();
+      await expect.poll(() => target.locator("#root").innerText(), { timeout: 60_000, interval: 500 }).not.toBe(before);
+    } finally {
+      await target.selectOption(speedSelect, speedBefore);
+      await expect.poll(() => target.inputValue(speedSelect), { timeout: RENDER_TIMEOUT_MS }).toBe(speedBefore);
+    }
   });
 
   it.each([...DEMO_PROJECT_IDS])("renders every page of %s with no error state and no unanswered call", async (id) => {
     const target = page!;
     const problems: string[] = [];
-    problems.push(...(await visit(target, `/p/${id}/`)));
-    for (const name of PROJECT_PAGES) problems.push(...(await visit(target, `/p/${id}/${name}`)));
+    const started = Date.now();
+    // Why the test stopped visiting, once it has; the pages it then skipped.
+    let stopped: string | null = null;
+    const skipped: string[] = [];
+    let undrawnInARow = 0;
+    const go = async (path: string): Promise<void> => {
+      if (stopped === null && Date.now() - started >= PROJECT_DEADLINE_MS) stopped = `the project's ${PROJECT_DEADLINE_MS / 1000}s deadline passed`;
+      if (stopped !== null) {
+        skipped.push(path);
+        return;
+      }
+      const visited = await visit(target, path);
+      problems.push(...visited.problems);
+      undrawnInARow = visited.drew ? 0 : undrawnInARow + 1;
+      if (undrawnInARow >= 2) stopped = "two pages in a row did not finish rendering";
+    };
+    await go(`/p/${id}/`);
+    for (const name of PROJECT_PAGES) await go(`/p/${id}/${name}`);
 
     // The project's loops, read in the page through the demo's own fetch.
     const loops = await target.evaluate(async (project) => {
@@ -315,14 +414,65 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     if (loops === null) problems.push(`/p/${id}/: GET /api/p/${id}/loops did not answer`);
     // The first project runs a crew: an empty list would mean no loop page was visited at all.
     if (id === DEMO_PROJECT_IDS[0] && loops?.length === 0) problems.push(`/p/${id}/: GET /api/p/${id}/loops listed no loop`);
-    for (const loop of loops ?? []) problems.push(...(await visit(target, `/p/${id}/loops/${encodeURIComponent(loop)}`)));
+    for (const loop of loops ?? []) await go(`/p/${id}/loops/${encodeURIComponent(loop)}`);
 
-    problems.push(...(await visit(target, `/p/${id}/intake`)));
+    await go(`/p/${id}/intake`);
     // The unscoped pages, once, with the first project.
     if (id === DEMO_PROJECT_IDS[0]) {
-      problems.push(...(await visit(target, "/factory")));
-      problems.push(...(await visit(target, "/settings")));
+      await go("/factory");
+      await go("/settings");
     }
+    if (stopped !== null) problems.push(`/p/${id}/: stopped visiting because ${stopped}; skipped ${skipped.length === 0 ? "nothing" : skipped.join(", ")}`);
+    expect(problems).toEqual([]);
+  });
+
+  it("draws the lineup editor and the difficulty routing sheet, each opened by a click", async () => {
+    const target = page!;
+    await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
+    expect(await rendered(target)).toBe(true);
+    // The first project whose roster has a coder, read through the demo's own fetch.
+    const found = await target.evaluate(async (ids) => {
+      for (const project of ids) {
+        const response = await fetch(`/api/p/${project}/agents`);
+        if (!response.ok) continue;
+        const body = (await response.json()) as { roster?: { name: string; role: string }[] };
+        const coder = (body.roster ?? []).find((entry) => entry.role === "coder");
+        if (coder !== undefined) return { project, loop: coder.name };
+      }
+      return null;
+    }, [...DEMO_PROJECT_IDS]);
+    expect(found, "no demo project has a coder loop").not.toBeNull();
+    const { project, loop } = found!;
+    await target.goto(`${origin}/p/${project}/`);
+    expect(await rendered(target)).toBe(true);
+    networkFailures = [];
+    pageErrors = [];
+    const sheet = target.locator('[data-slot="sheet-content"]');
+    const problems: string[] = [];
+
+    // The lineup editor: the loop's context menu (`controls.tsx`, the "<loop> actions"
+    // trigger around its agent card, and around its sidebar row: either opens the
+    // same menu), whose Models item opens the "Model lineup" sheet.
+    const card = target.locator(`[tabindex="0"][aria-label="${loop} actions"]`).first();
+    await expect.poll(() => card.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    await card.click({ button: "right" });
+    await target.getByRole("menuitem", { name: /^Models/ }).click();
+    await expect.poll(() => sheet.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    expect(await sheet.innerText()).toContain("Model lineup");
+    problems.push(...(await sheetProblems(target, `/p/${project}/ lineup editor of ${loop}`)));
+    await target.keyboard.press("Escape");
+    await expect.poll(() => sheet.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+
+    // The difficulty routing sheet (`JavSettings`): the header's Agents menu
+    // (`agents-menu.tsx`, a button named "Agents: …"), then its Difficulty routing item.
+    await target.getByRole("button", { name: /^Agents:/ }).click();
+    await target.getByRole("menuitem", { name: /Difficulty routing/ }).click();
+    await expect.poll(() => sheet.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+    expect(await sheet.innerText()).toContain("Difficulty routing");
+    problems.push(...(await sheetProblems(target, `/p/${project}/ difficulty routing`)));
+    await target.keyboard.press("Escape");
+    await expect.poll(() => sheet.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+
     expect(problems).toEqual([]);
   });
 
@@ -333,8 +483,25 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await expect.poll(() => target.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY), { timeout: RENDER_TIMEOUT_MS }).not.toBeNull();
     const before = await target.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
 
+    // Reset reloads the page, but it is on a `/p/` URL already: a marker on this
+    // document tells the old page from the new one, so the checks below read the new.
+    await target.evaluate(() => {
+      window.__beforeReset = true;
+    });
     await target.getByRole("button", { name: "Reset demo" }).click();
-    await target.waitForURL((url) => url.pathname.startsWith("/p/"), { timeout: RENDER_TIMEOUT_MS });
+    await expect
+      .poll(
+        async () => {
+          try {
+            return await target.evaluate(() => window.__beforeReset === undefined && window.location.pathname.startsWith("/p/"));
+          } catch {
+            // The document is being replaced mid-read: not there yet.
+            return false;
+          }
+        },
+        { timeout: RENDER_TIMEOUT_MS, interval: 100 },
+      )
+      .toBe(true);
     expect(await rendered(target)).toBe(true);
     await expect.poll(() => target.locator("[data-demo-banner]").isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
     expect(await errorStates(target)).toEqual([]);

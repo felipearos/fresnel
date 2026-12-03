@@ -625,6 +625,9 @@ export function demoUsage(context: DemoPageContext, projectIds: readonly string[
  */
 const DEMO_CLAUDE_ALIASES: Readonly<Record<string, string>> = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" };
 
+/** The Claude efforts the demo host's catalogue offers, in the live catalogue's order. */
+export const DEMO_CLAUDE_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+
 /**
  * `GET /api/lineup/catalog`: what each harness on the demo host offers, for
  * every runner the lineup rules know (`LINEUP_SCHEMAS.coder.runners`). Only
@@ -633,6 +636,11 @@ const DEMO_CLAUDE_ALIASES: Readonly<Record<string, string>> = { opus: "claude-op
  * Pure: the router passes the world's clock, and `?refresh` changes nothing.
  */
 export function demoLineupCatalog(nowMs: number): HarnessCatalogView {
+  // Every effort the live catalogue offers a Claude model with the xhigh and
+  // max capabilities (`harness-catalog.ts`): the demo's lineup rules accept any
+  // effort on a stage that takes one, so offering fewer would hide what a demo
+  // lineup may already set (the evals' Opus arm runs at xhigh).
+  const claudeEfforts = [...DEMO_CLAUDE_EFFORTS];
   const claude: RunnerCatalogView = {
     available: true,
     reason: null,
@@ -640,10 +648,10 @@ export function demoLineupCatalog(nowMs: number): HarnessCatalogView {
     version: "2.4.1 (Claude Code)",
     models: [
       ...Object.entries(DEMO_CLAUDE_ALIASES).map(([alias, target]) => ({ id: alias, label: `alias for ${target}` })),
-      { id: "claude-opus-5-5", label: "Opus 5.5", efforts: ["low", "medium", "high"] },
-      { id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: ["low", "medium", "high"] },
+      { id: "claude-opus-5-5", label: "Opus 5.5", efforts: claudeEfforts },
+      { id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: claudeEfforts },
     ],
-    efforts: ["low", "medium", "high"],
+    efforts: claudeEfforts,
     aliases: { ...DEMO_CLAUDE_ALIASES },
   };
   // The ids the usage page books for these harnesses (`OPENCODE_MIX`, `CODEX_MIX`),
