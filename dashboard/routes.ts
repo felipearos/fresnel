@@ -15,15 +15,17 @@
  * hosted rewrites (dashboard/ui/route-consistency.test.ts).
  */
 export const SHELL_PAGES: ReadonlySet<string> = new Set(["/", "/factory", "/notifications", "/usage", "/backlog", "/ci", "/learnings", "/evals", "/ownership", "/reconciliation", "/labels", "/automations", "/connectors", "/settings", "/states", "/intake"]);
-export const isShellPath = (pathname: string): boolean => SHELL_PAGES.has(pathname) || pathname.startsWith("/loops/");
+/** A Settings page's section, `/settings/<section>`: one segment, lowercase words. */
+const SETTINGS_SECTION_PATH = /^\/settings\/[a-z-]+$/;
+export const isShellPath = (pathname: string): boolean => SHELL_PAGES.has(pathname) || pathname.startsWith("/loops/") || SETTINGS_SECTION_PATH.test(pathname);
 
 /**
  * The pages above any one project: `/` (which opens the last project), the
- * All projects floor and the host's own Settings (#134). They are the shell as
+ * All projects floor and the Factory's Settings (#134), each of its sections included. They are the shell as
  * they are, never redirected into a project, because they belong to none.
  */
 const TOP_LEVEL_PAGES = new Set(["/", "/factory", "/settings"]);
-export const isTopLevelPage = (pathname: string): boolean => TOP_LEVEL_PAGES.has(pathname);
+export const isTopLevelPage = (pathname: string): boolean => TOP_LEVEL_PAGES.has(pathname) || SETTINGS_SECTION_PATH.test(pathname);
 
 /** Every other project's health, for the switcher. Served at the top level, not per project. */
 export const PROJECTS_HEALTH_PATH = "/api/projects/health";

@@ -1,12 +1,12 @@
 /**
- * A titled band of a long form: its heading and one-line blurb on a left
- * rail, stacked above the fields on a narrow screen, a rule between bands.
- * It is a labelled group, so a screen reader announces the heading the way
- * it would a fieldset's legend.
+ * A titled group of fields: its heading and one-line blurb above a card that
+ * holds the fields, the way every Settings page lays out its groups. It is a
+ * labelled group, so a screen reader announces the heading the way it would
+ * a fieldset's legend.
  *
- * `id` makes the band an in-page anchor (the Settings page's section nav
- * scrolls to it), and `help` puts the longer explanation behind a `?` beside
- * the heading, so the blurb stays one line.
+ * `id` makes the group an in-page anchor, and `help` puts the longer
+ * explanation behind a `?` beside the heading, so the blurb stays one line.
+ * `tone="danger"` borders the card in the destructive colour.
  */
 import type { LucideIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
@@ -20,6 +20,7 @@ export function FormSection({
   icon: Icon,
   id,
   help,
+  tone,
   className,
   children,
 }: {
@@ -28,29 +29,38 @@ export function FormSection({
   icon: LucideIcon;
   id?: string;
   help?: ReactNode;
+  tone?: "danger";
   className?: string;
   children: React.ReactNode;
 }) {
   const heading = useId();
   return (
-    <section
-      id={id}
-      role="group"
-      aria-labelledby={heading}
-      className={cn(
-        "grid scroll-mt-16 gap-4 border-t pt-5 first:border-t-0 first:pt-0 md:grid-cols-[11rem_1fr] md:gap-6",
-        className,
-      )}
-    >
+    <section id={id} role="group" aria-labelledby={heading} className={cn("scroll-mt-16 space-y-3", className)}>
       <div>
-        <h3 id={heading} className="flex items-center gap-2 text-sm font-semibold">
-          <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <h3 id={heading} className={cn("flex items-center gap-2 text-sm font-semibold", tone === "danger" && "text-status-bad")}>
+          <Icon aria-hidden className={cn("size-3.5 shrink-0", tone === "danger" ? "text-status-bad" : "text-muted-foreground")} />
           {title}
           {help !== undefined && <HelpTip label={`About ${title}`}>{help}</HelpTip>}
         </h3>
-        <p className="mt-1 pl-5.5 text-xs leading-relaxed text-muted-foreground">{blurb}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{blurb}</p>
       </div>
-      <div className="min-w-0">{children}</div>
+      <div className={cn("min-w-0 rounded-xl border bg-card p-4 sm:p-5", tone === "danger" && "border-destructive/60")}>{children}</div>
     </section>
+  );
+}
+
+/**
+ * A Settings page's heading: its title, the line that says what it sets, and
+ * the scope it writes to, so a change never lands somewhere unexpected.
+ */
+export function SettingsHeading({ title, blurb, scope }: { title: string; blurb: string; scope?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+      <div className="min-w-0">
+        <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{blurb}</p>
+      </div>
+      {scope}
+    </div>
   );
 }
