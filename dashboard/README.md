@@ -2369,6 +2369,19 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
+  `click-through.e2e.test.ts` (#106) builds that folder, serves it and walks
+  headless Chromium over every page of every project, every loop page, the
+  intake, `/factory` and `/settings`: it fails on any `/api` call the demo
+  left unanswered (recorded inside the page, since the boot answers `/api`
+  without the network), a page error, or a drawn error state (the States
+  gallery and `kitchen-sink` draw theirs on purpose), and checks the banner,
+  every project in the rail, a page changing at 60x and Reset demo. The
+  lineup editor's catalogue and model updates (`/api/lineup/catalog`,
+  `/api/lineup/updates`) are answered from the demo's own model ids
+  (`demo/models-pages.ts`). `tools/docs-sync.ts` reminds an interactive
+  session that changed `route-table.ts`, `routes.ts`, `ui/route-tree.ts` or
+  a page (`ui/*.tsx`) without touching `demo/`, so the demo cannot drift
+  from the live dashboard unnoticed.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
   `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s; the

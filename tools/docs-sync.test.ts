@@ -35,6 +35,32 @@ describe("reminders", () => {
     expect(reminders(changes, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
   });
 
+  it("asks for the demo when the dashboard's routes or pages changed without it (#106)", () => {
+    const changes = [
+      { path: "dashboard/route-table.ts", added: false },
+      { path: "dashboard/ui/usage.tsx", added: false },
+      { path: "dashboard/README.md", added: false },
+    ];
+    expect(reminders(changes, [], docs({ "AGENTS.md": AGENTS }))).toEqual([
+      "the dashboard's routes or pages changed (`dashboard/route-table.ts`, `dashboard/ui/usage.tsx`) but nothing under `dashboard/demo/` did: " +
+        "decide the demo's answer in `dashboard/demo/parity.test.ts` and run `dashboard/demo/click-through.e2e.test.ts`",
+    ]);
+  });
+
+  it("is satisfied by any demo change, a test included, and ignores a page's model", () => {
+    const withDemo = [
+      { path: "dashboard/ui/usage.tsx", added: false },
+      { path: "dashboard/README.md", added: false },
+      { path: "dashboard/demo/parity.test.ts", added: false },
+    ];
+    expect(reminders(withDemo, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
+    const modelOnly = [
+      { path: "dashboard/ui/usage-format.ts", added: false },
+      { path: "dashboard/README.md", added: false },
+    ];
+    expect(reminders(modelOnly, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
+  });
+
   it("names a new source file AGENTS.md does not list", () => {
     const found = reminders([{ path: "widget.ts", added: true }], [], docs({ "AGENTS.md": AGENTS }));
     expect(found).toEqual(['new file `widget.ts` is not in AGENTS.md "Where things live"']);

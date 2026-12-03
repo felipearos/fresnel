@@ -53,6 +53,13 @@ export const AREAS: readonly { name: string; pattern: RegExp; docs: readonly str
   },
 ];
 
+/**
+ * The dashboard's routes and pages, which the demo (`dashboard/demo/`) must
+ * follow: it answers every route-table row or says why not, and draws every
+ * page. A change here with no demo change is how the demo drifts (#106).
+ */
+const DASHBOARD_SURFACE = /^dashboard\/(route-table\.ts|routes\.ts|ui\/[^/]+\.tsx|ui\/route-tree\.ts)$/;
+
 /** Paths that never need a doc of their own: tests, fixtures, records. */
 const IGNORED = /(\.test\.ts$|^fixtures\/|^journal\/|^learnings\/|^incidents\/|^plans\/|\.md$|\.lock$|^\.ralph\/)/;
 
@@ -71,6 +78,14 @@ export function reminders(changes: readonly Change[], addedLines: readonly strin
     const hits = changes.filter((c) => !IGNORED.test(c.path) && area.pattern.test(c.path)).map((c) => c.path);
     if (hits.length === 0 || area.docs.some((doc) => touched.has(doc))) continue;
     out.push(`${area.name} changed (${list(hits)}) but ${area.docs.map((d) => `\`${d}\``).join(" and ")} did not`);
+  }
+
+  const surface = changes.filter((c) => !IGNORED.test(c.path) && DASHBOARD_SURFACE.test(c.path)).map((c) => c.path);
+  if (surface.length > 0 && !changes.some((c) => c.path.startsWith("dashboard/demo/"))) {
+    out.push(
+      `the dashboard's routes or pages changed (${list(surface)}) but nothing under \`dashboard/demo/\` did: ` +
+        "decide the demo's answer in `dashboard/demo/parity.test.ts` and run `dashboard/demo/click-through.e2e.test.ts`",
+    );
   }
 
   const agents = docs("AGENTS.md");
