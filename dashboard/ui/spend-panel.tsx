@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendRange } from "./spend-model";
 import type { SpendKpi } from "./usage-limits-model";
 import { ProviderMark, providerColor, Segmented } from "./usage-parts";
+import { TONE_TEXT } from "./shell-parts";
 import { compactTokens, usd } from "./usage-format";
 import { calendarDay } from "./time-format";
 import { providerBrand } from "./usagebar-brand";
@@ -120,25 +121,20 @@ const RANGE_OPTIONS = SPEND_RANGES.map((option) => ({
   label: option.days === 1 ? "Today" : `${option.days} days`,
 }));
 
-const TONE_TEXT: Record<SpendKpi["hintTone"], string> = {
-  good: "text-status-good",
-  warn: "text-status-warn",
-  bad: "text-status-bad",
-  neutral: "text-muted-foreground",
-};
-
 /** The range's figures in one bordered strip, the first one the headline. */
 function KpiStrip({ kpis }: { kpis: SpendKpi[] }) {
   return (
     <dl
       className={cn(
-        "grid grid-cols-2 overflow-hidden rounded-lg border",
-        kpis.length === 4 ? "md:grid-cols-[1.4fr_1fr_1fr_1fr]" : "md:grid-cols-[1.4fr_1fr_1fr]",
+        "grid overflow-hidden rounded-lg border",
+        kpis.length === 1 ? "grid-cols-1" : "grid-cols-2",
+        kpis.length === 4 && "md:grid-cols-[1.4fr_1fr_1fr_1fr]",
+        kpis.length === 3 && "md:grid-cols-[1.4fr_1fr_1fr]",
       )}
     >
       {kpis.map((kpi, index) => (
         <div
-          key={kpi.label}
+          key={`${index}:${kpi.label}`}
           className={cn(
             "min-w-0 px-4 py-3",
             index % 2 === 1 && "border-l",
@@ -352,10 +348,10 @@ export function DayBreakdown({ ov }: { ov: SpendOverview }) {
 }
 
 /** A figure with a bar scaled to the column's largest, so a column ranks at a glance. */
-export function ShareBar({ value, top, color, label }: { value: number; top: number; color?: string; label?: string }) {
+export function ShareBar({ value, top, color }: { value: number; top: number; color?: string }) {
   return (
     <span className="flex items-center gap-3">
-      <span className="min-w-16 font-medium tabular-nums">{label ?? usd(value)}</span>
+      <span className="min-w-16 font-medium tabular-nums">{usd(value)}</span>
       <span aria-hidden className="h-1.5 w-20 overflow-hidden rounded-full bg-muted">
         <span
           className="block h-full rounded-full"

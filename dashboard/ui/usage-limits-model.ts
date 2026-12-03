@@ -94,8 +94,8 @@ export interface LimitWindow {
   /** `Out in 1d 14h at this pace`, `On pace`, `10% in reserve`. */
   pace: string | null;
   paceTone: Tone;
-  /** UsageBar's estimate of when the window runs dry, when it will before the reset. */
-  runsOutMs: number | null;
+  /** When UsageBar's pace says the window runs dry (epoch ms), when it does before the reset. */
+  runsOutAt: number | null;
 }
 
 export interface LimitRow {
@@ -136,18 +136,28 @@ export function planBadge(plan: string | null, providerName: string): string | n
   return text;
 }
 
-function usagebarWindow(window: UsageBarProviderView["windows"][number], stale: boolean, nowMs: number): LimitWindow {
-  const percent = Math.min(100, Math.max(0, window.usedPercent));
-  const lapsed = window.resetsAt !== null && Date.parse(window.resetsAt) <= nowMs;
+function usagebarWindow(
+  window: UsageBarProviderView["windows"][number],
+  stale: boolean,
+  readAtMs: number,
+  nowMs: number,
+): LimitWindow {
+  const percent = Math.round(Math.min(100, Math.max(0, window.usedPercent)));
+  const resetAt = window.resetsAt === null ? null : Date.parse(window.resetsAt);
+  const lapsed = resetAt !== null && resetAt <= nowMs;
   const pace = parsePace(window.pace);
   let paceText: string | null = null;
   let paceTone: Tone = "neutral";
+  // UsageBar's eta counts from its own read, not from this page's clock.
+  const runsOutAt = pace?.runsOut && pace.runsOutMs !== null ? readAtMs + pace.runsOutMs : null;
+  // A window that has reset since, or whose eta now lands past the reset, no longer runs out early.
+  const runsOutEarly = pace?.runsOut === true && !lapsed && (runsOutAt === null || resetAt === null || runsOutAt < resetAt);
   if (pace !== null) {
-    if (pace.runsOut) {
-      paceText = pace.runsOutMs === null ? "Runs out before reset at this pace" : `Out in ${countdown(pace.runsOutMs)} at this pace`;
+    if (runsOutEarly) {
+      paceText = runsOutAt === null ? "Runs out before reset at this pace" : `Out in ${countdown(runsOutAt - nowMs)} at this pace`;
       // A carried-forward reading still forecasts: the bar greys, the warning stays.
       paceTone = "warn";
-    } else if (pace.verdict !== "") {
+    } else if (!pace.runsOut && pace.verdict !== "") {
       paceText = pace.verdict.charAt(0).toUpperCase() + pace.verdict.slice(1);
     }
   }
@@ -161,13 +171,13 @@ function usagebarWindow(window: UsageBarProviderView["windows"][number], stale: 
     expectedPercent: pace?.expectedPercent ?? null,
     pace: paceText,
     paceTone,
-    runsOutMs: pace?.runsOut ? pace.runsOutMs : null,
+    runsOutAt: runsOutEarly ? runsOutAt : null,
   };
 }
 
 function harnessWindow(label: string, window: UsageWindowView | null, nowMs: number): LimitWindow {
   if (window === null) {
-    return { label, percent: null, tone: "neutral", reset: null, resetsAt: null, expectedPercent: null, pace: null, paceTone: "neutral", runsOutMs: null };
+    return { label, percent: null, tone: "neutral", reset: null, resetsAt: null, expectedPercent: null, pace: null, paceTone: "neutral", runsOutAt: null };
   }
   const percent = Math.min(100, Math.max(0, Math.round(window.utilization * 100)));
   return {
@@ -179,16 +189,19 @@ function harnessWindow(label: string, window: UsageWindowView | null, nowMs: num
     expectedPercent: null,
     pace: null,
     paceTone: "neutral",
-    runsOutMs: null,
+    runsOutAt: null,
   };
 }
 
 /**
- * The row's one-line state, worst first: a spent window, then a pace that
- * runs dry before the reset (the case a bare percentage reads as healthy),
- * then a window past 75%.
+ * The row's one-line state, worst first: a spent window, a window past 90%,
+ * then a pace that runs dry before the reset (the case a bare percentage
+ * reads as healthy), then a window past 75%.
  */
-function rowState(windows: LimitWindow[], nowMs: number, extra: { rejected?: string; warning?: string; overage?: boolean; stale?: boolean }): {
+function rowState(
+  windows: LimitWindow[],
+  extra: { rejected?: string; warning?: string; unknown?: string; overage?: boolean; stale?: boolean },
+): {
   tone: Tone;
   text: string;
 } {
@@ -196,32 +209,34 @@ function rowState(windows: LimitWindow[], nowMs: number, extra: { rejected?: str
   if (live.some((window) => (window.percent ?? 0) >= 100) || extra.rejected !== undefined) {
     return { tone: "bad", text: extra.rejected ?? "Limit reached" };
   }
+  if (live.some((window) => window.tone === "bad")) return { tone: "bad", text: "Nearly used up" };
   for (const window of windows) {
     if (window.paceTone !== "warn") continue;
-    const resetMs = window.resetsAt === null ? null : Date.parse(window.resetsAt) - nowMs;
-    const outMs = window.runsOutMs;
-    if (resetMs !== null && outMs !== null && resetMs > outMs) {
-      return { tone: "warn", text: `Runs out ${countdown(resetMs - outMs)} before reset` };
+    const resetAt = window.resetsAt === null ? null : Date.parse(window.resetsAt);
+    if (resetAt !== null && window.runsOutAt !== null) {
+      return { tone: "warn", text: `Runs out ${countdown(resetAt - window.runsOutAt)} before reset` };
     }
     return { tone: "warn", text: "Runs out before reset" };
   }
-  if (live.some((window) => window.tone === "bad")) return { tone: "bad", text: "Nearly used up" };
   if (live.some((window) => window.tone === "warn")) return { tone: "warn", text: "Past 75%" };
   if (extra.warning !== undefined) return { tone: "warn", text: extra.warning };
+  if (extra.unknown !== undefined) return { tone: "neutral", text: extra.unknown };
   if (extra.stale) return { tone: "neutral", text: "Last reading" };
   if (windows.every((window) => window.percent === null)) return { tone: "neutral", text: "No reading" };
   return { tone: "good", text: extra.overage ? "Within limits · on overage" : "Within limits" };
 }
 
 function usagebarRow(provider: UsageBarProviderView, providerName: string, nowMs: number): LimitRow {
-  const windows = provider.windows.map((window) => usagebarWindow(window, provider.stale, nowMs));
+  const readAt = provider.updatedAt === null ? Number.NaN : Date.parse(provider.updatedAt);
+  const readAtMs = Number.isNaN(readAt) ? nowMs : readAt;
+  const windows = provider.windows.map((window) => usagebarWindow(window, provider.stale, readAtMs, nowMs));
   let note: LimitRow["note"] = null;
   if (provider.error !== null) note = { tone: "warn", text: provider.stale ? `${provider.error} Showing the last reading.` : provider.error };
   else if (windows.length === 0) note = { tone: "neutral", text: "No limit windows reported." };
   return {
     provider: provider.provider,
     plan: planBadge(provider.plan, providerName),
-    state: rowState(windows, nowMs, { stale: provider.stale }),
+    state: rowState(windows, { stale: provider.stale }),
     windows,
     note,
     source: { kind: "usagebar", updatedAt: provider.updatedAt, account: provider.account },
@@ -232,12 +247,15 @@ function harnessRow(plan: PlanUsageView & { project?: string }, nowMs: number): 
   const windows = [harnessWindow("5-hour", plan.fiveHour, nowMs), harnessWindow("7-day", plan.sevenDay, nowMs)];
   const rejected = plan.status === "rejected" ? (plan.usingOverage ? "Limit reached · on overage" : "Rate limited") : undefined;
   const warning = plan.status === "allowed_warning" ? "Nearing a limit" : undefined;
+  // A status the harness sent that this page does not know is shown as sent, never as healthy.
+  const unknown = ["allowed", "allowed_warning", "rejected"].includes(plan.status) ? undefined : plan.status;
   return {
     provider: "claude",
     plan: null,
-    state: rowState(windows, nowMs, {
+    state: rowState(windows, {
       ...(rejected === undefined ? {} : { rejected }),
       ...(warning === undefined ? {} : { warning }),
+      ...(unknown === undefined ? {} : { unknown }),
       overage: plan.usingOverage,
     }),
     windows,
@@ -279,7 +297,14 @@ export function limitRows({
   for (const provider of read) rows.push(usagebarRow(provider, nameOf(provider.provider), nowMs));
 
   const claude = rows.find((row) => row.provider === "claude");
-  if (claude === undefined || claude.windows.length === 0) {
+  const claudeRead = read.find((provider) => provider.provider === "claude");
+  // A carried-forward UsageBar reading gives way to a newer one from the loops' own logs.
+  const harnessNewer =
+    claudeRead !== undefined &&
+    claudeRead.stale &&
+    harnessPlan !== null &&
+    (claudeRead.updatedAt === null || Date.parse(harnessPlan.at) > Date.parse(claudeRead.updatedAt));
+  if (claude === undefined || claude.windows.length === 0 || harnessNewer) {
     const row: LimitRow =
       harnessPlan === null
         ? {
@@ -292,8 +317,8 @@ export function limitRows({
           }
         : harnessRow(harnessPlan, nowMs);
     if (claude === undefined) rows.unshift(row);
-    // UsageBar knows the plan's name; the harness knows its windows.
-    else rows[rows.indexOf(claude)] = { ...row, plan: claude.plan, note: row.windows.length > 0 ? null : claude.note };
+    // UsageBar knows the plan's name and why its read failed; the harness knows the windows.
+    else rows[rows.indexOf(claude)] = { ...row, plan: claude.plan, note: claudeRead?.error ? { tone: "warn", text: `UsageBar: ${claudeRead.error}` } : row.note };
   }
 
   if (codexTokens && !rows.some((row) => row.provider === "codex")) {
@@ -318,7 +343,7 @@ export interface SpendKpi {
   hintTone: Tone;
 }
 
-const rangeLabel = (days: number): string => (days === 1 ? "Today" : `Last ${days} days`);
+export const rangeLabel = (days: number): string => (days === 1 ? "Today" : `Last ${days} days`);
 
 /**
  * The strip at the top of the Spend card: the range's total first, then the
@@ -345,6 +370,8 @@ export function spendKpis(ov: SpendOverview, windows: SpendWindows | null, estim
     },
   ];
   if (windows === null) {
+    // Today's range is today: a busiest day and a today figure would repeat it.
+    if (ov.range === 1) return kpis;
     const busiest = ov.activeDays.reduce<SpendOverview["activeDays"][number] | null>(
       (top, day) => (top === null || day.totalCost > top.totalCost ? day : top),
       null,

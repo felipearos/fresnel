@@ -22,8 +22,9 @@ import { compactTokens, usd } from "./usage-format";
 import { providerBrand } from "./usagebar-brand";
 import { localDay, providerOf, spendOverview, totalTokens, type SpendRange } from "./spend-model";
 import { DayBreakdown, ModelBreakdown, ShareBar, SpendPanel } from "./spend-panel";
-import { limitRows, spendKpis, type LimitRow, type LimitWindow, type Tone } from "./usage-limits-model";
+import { limitRows, rangeLabel, spendKpis, type LimitRow, type LimitWindow, type Tone } from "./usage-limits-model";
 import { ProviderMark, Segmented, Tile } from "./usage-parts";
+import { TONE_TEXT } from "./shell-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
@@ -54,7 +55,7 @@ const ago = (iso: string, nowMs: number): string => {
 function codexTokens(models: ModelSpendView[]): TokenTotals {
   const totals: TokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   for (const model of models) {
-    if (!model.model.startsWith("codex/")) continue;
+    if (providerOf(model.model) !== "codex") continue;
     for (const field of ["input", "output", "cacheRead", "cacheWrite"] as const) totals[field] += model.tokens[field];
   }
   return totals;
@@ -80,13 +81,6 @@ function CodexUsage({ models }: { models: ModelSpendView[] }) {
 }
 
 /* ---------------------------------------------------------------- limits */
-
-const TONE_TEXT: Record<Tone, string> = {
-  good: "text-status-good",
-  warn: "text-status-warn",
-  bad: "text-status-bad",
-  neutral: "text-muted-foreground",
-};
 
 const TONE_FILL: Record<Tone, string> = {
   good: "bg-status-good",
@@ -117,11 +111,20 @@ function LimitMeter({ window }: { window: LimitWindow }) {
         )}
       </div>
       <div
-        role="meter"
-        aria-label={`${window.label} usage`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={window.percent ?? 0}
+        // No reading is no value: only a window with a figure is a meter.
+        {...(window.percent === null
+          ? { "aria-hidden": true }
+          : {
+              role: "meter",
+              "aria-label": `${window.label} usage`,
+              "aria-valuemin": 0,
+              "aria-valuemax": 100,
+              "aria-valuenow": window.percent,
+              "aria-valuetext":
+                window.expectedPercent === null
+                  ? `${window.percent}%`
+                  : `${window.percent}%, ${Math.round(window.expectedPercent)}% expected by now`,
+            })}
         className="relative h-1.5 rounded-full bg-muted"
       >
         {window.percent !== null && (
@@ -242,11 +245,17 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
         <CardTitle className="text-sm">
           Limits
           {account !== undefined && (
-            <Badge variant="secondary" className="ml-2" title={`Read from ${account.projects.join(", ") || "no project"}`}>
+            <Badge variant="secondary" className="ml-2">
               Shared by every project
             </Badge>
           )}
         </CardTitle>
+        {account !== undefined && (
+          <CardDescription className="truncate text-xs" title={account.projects.join(", ")}>
+            Claude's reading is the newest across {account.projects.length} project{account.projects.length === 1 ? "" : "s"}:{" "}
+            {account.projects.join(", ") || "none"}
+          </CardDescription>
+        )}
         {usagebar !== undefined && (
           <CardAction className="text-xs text-muted-foreground">
             {usagebar.state === "read" ? (
@@ -675,8 +684,6 @@ function MachineSpendPending({ view }: { view: Exclude<MachineSpendView, { state
 
 type BreakdownTab = "tasks" | "loops" | "projects" | "models" | "days";
 
-const rangeText = (range: SpendRange): string => (range === 1 ? "Today" : `Last ${range} days`);
-
 /**
  * The page's tables in one card, a tab each, as Automations draws its
  * Automations and Runs: the project's tasks and loops (or every project), and
@@ -746,11 +753,11 @@ export function UsageOverview({
   const ov = useMemo(() => spendOverview(daily, range, today), [daily, range, today]);
   const kpis = spendKpis(ov, machine ? null : all ? account.spend : report.spend, machine);
   const scopeLabel = machine
-    ? `Every session on this machine${machineSpend.state === "read" ? ` · read ${ago(machineSpend.readAt, nowMs)}` : ""}`
+    ? `Every session on this machine${machineSpend.state === "read" ? ` · read ${ago(machineSpend.readAt, nowMs)}` : ""} · * at full API rates`
     : all
       ? `Every project's loops · ${account.projectSpend.length} project${account.projectSpend.length === 1 ? "" : "s"}`
       : `This project's loops · ${report.sources.results} runs in ${report.sources.files} files`;
-  const rangeCaption = `${rangeText(range)} · ${machine ? "this machine" : all ? "all projects" : "this project"}`;
+  const rangeCaption = `${rangeLabel(range)} · ${machine ? "this machine" : all ? "all projects" : "this project"}`;
 
   const tabs: { value: BreakdownTab; label: string; count?: number }[] = machine
     ? []

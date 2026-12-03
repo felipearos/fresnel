@@ -100,10 +100,24 @@ describe("limitRows", () => {
   it("warns when the pace runs out before the reset, though the bar is under 75%", () => {
     const [row] = limitRows({ usagebar: read(claude()), harnessPlan: harness, across: "project", codexTokens: false, nameOf, nowMs: NOW });
     expect(row!.plan).toBe("Max 20x");
-    // Resets in 4d 12h, runs out in 1d 14h: 2d 22h early.
+    // Read at 02:56:55, runs out 1d 14h later; resets Dec 7 15:00: 2d 22h early.
     expect(row!.state).toEqual({ tone: "warn", text: "Runs out 2d 22h before reset" });
-    expect(row!.windows[0]).toMatchObject({ percent: 61, tone: "good", expectedPercent: 36, pace: "Out in 1d 14h at this pace", paceTone: "warn" });
+    // The eta counts from UsageBar's read, three minutes before the page's clock.
+    expect(row!.windows[0]).toMatchObject({ percent: 61, tone: "good", expectedPercent: 36, pace: "Out in 1d 13h at this pace", paceTone: "warn" });
     expect(row!.source.kind).toBe("usagebar");
+  });
+
+  it("lets a red bar outrank an early run-out", () => {
+    const hot = claude({ windows: [{ ...claude().windows[0]!, usedPercent: 92 }] });
+    const [row] = limitRows({ usagebar: read(hot), harnessPlan: null, across: "project", codexTokens: false, nameOf, nowMs: NOW });
+    expect(row!.state).toEqual({ tone: "bad", text: "Nearly used up" });
+  });
+
+  it("drops the run-out warning once the window has reset", () => {
+    const later = Date.parse("2026-12-08T00:00:00Z");
+    const [row] = limitRows({ usagebar: read(claude()), harnessPlan: null, across: "project", codexTokens: false, nameOf, nowMs: later });
+    expect(row!.windows[0]).toMatchObject({ paceTone: "neutral", pace: null, tone: "neutral" });
+    expect(row!.state.tone).not.toBe("warn");
   });
 
   it("draws Claude once: UsageBar's reading wins over the harness's", () => {
@@ -128,6 +142,13 @@ describe("limitRows", () => {
     ]);
   });
 
+  it("prefers a newer harness reading to a stale UsageBar one, and keeps UsageBar's error", () => {
+    const stale = claude({ stale: true, error: "Rate limited.", updatedAt: "2026-12-03T01:00:00Z" });
+    const [row] = limitRows({ usagebar: read(stale), harnessPlan: harness, across: "project", codexTokens: false, nameOf, nowMs: NOW });
+    expect(row).toMatchObject({ plan: "Max 20x", source: { kind: "harness" }, note: { tone: "warn", text: "UsageBar: Rate limited." } });
+    expect(row!.windows.map((window) => window.label)).toEqual(["5-hour", "7-day"]);
+  });
+
   it("uses the harness reading alone with no UsageBar reader, and its rejected status", () => {
     const rows = limitRows({
       usagebar: undefined,
@@ -138,6 +159,23 @@ describe("limitRows", () => {
       nowMs: NOW,
     });
     expect(rows[0]!.state).toEqual({ tone: "bad", text: "Limit reached · on overage" });
+  });
+
+  it("shows a harness status it does not know as sent, never as healthy", () => {
+    const rows = limitRows({ usagebar: undefined, harnessPlan: { ...harness, status: "throttled" }, across: "loop", codexTokens: false, nameOf, nowMs: NOW });
+    expect(rows[0]!.state).toEqual({ tone: "neutral", text: "throttled" });
+  });
+
+  it("rounds a fractional UsageBar percentage", () => {
+    const [row] = limitRows({
+      usagebar: read(claude({ windows: [{ ...claude().windows[1]!, usedPercent: 33.3333 }] })),
+      harnessPlan: null,
+      across: "project",
+      codexTokens: false,
+      nameOf,
+      nowMs: NOW,
+    });
+    expect(row!.windows[0]!.percent).toBe(33);
   });
 
   it("keeps a forecast on a stale reading but greys its bars", () => {
@@ -193,5 +231,7 @@ describe("spendKpis", () => {
     expect(kpis[0]).toMatchObject({ value: "$300.00*", hint: "2 active days · $10.00* a day" });
     expect(kpis[1]).toMatchObject({ value: "$270.00*", hint: expect.stringMatching(/Dec\s+2/) });
     expect(kpis[2]).toMatchObject({ value: "$270.00*", hint: "27.0× the daily average", hintTone: "warn" });
+    // Today's range is today: one figure, not three of the same.
+    expect(spendKpis(spendOverview(daily, 1, "2026-12-02"), null, true).map((kpi) => kpi.label)).toEqual(["Today"]);
   });
 });
