@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { DashboardLoop, HealthAgentView, ProjectHealthView, ProjectView } from "../contracts";
 import { projectHue, projectMarks, railView } from "./project-rail-model";
 
+// The page's formatter, stubbed so a test does not depend on the host's zone.
+const formatInstant = () => "14:02";
+
 const project = (id: string): ProjectView => ({ id, path: `/home/me/${id}`, addedAt: "2026-10-01T00:00:00Z", source: "local" });
 
 const agent = (loop: string, over: Partial<HealthAgentView> = {}): HealthAgentView => ({
@@ -84,6 +87,7 @@ describe("the project rail", () => {
       ],
       selectedLoops: [loop({ loopStatus: "failed" }), loop({})],
       onFloor: false,
+      formatInstant,
     });
     expect(rail.live.map((tile) => [tile.id, tile.agents, tile.tone, tile.active, tile.href])).toEqual([
       ["acme", ["working", "waiting", "idle"], "good", false, "/p/acme/usage"],
@@ -97,7 +101,7 @@ describe("the project rail", () => {
 
   it("draws six squares and counts the rest", () => {
     const many = Array.from({ length: 9 }, (_, index) => agent(`a${index}`));
-    const rail = railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false });
+    const rail = railView({ projects, selected: "loggd", rest: "/", health: [health("acme", many)], selectedLoops: null, onFloor: false, formatInstant });
     expect(rail.live[0]).toMatchObject({ id: "acme", more: 3 });
     expect(rail.live[0]!.agents).toHaveLength(6);
   });
@@ -117,7 +121,7 @@ describe("the project rail", () => {
       selectedLoops: [loop({})],
       selectedSleep: { since, why: null },
       onFloor: false,
-      formatInstant: () => "14:02",
+      formatInstant,
     });
     const tile = (id: string) => [...rail.live, ...rail.dormant].find((entry) => entry.id === id)!;
     expect(tile("acme")).toMatchObject({
@@ -130,7 +134,7 @@ describe("the project rail", () => {
   });
 
   it("lights no project on the floor, and opens a project's agents from it", () => {
-    const rail = railView({ projects, selected: "loggd", rest: "/factory", health: [], selectedLoops: [], onFloor: true });
+    const rail = railView({ projects, selected: "loggd", rest: "/factory", health: [], selectedLoops: [], onFloor: true, formatInstant });
     expect([...rail.live, ...rail.dormant].find((tile) => tile.id === "loggd")).toMatchObject({ active: false, href: "/p/loggd/" });
     // With nothing running it folds below the rule like any dormant project.
     expect(rail.dormant.map((tile) => tile.id)).toContain("loggd");
@@ -144,7 +148,7 @@ describe("the project rail", () => {
       problemKind: "not-set-up",
     } as const;
     const { agents: _agents, ...notSetUp } = health("fresh", [], unread);
-    const rail = railView({ projects, selected: "loggd", rest: "/", health: [notSetUp], selectedLoops: [loop({})], onFloor: false });
+    const rail = railView({ projects, selected: "loggd", rest: "/", health: [notSetUp], selectedLoops: [loop({})], onFloor: false, formatInstant });
     const tile = rail.dormant.find((entry) => entry.id === "fresh");
     expect(tile).toMatchObject({ tone: "neutral", lines: ["fresh", "Not a Ralph project yet: it has no .ralph/config.json"] });
   });

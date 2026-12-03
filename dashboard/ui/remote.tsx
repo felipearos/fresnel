@@ -14,6 +14,7 @@ import { createContext } from "react";
 import type { BridgeStatusView } from "../contracts";
 import { cn } from "@/lib/utils";
 import { bridgeBanner, type BannerTone } from "./remote-model";
+import { useTimeFormat } from "./use-reads";
 
 /** The bridge's last status, read once per project page; null locally and until the first read. */
 export const BridgeContext = createContext<BridgeStatusView | null>(null);
@@ -53,9 +54,10 @@ export function BridgeBanner({
   /** The dashboard snapshot's push time. */
   snapshotAt: Date | null;
 }) {
+  const tf = useTimeFormat();
   const lines =
     status !== null
-      ? bridgeBanner(status, { nowMs: Date.now(), snapshotAt })
+      ? bridgeBanner(status, { nowMs: Date.now(), snapshotAt, time: tf.time })
       : error !== null
         ? [{ tone: "bad" as const, text: `The machine's status could not be read: ${error}` }]
         : [{ tone: "info" as const, text: "Checking whether the machine is there…" }];

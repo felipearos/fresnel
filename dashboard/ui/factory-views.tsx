@@ -40,6 +40,7 @@ import {
 import { InAppLink } from "./in-app-link";
 import { ProjectSleepButton } from "./project-sleep";
 import { Tip } from "./tip";
+import { useTimeFormat } from "./use-reads";
 
 export const ROLE_TITLE: Record<LoopRole, string> = {
   coder: "Coders",
@@ -714,9 +715,8 @@ const STATE_SEGMENT: Partial<Record<AgentState, string>> = {
   paused: "bg-status-warn/80",
 };
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
 function TrackBar({ track, fromMs, toMs }: { track: Track; fromMs: number; toMs: number }) {
+  const tf = useTimeFormat();
   const span = Math.max(toMs - fromMs, 1);
   return (
     <div className="relative h-5 bg-muted/60">
@@ -732,7 +732,7 @@ function TrackBar({ track, fromMs, toMs }: { track: Track; fromMs: number; toMs:
             content={[
               `${track.loop} · ${track.project}`,
               `${label}${segment.issue !== null ? ` · #${segment.issue}` : ""}`,
-              `${clock(segment.from)} – ${clock(segment.to)}`,
+              `${tf.time(segment.from)} – ${tf.time(segment.to)}`,
             ].join("\n")}
             className="font-mono"
           >
@@ -761,6 +761,7 @@ export function Timeline({
   windowMs: number;
   maxGapMs: number;
 }) {
+  const tf = useTimeFormat();
   const all = tracks(history, nowMs, maxGapMs);
   const firstMs = history[0]?.at ?? nowMs;
   // The axis spans what the page has seen, up to the window: a fresh page is not a long empty bar.
@@ -775,7 +776,7 @@ export function Timeline({
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        Watching since {clock(firstMs)}. A bar is an agent mid-iteration, coloured by its phase, as this page saw it on
+        Watching since {tf.time(firstMs)}. A bar is an agent mid-iteration, coloured by its phase, as this page saw it on
         each poll; this browser keeps the last {Math.round(windowMs / 3_600_000)} h.
       </p>
       {all.length === 0 ? (
@@ -793,7 +794,7 @@ export function Timeline({
           <span />
           <div className="flex justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
             {ticks.map((tick, index) => (
-              <span key={tick}>{index === ticks.length - 1 ? "now" : clock(tick)}</span>
+              <span key={tick}>{index === ticks.length - 1 ? "now" : tf.time(tick)}</span>
             ))}
           </div>
         </div>

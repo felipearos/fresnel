@@ -91,7 +91,7 @@ export interface SpendOverview {
 export function shiftDay(date: string, by: number): string {
   const [y, m, d] = date.split("-").map(Number);
   const shifted = new Date(Date.UTC(y!, m! - 1, d! + by));
-  return shifted.toISOString().slice(0, 10);
+  return shifted.toISOString().slice(0, 10); // time-format: utc-day shift — a calendar shift on UTC midnight, never shown as a time
 }
 
 export function spendOverview(daily: readonly DailySpendView[], range: SpendRange, today: string): SpendOverview {

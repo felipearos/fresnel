@@ -33,6 +33,10 @@ import type {
 } from "../contracts";
 import { EVAL_AXES } from "../contracts";
 
+// Thousands of tokens, grouped the en-US way. A number formatter rather than
+// toLocaleString, which the time-format guard bans outright.
+const thousands = new Intl.NumberFormat("en-US");
+
 export const EVAL_AXIS_LABELS: Record<EvalAxis, string> = {
   correctness: "Correct",
   scope: "Scope",
@@ -231,7 +235,7 @@ export function buildPlan(form: RunForm, clerkRepos: readonly string[] = [], set
 function isDate(text: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const date = new Date(`${text}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text; // time-format: utc-day validation — validates a YYYY-MM-DD input, never shown
 }
 
 /** The arms, repeats, caps and judge panel every plan carries, whatever its source. */
@@ -290,7 +294,7 @@ export function estimate(form: RunForm, history: EvalsView["history"] | null, se
   const time = per === null
     ? `up to ${hours(trials, form.trialMinutes * 60)} (${hours(worst, form.trialMinutes * 60)} with repeats) at the ${form.trialMinutes}-minute cap`
     : `about ${hours(trials, per)} (${hours(worst, per)} with repeats), from this project's median trial`;
-  const tokens = history?.trialTokens == null ? "" : `; about ${Math.round(trials * history.trialTokens / 1000).toLocaleString("en-US")}k tokens`;
+  const tokens = history?.trialTokens == null ? "" : `; about ${thousands.format(Math.round(trials * history.trialTokens / 1000))}k tokens`;
   const judges = form.judges.length * cases;
   // The sample may hold fewer tickets than the cap, so a clerk's counts are "up to".
   const count = clerk
@@ -618,9 +622,9 @@ export function buildCaseCheck(
 /** `acme/app#12, #13`: the case's repository and PRs. */
 export const caseLabel = (row: Pick<EvalSetRowView, "repo" | "prs">): string => `${row.repo}${row.prs.map((pr) => `#${pr}`).join(", ")}`;
 
-/** The run that last sampled the case, and its day; "never" before any. */
-export const lastRunLabel = (row: Pick<EvalSetRowView, "lastRun">): string =>
-  row.lastRun === null ? "never" : `${row.lastRun.run} · ${row.lastRun.startedAt.slice(0, 10)}`;
+/** The run that last sampled the case, and its day in the page's zone (`day` is `tf.date`); "never" before any. */
+export const lastRunLabel = (row: Pick<EvalSetRowView, "lastRun">, day: (iso: string) => string): string =>
+  row.lastRun === null ? "never" : `${row.lastRun.run} · ${day(row.lastRun.startedAt)}`;
 
 /**
  * Why a case is suggested for retirement (#860): every arm passed it in its
@@ -715,8 +719,12 @@ export const noiseSpreadLabel = (spread: EvalNoiseSpreadView): string => `object
 
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
-/** Whether the set's latest noise floor still describes it, in a sentence (the Test set card and a run's noise line). */
-export function noiseStatusLabel(status: EvalNoiseStatusView | undefined, forRun = false): string {
+/**
+ * Whether the set's latest noise floor still describes it, in a sentence (the
+ * Test set card and a run's noise line); `day` (the page's `tf.date`) writes
+ * the measured day in the global zone.
+ */
+export function noiseStatusLabel(status: EvalNoiseStatusView | undefined, forRun: boolean, day: (iso: string) => string): string {
   // Undefined is a snapshot from a host that predates #859, read as no floor.
   if (status == null || status.state === "missing" || status.floor === null) return "Not measured yet: gaps between arms are not judged";
   if (status.state === "stale") {
@@ -725,7 +733,7 @@ export function noiseStatusLabel(status: EvalNoiseStatusView | undefined, forRun
     if (forRun) return `Stale for this run: it ran ${drift.added} case(s) the floor never measured and left out ${drift.retired} it did (${percent(drift.share)} of its cases, over ${percent(status.staleShare)})`;
     return `Stale: ${drift.added} added, ${drift.retired} retired since it was measured (${percent(drift.share)} of its cases, over ${percent(status.staleShare)})`;
   }
-  return `Measured ${status.floor.measuredAt.slice(0, 10)} on ${setShortVersion(status.floor.version)}: ${noiseSpreadLabel(status.floor.spread)}`;
+  return `Measured ${day(status.floor.measuredAt)} on ${setShortVersion(status.floor.version)}: ${noiseSpreadLabel(status.floor.spread)}`;
 }
 
 /**
@@ -1039,7 +1047,7 @@ const hoursFigure = (seconds: number): string => (seconds / 3600).toFixed(second
 
 /** A token count in the estimate's short form: `~3.1M`, `~850k`. */
 const tokensFigure = (tokens: number): string =>
-  tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : `${Math.round(tokens / 1000).toLocaleString("en-US")}k`;
+  tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(1)}M` : `${thousands.format(Math.round(tokens / 1000))}k`;
 
 /**
  * The estimate as figures to scan: trials, hours, tokens and judge calls,

@@ -418,8 +418,16 @@ The value is stored once for the host in
 `~/.config/ralph/host-settings.json`) as `{ "version": 1, "timeZone": … }`,
 so every browser and the remote page read the same one (`/api/host-settings`
 below). The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
-effective zone, the stored one or the browser's under Automatic; format
-timestamps with it.
+effective zone, the stored one or the browser's under Automatic.
+
+Every absolute time a page shows (loop panes, trails, notifications,
+settings, gate runs, the project rail and the rest) goes through one
+formatter, `ui/time-format.ts`, bound to that zone by `useTimeFormat()`, so a
+change of setting re-times every page without a reload and full stamps name
+their zone. The intake page is the exception: it stays on its fixed Chile
+clock (`ui/chile-time.ts`). Relative times ("3 min ago") have no zone.
+`ui/time-format-guard.test.ts` fails on any other `toLocale*String` or
+`Intl.DateTimeFormat` in the UI; format numbers with `Intl.NumberFormat`.
 
 ## The intake page
 

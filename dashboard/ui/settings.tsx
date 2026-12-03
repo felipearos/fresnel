@@ -146,7 +146,7 @@ import {
   type SettingsPrItem,
 } from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
-import { useProjectPrompts, useProjectSettings, useSettingsSuggestions } from "./use-reads";
+import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 
 const SECTIONS = {
@@ -165,6 +165,7 @@ const ANCHOR = "scroll-mt-28 xl:scroll-mt-20";
 type Sent = { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
 
 export function ProjectSettings({ project }: { project: string }) {
+  const tf = useTimeFormat();
   const settings = useProjectSettings(project);
   const read = settings.read;
   const view = read.state === "loading" ? null : read.data;
@@ -204,7 +205,7 @@ export function ProjectSettings({ project }: { project: string }) {
   // The relay stores a body of at most 4 KiB: past it, say so here rather than meet a bare 413.
   const tooLong = remote && relayedEditTooLarge(edit);
   const sections = settingsSectionChanges(rows);
-  const model = view === null ? null : settingsModel(view);
+  const model = view === null ? null : settingsModel(view, tf.stamp);
   const prunable = cleanUpCandidates(view).length;
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
 
@@ -845,6 +846,7 @@ function GatesBand({
   gateRun: GateRun;
   suggestions: SettingsSuggestionsView | null;
 }) {
+  const tf = useTimeFormat();
   const seed = settingsDraftFromView(view).gates.gates;
   const gates = draft.gates.gates;
   const { run, setRun, problem, refresh } = gateRun;
@@ -913,7 +915,7 @@ function GatesBand({
           gates.map((gate, index) => {
             const state = gateRowState(gate, seed);
             // A run is of the saved command: a row that is new or edited has none to show yet.
-            const result = state === "new" ? null : gateRunResult(run, gate.name);
+            const result = state === "new" ? null : gateRunResult(run, gate.name, tf.stamp);
             const waiting = gateWaitingFor(run, gate.name);
             const nameProblems = problemsFor(problems, (field) => field.kind === "gate" && field.index === index && field.part === "name");
             const commandProblems = problemsFor(problems, (field) => field.kind === "gate" && field.index === index && field.part === "command");

@@ -20,7 +20,7 @@ import type { EvalInboxRowView, EvalInboxWriteResult, EvalsView } from "../contr
 import { CommandNotice, useCommand } from "./command";
 import { inboxCost } from "./evals-model";
 import { Quiet } from "./label";
-import { useEvalInbox, useEvals } from "./use-reads";
+import { useEvalInbox, useEvals, useTimeFormat } from "./use-reads";
 
 /** A write's answer as the row's notice: the transport error, the CLI's refusal verbatim, or `done` (given the answer). */
 function writeNotice(
@@ -86,6 +86,7 @@ function DismissAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; on
 }
 
 function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowView; history: EvalsView["history"] | null; onChanged: () => void; onOpenRun: (id: string) => void }) {
+  const tf = useTimeFormat();
   const [notice, setNotice] = useState<React.ReactNode>(null);
   return (
     <TableRow>
@@ -101,7 +102,7 @@ function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowVie
           <span>{row.recommendedBy.name}</span>
           <Badge variant="outline" className="text-[10px]">{row.recommendedBy.kind}</Badge>
         </div>
-        <div className="text-muted-foreground">{row.addedAt.slice(0, 16).replace("T", " ")}</div>
+        <div className="text-muted-foreground" title={tf.stamp(row.addedAt)}>{tf.dayTime(row.addedAt)}</div>
       </TableCell>
       <TableCell className="max-w-64 align-top text-xs whitespace-normal text-muted-foreground">{inboxCost(row.trials, history)}</TableCell>
       <TableCell className="align-top">

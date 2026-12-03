@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { localDay, niceCeil, SPEND_RANGES, spendOverview, type SpendDay, type SpendMetric, type SpendRange } from "./spend-model";
 import { ProviderMark, providerColor, Segmented, Tile } from "./usage-parts";
 import { compactTokens, usd } from "./usage-format";
+import { calendarDay } from "./time-format";
 import { providerBrand } from "./usagebar-brand";
 
 /*
@@ -23,9 +24,7 @@ const MAX_DAYS = 12;
 const pct = (fraction: number): string => `${(Number.isFinite(fraction) ? fraction * 100 : 0).toFixed(1)}%`;
 
 /** `Nov 4`, read as a calendar date so no time zone moves it. */
-function dayText(date: string): string {
-  return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
+const dayText = calendarDay;
 
 const heading = "text-xs font-medium text-muted-foreground";
 

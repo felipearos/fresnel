@@ -25,10 +25,8 @@ export type SleepState =
 /** How an instant reads in the banner; injected so a test does not depend on the host's locale. */
 export type FormatInstant = (iso: string) => string;
 
-const localTime: FormatInstant = (iso) => new Date(iso).toLocaleString();
-
 /** "Asleep since <time> — <why>", the why left out when none was given. */
-export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant = localTime): string {
+export function asleepLine(view: Pick<ProjectSleepView, "since" | "why">, format: FormatInstant): string {
   const since = view.since === null ? "" : ` since ${format(view.since)}`;
   return `Asleep${since}${view.why === null ? "" : ` — ${view.why}`}`;
 }
@@ -39,7 +37,7 @@ function stateOf(view: ProjectSleepView, format: FormatInstant): SleepState {
   return { kind: "asleep", since: view.since, why: view.why, by: view.by, line: asleepLine(view, format) };
 }
 
-export function sleepState(read: Read<ProjectSleepView>, format: FormatInstant = localTime): SleepState {
+export function sleepState(read: Read<ProjectSleepView>, format: FormatInstant): SleepState {
   if (read.state === "loading") return { kind: "hidden" };
   if (read.state === "ready") return stateOf(read.data, format);
   // A dashboard older than the route: nothing to offer, and nothing wrong to say.

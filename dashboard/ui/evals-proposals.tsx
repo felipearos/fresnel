@@ -28,7 +28,7 @@ import type { EvalOpenPrResult, EvalProposalRowView } from "../contracts";
 import { CommandNotice, useCommand } from "./command";
 import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
 import { Quiet } from "./label";
-import { useEvalProposals } from "./use-reads";
+import { useEvalProposals, useTimeFormat } from "./use-reads";
 
 const TONE_CLASS: Record<ProposalTone, string> = {
   good: "text-status-good",
@@ -87,6 +87,7 @@ const nextStepTab = (row: Pick<EvalProposalRowView, "status" | "kind">): EvalsTa
   row.status === "proposed" ? "inbox" : row.status === "suggested" && isTestSetProposal(row.kind) ? "set" : null;
 
 function ProposalRow({ row, onOpenRun, onOpenTab }: { row: EvalProposalRowView; onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
+  const tf = useTimeFormat();
   const status = proposalStatus(row.status, row.kind);
   const next = nextStepTab(row);
   const verdict = proposalVerdictSummary(row.verdict);
@@ -95,7 +96,7 @@ function ProposalRow({ row, onOpenRun, onOpenTab }: { row: EvalProposalRowView; 
       <TableCell className="align-top">
         <div className="font-medium">{proposalLabel(row)}</div>
         {row.target !== undefined && <div className="text-xs">{row.target}</div>}
-        <div className="text-xs text-muted-foreground">{row.createdAt.slice(0, 16).replace("T", " ")}</div>
+        <div className="text-xs text-muted-foreground" title={tf.stamp(row.createdAt)}>{tf.dayTime(row.createdAt)}</div>
       </TableCell>
       <TableCell className="align-top">
         {next === null ? (
