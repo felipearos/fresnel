@@ -1,0 +1,275 @@
+// @vitest-environment node
+/**
+ * Create with agent chats (#167), driven against real child processes.
+ *
+ * `claude` is a shell script on disk that records its argv, its stdin and the
+ * directory it ran in, so "the turn runs in the connector's worktree, under
+ * the orchestrator's rails, on a fresh session" is checked by reading what the
+ * process actually saw. The redactor is `cat`.
+ */
+import { spawn } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { CHAT_COMMAND, ChatError, ChatSessions, createArgs, ORCHESTRATOR_SETTINGS, type ChatEvent, type ChatLineup } from "./chat";
+import { CONNECTOR_ADR } from "./chat-connector-seed";
+import { subprocessSuite } from "../test-support/test-timeouts";
+
+subprocessSuite("runs Create with agent chat turns through real child processes");
+
+const ID = "0123abcd-ffff-4fff-8fff-0123456789ab";
+
+const scratch: string[] = [];
+const sessions: ChatSessions[] = [];
+
+afterEach(() => {
+  sessions.splice(0).forEach((chats) => chats.stopAll());
+  scratch.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+});
+
+function scratchDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ralph-chat-create-"));
+  scratch.push(dir);
+  return dir;
+}
+
+function script(dir: string, name: string, body: string): string {
+  const path = join(dir, name);
+  writeFileSync(path, `#!/usr/bin/env bash\n${body}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** A `claude` that records its argv, stdin and `pwd`, and answers under the id it was given. */
+function fakeClaude(dir: string): {
+  bin: string;
+  argvDir: string;
+  turns: () => number;
+  argvOf: (turn: number) => string[];
+  stdinOf: (turn: number) => string;
+  pwdOf: (turn: number) => string;
+} {
+  const argvDir = join(dir, "argv");
+  mkdirSync(argvDir, { recursive: true });
+  const bin = script(
+    dir,
+    "claude",
+    [
+      `args_file="$(printf '%s/argv-%03d' "$ARGV_DIR" "$(ls "$ARGV_DIR" | grep -c '^argv-[0-9]*$')")"`,
+      'pwd -P > "${args_file}.pwd"',
+      'cat > "${args_file}.stdin"',
+      'resume=""; prev=""',
+      'for a in "$@"; do',
+      '  [ "$prev" = --resume ] && resume="$a"',
+      '  prev="$a"',
+      'done',
+      'id="${resume:-fresh-session}"',
+      'printf \'{"type":"system","subtype":"init","session_id":"%s"}\\n\' "$id"',
+      'printf \'{"type":"assistant","text":"answered"}\\n\'',
+      // Written last: the argv file's presence means the turn's records are whole.
+      'printf "%s\\n" "$@" > "$args_file"',
+    ].join("\n"),
+  );
+  const names = (): string[] =>
+    readdirSync(argvDir)
+      .filter((name) => /^argv-\d+$/.test(name))
+      .sort();
+  const nameOf = (turn: number): string => {
+    const name = names()[turn];
+    if (name === undefined) throw new Error(`no turn ${turn}`);
+    return join(argvDir, name);
+  };
+  return {
+    bin,
+    argvDir,
+    turns: () => names().length,
+    argvOf: (turn) => readFileSync(nameOf(turn), "utf8").trimEnd().split("\n"),
+    stdinOf: (turn) => readFileSync(`${nameOf(turn)}.stdin`, "utf8"),
+    pwdOf: (turn) => readFileSync(`${nameOf(turn)}.pwd`, "utf8").trim(),
+  };
+}
+
+interface Rig {
+  chats: ChatSessions;
+  claude: ReturnType<typeof fakeClaude>;
+  harness: string;
+  root: string;
+  made: { harness: string; dir: string; branch: string }[];
+}
+
+function rig(
+  options: {
+    lineup?: ChatLineup;
+    rails?: boolean;
+    worktree?: "ok" | "reject" | "absent";
+  } = {},
+): Rig {
+  const dir = scratchDir();
+  const claude = fakeClaude(dir);
+  const harness = join(dir, "harness");
+  mkdirSync(join(harness, "runners"), { recursive: true });
+  if (options.rails !== false) writeFileSync(join(harness, ORCHESTRATOR_SETTINGS), JSON.stringify({ permissions: { deny: [] } }));
+  const root = join(dir, "connectors");
+  mkdirSync(root, { recursive: true });
+  const made: Rig["made"] = [];
+  const lineup = options.lineup ?? { model: "claude-test-model", effort: "high", why: null };
+  const worktree = options.worktree ?? "ok";
+  const chats = new ChatSessions({
+    claude: (args, cwd) =>
+      spawn(claude.bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ARGV_DIR: claude.argvDir } }),
+    redactor: () => spawn("cat", [], { stdio: ["pipe", "pipe", "pipe"] }),
+    harness,
+    newId: () => ID,
+    connectorRoot: root,
+    lineup: async () => lineup,
+    ...(worktree === "absent"
+      ? {}
+      : {
+          connectorWorktree: async (input: { harness: string; dir: string; branch: string }): Promise<void> => {
+            made.push(input);
+            if (worktree === "reject") throw new Error("fatal: a branch named 'connector/acme-crm-0123abcd' already exists");
+            mkdirSync(join(input.dir, ".ralph", "logs"), { recursive: true });
+          },
+        }),
+  });
+  sessions.push(chats);
+  return { chats, claude, harness, root, made };
+}
+
+/** Wait for the chat to settle, or for it to be withheld. */
+async function settled(chats: ChatSessions, id: string): Promise<ChatEvent[]> {
+  for (let after = 0; ; ) {
+    const page = await chats.waitSince(id, after, 5_000);
+    after = page.next;
+    if (page.status !== "running") return chats.view(id).events;
+    if (page.events.length === 0) throw new Error("the turn never finished");
+  }
+}
+
+async function refusal(run: () => unknown): Promise<ChatError> {
+  try {
+    await run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ChatError);
+    return error as ChatError;
+  }
+  throw new Error("expected a ChatError");
+}
+
+describe("starting a Create with agent chat", () => {
+  it("makes the connector's worktree on its own branch and answers with the create record", async () => {
+    const { chats, harness, root, made } = rig();
+    const started = await chats.startCreate("Acme CRM", "error-monitoring");
+
+    const worktree = join(root, "acme-crm-0123abcd");
+    expect(started.id).toBe(ID);
+    expect(started.session).toBeNull();
+    expect(started.create).toEqual({
+      app: "Acme CRM",
+      slot: "error-monitoring",
+      title: expect.stringContaining("Acme CRM"),
+      branch: "connector/acme-crm-0123abcd",
+      worktree,
+      model: "claude-test-model",
+      effort: "high",
+    });
+    expect(started.outline).toHaveLength(1);
+    expect(started.outline[0]!.section).toBe("connector");
+    expect(made).toEqual([{ harness, dir: worktree, branch: "connector/acme-crm-0123abcd" }]);
+  });
+
+  it("says it runs on the host's default model when the lineup names none", async () => {
+    const { chats, claude } = rig({ lineup: { model: null, effort: null, why: "the lineup names no orchestrator model" } });
+    const started = await chats.startCreate("Acme CRM", "ci");
+    expect(started.create?.model).toBeNull();
+    expect(started.why).toContain("the host's default");
+
+    chats.send(started.id, "go");
+    await settled(chats, started.id);
+    const argv = claude.argvOf(0);
+    expect(argv).not.toContain("--model");
+    expect(argv).not.toContain("--effort");
+  });
+
+  it("leaves no chat behind when the worktree cannot be made", async () => {
+    const { chats } = rig({ worktree: "reject" });
+    const error = await refusal(() => chats.startCreate("Acme CRM", "error-monitoring"));
+    expect([error.status, error.name]).toEqual([502, "WorktreeFailed"]);
+    expect(error.message).toContain("already exists");
+    expect(() => chats.view(ID)).toThrow();
+  });
+
+  it("is refused when the dashboard cannot make a worktree", async () => {
+    const { chats } = rig({ worktree: "absent" });
+    const error = await refusal(() => chats.startCreate("Acme CRM", "error-monitoring"));
+    expect([error.status, error.name]).toEqual([409, "CreateUnavailable"]);
+  });
+});
+
+describe("a Create with agent chat's turns", () => {
+  it("runs a fresh session under the orchestrator's rails in the connector's worktree, then resumes it", async () => {
+    const { chats, claude, harness } = rig();
+    const started = await chats.startCreate("Acme CRM", "error-monitoring");
+    const create = started.create!;
+
+    chats.send(started.id, "build it for our API v2");
+    await settled(chats, started.id);
+
+    const first = claude.argvOf(0);
+    expect(first[0]).toBe("-p");
+    const rails = join(harness, ORCHESTRATOR_SETTINGS);
+    expect(first.slice(1)).toEqual(createArgs(create, rails));
+    expect(first.slice(1)).toEqual([...CHAT_COMMAND.create, "--settings", rails, "--model", "claude-test-model", "--effort", "high"]);
+    expect(first).toContain("--strict-mcp-config");
+    for (const flag of ["--resume", "--fork-session", "--tools", "--allowedTools"]) expect(first).not.toContain(flag);
+
+    // The worktree, not the harness: nothing the agent writes is live before its PR merges.
+    expect(claude.pwdOf(0)).toBe(realpathSync(create.worktree));
+    expect(claude.pwdOf(0)).not.toBe(realpathSync(harness));
+
+    const stdin = claude.stdinOf(0);
+    expect(stdin).toContain(CONNECTOR_ADR);
+    expect(stdin).toContain("gh pr create --base main");
+    expect(stdin).toContain(create.branch);
+    expect(stdin.indexOf("build it for our API v2")).toBeGreaterThan(stdin.indexOf("gh pr create --base main"));
+    expect(stdin.trimEnd().endsWith("build it for our API v2")).toBe(true);
+
+    chats.send(started.id, "now open the PR");
+    await settled(chats, started.id);
+    const second = claude.argvOf(1);
+    expect(second.slice(second.indexOf("--resume"), second.indexOf("--resume") + 2)).toEqual(["--resume", "fresh-session"]);
+    expect(second).not.toContain("--fork-session");
+    expect(claude.stdinOf(1)).not.toContain(CONNECTOR_ADR);
+  });
+
+  it("withholds the turn, and never runs claude, when the orchestrator's rails cannot be read", async () => {
+    const { chats, claude } = rig({ rails: false });
+    const started = await chats.startCreate("Acme CRM", "error-monitoring");
+
+    chats.send(started.id, "go");
+    const events = await settled(chats, started.id);
+
+    expect(chats.view(started.id).status).toBe("withheld");
+    const withheld = events.filter((event) => event.kind === "withheld");
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]!.text).toContain("runners/claude-orchestrator-settings.json");
+    expect(claude.turns()).toBe(0);
+  });
+});
+
+describe("a Create with agent chat has no loop", () => {
+  it("refuses a mode switch, Stop & fix and the handback draft", async () => {
+    const { chats } = rig();
+    const started = await chats.startCreate("Acme CRM", "error-monitoring");
+    for (const step of [
+      () => chats.setMode(started.id, "fix", "the operator asked"),
+      () => chats.beginStop(started.id),
+      () => chats.draft(started.id),
+    ]) {
+      const error = await refusal(step);
+      expect([error.status, error.name]).toEqual([409, "CreateChat"]);
+    }
+  });
+});
