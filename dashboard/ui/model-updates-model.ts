@@ -42,10 +42,8 @@ export function blockLabel(agent: Pick<ModelUpdateAgentView, "project" | "block"
   return { name: agent.block, kind: "agent" };
 }
 
-const day = (iso: string): string => iso.slice(0, 10);
-
-/** Why an outdated block is not being asked, in the operator's words. */
-export function quietReason(agent: ModelUpdateAgentView, nowMs: number): string {
+/** Why an outdated block is not being asked, in the operator's words; `day` (the page's `tf.date`) writes a snooze's end. */
+export function quietReason(agent: ModelUpdateAgentView, nowMs: number, day: (iso: string) => string): string {
   if (agent.malformed) return "pinned: its updates setting could not be read, so nothing changes";
   if (agent.policy === "pinned") return "pinned: never asked";
   if (agent.policy === "auto") return "updates itself at its next start";
@@ -54,7 +52,7 @@ export function quietReason(agent: ModelUpdateAgentView, nowMs: number): string 
 }
 
 /** The panel for one report: asking blocks first, then the quiet ones; blocks with nothing outdated are left out. */
-export function updatePanel(view: ModelUpdatesView, nowMs: number): UpdatePanel {
+export function updatePanel(view: ModelUpdatesView, nowMs: number, day: (iso: string) => string): UpdatePanel {
   const panel: UpdatePanel = { asking: [], quiet: [] };
   for (const agent of view.agents) {
     if (agent.outdated.length === 0) continue;
@@ -63,7 +61,7 @@ export function updatePanel(view: ModelUpdatesView, nowMs: number): UpdatePanel 
       ...blockLabel(agent),
       agent,
       targets: [...new Set(agent.outdated.map((stage) => stage.latest))],
-      quiet: agent.ask ? null : quietReason(agent, nowMs),
+      quiet: agent.ask ? null : quietReason(agent, nowMs, day),
     };
     (agent.ask ? panel.asking : panel.quiet).push(card);
   }
@@ -75,8 +73,8 @@ export function answerBody(agent: Pick<ModelUpdateAgentView, "project" | "block"
   return agent.project === null ? { fileDefault: true, answer } : { block: agent.block, answer };
 }
 
-/** What the panel says once an answer landed. */
-export function answerMessage(result: ModelUpdateResult): string {
+/** What the panel says once an answer landed; `day` (the page's `tf.date`) writes a snooze's end. */
+export function answerMessage(result: ModelUpdateResult, day: (iso: string) => string): string {
   const { name } = blockLabel(result);
   const moved = result.changes.length;
   const stages = `${moved} stage${moved === 1 ? "" : "s"}`;

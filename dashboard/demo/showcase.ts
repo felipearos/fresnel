@@ -1123,7 +1123,7 @@ function sentinelOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
     row(9116, "Image upload: unsupported HEIC", "observed", 3, 1, 1_900, 1_900, { mode: "observe" }),
     row(9115, "Timeout calling the geocoder", "drafted", 71, 30, 2_500, 2_400, { mode: "observe" }),
   ];
-  return { rules, issues: { version: 1, issues, today: { day: new Date(nowMs).toISOString().slice(0, 10), filed: 50, alerted: true } } };
+  return { rules, issues: { version: 1, issues, today: { day: new Date(nowMs).toISOString().slice(0, 10), filed: 50, alerted: true } } }; // time-format: utc-day key — the sentinel store's day
 }
 
 /* ------------------------------------------------------------- learnings */
@@ -1226,7 +1226,7 @@ function ciStoreOf(nowMs: number, ago: (ms: number) => string, ahead: (ms: numbe
     ...over,
   });
   const lease = (loop: string): unknown => ({ run: runOf(loop), loop, pid: 4242, host: HOST, expiresAt: ahead(LEASE_MS) });
-  const day = (back: number): string => new Date(nowMs - back * DAY).toISOString().slice(0, 10);
+  const day = (back: number): string => new Date(nowMs - back * DAY).toISOString().slice(0, 10); // time-format: utc-day key — the ci-doctor store's days
   const trend = [3, 5, 2, 0, 1, 4, 7, 9, 6, 4, 2, 3, 5, 4];
   return {
     version: 1,
