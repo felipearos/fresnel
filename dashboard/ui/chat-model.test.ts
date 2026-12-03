@@ -20,6 +20,11 @@ import {
   talkState,
   transcript,
   answerBlocks,
+  answerSegments,
+  answerTook,
+  elapsedLabel,
+  toolKind,
+  workSummary,
   TOOL_TEXT_MAX,
   type ChatAction,
   type ChatState,
@@ -228,7 +233,58 @@ describe("the transcript", () => {
 
   it("keeps an answer open until its turn ends", () => {
     const entries = transcript([event("operator", "hi"), event("agent", "plain text from the CLI")]);
-    expect(entries[1]).toMatchObject({ kind: "agent", open: true, pieces: [{ kind: "raw", text: "plain text from the CLI" }] });
+    expect(entries[1]).toMatchObject({ kind: "agent", open: true, pieces: [{ kind: "raw", text: "plain text from the CLI" }], ended: null });
+  });
+
+  it("clocks an answer from the operator's line to its turn's end", () => {
+    const at = (iso: string) => ({ at: iso });
+    const entries = transcript([
+      event("operator", "hi", at("2026-10-07T10:00:00.000Z")),
+      event("agent", "thinking", at("2026-10-07T10:00:03.000Z")),
+      event("turn-end", "", at("2026-10-07T10:01:15.000Z")),
+    ]);
+    expect(entries[1]).toMatchObject({ kind: "agent", started: "2026-10-07T10:00:00.000Z", ended: "2026-10-07T10:01:15.000Z" });
+    const answer = entries[1] as Extract<(typeof entries)[number], { kind: "agent" }>;
+    expect(answerTook(answer, null)).toBe("1m 15s");
+    // The CLI's own figure wins when its result carried one.
+    expect(answerTook(answer, { ms: 4200 })).toBe("4s");
+    expect(answerTook({ ...answer, open: true }, null)).toBeNull();
+    expect(answerTook({ ...answer, started: null }, null)).toBeNull();
+  });
+
+  it("gathers the tool calls between prose into one work log, and takes the result out as the footer", () => {
+    const tool = (name: string, state: "running" | "done" | "error" = "done") => ({ kind: "tool" as const, summary: name, name, input: "", output: null, state });
+    const { segments, footer } = answerSegments([
+      { kind: "text", text: "Looking." },
+      tool("Bash"),
+      tool("Read"),
+      { kind: "text", text: "Found it." },
+      tool("Edit", "error"),
+      { kind: "result", text: "turn finished · $0.04", error: false, cost: 0.04 },
+    ]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["text", "work", "text", "work"]);
+    expect(segments[1]).toMatchObject({ tools: [{ name: "Bash" }, { name: "Read" }] });
+    expect(footer).toMatchObject({ cost: 0.04 });
+    expect(answerSegments([{ kind: "text", text: "hi" }]).footer).toBeNull();
+  });
+
+  it("says what a work log did, by kind, in the order each kind first appears", () => {
+    const calls = (...names: string[]) => names.map((name) => ({ name, state: "done" as const }));
+    expect(workSummary(calls("Bash"))).toBe("Ran a command");
+    expect(workSummary(calls("Bash", "Read", "Bash", "Read", "Read"))).toBe("Ran 2 commands, read 3 files");
+    expect(workSummary(calls("Grep", "Edit", "WebFetch", "Task", "mcp__x"))).toBe("Searched once, edited a file, looked something up, and 2 more");
+    expect(workSummary([{ name: "Edit", state: "error" }, { name: "Edit", state: "done" }])).toBe("Edited 2 files · 1 failed");
+    expect(toolKind("MultiEdit")).toBe("edit");
+    expect(toolKind("mcp__github__create_issue")).toBe("other");
+  });
+
+  it("says a duration the way a chat does", () => {
+    expect(elapsedLabel(0)).toBe("0s");
+    expect(elapsedLabel(59_999)).toBe("59s");
+    expect(elapsedLabel(72_000)).toBe("1m 12s");
+    expect(elapsedLabel(2 * 3_600_000 + 5 * 60_000)).toBe("2h 5m");
+    expect(elapsedLabel(-1)).toBeNull();
+    expect(elapsedLabel(Number.NaN)).toBeNull();
   });
 
   it("reads stream-json into pieces, and anything else as it came", () => {
@@ -240,8 +296,8 @@ describe("the transcript", () => {
     ).toEqual([
       { kind: "tool-result", text: "Permission to use Edit has been denied", error: true, id: null, full: "Permission to use Edit has been denied" },
     ]);
-    expect(agentPieces(JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.123 }))).toEqual([
-      { kind: "result", text: "turn finished · $0.12", error: false },
+    expect(agentPieces(JSON.stringify({ type: "result", subtype: "success", total_cost_usd: 0.123, duration_ms: 4200 }))).toEqual([
+      { kind: "result", text: "turn finished · $0.12", error: false, cost: 0.123, ms: 4200 },
     ]);
     expect(agentPieces(JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true }))).toEqual([
       { kind: "result", text: "turn ended: error_max_turns", error: true },

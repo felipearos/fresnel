@@ -2320,7 +2320,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   is answered on every project: start (`POST /api/chat`, a fresh chat with
   no session, ids `demo-1`, `demo-2`, …), view, events (long-polled: a read
   with nothing new waits for a turn, an abort or 25 s), turn and close. A
-  turn is answered at once with canned lines that name the project and what
+  turn first "looks around" as a live one would — a `Bash` call reading the
+  loop's state and a `Read` of its log, both answered from the same facts —
+  so the sheet's work log has calls to show; its result carries a few
+  seconds' `duration_ms`. It is answered at once with canned lines that name the project and what
   the loop is doing at that instant (its ticket and phase, or idle, blocked
   or stopped) and answer "why / stuck", "next" or "what / status", else a
   generic line. Chats live in memory per page, as live chats end with a
@@ -2555,8 +2558,17 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the backlog's stuck-ticket rows (targeting the loop whose `<loop>-blocked`
   label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
   loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
-- `ui/chat-sheet.tsx` — the chat sheet: source header, Ask/Fix pill,
-  Stop & fix, the transcript, and Unblock & resume's draft → edit → confirm.
+- `ui/chat-sheet.tsx` — the chat sheet: source header, Stop & fix, the
+  transcript in a centred reading column (each answer under the loop's own
+  creature and name, its tool calls folded into a work log that says what
+  they did — "Ran 2 commands, read a file" — a live "Working for 12s" while
+  it runs, and a footer with its time, duration, cost and Copy), the
+  composer (one prompt card holding the message, the Ask/Fix toggle and the
+  send button; Enter sends, Shift+Enter is a new line, and it stays
+  typeable while the agent answers), and Unblock & resume's draft → edit →
+  confirm. Its prompt card and message parts are `ui/components/ai-elements/`
+  (`prompt-input.tsx`, `message.tsx`, `conversation.tsx`), shaped after
+  shadcn's chat components and T3 Code's composer.
   A separate chunk, since its Markdown rendering is a few hundred KB the
   page does not need until a chat opens; only `ui/chat.tsx` imports it.
   Its rules are `ui/chat-model.ts`'s, tested without a browser.
