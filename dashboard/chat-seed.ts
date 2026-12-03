@@ -230,7 +230,8 @@ export function buildSeed(input: SeedInput): string {
 
 /** One section of the seed, as the panel lists it before the first turn. */
 export interface SeedOutlineItem {
-  section: "block" | "stop" | "journal" | "log";
+  /** `connector` is a Create with agent chat's one section (#167). */
+  section: "block" | "stop" | "journal" | "log" | "connector";
   label: string;
   /** A fact about the section (a kind, a PR, a file name, a line count), or what is missing. */
   note: string | null;

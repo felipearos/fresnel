@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { COMMAND_SURFACE } from "./adapter";
 import { AGENT_SURFACE } from "./agents-adapter";
+import { CONNECTOR_CHAT_SURFACE } from "./connector-chat-adapter";
 import { coderRoster } from "./contracts";
 import type { Clock, RuntimeSnapshot } from "./contracts";
 import { CONTROL_SURFACE, DISPATCH_ACTIONS } from "./control-adapter";
@@ -195,6 +196,7 @@ const ALLOWED: Record<string, string[]> = {
     "./chat-handback-adapter",
     "./chat-routes",
     "./config",
+    "./connector-chat-adapter",
     "./control-adapter",
     "./control-routes",
     "./control-view",
@@ -270,8 +272,23 @@ const ALLOWED: Record<string, string[]> = {
   // and runs two processes, `claude` in the loop's checkout and the live
   // pane's own redactor — which is why `./iteration-output` is here rather
   // than a second copy of the filter's argv. It reaches no ralph module.
-  "chat.ts": ["node:child_process", "node:crypto", "node:fs", "node:path", "./chat-seed", "./iteration-output"],
-  "chat-routes.ts": ["./command-requests", "./contracts", "./chat", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./control-routes"],
+  "chat.ts": ["node:child_process", "node:crypto", "node:fs", "node:path", "./chat-connector-seed", "./chat-seed", "./iteration-output"],
+  "chat-routes.ts": [
+    "./command-requests",
+    "./contracts",
+    "./chat",
+    "./chat-connector-seed",
+    "./chat-fix",
+    "./chat-handback",
+    "./chat-handback-adapter",
+    "./chat-seed",
+    "./control-routes",
+  ],
+  // Create with agent (#167): the seed is pure text and imports nothing; the
+  // adapter makes the chat's harness clone and reads the lineup, through
+  // the executor like every adapter (`CONNECTOR_CHAT_SURFACE`).
+  "chat-connector-seed.ts": [],
+  "connector-chat-adapter.ts": ["node:os", "node:path", "./contracts", "./executor"],
   // Unblock & resume (#255): the sequence over the lifecycle module the Start
   // and Resume work buttons use, and the one module naming its `gh` writes,
   // the journal publisher and the draft it hands that publisher.
@@ -1258,6 +1275,34 @@ describe("the loop reconciler's command surface", () => {
   });
 });
 
+describe("the Create with agent chat's adapter (#167)", () => {
+  it("runs exactly a fetch of main, a mkdir of the clones' root, a shared clone on a new branch from origin/main, bun install, and the lineup read", () => {
+    expect(CONNECTOR_CHAT_SURFACE).toEqual({
+      git: {
+        command: "git",
+        fetch: ["fetch", "--quiet", "origin", "main"],
+        clone: ["clone", "--quiet", "--shared", "--no-checkout"],
+        fetchBase: ["fetch", "--quiet"],
+        base: "refs/remotes/origin/main",
+        checkout: ["checkout", "--quiet", "--no-track", "-b"],
+        head: "FETCH_HEAD",
+        originUrl: ["remote", "get-url", "origin"],
+        setOrigin: ["remote", "set-url", "origin"],
+      },
+      mkdir: { command: "mkdir", args: ["-p"] },
+      install: ["install", "--frozen-lockfile"],
+      models: { script: "models/models.ts", json: "--json" },
+    });
+  });
+
+  it("writes no file of its own and spawns nothing but through its executor", () => {
+    const code = source("connector-chat-adapter.ts").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    // `config.exec(` is the executor; a bare `exec(` would be its own process.
+    expect(code).not.toMatch(/(?<![.\w])(writeFile|appendFile|mkdir|rm|rmdir|unlink|rename|copyFile|spawn|execFile|exec)(Sync)?\s*\(/);
+    expect(code).not.toMatch(/node:(fs|child_process)/);
+  });
+});
+
 describe("the unblocker chat's command surface", () => {
   const text = source("chat.ts");
   // The prose says what the module refuses to do, so it names the very flags
@@ -1393,8 +1438,12 @@ describe("the unblocker chat's command surface", () => {
     // It is spelt exactly once, in Fix's flags (#254), which only
     // `commandArgs("fix")` reaches and the routes gate on a stopped loop.
     expect(CHAT_COMMAND.args.join(" ")).not.toContain("dangerously");
-    expect(code.match(/dangerously/g)).toEqual(["dangerously"]);
+    // Twice since #167: Fix's flags, and a Create with agent chat's, which are
+    // a loop orchestrator's and only `createArgs` reaches.
+    expect(code.match(/dangerously/g)).toEqual(["dangerously", "dangerously"]);
     expect(code).toMatch(/fix: \[\s*"--output-format",\s*"stream-json",\s*"--verbose",\s*"--dangerously-skip-permissions"/);
+    expect(code).toMatch(/create: \[\s*"--output-format",\s*"stream-json",\s*"--verbose",\s*"--dangerously-skip-permissions",\s*"--strict-mcp-config"/);
+    expect(code.match(/CHAT_COMMAND\.create/g)).toHaveLength(1);
     expect(code).not.toContain("bypassPermissions");
     expect(code).not.toContain("acceptEdits");
   });

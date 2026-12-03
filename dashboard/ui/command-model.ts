@@ -149,6 +149,16 @@ export interface CommandAddress {
   params?: { id?: string };
 }
 
+/**
+ * The project a send goes to: the one its caller captured, where it captured
+ * one, else the screen's. `null` is a capture too — an unscoped chat (#167)
+ * stays unscoped after the screen opens a project — and only `undefined`
+ * ("no say") falls back to the screen.
+ */
+export function sendProject(captured: string | null | undefined, screen: () => string | null): string | null {
+  return captured === undefined ? screen() : captured;
+}
+
 /** The URL the page posts to: `<id>` filled and encoded, then scoped to the project unless top-level. */
 export function commandUrl(path: CommandPath, { project, params }: CommandAddress): string {
   const filled = path.replace("<id>", () => encodeURIComponent(params?.id ?? ""));
