@@ -78,20 +78,23 @@ export const ConversationScrollButton = ({
     scrollToBottom();
   }, [scrollToBottom]);
 
+  // A pill that says where it goes (T3 Code's "Scroll to end"), and that
+  // keeps the focus where it was, so a click does not pull it out of the composer.
   return (
     !isAtBottom && (
       <Button
         className={cn(
-          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full dark:bg-background dark:hover:bg-muted",
+          "absolute bottom-4 left-[50%] h-7 translate-x-[-50%] gap-1 rounded-full border-border/60 bg-background/80 px-3 text-xs shadow-sm backdrop-blur-sm dark:bg-background/80 dark:hover:bg-muted",
           className
         )}
         onClick={handleScrollToBottom}
-        size="icon"
+        onPointerDown={(event) => event.preventDefault()}
         type="button"
         variant="outline"
         {...props}
       >
-        <ArrowDownIcon className="size-4" />
+        <ArrowDownIcon className="size-3.5" />
+        Scroll to end
       </Button>
     )
   );

@@ -283,6 +283,28 @@ export function sourceLabel(source: ClaudeAccountsSource, loop: boolean): string
   }
 }
 
+/**
+ * Where a row's account comes from, as the inheritance chain reads: the
+ * machine login is the Factory's default, a project setting is the default
+ * for its agents, and an agent's own pick overrides both.
+ */
+export type SourceTag = { label: string; kind: "factory" | "project" | "own" | "config" };
+
+export function sourceTag(source: ClaudeAccountsSource, loop: boolean): SourceTag {
+  switch (source) {
+    case "none":
+      // An agent with nothing set follows the project, which follows the machine login.
+      return loop ? { label: "Project default", kind: "project" } : { label: "Factory default", kind: "factory" };
+    case "override-project":
+      return loop ? { label: "Project default", kind: "project" } : { label: "Set for project", kind: "own" };
+    case "override":
+      return loop ? { label: "Override", kind: "own" } : { label: "Set for project", kind: "own" };
+    case "config-loop":
+    case "config":
+      return { label: "Project config", kind: "config" };
+  }
+}
+
 export type Tone = "good" | "warn" | "bad" | "neutral";
 
 /**

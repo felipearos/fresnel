@@ -5,13 +5,15 @@ its own. It takes a ticket, builds it, reviews it, gets it through CI and code
 review, and merges it. You decide what is worth building; the factory does the
 rest. Named after the Fresnel lens, which lets a lighthouse be seen for miles.
 
-**Website:** <https://fresnel-factory.vercel.app> · **Live demo:** <https://fresnel-demo.vercel.app>
+**Website:** <https://fresnel-factory.vercel.app> · **Install guide:** <https://fresnel-factory.vercel.app/docs> · **Live demo:** <https://fresnel-demo.vercel.app>
 (a simulated factory in your browser, nothing to install)
 
-It has merged more than 1,250 tickets across three codebases since August 2026,
+**Qodo Hackathon 2026:** this repository is my entry in [Build a Software Factory in 30 Days](https://github.com/qodo-hackathon/software-factory-hackathon). Every daily submission is linked [below](#qodo-hackathon-2026).
+
+It has merged nearly 1,300 tickets across three codebases since August 2026,
 this repository among them.
 
-![1,262 tickets merged by agents since 18 August 2026, by month](docs/images/numbers.png)
+![1,298 tickets merged by agents since 18 August 2026, by month](docs/images/numbers.png)
 
 The harness is called **Ralph**: the supervisor is [`ralph.sh`](ralph.sh), its
 settings are `RALPH_*`, and each project opts in with a committed `.ralph/`
@@ -70,7 +72,8 @@ review of the exact head before it merges
   <img src="docs/images/hours.png" width="49%" alt="56% of tickets merged outside 09:00-19:00">
 </p>
 
-The cards are a snapshot taken on 1 December 2026, rendered from
+The ticket cards are a snapshot taken on 2 December 2026 and the Qodo card one
+taken on 1 December 2026, rendered from
 [`docs/images/data.json`](docs/images/data.json) by `bun run docs:images`.
 
 ## Not tied to one model or tool
@@ -85,7 +88,9 @@ can live in GitHub, Linear or Jira, behind one `Tracker` interface
 ## Try it
 
 The quickest look needs no install: [the demo](https://fresnel-demo.vercel.app)
-runs a simulated factory in the browser. The landing page at
+runs a simulated factory in the browser: ten projects with their crews at
+work, every page of the dashboard alive, a clock you can speed up or pause,
+and Reset demo to start the day again. The landing page at
 <https://fresnel-factory.vercel.app> is built from [`dashboard/site/`](dashboard/site/README.md).
 
 Prerequisites: Linux, [Bun](https://bun.sh) 1.4 or newer, and git.
@@ -155,6 +160,46 @@ Optional services, each needing its own account: Buildkite or GitHub Actions
 - Anything an agent disputes twice with the reviewer, or a CI failure it can't
   explain: the PR is handed to you with a `<loop>-blocked` label.
 - Anything listed in a project's `.ralph/plan.md` as never to be picked.
+
+## Qodo Hackathon 2026
+
+Fresnel is my entry in Qodo's [Build a Software Factory in 30 Days](https://github.com/qodo-hackathon/software-factory-hackathon)
+(November 2 to December 2, 2026). The repository was called Software Factory during the challenge, and old links redirect.
+
+**What existed before, and what was built during it.** The harness has run my own projects since August 2026 in a private
+repository. On 2026-11-20 I published it here as a fresh history, and everything since is public. That includes the Qodo merge
+gate, the tracker CLI, the learnings-to-tickets pipeline, the dashboard's onboarding, the demo, and the move to Buildkite and Mergify.
+
+**Footprint during the challenge** (2026-11-21 to 2026-12-02):
+- 114 PRs merged into this repository; the loops built and merged 55 of them end to end.
+- Qodo reviewed every PR but one ([#194](https://github.com/felipearos/fresnel/pull/194), a missed event). The loops fixed 168 of its 205 findings across 50 PRs ([`docs/images/qodo.png`](docs/images/qodo.png)).
+- Qodo reads 26 imported rules from [`AGENTS.md`](AGENTS.md) and the frontier's contracts from [`.pr_agent.toml`](.pr_agent.toml).
+
+| Day | Challenge | What it shows | Submission |
+|---|---|---|---|
+| 1 | Your factory's first delivery | The first ticket → PR on the public repo ([#10](https://github.com/felipearos/fresnel/pull/10)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/2#discussioncomment-19788420) |
+| 2 | Your factory, your rules | Five house rules in [`AGENTS.md`](AGENTS.md); a test-timing rule mined from a CI failure ([#13](https://github.com/felipearos/fresnel/pull/13)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/4#discussioncomment-19788421) |
+| 3 | Connect your factory to the backlog | The tracker CLI as the loops' only door to issues ([#27](https://github.com/felipearos/fresnel/pull/27), [#34](https://github.com/felipearos/fresnel/pull/34), [#35](https://github.com/felipearos/fresnel/pull/35)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/5#discussioncomment-19800625) |
+| 4 | Automate your factory's first job | A loop claims an unblocked ticket and takes it to merge ([#16](https://github.com/felipearos/fresnel/issues/16) → [#34](https://github.com/felipearos/fresnel/pull/34)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/6#discussioncomment-19800626) |
+| 5 | Make your factory self-improve | A rule imported into Qodo Review Standards from `AGENTS.md` | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/7#discussioncomment-19821206) |
+| 6 | Ask your codebase before you build | Qodo Codebase Wisdom on ticket [#22](https://github.com/felipearos/fresnel/issues/22) before building it | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/8#discussioncomment-19819531) |
+| 7 | Close the feedback loop | Loops read and answer Qodo's findings; a merge needs a finished review ([#26](https://github.com/felipearos/fresnel/pull/26), [#33](https://github.com/felipearos/fresnel/pull/33)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/9#discussioncomment-19800639) |
+| 8 | Review before you commit | `qodo review` on an uncommitted change to the frontier (#22) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/10#discussioncomment-19819670) |
+| 9 | Set up quality gates | The written gate in [`.ralph/prompt.md`](.ralph/prompt.md) and [`review/qodo-review.ts`](review/qodo-review.ts) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/11#discussioncomment-19819541) |
+| 10 | Factory with verification | The ticket-to-merge pipeline diagram with every gate | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/12#discussioncomment-19819542) |
+| 11 | Make the reviewer yours | [`.pr_agent.toml`](.pr_agent.toml) teaches Qodo the frontier's contracts ([#42](https://github.com/felipearos/fresnel/pull/42)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/13#discussioncomment-19819984) |
+| 12 | Give your factory the full picture | Every PR carries its ticket and acceptance criteria ([#17](https://github.com/felipearos/fresnel/issues/17) → [#35](https://github.com/felipearos/fresnel/pull/35)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/14#discussioncomment-19819544) |
+| 13 | Teach your factory a new skill | The `ticket-pickup-check` skill: "will a loop take #N, and why not" ([#21](https://github.com/felipearos/fresnel/pull/21)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/15#discussioncomment-19797466) |
+| 14 | Turn your quality gate into a workflow | A Qodo workflow labels clean PRs; an approval guard keeps `.github/**` for me | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/16#discussioncomment-19843232) |
+| 15 | Show your factory | A public LinkedIn post on how the factory works | [Post](https://www.linkedin.com/posts/felipe-aros-70719046_i-built-a-software-factory-a-crew-of-ai-ugcPost-7534079228104007681-l2Of/) · [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/17#discussioncomment-20096542) |
+| 16 | Scan your repo with Arnica | A full Arnica scan and the one Medium SAST finding investigated | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/18#discussioncomment-19892441) |
+| 17 | What did your agent decide? | One decision in a loop-built PR traced back to its ticket ([#45](https://github.com/felipearos/fresnel/issues/45) → [#59](https://github.com/felipearos/fresnel/pull/59)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/19#discussioncomment-19892443) |
+| 18 | Turn a red build into useful feedback | A failed CI job on a loop-built PR traced to its cause ([#54](https://github.com/felipearos/fresnel/pull/54)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/20#discussioncomment-19892448) |
+| 19 | What is your factory learning? | An audit of action-required findings merged unaddressed; how learnings become tickets | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/21#discussioncomment-20087547) |
+| 20 | Monitor your factory's output | A Checkly check on the search of loggd, the app the factory builds | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/22#discussioncomment-20087161) |
+| Final | Finalize your software factory | A factory-filed ticket built, reviewed and merged with no human ([#143](https://github.com/felipearos/fresnel/issues/143) → [#149](https://github.com/felipearos/fresnel/pull/149)); a fresh-setup run ([#194](https://github.com/felipearos/fresnel/pull/194)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/23#discussioncomment-20096545) |
+
+Screenshots for the daily posts live on the [`hackathon-assets`](https://github.com/felipearos/fresnel/tree/hackathon-assets/shots) branch.
 
 ## Documentation
 

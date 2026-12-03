@@ -132,7 +132,7 @@ function ConnectorsList() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <p className="text-sm text-muted-foreground">The outside apps this project's loops work through, one Slot each.</p>
+        <p className="text-xs text-muted-foreground">Tokens are kept on this machine, for this project only.</p>
         {creating !== null && (
           <span className="ml-auto">
             <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} onStatus={onCreateStatus} />

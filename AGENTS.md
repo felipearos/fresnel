@@ -121,7 +121,9 @@ folder by what it does; tests sit beside their sources.
   factory in the browser (`bun run dashboard:demo`, `bun run demo:build`; its
   `kitchen-sink` project, `demo/showcase.ts`, holds every state the page
   draws, so a new state gets its example there), and
-  `dashboard/site/` the public landing page that links to it (static Vite +
+  `dashboard/site/` the public landing page that links to it, with the
+  install guide at `/docs` (`src/docs.tsx`, which restates the README's
+  install steps; static Vite +
   React, Linear-style components from the Better Design registry; its README
   says how to build and deploy it).
   `lineup/` is the lineup editor for `models/models.json`.

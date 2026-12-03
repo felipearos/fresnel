@@ -268,8 +268,15 @@ describe("the demo's lineup editor", () => {
     expect((await read(createDemoRouter({ now: time.now, store }), coder)).config).toEqual((await read(router, coder)).config);
   });
 
-  it("keeps the catalogue refused, so the editor falls back to typed ids", async () => {
+  it("answers the catalogue and the model updates, so the editor offers ids and the agents page asks nothing (#106)", async () => {
     const router = createDemoRouter({ now: clock().now, store: memoryStore() });
-    expect((await router(new Request(`${BASE}/api/p/${PROJECT}/lineup/catalog`))).status).toBe(501);
+    const catalog = await router(new Request(`${BASE}/api/p/${PROJECT}/lineup/catalog?refresh=1`));
+    expect(catalog.status).toBe(200);
+    const { runners } = (await catalog.json()) as { runners: Record<string, { available: boolean; models: { id: string }[] }> };
+    expect(runners.claude?.available).toBe(true);
+    expect(runners.claude?.models.map((model) => model.id)).toContain("claude-opus-5-5");
+    const updates = await router(new Request(`${BASE}/api/p/${PROJECT}/lineup/updates`));
+    expect(updates.status).toBe(200);
+    expect(((await updates.json()) as { agents: unknown[] }).agents).toEqual([]);
   });
 });

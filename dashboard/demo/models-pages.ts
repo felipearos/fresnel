@@ -14,7 +14,11 @@
  * `jav.ts --json` for `/api/jav`. Model ids and runner names are the ones
  * `models/models.json` and the harness catalogues use.
  *
- * Browser-safe: values from `../contracts` and `./page-context` only.
+ * Also the lineup editor's catalogue and model updates (`/api/lineup/catalog`,
+ * `/api/lineup/updates`, #106), over the ids the demo lineup uses.
+ *
+ * Browser-safe: values from `../contracts`, `./page-context` and
+ * `./lineup-rules` only (and erased types from `../../lineup/contracts`).
  */
 import {
   javRoutedRoles,
@@ -35,6 +39,8 @@ import {
   type UsageBarView,
   type UsageBarWindowView,
 } from "../contracts";
+import type { HarnessCatalogView, ModelUpdatesView, RunnerCatalogView } from "../../lineup/contracts";
+import { LINEUP_SCHEMAS } from "./lineup-rules";
 import { SHOWCASE_ID, agoOf, variantOf, type DemoPageContext } from "./page-context";
 
 const MINUTE = 60_000;
@@ -478,6 +484,11 @@ function usageBarOf(context: DemoPageContext): UsageBarView {
           ],
           { plan: "pro", account: "ops@example.org", updatedAt: agoOf(context, 90_000) },
         ),
+        // Under 75%, yet on pace to run dry days before the reset: the row warns, the bar stays green.
+        provider("amp", [bar("Weekly", 58, WEEK_MINUTES, 3.5 * DAY, { pace: "22% in deficit | Expected 36% used | Runs out in 1d 6h" })], {
+          plan: "amp free",
+          updatedAt: agoOf(context, 2 * MINUTE),
+        }),
         // Near a limit, and a window that only says when it resets in words.
         provider("opencodego", [bar("Monthly", 78, 43_200, null, { resetDescription: "on the 1st" }), bar("Daily requests", 76, 1_440, 6.5 * HOUR)], {
           source: "api-key",
@@ -609,5 +620,87 @@ export function demoUsage(context: DemoPageContext, projectIds: readonly string[
     account,
     usagebar: usageBarOf(context),
     machineSpend,
+  };
+}
+
+/* ---------------------------------------------------------------- lineup */
+
+/**
+ * Every Claude alias the demo's lineup rules accept, with the id it resolves
+ * to: read from the rules rather than repeated, so the picker offers every
+ * family the demo's validation takes and a bumped id moves the catalogue and
+ * the updates panel together.
+ */
+const DEMO_CLAUDE_ALIASES: Readonly<Record<string, string>> = { ...LINEUP_SCHEMAS.coder.aliasTargets };
+
+/** `claude-opus-5-5` → `Opus 5.5`: the label the live catalogue gives an id. */
+function claudeLabel(id: string): string {
+  const [family = id, ...version] = id.replace(/^claude-/, "").split("-");
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${version.join(".")}`.trim();
+}
+
+/** The Claude efforts the demo host's catalogue offers, in the live catalogue's order. */
+export const DEMO_CLAUDE_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * `GET /api/lineup/catalog`: what each harness on the demo host offers, for
+ * every runner the lineup rules know (`LINEUP_SCHEMAS.coder.runners`). Only
+ * the ids the demo itself uses, each one the demo's validation accepts: a
+ * Claude id or alias, an OpenCode id with its provider, a Codex id without.
+ * Pure: the router passes the world's clock, and `?refresh` changes nothing.
+ */
+export function demoLineupCatalog(nowMs: number): HarnessCatalogView {
+  // Every effort the live catalogue offers a Claude model with the xhigh and
+  // max capabilities (`harness-catalog.ts`): the demo's lineup rules accept any
+  // effort on a stage that takes one, so offering fewer would hide what a demo
+  // lineup may already set (the evals' Opus arm runs at xhigh).
+  const claudeEfforts = [...DEMO_CLAUDE_EFFORTS];
+  const claude: RunnerCatalogView = {
+    available: true,
+    reason: null,
+    source: "demo: baked model catalog",
+    version: "2.4.1 (Claude Code)",
+    models: [
+      ...Object.entries(DEMO_CLAUDE_ALIASES).map(([alias, target]) => ({ id: alias, label: `alias for ${target}` })),
+      ...[...new Set(Object.values(DEMO_CLAUDE_ALIASES))].map((id) => ({ id, label: claudeLabel(id), efforts: claudeEfforts })),
+    ],
+    efforts: claudeEfforts,
+    aliases: { ...DEMO_CLAUDE_ALIASES },
+  };
+  // The ids the usage page books for these harnesses (`OPENCODE_MIX`, `CODEX_MIX`),
+  // spelled as models.json names them: Codex's without its `codex/` prefix.
+  const opencode: RunnerCatalogView = {
+    available: true,
+    reason: null,
+    source: "demo: opencode models",
+    version: "1.9.0",
+    models: [{ id: OPENCODE_MIX[0] }, { id: "opencode-go/glm-5.3" }],
+    efforts: [],
+    aliases: {},
+  };
+  const codex: RunnerCatalogView = {
+    available: true,
+    reason: null,
+    source: "demo: codex models",
+    version: "codex-cli 0.98.0",
+    models: [{ id: CODEX_MIX[0].replace(/^codex\//, ""), efforts: ["low", "medium", "high"] }],
+    efforts: ["low", "medium", "high"],
+    aliases: {},
+  };
+  return { fetchedAt: new Date(nowMs).toISOString(), runners: { claude, opencode, codex } };
+}
+
+/**
+ * `GET /api/lineup/updates`: every demo block already runs the latest Claude
+ * ids, so no agent is listed. The answer route stays refused in the demo, and
+ * an empty list keeps the panel from offering buttons that could not work.
+ */
+export function demoModelUpdates(root: string, project: string): ModelUpdatesView {
+  return {
+    root,
+    project,
+    latest: { ...DEMO_CLAUDE_ALIASES },
+    latestSource: "demo: baked model catalog",
+    agents: [],
   };
 }

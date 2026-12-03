@@ -75,9 +75,9 @@ describe("the demo's chat", () => {
     await turn(router, "tiny-cli", "demo-1", "What are you doing?");
     const page = await events(router, "tiny-cli", "demo-1", 0);
     expect(page.status).toBe("idle");
-    expect(page.events.map((event) => event.kind)).toEqual(["seed", "operator", "agent", "agent", "turn-end"]);
-    expect(page.events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5]);
-    expect(page.next).toBe(5);
+    expect(page.events.map((event) => event.kind)).toEqual(["seed", "operator", "agent", "agent", "agent", "agent", "turn-end"]);
+    expect(page.events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(page.next).toBe(7);
     expect(page.events.every((event) => event.at === new Date(NOW).toISOString())).toBe(true);
     expect(page.events[1]!.text).toBe("What are you doing?");
     const reply = replyOf(page.events);
@@ -85,9 +85,18 @@ describe("the demo's chat", () => {
     expect(reply).toContain("ralph, the coder");
     expect(reply).toContain("working on #102");
     expect(reply).toContain("implement phase");
+    // Before it answers it looks around, as a live agent would: its loop's state and its log, each answered.
+    const parts = page.events
+      .filter((event) => event.kind === "agent")
+      .flatMap((event) => (JSON.parse(event.text) as { message?: { content: Record<string, unknown>[] } }).message?.content ?? []);
+    expect(parts.filter((part) => part.type === "tool_use").map((part) => part.name)).toEqual(["Bash", "Read"]);
+    const results = parts.filter((part) => part.type === "tool_result");
+    expect(results.map((part) => part.tool_use_id)).toEqual(["demo-state", "demo-log"]);
+    expect(JSON.parse(results[0]!.content as string)).toMatchObject({ loop: "ralph", issue: 102 });
+    expect(results[1]!.content).toContain("working on #102");
 
     const view = (await (await router(new Request(`${BASE}/api/p/tiny-cli/chat/demo-1`))).json()) as ChatView;
-    expect(view.events).toHaveLength(5);
+    expect(view.events).toHaveLength(7);
   });
 
   it("answers from the asked project and loop: a blocked loop on another project, and an idle one", async () => {
@@ -109,8 +118,8 @@ describe("the demo's chat", () => {
 
     // The second turn has no seed, and the stream reads on from where the page left it.
     await turn(router, "pocket", idle.id, "hello");
-    const second = await events(router, "pocket", idle.id, 5);
-    expect(second.events.map((event) => event.kind)).toEqual(["operator", "agent", "agent", "turn-end"]);
+    const second = await events(router, "pocket", idle.id, 7);
+    expect(second.events.map((event) => event.kind)).toEqual(["operator", "agent", "agent", "agent", "agent", "turn-end"]);
     expect(replyOf(second.events)).toContain("ada, the coder on pocket");
   });
 

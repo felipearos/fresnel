@@ -46,7 +46,44 @@ interface DemoChat {
 export type DemoChatPath = "/api/chat" | "/api/chat/<id>" | "/api/chat/<id>/events" | "/api/chat/<id>/turn";
 
 const assistant = (text: string): string => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
-const result = (text: string): string => JSON.stringify({ type: "result", subtype: "success", result: text, total_cost_usd: 0 });
+/** The turn's end, with a believable wall time (the answer is canned and instant): the panel says how long a turn took. */
+const result = (text: string, ms: number): string => JSON.stringify({ type: "result", subtype: "success", result: text, total_cost_usd: 0, duration_ms: ms });
+
+/**
+ * The look-around a live agent does before it answers, canned: it reads its
+ * loop's state and its own log, so the panel's work log has calls to show,
+ * as a real turn's would. Both answer from the same facts the reply does.
+ */
+export function demoLookAround(facts: DemoProjectFacts, loopName: string, nowMs: number): string[] {
+  const loop = aggregateDashboard(facts.snapshot, { nowMs }).loops.find((entry) => entry.loop === loopName);
+  const state = {
+    loop: loopName,
+    status: loop?.loopStatus ?? "unknown",
+    stage: loop?.stage ?? null,
+    issue: loop?.issue ?? null,
+    stop: loop?.stopReason?.kind ?? null,
+  };
+  return [
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "demo-state", name: "Bash", input: { command: "bun loop/loop-state.ts status --json" } },
+          { type: "tool_use", id: "demo-log", name: "Read", input: { file_path: `.ralph/logs/${loopName}/supervisor.log` } },
+        ],
+      },
+    }),
+    JSON.stringify({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: "demo-state", content: JSON.stringify(state, null, 2) },
+          { type: "tool_result", tool_use_id: "demo-log", content: `(demo) ${loopName} is ${doingOf(loop)}.` },
+        ],
+      },
+    }),
+  ];
+}
 
 const unknownChat = (): Response => json({ error: "UnknownChat", message: "no such chat: it ended, or the dashboard restarted" }, 404);
 const unknownLoop = (loop: string): Response => json({ error: "UnknownLoop", message: `no loop '${loop}' in the roster` }, 404);
@@ -246,9 +283,11 @@ export function createDemoChat(): (facts: DemoProjectFacts, path: DemoChatPath, 
     }
     chat.turns += 1;
     emit(chat, "operator", text, nowMs);
+    if (create === null) for (const line of demoLookAround(facts, chat.view.loop, nowMs)) emit(chat, "agent", line, nowMs);
     const reply = create === null ? demoReply(facts, chat.view.loop, text, nowMs) : demoCreateReply(create.app, create.slot);
     emit(chat, "agent", assistant(reply), nowMs);
-    emit(chat, "agent", result("ok"), nowMs);
+    // A few seconds, varied by the question so two turns do not read the same.
+    emit(chat, "agent", result("ok", 2_400 + ((text.length * 397) % 6_000)), nowMs);
     emit(chat, "turn-end", "", nowMs);
     return new Response(null, { status: 202 });
   };

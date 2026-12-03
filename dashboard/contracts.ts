@@ -1033,6 +1033,210 @@ export interface PullRowView {
   updatedAt: string | null;
 }
 
+/* ------------------------------------------------------- one PR in detail */
+
+/**
+ * One pull request in full, for the side panel's PR tab: what `gh pr view`,
+ * the issue timeline and the review comments say about it. Read on demand from
+ * the project's checkout (`pull-detail-adapter.ts`), local-only, never relayed.
+ */
+export interface PullDetailView {
+  number: number;
+  title: string;
+  /** The description, as Markdown. */
+  body: string;
+  url: string | null;
+  /** Its lifecycle: open, merged, or closed without merging. */
+  status: "open" | "merged" | "closed";
+  /** Where its checks stand, as the PR list reads them. */
+  state: PullState;
+  draft: boolean;
+  author: PullActorView | null;
+  head: string;
+  base: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  mergedAt: string | null;
+  closedAt: string | null;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  review: ReviewDecision | null;
+  /** GitHub's `mergeable`, lower-cased: `mergeable`, `conflicting` or `unknown`. */
+  mergeable: string | null;
+  /** GitHub's `mergeStateStatus`, lower-cased: `clean`, `blocked`, `behind`, `dirty`, … */
+  mergeState: string | null;
+  labels: PullLabelView[];
+  assignees: PullActorView[];
+  /** Who was asked to review, and who has: each person once, with their latest verdict. */
+  reviewers: PullReviewerView[];
+  checks: PullCheckView[];
+  commits: PullCommitView[];
+  files: PullFileView[];
+  /** Top-level comments and review summaries, oldest first. */
+  comments: PullCommentView[];
+  /** Inline review comments grouped into their threads, oldest first. */
+  threads: PullThreadView[];
+  /** Everything that happened to it, oldest first. */
+  timeline: PullEventView[];
+  /** The tickets it closes. */
+  closes: number[];
+  /** A part that could not be read (the timeline, the review comments): the rest still shows. */
+  problems: string[];
+  readAt: string;
+}
+
+export interface PullActorView {
+  login: string;
+  bot: boolean;
+}
+
+export interface PullLabelView {
+  name: string;
+  /** Hex without the `#`, as GitHub gives it. */
+  color: string | null;
+  description: string | null;
+}
+
+export type PullVerdict = "approved" | "changes-requested" | "commented" | "dismissed" | "pending";
+
+export interface PullReviewerView {
+  login: string;
+  bot: boolean;
+  /** Their latest verdict; null for someone asked who has not reviewed yet. */
+  verdict: PullVerdict | null;
+  /** Asked to review (again) and not yet answered. */
+  requested: boolean;
+  at: string | null;
+}
+
+export type PullCheckResult = "pass" | "fail" | "pending" | "skipped" | "neutral";
+
+export interface PullCheckView {
+  name: string;
+  workflow: string | null;
+  result: PullCheckResult;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface PullCommitView {
+  oid: string;
+  headline: string;
+  body: string;
+  authors: string[];
+  at: string | null;
+}
+
+export interface PullFileView {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface PullCommentView {
+  id: string;
+  author: PullActorView | null;
+  body: string;
+  at: string | null;
+  url: string | null;
+  /** A review's summary carries its verdict; a plain comment has none. */
+  verdict: PullVerdict | null;
+}
+
+export interface PullThreadView {
+  id: string;
+  path: string;
+  /** The line it was left on, numbered in the file of its `side`. */
+  line: number | null;
+  /** `left`: a removed line, numbered in the old file; `right`: the new file. */
+  side: "left" | "right";
+  /** The hunk around the line, as GitHub quotes it. */
+  hunk: string | null;
+  /** Its anchor no longer sits on the PR's latest diff. */
+  outdated: boolean;
+  comments: PullCommentView[];
+}
+
+export type PullEventKind =
+  | "committed"
+  | "commented"
+  | "reviewed"
+  | "labeled"
+  | "unlabeled"
+  | "review-requested"
+  | "assigned"
+  | "renamed"
+  | "force-pushed"
+  | "ready"
+  | "draft"
+  | "referenced"
+  | "merged"
+  | "closed"
+  | "reopened"
+  | "head-deleted"
+  | "review-dismissed"
+  | "base-changed";
+
+export interface PullEventView {
+  kind: PullEventKind;
+  at: string | null;
+  actor: PullActorView | null;
+  /** A comment's or review's body, a commit's headline, a rename's new title. */
+  text: string | null;
+  url: string | null;
+  verdict: PullVerdict | null;
+  label: PullLabelView | null;
+  /** Who was asked, or assigned. */
+  subject: string | null;
+  /** A short commit id; a referencing issue or PR's number. */
+  ref: string | null;
+}
+
+/** The PR's patch, for the Code tab: read only when that tab is opened. */
+export interface PullDiffView {
+  number: number;
+  /** A unified diff; past `PULL_DIFF_LIMIT` characters it ends at the last file that fits whole. */
+  diff: string;
+  truncated: boolean;
+  problem: string | null;
+}
+
+/**
+ * One ticket in full, for the side panel's ticket tab, as the project's
+ * tracker answers `tracker.ts view --json`: open or closed. Local-only.
+ */
+export interface TicketDetailView {
+  number: number;
+  /** How the tracker spells it: `#12`, `ENG-12`. */
+  ref: string;
+  title: string;
+  body: string;
+  state: "open" | "closed";
+  /** The tracker's workflow state name (`In Progress`); on GitHub `OPEN` or `CLOSED`. */
+  status: string | null;
+  closedAs: "completed" | "canceled" | null;
+  closedAt: string | null;
+  labels: string[];
+  assignees: string[];
+  author: string | null;
+  url: string | null;
+  /** The PR URLs the tracker links to it; GitHub's census lists none. */
+  pullRequests: string[];
+  comments: TicketCommentView[];
+  readAt: string;
+}
+
+export interface TicketCommentView {
+  author: string | null;
+  body: string;
+  at: string | null;
+}
+
+/** How much of a patch the Code tab is handed; a bigger one is cut, and says so. */
+export const PULL_DIFF_LIMIT = 4 * 1024 * 1024;
+
 /**
  * A pull request's standing, as an operator reads it at a glance: landed, in
  * the merge queue, green and waiting, still being tested, or red. `open` is a

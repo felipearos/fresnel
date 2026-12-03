@@ -13,11 +13,12 @@ export interface RoutePages {
   Loop: () => ReactNode;
   /** The project's overview pages, one typed route each at `/p/$project/<id>`. */
   overview: Record<OverviewPageId, () => ReactNode>;
+  /** A project's settings page, at `/p/$project/settings/$section`: one route for every section, so a draft survives moving between them. */
   Settings: () => ReactNode;
   States: () => ReactNode;
   /** The All projects floor, at the unscoped `/factory`. */
   Floor: () => ReactNode;
-  /** The host's own settings (#134), at the unscoped `/settings`: one per machine, so under no project. */
+  /** The Factory's settings (#134), at the unscoped `/settings/$section`: one per machine, so under no project. */
   HostSettings: () => ReactNode;
   /** What `/` and an unscoped old bookmark draw while the landing redirect moves into the remembered project. */
   Landing: () => ReactNode;
@@ -36,7 +37,7 @@ export interface RoutePages {
  * at. A runtime list, not just a type, so `screenOf` can tell an overview
  * route from an unknown one by its id.
  */
-const OVERVIEW_PAGE_IDS = ["notifications", "usage", "backlog", "ci", "learnings", "evals", "ownership", "reconciliation", "labels", "automations", "connectors"] as const;
+const OVERVIEW_PAGE_IDS = ["notifications", "usage", "backlog", "ci", "learnings", "evals", "ownership", "reconciliation", "labels"] as const;
 export type OverviewPageId = (typeof OVERVIEW_PAGE_IDS)[number];
 const isOverviewPageId = (id: string): id is OverviewPageId => (OVERVIEW_PAGE_IDS as readonly string[]).includes(id);
 
@@ -95,19 +96,33 @@ export function buildRouteTree(pages: RoutePages) {
     loader: (context) => preloadPage(context),
   });
   const labels = createRoute({ getParentRoute: () => project, path: "/labels", component: pages.overview.labels, loader: (context) => preloadPage(context) });
+  // Automations and Connectors moved into Settings: Automations belong to the
+  // machine (Factory), Connectors to the project's own settings. Their old
+  // addresses redirect, so a bookmark still lands on the page.
   const automations = createRoute({
     getParentRoute: () => project,
     path: "/automations",
-    component: pages.overview.automations,
-    loader: (context) => preloadPage(context),
+    beforeLoad: () => {
+      throw redirect({ to: "/settings/$section", params: { section: "automations" }, replace: true });
+    },
   });
   const connectors = createRoute({
     getParentRoute: () => project,
     path: "/connectors",
-    component: pages.overview.connectors,
-    loader: (context) => preloadPage(context),
+    beforeLoad: ({ params }) => {
+      throw redirect({ to: "/p/$project/settings/$section", params: { project: params.project, section: "connectors" }, replace: true });
+    },
   });
-  const settings = createRoute({ getParentRoute: () => project, path: "/settings", component: pages.Settings, loader: (context) => preloadPage(context) });
+  // `/settings` alone opens the first section; every section is one route, so
+  // moving between them keeps the page (and its unsent draft) mounted.
+  const settingsIndex = createRoute({
+    getParentRoute: () => project,
+    path: "/settings",
+    beforeLoad: ({ params }) => {
+      throw redirect({ to: "/p/$project/settings/$section", params: { project: params.project, section: "general" }, replace: true });
+    },
+  });
+  const settings = createRoute({ getParentRoute: () => project, path: "/settings/$section", component: pages.Settings, loader: (context) => preloadPage(context) });
   const states = createRoute({ getParentRoute: () => project, path: "/states", component: pages.States, loader: (context) => preloadPage(context) });
   // The floor belongs to no project, so a project's floor address (an old
   // bookmark, `/p/x/factory`) moves up to the unscoped one. No component: the
@@ -131,9 +146,16 @@ export function buildRouteTree(pages: RoutePages) {
   // The host's settings belong to no project, like the floor. Its literal
   // segment out-ranks the unscoped splat, so `/settings` is this page now, no
   // longer an old bookmark moved into the remembered project's settings.
-  const hostSettings = createRoute({
+  const hostSettingsIndex = createRoute({
     getParentRoute: () => root,
     path: "/settings",
+    beforeLoad: () => {
+      throw redirect({ to: "/settings/$section", params: { section: "general" }, replace: true });
+    },
+  });
+  const hostSettings = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/$section",
     component: pages.HostSettings,
     loader: (context) => preloadPage(context),
   });
@@ -155,12 +177,13 @@ export function buildRouteTree(pages: RoutePages) {
     labels,
     automations,
     connectors,
+    settingsIndex,
     settings,
     states,
     projectFloor,
     projectRest,
   ]);
-  return root.addChildren([projectPages, intake, floor, hostSettings, landing, unscoped]);
+  return root.addChildren([projectPages, intake, floor, hostSettingsIndex, hostSettings, landing, unscoped]);
 }
 
 /** A router over the tree; `history` defaults to the browser's. */
@@ -197,10 +220,10 @@ export function committedPath(state: { matches: readonly { pathname: string }[];
 export type Screen =
   | { page: "agents" | OverviewPageId }
   | { page: "loop"; name: string }
-  | { page: "settings" }
+  | { page: "settings"; section: string }
   | { page: "states" }
   | { page: "factory" }
-  | { page: "host-settings" }
+  | { page: "host-settings"; section: string }
   | { page: "landing" }
   | { page: "intake" };
 
@@ -218,14 +241,16 @@ export function screenOf(match: { routeId: string; params: Record<string, unknow
   if (!match) return { page: "landing" };
   const { routeId } = match;
   if (routeId === "/factory") return { page: "factory" };
-  if (routeId === "/settings") return { page: "host-settings" };
+  const section = typeof match.params.section === "string" ? match.params.section : "general";
+  if (routeId === "/settings/$section" || routeId === "/settings") return { page: "host-settings", section };
   if (!routeId.startsWith(PROJECT_ROUTE_PREFIX)) return { page: "landing" };
   const page = routeId.slice(PROJECT_ROUTE_PREFIX.length);
   if (page === "loops/$name") {
     const name = match.params.name;
     return typeof name === "string" ? { page: "loop", name } : { page: "agents" };
   }
-  if (page === "settings" || page === "states" || page === "intake") return { page };
+  if (page === "settings/$section" || page === "settings") return { page: "settings", section };
+  if (page === "states" || page === "intake") return { page };
   // The project's floor address only ever redirects; should it be committed, it is still the floor.
   if (page === "factory") return { page: "factory" };
   if (isOverviewPageId(page)) return { page };

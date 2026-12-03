@@ -19,7 +19,6 @@ import {
   Database,
   GitMerge,
   GitPullRequestArrow,
-  CalendarClock,
   HeartPulse,
   FlaskConical,
   Lightbulb,
@@ -27,12 +26,10 @@ import {
   PanelRight,
   RotateCcw,
   Tag,
-  Cable,
   TriangleAlert,
   UserRound,
   Wrench,
   Settings as SettingsIcon,
-  SlidersHorizontal,
   Zap,
 } from "lucide-react";
 import type {
@@ -43,7 +40,6 @@ import type {
   IssueHistoryView,
   IssueState,
   PresenceView,
-  ProjectHealthView,
   ProjectSetupView,
   ProjectView,
   StopKind,
@@ -88,7 +84,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
-import { ConnectorsPage } from "./connectors";
 import { Backlog } from "./backlog";
 import { Factory } from "./factory";
 import { TriagePanel } from "./triage";
@@ -134,13 +129,18 @@ import {
 } from "./use-reads";
 import { landingProject, pagePath, parseLocation } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
+import { HealthPills, ProjectCrumb } from "./project-header";
+import { loopHealth } from "./project-header-model";
+import { SettingsNav } from "./settings-nav";
+import { useSectionChanges } from "./settings-changes";
+import { factorySection, projectSection } from "./settings-sections";
 import { isPlainClick, usePreloadHref } from "./in-app-link";
 import { committedPath, screenOf, type Screen } from "./route-tree";
 import { setScreenProject } from "./screen-project";
 import { ModelUpdatesPanel } from "./model-updates";
-import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, useProjectSleeps, type ProjectSleeps } from "./project-sleep";
+import { ProjectSleepBanner, ProjectSleepsContext, ProjectSleepToggle, type ProjectSleeps } from "./project-sleep";
 import { sleepState } from "./project-sleep-model";
-import { railView } from "./project-rail-model";
+import { railView, type RailView } from "./project-rail-model";
 import { lazyDialog, lazyNamed } from "./lazy";
 import { setupStamp, type AddTab, type SetupStamp } from "./onboarding-model";
 import { retryLine } from "./retry-model";
@@ -150,7 +150,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
-import { openTab, PAGE_MIN_SIZE, PANEL_SIZE, type PanelTab } from "./side-panel-model";
+import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelTab } from "./side-panel-model";
 import {
   type Tone,
   toneOf,
@@ -174,9 +174,8 @@ const AgentsAdmin = lazyNamed(() => import("./agents"), "AgentsAdmin");
 const CreateAgentCheckout = lazyNamed(() => import("./agents"), "CreateAgentCheckout", null);
 const WorktreeActions = lazyNamed(() => import("./agents"), "WorktreeActions", null);
 const ProjectSettings = lazyNamed(() => import("./settings"), "ProjectSettings");
-const HostSettings = lazyNamed(() => import("./host-settings"), "HostSettings");
+const FactorySettings = lazyNamed(() => import("./factory-settings"), "FactorySettings");
 const EvalsPage = lazyNamed(() => import("./evals"), "EvalsPage");
-const AutomationsPage = lazyNamed(() => import("./automations"), "AutomationsPage");
 const IntakeNotFound = lazyNamed(() => import("./intake"), "IntakeNotFound", null);
 const IntakePage = lazyNamed(() => import("./intake"), "IntakePage");
 const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
@@ -479,21 +478,24 @@ const PAGES = [
   { id: "ownership", title: "Ownership", path: "/ownership", to: "/p/$project/ownership", icon: UserRound },
   { id: "reconciliation", title: "Reconciliation", path: "/reconciliation", to: "/p/$project/reconciliation", icon: Wrench },
   { id: "labels", title: "Labels", path: "/labels", to: "/p/$project/labels", icon: Tag },
-  { id: "automations", title: "Automations", path: "/automations", to: "/p/$project/automations", icon: CalendarClock },
-  { id: "connectors", title: "Connectors", path: "/connectors", to: "/p/$project/connectors", icon: Cable },
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
 
 /**
- * The project's settings: what changes the project itself rather than reads
- * it, such as removing it. Not one of PAGES, so it sits at the sidebar's foot,
- * away from the pages an operator reads every day.
+ * Settings: what changes the factory or a project rather than reads it. Not
+ * one of PAGES, so it sits at the sidebar's foot, away from the pages an
+ * operator reads every day. It opens on the project's own settings; the
+ * Settings sidebar reaches the Factory's from there.
  */
-const SETTINGS_PAGE = { title: "Project settings", path: "/settings", to: "/p/$project/settings", icon: SettingsIcon } as const;
+const SETTINGS_PAGE = { title: "Settings", path: "/settings/general", icon: SettingsIcon } as const;
 
-/** The host's own settings (#134): one per machine, so the unscoped `/settings`, not a page of the project. */
+/** The Factory's settings (#134): one per machine, so the unscoped `/settings/<section>`, not a page of a project. */
 const HOST_SETTINGS_TITLE = "Settings";
+
+/** Whether the screen is a Settings page, Factory or project: the sidebar turns into the Settings one there. */
+const isSettingsScreen = (screen: Screen): screen is Extract<Screen, { page: "settings" | "host-settings" }> =>
+  screen.page === "settings" || screen.page === "host-settings";
 
 /** What a project tile's menu in the rail offers: every page, then the settings. */
 const RAIL_PAGES = [...PAGES, SETTINGS_PAGE];
@@ -609,12 +611,19 @@ type Feed<T> = Read<T>;
  * set up shows where its setup stands instead: its reads fail by design until
  * the config lands, which is not an outage.
  *
- * On the remote dashboard "Updated" is when the machine pushed the snapshot,
- * not when the page fetched it, and a snapshot over a minute old says so.
+ * Locally a fresh read says how it is kept fresh: **Live** on the change
+ * stream, **Polling** (amber) off it, **Connecting…** before it opens, with the
+ * update time in the tooltip. On the remote dashboard "Updated" is when the
+ * machine pushed the snapshot, not when the page fetched it, and a snapshot
+ * over a minute old says so.
  */
-function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStamp | null }) {
+function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
   const tf = useTimeFormat();
+  // Locally a fresh read on a live stream needs no clock: "Live" says it, and
+  // the time waits in the tooltip. A remote snapshot (one carrying its push
+  // time) keeps "Updated", which is how old it is.
+  const quiet = stamp !== null && !stamp.stale && feed.state === "ready" && feed.snapshotAt == null;
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
       {setup !== null && feed.state !== "ready" ? (
@@ -627,6 +636,21 @@ function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStam
           <Dot tone="bad" />
           <span className="text-status-bad">Unavailable: {feed.message}</span>
         </>
+      ) : stamp !== null && quiet ? (
+        <span
+          className="flex items-center gap-2"
+          title={
+            live === "fallback"
+              ? `Updated ${tf.timeSeconds(stamp.at)}. Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`
+              : `Updated ${tf.timeSeconds(stamp.at)}`
+          }
+        >
+          {/* Only an open stream earns "Live"; amber while it polls, the one time the time matters. */}
+          <Dot tone={live === "live" ? "good" : live === "fallback" ? "warn" : "neutral"} pulse={live === "live"} />
+          <span className={live === "fallback" ? TONE_TEXT.warn : undefined}>
+            {live === "live" ? "Live" : live === "fallback" ? "Polling" : "Connecting…"}
+          </span>
+        </span>
       ) : stamp !== null ? (
         <>
           <Dot tone={stamp.stale ? "warn" : "good"} pulse={!stamp.stale} />
@@ -634,6 +658,15 @@ function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStam
             Updated {tf.timeSeconds(stamp.at)}
             {stamp.stale && " · stale"}
           </span>
+          {/* A sibling, so the stamp's own text stays "Updated <time>" for whoever reads it. */}
+          {live === "fallback" && (
+            <span
+              className="text-xs"
+              title={`Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`}
+            >
+              · polling
+            </span>
+          )}
         </>
       ) : (
         <>
@@ -642,22 +675,6 @@ function FeedStamp<T>({ feed, setup = null }: { feed: Feed<T>; setup?: SetupStam
         </>
       )}
     </div>
-  );
-}
-
-/**
- * Beside the stamp, only when the page is not hearing changes as they happen:
- * a live stream needs no word, and "Updated" already says how fresh it is.
- */
-function LiveNote({ status }: { status: LiveStatus }) {
-  if (status !== "fallback") return null;
-  return (
-    <span
-      className="text-xs text-muted-foreground"
-      title={`Live updates are off: the page fell back to reading the dashboard every ${POLL_MS / 1000} seconds.`}
-    >
-      Live updates off · polling
-    </span>
   );
 }
 
@@ -862,15 +879,15 @@ function Stat({ label, value, tone = "neutral" }: { label: string; value: number
 
 function Summary({ data }: { data: DashboardOverview }) {
   const { loops } = data;
-  const count = (tone: Tone) => loops.filter((entry) => toneOf(entry.loopStatus) === tone).length;
+  const health = loopHealth(loops.map((entry) => toneOf(entry.loopStatus)));
   // Tickets whose code is done and wait on a person: the one kind of stuck an
   // operator can clear from here without triage.
   const migrations = data.frontier?.view ? stuckGroups(data.frontier.view, new Date(data.generatedAt).getTime()).migration.length : 0;
   return (
     <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
-      <Stat label="healthy" value={count("good") + count("info")} tone="good" />
-      <Stat label="attention" value={count("warn")} tone="warn" />
-      <Stat label="failing" value={count("bad")} tone="bad" />
+      <Stat label="healthy" value={health.healthy} tone="good" />
+      <Stat label="attention" value={health.attention} tone="warn" />
+      <Stat label="failing" value={health.failing} tone="bad" />
       <Stat label="unknown" value={loops.filter((entry) => entry.loopStatus === "unknown").length} />
       {data.ownership.contested.length > 0 && (
         <Stat label="contested tickets" value={data.ownership.contested.length} tone="bad" />
@@ -955,11 +972,11 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
 }
 
 function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
-  const usage = useUsage().read;
+  const { read: usage, refresh } = useUsage();
   if (usage.state === "loading") return <Skeleton className="h-64" />;
   // A failed refresh keeps showing the last report it read.
   const report = usage.data;
-  if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} />;
+  if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />;
   if (usage.state !== "error") return null;
   return (
     <Alert variant="destructive" className="bg-transparent">
@@ -1038,11 +1055,6 @@ function Overview({
       return data ? <Reconciliation data={data} /> : <Skeleton className="h-64" />;
     case "labels":
       return <LabelsPage />;
-    case "automations":
-      // The machine's automations, opened on this project's and the factory-wide ones.
-      return <AutomationsPage project={project} />;
-    case "connectors":
-      return <ConnectorsPage />;
   }
 }
 
@@ -1798,7 +1810,7 @@ function PageNavLink({
   children,
   ...props
 }: Omit<React.ComponentProps<"a">, "href" | "onClick"> & {
-  to: (typeof PAGES)[number]["to"] | typeof SETTINGS_PAGE.to;
+  to: (typeof PAGES)[number]["to"];
   project: string;
 }) {
   const { isMobile, setOpenMobile } = useSidebar();
@@ -1821,13 +1833,14 @@ function PageNavLink({
   );
 }
 
-/** The sidebar's link to the host's settings: unscoped, so it carries no project param. */
-function HostSettingsLink({ children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick">) {
+/** The sidebar's link into Settings: the project's own General page, where the Factory's pages are one click away. */
+function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick"> & { project: string }) {
   const { isMobile, setOpenMobile } = useSidebar();
   return (
     <RouterLink
       {...props}
-      to="/settings"
+      to="/p/$project/settings/$section"
+      params={{ project, section: "general" }}
       onClick={(event) => {
         scrollTopOnPlainClick(event);
         if (isMobile) setOpenMobile(false);
@@ -1904,9 +1917,8 @@ function AppSidebar({
   navigate,
   project,
   projects,
-  health,
+  rail,
   setup,
-  rest,
   go,
   onSent,
 }: {
@@ -1917,10 +1929,10 @@ function AppSidebar({
   navigate: (path: string) => void;
   project: string;
   projects: readonly ProjectView[] | null;
-  health: readonly ProjectHealthView[] | null;
+  /** The project rail, computed once in ProjectApp and shared with the header's switcher. */
+  rail: RailView;
   /** Where the project's setup stands; null when it is ready or not known. */
   setup: SetupStamp | null;
-  rest: string;
   go: (path: string) => void;
 }) {
   const data = feed.state === "loading" ? null : feed.data;
@@ -1935,11 +1947,8 @@ function AppSidebar({
       }
     : {};
   const onFloor = screen.page === "factory";
-  const selectedSleep = useProjectSleeps().of(project) ?? null;
-  const tf = useTimeFormat();
-  // On the host's settings a tile opens that project's agents: `/settings`
-  // there is the host's page, and the project's own settings are not its twin.
-  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep, formatInstant: tf.stamp, timeZone: tf.zone });
+  const settingsMode = isSettingsScreen(screen);
+  const sectionChanges = useSectionChanges();
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -1951,6 +1960,15 @@ function AppSidebar({
         </div>
         {/* On the floor no project is open, so the project's pages and loops step aside and the rail stands alone. */}
         <div className={cn("flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden", onFloor && "hidden")}>
+          {settingsMode ? (
+            <SettingsNav
+              place={screen.page === "host-settings" ? { scope: "factory", section: screen.section } : { scope: "project", project, section: screen.section }}
+              project={project}
+              projects={projects}
+              changes={sectionChanges}
+            />
+          ) : (
+          <>
           <SidebarHeader>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -2019,24 +2037,17 @@ function AppSidebar({
           <SidebarFooter>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={screen.page === "settings"} tooltip={SETTINGS_PAGE.title}>
-                  <PageNavLink to={SETTINGS_PAGE.to} project={project}>
+                <SidebarMenuButton asChild tooltip={SETTINGS_PAGE.title}>
+                  <SettingsLink project={project}>
                     <SETTINGS_PAGE.icon />
                     <span>{SETTINGS_PAGE.title}</span>
-                  </PageNavLink>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {/* The host's own settings: one per machine, so an unscoped link beside the project's. */}
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={screen.page === "host-settings"} tooltip={HOST_SETTINGS_TITLE}>
-                  <HostSettingsLink>
-                    <SlidersHorizontal />
-                    <span>{HOST_SETTINGS_TITLE}</span>
-                  </HostSettingsLink>
+                  </SettingsLink>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarFooter>
+          </>
+          )}
         </div>
       </div>
       <SidebarRail />
@@ -2070,8 +2081,7 @@ function titleOf(screen: Screen): string {
   if (screen.page === "loop") return screen.name;
   if (screen.page === "states") return "States";
   if (screen.page === "factory") return "All projects";
-  if (screen.page === "settings") return SETTINGS_PAGE.title;
-  if (screen.page === "host-settings") return HOST_SETTINGS_TITLE;
+  if (screen.page === "settings" || screen.page === "host-settings") return SETTINGS_PAGE.title;
   return PAGES.find((page) => page.id === screen.page)?.title ?? "Agents";
 }
 
@@ -2242,6 +2252,21 @@ function useFitsSplit(element: HTMLElement | null): boolean {
   return fits;
 }
 
+/** The header of a Settings page: where it sits, Factory or a project, then the page. */
+function SettingsCrumb({ screen, project }: { screen: Extract<Screen, { page: "settings" | "host-settings" }>; project: string }) {
+  const factory = screen.page === "host-settings";
+  const section = factory ? factorySection(screen.section).title : projectSection(screen.section).title;
+  return (
+    <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm">
+      <span className="text-muted-foreground">Settings</span>
+      <span className="text-muted-foreground/60">/</span>
+      <span className="text-muted-foreground">{factory ? "Factory" : project}</span>
+      <span className="text-muted-foreground/60">/</span>
+      <span className="font-medium">{section}</span>
+    </h1>
+  );
+}
+
 function ProjectApp({
   project,
   screen,
@@ -2306,13 +2331,29 @@ function ProjectApp({
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
+  // One rail for the sidebar and the header's switcher. In Settings a tile
+  // stays in Settings: on a Factory page it opens that project's General
+  // settings, on a project's page the same section of the other.
+  const rail = railView({
+    projects,
+    selected: project,
+    rest: screen.page === "host-settings" ? "/settings/general" : rest,
+    health,
+    selectedLoops: roster?.loops ?? null,
+    onFloor: screen.page === "factory",
+    selectedSleep: sleeps.of(project) ?? null,
+    formatInstant: tf.stamp,
+    timeZone: tf.zone,
+  });
   // The side panel: per-project tabs, and the split's width remembered across visits.
   const [panel, setPanel] = usePanelState(project);
   // The panel opens only where the page and the panel both get their minimum
   // beside the sidebar: not on a phone, nor on a laptop with the sidebar open.
   const [inset, setInset] = useState<HTMLElement | null>(null);
   const fits = useFitsSplit(inset);
-  const panelShown = fits && screen.page !== "factory";
+  // Only the pages that draw tickets or PRs carry it (`PANEL_PAGES`).
+  const panelShown = fits && pageHasPanel(screen.page);
+  const settingsMode = isSettingsScreen(screen);
   const panelOpen = panel.open && panelShown;
   // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
   const openInPanel = useCallback((tab: PanelTab) => setPanel((current) => openTab(current, tab)), [setPanel]);
@@ -2346,36 +2387,38 @@ function ProjectApp({
             navigate={navigate}
             project={project}
             projects={projects}
-            health={health}
+            rail={rail}
             setup={stamp}
-            rest={rest}
             go={go}
             onSent={refresh}
           />
           <SidebarInset ref={setInset}>
             <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
-              {screen.page !== "factory" && (
+              {screen.page !== "factory" && <SidebarTrigger className="-ml-1" />}
+              {screen.page === "factory" ? (
+                <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
+              ) : settingsMode ? (
+                <SettingsCrumb screen={screen} project={project} />
+              ) : (
                 <>
-                  <SidebarTrigger className="-ml-1" />
-                  <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+                  <ProjectCrumb project={project} title={titleOf(screen)} rail={rail} go={go} />
+                  <HealthPills loops={roster?.loops ?? null} onOpen={() => navigate("/")} />
                 </>
               )}
-              <h1 className="truncate text-sm font-medium">{titleOf(screen)}</h1>
               {screen.page === "factory" && (
                 <div className="ml-auto">
                   <AddProjectButton go={go} />
                 </div>
               )}
               {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}
-              {screen.page !== "factory" && (
-                <div className="ml-auto flex items-center gap-3">
-                  <div className="hidden items-center gap-2 sm:flex">
-                    <FeedStamp feed={feed} setup={stamp} />
-                    <LiveNote status={liveStatus} />
+              {screen.page !== "factory" && !settingsMode && (
+                <div className="ml-auto flex items-center gap-1">
+                  <div className="mr-2 hidden items-center gap-2 sm:flex">
+                    <FeedStamp feed={feed} setup={stamp} live={liveStatus} />
                   </div>
                   {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
-                  <ProjectSleepToggle project={project} />
+                  <ProjectSleepToggle project={project} compact />
                   {/* Verifier, Sentinel and Difficulty routing, each with its state, behind one button. */}
                   <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
                   <Button
@@ -2424,7 +2467,7 @@ function ProjectApp({
                     </PanelOpenerContext.Provider>
                   </ProjectPageContext.Provider>
 
-                  <footer className="mt-auto pt-4 text-xs text-muted-foreground">
+                  <footer className={cn("mt-auto pt-4 text-xs text-muted-foreground", settingsMode && "hidden")}>
                     Refreshes every {POLL_MS / 1000} seconds. Loop controls leave a command in the loop's inbox, applied at
                     its next iteration boundary; the outcome shown is what the loop recorded.
                   </footer>
@@ -2532,16 +2575,6 @@ export function LabelsOverviewPage(): React.ReactNode {
   return <ProjectOverview page="labels" />;
 }
 
-/** `/p/$project/automations`: the machine's automations, filtered to this project first. */
-export function AutomationsOverviewPage(): React.ReactNode {
-  return <ProjectOverview page="automations" />;
-}
-
-/** `/p/$project/connectors` */
-export function ConnectorsOverviewPage(): React.ReactNode {
-  return <ProjectOverview page="connectors" />;
-}
-
 /** `/p/$project/loops/$name`: one loop, named by the route's (decoded) param. */
 export function LoopPage(): React.ReactNode {
   const { project, feed, refresh, navigate } = useProjectPage();
@@ -2549,11 +2582,12 @@ export function LoopPage(): React.ReactNode {
   return <LoopDetail project={project} name={name} dashboard={feed} onSent={refresh} navigate={navigate} />;
 }
 
-/** `/p/$project/settings` */
+/** `/p/$project/settings/$section`: one route for every section, so the draft survives moving between them. */
 export function SettingsPage(): React.ReactNode {
   const { project } = useProjectPage();
+  const { section } = useParams({ from: "/p/$project/settings/$section" });
   // Keyed by project: a draft typed on one project must never carry over to another's.
-  return <ProjectSettings key={project} project={project} />;
+  return <ProjectSettings key={project} project={project} section={projectSection(section).id} />;
 }
 
 /** `/p/$project/states` */
@@ -2561,9 +2595,12 @@ export function StatesPage(): React.ReactNode {
   return <StatesGallery />;
 }
 
-/** `/settings`: the host's own settings, in the chrome of the project used last or in a bare shell. */
+/** `/settings/$section`: the Factory's settings, in the chrome of the project used last or in a bare shell. */
 export function HostSettingsPage(): React.ReactNode {
-  return <HostSettings />;
+  const { section } = useParams({ from: "/settings/$section" });
+  // Optional: before any project exists the page draws in a bare shell, with no project chrome around it.
+  const page = useContext(ProjectPageContext);
+  return <FactorySettings section={factorySection(section).id} project={page?.project ?? null} />;
 }
 
 /** `/factory`: every project, drawn in the chrome of the project used last. */

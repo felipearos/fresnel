@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ROUTE_TABLE, type RouteRow } from "../route-table";
+import { DEMO_REFUSED } from "./refusals";
 import { createDemoRouter, DEMO_ANSWERED } from "./router";
 
 const BASE = "http://demo.local";
@@ -34,6 +35,8 @@ const ANSWERED = [
   "GET /api/lineup",
   "POST /api/lineup/preview",
   "POST /api/lineup/save",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
   "GET /api/sleep",
   "GET /api/agents",
   "GET /api/projects",
@@ -96,6 +99,11 @@ const ANSWERED = [
 ];
 
 const REFUSED = [
+  // The side panel's PR tab reads a real PR through gh; the demo's PRs are simulated rows, so the tab says it could not be read.
+  "GET /api/pull",
+  "GET /api/pull/diff",
+  // Likewise a ticket in full: the demo's tickets are simulated rows.
+  "GET /api/ticket",
   "POST /api/automations",
   "POST /api/automations/remove",
   "POST /api/automations/enabled",
@@ -117,8 +125,6 @@ const REFUSED = [
   "GET /api/stream",
   "GET /api/loops/<loop>/output",
   "GET /api/roots",
-  "GET /api/lineup/catalog",
-  "GET /api/lineup/updates",
   "GET /api/bridge",
   "GET /api/versions",
   "POST /api/intake/login",
@@ -194,6 +200,15 @@ describe("the demo covers the route table", () => {
     expect([...DEMO_ANSWERED].sort()).toEqual([...ANSWERED].sort());
   });
 
+  it("gives every refused row its own reason, a sentence the visitor reads", () => {
+    expect(Object.keys(DEMO_REFUSED).sort()).toEqual([...REFUSED].sort());
+    for (const [key, reason] of Object.entries(DEMO_REFUSED)) {
+      expect(reason.trim(), `${key} has no reason`).not.toBe("");
+      expect(reason, `${key}: a reason is one sentence, ending in a full stop`).toMatch(/^[A-Z].*\.$/);
+      expect(reason, `${key} still says the old generic text`).not.toMatch(/does not do this yet/i);
+    }
+  });
+
   const routerOf = () =>
     createDemoRouter({ now: () => T0 + 3 * 60_000, store: { load: () => JSON.stringify({ seed: 1, origin: T0 }), save: () => {}, clear: () => {} } });
   const shared = routerOf();
@@ -258,6 +273,6 @@ describe("the demo covers the route table", () => {
     const row = rowOf(key);
     const response = await shared(new Request(urlFor(row), { method: row.method }));
     expect(response.status).toBe(501);
-    expect(await response.json()).toEqual({ error: "NotInDemo", message: "The demo does not do this yet." });
+    expect(await response.json()).toEqual({ error: "NotInDemo", message: DEMO_REFUSED[key] });
   });
 });

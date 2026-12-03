@@ -75,7 +75,14 @@ export function createProcessExecutor(options: { timeoutMs?: number } = {}): Exe
           const code = error === null ? 0 : (error as NodeJS.ErrnoException).code;
           // A child killed by the timeout, or one that never spawned, printed
           // nothing: the error's own message names the cause instead.
-          const errText = (stderr ?? "") === "" && error !== null ? error.message : (stderr ?? "");
+          // Output past the buffer is named first even when the child also
+          // printed a warning, so a caller can tell "too big" from a failure.
+          const overflow = code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+          const errText = overflow
+            ? `${error!.message}${(stderr ?? "") === "" ? "" : `\n${stderr}`}`
+            : (stderr ?? "") === "" && error !== null
+              ? error.message
+              : (stderr ?? "");
           resolvePromise({
             status: typeof code === "number" ? code : error === null ? 0 : null,
             stdout: stdout ?? "",

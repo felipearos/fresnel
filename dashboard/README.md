@@ -15,7 +15,9 @@ outcome.
 
 Observation is **read-only by construction**. The guarantee is a closed list
 of declared surfaces — `COMMAND_SURFACE` (`adapter.ts`), `JAV_SURFACE`
-(`jav-adapter.ts`) and `INTAKE_SURFACE` (`intake-adapter.ts`) — pinned argv by
+(`jav-adapter.ts`), `INTAKE_SURFACE` (`intake-adapter.ts`) and
+`PULL_DETAIL_SURFACE` (`pull-detail-adapter.ts`, the side panel's PR tab) and
+`TICKET_DETAIL_SURFACE` (`ticket-detail-adapter.ts`, its ticket tab) — pinned argv by
 argv in `read-only.test.ts`, so a new surface fails the test by name. The
 runtime reads are `loop-state status --json`, `observe --json`, `claim-lease
 status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts list
@@ -313,7 +315,7 @@ Every page lives under `/p/:project/…` and every API route under
 `/api/p/:project/…`; an unknown project is a 404. Unscoped legacy URLs keep
 working: a page (`/loops/rafa`, `/usage`, …) redirects into the first
 registered project, and an API path (`/api/loops`, …) is answered as that
-project's (except `/settings`, the host's own **Settings** page below).
+project's (except `/settings/<section>`, the Factory's own **Settings** pages below).
 `/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
@@ -351,12 +353,23 @@ once. The closed switcher shows the total across other projects. Each project
 has its own adapter, so its frontier cache and its `gh` reads are its own:
 switching back to a project is instant while its cache is warm.
 
-The **Usage** page shows the selected project's loops' cost and tokens, and at
-the top the account-wide plan meters, labelled **all projects**: the newest
-rate-limit reading across every registered project's logs (each other project's
-read at most every 30s), so a quiet project never reads as a healthy plan. The
-harness records Codex tokens but no Codex plan limits, so the Codex meter says
-there is no reading.
+The **Usage** page opens with one header row: the spend scope (this project,
+all projects, or this machine) and Refresh. Under it, the **Limits** card lists
+every provider's plan limits, a row each as the Connectors page lists a Slot:
+UsageBar's reading where it has one, else the newest rate-limit reading across
+every registered project's logs (each other project's read at most every
+30s), labelled **Shared by every project**, so a quiet project never reads as
+a healthy plan, and Claude's weekly limit is never drawn twice from two
+sources. A meter carries UsageBar's pace mark (where usage would be by now at
+an even pace), and a row whose pace runs dry before its reset says so in amber
+even under 75%. Projects whose logs could not be read sit behind a Details
+disclosure. The **Spend** card follows the range switch: the range's total and
+the trailing 7-day, 24-hour and 5-hour figures in one strip (each against the
+range's daily average), daily bars with an average line, and the token split.
+One tabbed card holds the tables: Tasks (with each task's stage split as a
+bar) and Loops (with cost per run), or Projects on all projects, then Models
+and Days over the Spend range. A column every row leaves empty (Codex tokens,
+unpriced tokens) is hidden. The decisions live in `ui/usage-limits-model.ts`.
 
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR
@@ -405,11 +418,20 @@ every file back as it was, ignored files included.
 
 ## Host settings
 
-What applies to the whole factory on this machine, not to one project, is
-set on the global **Settings** page at `/settings`, opened from the sidebar
-footer (beside **Project settings**, the per-project page at
-`/p/:project/settings`) or, with no project registered yet, from the first-run
-screen. Its first setting is **Time zone**: Automatic (each viewer's browser
+Settings has two scopes, listed side by side in the sidebar it switches to
+(`ui/settings-nav.tsx`, sections in `ui/settings-sections.ts`). **Factory**,
+at `/settings/<section>`, is what applies to the whole factory on this
+machine: General (the time zone), Claude accounts (the logins every project's
+agents pick from) and Automations. **Projects** lists every project, each
+opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
+Worktrees, Agents (which account each agent runs on, tagged Factory default,
+Project default or Override), Connectors, Prompts and the Danger zone. The
+sidebar footer's **Settings** opens the project's General page; with no
+project registered yet the Factory pages draw in a bare shell. `/settings`,
+`/p/:project/settings`, and the old `/p/:project/automations` and
+`/p/:project/connectors` redirect to their new pages.
+
+Factory General's first setting is **Time zone**: Automatic (each viewer's browser
 zone, the default) or a named IANA zone picked from a searchable list, with
 the current time and UTC offset in that zone beside it.
 
@@ -733,11 +755,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   answer is the run as it starts. Each of these runs one verb of
   `automations.ts` (`save`, `remove`, `enable` / `disable`, `run`); local only.
 
-The Automations page (`/p/:project/automations`, `ui/automations.tsx`) draws
+The Automations page (Factory Settings, `/settings/automations`, `ui/automations.tsx`) draws
 them: an Automations tab grouped Active and Paused, a Runs tab with the last
 day's and week's successes and failures, and the dialog that creates or edits
-one, from scratch or a template. It opens on the project shown and the
-factory-wide automations; its filter widens it to every one. The demo answers
+one, from scratch or a template. It opens on every automation; its filter
+narrows it to one project or the factory-wide ones. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 
@@ -1144,7 +1166,7 @@ them, and refuses the writes.
   A malformed body is a 400 `ControlRequestError`; a CLI that
   failed or printed something unreadable is a 200 view with `problem` set,
   never a 500. Local only: the remote dashboard answers both with its 403 and
-  the remote page shows no toggle. The top bar's **Sleep project** button
+  the remote page shows no toggle. The top bar's moon (**Sleep project**)
   asks for confirmation first, with a **Wake** choice (when I wake it, in
   1/4/8 h, tomorrow at 08:00, or at a picked time) built in the global Time
   zone setting's zone, which the dialog names with the resulting instant;
@@ -1583,19 +1605,45 @@ them, and refuses the writes.
   or with `]`; `/` searches the list shown, Escape goes back from a ticket or
   PR to its list) lists the tracker's open tickets and these PRs, each opening
   as its own tab; it sits in a shadcn `Resizable` split that opens at 480px,
-  keeps between 360px and 70% of the width, and leaves the page at least 420px.
-  The panel and its toggle appear only where the page and the panel both fit
-  at their minimums beside the sidebar. The page still scrolls the window; the
+  keeps between 360px and 600px, and leaves the page at least 420px.
+  The panel and its toggle appear only on the pages that draw tickets or PRs
+  (`PANEL_PAGES` in `ui/side-panel-model.ts`: the agents, a loop's page, the
+  backlog, CI, notifications, ownership and reconciliation), and there only where the page
+  and the panel both fit at their minimums beside the sidebar. The page still scrolls the window; the
   panel sticks under the header. The PR list is capped at `gh`'s
   `OPEN_PULLS_LIMIT` (200), and says so when it is full. A PR
   is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
   Linear or Jira project the panel shows the two lists without linking them.
-  A PR's diff is not read yet: the PR tab links out to GitHub's Files view.
+  A PR's tab (`ui/pull-detail.tsx`, its own lazily loaded chunk) reads the
+  PR in full from `GET /api/pull?number=N` and has three tabs, as T3 Code's PR
+  panel does (T3's AI-written **Guide** tab is left out): **Summary** (checks, review decision, reviewers with their
+  verdicts, labels, assignees, mergeability, the tickets it closes, the
+  description, every check and every comment and review thread), **Timeline**
+  (commits, comments, reviews, labels, review requests, renames, force-pushes,
+  references, merge and close, oldest first) and **Code** (the patch from
+  `GET /api/pull/diff?number=N`, read only when that tab opens, file by file
+  with review threads on their lines). Both routes are local-only and served
+  by `pull-detail-routes.ts` over `pull-detail-adapter.ts`, whose
+  `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
+  `gh pr diff --color never`, and `gh api --method GET --paginate --slurp`
+  for the issue timeline and the review comments, each with the PR number
+  appended, run in the project's checkout. Reads of one number in flight are
+  shared and an answer is reused for 3s; the open tab re-reads every 30s. A failed timeline or comments read
+  costs that part only, named on the Summary.
+  A ticket's tab reads the ticket in full from `GET /api/ticket?number=N`,
+  open or closed: its state (and how it closed), labels, assignees, author,
+  description, comments and the PRs tied to it (the open PRs that close it,
+  the backlog's newest PR for it, merged ones included, and any PR the
+  tracker links), each opening as a PR tab. The census still supplies the
+  open ticket's group, agent and why. The route is local-only, served by
+  `ticket-detail-routes.ts` over `ticket-detail-adapter.ts`, whose
+  `TICKET_DETAIL_SURFACE` is one read-only argv, `tracker/tracker.ts view
+  --json` with the number appended, so it works on GitHub, Linear, Jira and
+  local trackers alike.
   A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
   opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
   tracker's or GitHub's page, and a right click offers both with their keys.
-  A number the panel holds no row for (closed, merged) opens a tab that still
-  links out. Where the panel cannot show, the number is a plain link out.
+  A closed ticket or a merged PR opens a full tab too, read on demand. Where the panel cannot show, the number is a plain link out.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, in four groups:
@@ -2362,7 +2410,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   is answered on every project: start (`POST /api/chat`, a fresh chat with
   no session, ids `demo-1`, `demo-2`, …), view, events (long-polled: a read
   with nothing new waits for a turn, an abort or 25 s), turn and close. A
-  turn is answered at once with canned lines that name the project and what
+  turn first "looks around" as a live one would — a `Bash` call reading the
+  loop's state and a `Read` of its log, both answered from the same facts —
+  so the sheet's work log has calls to show; its result carries a few
+  seconds' `duration_ms`. It is answered at once with canned lines that name the project and what
   the loop is doing at that instant (its ticket and phase, or idle, blocked
   or stopped) and answer "why / stuck", "next" or "what / status", else a
   generic line. Chats live in memory per page, as live chats end with a
@@ -2406,7 +2457,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
   elsewhere). The Automations page reads a fixed fortnight of automations
   and runs in every status. Every write on those pages, and every other route,
-  is refused with `501 NotInDemo`. `index.html` loads
+  is refused with `501 NotInDemo`, whose `message` is that row's own reason,
+  the sentence the visitor reads (`demo/refusals.ts`). `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
@@ -2449,12 +2501,25 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   projects, `router-notifications.test.ts` marks alerts read and reads
   both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
   lineup, `parity.test.ts` decides every route-table row once (answered or
-  `NotInDemo`), so a new row fails until someone decides, each `*-pages.test.ts`
+  `NotInDemo` with its reason), so a new row fails until someone decides, each `*-pages.test.ts`
   pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
+  `click-through.e2e.test.ts` (#106) builds that folder, serves it and walks
+  headless Chromium over every page of every project, every loop page, the
+  intake, `/factory` and `/settings`: it fails on any `/api` call the demo
+  left unanswered (recorded inside the page, since the boot answers `/api`
+  without the network), a page error, or a drawn error state (the States
+  gallery and `kitchen-sink` draw theirs on purpose), and checks the banner,
+  every project in the rail, a page changing at 60x and Reset demo. The
+  lineup editor's catalogue and model updates (`/api/lineup/catalog`,
+  `/api/lineup/updates`) are answered from the demo's own model ids
+  (`demo/models-pages.ts`). `tools/docs-sync.ts` reminds an interactive
+  session that changed `route-table.ts`, `routes.ts`, `ui/route-tree.ts` or
+  a page (`ui/*.tsx`) without touching `demo/`, so the demo cannot drift
+  from the live dashboard unnoticed.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
   `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s; the
@@ -2562,7 +2627,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   keys follow the roster without reopening the stream (`setReads`). While the
   stream is open, `livePoll` slows each mapped read's poll to 60 seconds, as
   a fallback only. An error or `unavailable` restores each
-  read's own interval, and the header then says "Live updates off · polling".
+  read's own interval, and the header's **Live** dot then reads **Polling**,
+  the reason in its tooltip.
   A stream the browser gave up on is reopened with a backoff, and a reopen
   refreshes once for the changes it missed.
   A hidden tab polls nothing (#725): the store takes the page's visibility
@@ -2582,8 +2648,18 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the backlog's stuck-ticket rows (targeting the loop whose `<loop>-blocked`
   label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
   loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
-- `ui/chat-sheet.tsx` — the chat sheet: source header, Ask/Fix pill,
-  Stop & fix, the transcript, and Unblock & resume's draft → edit → confirm.
+- `ui/chat-sheet.tsx` — the chat sheet: source header, Stop & fix, the
+  transcript in a centred reading column (each answer under the loop's own
+  creature and name, its tool calls folded into a work log that says what
+  they did — "Ran 2 commands, read a file" — a live "Working for 12s" while
+  it runs, and a footer with its time, duration, cost and Copy), the
+  composer (one prompt card holding the message, the Ask/Fix toggle and the
+  send button; Enter sends, Shift+Enter is a new line — on a touch screen
+  Enter is a new line and the button sends — and it stays typeable while the
+  agent answers, a held send saying why), and Unblock & resume's draft → edit →
+  confirm. Its prompt card and message parts are `ui/components/ai-elements/`
+  (`prompt-input.tsx`, `message.tsx`, `conversation.tsx`), shaped after
+  shadcn's chat components and T3 Code's composer.
   A separate chunk, since its Markdown rendering is a few hundred KB the
   page does not need until a chat opens; only `ui/chat.tsx` imports it.
   Its rules are `ui/chat-model.ts`'s, tested without a browser.
@@ -2662,10 +2738,21 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   a direct commit became a PR). It also words the kill switch (#789), the
   sensitivity presets' names, a Connect's answer, and the card line
   `Off: disabled in config`.
+- `ui/project-header.tsx`, `ui/project-header-model.ts` — the project
+  header's left half: the breadcrumb (`loggd ⇅ / Agents`), whose project opens
+  a switcher listing the rail's tiles and keeping the page, and the health
+  pills (healthy, attention, failing; zero counts hidden, wide screens only)
+  that open the Agents page. The model's `loopHealth` is the one split the
+  Agents page's summary counts too. The right half stays in `ui/app.tsx`: the
+  stamp (locally a fresh read says **Live**, **Polling** in amber off the
+  stream, or **Connecting…** before it opens, with the time in its tooltip; a
+  stale or failed read, and the remote page, spell out "Updated <time>", with
+  "· polling" beside it off the stream), the
+  sleep moon, the Agents menu and the side panel toggle.
 - `ui/agents-menu.tsx`, `ui/agents-menu-model.ts` — the header's **Agents**
-  button, in place of separate Verifier, Sentinel and Routing buttons. Its dot
-  is the worst state among the three; each row says its sheet's state before
-  it opens (`on · observe`, `off`, `not set up`, `1 problem`), or why there is
+  icon button (sliders, labelled `Agents: …`), in place of separate Verifier,
+  Sentinel and Routing buttons. Its corner dot is the worst state among the
+  three; each row says its sheet's state before it opens (`on · observe`, `off`, `not set up`, `1 problem`), or why there is
   no sheet (`no loop`, `local only`). The verifier and sentinel rows read the
   rules-only routes, mounted only for a rostered role on the local dashboard.
 - `ui/rules-ui.tsx` — what the three sheets share: the kill switch strip
@@ -2686,14 +2773,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
   does nothing else until it is switched on again.
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
-  the project's Settings page (`/p/<project>/settings`), its own module so
-  each Settings section is added here rather than in the app shell. It reads
-  as bands (`ui/form-section.tsx`) in the order a project is set up —
-  Project, Gates, Worktrees, Claude accounts, Prompts, Danger zone — with a
-  section nav that stays in view (a column on a wide screen, a strip on a
-  narrow one) and flags a band holding unsent changes, a failed gate run or
-  a stale worktree registration. A band's longer explanation sits behind a
-  `?` (`ui/help-tip.tsx`) so its blurb stays one line.
+  a project's Settings pages (`/p/<project>/settings/<section>`), its own
+  module so each section is added here rather than in the app shell. One
+  route serves every section, so the draft below survives moving between
+  them; each page has a heading with a chip saying where its changes go (a
+  PR to `.ralph`, this machine, or read only), and its groups are cards
+  (`ui/form-section.tsx`). The Settings sidebar flags a section holding
+  unsent changes (`ui/settings-changes.ts`). A group's longer explanation
+  sits behind a `?` (`ui/help-tip.tsx`) so its blurb stays one line. The
+  Factory's pages are `ui/factory-settings.tsx`.
 
   The config is edited in place, with no read-only copy beside a form:
   Project (display name, base branch, beside the read-only repository,

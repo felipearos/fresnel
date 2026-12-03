@@ -21,8 +21,6 @@ const pages: RoutePages = {
     ownership: stub,
     reconciliation: stub,
     labels: stub,
-    automations: stub,
-    connectors: stub,
   },
   Settings: stub,
   States: stub,
@@ -52,9 +50,9 @@ describe("dashboard route tree", () => {
     ["/p/loggd/ownership", "/p/$project/ownership"],
     ["/p/loggd/reconciliation", "/p/$project/reconciliation"],
     ["/p/loggd/labels", "/p/$project/labels"],
-    ["/p/loggd/automations", "/p/$project/automations"],
-    ["/p/loggd/connectors", "/p/$project/connectors"],
-    ["/p/loggd/settings", "/p/$project/settings"],
+    // Every section of a project's settings is one route, so its draft stays mounted between them.
+    ["/p/loggd/settings/general", "/p/$project/settings/$section"],
+    ["/p/loggd/settings/gates", "/p/$project/settings/$section"],
     ["/p/loggd/states", "/p/$project/states"],
     // Unknown pages fall to the project's splat, which draws Agents for them.
     ["/p/loggd/nope", "/p/$project/$"],
@@ -62,8 +60,9 @@ describe("dashboard route tree", () => {
     ["/p/loggd/intake", "/p/$project/intake"],
     ["/", "/"],
     ["/factory", "/factory"],
-    // The host's settings, unscoped: its literal out-ranks the unscoped splat.
-    ["/settings", "/settings"],
+    // The Factory's settings, unscoped: its literal out-ranks the unscoped splat.
+    ["/settings/general", "/settings/$section"],
+    ["/settings/accounts", "/settings/$section"],
     // An unscoped old bookmark lands, to be moved into the remembered project.
     ["/usage", "/$"],
   ])("routes %s to %s", async (url, routeId) => {
@@ -92,6 +91,27 @@ describe("dashboard route tree", () => {
     expect(router.resolveRedirect(thrown).headers.get("Location")).toBe("/factory");
   });
 
+  // The addresses that moved into Settings, and Settings without a section:
+  // each reaches its own redirect route, which names the page it moved to.
+  it.each([
+    ["/p/loggd/settings", "/p/$project/settings", "/p/loggd/settings/general"],
+    ["/p/loggd/connectors", "/p/$project/connectors", "/p/loggd/settings/connectors"],
+    ["/p/loggd/automations", "/p/$project/automations", "/settings/automations"],
+    ["/settings", "/settings", "/settings/general"],
+  ])("moves %s on, through %s, to %s", (url, routeId, location) => {
+    const router = createRouterFor(pages, createMemoryHistory({ initialEntries: [url] }));
+    expect(router.matchRoutes(url).at(-1)?.routeId).toBe(routeId);
+    let thrown: unknown;
+    try {
+      router.routesById[routeId as keyof typeof router.routesById].options.beforeLoad?.({ params: { project: "loggd" } } as never);
+    } catch (error) {
+      thrown = error;
+    }
+    if (!isRedirect(thrown)) throw new Error(`${routeId} did not redirect`);
+    expect(thrown.options.replace).toBe(true);
+    expect(router.resolveRedirect(thrown).headers.get("Location")).toBe(location);
+  });
+
   it("routes a project to its own param", async () => {
     expect((await leaf("/p/loggd")).params.project).toBe("loggd");
   });
@@ -117,13 +137,11 @@ describe("the screen a committed match draws", () => {
     // Matched case-insensitively: the chrome must name the page the body draws.
     ["/p/loggd/Usage", { page: "usage" }],
     ["/p/loggd/labels", { page: "labels" }],
-    ["/p/loggd/automations", { page: "automations" }],
-    ["/p/loggd/connectors", { page: "connectors" }],
-    ["/p/loggd/settings", { page: "settings" }],
+    ["/p/loggd/settings/gates", { page: "settings", section: "gates" }],
     ["/p/loggd/states", { page: "states" }],
     ["/p/loggd/intake", { page: "intake" }],
     ["/factory", { page: "factory" }],
-    ["/settings", { page: "host-settings" }],
+    ["/settings/accounts", { page: "host-settings", section: "accounts" }],
     ["/p/loggd/nope", { page: "agents" }],
     ["/", { page: "landing" }],
     ["/usage", { page: "landing" }],
