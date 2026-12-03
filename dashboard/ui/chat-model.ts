@@ -351,6 +351,35 @@ export function workSummary(tools: readonly Pick<ToolBlock, "name" | "state">[])
 }
 
 /**
+ * The input an expanded tool row shows, or "" when its one line already says
+ * all of it: a call with one field whose whole value is that line ("Ran git
+ * status"). A multi-line command, a value cut to fit the line, or a call with
+ * several fields keeps its input, so nothing a call was asked is hidden.
+ */
+export function expandedInput(input: string, line: string | null): string {
+  if (line === null) return input;
+  try {
+    const parsed: unknown = JSON.parse(input);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return input;
+    const values = Object.values(parsed);
+    return values.length === 1 && values[0] === line ? "" : input;
+  } catch {
+    // Capped past its end: not whole JSON, so it is shown as it came.
+    return input;
+  }
+}
+
+/** What a failed call's expanded row says went wrong: its own words, or "refused" when it gave none. */
+export const toolError = (output: string | null): string => (output === null || output.trim() === "" ? "refused" : output);
+
+/**
+ * The composer's text after a send the server refused: the question comes
+ * back so it is not lost, unless the operator has started another one while
+ * the send was out — that newer draft is theirs and stays.
+ */
+export const draftAfterRefusal = (current: string, sent: string): string => (current === "" ? sent : current);
+
+/**
  * A duration the way a chat says it: "4s", "1m 12s", "2h 5m". Null for
  * anything that is not a duration (a missing or reversed clock).
  */

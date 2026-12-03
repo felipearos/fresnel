@@ -22,7 +22,10 @@ import {
   answerBlocks,
   answerSegments,
   answerTook,
+  draftAfterRefusal,
   elapsedLabel,
+  expandedInput,
+  toolError,
   toolKind,
   workSummary,
   TOOL_TEXT_MAX,
@@ -276,6 +279,29 @@ describe("the transcript", () => {
     expect(workSummary([{ name: "Edit", state: "error" }, { name: "Edit", state: "done" }])).toBe("Edited 2 files · 1 failed");
     expect(toolKind("MultiEdit")).toBe("edit");
     expect(toolKind("mcp__github__create_issue")).toBe("other");
+  });
+
+  it("hides a tool's input only when its row already shows all of it", () => {
+    const one = (value: string) => JSON.stringify({ command: value }, null, 2);
+    expect(expandedInput(one("git status"), "git status")).toBe("");
+    // A multi-line command and a value cut to fit the row keep their input.
+    expect(expandedInput(one("echo a\necho b"), "echo a")).toBe(one("echo a\necho b"));
+    expect(expandedInput(one(`ls ${"x".repeat(200)}`), "ls xxx…")).toBe(one(`ls ${"x".repeat(200)}`));
+    const two = JSON.stringify({ file_path: "a.ts", old_string: "x" }, null, 2);
+    expect(expandedInput(two, "a.ts")).toBe(two);
+    expect(expandedInput('{"command": "cut', "cut")).toBe('{"command": "cut');
+    expect(expandedInput(one("git status"), null)).toBe(one("git status"));
+  });
+
+  it("gives a failed call with no output a reason", () => {
+    expect(toolError(null)).toBe("refused");
+    expect(toolError("  ")).toBe("refused");
+    expect(toolError("Permission denied")).toBe("Permission denied");
+  });
+
+  it("brings a refused question back, unless a newer draft was started meanwhile", () => {
+    expect(draftAfterRefusal("", "why did it stop?")).toBe("why did it stop?");
+    expect(draftAfterRefusal("and what next?", "why did it stop?")).toBe("and what next?");
   });
 
   it("says a duration the way a chat does", () => {

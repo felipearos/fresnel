@@ -23,9 +23,16 @@ export const PromptInput = ({ className, ...props }: ComponentProps<"form">) => 
 );
 
 export type PromptInputTextareaProps = ComponentProps<"textarea"> & {
-  /** Called on Enter (without Shift) and on Ctrl/⌘+Enter; Shift+Enter keeps a new line. */
+  /**
+   * Called on Enter (without Shift) and on Ctrl/⌘+Enter; Shift+Enter keeps a
+   * new line. On a touch screen plain Enter is a new line instead: a soft
+   * keyboard has no Shift+Enter, so there the send button sends.
+   */
   onSubmitKey?: () => void;
 };
+
+/** A touch screen as the primary pointer: no hardware Shift+Enter to reach for. */
+const coarsePointer = (): boolean => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 
 export const PromptInputTextarea = ({ className, onKeyDown, onSubmitKey, rows = 1, ...props }: PromptInputTextareaProps) => (
   <textarea
@@ -39,7 +46,9 @@ export const PromptInputTextarea = ({ className, onKeyDown, onSubmitKey, rows = 
     onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
       onKeyDown?.(event);
       if (event.defaultPrevented || event.key !== "Enter" || event.nativeEvent.isComposing) return;
-      if (event.shiftKey && !(event.metaKey || event.ctrlKey)) return;
+      const modified = event.metaKey || event.ctrlKey;
+      if (event.shiftKey && !modified) return;
+      if (!modified && coarsePointer()) return;
       event.preventDefault();
       onSubmitKey?.();
     }}

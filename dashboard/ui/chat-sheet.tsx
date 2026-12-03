@@ -49,7 +49,10 @@ import {
   answerSegments,
   answerTook,
   chatControls,
+  draftAfterRefusal,
   elapsedLabel,
+  expandedInput,
+  toolError,
   handbackProgress,
   HANDBACK_STEP_LABEL,
   sourceLine,
@@ -138,8 +141,10 @@ function ToolRow({ tool }: { tool: ToolBlock }) {
   const [, ...rest] = tool.summary.split(" · ");
   const what = rest.length > 0 ? rest.join(" · ") : null;
   const verb = tool.state === "error" ? "Failed:" : TOOL_VERB[kind][tool.state === "running" ? 0 : 1];
-  const input = what !== null && singleField(tool.input) ? "" : tool.input;
-  const detail = input !== "" || (tool.output ?? "") !== "";
+  const input = expandedInput(tool.input, what);
+  // A failed call always has something to open: its error, or "refused" when it gave none.
+  const output = tool.state === "error" ? toolError(tool.output) : (tool.output ?? "");
+  const detail = input !== "" || output !== "";
   return (
     <Collapsible data-chat="tool" data-tool-state={tool.state} className="group/tool">
       <CollapsibleTrigger
@@ -158,25 +163,14 @@ function ToolRow({ tool }: { tool: ToolBlock }) {
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 mb-2 ml-[calc(--spacing(2.5)-1px)] space-y-2 border-l pl-4">
         {input !== "" && <ToolPre label="Input">{input}</ToolPre>}
-        {(tool.output ?? "") !== "" && (
+        {output !== "" && (
           <ToolPre label={tool.state === "error" ? "Error" : "Output"} error={tool.state === "error"}>
-            {tool.output ?? ""}
+            {output}
           </ToolPre>
         )}
       </CollapsibleContent>
     </Collapsible>
   );
-}
-
-/** Whether a call's input is one field, which its row already shows ("Ran git status"), so the expanded card need not repeat it. */
-function singleField(input: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(input);
-    return typeof parsed === "object" && parsed !== null && Object.keys(parsed).length === 1;
-  } catch {
-    // Capped past its end: not whole JSON, so it is shown as it came.
-    return false;
-  }
 }
 
 function ToolPre({ label, error = false, children }: { label: string; error?: boolean; children: string }) {
@@ -205,8 +199,13 @@ function WorkLog({ tools, live }: { tools: ToolBlock[]; live: boolean }) {
   const failed = tools.some((tool) => tool.state === "error");
   const running = tools.some((tool) => tool.state === "running");
   const [open, setOpen] = useState(live || failed);
+  // Opens while the answer runs; once it ends, a log watched live folds like
+  // one loaded finished, unless a call in it failed.
+  const wasLive = useRef(live);
   useEffect(() => {
     if (live || failed) setOpen(true);
+    else if (wasLive.current) setOpen(false);
+    wasLive.current = live;
   }, [live, failed]);
   // One call needs no summary over it: its own line says it all.
   if (tools.length === 1) return <div data-chat="work">{tools.map((tool, index) => <ToolRow key={index} tool={tool} />)}</div>;
@@ -862,7 +861,9 @@ export function ChatSheet({
   const ask = async (text: string) => {
     if (text === "" || !controls.composer.enabled) return;
     setDraft("");
-    if (!(await actions.send(text))) setDraft(text);
+    // The box stays typeable while the send is out: a refusal brings the
+    // question back only if no newer draft was started meanwhile.
+    if (!(await actions.send(text))) setDraft((current) => draftAfterRefusal(current, text));
   };
   const submit = () => ask(draft.trim());
   const fix = state.mode === "fix";
@@ -989,7 +990,8 @@ export function ChatSheet({
                           Can't send yet: {controls.composer.why}
                         </span>
                       ) : (
-                        <span className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:flex">
+                        // No key hint on a touch screen, where Enter is a new line and the button sends.
+                        <span className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:flex [@media(pointer:coarse)]:hidden">
                           <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> new line
                         </span>
                       )}

@@ -2564,8 +2564,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   they did — "Ran 2 commands, read a file" — a live "Working for 12s" while
   it runs, and a footer with its time, duration, cost and Copy), the
   composer (one prompt card holding the message, the Ask/Fix toggle and the
-  send button; Enter sends, Shift+Enter is a new line, and it stays
-  typeable while the agent answers), and Unblock & resume's draft → edit →
+  send button; Enter sends, Shift+Enter is a new line — on a touch screen
+  Enter is a new line and the button sends — and it stays typeable while the
+  agent answers, a held send saying why), and Unblock & resume's draft → edit →
   confirm. Its prompt card and message parts are `ui/components/ai-elements/`
   (`prompt-input.tsx`, `message.tsx`, `conversation.tsx`), shaped after
   shadcn's chat components and T3 Code's composer.
