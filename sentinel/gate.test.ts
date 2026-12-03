@@ -20,7 +20,8 @@ import { parseProjectConfig, sentinelRules, type SentinelRules } from "../loop/p
 import type { PushInput } from "../loop/push-notification";
 import { secretRereadLine } from "../frontier/frontier-gate";
 import { createFakeReporter } from "../reporter/fake";
-import type { Reporter } from "../reporter/types";
+import { posthogEmulator } from "../reporter/posthog-emulator";
+import type { Fetch, Reporter } from "../reporter/types";
 import { NOW, hoursAgo, seedEvents, seedIssue, seedOf, type ReporterSeed, type SeedIssue } from "../reporter/contract";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
@@ -32,19 +33,22 @@ import {
   disabledWhy,
   parseCase,
   poll,
+  POSTHOG_API_ENV,
+  POSTHOG_TOKEN_ENV,
   REGRESSION_GRACE_HOURS,
   SENTRY_API_ENV,
   SENTRY_TOKEN_ENV,
   waitingLine,
   type PollDeps,
   type Verdict,
+  wire,
 } from "./gate";
 import { readStore, recordCandidate, recordDraft, STORE_RELATIVE_PATH, withStore, type Holder } from "./store";
 
 subprocessSuite("runs sentinel/gate.ts through bun and git");
 
 const RULES: SentinelRules = {
-  reporter: { kind: "sentry", org: "acme", project: "web", environment: null },
+  reporter: { kind: "sentry", org: "acme", project: "web", host: null, environment: null },
   enabled: true,
   lookbackHours: 24,
   minEvents: 10,
@@ -295,27 +299,46 @@ describe("the gate CLI", () => {
       events: Array.from({ length: events }, () => ({ at: ago(1), user: null })),
     });
 
-  /** A local Sentry that hands every request to the emulator, and its API base. */
-  async function sentry(seed: ReporterSeed): Promise<{ server: Server; base: string }> {
-    const emulate = sentryEmulator(seed);
+  /**
+   * A local server that hands every request to an emulator, method and body
+   * included (PostHog's queries are POSTs with a JSON body), and its base URL.
+   */
+  async function serve(emulate: Fetch): Promise<{ server: Server; base: string }> {
     const server = createServer((req, res) => {
       const port = (server.address() as AddressInfo).port;
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(req.headers)) if (typeof value === "string") headers[name] = value;
-      void emulate(`http://127.0.0.1:${port}${req.url ?? "/"}`, { method: req.method ?? "GET", headers })
-        .then(async (response) => {
-          res.statusCode = response.status;
-          response.headers.forEach((value, name) => res.setHeader(name, value));
-          res.end(await response.text());
-        })
-        .catch((error: unknown) => {
-          res.statusCode = 500;
-          res.end(String(error));
-        });
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const method = req.method ?? "GET";
+        const body = chunks.length > 0 ? Buffer.concat(chunks).toString("utf8") : undefined;
+        void emulate(`http://127.0.0.1:${port}${req.url ?? "/"}`, { method, headers, ...(body === undefined ? {} : { body }) })
+          .then(async (response) => {
+            res.statusCode = response.status;
+            response.headers.forEach((value, name) => res.setHeader(name, value));
+            res.end(await response.text());
+          })
+          .catch((error: unknown) => {
+            res.statusCode = 500;
+            res.end(String(error));
+          });
+      });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     return { server, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
   }
+
+  /** A local Sentry over the emulator, and its API base. */
+  const sentry = (seed: ReporterSeed): Promise<{ server: Server; base: string }> => serve(sentryEmulator(seed));
+  /** A local PostHog over the emulator (project 4242), and its host. */
+  const posthog = (seed: ReporterSeed): Promise<{ server: Server; base: string }> => serve(posthogEmulator(seed));
+
+  /** A sentinel block reading PostHog project 4242 instead of Sentry (#163). */
+  const onPostHog = (config: Record<string, unknown>): Record<string, unknown> => ({
+    ...config,
+    sentinel: { reporter: { kind: "posthog", project: "4242", environment: "production" } },
+  });
 
   const close = (server: Server): Promise<void> => new Promise((resolve) => server.close(() => resolve()));
 
@@ -346,6 +369,31 @@ describe("the gate CLI", () => {
     const store = readStore(storeOf(root));
     expect(store.issues["sentry:4512"]?.evidence?.issueId).toBe("4512");
     expect(store.leases["sentry:4512"]).toMatchObject({ run: "run-cli", loop: "senti" });
+  });
+
+  it("leases a qualifying PostHog issue on --once and stores its evidence (#163)", async () => {
+    const root = project(true, onPostHog);
+    const { server, base } = await posthog(seedOf([issueWith("4512", "TypeError: x is undefined", 12)]));
+    let run;
+    try {
+      run = await once(root, gateEnv(root, { [POSTHOG_TOKEN_ENV]: "test-token", [POSTHOG_API_ENV]: base }));
+    } finally {
+      await close(server);
+    }
+    expect(run.err).toBe("");
+    expect(run.code).toBe(0);
+    expect(run.out.trim()).toBe("sentinel-gate: work available — sentinel issue posthog:4512 — TypeError: x is undefined");
+    const store = readStore(storeOf(root));
+    expect(store.issues["posthog:4512"]?.evidence?.issueId).toBe("4512");
+    expect(store.leases["posthog:4512"]).toMatchObject({ run: "run-cli", loop: "senti" });
+  });
+
+  it("wires a PostHog sentinel with no PostHog token to the PostHog no-token reason, a Sentry token beside it or not (#163)", () => {
+    const root = project(true, onPostHog);
+    const deps = wire(root, gateEnv(root, { [SENTRY_TOKEN_ENV]: "test-token" }));
+    expect(deps.rules.reporter.kind).toBe("posthog");
+    expect(deps.reporter).toEqual({ read: null, why: `no PostHog token — ${POSTHOG_TOKEN_ENV} is not set` });
+    expect(wire(root, gateEnv(root, { [POSTHOG_TOKEN_ENV]: "test-token" })).reporter.read?.kind).toBe("posthog");
   });
 
   it("files a session's draft on the project's tracker on --once in file mode", async () => {

@@ -608,9 +608,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never an error status, and a malformed slot or connector entry is left out
   with one problem naming its place. GET only.
 - `POST /api/connectors/test`, `/api/connectors/save`, `/api/connectors/remove`
-  — `{ connector, token?, org?, project?, retryToken?, channel? }` →
+  — `{ connector, token?, org?, project?, host?, retryToken?, channel? }` →
   `ConnectorTestResult`, `ConnectorSaveResult` or `ConnectorRemoveResult`
-  (#160, #162). `connector` is `sentry`, `vercel`, `buildkite` or `slack`;
+  (#160, #162, #163). `connector` is `sentry`, `posthog`, `vercel`, `buildkite`
+  or `slack`; `host` is PostHog's (an EU or self-hosted URL);
   `retryToken` (Buildkite's optional retry token, ≤ 4096 characters) and
   `channel` (Slack's channel id, ≤ 64) ride on stdin beside the token, and
   every secret sent is redacted from what comes back. Each runs one verb
@@ -994,7 +995,7 @@ them, and refuses the writes.
   replaces its connection keys and switches it back on, its rules kept (#160).
   A verifier block is refused even switched off: nothing disconnects one.
 - `POST /api/agents/sentinel` `{ disconnect: true }` — the Add connector
-  modal's Sentry Disconnect (#160): `project-config --disconnect-sentinel --at
+  modal's Sentry or PostHog Disconnect (#160, #163): `project-config --disconnect-sentinel --at
   origin/<baseBranch>` sets `sentinel.enabled` to `false`, every other key and
   the roster entry kept (removing a rostered sentinel's role would turn a
   running loop into another role). Always a PR on a

@@ -14,7 +14,7 @@ import { SHOWCASE_ID, variantOf, type DemoPageContext } from "./page-context";
 /** One Connector's place in the catalog: its Slot, its name, and whether the harness has it built in. */
 const CATALOG: readonly { slot: string; title: string; connectors: readonly [id: string, name: string, builtin: boolean][] }[] = [
   { slot: "issue-tracker", title: "Issue tracker", connectors: [["github-issues", "GitHub issues", true], ["local", "Local", true], ["linear", "Linear", false], ["jira", "Jira", false]] },
-  { slot: "error-monitoring", title: "Error monitoring", connectors: [["sentry", "Sentry", false]] },
+  { slot: "error-monitoring", title: "Error monitoring", connectors: [["sentry", "Sentry", false], ["posthog", "PostHog", false]] },
   { slot: "deploys", title: "Deploys", connectors: [["github-deployments", "GitHub Deployments", true], ["vercel", "Vercel", false]] },
   { slot: "ci", title: "CI", connectors: [["buildkite", "Buildkite", false], ["github-actions", "GitHub Actions", false]] },
   { slot: "chat", title: "Chat and notifications", connectors: [["slack", "Slack", false]] },

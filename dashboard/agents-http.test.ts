@@ -2200,7 +2200,7 @@ describe("the sentinel", () => {
     expect(config.loops).toContainEqual({ name: "sent", role: "sentinel" });
     const created = m.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create");
     expect(created).toHaveLength(1);
-    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect Sentry");
+    expect(created[0]![created[0]!.indexOf("--title") + 1]).toBe("Ralph sentinel: disconnect its error reporter");
 
     // With no sentinel on the base branch there is nothing to disconnect.
     const none = (await (await post(machine(), "/api/p/proj/agents/sentinel", { disconnect: true })).json()) as ProposeSentinelResult;

@@ -5,6 +5,8 @@
  * dependency. Slack's is from simple-icons 15.0.0 (it was removed later); the
  * rest are from 16.36.0. Doppler and Qodo have no Simple Icons mark, and the
  * local tracker is no brand at all, so those draw a lucide icon instead.
+ * PostHog's is an original geometric glyph (a staircase of squares), not the
+ * vendor's logo.
  */
 import { FileText, KeyRound, Plug, ShieldCheck, type LucideIcon } from "lucide-react";
 
@@ -13,6 +15,8 @@ import { TrackerMark } from "./tracker-marks";
 const PATHS: Record<string, string> = {
   sentry:
     "M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z",
+  posthog:
+    "M2 16h6v6H2zM9 16h6v6H9zM16 16h6v6h-6zM2 9h6v6H2zM9 9h6v6H9zM2 2h6v6H2z",
   vercel:
     "m12 1.608 12 20.784H0Z",
   buildkite:

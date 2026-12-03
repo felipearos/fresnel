@@ -146,7 +146,7 @@ recovery. [`docs/adding-an-agent.md`](docs/adding-an-agent.md) walks through add
 loop in any role.
 
 Optional services, each needing its own account: Buildkite or GitHub Actions
-(CI logs), Sentry (sentinel, verifier), Linear or Jira (tracker), Slack
+(CI logs), Sentry (sentinel, verifier) or PostHog (sentinel), Linear or Jira (tracker), Slack
 (clerk), Qodo (PR review as a merge condition), Doppler (secrets).
 
 ## Where human judgment stays

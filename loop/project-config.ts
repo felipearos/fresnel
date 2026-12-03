@@ -484,6 +484,11 @@ export interface ProjectConfig {
    * issue must clear before it is worth a ticket, and how many tickets a day
    * it may file. `SENTINEL_DEFAULTS` fills in the rules the file leaves out.
    *
+   * `reporter.kind` is `sentry` (the default) or `posthog` (#163). Sentry
+   * names an `org` and a `project` slug; PostHog a numeric `project` id and,
+   * off PostHog Cloud US, the `host` it lives on (`org` is Sentry's alone,
+   * `host` PostHog's alone).
+   *
    * `reporter.org` and `reporter.project` have no default and cannot have one:
    * a guess would read the wrong project's errors. A rostered sentinel
    * therefore makes the block required, and a block with no sentinel on the
@@ -497,7 +502,7 @@ export interface ProjectConfig {
    */
   sentinel?: {
     enabled?: boolean;
-    reporter?: { kind?: SentinelReporterKind; org?: string; project?: string; environment?: string };
+    reporter?: { kind?: SentinelReporterKind; org?: string; project?: string; host?: string; environment?: string };
     lookbackHours?: number;
     minEvents?: number;
     minUsers?: number;
@@ -2173,7 +2178,7 @@ export type SentinelMode = (typeof SENTINEL_MODES)[number];
 export const SENTINEL_RULE_KEYS = ["enabled", "lookbackHours", "minEvents", "minUsers", "maxPerDay", "mode"] as const;
 
 /** The error reporters a sentinel reads; `reporter/` has an adapter for each. */
-export const REPORTER_KINDS = ["sentry"] as const;
+export const REPORTER_KINDS = ["sentry", "posthog"] as const;
 /** Named apart from `reporter/types.ts`'s `ReporterKind`, which also admits the test fake. */
 export type SentinelReporterKind = (typeof REPORTER_KINDS)[number];
 
@@ -2199,8 +2204,12 @@ export const SENTINEL_DEFAULTS = {
 
 /** A sentinel's whole configuration, every default filled in. */
 export interface SentinelRules {
-  /** `environment` is null when absent: every environment is read. */
-  reporter: { kind: SentinelReporterKind; org: string; project: string; environment: string | null };
+  /**
+   * `environment` is null when absent: every environment is read. `org` is
+   * Sentry's ("" for PostHog); `host` is PostHog's, null when absent (the
+   * adapter's default, PostHog Cloud US) and always null for Sentry.
+   */
+  reporter: { kind: SentinelReporterKind; org: string; project: string; host: string | null; environment: string | null };
   /** False: the gate polls and re-reads its rules, and does nothing else (#789). */
   enabled: boolean;
   lookbackHours: number;
@@ -2221,7 +2230,13 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
   if (block === undefined) return null;
   const reporter = block.reporter ?? {};
   return {
-    reporter: { kind: reporter.kind ?? "sentry", org: reporter.org ?? "", project: reporter.project ?? "", environment: reporter.environment ?? null },
+    reporter: {
+      kind: reporter.kind ?? "sentry",
+      org: reporter.org ?? "",
+      project: reporter.project ?? "",
+      host: reporter.host ?? null,
+      environment: reporter.environment ?? null,
+    },
     enabled: block.enabled ?? SENTINEL_DEFAULTS.enabled,
     lookbackHours: block.lookbackHours ?? SENTINEL_DEFAULTS.lookbackHours,
     minEvents: block.minEvents ?? SENTINEL_DEFAULTS.minEvents,
@@ -2231,6 +2246,22 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
     // A project that already said which language its PRs speak has said it for its tickets too.
     language: block.language ?? config.screenshots?.locale ?? "en",
   };
+}
+
+/** A PostHog project id: digits only. */
+export const POSTHOG_PROJECT_ID = /^[0-9]+$/;
+
+/** A reporter host: an https URL with nothing past the root path. The host store checks a typed one by the same rule. */
+export function isReporterHost(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  // https only, no credentials: the host is where the key is sent.
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.pathname === "/" && url.search === "" && url.hash === "";
 }
 
 /** Every problem with a `sentinel` block, in document order. `loops` comes in raw, as for `verifierProblems`. */
@@ -2253,17 +2284,35 @@ function sentinelProblems(block: unknown, loops: unknown): string[] {
   }
   const reporter = block.reporter;
   if (!isObject(reporter)) {
-    problems.push(`'sentinel.reporter' must be an object with a 'kind' of 'sentry', an 'org' and a 'project'; got ${JSON.stringify(reporter)}`);
+    problems.push(
+      `'sentinel.reporter' must be an object with a 'kind' of 'sentry' (an 'org' and a 'project') or 'posthog' (a 'project'); got ${JSON.stringify(reporter)}`,
+    );
   } else {
+    const posthog = reporter.kind === "posthog";
+    // Each kind's own keys: Sentry's `org` on a PostHog reporter (or PostHog's
+    // `host` on a Sentry one) is a mistake the file should say, not a key ignored.
+    const keys = posthog ? ["kind", "project", "host", "environment"] : ["kind", "org", "project", "environment"];
     for (const key of Object.keys(reporter)) {
-      if (!["kind", "org", "project", "environment"].includes(key)) problems.push(`unknown key 'sentinel.reporter.${key}'`);
+      if (keys.includes(key)) continue;
+      if (key === "org" || key === "host") {
+        problems.push(`unknown key 'sentinel.reporter.${key}': '${key}' is ${key === "org" ? "Sentry's" : "PostHog's"} alone`);
+      } else problems.push(`unknown key 'sentinel.reporter.${key}'`);
     }
     if (!(REPORTER_KINDS as readonly unknown[]).includes(reporter.kind)) {
-      problems.push(`'sentinel.reporter.kind' must be 'sentry'; got ${JSON.stringify(reporter.kind)}`);
+      problems.push(`'sentinel.reporter.kind' must be 'sentry' or 'posthog'; got ${JSON.stringify(reporter.kind)}`);
     }
-    for (const key of ["org", "project"]) {
-      if (!(typeof reporter[key] === "string" && SENTRY_SLUG.test(reporter[key] as string))) {
-        problems.push(`'sentinel.reporter.${key}' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got ${JSON.stringify(reporter[key])}`);
+    if (posthog) {
+      if (!(typeof reporter.project === "string" && POSTHOG_PROJECT_ID.test(reporter.project))) {
+        problems.push(`'sentinel.reporter.project' must be a PostHog project id (digits); got ${JSON.stringify(reporter.project)}`);
+      }
+      if ("host" in reporter && !isReporterHost(reporter.host)) {
+        problems.push(`'sentinel.reporter.host' must be an https URL with no path, like 'https://eu.posthog.com'; got ${JSON.stringify(reporter.host)}`);
+      }
+    } else {
+      for (const key of ["org", "project"]) {
+        if (!(typeof reporter[key] === "string" && SENTRY_SLUG.test(reporter[key] as string))) {
+          problems.push(`'sentinel.reporter.${key}' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got ${JSON.stringify(reporter[key])}`);
+        }
       }
     }
     if ("environment" in reporter && !isText(reporter.environment)) {
@@ -3250,10 +3299,18 @@ function connectBlock(text: string, kind: "verifier" | "sentinel", connection: u
   // A connection key that is an object on both sides is merged, not
   // replaced: the form sends `reporter: {kind, org, project}`, and dropping
   // the old block's `reporter.environment` would leave a sentinel kept in
-  // `mode: "act"` filing tickets from every environment.
+  // `mode: "act"` filing tickets from every environment. The reporter keeps
+  // only that `environment` (#163): the form names the rest, and carrying an
+  // old `host` would point a new PostHog project at the old region, or carry
+  // Sentry's `org` into a PostHog reporter.
   const previous = (current ?? {}) as Record<string, unknown>;
   const merged = Object.fromEntries(
-    Object.entries(connection).map(([key, value]) => [key, isObject(value) && isObject(previous[key]) ? { ...previous[key], ...value } : value]),
+    Object.entries(connection).map(([key, value]) => {
+      const before = previous[key];
+      if (!isObject(value) || !isObject(before)) return [key, value];
+      if (key !== "reporter") return [key, { ...before, ...value }];
+      return [key, { ...("environment" in before ? { environment: before.environment } : {}), ...value }];
+    }),
   );
   const block = switchedOff ? { ...previous, ...merged, enabled: true } : connection;
   const next = `${JSON.stringify({ ...raw, loops, [kind]: block }, null, 2)}\n`;
