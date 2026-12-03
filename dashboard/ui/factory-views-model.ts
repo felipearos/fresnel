@@ -320,8 +320,8 @@ export interface TrailStep {
 /** A ticket's trail as the pipeline's tooltip reads it. */
 export interface ChipTrail {
   iterations: number;
-  /** CI waits that came back red, each sending the PR back to be fixed. */
-  bounces: number;
+  /** CI waits that came back red, each sending the PR back to be fixed; null when unknown. */
+  bounces: number | null;
   claimedAt: string | null;
   /** Since the claim, or since the first thing the trail holds. */
   ms: number | null;

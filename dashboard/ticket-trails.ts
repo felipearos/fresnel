@@ -21,8 +21,8 @@
  * Any file that cannot be read or parsed is skipped: the trail is a hint on a
  * chip, and a torn line must cost that line, not the read.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { commonDirOf, WAIT_LOG_DIR, WAIT_RESULT } from "./ci-health";
 import { count, DAY_MS, isObject, text } from "./ci-health-fold";
@@ -42,7 +42,8 @@ interface LedgerEvent {
   at: string;
   ms: number;
   loop: string;
-  ticket: number;
+  /** Null on an event recorded before the loop knew its ticket (an iteration's start). */
+  ticket: number | null;
   run: string | null;
   iteration: number | null;
   outcome: string | null;
@@ -67,11 +68,12 @@ function parseLedger(body: string): LedgerEvent[] {
       continue;
     }
     if (!isObject(raw)) continue;
-    const ticket = Number(text(raw.ticket));
+    const named = text(raw.ticket);
+    const ticket = named === null ? null : Number(named);
     const at = text(raw.at);
     const kind = text(raw.kind);
     const loop = text(raw.loop);
-    if (!Number.isInteger(ticket) || at === null || kind === null || loop === null) continue;
+    if ((ticket !== null && !Number.isInteger(ticket)) || at === null || kind === null || loop === null) continue;
     const ms = Date.parse(at);
     if (Number.isNaN(ms)) continue;
     const iteration = typeof raw.iteration === "number" && Number.isInteger(raw.iteration) ? raw.iteration : null;
@@ -80,8 +82,8 @@ function parseLedger(body: string): LedgerEvent[] {
   return events;
 }
 
-/** The ledger's events for the tickets asked about, oldest first. */
-function ledgerEvents(commonDir: string, tickets: ReadonlySet<number>): LedgerEvent[] {
+/** Every ledger event, ticketless ones included, oldest first. */
+function ledgerEvents(commonDir: string): LedgerEvent[] {
   const dir = join(commonDir, SPEED_RELATIVE_PATH);
   let names: string[];
   try {
@@ -99,7 +101,7 @@ function ledgerEvents(commonDir: string, tickets: ReadonlySet<number>): LedgerEv
         kept = { size, mtimeMs, events: parseLedger(readFileSync(path, "utf8")) };
         ledgerCache.set(path, kept);
       }
-      for (const event of kept.events) if (tickets.has(event.ticket)) events.push(event);
+      events.push(...kept.events);
     } catch {
       continue;
     }
@@ -136,33 +138,129 @@ function waitsIn(worktree: string, prs: ReadonlySet<number>, sinceMs: number): T
     if (!prs.has(pr) || mode === null || outcome === null) continue;
     const red = Array.isArray(raw.checks) ? raw.checks.filter((check) => isObject(check) && check.state === "fail" && text(check.name) !== null) : [];
     const failed = red.map((check) => text((check as Record<string, unknown>).name)!);
-    const failedUrl = red.map((check) => text((check as Record<string, unknown>).url)).find((url) => url !== null) ?? null;
+    const failedUrl = red.map((check) => webUrl(text((check as Record<string, unknown>).url))).find((url) => url !== null) ?? null;
     out.push({ pr, mode, outcome, endedAt: new Date(endedMs).toISOString(), seconds: count(raw.elapsedSeconds), failed, failedUrl });
   }
   return out;
 }
 
-/** The iterations since the claim, start paired with end by loop, run and iteration number. */
-function iterationsOf(events: readonly LedgerEvent[]): TicketIterationView[] {
-  const out: (TicketIterationView & { key: string })[] = [];
+/** A link the menu may open: an absolute http(s) URL, else null. */
+function webUrl(value: string | null): string | null {
+  if (value === null) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One iteration with the ticket it worked, once known. */
+interface Span extends TicketIterationView {
+  ticket: number | null;
+  startMs: number;
+  /** When it stopped: its end, else the loop's next start (it died unrecorded), else null while it runs. */
+  untilMs: number | null;
+}
+
+/**
+ * Every iteration in the ledger, start paired with end by loop, run and
+ * iteration number, as `iterationSpans` in `loop/speed.ts` pairs them. The
+ * ticket is the end's, else the start's, else the loop's open claim at the
+ * time: `ralph.sh` records an iteration's start before the session claims,
+ * so the iteration that claims a ticket starts ticketless.
+ */
+function spansOf(events: readonly LedgerEvent[]): Span[] {
+  const spans: Span[] = [];
+  const open = new Map<string, Span>();
+  const claims = new Map<string, number[]>();
+  const held = (loop: string): number | null => claims.get(loop)?.at(-1) ?? null;
   for (const event of events) {
     const key = `${event.loop}\u0000${event.run ?? ""}\u0000${event.iteration ?? ""}`;
     if (event.kind === "iteration-start") {
-      out.push({ key, loop: event.loop, iteration: event.iteration, startedAt: event.at, endedAt: null, outcome: null });
+      const span: Span = {
+        loop: event.loop,
+        iteration: event.iteration,
+        startedAt: event.at,
+        startMs: event.ms,
+        endedAt: null,
+        outcome: null,
+        ticket: event.ticket,
+        untilMs: null,
+      };
+      open.set(key, span);
+      spans.push(span);
     } else if (event.kind === "iteration-end") {
-      const open = [...out].reverse().find((entry) => entry.key === key && entry.endedAt === null);
-      if (open !== undefined) {
-        open.endedAt = event.at;
-        open.outcome = event.outcome;
-      }
+      const span = open.get(key);
+      if (span === undefined) continue;
+      open.delete(key);
+      span.endedAt = event.at;
+      span.untilMs = event.ms;
+      span.outcome = event.outcome;
+      span.ticket = event.ticket ?? span.ticket ?? held(event.loop);
+    } else if (event.ticket !== null) {
+      const others = (claims.get(event.loop) ?? []).filter((ticket) => ticket !== event.ticket);
+      if (event.kind === "claimed") claims.set(event.loop, [...others, event.ticket]);
+      else if (CLOSES_CLAIM.has(event.kind)) claims.set(event.loop, others);
     }
   }
-  return out.map(({ key: _key, ...iteration }) => iteration);
+  // An iteration with no end ran until its loop's next one began; only a
+  // loop's newest can still be running, and it works the loop's open claim.
+  const byLoop = new Map<string, Span[]>();
+  for (const span of spans) byLoop.set(span.loop, [...(byLoop.get(span.loop) ?? []), span]);
+  for (const [loop, list] of byLoop) {
+    list.forEach((span, index) => {
+      if (span.endedAt !== null) return;
+      const next = list[index + 1];
+      if (next !== undefined) span.untilMs = next.startMs;
+      else span.ticket ??= held(loop);
+    });
+  }
+  return spans;
+}
+
+/** Where a ticket's trail starts: its claim, else the window's floor. */
+interface ClaimWindow {
+  sinceMs: number;
+  claimedAt: string | null;
+}
+
+/**
+ * The claim each trail starts at, from the claiming loop's events when the
+ * frontier names one. A claim closes the way `loop/speed.ts` closes one
+ * (`CLOSES_CLAIM`): handed off, merged, released or blocked. The next claim
+ * after a close starts a fresh trail; a claim while one is open (a loop
+ * restarting on the ticket) keeps the count. With no claim since the last
+ * close, the last trail still stands.
+ */
+function claimWindow(events: readonly LedgerEvent[], ticket: number, loop: string | null, floorMs: number): ClaimWindow {
+  let since: number | null = null;
+  let closed = false;
+  for (const event of events) {
+    if (event.ticket !== ticket || (loop !== null && event.loop !== loop)) continue;
+    if (CLOSES_CLAIM.has(event.kind)) closed = true;
+    else if (event.kind === "claimed" && (since === null || closed)) {
+      since = event.ms;
+      closed = false;
+    }
+  }
+  return since === null ? { sinceMs: floorMs, claimedAt: null } : { sinceMs: since, claimedAt: new Date(since).toISOString() };
+}
+
+/** A worktree's path with symlinks resolved, so one checkout reached two ways is read once. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
 }
 
 /**
  * The trail of every ticket in the frontier's in-flight bucket. Null when
- * there is no frontier view to say which tickets those are.
+ * there is no frontier view to say which tickets those are. When the PR read
+ * failed (`prs` null), no wait can be tied to a ticket: `bounces` is null,
+ * unknown, rather than a zero nobody measured.
  */
 export function readTicketTrails(
   frontier: FrontierRead,
@@ -172,49 +270,45 @@ export function readTicketTrails(
 ): TicketTrailView[] | null {
   const view = frontier.view;
   if (view == null) return null;
-  const tickets = new Set(view.inFlight.map((ticket) => ticket.number));
-  if (tickets.size === 0) return [];
+  const holders = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop ?? null]));
+  if (holders.size === 0) return [];
   const commonDir = commonDirOf(root);
-  const events = commonDir === null ? [] : ledgerEvents(commonDir, tickets);
+  const events = commonDir === null ? [] : ledgerEvents(commonDir);
+  const spans = spansOf(events);
+  const prsKnown = frontier.prs != null;
   const prOf = new Map<number, number>();
   // The ticket's newest PR, merged or not: a ticket still in flight after its
   // PR merged keeps the waits that got it there.
-  for (const pull of frontier.prs ?? []) if (tickets.has(pull.issue)) prOf.set(pull.issue, pull.pr);
+  for (const pull of frontier.prs ?? []) if (holders.has(pull.issue)) prOf.set(pull.issue, pull.pr);
 
-  // The claim each trail starts at. A claim closes the way `loop/speed.ts`
-  // closes one (`CLOSES_CLAIM`): handed off, merged, released or blocked. The
-  // next claim after a close starts a fresh trail; a claim while one is open
-  // (a loop restarting on the ticket) keeps the count. With no claim since the
-  // last close, the last trail still stands.
-  const claimMs = new Map<number, number>();
-  const closed = new Set<number>();
-  for (const event of events) {
-    if (CLOSES_CLAIM.has(event.kind)) closed.add(event.ticket);
-    else if (event.kind === "claimed" && (!claimMs.has(event.ticket) || closed.has(event.ticket))) {
-      claimMs.set(event.ticket, event.ms);
-      closed.delete(event.ticket);
-    }
-  }
   const floor = nowMs - TRAIL_WINDOW_MS;
-  const sinceOf = (ticket: number) => claimMs.get(ticket) ?? floor;
-  const oldest = Math.min(...[...tickets].map(sinceOf));
-  const waits = [...new Set(worktrees)].flatMap((worktree) => waitsIn(worktree, new Set(prOf.values()), oldest));
+  const windows = new Map([...holders].map(([ticket, loop]) => [ticket, claimWindow(events, ticket, loop, floor)]));
+  const oldest = Math.min(...[...windows.values()].map((window) => window.sinceMs));
+  const dirs = [...new Set(worktrees.map(realPath))];
+  const waits = prOf.size === 0 ? [] : dirs.flatMap((worktree) => waitsIn(worktree, new Set(prOf.values()), oldest));
 
-  return [...tickets]
-    .sort((a, b) => a - b)
-    .map((issue): TicketTrailView => {
-      const since = sinceOf(issue);
+  return [...holders]
+    .sort(([a], [b]) => a - b)
+    .map(([issue, loop]): TicketTrailView => {
+      const { sinceMs, claimedAt } = windows.get(issue)!;
       const pr = prOf.get(issue);
       const mine = waits
-        .filter((wait) => wait.pr === pr && Date.parse(wait.endedAt) >= since)
+        .filter((wait) => wait.pr === pr && Date.parse(wait.endedAt) >= sinceMs)
         .sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
-      const claimed = claimMs.get(issue);
+      // An iteration counts when it worked this ticket and started after the
+      // claim, or was still running at it: the claiming one started a moment
+      // before. One that died unrecorded before the claim is an earlier try.
+      const iterations = spans
+        .filter((span) => span.ticket === issue && (loop === null || span.loop === loop))
+        .filter((span) => span.startMs >= sinceMs || span.untilMs === null || (span.endedAt !== null && span.untilMs >= sinceMs))
+        .sort((a, b) => a.startMs - b.startMs)
+        .map(({ ticket: _ticket, startMs: _startMs, untilMs: _untilMs, ...iteration }) => iteration);
       return {
         issue,
-        claimedAt: claimed === undefined ? null : new Date(claimed).toISOString(),
-        iterations: iterationsOf(events.filter((event) => event.ticket === issue && event.ms >= since)),
+        claimedAt,
+        iterations,
         waits: mine,
-        bounces: mine.filter((wait) => wait.mode === "ci" && wait.outcome === "red").length,
+        bounces: prsKnown ? mine.filter((wait) => wait.mode === "ci" && wait.outcome === "red").length : null,
       };
     });
 }

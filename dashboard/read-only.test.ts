@@ -1003,9 +1003,10 @@ describe("the adapter's command surface is read-only", () => {
 
   it("reads the speed ledger and the wait results and never writes them", () => {
     // The ledger is every loop's append-only record and the wait results are
-    // the supervisor's; the same three read symbols as `ci-health.ts` above.
+    // the supervisor's: the same three read symbols as `ci-health.ts` above,
+    // and `realpathSync`, so a worktree reached by a symlink is read once.
     const text = source("ticket-trails.ts");
-    expect(text).toMatch(/^import \{ readdirSync, readFileSync, statSync \} from "node:fs";$/m);
+    expect(text).toMatch(/^import \{ readdirSync, readFileSync, realpathSync, statSync \} from "node:fs";$/m);
     expect(text.match(/from "node:fs"/g) ?? []).toHaveLength(1);
   });
 

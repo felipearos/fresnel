@@ -1054,7 +1054,8 @@ export interface TicketTrailView {
   claimedAt: string | null;
   iterations: TicketIterationView[];
   waits: TicketWaitView[];
-  bounces: number;
+  /** Null when the PR read failed, so no wait could be tied to the ticket. */
+  bounces: number | null;
 }
 
 /** How many open PRs the `gh pr list` read asks for; a list this long may be cut short. */

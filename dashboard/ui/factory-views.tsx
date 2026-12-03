@@ -798,7 +798,7 @@ function ChipCard({ chip }: { chip: TicketChip }) {
       "Iteration",
       <span>
         {trail.iterations}
-        {trail.bounces > 0 && (
+        {trail.bounces !== null && trail.bounces > 0 && (
           <span className={trail.bounces >= 3 ? "text-status-bad" : "text-status-warn"}>
             {" "}
             · {trail.bounces} CI bounce{trail.bounces === 1 ? "" : "s"}

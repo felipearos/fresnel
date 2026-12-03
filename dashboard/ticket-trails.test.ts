@@ -113,6 +113,46 @@ describe("readTicketTrails", () => {
     expect(trail!.iterations).toHaveLength(1);
   });
 
+  it("counts the iteration that claimed the ticket, whose start was recorded before the claim", () => {
+    const { main, loop } = project(
+      [
+        // Another loop's work on the ticket is not this claim's.
+        event("claimed", "2026-12-03T09:00:00.000Z", { loop: "rafa" }),
+        event("iteration-start", "2026-12-03T09:00:01.000Z", { loop: "rafa", iteration: 1 }),
+        event("iteration-start", "2026-12-03T12:59:58.000Z", { ticket: null, iteration: 1 }),
+        event("claimed", "2026-12-03T13:00:00.000Z"),
+        event("iteration-end", "2026-12-03T13:30:00.000Z", { ticket: null, iteration: 1, outcome: "RETRY_LATER" }),
+        event("iteration-start", "2026-12-03T14:00:00.000Z", { ticket: null, iteration: 2 }),
+      ],
+      [],
+    );
+    const [trail] = readTicketTrails(read([42]), main, [loop], NOW)!;
+    expect(trail!.claimedAt).toBe("2026-12-03T13:00:00.000Z");
+    expect(trail!.iterations.map((iteration) => [iteration.loop, iteration.iteration, iteration.outcome])).toEqual([
+      ["remo", 1, "RETRY_LATER"],
+      ["remo", 2, null],
+    ]);
+  });
+
+  it("leaves bounces unknown when the PR read failed, and opens only web links", () => {
+    const { main, loop } = project(
+      [event("claimed", "2026-12-03T13:00:00.000Z")],
+      [
+        {
+          name: "pr-wait-20261203T130000-1-1-1.json",
+          body: { ...red("90"), checks: [{ name: "buildkite/acme", state: "fail", url: "javascript:alert(1)" }] },
+          at: "2026-12-03T13:40:00.000Z",
+        },
+      ],
+    );
+    const unread = { ...read([42]), prs: null };
+    expect(readTicketTrails(unread, main, [loop], NOW)![0]).toMatchObject({ waits: [], bounces: null });
+    const [trail] = readTicketTrails(read([42], [{ issue: 42, pr: 90 }]), main, [loop, join(loop, ".")], NOW)!;
+    // One checkout named two ways is read once, and a non-web build link is dropped.
+    expect(trail!.waits).toHaveLength(1);
+    expect(trail!.waits[0]!.failedUrl).toBeNull();
+  });
+
   it("reads an empty trail when nothing was recorded, and null with no frontier view", () => {
     const { main } = project([], []);
     expect(readTicketTrails(read([42]), main, [main], NOW)).toEqual([{ issue: 42, claimedAt: null, iterations: [], waits: [], bounces: 0 }]);
