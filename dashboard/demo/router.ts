@@ -132,6 +132,7 @@ import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import { demoConnectors } from "./connectors";
 import type { DemoPageContext } from "./page-context";
 import { answerPage, DEMO_PAGE_ROWS } from "./pages";
+import { refusalReason } from "./refusals";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -447,7 +448,9 @@ function routeOf(pathname: string, scope: "global" | "project"): RouteMatch | nu
   }
 }
 
-const notInDemo = (): Response => json({ error: "NotInDemo", message: "The demo does not do this yet." }, 501);
+/** A row the demo refuses, with the reason the visitor reads (`refusals.ts`). */
+const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
+  json({ error: "NotInDemo", message: refusalReason(`${row.method} ${row.path}`) }, 501);
 const notFound = (): Response => json({ error: "not found" }, 404);
 const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
 
@@ -1759,7 +1762,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       if (error instanceof Refusal) return refusalOf(error);
       throw error;
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** `POST /api/projects`: the folder or repository registered as a project that needs setup. */
@@ -1828,7 +1831,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       if (error instanceof Refusal) return refusalOf(error);
       throw error;
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** One project-scoped row, answered from that project's facts. */
@@ -1891,12 +1894,12 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     if (row.kind === "derived") {
       // As the live server: a derived row is its projection over its source snapshot.
       const source = row.source === "dashboard" ? dashboard : row.source === "notifications" ? servedFeeds(facts, generatedAt, nowMs) : null;
-      if (source === null) return notInDemo();
+      if (source === null) return notInDemo(row);
       const projected = PROJECTIONS[row.projection](source, { loop, search });
       if (projected.found) return json(projected.body);
       return json({ error: projected.why ?? `no loop '${loop}'` }, 404);
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** One global row: the project list and the switcher's health. */
@@ -1914,7 +1917,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       const projected = PROJECTIONS[row.projection](full, { loop: "", search });
       return projected.found ? json(projected.body) : notFound();
     }
-    return notInDemo();
+    return notInDemo(row);
   };
 
   /** The row for this method, the live 405 when the path has others, or the refusal. */
@@ -1926,7 +1929,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         headers: { "content-type": "application/json; charset=utf-8", allow: match.rows.map((entry) => entry.method).join(", ") },
       });
     }
-    return ANSWERED.has(`${row.method} ${row.path}`) ? row : notInDemo();
+    return ANSWERED.has(`${row.method} ${row.path}`) ? row : notInDemo(row);
   };
 
   return async (request: Request): Promise<Response> => {

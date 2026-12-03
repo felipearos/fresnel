@@ -58,8 +58,12 @@ const PROJECT_PAGES = [
   "states",
 ];
 
-/** What a page draws when a read failed or a view is missing (ui/app.tsx, ui/lazy.tsx, the demo's 501). */
-const ERROR_STATE = /could not be read|did not load|Could not load|does not do this yet/i;
+/**
+ * What a page draws when a read failed or a view is missing (ui/app.tsx, ui/lazy.tsx).
+ * A refused row's 501 carries its own reason, so the unanswered-call recorder below
+ * guards it, not this text.
+ */
+const ERROR_STATE = /could not be read|did not load|Could not load/i;
 
 /**
  * Where an error state is the point of the page, not a failure: the States

@@ -2319,7 +2319,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
   elsewhere). The Automations page reads a fixed fortnight of automations
   and runs in every status. Every write on those pages, and every other route,
-  is refused with `501 NotInDemo`. `index.html` loads
+  is refused with `501 NotInDemo`, whose `message` is that row's own reason,
+  the sentence the visitor reads (`demo/refusals.ts`). `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
@@ -2362,7 +2363,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   projects, `router-notifications.test.ts` marks alerts read and reads
   both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
   lineup, `parity.test.ts` decides every route-table row once (answered or
-  `NotInDemo`), so a new row fails until someone decides, each `*-pages.test.ts`
+  `NotInDemo` with its reason), so a new row fails until someone decides, each `*-pages.test.ts`
   pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
