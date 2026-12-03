@@ -49,6 +49,9 @@ export const DEMO_REFUSED: Readonly<Record<string, string>> = {
   "POST /api/evals/set/calibrate": REAL_EVAL,
   "POST /api/evals/proposals/open-pr": GITHUB_WRITE,
   "POST /api/settings/project": CONFIG_PR,
+  "GET /api/pull": "A pull request's full view is read from GitHub on the machine, and the demo's pull requests are simulated.",
+  "GET /api/pull/diff": "A pull request's patch is read from GitHub on the machine, and the demo's pull requests have no code behind them.",
+  "GET /api/ticket": "A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated.",
   "GET /api/stream": "The live event stream comes from running loops; the demo's pages refresh from its simulated clock instead.",
   "GET /api/loops/<loop>/output":
     "The live log tail streams from a running process; the loop page's activity shows what it does.",

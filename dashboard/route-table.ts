@@ -443,6 +443,14 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // Read off the machine's GitHub CLI (agents-routes.ts LABELS_PATH), so it is
   // neither in the snapshot nor relayed.
   localOnly("project", "GET", "/api/labels"),
+  // One PR in full and its patch, for the side panel's PR tab
+  // (pull-detail-routes.ts): read with this machine's gh, on demand, and the
+  // patch is the project's code, so neither is collected nor relayed.
+  localOnly("project", "GET", "/api/pull"),
+  localOnly("project", "GET", "/api/pull/diff"),
+  // One ticket in full for its tab (ticket-detail-routes.ts), open or closed,
+  // read through the project's tracker with this machine's credentials.
+  localOnly("project", "GET", "/api/ticket"),
   // The unblocker chat (chat-routes.ts) runs claude sessions on the machine:
   // a session, its turns and its event stream exist only there, so none of
   // it is collected or relayed.

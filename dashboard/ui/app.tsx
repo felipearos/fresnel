@@ -150,7 +150,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
-import { openTab, PAGE_MIN_SIZE, PANEL_SIZE, type PanelTab } from "./side-panel-model";
+import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelTab } from "./side-panel-model";
 import {
   type Tone,
   toneOf,
@@ -2312,7 +2312,8 @@ function ProjectApp({
   // beside the sidebar: not on a phone, nor on a laptop with the sidebar open.
   const [inset, setInset] = useState<HTMLElement | null>(null);
   const fits = useFitsSplit(inset);
-  const panelShown = fits && screen.page !== "factory";
+  // Only the pages that draw tickets or PRs carry it (`PANEL_PAGES`).
+  const panelShown = fits && pageHasPanel(screen.page);
   const panelOpen = panel.open && panelShown;
   // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
   const openInPanel = useCallback((tab: PanelTab) => setPanel((current) => openTab(current, tab)), [setPanel]);

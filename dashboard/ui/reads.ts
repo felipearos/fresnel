@@ -15,6 +15,9 @@ import type {
   DashboardLoop,
   DashboardOverview,
   FrontierRead,
+  PullDetailView,
+  PullDiffView,
+  TicketDetailView,
   GithubReposView,
   ProjectSourcesView,
   GuideView,
@@ -110,6 +113,27 @@ export function loopPanelRead(project: string, loop: string): ReadTarget<Dashboa
 /** The project's full frontier (#67), with the tree and the PRs the overview leaves out: the backlog page's read. */
 export function frontierRead(project: string): ReadTarget<FrontierRead | null> {
   return polled(apiPath(project, "/api/frontier"));
+}
+
+/** How often an open PR tab re-reads its PR: each read is three `gh` calls. */
+export const PULL_POLL_MS = 30_000;
+
+/** One PR in full, for the side panel's PR tab, while that tab is shown. Local only. */
+export function pullRead(project: string, number: number): ReadTarget<PullDetailView> {
+  return { url: apiPath(project, `/api/pull?number=${number}`), intervalMs: PULL_POLL_MS };
+}
+
+/** How often an open ticket tab re-reads its ticket: one tracker call each. */
+export const TICKET_POLL_MS = 30_000;
+
+/** One ticket in full, open or closed, for the side panel's ticket tab, while that tab is shown. Local only. */
+export function ticketRead(project: string, number: number): ReadTarget<TicketDetailView> {
+  return { url: apiPath(project, `/api/ticket?number=${number}`), intervalMs: TICKET_POLL_MS };
+}
+
+/** One PR's patch, read when its Code tab opens and again only on Refresh. Local only. */
+export function pullDiffRead(project: string, number: number): ReadTarget<PullDiffView> {
+  return oneShot(apiPath(project, `/api/pull/diff?number=${number}`));
 }
 
 /** The floor's read of a project's full frontier (#67), at the floor's pace like `floorRead`. */

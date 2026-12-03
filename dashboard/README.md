@@ -15,7 +15,9 @@ outcome.
 
 Observation is **read-only by construction**. The guarantee is a closed list
 of declared surfaces — `COMMAND_SURFACE` (`adapter.ts`), `JAV_SURFACE`
-(`jav-adapter.ts`) and `INTAKE_SURFACE` (`intake-adapter.ts`) — pinned argv by
+(`jav-adapter.ts`), `INTAKE_SURFACE` (`intake-adapter.ts`) and
+`PULL_DETAIL_SURFACE` (`pull-detail-adapter.ts`, the side panel's PR tab) and
+`TICKET_DETAIL_SURFACE` (`ticket-detail-adapter.ts`, its ticket tab) — pinned argv by
 argv in `read-only.test.ts`, so a new surface fails the test by name. The
 runtime reads are `loop-state status --json`, `observe --json`, `claim-lease
 status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts list
@@ -1524,19 +1526,45 @@ them, and refuses the writes.
   or with `]`; `/` searches the list shown, Escape goes back from a ticket or
   PR to its list) lists the tracker's open tickets and these PRs, each opening
   as its own tab; it sits in a shadcn `Resizable` split that opens at 480px,
-  keeps between 360px and 70% of the width, and leaves the page at least 420px.
-  The panel and its toggle appear only where the page and the panel both fit
-  at their minimums beside the sidebar. The page still scrolls the window; the
+  keeps between 360px and 600px, and leaves the page at least 420px.
+  The panel and its toggle appear only on the pages that draw tickets or PRs
+  (`PANEL_PAGES` in `ui/side-panel-model.ts`: the agents, a loop's page, the
+  backlog, CI, notifications, ownership and reconciliation), and there only where the page
+  and the panel both fit at their minimums beside the sidebar. The page still scrolls the window; the
   panel sticks under the header. The PR list is capped at `gh`'s
   `OPEN_PULLS_LIMIT` (200), and says so when it is full. A PR
   is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
   Linear or Jira project the panel shows the two lists without linking them.
-  A PR's diff is not read yet: the PR tab links out to GitHub's Files view.
+  A PR's tab (`ui/pull-detail.tsx`, its own lazily loaded chunk) reads the
+  PR in full from `GET /api/pull?number=N` and has three tabs, as T3 Code's PR
+  panel does (T3's AI-written **Guide** tab is left out): **Summary** (checks, review decision, reviewers with their
+  verdicts, labels, assignees, mergeability, the tickets it closes, the
+  description, every check and every comment and review thread), **Timeline**
+  (commits, comments, reviews, labels, review requests, renames, force-pushes,
+  references, merge and close, oldest first) and **Code** (the patch from
+  `GET /api/pull/diff?number=N`, read only when that tab opens, file by file
+  with review threads on their lines). Both routes are local-only and served
+  by `pull-detail-routes.ts` over `pull-detail-adapter.ts`, whose
+  `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
+  `gh pr diff --color never`, and `gh api --method GET --paginate --slurp`
+  for the issue timeline and the review comments, each with the PR number
+  appended, run in the project's checkout. Each number is read at most every
+  10s; the open tab re-reads every 30s. A failed timeline or comments read
+  costs that part only, named on the Summary.
+  A ticket's tab reads the ticket in full from `GET /api/ticket?number=N`,
+  open or closed: its state (and how it closed), labels, assignees, author,
+  description, comments and the PRs tied to it (the open PRs that close it,
+  the backlog's newest PR for it, merged ones included, and any PR the
+  tracker links), each opening as a PR tab. The census still supplies the
+  open ticket's group, agent and why. The route is local-only, served by
+  `ticket-detail-routes.ts` over `ticket-detail-adapter.ts`, whose
+  `TICKET_DETAIL_SURFACE` is one read-only argv, `tracker/tracker.ts view
+  --json` with the number appended, so it works on GitHub, Linear, Jira and
+  local trackers alike.
   A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
   opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
   tracker's or GitHub's page, and a right click offers both with their keys.
-  A number the panel holds no row for (closed, merged) opens a tab that still
-  links out. Where the panel cannot show, the number is a plain link out.
+  A closed ticket or a merged PR opens a full tab too, read on demand. Where the panel cannot show, the number is a plain link out.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, in four groups:
