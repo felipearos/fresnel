@@ -94,14 +94,15 @@ const VIEW: ConnectorsView = {
     {
       id: "issue-tracker",
       title: "Issue tracker",
+      several: false,
       connectors: [
         connector("github-issues", "issue-tracker", { name: "GitHub issues", builtin: true, state: "connected", as: "acme-bot" }),
         connector("linear", "issue-tracker", { name: "Linear", detail: "not chosen: the project tracks issues on github" }),
       ],
     },
-    { id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", { name: "Sentry" })] },
-    { id: "deploys", title: "Deploys", connectors: [] },
-    { id: "ci", title: "CI", connectors: [connector("buildkite", "ci", { name: "Buildkite", state: "connected", as: "acme" })] },
+    { id: "errors", title: "Error monitoring", several: false, connectors: [connector("sentry", "errors", { name: "Sentry" })] },
+    { id: "deploys", title: "Deploys", several: false, connectors: [] },
+    { id: "ci", title: "CI", several: false, connectors: [connector("buildkite", "ci", { name: "Buildkite", state: "connected", as: "acme" })] },
   ],
 };
 
@@ -148,7 +149,7 @@ describe("app cards", () => {
   });
 
   it("offers Disconnect only on a connected storable Connector the sentinel reads", () => {
-    const sentry = (fields: Partial<ConnectorView>) => ({ ...VIEW, slots: [{ id: "errors", title: "Error monitoring", connectors: [connector("sentry", "errors", fields)] }] });
+    const sentry = (fields: Partial<ConnectorView>) => ({ ...VIEW, slots: [{ id: "errors", title: "Error monitoring", several: false, connectors: [connector("sentry", "errors", fields)] }] });
     expect(appCards(sentry({ state: "connected", as: "me", via: "sentinel" }))[0]!.disconnectable).toBe(true);
     // The verifier's token alone: Disconnect would switch off a sentinel not using Sentry.
     expect(appCards(sentry({ state: "connected", as: "me", via: "verifier" }))[0]!.disconnectable).toBe(false);
@@ -240,7 +241,7 @@ describe("the PostHog form (#163)", () => {
   it("disconnects a PostHog the sentinel reads, as Sentry", () => {
     const view = (fields: Partial<ConnectorView>): ConnectorsView => ({
       ...VIEW,
-      slots: [{ id: "error-monitoring", title: "Error monitoring", connectors: [connector("posthog", "error-monitoring", fields)] }],
+      slots: [{ id: "error-monitoring", title: "Error monitoring", several: false, connectors: [connector("posthog", "error-monitoring", fields)] }],
     });
     expect(appCards(view({ state: "connected", as: "project 4242", via: "sentinel" }))[0]!).toMatchObject({ action: "added", disconnectable: true });
     expect(appCards(view({ state: "not-connected", detail: "PostHog is configured but no token is stored" }))[0]!).toMatchObject({ action: "add", disconnectable: false });
@@ -326,7 +327,7 @@ describe("a connect while a sentinel PR is open", () => {
 
 describe("Linear, Jira and Doppler", () => {
   const card = (id: string, fields: Partial<ConnectorView>) =>
-    appCards({ ...VIEW, slots: [{ id: "issue-tracker", title: "Issue tracker", connectors: [connector(id, "issue-tracker", fields)] }] })[0]!;
+    appCards({ ...VIEW, slots: [{ id: "issue-tracker", title: "Issue tracker", several: false, connectors: [connector(id, "issue-tracker", fields)] }] })[0]!;
   const proposed: ProposeProjectResult = { outcome: "proposed", pr: PR, warnings: [] };
   const reused: ProposeProjectResult = { outcome: "reused", pr: PR, warnings: [] };
   const nothing: ProposeProjectResult = { outcome: "refused", why: "nothing to change: the config already says so" };
@@ -464,6 +465,7 @@ describe("switching between Linear and Jira", () => {
       {
         id: "issue-tracker",
         title: "Issue tracker",
+        several: false,
         connectors: [connector("linear", "issue-tracker", { name: "Linear", state: linear }), connector("jira", "issue-tracker", { name: "Jira", state: jira })],
       },
     ],
@@ -498,7 +500,7 @@ describe("switching between Linear and Jira", () => {
 });
 
 describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
-  const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "x", title: "X", connectors: [connector(id, "x", fields)] }] })[0]!;
+  const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "x", title: "X", several: false, connectors: [connector(id, "x", fields)] }] })[0]!;
   const notChosen = (why: string) => ({ state: "not-connected" as const, detail: `not chosen: ${why}` });
   const proposed: ProposeProjectResult = { outcome: "proposed", pr: PR, warnings: [] };
   const reused: ProposeProjectResult = { outcome: "reused", pr: PR, warnings: [] };

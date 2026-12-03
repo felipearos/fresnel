@@ -3416,15 +3416,38 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
  * The keys the dashboard's Connectors page may edit, and only through
  * `--set-connector` (`editConnectors`): which tracker the project reads its
  * issues from, which secrets manager injects its environment, whether the
- * Slack plugin is on (`slack`, a boolean that adds or removes "slack" in
- * `plugins`), whether a loop waits for Qodo's review (`qodo`, a boolean
- * written as the `qodo` block) and where the verifier learns a deploy landed
- * (`verifierDeploy`, written as `verifier.deploy`). Kept out of
+ * Slack and Discord plugins are on (`slack`, `discord`: booleans that add or
+ * remove that name in `plugins`), whether a loop waits for Qodo's review
+ * (`qodo`, a boolean written as the `qodo` block) and where the verifier
+ * learns a deploy landed (`verifierDeploy`, written as `verifier.deploy`). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo", "verifierDeploy"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "discord", "qodo", "verifierDeploy"];
+
+/**
+ * `config` with `plugin` added to (`on: true`, never twice) or removed from
+ * (`on: false`) its `plugins` list. A list left empty is dropped only when
+ * the file had no `plugins` key to begin with (`hadPlugins`), so a
+ * hand-written `[]` stays. Reads the list from `config`, not the original
+ * file, so a second switch in the same edit keeps the first one's change.
+ */
+function switchPlugin(config: Record<string, unknown>, hadPlugins: boolean, plugin: string, on: unknown): Record<string, unknown> {
+  if (typeof on !== "boolean") throw new ProjectConfigError(`'${plugin}' must be true or false; got ${JSON.stringify(on)}`);
+  // A malformed list is left as it is: the whole-file read refuses it in its
+  // own words rather than this edit silently rewriting it.
+  const plugins = Array.isArray(config.plugins) ? (config.plugins as unknown[]) : config.plugins === undefined ? [] : null;
+  if (plugins === null) return config;
+  const list = on
+    ? plugins.includes(plugin) ? plugins : [...plugins, plugin]
+    : plugins.filter((name) => name !== plugin);
+  if (list.length === 0 && !hadPlugins) {
+    const { plugins: _dropped, ...rest } = config;
+    return rest;
+  }
+  return { ...config, plugins: list };
+}
 
 /**
  * The config file with the `tracker` and/or `secrets` block set from
@@ -3437,7 +3460,8 @@ export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "sl
  * sees), and the old runner's keys the new one does not allow are dropped.
  * `slack: true` adds "slack" to `plugins` (creating the list, never twice);
  * `slack: false` removes it, and drops a list it leaves empty only when the
- * file had no `plugins` key to begin with, so a hand-written `[]` stays.
+ * file had no `plugins` key to begin with, so a hand-written `[]` stays;
+ * `discord` does the same for "discord", and both may be set at once.
  * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
  * since absent means on. Either refuses a value that is not a boolean.
  * `verifierDeploy` replaces `verifier.deploy` whole, every other `verifier`
@@ -3501,22 +3525,10 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     block.withhold = Array.isArray(existing.withhold) ? existing.withhold : [];
     next.secrets = block;
   }
-  if ("slack" in values) {
-    if (typeof values.slack !== "boolean") throw new ProjectConfigError(`'slack' must be true or false; got ${JSON.stringify(values.slack)}`);
-    // A malformed list is left as it is: the whole-file read below refuses it
-    // in its own words rather than this edit silently rewriting it.
-    const plugins = Array.isArray(raw.plugins) ? (raw.plugins as unknown[]) : raw.plugins === undefined ? [] : null;
-    if (plugins !== null) {
-      const list = values.slack
-        ? plugins.includes("slack") ? plugins : [...plugins, "slack"]
-        : plugins.filter((name) => name !== "slack");
-      if (list.length === 0 && !("plugins" in raw)) {
-        const { plugins: _dropped, ...rest } = next;
-        next = rest;
-      } else {
-        next.plugins = list;
-      }
-    }
+  // Slack and Discord switch the same way, each its own entry in `plugins`;
+  // both may be set in one edit (the chat Slot holds several, ADR 0001).
+  for (const plugin of ["slack", "discord"] as const) {
+    if (plugin in values) next = switchPlugin(next, "plugins" in raw, plugin, values[plugin]);
   }
   if ("qodo" in values) {
     if (typeof values.qodo !== "boolean") throw new ProjectConfigError(`'qodo' must be true or false; got ${JSON.stringify(values.qodo)}`);

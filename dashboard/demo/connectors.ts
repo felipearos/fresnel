@@ -76,6 +76,8 @@ export function demoConnectors(context: DemoPageContext): ConnectorsView {
   const slots: ConnectorSlotView[] = CATALOG.map(({ slot, title, connectors }) => ({
     id: slot,
     title,
+    // Only chat holds several Connectors at once (ADR 0001).
+    several: slot === "chat",
     connectors: connectors.map(([id, name, builtin]): ConnectorView => ({ id, slot, name, builtin, state: "not-connected", as: null, detail: "Not chosen for this project.", ...chosen[id] })),
   }));
   return { project: context.id, slots, problems };

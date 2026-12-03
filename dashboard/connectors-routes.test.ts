@@ -31,6 +31,7 @@ const REPORT = {
     {
       id: "tracker",
       title: "Tracker",
+      several: false,
       connectors: [
         {
           id: "github",
@@ -49,7 +50,15 @@ const REPORT = {
     {
       id: "errors",
       title: "Error monitoring",
+      // Not a boolean: reads as one at a time.
+      several: "yes",
       connectors: [{ id: "sentry", slot: "errors", name: "Sentry", builtin: false, state: "connected", as: "acme/web", detail: "", via: "sentinel" }],
+    },
+    {
+      id: "chat",
+      title: "Chat",
+      several: true,
+      connectors: [{ id: "discord", slot: "chat", name: "Discord", builtin: false, state: "connected", as: "acme-hook", detail: "" }],
     },
   ],
   problems: ["the dotenv file is missing"],
@@ -105,6 +114,7 @@ describe("GET /api/connectors", () => {
         {
           id: "tracker",
           title: "Tracker",
+          several: false,
           connectors: [
             { id: "github", slot: "tracker", name: "GitHub Issues", builtin: true, state: "connected", as: "acme-bot", detail: "gh is signed in" },
             // A state the page does not know is one it cannot vouch for.
@@ -114,8 +124,16 @@ describe("GET /api/connectors", () => {
         {
           id: "errors",
           title: "Error monitoring",
+          several: false,
           // Which role's token connects it reaches the page: Disconnect is offered on the sentinel's alone (#160).
           connectors: [{ id: "sentry", slot: "errors", name: "Sentry", builtin: false, state: "connected", as: "acme/web", detail: "", via: "sentinel" }],
+        },
+        {
+          // Chat holds several (Slack and Discord together, ADR 0001); the flag reaches the page.
+          id: "chat",
+          title: "Chat",
+          several: true,
+          connectors: [{ id: "discord", slot: "chat", name: "Discord", builtin: false, state: "connected", as: "acme-hook", detail: "" }],
         },
       ],
       problems: ["the dotenv file is missing"],
@@ -285,6 +303,16 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     expect(await response.text()).not.toContain(TOKEN);
     await handler(post("test", { connector: "netlify", token: TOKEN, site: "  " }));
     expect(JSON.parse(recorder.calls[1]!.invocation.input!)).toEqual({ token: TOKEN });
+  });
+
+  it("passes Discord's webhook URL as its only field, on stdin and never argv (#165)", async () => {
+    const WEBHOOK = `https://discord.com/api/webhooks/123456789012345678/${"a".repeat(68)}`;
+    const { recorder, handler } = serve(ok({ saved: true, as: "acme-hook", configured: true, message: "saved" }));
+    const response = await handler(post("save", { connector: "discord", token: ` ${WEBHOOK} ` }));
+    expect(response.status).toBe(200);
+    expect(JSON.parse(recorder.calls[0]!.invocation.input!)).toEqual({ token: WEBHOOK });
+    expect(recorder.calls[0]!.invocation.args).toContain("discord");
+    expect(recorder.calls[0]!.invocation.args.join(" ")).not.toContain(WEBHOOK);
   });
 
   it("redacts the retry token a report echoes back, as it does the token (#162)", async () => {
