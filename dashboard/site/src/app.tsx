@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  BookOpen,
   Bug,
   CircleCheck,
   CircleDot,
@@ -7,7 +8,6 @@ import {
   GitPullRequest,
   Inbox,
   ListChecks,
-  Menu,
   ShieldCheck,
   Tag,
   Workflow,
@@ -16,26 +16,13 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Agents } from "./agents";
+import { DEMO_URL, DOCS_URL, Footer, GitHubIcon, Nav, REPO_URL } from "./chrome";
 import { FeaturesGrid } from "./features";
 import { Flow } from "./flow";
 import { HEADLINES, NumbersGrid } from "./numbers";
 import { Review } from "./review";
 import { JUDGMENT_VIGNETTES, LineupVignette, STEP_VIGNETTES, VIGNETTES } from "./vignettes";
-
-/** The playable demo: a separate deployment, so the landing page can stay static. */
-const DEMO_URL = "https://fresnel-demo.vercel.app";
-const REPO_URL = "https://github.com/felipearos/fresnel";
-
-/** GitHub's mark (Octicons `mark-github`, MIT); lucide ships no brand icons. */
-function GitHubIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-    </svg>
-  );
-}
 
 export function App() {
   return (
@@ -57,89 +44,6 @@ export function App() {
       </main>
       <Footer />
     </div>
-  );
-}
-
-function Logo() {
-  return (
-    <a href="/" className="flex items-center text-[15px] font-medium tracking-tight text-foreground">
-      Fresnel
-    </a>
-  );
-}
-
-const NAV_LINKS = [
-  { label: "Crew", href: "#crew" },
-  { label: "How it ships", href: "#pipeline" },
-  { label: "Features", href: "#features" },
-  { label: "Numbers", href: "#numbers" },
-  { label: "Runners", href: "#runners" },
-  { label: "GitHub", href: REPO_URL },
-];
-
-function MobileMenu() {
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Open menu">
-          <Menu className="size-4" />
-        </Button>
-      </SheetTrigger>
-      <SheetContent side="top" className="px-4 pt-3 pb-5">
-        <SheetTitle className="flex h-8 items-center gap-2 text-[15px] font-medium tracking-tight">
-          Fresnel
-        </SheetTitle>
-        <SheetDescription className="sr-only">Sections of this page, the demo and the source.</SheetDescription>
-        <nav className="mt-4 flex flex-col">
-          {NAV_LINKS.map(({ label, href }) => (
-            <SheetClose asChild key={label}>
-              <a
-                href={href}
-                className="flex h-12 items-center justify-between border-b border-border/60 text-[17px] tracking-tight text-foreground"
-              >
-                {label}
-                <ArrowRight className="size-4 text-muted-foreground" />
-              </a>
-            </SheetClose>
-          ))}
-        </nav>
-        <Button asChild size="lg" className="mt-5 w-full">
-          <a href={DEMO_URL}>
-            Try the demo <ArrowRight className="size-4" />
-          </a>
-        </Button>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-function Nav() {
-  return (
-    <header className="sticky top-0 z-40 border-b border-border/60 bg-background/70 backdrop-blur-xl">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <div className="flex items-center gap-8">
-          <Logo />
-          <nav className="hidden items-center gap-6 text-[13px] text-muted-foreground md:flex">
-            {NAV_LINKS.filter(({ href }) => href !== REPO_URL).map(({ label, href }) => (
-              <a key={label} className="transition-colors hover:text-foreground" href={href}>
-                {label}
-              </a>
-            ))}
-          </nav>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <a href={REPO_URL}>
-              <GitHubIcon className="size-4" /> GitHub
-            </a>
-          </Button>
-          <Button asChild size="sm">
-            <a href={DEMO_URL}>Open demo</a>
-          </Button>
-          <MobileMenu />
-        </div>
-      </div>
-    </header>
   );
 }
 
@@ -518,79 +422,12 @@ function Cta() {
             </a>
           </Button>
           <Button asChild size="lg" variant="secondary">
-            <a href={REPO_URL}>
-              <GitHubIcon className="size-4" /> GitHub
+            <a href={DOCS_URL}>
+              <BookOpen className="size-4" /> Install it
             </a>
           </Button>
         </div>
       </div>
     </section>
-  );
-}
-
-const FOOTER = [
-  {
-    title: "Product",
-    links: [
-      { label: "Playable demo", href: DEMO_URL },
-      { label: "The factory view", href: `${DEMO_URL}/factory` },
-      { label: "A backlog in motion", href: `${DEMO_URL}/p/acme-shop/backlog` },
-    ],
-  },
-  {
-    title: "On this page",
-    links: [
-      { label: "The crew", href: "#crew" },
-      { label: "How a ticket ships", href: "#pipeline" },
-      { label: "Where judgment stays", href: "#judgment" },
-      { label: "In production", href: "#numbers" },
-      { label: "Runners and trackers", href: "#runners" },
-    ],
-  },
-  {
-    title: "Source",
-    links: [
-      { label: "GitHub", href: REPO_URL },
-      { label: "Operations manual", href: `${REPO_URL}/blob/main/docs/operations.md` },
-      { label: "Adding an agent", href: `${REPO_URL}/blob/main/docs/adding-an-agent.md` },
-      { label: "MIT license", href: `${REPO_URL}/blob/main/LICENSE` },
-    ],
-  },
-];
-
-function Footer() {
-  return (
-    <footer className="border-t border-border/60">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 md:grid-cols-[1.4fr_repeat(3,1fr)]">
-        <div>
-          <Logo />
-          <p className="mt-4 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
-            A software factory. Named after the lens that lets a lighthouse be seen for miles.
-          </p>
-        </div>
-        <div className="col-span-1 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 md:col-span-3">
-          {FOOTER.map(({ title, links }) => (
-            <nav key={title} aria-label={title}>
-              <h3 className="text-[13px] font-medium text-foreground">{title}</h3>
-              <ul className="mt-4 flex flex-col gap-2.5 text-[13px] text-muted-foreground">
-                {links.map(({ label, href }) => (
-                  <li key={label}>
-                    <a className="transition-colors hover:text-foreground" href={href}>
-                      {label}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-          ))}
-        </div>
-      </div>
-      <div className="border-t border-border/60">
-        <div className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-6 text-[12px] text-muted-foreground sm:flex-row sm:justify-between sm:px-6">
-          <span>Figures are a snapshot taken on {HEADLINES.asOf}.</span>
-          <span>Open source under the MIT license.</span>
-        </div>
-      </div>
-    </footer>
   );
 }

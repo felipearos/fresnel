@@ -5,7 +5,7 @@ its own. It takes a ticket, builds it, reviews it, gets it through CI and code
 review, and merges it. You decide what is worth building; the factory does the
 rest. Named after the Fresnel lens, which lets a lighthouse be seen for miles.
 
-**Website:** <https://fresnel-factory.vercel.app> · **Live demo:** <https://fresnel-demo.vercel.app>
+**Website:** <https://fresnel-factory.vercel.app> · **Install guide:** <https://fresnel-factory.vercel.app/docs> · **Live demo:** <https://fresnel-demo.vercel.app>
 (a simulated factory in your browser, nothing to install)
 
 **Qodo Hackathon 2026:** this repository is my entry in [Build a Software Factory in 30 Days](https://github.com/qodo-hackathon/software-factory-hackathon). Every daily submission is linked [below](#qodo-hackathon-2026).
