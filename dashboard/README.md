@@ -669,6 +669,20 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `.ralph/config.json` for a loop to read, may switch it: its save passes
   `connect-save --replace`, and Disconnect removes the credential there.
 
+  The modal's Custom section holds **Create with agent** (#167): an app name
+  and a Slot open the chat sheet as a fresh session, `POST /api/chat`
+  `{ create: { app, slot } }`. The server makes a new worktree of the harness
+  on branch `connector/<slug>-<id>` from `origin/main`, outside the checkout
+  the loops and the dashboard run from, and seeds the first turn with
+  `chat-connector-seed.ts`'s prompt for that Slot. Its turns run on the
+  lineup's default orchestrator model with a loop orchestrator's own flags and
+  rails (`runners/claude-orchestrator-settings.json`, `--strict-mcp-config`),
+  so the agent can commit, push and open the PR against the harness; nothing
+  it writes is active until that PR merges and the harness is deployed. Such a
+  chat has no loop: `/mode`, `/stop-and-fix` and `/handback` answer 409
+  `CreateChat`. The worktree stays after the chat ends, since its branch is
+  the agent's work; remove it with `git worktree remove` once the PR is in.
+
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
   (at most `AUTOMATION_RUNS_LISTED`), and whether the systemd user timer that
@@ -2081,6 +2095,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   are the Ask-mode rails.
 - `chat-seed.ts` — the first turn's evidence preamble: pure text in, text out.
   It reads nothing and redacts nothing; `chat.ts` does both.
+- `chat-connector-seed.ts` — the Create with agent chat's first turn (#167):
+  per Slot, the interface a Custom connector implements, its contract tests,
+  an example to copy and ADR 0001, and the ask to open a PR. Pure; its Slot
+  ids are a copy of `connectors/catalog.ts`'s, kept equal by its test.
+- `connector-chat-adapter.ts` — what a Create with agent chat needs outside
+  the dashboard, through the executor: `git worktree add -b
+  connector/<slug>-<id> <dir> origin/main` on the harness checkout (under
+  `~/.local/share/ralph/connector-worktrees/`), and the lineup's default
+  orchestrator from `models/models.ts --json`.
 - `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
   and `chat-handback-adapter.ts`, which is the one module naming its `gh`
   writes, the journal publisher and the draft it writes for it.
