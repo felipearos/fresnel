@@ -21,6 +21,8 @@ import {
   ticketAsks,
   type Sample,
   tracks,
+  chipTrail,
+  TRAIL_STEPS,
 } from "./factory-views-model";
 import type { ProjectRead } from "./factory-model";
 
@@ -353,5 +355,69 @@ describe("the timeline", () => {
       ["review", 8, 7],
       ["review", 1, 0],
     ]);
+  });
+});
+
+describe("a chip's trail", () => {
+  const NOW_MS = Date.parse("2026-12-03T16:00:00.000Z");
+  const red = (endedAt: string) => ({ pr: 90, mode: "ci" as const, outcome: "red", endedAt, seconds: 300, failed: ["buildkite/acme"], failedUrl: "https://ci.example/builds/1" });
+
+  it("counts iterations and bounces, totals the waits, and lists both in the order they started", () => {
+    const trail = chipTrail(
+      {
+        issue: 42,
+        claimedAt: "2026-12-03T13:00:00.000Z",
+        iterations: [
+          { loop: "remo", iteration: 1, startedAt: "2026-12-03T13:00:00.000Z", endedAt: "2026-12-03T14:00:00.000Z", outcome: "RETRY_LATER" },
+          { loop: "remo", iteration: 2, startedAt: "2026-12-03T15:00:00.000Z", endedAt: null, outcome: null },
+        ],
+        waits: [red("2026-12-03T13:40:00.000Z"), { ...red("2026-12-03T15:30:00.000Z"), mode: "merge", outcome: "merged", failed: [], failedUrl: null }],
+        bounces: 1,
+      },
+      NOW_MS,
+    );
+    expect(trail).toMatchObject({ iterations: 2, bounces: 1, ms: 3 * 3_600_000, ciMs: 300_000, queueMs: 300_000, earlier: 0 });
+    // The only CI wait went red, so its build is one right click away.
+    expect(trail.failedBuild).toBe("https://ci.example/builds/1");
+    expect(trail.steps.map((step) => [step.kind, step.n, step.label, step.tone, step.live])).toEqual([
+      ["iteration", 1, "remo · retry later", "bad", false],
+      ["ci", null, "CI red · buildkite/acme", "bad", false],
+      ["iteration", 2, "remo", "muted", true],
+      ["merge", null, "merge queue merged", "good", false],
+    ]);
+    expect(trail.steps[2]!.ms).toBe(3_600_000);
+  });
+
+  it("draws only the newest unended iteration as running", () => {
+    const start = (at: string) => ({ loop: "ralph", iteration: 1, startedAt: at, endedAt: null, outcome: null });
+    const trail = chipTrail(
+      { issue: 7, claimedAt: null, iterations: [start("2026-12-03T12:00:00.000Z"), start("2026-12-03T14:00:00.000Z")], waits: [], bounces: 0 },
+      NOW_MS,
+    );
+    expect(trail.steps.map((step) => [step.label, step.live, step.ms])).toEqual([
+      ["ralph · no end recorded", false, 2 * 3_600_000],
+      ["ralph", true, 2 * 3_600_000],
+    ]);
+  });
+
+  it("keeps the newest steps and says how many came before", () => {
+    const waits = Array.from({ length: TRAIL_STEPS + 3 }, (_, index) => red(new Date(Date.parse("2026-12-03T10:00:00.000Z") + index * 600_000).toISOString()));
+    const trail = chipTrail({ issue: 42, claimedAt: null, iterations: [], waits, bounces: waits.length }, NOW_MS);
+    expect(trail.steps).toHaveLength(TRAIL_STEPS);
+    expect(trail.earlier).toBe(3);
+    expect(chipTrail({ issue: 42, claimedAt: null, iterations: [], waits: [...waits, { ...waits[0]!, outcome: "green", endedAt: "2026-12-03T15:59:00.000Z", failedUrl: null }], bounces: 0 }, NOW_MS).failedBuild).toBeNull();
+    // No claim on record: the time on the ticket runs from the first step.
+    expect(trail.ms).toBe(NOW_MS - (Date.parse("2026-12-03T10:00:00.000Z") - 300_000));
+  });
+
+  it("rides the in-flight chips, not the queued or shipped ones", () => {
+    const view = frontier({ inFlight: [inFlight(42, null)], tree: roots(node(42, "in-flight"), node(43, "ready")) });
+    const full = fullDashboard([], view);
+    full.frontier = { ...full.frontier!, trails: [{ issue: 42, claimedAt: null, iterations: [], waits: [red("2026-12-03T15:00:00.000Z")], bounces: 1 }] };
+    const [row] = pipeline([{ id: "acme", dashboard: overviewOf(full), frontier: full.frontier }], NOW_MS);
+    expect(row!.columns.coding[0]!.trail).toMatchObject({ bounces: 1 });
+    expect(row!.columns.queued[0]!.trail).toBeNull();
+    // The overview never carries the trails: only the floor's full frontier read does.
+    expect(overviewOf(full).frontier).not.toHaveProperty("trails");
   });
 });

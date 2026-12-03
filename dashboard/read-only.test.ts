@@ -94,7 +94,19 @@ const ALLOWED: Record<string, string[]> = {
   // `./ci-health` is the ci-doctor's store, read off the checkout's own `.git`
   // with `node:fs` alone — no subprocess, no ralph module. Its own entry below
   // pins that. `./issue-list-cache` is pure: its own entry pins it imports nothing.
-  "adapter.ts": ["node:fs", "node:path", "./ci-health", "./cli-read", "./contracts", "./executor", "./issue-list-cache", "./learnings"],
+  // `./ticket-trails` reads the speed ledger and the same wait results, with
+  // `node:fs` alone; its own entry pins it.
+  "adapter.ts": [
+    "node:fs",
+    "node:path",
+    "./ci-health",
+    "./cli-read",
+    "./contracts",
+    "./executor",
+    "./issue-list-cache",
+    "./learnings",
+    "./ticket-trails",
+  ],
   // The open-issue list cache: a clock and promises, no process, no module.
   "issue-list-cache.ts": [],
   // The CLI read module: it spawns nothing itself, only through the executor
@@ -259,6 +271,12 @@ const ALLOWED: Record<string, string[]> = {
   // imports nothing but the contracts, so a bundle for the visitor's browser
   // can build the same picture without a filesystem.
   "ci-health-fold.ts": ["./contracts"],
+  // Each in-flight ticket's iterations and PR waits for the pipeline's chips:
+  // the speed ledger in the git common directory (`loop/speed.ts` writes it)
+  // and the wait results under each worktree's `.ralph/logs`, read with
+  // `node:fs` alone. The common directory comes from `./ci-health`, which
+  // resolves it without a process.
+  "ticket-trails.ts": ["node:fs", "node:path", "./ci-health", "./ci-health-fold", "./contracts"],
   // Project health: a pure fold over reads it is handed (the adapter's local
   // read and `controls status`). No subprocess, no filesystem, no `gh`.
   "health.ts": ["./contracts", "./control-adapter"],
@@ -980,6 +998,14 @@ describe("the adapter's command surface is read-only", () => {
     // worktree's `.ralph/logs`.
     const text = source("ci-health.ts");
     expect(text).toMatch(/^import \{ readFileSync, readdirSync, statSync \} from "node:fs";$/m);
+    expect(text.match(/from "node:fs"/g) ?? []).toHaveLength(1);
+  });
+
+  it("reads the speed ledger and the wait results and never writes them", () => {
+    // The ledger is every loop's append-only record and the wait results are
+    // the supervisor's; the same three read symbols as `ci-health.ts` above.
+    const text = source("ticket-trails.ts");
+    expect(text).toMatch(/^import \{ readdirSync, readFileSync, statSync \} from "node:fs";$/m);
     expect(text.match(/from "node:fs"/g) ?? []).toHaveLength(1);
   });
 

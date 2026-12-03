@@ -33,6 +33,8 @@ import {
   type CiHealthStore,
   type Revert,
 } from "../ci-doctor/store";
+import { SPEED_KINDS } from "../loop/speed";
+import { SPEED_RELATIVE_PATH } from "./ticket-trails";
 import {
   AUTOMATION_LOOP_OPS as HARNESS_AUTOMATION_LOOP_OPS,
   AUTOMATION_RUN_STATUSES as HARNESS_AUTOMATION_RUN_STATUSES,
@@ -215,6 +217,18 @@ describe("the dashboard's copies of the harness enumerations", () => {
     // is normalised rather than literal — otherwise this would fail on a
     // platform where the two agree perfectly well.
     expect(CONTRACT_STORE_PATH.split(sep).join("/")).toBe(HARNESS_STORE_PATH);
+  });
+
+  it("reads the speed ledger where the loops write it, by the kinds they record", () => {
+    // `speedDir` resolves the common directory with `git rev-parse`, which this
+    // suite does not spawn, so the join it makes is read off its source.
+    const harness = readFileSync(join(import.meta.dirname, "..", "loop", "speed.ts"), "utf8");
+    const [, ...parts] = SPEED_RELATIVE_PATH.split(sep);
+    expect(harness).toContain(`join(common, "ralph", ${parts.map((part) => `"${part}"`).join(", ")})`);
+    // The trail starts at a claim, resets on a release or a merge, and pairs an
+    // iteration's start with its end: a kind renamed there is a trail that
+    // silently never starts or never ends.
+    for (const kind of ["claimed", "released", "merged", "iteration-start", "iteration-end"]) expect(SPEED_KINDS).toContain(kind);
   });
 
   it("reads the store version the harness writes, so a bump cannot silently empty the panel", () => {
