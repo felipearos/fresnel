@@ -1548,8 +1548,8 @@ them, and refuses the writes.
   `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
   `gh pr diff --color never`, and `gh api --method GET --paginate --slurp`
   for the issue timeline and the review comments, each with the PR number
-  appended, run in the project's checkout. Each number is read at most every
-  10s; the open tab re-reads every 30s. A failed timeline or comments read
+  appended, run in the project's checkout. Reads of one number in flight are
+  shared and an answer is reused for 3s; the open tab re-reads every 30s. A failed timeline or comments read
   costs that part only, named on the Summary.
   A ticket's tab reads the ticket in full from `GET /api/ticket?number=N`,
   open or closed: its state (and how it closed), labels, assignees, author,

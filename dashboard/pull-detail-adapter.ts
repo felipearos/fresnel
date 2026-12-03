@@ -243,6 +243,7 @@ const EVENT_KINDS: Record<string, PullEventKind> = {
   closed: "closed",
   reopened: "reopened",
   head_ref_deleted: "head-deleted",
+  review_dismissed: "review-dismissed",
   base_ref_changed: "base-changed",
 };
 
@@ -423,6 +424,8 @@ export function keyedCache<T>(
     if (out !== undefined) return out;
     const mine = read(key)
       .then((value) => {
+        // Expired answers are dropped as new ones land, so the map never holds dead weight for long.
+        for (const [held, entry] of done) if (options.now() - entry.at >= options.ttlMs) done.delete(held);
         if (options.keep(value)) {
           done.delete(key);
           done.set(key, { at: options.now(), value });
@@ -450,11 +453,13 @@ export function createPullDetailAdapter(options: {
   const exec = guarded(options.exec ?? createProcessExecutor({ timeoutMs: options.timeoutMs ?? 30_000 }));
   const env = options.env ?? (process.env as Env);
   const now = options.now ?? Date.now;
-  const ttlMs = options.ttlMs ?? 10_000;
+  // Short: it only joins tabs and polls that ask at once, so Refresh is never far behind.
+  const ttlMs = options.ttlMs ?? 3_000;
   const run = (command: string, args: string[]): Promise<ExecResult> => exec({ command, args, cwd: options.root, env });
 
   const views = keyedCache((number: number) => readView(number), { ttlMs, now, keep: (answer) => "number" in answer });
-  const diffs = keyedCache((number: number) => readDiff(number), { ttlMs, now, keep: (answer) => answer.problem === null });
+  // Patches are big: only the few last opened are held.
+  const diffs = keyedCache((number: number) => readDiff(number), { ttlMs, now, keep: (answer) => answer.problem === null, limit: 8 });
 
   const readView = async (number: number): Promise<PullDetailView | { problem: string }> => {
     const { view, timeline, reviewComments } = PULL_DETAIL_SURFACE;
@@ -478,12 +483,17 @@ export function createPullDetailAdapter(options: {
   const readDiff = async (number: number): Promise<PullDiffView> => {
     const { diff } = PULL_DETAIL_SURFACE;
     const result = await run(diff.command, [...diff.args, String(number)]);
-    if (result.status !== 0) return { number, diff: "", truncated: false, problem: firstLine(result, "gh pr diff") };
+    if (result.status !== 0) {
+      // Past the executor's buffer the patch never reaches the cut below; say so, not the node error.
+      if (/maxBuffer/i.test(result.stderr)) return { number, diff: "", truncated: true, problem: null };
+      return { number, diff: "", truncated: false, problem: firstLine(result, "gh pr diff") };
+    }
     if (result.stdout.length <= PULL_DIFF_LIMIT) return { number, diff: result.stdout, truncated: false, problem: null };
     // Cut at the last file that fits whole, so no file is drawn half-read as if complete.
     const head = result.stdout.slice(0, PULL_DIFF_LIMIT);
     const lastFile = head.lastIndexOf("\ndiff --git ");
-    return { number, diff: lastFile > 0 ? head.slice(0, lastFile + 1) : head, truncated: true, problem: null };
+    // A first file too big to fit leaves nothing whole to draw; the tab says so and links out.
+    return { number, diff: lastFile > 0 ? head.slice(0, lastFile + 1) : "", truncated: true, problem: null };
   };
 
   return { view: views, diff: diffs };

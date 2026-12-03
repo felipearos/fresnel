@@ -81,7 +81,7 @@ export function createTicketDetailAdapter(options: {
   const exec = guarded(options.exec ?? createProcessExecutor({ timeoutMs: options.timeoutMs ?? 30_000 }));
   const env: Env = { ...(options.env ?? (process.env as Env)), RALPH_PROJECT: options.project.root, RALPH_PROJECT_ID: options.project.id };
   const now = options.now ?? Date.now;
-  const ttlMs = options.ttlMs ?? 10_000;
+  const ttlMs = options.ttlMs ?? 3_000;
 
   const read = async (number: number): Promise<TicketDetailView | { problem: string }> => {
     const { view } = TICKET_DETAIL_SURFACE;

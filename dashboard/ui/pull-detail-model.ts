@@ -40,7 +40,35 @@ export interface DiffFile {
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
 
-const unquote = (path: string): string => path.replace(/^"(.*)"$/, "$1");
+/**
+ * A path as git writes it: plain, or quoted with C-style escapes when it holds
+ * a quote, a control character or (with the default `core.quotePath`) any
+ * non-ASCII byte, as octal: `"caf\303\251.ts"` is `café.ts`.
+ */
+export function unquote(path: string): string {
+  const match = /^"(.*)"$/.exec(path);
+  if (match === null) return path;
+  const bytes: number[] = [];
+  const body = match[1]!;
+  const NAMED: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+  for (let at = 0; at < body.length; at++) {
+    const char = body[at]!;
+    if (char !== "\\") {
+      bytes.push(...new TextEncoder().encode(char));
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(body.slice(at + 1));
+    if (octal !== null) {
+      bytes.push(parseInt(octal[0], 8));
+      at += 3;
+    } else {
+      const next = body[at + 1] ?? "";
+      bytes.push(NAMED[next] ?? next.charCodeAt(0));
+      at += 1;
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
 const strip = (path: string): string => unquote(path).replace(/^[ab]\//, "");
 
 /** A `git diff` / `gh pr diff` patch as files, in patch order. Anything it cannot place is skipped, never thrown. */
@@ -52,7 +80,7 @@ export function parseDiff(patch: string): DiffFile[] {
   let newLine = 0;
   for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      const match = /^diff --git (\S+|"[^"]+") (\S+|"[^"]+")$/.exec(line);
+      const match = /^diff --git (\S+|"(?:[^"\\]|\\.)+") (\S+|"(?:[^"\\]|\\.)+")$/.exec(line);
       const path = match ? strip(match[2]!) : line.slice("diff --git ".length);
       file = { path, from: null, status: "modified", binary: false, additions: 0, deletions: 0, hunks: [] };
       files.push(file);
@@ -65,8 +93,8 @@ export function parseDiff(patch: string): DiffFile[] {
       else if (line.startsWith("deleted file mode")) file.status = "deleted";
       else if (line.startsWith("rename from ")) {
         file.status = "renamed";
-        file.from = line.slice("rename from ".length);
-      } else if (line.startsWith("rename to ")) file.path = line.slice("rename to ".length);
+        file.from = unquote(line.slice("rename from ".length));
+      } else if (line.startsWith("rename to ")) file.path = unquote(line.slice("rename to ".length));
       else if (line.startsWith("Binary files ")) file.binary = true;
       else if (line.startsWith("--- ") && file.status === "deleted") file.path = strip(line.slice(4));
     }

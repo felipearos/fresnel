@@ -1176,6 +1176,7 @@ export type PullEventKind =
   | "closed"
   | "reopened"
   | "head-deleted"
+  | "review-dismissed"
   | "base-changed";
 
 export interface PullEventView {

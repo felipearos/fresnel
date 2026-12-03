@@ -232,7 +232,20 @@ export function SidePanel({
 
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} />;
-  else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
+  // A PR tab reads its PR on its own: a failed or slow project read costs it only the list row.
+  else if (tab.kind === "pull") {
+    body = (
+      <PullDetailPanel
+        key={tab.number}
+        project={project}
+        number={tab.number}
+        row={pulls?.find((row) => row.number === tab.number) ?? null}
+        repoUrl={repoUrl}
+        linked={linked}
+        open={open}
+      />
+    );
+  } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
   else if (frontier.state === "loading" || tracker === "loading") body = <ListSkeleton />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
   else if (tab.kind === "pulls") body = <PullList pulls={pulls} problem={data?.pullsProblem ?? null} tickets={tickets} linked={linked} open={open} />;
@@ -246,18 +259,6 @@ export function SidePanel({
         repoUrl={repoUrl}
         pulls={linked ? pulls : null}
         status={linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null}
-        open={open}
-      />
-    );
-  } else {
-    body = (
-      <PullDetailPanel
-        key={tab.number}
-        project={project}
-        number={tab.number}
-        row={pulls?.find((row) => row.number === tab.number) ?? null}
-        repoUrl={repoUrl}
-        linked={linked}
         open={open}
       />
     );

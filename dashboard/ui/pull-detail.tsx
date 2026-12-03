@@ -657,6 +657,7 @@ const EVENT_LOOK: Record<PullEventView["kind"], { icon: LucideIcon; tone?: strin
   closed: { icon: GitPullRequestClosed, tone: "text-status-bad" },
   reopened: { icon: GitPullRequestArrow, tone: "text-status-good" },
   "head-deleted": { icon: GitBranch },
+  "review-dismissed": { icon: CircleMinus },
   "base-changed": { icon: GitBranch },
 };
 
@@ -817,6 +818,9 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
     case "reopened":
       line = <>{who} reopened it</>;
       break;
+    case "review-dismissed":
+      line = <>{who} dismissed a review</>;
+      break;
     case "head-deleted":
       line = <>{who} deleted the branch</>;
       break;
@@ -860,6 +864,7 @@ function Code({ project, number, threads, active }: { project: string; number: n
   }
   if (files === null) return <BodySkeleton />;
   if (patch?.problem) return <Quiet>The patch could not be read: {patch.problem}</Quiet>;
+  if (files.length === 0 && patch?.truncated) return <Quiet>The patch is too large to show here. Open the PR's files on GitHub.</Quiet>;
   if (files.length === 0) return <Quiet>No changes.</Quiet>;
   const isFolded = (file: DiffFile) => folded[file.path] ?? (file.binary || file.additions + file.deletions > OPEN_LINES);
   const allOpen = files.every((file) => !isFolded(file));
@@ -1037,6 +1042,8 @@ export function TicketDetailPanel({
   const now = useNow();
   const detail = read.state === "loading" ? null : read.data;
   const busy = read.state === "loading";
+  // Skeletons only while the first read is out; a failed one says so above and leaves these empty.
+  const pending = read.state === "loading";
   const href = detail?.url ?? issueHref(repoUrl, number);
   const title = detail?.title ?? row?.title ?? null;
 
@@ -1112,6 +1119,12 @@ export function TicketDetailPanel({
           <Unread status={read.status} message={read.message} href={href} />
         ) : (
           <>
+            {read.state === "error" && detail === null && (
+              <div className="mx-4 mb-3 flex gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">
+                <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-status-warn" aria-hidden />
+                <p>{read.status === 403 ? "A ticket's details are read on the machine's own dashboard." : `The ticket's details could not be read: ${read.message}`}</p>
+              </div>
+            )}
             <div className="space-y-0.5 border-t px-4 py-3">
               {row && (
                 <MetaRow icon={Bot} label="Agent">
@@ -1130,7 +1143,7 @@ export function TicketDetailPanel({
               )}
               <MetaRow icon={Tag} label="Labels">
                 {detail === null ? (
-                  <Skeleton className="h-4 w-24 rounded-md" />
+                  pending ? <Skeleton className="h-4 w-24 rounded-md" /> : <None>Unknown</None>
                 ) : detail.labels.length === 0 ? (
                   <None />
                 ) : (
@@ -1143,7 +1156,7 @@ export function TicketDetailPanel({
               </MetaRow>
               <MetaRow icon={UserRound} label="Assignees">
                 {detail === null ? (
-                  <Skeleton className="h-4 w-20 rounded-md" />
+                  pending ? <Skeleton className="h-4 w-20 rounded-md" /> : <None>Unknown</None>
                 ) : detail.assignees.length === 0 ? (
                   <None />
                 ) : (
@@ -1164,7 +1177,7 @@ export function TicketDetailPanel({
             </SectionBlock>
             <SectionBlock title="Description">
               {detail === null ? (
-                <BodySkeleton />
+                pending ? <BodySkeleton /> : <p className="text-xs text-muted-foreground">Not read.</p>
               ) : detail.body.trim() === "" ? (
                 <p className="text-xs text-muted-foreground">No description.</p>
               ) : (
@@ -1173,7 +1186,7 @@ export function TicketDetailPanel({
             </SectionBlock>
             <SectionBlock title="Comments" count={detail?.comments.length}>
               {detail === null ? (
-                <BodySkeleton />
+                pending ? <BodySkeleton /> : <p className="text-xs text-muted-foreground">Not read.</p>
               ) : detail.comments.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No comments yet.</p>
               ) : (

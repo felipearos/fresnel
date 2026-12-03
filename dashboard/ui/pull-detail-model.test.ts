@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PullThreadView } from "../contracts";
-import { checkDuration, checksLine, displayLogin, foldsAt, labelStyle, parseDiff, pullNumbersOf, splitPath, tallyChecks, threadsByLine } from "./pull-detail-model";
+import { checkDuration, checksLine, displayLogin, foldsAt, labelStyle, parseDiff, pullNumbersOf, splitPath, unquote, tallyChecks, threadsByLine } from "./pull-detail-model";
 
 const PATCH = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -61,6 +61,13 @@ describe("parseDiff", () => {
       { kind: "context", text: "four", old: 3, new: 4 },
       { kind: "note", text: "No newline at end of file", old: null, new: null },
     ]);
+  });
+
+  it("decodes git's quoted paths, so a non-ASCII file meets its review threads", () => {
+    const patch = ['diff --git "a/caf\\303\\251 x.ts" "b/caf\\303\\251 x.ts"', "--- a/x", "+++ b/x", "@@ -1 +1 @@", "-a", "+b", ""].join("\n");
+    expect(parseDiff(patch).map((file) => file.path)).toEqual(["café x.ts"]);
+    expect(unquote('"tab\\there \\"q\\""')).toBe('tab\there "q"');
+    expect(unquote("plain/path.ts")).toBe("plain/path.ts");
   });
 
   it("answers nothing for an empty or foreign patch, never throws", () => {

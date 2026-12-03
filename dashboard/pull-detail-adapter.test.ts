@@ -46,6 +46,7 @@ const TIMELINE = [
     { event: "committed", sha: "abcdef1234", message: "do it\n\nbody", author: { name: "Felipe", date: "2026-12-01T09:00:00Z" }, committer: { date: "2026-12-01T09:00:00Z" }, html_url: "https://x/commit" },
     { event: "labeled", actor: { login: "mergify[bot]", type: "Bot" }, label: { name: "queued", color: "cbaa88" }, created_at: "2026-12-01T10:40:00Z" },
     { event: "subscribed", actor: { login: "felipe" }, created_at: "2026-12-01T10:41:00Z" },
+    { event: "review_dismissed", actor: { login: "felipe" }, created_at: "2026-12-01T10:42:00Z" },
   ],
   [{ event: "reviewed", user: { login: "rene" }, state: "changes_requested", body: "Please fix", submitted_at: "2026-12-01T10:30:00Z", html_url: "https://x/r" }],
 ];
@@ -159,6 +160,14 @@ describe("the PR tab's adapter", () => {
     expect(diff.diff).toBe(first);
   });
 
+  it("answers a patch too big for the executor, or with no whole file under the cut, as truncated and empty", async () => {
+    const overflow = createPullDetailAdapter({ root: "/repo", exec: fakeGh({ diff: { status: null, stdout: "", stderr: "stdout maxBuffer length exceeded" } }).exec, env: {} });
+    expect(await overflow.diff(7)).toEqual({ number: 7, diff: "", truncated: true, problem: null });
+    const one = "diff --git a/a b/a\n+" + "x".repeat(4 * 1024 * 1024) + "\n";
+    const single = createPullDetailAdapter({ root: "/repo", exec: fakeGh({ diff: { status: 0, stdout: one, stderr: "" } }).exec, env: {} });
+    expect(await single.diff(7)).toEqual({ number: 7, diff: "", truncated: true, problem: null });
+  });
+
   it("shares a read in flight, stamps it when it lands, and keeps no failed diff", async () => {
     let release: (() => void) | null = null;
     let diffs = 0;
@@ -190,6 +199,7 @@ describe("the narrowers", () => {
       ["committed", "Felipe", "do it", "abcdef1", null, null],
       ["reviewed", "rene", "Please fix", null, "changes-requested", null],
       ["labeled", "mergify[bot]", null, null, null, "queued"],
+      ["review-dismissed", "felipe", null, null, null, null],
     ]);
   });
 
