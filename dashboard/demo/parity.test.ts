@@ -99,6 +99,11 @@ const ANSWERED = [
 ];
 
 const REFUSED = [
+  // The side panel's PR tab reads a real PR through gh; the demo's PRs are simulated rows, so the tab says it could not be read.
+  "GET /api/pull",
+  "GET /api/pull/diff",
+  // Likewise a ticket in full: the demo's tickets are simulated rows.
+  "GET /api/ticket",
   "POST /api/automations",
   "POST /api/automations/remove",
   "POST /api/automations/enabled",

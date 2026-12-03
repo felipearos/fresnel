@@ -21,6 +21,8 @@ import * as controlRoutes from "./control-routes";
 import * as doctorRoutes from "./doctor-routes";
 import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
+import * as pullDetailRoutes from "./pull-detail-routes";
+import * as ticketDetailRoutes from "./ticket-detail-routes";
 import * as javRoutes from "./jav-routes";
 import * as lifecycleRoutes from "./lifecycle-routes";
 import * as onboardingRoutes from "./onboarding-routes";
@@ -105,6 +107,8 @@ function machine() {
     adapter: { read: async () => runtime() },
     usage: vi.fn(async () => ({}) as never),
     intake: stub(),
+    pulls: stub(),
+    tickets: stub(),
     sleep: stub(),
     claudeAccounts: stub(),
     connectors: stub(),
@@ -205,6 +209,8 @@ const MODULES = {
   doctorRoutes,
   hostSettingsRoutes,
   intakeRoutes,
+  pullDetailRoutes,
+  ticketDetailRoutes,
   javRoutes,
   lifecycleRoutes,
   onboardingRoutes,

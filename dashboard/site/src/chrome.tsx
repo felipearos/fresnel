@@ -1,4 +1,4 @@
-import { ArrowRight, CodeXml as SourceIcon, Menu } from "lucide-react";
+import { ArrowRight, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { HEADLINES } from "./numbers";
@@ -9,12 +9,18 @@ export const REPO_URL = "https://github.com/felipearos/fresnel";
 /** The docs page: its own HTML entry (`docs/index.html`), so the trailing slash is part of the address. */
 export const DOCS_URL = "/docs/";
 
-export { SourceIcon };
+/** GitHub's mark (Octicons `mark-github`, MIT); lucide ships no brand icons. */
+export function GitHubIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+    </svg>
+  );
+}
 
 export function Logo() {
   return (
-    <a href="/" className="flex items-center gap-2 text-[15px] font-medium tracking-tight text-foreground">
-      <img src="/favicon.svg" alt="" className="size-5" />
+    <a href="/" className="flex items-center text-[15px] font-medium tracking-tight text-foreground">
       Fresnel
     </a>
   );
@@ -24,6 +30,7 @@ export function Logo() {
 const NAV_LINKS = [
   { label: "Crew", href: "/#crew" },
   { label: "How it ships", href: "/#pipeline" },
+  { label: "Features", href: "/#features" },
   { label: "Numbers", href: "/#numbers" },
   { label: "Runners", href: "/#runners" },
   { label: "Docs", href: DOCS_URL },
@@ -40,7 +47,6 @@ function MobileMenu() {
       </SheetTrigger>
       <SheetContent side="top" className="px-4 pt-3 pb-5">
         <SheetTitle className="flex h-8 items-center gap-2 text-[15px] font-medium tracking-tight">
-          <img src="/favicon.svg" alt="" className="size-5" />
           Fresnel
         </SheetTitle>
         <SheetDescription className="sr-only">Sections of the site, the docs, the demo and the source.</SheetDescription>
@@ -75,7 +81,7 @@ export function Nav({ current }: { current?: string }) {
         <div className="flex items-center gap-8">
           <Logo />
           <nav className="hidden items-center gap-6 text-[13px] text-muted-foreground md:flex">
-            {NAV_LINKS.map(({ label, href }) => (
+            {NAV_LINKS.filter(({ href }) => href !== REPO_URL).map(({ label, href }) => (
               <a
                 key={label}
                 className={"transition-colors hover:text-foreground" + (label === current ? " text-foreground" : "")}
@@ -90,7 +96,7 @@ export function Nav({ current }: { current?: string }) {
         <div className="flex items-center gap-2">
           <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
             <a href={REPO_URL}>
-              <SourceIcon className="size-4" /> Source
+              <GitHubIcon className="size-4" /> GitHub
             </a>
           </Button>
           <Button asChild size="sm">

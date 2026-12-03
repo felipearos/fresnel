@@ -15,10 +15,24 @@ import type { FrontierView, HumanReason, PullRowView, PullState, PullStatusView,
  * The split between the page and the panel, in pixels (react-resizable-panels
  * reads a number as pixels). The panel opens at a width that fits a two-line
  * row with its meta, never narrows below one that still shows a title, and
- * may take up to 70% of the width while the page keeps enough to stay usable.
+ * grows to at most 600px: a PR's diff reads at about eighty columns, and a
+ * wide screen keeps its room for the page instead of handing it to a side list.
  */
-export const PANEL_SIZE = { default: 480, min: 360, max: "70%" } as const;
+export const PANEL_SIZE = { default: 480, min: 360, max: 600 } as const;
 export const PAGE_MIN_SIZE = 420;
+
+/* ------------------------------------------------------------------ pages */
+
+/**
+ * The pages that draw tickets or pull requests, and so carry the panel and its
+ * toggle: the agents and a loop's page (what each is working), the backlog,
+ * CI, notifications (each alert names its ticket or PR), ownership and
+ * reconciliation. Elsewhere (usage, settings, learnings,
+ * labels and the rest) the panel and its `]` shortcut are absent.
+ */
+export const PANEL_PAGES = ["agents", "loop", "backlog", "ci", "notifications", "ownership", "reconciliation"] as const;
+
+export const pageHasPanel = (page: string): boolean => (PANEL_PAGES as readonly string[]).includes(page);
 
 /* -------------------------------------------------------------------- tabs */
 

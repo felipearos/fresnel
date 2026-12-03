@@ -16,8 +16,12 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { DEMO_URL, DOCS_URL, Footer, Nav, REPO_URL, SourceIcon } from "./chrome";
+import { Agents } from "./agents";
+import { DEMO_URL, DOCS_URL, Footer, GitHubIcon, Nav, REPO_URL } from "./chrome";
+import { FeaturesGrid } from "./features";
+import { Flow } from "./flow";
 import { HEADLINES, NumbersGrid } from "./numbers";
+import { Review } from "./review";
 import { JUDGMENT_VIGNETTES, LineupVignette, STEP_VIGNETTES, VIGNETTES } from "./vignettes";
 
 export function App() {
@@ -28,7 +32,11 @@ export function App() {
         <Hero />
         <Stats />
         <Crew />
+        <Agents />
+        <Flow />
         <Pipeline />
+        <Review />
+        <Features />
         <Judgment />
         <Numbers />
         <Runners />
@@ -66,7 +74,7 @@ function Hero() {
         </Button>
         <Button asChild size="lg" variant="secondary">
           <a href={REPO_URL}>
-            <SourceIcon className="size-4" /> Read the source
+            <GitHubIcon className="size-4" /> GitHub
           </a>
         </Button>
       </div>
@@ -83,7 +91,6 @@ function Hero() {
                 eager
                 alt="The Fresnel dashboard: seven projects and 27 agents at work, with the tickets that need a person on top"
               />
-              <div className="sweep" />
             </div>
           </div>
         </div>
@@ -124,7 +131,7 @@ const FLOW = [
 function TicketFlow() {
   return (
     <div className="rise rise-4 mt-10 max-w-xl">
-      <ol aria-label="A ticket's path: issue, triaged, pull request, CI, merged" className="flex items-center gap-1.5 sm:gap-2">
+      <ol aria-label="A ticket's path: issue, triaged, pull request, CI, merged" className="flex items-center">
         {FLOW.map(({ label, icon: Icon }, index) => (
           <Fragment key={label}>
             <li
@@ -287,6 +294,18 @@ function Pipeline() {
           <Shot name="backlog" alt="A project's backlog in the demo: ready tickets, one in flight, and three waiting on a person" />
         </div>
       </div>
+    </section>
+  );
+}
+
+function Features() {
+  return (
+    <section id="features" className="mx-auto max-w-6xl scroll-mt-20 px-4 pt-28 sm:px-6 sm:pt-40">
+      <SectionHead eyebrow="Features" title="Built to run unattended">
+        The parts that let you leave it working overnight: schedules, limits, sandboxes, and runs that pick up
+        where they stopped.
+      </SectionHead>
+      <FeaturesGrid />
     </section>
   );
 }

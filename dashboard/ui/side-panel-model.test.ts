@@ -6,6 +6,7 @@ import {
   INITIAL_PANEL,
   matches,
   openTab,
+  pageHasPanel,
   pullGroupOf,
   pullGroups,
   restorePanel,
@@ -186,5 +187,14 @@ describe("filtering and ages", () => {
     expect(shortAge(new Date(NOW - 50 * 3_600_000).toISOString(), NOW)).toBe("2d");
     expect(shortAge(null, NOW)).toBeNull();
     expect(shortAge("garbage", NOW)).toBeNull();
+  });
+});
+
+describe("pageHasPanel", () => {
+  it("carries the panel only on the pages that draw tickets or pull requests", () => {
+    for (const page of ["agents", "loop", "backlog", "ci", "notifications", "ownership", "reconciliation"]) expect(pageHasPanel(page), page).toBe(true);
+    for (const page of ["usage", "learnings", "evals", "labels", "automations", "connectors", "settings", "states", "factory", "host-settings"]) {
+      expect(pageHasPanel(page), page).toBe(false);
+    }
   });
 });

@@ -79,24 +79,6 @@ html { scroll-behavior: smooth; }
 /* Vignettes: without motion, only the "after" state shows. */
 .vg-a { opacity: 0; }
 
-/* The hero shot: a hairline of light that crosses its top edge. */
-.sweep {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1px;
-  overflow: hidden;
-  border-radius: 999px;
-  pointer-events: none;
-}
-.sweep::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  left: 30%;
-  background: linear-gradient(90deg, transparent, oklch(0.8 0.12 275.2 / 0.9), transparent);
-}
-
 .flow-node { color: var(--muted-foreground); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -118,7 +100,7 @@ html { scroll-behavior: smooth; }
   }
   .vg-spin { animation: spin 1.2s linear infinite; }
 
-  /* Hero: the shot tilts in once, then the hairline keeps sweeping. */
+  /* Hero: the shot tilts in once. */
   .tilt { perspective: 2200px; }
   .tilt > * {
     transform-origin: 50% 0%;
@@ -127,13 +109,6 @@ html { scroll-behavior: smooth; }
   @keyframes tilt-in {
     from { opacity: 0; transform: rotateX(16deg) translateY(36px) scale(0.97); }
     to { opacity: 1; transform: none; }
-  }
-  .sweep::before { animation: sweep 7s var(--ease-in-out) 1.6s infinite both; }
-  @keyframes sweep {
-    0% { transform: translateX(-200%); opacity: 0; }
-    15% { opacity: 1; }
-    60% { opacity: 1; }
-    75%, 100% { transform: translateX(200%); opacity: 0; }
   }
 
   /* Ticket flow: a pulse walks issue -> merged. */
@@ -168,4 +143,18 @@ html { scroll-behavior: smooth; }
   inset: 0;
   background: linear-gradient(90deg, transparent, oklch(0.75 0.14 275.2), transparent);
   opacity: 0;
+}
+
+/* Panels that fade into the canvas at the sides and bottom, as product shots do. */
+@media (min-width: 1024px) {
+  .edge-fade {
+    mask-image: linear-gradient(to right, transparent, black 14%, black 94%, transparent), linear-gradient(to bottom, black 55%, transparent 96%);
+    mask-composite: intersect;
+  }
+}
+
+/* A row of windows that runs off both sides of the page, and fades out at the bottom. */
+.side-fade {
+  mask-image: linear-gradient(to right, transparent, black 18%, black 82%, transparent), linear-gradient(to bottom, black 70%, transparent);
+  mask-composite: intersect;
 }
