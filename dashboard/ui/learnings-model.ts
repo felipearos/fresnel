@@ -101,8 +101,8 @@ const ISSUE_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/(\d
 /** A Fix that leads with `#123` or `owner/repo#123`. */
 const ISSUE_REF = /^(?:[\w.-]+\/[\w.-]+)?#(\d+)\b/;
 
-/** A Fix that leads with a tracker key, as Linear and Jira spell a ticket: `POC-538`. */
-const TRACKER_KEY = /^([A-Z][A-Z0-9]*-\d+)\b/;
+/** A Fix that leads with a tracker key, as Linear and Jira spell a ticket: `POC-538`. Not a longer identifier that only starts like one (`CVE-2024-1234`). */
+const TRACKER_KEY = /^([A-Z][A-Z0-9]*-\d+)\b(?!-)/;
 
 /** Where an entry's fix stands; see `FixStatus`. */
 export function fixStatus(entry: Pick<LearningEntryView, "fix" | "fixPending">): FixStatus {
