@@ -892,6 +892,15 @@ describe("connectors/store CLI core: Discord (#165)", () => {
     });
     expect(readStoredFile("acme-app", "discord", env).kind).toBe("ok");
 
+    // RALPH_PLUGINS overrides the checkout's list, so Discord enabled there keeps its settings too.
+    const overridden = await runStore(["remove", "discord", "--project", "acme-app"], deps({ ...env, RALPH_PLUGINS: "slack, discord" }, ""));
+    expect(overridden.code).toBe(1);
+    expect(JSON.parse(overridden.stdout)).toEqual({
+      ok: false,
+      message: "this run's RALPH_PLUGINS still lists discord: take it out and restart the loops, then Disconnect again",
+    });
+    expect(readStoredFile("acme-app", "discord", env).kind).toBe("ok");
+
     // Slack listed is not Discord listed.
     const off = await runStore(["remove", "discord", "--project", "acme-app"], deps(env, ""));
     expect(JSON.parse(off.stdout)).toEqual({ removed: true });

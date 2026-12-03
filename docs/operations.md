@@ -2800,8 +2800,9 @@ stores its bot token and channel id and opens the PR adding `slack` to
 `plugins`; its Disconnect opens the PR taking it out and keeps the stored
 settings while the loops may still read them: a Disconnect once the base
 branch has Slack off removes them, and `connectors/store.ts remove slack`
-refuses while the project's checkout still lists `slack` in `plugins` (or
-its config cannot be read), saying to pull the base branch and restart the
+refuses while the project's checkout still lists `slack` in `plugins`, while
+the environment's `RALPH_PLUGINS` lists it (the host's override), or while
+its config cannot be read, saying to pull the base branch and restart the
 loops first. Discord (#165) does the same with one field, the channel's
 webhook URL, adding `discord` to `plugins`. Each Slot holds one Connector,
 except chat and notifications (ADR 0001): Slack and Discord can be on

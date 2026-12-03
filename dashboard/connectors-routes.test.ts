@@ -270,6 +270,18 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     expect(recorder.calls[0]!.invocation.input).toBeUndefined();
   });
 
+  it("never hands the dashboard's own RALPH_PLUGINS to the store, so a stale one cannot block Disconnect", async () => {
+    vi.stubEnv("RALPH_PLUGINS", "discord");
+    try {
+      const { recorder, handler } = serve(ok({ removed: true }));
+      await handler(post("remove", { connector: "discord" }));
+      expect(recorder.calls[0]!.invocation.env).not.toHaveProperty("RALPH_PLUGINS");
+      expect(recorder.calls[0]!.invocation.env).toMatchObject({ RALPH_PROJECT_ID: PROJECT });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("answers a refused token with a 200 and the CLI's message, redacted of the token", async () => {
     // The planted-token trick: a vendor error that echoes the token back.
     const { handler } = serve({ status: 1, stdout: JSON.stringify({ ok: false, message: `Sentry refused ${TOKEN}: 401` }), stderr: "" });
