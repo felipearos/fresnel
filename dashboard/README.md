@@ -2604,7 +2604,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Agents page's summary counts too. The right half stays in `ui/app.tsx`: the
   stamp (locally a fresh read says **Live**, **Polling** in amber off the
   stream, or **Connecting…** before it opens, with the time in its tooltip; a
-  stale or failed read, and the remote page, spell out "Updated <time>"), the
+  stale or failed read, and the remote page, spell out "Updated <time>", with
+  "· polling" beside it off the stream), the
   sleep moon, the Agents menu and the side panel toggle.
 - `ui/agents-menu.tsx`, `ui/agents-menu-model.ts` — the header's **Agents**
   icon button (sliders, labelled `Agents: …`), in place of separate Verifier,

@@ -32,6 +32,13 @@ export const DEV_ENV = {
   port: "RALPH_DASHBOARD_DEV_PORT",
 } as const;
 
+/**
+ * The proxied paths, as a Vite regex key: `/api` and `/api/...` only. The bare
+ * "/api" prefix would also swallow the UI's own `/api.ts` module and serve a
+ * blank page.
+ */
+export const API_PROXY_KEY = "^/api(/|$)";
+
 export const DEFAULT_DEV_HOST = "127.0.0.1";
 // Not 8793: that is the remote preview's (`remote/preview.ts`).
 export const DEFAULT_DEV_PORT = 8794;
@@ -139,9 +146,7 @@ export function devViteConfig(options: DevOptions): InlineConfig {
       // already allows: the tailnet's, and the operator's extra ones.
       allowedHosts: [".ts.net", ...options.hosts],
       proxy: {
-        // A regex, not the "/api" prefix: that would also swallow the UI's own
-        // `/api.ts` module and serve a blank page.
-        "^/api(/|$)": {
+        [API_PROXY_KEY]: {
           target: options.target,
           // The target's host fence must judge the name the browser used.
           changeOrigin: false,

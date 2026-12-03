@@ -71,11 +71,13 @@ export function ProjectCrumb({
     <div className="flex min-w-0 items-center gap-1.5 text-sm">
       <DropdownMenu>
         <DropdownMenuTrigger
-          className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-label={`Project ${project}, switch project`}
         >
           {own && <Mark tile={own} />}
-          <span className="font-medium whitespace-nowrap">{project}</span>
+          <span className="max-w-56 min-w-[6ch] truncate font-medium" title={project}>
+            {project}
+          </span>
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-96 w-60 overflow-y-auto">

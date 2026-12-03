@@ -620,9 +620,9 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
   const tf = useTimeFormat();
   // Locally a fresh read on a live stream needs no clock: "Live" says it, and
-  // the time waits in the tooltip. The remote page keeps the push time, which
-  // is how old its snapshot is.
-  const quiet = stamp !== null && !stamp.stale && !isRemote();
+  // the time waits in the tooltip. A remote snapshot (one carrying its push
+  // time) keeps "Updated", which is how old it is.
+  const quiet = stamp !== null && !stamp.stale && feed.state === "ready" && feed.snapshotAt == null;
   return (
     <div className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
       {setup !== null && feed.state !== "ready" ? (
@@ -657,6 +657,15 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
             Updated {tf.timeSeconds(stamp.at)}
             {stamp.stale && " · stale"}
           </span>
+          {/* A sibling, so the stamp's own text stays "Updated <time>" for whoever reads it. */}
+          {live === "fallback" && (
+            <span
+              className="text-xs"
+              title={`Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`}
+            >
+              · polling
+            </span>
+          )}
         </>
       ) : (
         <>
