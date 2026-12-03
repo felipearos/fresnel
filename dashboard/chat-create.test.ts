@@ -13,7 +13,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CHAT_COMMAND, ChatError, ChatSessions, createArgs, ORCHESTRATOR_SETTINGS, type ChatEvent, type ChatLineup } from "./chat";
+import {
+  CHAT_COMMAND,
+  ChatError,
+  ChatSessions,
+  createArgs,
+  createDenies,
+  createEnv,
+  createSettings,
+  ORCHESTRATOR_SETTINGS,
+  type ChatEvent,
+  type ChatLineup,
+} from "./chat";
 import { CONNECTOR_ADR } from "./chat-connector-seed";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -91,6 +102,17 @@ function fakeClaude(dir: string): {
   };
 }
 
+/** The fixture rails: its own denies, which a Create turn's settings keep. */
+const RAILS_DENY = ["Bash(git push --force *)", "Bash(git push --force:*)"];
+const RAILS = JSON.stringify({ model: "fixture", permissions: { deny: RAILS_DENY, allow: ["Read"] } });
+
+/** The `--settings` JSON a turn's argv carries, parsed. */
+function settingsOf(argv: string[]): { permissions: { deny: string[] } } & Record<string, unknown> {
+  const at = argv.indexOf("--settings");
+  expect(at).toBeGreaterThan(-1);
+  return JSON.parse(argv[at + 1]!) as { permissions: { deny: string[] } } & Record<string, unknown>;
+}
+
 interface Rig {
   chats: ChatSessions;
   claude: ReturnType<typeof fakeClaude>;
@@ -102,7 +124,8 @@ interface Rig {
 function rig(
   options: {
     lineup?: ChatLineup;
-    rails?: boolean;
+    /** The rails file's text; `false` writes none. */
+    rails?: string | false;
     worktree?: "ok" | "reject" | "absent";
   } = {},
 ): Rig {
@@ -110,7 +133,7 @@ function rig(
   const claude = fakeClaude(dir);
   const harness = join(dir, "harness");
   mkdirSync(join(harness, "runners"), { recursive: true });
-  if (options.rails !== false) writeFileSync(join(harness, ORCHESTRATOR_SETTINGS), JSON.stringify({ permissions: { deny: [] } }));
+  if (options.rails !== false) writeFileSync(join(harness, ORCHESTRATOR_SETTINGS), options.rails ?? RAILS);
   const root = join(dir, "connectors");
   mkdirSync(root, { recursive: true });
   const made: Rig["made"] = [];
@@ -130,7 +153,9 @@ function rig(
           connectorWorktree: async (input: { harness: string; dir: string; branch: string }): Promise<void> => {
             made.push(input);
             if (worktree === "reject") throw new Error("fatal: a branch named 'connector/acme-crm-0123abcd' already exists");
-            mkdirSync(join(input.dir, ".ralph", "logs"), { recursive: true });
+            // `git worktree add` makes the directory, and with it the parent the
+            // chat's transcript is appended in.
+            mkdirSync(input.dir, { recursive: true });
           },
         }),
   });
@@ -219,9 +244,12 @@ describe("a Create with agent chat's turns", () => {
 
     const first = claude.argvOf(0);
     expect(first[0]).toBe("-p");
-    const rails = join(harness, ORCHESTRATOR_SETTINGS);
-    expect(first.slice(1)).toEqual(createArgs(create, rails));
-    expect(first.slice(1)).toEqual([...CHAT_COMMAND.create, "--settings", rails, "--model", "claude-test-model", "--effort", "high"]);
+    const settings = createSettings(RAILS, harness);
+    expect(first.slice(1)).toEqual(createArgs(create, settings));
+    expect(first.slice(1)).toEqual([...CHAT_COMMAND.create, "--settings", settings, "--model", "claude-test-model", "--effort", "high"]);
+    // The rails' own denies and every Create deny, as one JSON string.
+    const deny = settingsOf(first).permissions.deny;
+    for (const rule of [...RAILS_DENY, ...createDenies(harness)]) expect(deny).toContain(rule);
     expect(first).toContain("--strict-mcp-config");
     for (const flag of ["--resume", "--fork-session", "--tools", "--allowedTools"]) expect(first).not.toContain(flag);
 
@@ -236,12 +264,19 @@ describe("a Create with agent chat's turns", () => {
     expect(stdin.indexOf("build it for our API v2")).toBeGreaterThan(stdin.indexOf("gh pr create --base main"));
     expect(stdin.trimEnd().endsWith("build it for our API v2")).toBe(true);
 
+    // Beside the worktree, never in it: the agent's own suite guards `.ralph/`.
+    const transcript = chats.view(started.id).transcript;
+    expect(transcript).toBe(`${create.worktree}.chat-${started.id}.jsonl`);
+    expect(transcript.startsWith(`${create.worktree}/`)).toBe(false);
+    expect(readFileSync(transcript, "utf8")).toContain("answered");
+
     chats.send(started.id, "now open the PR");
     await settled(chats, started.id);
     const second = claude.argvOf(1);
     expect(second.slice(second.indexOf("--resume"), second.indexOf("--resume") + 2)).toEqual(["--resume", "fresh-session"]);
     expect(second).not.toContain("--fork-session");
     expect(claude.stdinOf(1)).not.toContain(CONNECTOR_ADR);
+    expect(settingsOf(second).permissions.deny).toEqual(settingsOf(first).permissions.deny);
   });
 
   it("withholds the turn, and never runs claude, when the orchestrator's rails cannot be read", async () => {
@@ -256,6 +291,72 @@ describe("a Create with agent chat's turns", () => {
     expect(withheld).toHaveLength(1);
     expect(withheld[0]!.text).toContain("runners/claude-orchestrator-settings.json");
     expect(claude.turns()).toBe(0);
+  });
+
+  it.each([
+    ["is not JSON", "{"],
+    ["holds no permissions.deny list", JSON.stringify({ permissions: {} })],
+  ])("withholds the turn, and never runs claude, when the rails file %s", async (_what, rails) => {
+    const { chats, claude } = rig({ rails });
+    const started = await chats.startCreate("Acme CRM", "error-monitoring");
+
+    chats.send(started.id, "go");
+    const events = await settled(chats, started.id);
+
+    expect(chats.view(started.id).status).toBe("withheld");
+    const withheld = events.filter((event) => event.kind === "withheld");
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]!.text).toContain("runners/claude-orchestrator-settings.json");
+    expect(claude.turns()).toBe(0);
+  });
+});
+
+describe("a Create with agent turn's rails and environment", () => {
+  it("denies edits under the harness and merging, queueing or reviewing its own PR", () => {
+    expect(createDenies("/h")).toEqual([
+      "Edit(//h/**)",
+      "Write(//h/**)",
+      "NotebookEdit(//h/**)",
+      "Bash(gh pr merge *)",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr comment *)",
+      "Bash(gh pr comment:*)",
+      "Bash(gh pr review *)",
+      "Bash(gh pr review:*)",
+      "Bash(gh api *)",
+      "Bash(gh api:*)",
+    ]);
+    expect(createDenies("/h/")).toEqual(createDenies("/h"));
+  });
+
+  it("adds the Create denies to the rails and keeps every other key", () => {
+    const settings = JSON.parse(createSettings(RAILS, "/h")) as Record<string, unknown> & {
+      permissions: { deny: string[]; allow: string[] };
+    };
+    expect(settings.model).toBe("fixture");
+    expect(settings.permissions.allow).toEqual(["Read"]);
+    expect(settings.permissions.deny).toEqual([...RAILS_DENY, ...createDenies("/h")]);
+  });
+
+  it("throws on rails that are not JSON or hold no deny list of strings", () => {
+    expect(() => createSettings("{", "/h")).toThrow();
+    expect(() => createSettings(JSON.stringify({ permissions: {} }), "/h")).toThrow(ORCHESTRATOR_SETTINGS);
+    expect(() => createSettings(JSON.stringify({ permissions: { deny: [1] } }), "/h")).toThrow(ORCHESTRATOR_SETTINGS);
+  });
+
+  it("drops secret-shaped names from the environment and keeps the rest", () => {
+    const env = createEnv({
+      GH_TOKEN: "t",
+      SENTRY_AUTH_TOKEN: "t",
+      DOPPLER_TOKEN: "t",
+      OPENAI_API_KEY: "t",
+      MY_SECRET: "t",
+      PATH: "/usr/bin",
+      HOME: "/home/acme",
+      LANG: "C.UTF-8",
+      UNSET: undefined,
+    });
+    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/acme", LANG: "C.UTF-8" });
   });
 });
 

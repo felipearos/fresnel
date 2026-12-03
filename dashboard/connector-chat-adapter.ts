@@ -9,7 +9,9 @@
  *     harness checkout, after a `git fetch` of main. A NEW checkout, never the
  *     one the loops and this dashboard run from, so nothing the agent writes
  *     is live before its PR merges; the branch is new, so no loop's branch is
- *     touched. That is the whole write, and it is pinned in `read-only.test.ts`.
+ *     touched. That is the whole write: `CONNECTOR_CHAT_SURFACE` is pinned
+ *     argv by argv in `read-only.test.ts`, which also holds this module to no
+ *     file write of its own.
  *   - the lineup is `models/models.ts --json`, a read, resolved for a loop
  *     name no project rosters (`LINEUP_LOOP`), so it is the project's default
  *     block (or the file's), never a running loop's own.
@@ -17,7 +19,6 @@
  * Neither throws past its own contract: the worktree rejects with a reason the
  * route shows, and the lineup always answers, with `why` when it has no model.
  */
-import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -99,9 +100,6 @@ export function createConnectorChatAdapter(config: ConnectorChatAdapterConfig) {
         timeoutMs: ADD_TIMEOUT_MS,
       });
       if (added.status !== 0) throw new Error((added.stderr.trim() || added.stdout.trim() || "git worktree add failed").slice(0, 500));
-      // The chat's transcript goes in `.ralph/logs/`, which the harness
-      // ignores but does not track: a fresh checkout has no such directory.
-      await mkdir(join(input.dir, ".ralph", "logs"), { recursive: true });
     },
     async lineup(cliDir: string, project: string | null): Promise<{ model: string | null; effort: string | null; why: string | null }> {
       try {

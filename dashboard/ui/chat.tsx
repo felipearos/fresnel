@@ -50,9 +50,32 @@ function startBody(start: ChatStart): Record<string, unknown> {
  * Talk button, not by the sheet, so the button can say a chat is answering or
  * has an answer waiting while the sheet is closed.
  */
-function useChat(start: ChatStart, open: boolean) {
+function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   const [state, dispatch] = useReducer(reduceChat, initialChat);
   const id = state.chat?.id ?? null;
+
+  // A Create chat is ended when its holder unmounts (a new press replaces it,
+  // or the operator leaves the page), so its agent never runs on unwatched.
+  // A loop's chat is not: the server sweeps it, as before. Only an id the
+  // server actually started is ended, so StrictMode's dev remount, which
+  // unmounts before any start has answered, ends nothing; a start that
+  // answers after the real unmount is ended as it lands.
+  const held = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    held.current = id;
+  }, [id]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (!endOnUnmount || held.current === null) return;
+      const chat = held.current;
+      held.current = null;
+      // Its failure is not shown: nobody is left to see it, and the server sweeps an orphan.
+      void send<null>("/api/chat/<id>", undefined, { params: { id: chat } });
+    };
+  }, [endOnUnmount]);
 
   const refresh = useCallback(async (chat: string) => {
     try {
@@ -80,11 +103,15 @@ function useChat(start: ChatStart, open: boolean) {
     (async () => {
       const answer = await send<StartedChat>("/api/chat", JSON.parse(body));
       starting.current = false;
+      if (endOnUnmount && !mounted.current && answer.ok && answer.value !== null) {
+        void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id } });
+        return;
+      }
       if (!answer.ok) dispatch({ type: "refused", error: answer.error });
       else if (answer.value === null) dispatch({ type: "refused", error: EMPTY_ANSWER });
       else dispatch({ type: "started", chat: answer.value });
     })();
-  }, [open, id, body, refused]);
+  }, [open, id, body, refused, endOnUnmount]);
 
   // The stream, long-polled while the chat exists — open or not, so a turn
   // that finishes while the sheet is closed is there when it reopens.
@@ -241,16 +268,19 @@ export function useTalk(loop: string, ticket: number | null) {
 /**
  * The Add connector modal's Create with agent chat (#167), started when it is
  * first opened. The modal remounts it with a new `key` on each press, so every
- * press is a fresh session; a null `start` never starts one.
+ * press is a fresh session; a null `start` never starts one. Unlike a loop's
+ * chat, it is ended (`DELETE /api/chat/<id>`) when it unmounts: the press
+ * that replaces it, or leaving the page, would otherwise leave its agent
+ * running with nobody to reopen it.
  */
 export function useCreateChat(start: { app: string; slot: ChatCreate["slot"] } | null) {
-  return useChatButton(start === null ? null : { kind: "create", app: start.app, slot: start.slot });
+  return useChatButton(start === null ? null : { kind: "create", app: start.app, slot: start.slot }, true);
 }
 
 /** A chat and its open flag; a null `start` is never started, even when opened. */
-function useChatButton(start: ChatStart | null) {
+function useChatButton(start: ChatStart | null, endOnUnmount = false) {
   const [open, setOpen] = useState(false);
-  const chat = useChat(start ?? { kind: "loop", loop: "", ticket: null }, open && start !== null);
+  const chat = useChat(start ?? { kind: "loop", loop: "", ticket: null }, open && start !== null, endOnUnmount);
   const newest = chat.state.events.at(-1)?.seq ?? 0;
   const [seen, setSeen] = useState(0);
   useEffect(() => {

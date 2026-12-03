@@ -677,11 +677,19 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `chat-connector-seed.ts`'s prompt for that Slot. Its turns run on the
   lineup's default orchestrator model with a loop orchestrator's own flags and
   rails (`runners/claude-orchestrator-settings.json`, `--strict-mcp-config`),
-  so the agent can commit, push and open the PR against the harness; nothing
-  it writes is active until that PR merges and the harness is deployed. Such a
-  chat has no loop: `/mode`, `/stop-and-fix` and `/handback` answer 409
-  `CreateChat`. The worktree stays after the chat ends, since its branch is
-  the agent's work; remove it with `git worktree remove` once the PR is in.
+  plus `createDenies`: no edit or write under the live harness checkout, and
+  no `gh pr merge`, `gh pr comment` (the queue's door), `gh pr review` or
+  `gh api`. So the agent can commit, push and open the PR against the harness,
+  but not land it; nothing it writes is active until a person merges that PR
+  and the harness is deployed. Its environment is the dashboard's less every
+  secret-shaped name (`createEnv`), and its transcript sits beside the
+  worktree (`<worktree>.chat-<id>.jsonl`), not inside it, so the agent's own
+  test runs never see it change. Such a chat has no loop: `/mode`,
+  `/stop-and-fix` and `/handback` answer 409 `CreateChat`. While one exists
+  the page shows its button, which reopens the sheet; a new press (asking
+  first if its agent is answering) or leaving the page ends it. The worktree
+  stays after the chat ends, since its branch is the agent's work; remove it
+  with `git worktree remove` once the PR is in.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
@@ -1222,6 +1230,15 @@ them, and refuses the writes.
   supervisor log is appended to across restarts, and one on this host carries
   1,972 lineups. 404 for a loop off the roster, 409 for one with no
   checkout.
+
+  `{ "create": { "app": "Acme CRM", "slot": "ci" } }` instead opens a
+  **Create with agent** chat (#167, the Connectors section above): a fresh
+  session with no loop, whose answer carries `create` (app, Slot, title,
+  branch, worktree, model, effort; null on a loop's chat) and `session: null`.
+  Its first turn runs no `--resume` and no `--fork-session`; later turns
+  resume its own session. 400 for a bad app name or Slot, or `create` beside
+  `loop`/`ticket`; 409 `CreateUnavailable` when this dashboard cannot make a
+  worktree; 502 `WorktreeFailed` when `git worktree add` refused.
 - `POST /api/chat/:id/turn` — `{ "text": "why are you blocked?" }`, answered
   **202**: a turn takes as long as a model does, and the answer arrives on the
   events stream. The first turn runs `claude --resume <session>
@@ -1335,7 +1352,8 @@ them, and refuses the writes.
   - The per-chat temp dirs are left in `/tmp` (tmpfs, cleared at boot):
     the chat module deletes nothing.
 
-  A turn whose `claude` never exits is killed after ten minutes rather
+  A turn whose `claude` never exits is killed after ten minutes (forty for a
+  Create with agent turn, which writes, tests and opens a PR) rather
   than pinning the chat. 409 while a turn is still in flight, or once the
   chat is withheld.
 - `POST /api/chat/:id/mode` — `{ "mode": "fix", "confirm": true }` switches
@@ -2092,7 +2110,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `ChatSessions`, which runs the turns, pipes them through the live pane's
   redactor, and appends the transcript. It reaches no ralph module; the two
   processes it runs are `claude` and that redactor. `ASK_MODE`/`modeArgs`
-  are the Ask-mode rails.
+  are the Ask-mode rails. A Create with agent chat (#167) is `startCreate`
+  and `runCreateTurn`: `CHAT_COMMAND.create`, `createArgs`, `createSettings`
+  (`ORCHESTRATOR_SETTINGS` plus `createDenies`) and `createEnv`.
 - `chat-seed.ts` — the first turn's evidence preamble: pure text in, text out.
   It reads nothing and redacts nothing; `chat.ts` does both.
 - `chat-connector-seed.ts` — the Create with agent chat's first turn (#167):

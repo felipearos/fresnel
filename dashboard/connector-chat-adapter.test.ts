@@ -63,8 +63,8 @@ describe("worktree", () => {
       { command: "git", args: ["fetch", "--quiet", "origin", "main"], cwd: "/srv/ralph" },
       { command: "git", args: ["worktree", "add", "-b", "connector/acme-crm-0123abcd", dir, "origin/main"], cwd: "/srv/ralph" },
     ]);
-    // The transcript's directory: a fresh checkout has no `.ralph/logs`.
-    expect(existsSync(join(dir, ".ralph", "logs"))).toBe(true);
+    // `git worktree add` is the whole write: the adapter makes no directory of its own.
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("still adds the worktree when the fetch fails", async () => {
@@ -75,7 +75,7 @@ describe("worktree", () => {
     await adapter.worktree({ harness: "/srv/ralph", dir, branch: "connector/acme-1" });
 
     expect(calls.map(({ args }) => args[0])).toEqual(["fetch", "worktree"]);
-    expect(existsSync(join(dir, ".ralph", "logs"))).toBe(true);
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("rejects with git's stderr when the add fails, and makes no directory", async () => {

@@ -10,7 +10,7 @@
  * chat here, which writes a Custom connector. Every decision is in `connectors-model.ts` and
  * `add-connector-model.ts`; this file only draws.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleCheck, Plus, RotateCw, TriangleAlert } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,7 +20,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AddConnectorDialog, type CreateWithAgentStart } from "./add-connector";
 import { isRemote } from "./api";
-import { ChatSheet, useCreateChat } from "./chat";
+import { ChatSheet, TalkButton, useCreateChat } from "./chat";
+import type { TalkState } from "./chat-model";
 import { ConnectorMark } from "./connector-marks";
 import { connectorsPage, type ConnectorRow } from "./connectors-model";
 import { Quiet } from "./label";
@@ -70,13 +71,22 @@ function Row({ row }: { row: ConnectorRow }) {
 
 /**
  * One Create with agent chat (#167). It is keyed by its press, so every press
- * mounts a fresh one and so a fresh session; it opens on mount, and closing
- * the sheet keeps the chat until the next press replaces it.
+ * mounts a fresh one and so a fresh session; it opens on mount. Closing the
+ * sheet keeps the chat, and its button beside the page's actions reopens it
+ * and says whether its agent is answering. The next press, or leaving the
+ * page, unmounts it, which ends the chat (`useCreateChat`). `onStatus` tells
+ * the page how it stands, so a press can ask before ending a running one.
  */
-function CreateChat({ start }: { start: CreateWithAgentStart }) {
-  const { open, setOpen, chat } = useCreateChat({ app: start.app, slot: start.slot });
+function CreateChat({ start, onStatus }: { start: CreateWithAgentStart; onStatus: (status: TalkState) => void }) {
+  const { open, setOpen, chat, status } = useCreateChat({ app: start.app, slot: start.slot });
   useEffect(() => setOpen(true), [setOpen]);
-  return <ChatSheet chat={chat} create={start} live={false} open={open} onOpenChange={setOpen} />;
+  useEffect(() => onStatus(status), [onStatus, status]);
+  return (
+    <>
+      <TalkButton label={start.title} status={status} onClick={() => setOpen(true)} />
+      <ChatSheet chat={chat} create={start} live={false} open={open} onOpenChange={setOpen} />
+    </>
+  );
 }
 
 export function ConnectorsPage() {
@@ -97,7 +107,16 @@ function ConnectorsList() {
   // The started Create with agent chat, with a fresh key per press.
   const [creating, setCreating] = useState<(CreateWithAgentStart & { key: number }) | null>(null);
   const presses = useRef(0);
+  // How the current Create chat stands; a ref, as only the next press reads it.
+  const createStatus = useRef<TalkState>("none");
+  const onCreateStatus = useCallback((status: TalkState) => {
+    createStatus.current = status;
+  }, []);
   const createWithAgent = (start: CreateWithAgentStart) => {
+    // A new press ends the chat it replaces; one whose agent is mid-answer is
+    // ended only when the operator says so.
+    if (creating !== null && createStatus.current === "answering" && !window.confirm(`End the running ${creating.title} chat and start a new one?`)) return;
+    createStatus.current = "none";
     presses.current += 1;
     setCreating({ ...start, key: presses.current });
   };
@@ -114,7 +133,12 @@ function ConnectorsList() {
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <p className="text-sm text-muted-foreground">The outside apps this project's loops work through, one Slot each.</p>
-        <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAdding(true)}>
+        {creating !== null && (
+          <span className="ml-auto">
+            <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} onStatus={onCreateStatus} />
+          </span>
+        )}
+        <Button size="sm" variant="outline" className={creating === null ? "ml-auto" : undefined} onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
           Add connector
         </Button>
@@ -124,7 +148,6 @@ function ConnectorsList() {
         </Button>
       </div>
       <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />
-      {creating !== null && <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} />}
       {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
       {page.problems.length > 0 && (
         <Alert className="bg-transparent">

@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { COMMAND_SURFACE } from "./adapter";
 import { AGENT_SURFACE } from "./agents-adapter";
+import { CONNECTOR_CHAT_SURFACE } from "./connector-chat-adapter";
 import { coderRoster } from "./contracts";
 import type { Clock, RuntimeSnapshot } from "./contracts";
 import { CONTROL_SURFACE, DISPATCH_ACTIONS } from "./control-adapter";
@@ -279,7 +280,7 @@ const ALLOWED: Record<string, string[]> = {
   // adapter makes the chat's harness worktree and reads the lineup, through
   // the executor like every adapter (`CONNECTOR_CHAT_SURFACE`).
   "chat-connector-seed.ts": [],
-  "connector-chat-adapter.ts": ["node:fs/promises", "node:os", "node:path", "./contracts", "./executor"],
+  "connector-chat-adapter.ts": ["node:os", "node:path", "./contracts", "./executor"],
   // Unblock & resume (#255): the sequence over the lifecycle module the Start
   // and Resume work buttons use, and the one module naming its `gh` writes,
   // the journal publisher and the draft it hands that publisher.
@@ -1231,6 +1232,27 @@ describe("the loop reconciler's command surface", () => {
     // `readRecord` is the one other thing it may take from `./lifecycle`: the
     // unconfirmed stop a new supervisor would adopt.
     expect(code.match(/readRecord\(/g)).toHaveLength(1);
+  });
+});
+
+describe("the Create with agent chat's adapter (#167)", () => {
+  it("runs exactly a fetch of main, a worktree add on a new branch from origin/main, and the lineup read", () => {
+    expect(CONNECTOR_CHAT_SURFACE).toEqual({
+      git: {
+        command: "git",
+        fetch: ["fetch", "--quiet", "origin", "main"],
+        worktreeAdd: ["worktree", "add", "-b"],
+        base: "origin/main",
+      },
+      models: { script: "models/models.ts", json: "--json" },
+    });
+  });
+
+  it("writes no file of its own and spawns nothing but through its executor", () => {
+    const code = source("connector-chat-adapter.ts").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    // `config.exec(` is the executor; a bare `exec(` would be its own process.
+    expect(code).not.toMatch(/(?<![.\w])(writeFile|appendFile|mkdir|rm|rmdir|unlink|rename|copyFile|spawn|execFile|exec)(Sync)?\s*\(/);
+    expect(code).not.toMatch(/node:(fs|child_process)/);
   });
 });
 

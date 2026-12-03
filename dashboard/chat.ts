@@ -343,10 +343,10 @@ export const CHAT_COMMAND = {
    * which approves what the settings do not deny (that a settings deny still
    * bites under it is what `runners/claude-executor-rails-probe.sh` proves),
    * `--strict-mcp-config` and `--setting-sources project`. Its `--settings`
-   * are `fixSettings`, the executor's whole deny list and more. This is the
-   * only place the bypass is spelt, and only `commandArgs("fix")` reaches it;
-   * the route refuses a Fix turn while the loop's supervisor is alive
-   * (`chat-fix.ts`).
+   * are `fixSettings`, the executor's whole deny list and more. Only
+   * `commandArgs("fix")` reaches it, and the route refuses a Fix turn while
+   * the loop's supervisor is alive (`chat-fix.ts`). The bypass is spelt once
+   * more, in `create` below, which only `createArgs` reaches (#167).
    */
   fix: [
     "--output-format",
@@ -769,11 +769,72 @@ export const CHAT_MODES: readonly ChatMode[] = ["ask", "fix"];
  * its rails file, and the lineup's default model and effort when it named
  * one. The first turn has no `--resume`: the session is fresh.
  */
-export function createArgs(create: Pick<ChatCreate, "model" | "effort">, rails: string): string[] {
-  const args = [...CHAT_COMMAND.create, "--settings", rails];
+export function createArgs(create: Pick<ChatCreate, "model" | "effort">, settings: string): string[] {
+  const args = [...CHAT_COMMAND.create, "--settings", settings];
   if (create.model !== null) args.push("--model", create.model);
   if (create.effort !== null) args.push("--effort", create.effort);
   return args;
+}
+
+/**
+ * What a Create with agent turn may never do, beyond the orchestrator's own
+ * denies (#167). The seed asks the agent to work only in its worktree and to
+ * stop at the PR; these make both a rail, not just a request:
+ *
+ *   - no edit or write under the harness checkout the loops and this
+ *     dashboard run from (`//<path>/**` is the CLI's absolute-path form), so
+ *     nothing it writes is live before its PR merges;
+ *   - no merge, no queue and no review of its own PR: `gh pr merge`, a
+ *     `gh pr comment` (the merge queue is enqueued by one), `gh pr review`,
+ *     and `gh api`, which could do any of them.
+ *
+ * Both spellings of each Bash rule, as `runners/claude-orchestrator-settings.json`
+ * writes them. A tripwire like those rules: the boundary is that the PR waits
+ * on a person.
+ */
+export function createDenies(harness: string): string[] {
+  const root = `/${harness.replace(/\/+$/, "")}/**`;
+  const commands = ["gh pr merge", "gh pr comment", "gh pr review", "gh api"];
+  return [
+    `Edit(${root})`,
+    `Write(${root})`,
+    `NotebookEdit(${root})`,
+    ...commands.flatMap((command) => [`Bash(${command} *)`, `Bash(${command}:*)`]),
+  ];
+}
+
+/**
+ * A Create with agent turn's `--settings`: the orchestrator's rails file with
+ * `createDenies` added. Throws on a file that is not JSON or holds no
+ * `permissions.deny` list, and the caller withholds the turn.
+ */
+export function createSettings(orchestratorSettings: string, harness: string): string {
+  const parsed = JSON.parse(orchestratorSettings) as { permissions?: { deny?: unknown } } & Record<string, unknown>;
+  const deny = parsed?.permissions?.deny;
+  if (!Array.isArray(deny) || !deny.every((rule) => typeof rule === "string")) {
+    throw new Error(`${ORCHESTRATOR_SETTINGS} holds no permissions.deny list`);
+  }
+  return JSON.stringify({ ...parsed, permissions: { ...parsed.permissions, deny: [...deny, ...createDenies(harness)] } });
+}
+
+/** A name that looks like it holds a secret: kept out of a Create turn's environment. */
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|DOPPLER|DSN/i;
+
+/**
+ * A Create with agent turn's environment (#167): the dashboard's, less every
+ * secret-shaped name. A loop orchestrator runs with the project's withheld
+ * names stripped (`ralph.sh`'s `RALPH_ENV_FILTER`); this chat has no project
+ * secrets to run under, and its agent skips permissions, so anything secret
+ * in the dashboard's own environment would be one `env` away. `gh` and `git`
+ * keep working: they authenticate from the host's own config under `HOME`.
+ */
+export function createEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || SECRET_NAME.test(name)) continue;
+    out[name] = value;
+  }
+  return out;
 }
 
 /** Mode switches, Stop & fix and Unblock & resume are a loop's; a Create chat has none (#167). */
@@ -1034,6 +1095,8 @@ export type SpawnChat = (
   cwd: string,
   mode: ChatMode,
   env: Record<string, string>,
+  /** "create" for a Create with agent turn (#167): the runner gives it `createEnv`. */
+  kind?: "create",
 ) => import("node:child_process").ChildProcess;
 
 export interface ChatDeps {
@@ -1292,7 +1355,10 @@ export class ChatSessions {
       fork: null,
       status: "idle",
       events: [],
-      transcript: join(worktree, LOGS_DIR, `chat-${id}.jsonl`),
+      // Beside the worktree, not in it: the agent runs the suite there, and
+      // vitest's guard fails a run during which anything under `.ralph/`
+      // changed (`test-support/test-ralph-logs.global.ts`).
+      transcript: `${worktree}.chat-${id}.jsonl`,
       transcriptProblem: null,
       waiters: [],
       filter: null,
@@ -1591,22 +1657,24 @@ export class ChatSessions {
    * rails that cannot be read mean no turn.
    */
   private runCreateTurn(chat: ChatRecord, create: ChatCreate, input: string): void {
-    const rails = join(this.harness, ORCHESTRATOR_SETTINGS);
+    // Parsed, not just read: a malformed rails file handed to a session that
+    // skips permissions could be a session with no denies at all.
+    let settings: string;
     try {
-      this.io.readFileSync(rails, "utf8");
+      settings = createSettings(this.io.readFileSync(join(this.harness, ORCHESTRATOR_SETTINGS), "utf8") as string, this.harness);
     } catch (error) {
-      this.withhold(chat, `the orchestrator's rails could not be read from ${ORCHESTRATOR_SETTINGS}, so no turn runs: ${message(error)}`);
+      this.withhold(chat, `the orchestrator's rails could not be loaded from ${ORCHESTRATOR_SETTINGS}, so no turn runs: ${message(error)}`);
       return;
     }
     if (this.startFilter(chat) === null) return;
-    const args = ["-p", ...createArgs(create, rails)];
+    const args = ["-p", ...createArgs(create, settings)];
     if (chat.fork !== null) args.push(CHAT_COMMAND.resume, chat.fork);
     let child: import("node:child_process").ChildProcess;
     try {
-      // "ask" picks the dashboard's own environment, as a loop orchestrator
-      // runs with its supervisor's; no sandbox is laid over it, as none is
-      // over an orchestrator.
-      child = this.deps.claude(args, create.worktree, "ask", {});
+      // No sandbox is laid over it, as none is over a loop orchestrator; its
+      // environment is the dashboard's with the secret-shaped names taken out
+      // (`createEnv`, applied by the runner for the "create" kind).
+      child = this.deps.claude(args, create.worktree, "ask", {}, "create");
     } catch (error) {
       this.withhold(chat, `the chat could not start: ${message(error)}`);
       return;
@@ -2123,14 +2191,15 @@ const lineCount = (text: string): number => (text === "" ? 0 : text.split("\n").
 export function createChatRunner(config: { bunPath: string; cliDir: string; env?: NodeJS.ProcessEnv }): ChatDeps {
   const env = config.env ?? process.env;
   return {
-    claude: (args, cwd, mode, sandbox) =>
+    claude: (args, cwd, mode, sandbox, kind) =>
       spawn(CHAT_COMMAND.bin, args, {
         cwd,
         // stdin is the operator's message; see `CHAT_COMMAND.args`.
         stdio: ["pipe", "pipe", "pipe"],
         // A Fix turn gets the executor's cleared environment, never ours;
-        // both get what their sandbox needs laid over it (`sandboxEnv`).
-        env: { ...(mode === "fix" ? executorEnv(env, config.cliDir) : env), ...sandbox },
+        // both get what their sandbox needs laid over it (`sandboxEnv`). A
+        // Create turn gets ours less its secret-shaped names (`createEnv`).
+        env: { ...(kind === "create" ? createEnv(env) : mode === "fix" ? executorEnv(env, config.cliDir) : env), ...sandbox },
       }),
     redactor: createRedactor({
       bunPath: config.bunPath,
