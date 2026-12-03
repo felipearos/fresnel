@@ -1,0 +1,379 @@
+/**
+ * The Usage page's Limits card and Spend figures, decided here so the
+ * components only draw. Pure: the clock is an argument.
+ *
+ * Limits are one row per provider. UsageBar's reading wins for a provider it
+ * reads; the harness's own Claude reading (the newest `rate_limit_event` in
+ * the loops' logs) fills in when UsageBar has no Claude windows, so the same
+ * weekly limit is never drawn twice from two sources.
+ */
+import type { PlanUsageView, SpendWindows, UsageBarProviderView, UsageBarView, UsageWindowView } from "../contracts";
+import type { SpendOverview } from "./spend-model";
+import { calendarDay } from "./time-format";
+import { usd } from "./usage-format";
+
+export type Tone = "good" | "warn" | "bad" | "neutral";
+
+/* ------------------------------------------------------------- durations */
+
+/** `2d 4h`, `3h 20m`, `14m`, `under 1m`: UsageBar's countdown. */
+export function countdown(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(secs / 86_400);
+  const h = Math.floor((secs % 86_400) / 3_600);
+  const m = Math.floor((secs % 3_600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return "under 1m";
+}
+
+/** `1d 14h` → ms; `now` → 0; null when no unit reads. */
+export function durationMs(text: string): number | null {
+  if (/^\s*now\s*$/i.test(text)) return 0;
+  let ms = 0;
+  let matched = false;
+  for (const [unit, size] of [
+    ["d", 86_400_000],
+    ["h", 3_600_000],
+    ["m", 60_000],
+  ] as const) {
+    const match = new RegExp(`(\\d+)\\s*${unit}\\b`).exec(text);
+    if (match) {
+      ms += Number(match[1]) * size;
+      matched = true;
+    }
+  }
+  return matched ? ms : null;
+}
+
+/* ------------------------------------------------------------------ pace */
+
+export interface Pace {
+  /** `25% in deficit`, `10% in reserve`, `On pace`. */
+  verdict: string;
+  /** Where usage would be by now at an even pace, 0–100. */
+  expectedPercent: number | null;
+  /** UsageBar says the window runs dry before it resets. */
+  runsOut: boolean;
+  /** How long until it does, when UsageBar said. */
+  runsOutMs: number | null;
+}
+
+/**
+ * UsageBar's pace summary: `<verdict> | Expected N% used | <eta>`, where the
+ * eta is `Runs out in 1d 14h` (or `Projected empty in …` for a session
+ * window) when the window will not last, else `Lasts until reset`.
+ */
+export function parsePace(summary: string | null): Pace | null {
+  if (summary === null || summary.trim() === "") return null;
+  const parts = summary.replace(/^Pace:\s*/i, "").split(/\s+[|·]\s+/);
+  const expected = /Expected\s+(\d+(?:\.\d+)?)%\s+used/i.exec(summary);
+  const eta = parts.find((part) => /^(Runs out|Projected empty)/i.test(part)) ?? null;
+  const when = eta === null ? null : eta.replace(/^(Runs out|Projected empty)\s*(in\s+)?/i, "");
+  return {
+    verdict: parts[0] ?? "",
+    expectedPercent: expected ? Math.min(100, Math.max(0, Number(expected[1]))) : null,
+    runsOut: eta !== null,
+    runsOutMs: when === null ? null : durationMs(when),
+  };
+}
+
+/* ---------------------------------------------------------------- limits */
+
+export interface LimitWindow {
+  label: string;
+  /** 0–100, or null when there is no reading for the window. */
+  percent: number | null;
+  tone: Tone;
+  /** `Resets in 4d 12h`, `Resets Dec 7 at 3:00PM`, … */
+  reset: string | null;
+  resetsAt: string | null;
+  /** The pace tick on the bar. */
+  expectedPercent: number | null;
+  /** `Out in 1d 14h at this pace`, `On pace`, `10% in reserve`. */
+  pace: string | null;
+  paceTone: Tone;
+  /** UsageBar's estimate of when the window runs dry, when it will before the reset. */
+  runsOutMs: number | null;
+}
+
+export interface LimitRow {
+  provider: string;
+  /** The plan badge: `Max 20x`, `Free`. */
+  plan: string | null;
+  state: { tone: Tone; text: string };
+  windows: LimitWindow[];
+  /** A read problem to show under the row. */
+  note: { tone: Tone; text: string } | null;
+  /** Where the figures came from, for the row's footnote. */
+  source:
+    | { kind: "usagebar"; updatedAt: string | null; account: string | null }
+    | { kind: "harness"; at: string; loop: string; project: string | null; windowsAt: string | null; limitingWindow: string | null }
+    | { kind: "none"; text: string };
+}
+
+export function windowTone(percent: number, lapsed: boolean): Tone {
+  if (lapsed) return "neutral";
+  if (percent >= 90) return "bad";
+  if (percent >= 75) return "warn";
+  return "good";
+}
+
+function resetText(resetsAt: string | null, description: string | null, nowMs: number): string | null {
+  if (resetsAt !== null) {
+    const ms = Date.parse(resetsAt) - nowMs;
+    return ms <= 0 ? "Reset since this reading" : `Resets in ${countdown(ms)}`;
+  }
+  return description === null ? null : `Resets ${description}`;
+}
+
+/** "Claude Max 20x" → "Max 20x": the row already names the provider. */
+export function planBadge(plan: string | null, providerName: string): string | null {
+  if (plan === null || plan.trim() === "") return null;
+  let text = plan.charAt(0).toUpperCase() + plan.slice(1);
+  if (text.toLowerCase().startsWith(`${providerName.toLowerCase()} `)) text = text.slice(providerName.length + 1);
+  return text;
+}
+
+function usagebarWindow(window: UsageBarProviderView["windows"][number], stale: boolean, nowMs: number): LimitWindow {
+  const percent = Math.min(100, Math.max(0, window.usedPercent));
+  const lapsed = window.resetsAt !== null && Date.parse(window.resetsAt) <= nowMs;
+  const pace = parsePace(window.pace);
+  let paceText: string | null = null;
+  let paceTone: Tone = "neutral";
+  if (pace !== null) {
+    if (pace.runsOut) {
+      paceText = pace.runsOutMs === null ? "Runs out before reset at this pace" : `Out in ${countdown(pace.runsOutMs)} at this pace`;
+      // A carried-forward reading still forecasts: the bar greys, the warning stays.
+      paceTone = "warn";
+    } else if (pace.verdict !== "") {
+      paceText = pace.verdict.charAt(0).toUpperCase() + pace.verdict.slice(1);
+    }
+  }
+  return {
+    label: window.label,
+    percent,
+    // A carried-forward reading is greyed, as UsageBar greys stale bars.
+    tone: stale ? "neutral" : windowTone(percent, lapsed),
+    reset: resetText(window.resetsAt, window.resetDescription, nowMs),
+    resetsAt: window.resetsAt,
+    expectedPercent: pace?.expectedPercent ?? null,
+    pace: paceText,
+    paceTone,
+    runsOutMs: pace?.runsOut ? pace.runsOutMs : null,
+  };
+}
+
+function harnessWindow(label: string, window: UsageWindowView | null, nowMs: number): LimitWindow {
+  if (window === null) {
+    return { label, percent: null, tone: "neutral", reset: null, resetsAt: null, expectedPercent: null, pace: null, paceTone: "neutral", runsOutMs: null };
+  }
+  const percent = Math.min(100, Math.max(0, Math.round(window.utilization * 100)));
+  return {
+    label,
+    percent,
+    tone: windowTone(percent, window.lapsed),
+    reset: resetText(window.resetsAt, null, nowMs),
+    resetsAt: window.resetsAt,
+    expectedPercent: null,
+    pace: null,
+    paceTone: "neutral",
+    runsOutMs: null,
+  };
+}
+
+/**
+ * The row's one-line state, worst first: a spent window, then a pace that
+ * runs dry before the reset (the case a bare percentage reads as healthy),
+ * then a window past 75%.
+ */
+function rowState(windows: LimitWindow[], nowMs: number, extra: { rejected?: string; warning?: string; overage?: boolean; stale?: boolean }): {
+  tone: Tone;
+  text: string;
+} {
+  const live = windows.filter((window) => window.percent !== null && window.tone !== "neutral");
+  if (live.some((window) => (window.percent ?? 0) >= 100) || extra.rejected !== undefined) {
+    return { tone: "bad", text: extra.rejected ?? "Limit reached" };
+  }
+  for (const window of windows) {
+    if (window.paceTone !== "warn") continue;
+    const resetMs = window.resetsAt === null ? null : Date.parse(window.resetsAt) - nowMs;
+    const outMs = window.runsOutMs;
+    if (resetMs !== null && outMs !== null && resetMs > outMs) {
+      return { tone: "warn", text: `Runs out ${countdown(resetMs - outMs)} before reset` };
+    }
+    return { tone: "warn", text: "Runs out before reset" };
+  }
+  if (live.some((window) => window.tone === "bad")) return { tone: "bad", text: "Nearly used up" };
+  if (live.some((window) => window.tone === "warn")) return { tone: "warn", text: "Past 75%" };
+  if (extra.warning !== undefined) return { tone: "warn", text: extra.warning };
+  if (extra.stale) return { tone: "neutral", text: "Last reading" };
+  if (windows.every((window) => window.percent === null)) return { tone: "neutral", text: "No reading" };
+  return { tone: "good", text: extra.overage ? "Within limits · on overage" : "Within limits" };
+}
+
+function usagebarRow(provider: UsageBarProviderView, providerName: string, nowMs: number): LimitRow {
+  const windows = provider.windows.map((window) => usagebarWindow(window, provider.stale, nowMs));
+  let note: LimitRow["note"] = null;
+  if (provider.error !== null) note = { tone: "warn", text: provider.stale ? `${provider.error} Showing the last reading.` : provider.error };
+  else if (windows.length === 0) note = { tone: "neutral", text: "No limit windows reported." };
+  return {
+    provider: provider.provider,
+    plan: planBadge(provider.plan, providerName),
+    state: rowState(windows, nowMs, { stale: provider.stale }),
+    windows,
+    note,
+    source: { kind: "usagebar", updatedAt: provider.updatedAt, account: provider.account },
+  };
+}
+
+function harnessRow(plan: PlanUsageView & { project?: string }, nowMs: number): LimitRow {
+  const windows = [harnessWindow("5-hour", plan.fiveHour, nowMs), harnessWindow("7-day", plan.sevenDay, nowMs)];
+  const rejected = plan.status === "rejected" ? (plan.usingOverage ? "Limit reached · on overage" : "Rate limited") : undefined;
+  const warning = plan.status === "allowed_warning" ? "Nearing a limit" : undefined;
+  return {
+    provider: "claude",
+    plan: null,
+    state: rowState(windows, nowMs, {
+      ...(rejected === undefined ? {} : { rejected }),
+      ...(warning === undefined ? {} : { warning }),
+      overage: plan.usingOverage,
+    }),
+    windows,
+    note: null,
+    source: {
+      kind: "harness",
+      at: plan.at,
+      loop: plan.loop,
+      project: plan.project ?? null,
+      windowsAt: plan.windowsAt,
+      limitingWindow: plan.limitingWindow,
+    },
+  };
+}
+
+/**
+ * Every provider's row. `harnessPlan` is the account's Claude reading (or the
+ * project's, on a server with no registry); `codexTokens` says the loops ran
+ * Codex, so a Codex row with no limit reading is worth a line.
+ */
+export function limitRows({
+  usagebar,
+  harnessPlan,
+  across,
+  codexTokens,
+  nameOf,
+  nowMs,
+}: {
+  usagebar: UsageBarView | undefined;
+  harnessPlan: (PlanUsageView & { project?: string }) | null;
+  /** Whose logs the harness reading was looked for in. */
+  across: "loop" | "project";
+  codexTokens: boolean;
+  nameOf: (provider: string) => string;
+  nowMs: number;
+}): LimitRow[] {
+  const rows: LimitRow[] = [];
+  const read = usagebar?.state === "read" ? usagebar.providers : [];
+  for (const provider of read) rows.push(usagebarRow(provider, nameOf(provider.provider), nowMs));
+
+  const claude = rows.find((row) => row.provider === "claude");
+  if (claude === undefined || claude.windows.length === 0) {
+    const row: LimitRow =
+      harnessPlan === null
+        ? {
+            provider: "claude",
+            plan: null,
+            state: { tone: "neutral", text: "No reading" },
+            windows: [],
+            note: null,
+            source: { kind: "none", text: `No rate-limit reading in any ${across}'s logs yet. Claude reports one as a loop runs.` },
+          }
+        : harnessRow(harnessPlan, nowMs);
+    if (claude === undefined) rows.unshift(row);
+    // UsageBar knows the plan's name; the harness knows its windows.
+    else rows[rows.indexOf(claude)] = { ...row, plan: claude.plan, note: row.windows.length > 0 ? null : claude.note };
+  }
+
+  if (codexTokens && !rows.some((row) => row.provider === "codex")) {
+    rows.push({
+      provider: "codex",
+      plan: null,
+      state: { tone: "neutral", text: "No reading" },
+      windows: [],
+      note: null,
+      source: { kind: "none", text: "The harness records Codex tokens, not Codex plan limits. Enable Codex in UsageBar to see them here." },
+    });
+  }
+  return rows;
+}
+
+/* ----------------------------------------------------------------- spend */
+
+export interface SpendKpi {
+  label: string;
+  value: string;
+  hint: string | null;
+  hintTone: Tone;
+}
+
+const rangeLabel = (days: number): string => (days === 1 ? "Today" : `Last ${days} days`);
+
+/**
+ * The strip at the top of the Spend card: the range's total first, then the
+ * trailing windows the runners report, each with the hint that gives it a
+ * scale. With no trailing windows (the machine's cost view) the strip reads
+ * the range itself.
+ */
+export function spendKpis(ov: SpendOverview, windows: SpendWindows | null, estimate = false): SpendKpi[] {
+  const active = ov.activeDays.length;
+  // One average everywhere: per calendar day of the range, as the chart's average line.
+  const perDay = ov.costUsd / ov.range;
+  const star = estimate ? "*" : "";
+  const kpis: SpendKpi[] = [
+    {
+      label: rangeLabel(ov.range),
+      value: `${usd(ov.costUsd)}${star}`,
+      hint:
+        active === 0
+          ? "Nothing ran"
+          : ov.range === 1
+            ? null
+            : `${active} active day${active === 1 ? "" : "s"} · ${usd(perDay)}${star} a day`,
+      hintTone: "neutral",
+    },
+  ];
+  if (windows === null) {
+    const busiest = ov.activeDays.reduce<SpendOverview["activeDays"][number] | null>(
+      (top, day) => (top === null || day.totalCost > top.totalCost ? day : top),
+      null,
+    );
+    const today = ov.days[ov.days.length - 1]?.totalCost ?? 0;
+    kpis.push(
+      { label: "Busiest day", value: busiest === null ? "—" : `${usd(busiest.totalCost)}${star}`, hint: busiest === null ? null : calendarDay(busiest.date), hintTone: "neutral" },
+      { label: "Today", value: `${usd(today)}${star}`, ...againstAverage(today, perDay, ov.range) },
+    );
+    return kpis;
+  }
+  if (ov.range === 7) {
+    kpis.push({ label: "All logs", value: usd(windows.total), hint: null, hintTone: "neutral" });
+  } else {
+    const share = ov.range > 7 && ov.costUsd > 0 ? `${Math.round((windows.last7d / ov.costUsd) * 100)}% of the range` : null;
+    kpis.push({ label: "Last 7 days", value: usd(windows.last7d), hint: share, hintTone: "neutral" });
+  }
+  kpis.push(
+    { label: "Last 24 hours", value: usd(windows.last24h), ...againstAverage(windows.last24h, perDay, ov.range) },
+    { label: "Last 5 hours", value: usd(windows.last5h), hint: windows.last5h > 0 ? `${usd(windows.last5h / 5)} an hour` : null, hintTone: "neutral" },
+  );
+  return kpis;
+}
+
+/** A day's spend against the range's daily average: a spike of 3× or more is worth a look. */
+function againstAverage(value: number, perDay: number, range: number): Pick<SpendKpi, "hint" | "hintTone"> {
+  if (range <= 1 || perDay <= 0) return { hint: null, hintTone: "neutral" };
+  const ratio = value / perDay;
+  if (ratio >= 1.5) return { hint: `${ratio.toFixed(1)}× the daily average`, hintTone: ratio >= 3 ? "warn" : "neutral" };
+  if (ratio <= 0.5) return { hint: "Below the daily average", hintTone: "neutral" };
+  return { hint: "Near the daily average", hintTone: "neutral" };
+}

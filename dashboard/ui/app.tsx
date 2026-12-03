@@ -955,11 +955,11 @@ function AgentCard({ entry, navigate, onSent }: { entry: DashboardLoop; navigate
 }
 
 function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
-  const usage = useUsage().read;
+  const { read: usage, refresh } = useUsage();
   if (usage.state === "loading") return <Skeleton className="h-64" />;
   // A failed refresh keeps showing the last report it read.
   const report = usage.data;
-  if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} />;
+  if (report !== null) return <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />;
   if (usage.state !== "error") return null;
   return (
     <Alert variant="destructive" className="bg-transparent">
