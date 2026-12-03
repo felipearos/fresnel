@@ -6,6 +6,7 @@
  *
  *   bun verifier/credentials.ts --check-token sentry   can the token read the configured Sentry project?
  *   bun verifier/credentials.ts --check-token vercel   can the token read the configured Vercel project?
+ *   bun verifier/credentials.ts --check-token netlify  can the token read the configured Netlify site?
  *
  * Exit codes: 0 usable · 1 refused · 2 the vendor could not be reached · 64 usage.
  * The token itself is never printed: these messages land in the loop's log.
@@ -18,8 +19,9 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export const SENTRY_TOKEN_ENV = "RALPH_VERIFIER_SENTRY_TOKEN";
 export const VERCEL_TOKEN_ENV = "RALPH_VERIFIER_VERCEL_TOKEN";
+export const NETLIFY_TOKEN_ENV = "RALPH_VERIFIER_NETLIFY_TOKEN";
 
-export const TOKEN_KINDS = ["sentry", "vercel"] as const;
+export const TOKEN_KINDS = ["sentry", "vercel", "netlify"] as const;
 export type TokenKind = (typeof TOKEN_KINDS)[number];
 
 export const CALL_TIMEOUT_MS = 20_000;
@@ -114,6 +116,46 @@ export function vercelCheck(rules: VerifierRules, token: string, fetcher: Fetch)
   );
 }
 
+export function netlifyCheck(rules: VerifierRules, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
+  if (rules.deploy.source !== "netlify") {
+    return Promise.resolve({
+      code: 1,
+      message: `${PREFIX}the project's deploy source is ${rules.deploy.source}, not netlify, so it has no use for ${NETLIFY_TOKEN_ENV}`,
+    });
+  }
+  return netlifySiteCheck(rules.deploy.site, token, fetcher);
+}
+
+/**
+ * Can the token read Netlify site `site`? Apart from the config so the
+ * connector store can prove a token against the site an operator typed,
+ * before the config names it.
+ */
+export function netlifySiteCheck(site: string, token: string, fetcher: Fetch): Promise<{ code: number; message: string }> {
+  // Netlify takes the site id or its `*.netlify.app` name in the same place.
+  return probe(
+    `https://api.netlify.com/api/v1/sites/${encodeURIComponent(site)}`,
+    token,
+    fetcher,
+    `Netlify token ok, reads ${site}`,
+    (status) =>
+      status === 401
+        ? `Netlify refused ${NETLIFY_TOKEN_ENV} (401): the token is invalid or revoked; store a fresh personal access token`
+        : status === 403
+          ? `Netlify refused ${NETLIFY_TOKEN_ENV} for ${site} (403): the token's account cannot see the site; use a token of a member of the site's team`
+          : status === 404
+            ? `Netlify has no site ${site} the token can see (404): check \`verifier.deploy.site\` in .ralph/config.json`
+            : `Netlify answered ${status} for ${site}; store a token that reads the site as ${NETLIFY_TOKEN_ENV}`,
+  );
+}
+
+/** Each kind's variable and check: one row per vendor, so a new one is one line. */
+const CHECKS: Record<TokenKind, { env: string; check: (rules: VerifierRules, token: string, fetcher: Fetch) => Promise<{ code: number; message: string }> }> = {
+  sentry: { env: SENTRY_TOKEN_ENV, check: sentryCheck },
+  vercel: { env: VERCEL_TOKEN_ENV, check: vercelCheck },
+  netlify: { env: NETLIFY_TOKEN_ENV, check: netlifyCheck },
+};
+
 /**
  * `--check-token <kind>`: the credential reads what the project's `verifier`
  * block names. Run by the supervisor before handing it to the gate.
@@ -124,7 +166,7 @@ export async function checkToken(
   root: string,
   fetcher: Fetch = fetch,
 ): Promise<{ code: number; message: string }> {
-  const name = kind === "sentry" ? SENTRY_TOKEN_ENV : VERCEL_TOKEN_ENV;
+  const name = CHECKS[kind].env;
   const token = env[name]?.trim() ?? "";
   if (token === "") return { code: 1, message: `${PREFIX}no ${name} in the environment` };
   let rules: VerifierRules | null;
@@ -134,7 +176,7 @@ export async function checkToken(
     return { code: 1, message: `${PREFIX}the project's config could not be read: ${(error as Error).message.split("\n")[0]}` };
   }
   if (rules === null) return { code: 1, message: `${PREFIX}the project's .ralph/config.json has no 'verifier' block` };
-  const result = await (kind === "sentry" ? sentryCheck(rules, token, fetcher) : vercelCheck(rules, token, fetcher));
+  const result = await CHECKS[kind].check(rules, token, fetcher);
   // A vendor error message could echo the header back; never let it reach a log.
   return { ...result, message: result.message.split(token).join("<redacted>") };
 }
@@ -143,7 +185,7 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   const kind = argv[1];
   if (argv.length !== 2 || argv[0] !== "--check-token" || !(TOKEN_KINDS as readonly string[]).includes(kind ?? "")) {
-    console.error("usage: bun verifier/credentials.ts --check-token sentry|vercel");
+    console.error("usage: bun verifier/credentials.ts --check-token sentry|vercel|netlify");
     process.exitCode = 64;
   } else {
     const { code, message } = await checkToken(kind as TokenKind, process.env, projectRoot());

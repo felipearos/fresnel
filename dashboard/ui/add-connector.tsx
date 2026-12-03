@@ -14,17 +14,20 @@
  * stays while the loops may still read it, and is removed by a Disconnect
  * once the base branch reads no Linear or Jira tracker.
  *
- * Vercel, Buildkite and Slack (#162) test and store their token like Sentry;
- * a Slack the config does not list under plugins then opens the PR listing
- * it, and its Disconnect opens the PR switching it off, keeping the stored
- * settings while the loops may still read them; they are removed by a
- * Disconnect once the base branch has Slack off. GitHub Actions rides on this host's gh login and stores
+ * Vercel, Netlify (#164), Buildkite and Slack (#162) test and store their
+ * token like Sentry. A Slack the config does not list under plugins then
+ * opens the PR listing it, and its Disconnect opens the PR switching it off,
+ * keeping the stored settings while the loops may still read them; they are
+ * removed by a Disconnect once the base branch has Slack off. A Netlify site
+ * the verifier does not read yet opens the PR pointing its deploy source
+ * there; its Disconnect, like Vercel's, removes the stored token. GitHub
+ * Actions rides on this host's gh login and stores
  * nothing; Qodo is a switch in the project config. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *
  * A token lives in its form's state only, never drawn back into the page
- * except as the password input's value. Sentry's, PostHog's, Vercel's, Buildkite's and
- * Slack's are cleared after a successful save; a Linear or Jira token stays in the form's draft until the
+ * except as the password input's value. Sentry's, PostHog's, Vercel's, Netlify's,
+ * Buildkite's and Slack's are cleared after a successful save; a Linear or Jira token stays in the form's draft until the
  * dialog closes, since a team pick re-tests with it, and is sent nowhere but
  * the tracker test and save routes.
  */
@@ -67,6 +70,10 @@ import {
   tokenProblems,
   tokenRemoveNotice,
   vercelRequest,
+  EMPTY_NETLIFY,
+  netlifyProblems,
+  netlifyRequest,
+  netlifySetupBody,
   dopplerDisconnectBody,
   EMPTY_SENTRY,
   EMPTY_POSTHOG,
@@ -562,9 +569,11 @@ interface TokenFieldSpec<K extends string> {
 }
 
 /**
- * The Vercel, Buildkite or Slack form: Test, then Connect once a test passed.
- * Connect stores the token; when the save says the config does not read it
- * yet (Slack not under plugins), `configBody` opens the PR that does.
+ * The Vercel, Netlify, Buildkite or Slack form: Test, then Connect once a
+ * test passed. Connect stores the token; when the save says the config does
+ * not read it yet (Slack not under plugins, Netlify's site not the
+ * verifier's), `configBody` opens the PR that does: a fixed body, or one made
+ * from the form when it carries what the form typed.
  */
 function TokenAdd<K extends string>({
   id,
@@ -583,7 +592,7 @@ function TokenAdd<K extends string>({
   empty: Record<K, string>;
   problems: (form: Record<K, string>) => Partial<Record<K, string>>;
   request: (form: Record<K, string>) => object | null;
-  configBody?: object;
+  configBody?: object | ((form: Record<K, string>) => object);
   onBack: () => void;
   onChanged: () => void;
 }) {
@@ -650,7 +659,9 @@ function TokenAdd<K extends string>({
       } else if (configBody === undefined) {
         setNotice({ tone: "good", text: "Token stored on this host." });
       } else {
-        const setup = await test.send<ProposeProjectResult>(configBody, {}, CONNECTOR_ROUTE);
+        // `form` is the one this Connect sent: the clear above lands on the next render.
+        const setupBody = typeof configBody === "function" ? configBody(form) : configBody;
+        const setup = await test.send<ProposeProjectResult>(setupBody, {}, CONNECTOR_ROUTE);
         if (!setup.ok || setup.value === null) {
           const why = setup.ok ? "the server answered nothing" : noticeText(setup.error);
           setNotice({ tone: "bad", text: `Token stored on this host, but the setup PR was not opened: ${why}` });
@@ -709,6 +720,25 @@ function VercelAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =>
       empty={{ token: "" }}
       problems={(form) => tokenProblems(form, "Vercel")}
       request={(form) => vercelRequest(form.token)}
+      onBack={onBack}
+      onChanged={onChanged}
+    />
+  );
+}
+
+function NetlifyAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
+  return (
+    <TokenAdd
+      id="netlify"
+      name="Netlify"
+      fields={[
+        { key: "token", label: "Token", hint: STORED_HERE, placeholder: "Netlify personal access token", type: "password" },
+        { key: "site", label: "Site", hint: "The Netlify site id, or its *.netlify.app name: the verifier reads its production deploys.", placeholder: "example.netlify.app" },
+      ]}
+      empty={EMPTY_NETLIFY}
+      problems={netlifyProblems}
+      request={netlifyRequest}
+      configBody={(form) => netlifySetupBody(form.site)}
       onBack={onBack}
       onChanged={onChanged}
     />
@@ -815,6 +845,7 @@ const CONFIRM: Record<string, string> = {
   jira: "Open the PR taking Jira out?",
   doppler: "Open the PR taking Doppler out of the project config?",
   vercel: "Remove the stored Vercel token from this host?",
+  netlify: "Remove the stored Netlify token from this host?",
   buildkite: "Remove the stored Buildkite tokens from this host?",
   slack: "Open the PR switching Slack off? Its stored settings go once the base branch has it off.",
   "github-actions": GITHUB_ACTIONS_LOGOUT,
@@ -835,7 +866,7 @@ const confirmText = (card: AppCard): string =>
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
  * Linear or Jira tracker is the credential removed. Doppler and Qodo: the
- * PR alone, there is no token. Vercel and Buildkite: the stored token
+ * PR alone, there is no token. Vercel, Netlify and Buildkite: the stored token
  * removed. Slack: the PR switching it off, keeping the stored settings while
  * it is open; only when the base branch already has Slack off are they
  * removed. GitHub Actions: a notice, no request.
@@ -867,7 +898,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const out = await remove.send<ProposeProjectResult>(dopplerDisconnectBody(), {}, CONNECTOR_ROUTE);
     onNotice(dopplerDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
   };
-  const token = async (connector: "vercel" | "buildkite" | "sentry" | "posthog") => {
+  const token = async (connector: "vercel" | "netlify" | "buildkite" | "sentry" | "posthog") => {
     const removed = await remove.send<ConnectorRemoveResult>({ connector });
     onNotice(tokenRemoveNotice(removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
@@ -890,7 +921,7 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     else if (card.id === "sentry" || card.id === "posthog") await reporter(card.id);
     else if (card.id === "linear" || card.id === "jira") await tracker(card.id);
     else if (card.id === "doppler") await doppler();
-    else if (card.id === "vercel" || card.id === "buildkite") await token(card.id);
+    else if (card.id === "vercel" || card.id === "netlify" || card.id === "buildkite") await token(card.id);
     else if (card.id === "slack") await slack();
     else if (card.id === "qodo") await qodo();
     else if (card.id === "github-actions") onNotice(GITHUB_ACTIONS_DISCONNECT_NOTICE);
@@ -1001,6 +1032,8 @@ export function AddConnectorDialog({ open, onOpenChange, view, refresh }: { open
           <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "vercel" ? (
           <VercelAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        ) : adding?.id === "netlify" ? (
+          <NetlifyAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "buildkite" ? (
           <BuildkiteAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "slack" ? (

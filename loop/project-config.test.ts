@@ -1346,6 +1346,23 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(both).toMatchObject({ plugins: ["slack"], qodo: { enabled: false }, secrets: { runner: "none" } });
   });
 
+  it("editConnectors replaces the verifier's deploy source whole, keeping its other keys", () => {
+    const edited = JSON.parse(editConnectors(watchedText, { verifierDeploy: { source: "netlify", site: "acme-web" } }));
+    expect(edited.verifier).toEqual({ ...WATCHED.verifier, deploy: { source: "netlify", site: "acme-web" } });
+    expect(edited.loops).toEqual(WATCHED.loops);
+    expect(verifierRules(parseProjectConfig(JSON.stringify(edited)))!.deploy).toEqual({ source: "netlify", site: "acme-web" });
+  });
+
+  it("editConnectors refuses a verifierDeploy that is not an object, with no verifier, or that the read refuses", () => {
+    expect(() => editConnectors(watchedText, { verifierDeploy: "netlify" })).toThrow(`'verifierDeploy' must be an object; got "netlify"`);
+    expect(() => editConnectors(loggdText, { verifierDeploy: { source: "netlify", site: "acme-web" } })).toThrow(
+      "the project has no 'verifier' block; set the verifier up on the Agents page first",
+    );
+    expect(() => editConnectors(watchedText, { verifierDeploy: { source: "netlify" } })).toThrow(
+      "'verifier.deploy.site' must be the Netlify site id or name; got undefined",
+    );
+  });
+
   it("editConnectors refuses a slack or qodo value that is not a boolean", () => {
     expect(() => editConnectors(loggdText, { slack: "yes" })).toThrow(`'slack' must be true or false; got "yes"`);
     expect(() => editConnectors(loggdText, { qodo: null })).toThrow("'qodo' must be true or false; got null");
@@ -1353,8 +1370,8 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   });
 
   it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
-    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, qodo; refused 'displayName'");
-    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or qodo; got {}");
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, qodo, verifierDeploy; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or qodo or verifierDeploy; got {}");
     expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
     expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
       "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
@@ -1374,7 +1391,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
     expect(refused.status).toBe(1);
     expect(refused.stdout).toBe("");
-    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, qodo; refused 'owner'");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, qodo, verifierDeploy; refused 'owner'");
 
     expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });
@@ -2068,6 +2085,16 @@ describe("a verifier's block", () => {
     expect(verifierRules(parseProjectConfig(JSON.stringify(withVerifier(staging))))!.deploy).toEqual({ source: "github-deployments", environment: "prod-eu" });
   });
 
+  it("accepts a Netlify deploy source with its site, and refuses one without", () => {
+    const netlify = { ...MINIMAL, deploy: { source: "netlify", site: "acme-web" } };
+    expect(validateProjectConfig(withVerifier(netlify))).toEqual([]);
+    expect(verifierRules(parseProjectConfig(JSON.stringify(withVerifier(netlify))))!.deploy).toEqual({ source: "netlify", site: "acme-web" });
+    expect(problemsOf({ deploy: { source: "netlify" } })).toEqual(["'verifier.deploy.site' must be the Netlify site id or name; got undefined"]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "" } })).toEqual(["'verifier.deploy.site' must be the Netlify site id or name; got \"\""]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "acme-web", project: "prj_acme" } })).toEqual(["unknown key 'verifier.deploy.project'"]);
+    expect(problemsOf({ deploy: { source: "netlify", site: "acme-web", environment: "production" } })).toEqual(["unknown key 'verifier.deploy.environment'"]);
+  });
+
   it("requires the block from a roster with a verifier, and refuses it from one without", () => {
     expect(validateProjectConfig(WATCHED)).toEqual([
       "'verifier' is required: a loop in 'loops' has the verifier role, and nothing says which production it watches or where it learns a deploy landed",
@@ -2076,7 +2103,7 @@ describe("a verifier's block", () => {
     expect(validateProjectConfig(withVerifier([]))).toEqual(["'verifier' must be an object of the verifier's production, deploy source, Sentry project and rules"]);
     expect(validateProjectConfig(withVerifier({}))).toEqual([
       "'verifier.productionUrl' must be an absolute http(s) URL such as 'https://loggd.app'; got undefined",
-      "'verifier.deploy' must be an object with a 'source' of 'vercel' or 'github-deployments'; got undefined",
+      "'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got undefined",
       "'verifier.sentry' must be an object with 'org' and 'project'; got undefined",
     ]);
   });
@@ -2089,8 +2116,8 @@ describe("a verifier's block", () => {
   });
 
   it("refuses a missing or unknown deploy source, and the other source's keys", () => {
-    expect(problemsOf({ deploy: { project: "prj_loggd" } })).toEqual(["'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got undefined"]);
-    expect(problemsOf({ deploy: { source: "netlify" } })).toEqual(["'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got \"netlify\""]);
+    expect(problemsOf({ deploy: { project: "prj_loggd" } })).toEqual(["'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got undefined"]);
+    expect(problemsOf({ deploy: { source: "acme-deploys" } })).toEqual(["'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got \"acme-deploys\""]);
     expect(problemsOf({ deploy: { source: "vercel", environment: "production" } })).toEqual([
       "unknown key 'verifier.deploy.environment'",
       "'verifier.deploy.project' must be the Vercel project id or name; got undefined",

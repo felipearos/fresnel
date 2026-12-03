@@ -34,6 +34,7 @@ export type ConnectorCheck =
   | "posthog-token"
   | "github-deployments"
   | "vercel-token"
+  | "netlify-token"
   | "buildkite-token"
   | "github-actions-workflows"
   | "slack-settings"
@@ -50,6 +51,7 @@ export const CONNECTORS = [
   { id: "posthog", slot: "error-monitoring", name: "PostHog", builtin: false, check: "posthog-token" },
   { id: "github-deployments", slot: "deploys", name: "GitHub Deployments", builtin: true, check: "github-deployments" },
   { id: "vercel", slot: "deploys", name: "Vercel", builtin: false, check: "vercel-token" },
+  { id: "netlify", slot: "deploys", name: "Netlify", builtin: false, check: "netlify-token" },
   { id: "buildkite", slot: "ci", name: "Buildkite", builtin: false, check: "buildkite-token" },
   { id: "github-actions", slot: "ci", name: "GitHub Actions", builtin: false, check: "github-actions-workflows" },
   { id: "slack", slot: "chat", name: "Slack", builtin: false, check: "slack-settings" },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, NOT_CHOSEN_PREFIX, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -128,7 +128,7 @@ describe("connectorStatuses", () => {
   it("marks every Connector unknown when the config cannot load", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ config: new Error("cannot read /srv/acme-app/.ralph/config.json (ENOENT)") }));
     const all = report.slots.flatMap((slot) => slot.connectors);
-    expect(all).toHaveLength(14);
+    expect(all).toHaveLength(15);
     for (const connector of all) expect(connector.state, connector.id).toBe("unknown");
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]).toContain("cannot read /srv/acme-app/.ralph/config.json");
@@ -242,6 +242,25 @@ describe("connectorStatuses", () => {
       expect(find(report, "vercel")).toMatchObject({ state: "connected", as: "acme-web" });
       expect(find(report, "buildkite")).toMatchObject({ state: "connected", as: "acme-app" });
       expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it("reads Netlify for a netlify verifier: connected with its token, missing without", async () => {
+      const onNetlify = { ...dopplered, verifier: { deploy: { source: "netlify", site: "acme-web" }, sentry: { org: "acme", project: "acme-web" } } } as ProjectConfig;
+      const connected = await connectorStatuses({ root: ROOT }, deps({ config: onNetlify, secrets: { RALPH_VERIFIER_NETLIFY_TOKEN: { kind: "value", value: TOKEN } } }));
+      expect(find(connected, "netlify")).toMatchObject({ state: "connected", as: "acme-web" });
+      expect(find(connected, "vercel").detail).toBe(`${NOT_CHOSEN_PREFIX}the verifier does not read Vercel deploys`);
+      expect(JSON.stringify(connected)).not.toContain(TOKEN);
+      const missing = await connectorStatuses({ root: ROOT }, deps({ config: onNetlify }));
+      expect(find(missing, "netlify").state).toBe("not-connected");
+      expect(find(missing, "netlify").detail).toContain("the verifier reads Netlify deploys but its token (RALPH_VERIFIER_NETLIFY_TOKEN) is missing");
+    });
+
+    it("says why Netlify is not chosen: a verifier on another source, or no verifier at all", async () => {
+      const other = await connectorStatuses({ root: ROOT }, deps({ config: dopplered }));
+      expect(find(other, "netlify")).toMatchObject({ state: "not-connected", detail: `${NOT_CHOSEN_PREFIX}the verifier does not read Netlify deploys` });
+      const none = await connectorStatuses({ root: ROOT }, deps({ config: config(), storedFiles: ["netlify"] }));
+      expect(find(none, "netlify")).toMatchObject({ state: "not-connected", detail: `${NOT_CHOSEN_PREFIX}${NO_VERIFIER}`, stored: true });
+      expect(NO_VERIFIER).toBe("the project has no verifier");
     });
 
     it("says the Buildkite read token is missing when the check is required but no token is stored", async () => {
@@ -450,7 +469,7 @@ describe("connectorStatuses", () => {
 
     it("leaves them unchosen when nothing in the config names them", async () => {
       const report = await connectorStatuses({ root: ROOT }, deps());
-      for (const id of ["sentry", "vercel", "buildkite", "github-deployments", "github-actions", "slack", "qodo"]) {
+      for (const id of ["sentry", "vercel", "netlify", "buildkite", "github-deployments", "github-actions", "slack", "qodo"]) {
         expect(find(report, id).state, id).toBe("not-connected");
         expect(find(report, id).detail, id).toMatch(/^not chosen: /);
       }

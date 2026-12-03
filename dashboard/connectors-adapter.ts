@@ -240,6 +240,7 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
             ...(request.host === undefined ? {} : { host: request.host }),
             ...(request.retryToken === undefined ? {} : { retryToken: request.retryToken }),
             ...(request.channel === undefined ? {} : { channel: request.channel }),
+            ...(request.site === undefined ? {} : { site: request.site }),
           });
     return exec({ command: bunPath, args, cwd: checkout, env, timeoutMs: CONNECTORS_TIMEOUT_MS, ...(input === undefined ? {} : { input }) });
   };

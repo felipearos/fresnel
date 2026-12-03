@@ -78,7 +78,7 @@ function watchedProject(config: Record<string, unknown> = watchedConfig()): stri
   return root;
 }
 
-// The host's own Vercel and Sentry tokens, if it has them, must not reach a test gate.
+// The host's own Vercel, Netlify and Sentry tokens, if it has them, must not reach a test gate.
 const gateEnv = (project: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
   RALPH_PROJECT: project,
@@ -86,6 +86,7 @@ const gateEnv = (project: string, extra: Record<string, string> = {}): NodeJS.Pr
   // The fixture's branch, whatever loop this suite runs under.
   RALPH_BASE_BRANCH: "main",
   RALPH_VERIFIER_VERCEL_TOKEN: "",
+  RALPH_VERIFIER_NETLIFY_TOKEN: "",
   RALPH_VERIFIER_SENTRY_TOKEN: "",
   ...extra,
 });
@@ -1083,6 +1084,17 @@ describe("the gate CLI", () => {
     );
   });
 
+  it("exits 1 on --once naming the missing Netlify token for a netlify deploy source", () => {
+    const config = watchedConfig();
+    const project = watchedProject({ ...config, verifier: { ...(config.verifier as Record<string, unknown>), deploy: { source: "netlify", site: "acme-web" } } });
+    const run = spawnSync(BUN, [GATE, "--once"], { cwd: project, encoding: "utf8", env: gateEnv(project) });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(1);
+    expect(run.stdout.trim()).toBe(
+      "verifier-gate: nothing to do — no Netlify token — RALPH_VERIFIER_NETLIFY_TOKEN is not set, so no deploy can be confirmed",
+    );
+  });
+
   it("opens a watch on --once against a gh shim and a local Vercel, in the project's git dir", async () => {
     const project = watchedProject();
     spawnSync("git", ["init", "-q", project], { encoding: "utf8" });
@@ -1141,6 +1153,68 @@ describe("the gate CLI", () => {
     const storePath = join(project, ".git", STORE_RELATIVE_PATH);
     expect(existsSync(storePath)).toBe(true);
     expect(readStore(storePath).watches["41"]?.deployId).toBe("dpl_cli");
+  });
+
+  it("opens a watch on --once against a gh shim and a local Netlify, for a netlify deploy source (#164)", async () => {
+    const { verifier, ...rest } = watchedConfig();
+    const project = watchedProject({ ...rest, verifier: { ...(verifier as typeof VERIFIER), deploy: { source: "netlify", site: "acme-web" } } });
+    spawnSync("git", ["init", "-q", project], { encoding: "utf8" });
+    const now = Date.now();
+    const bin = mkdtempSync(join(tmpdir(), "ralph-verifier-bin-"));
+    roots.push(bin);
+    writeFileSync(join(bin, "pr.json"), JSON.stringify([merged(41, 184, "m41", now - HOUR)]));
+    writeFileSync(join(bin, "issue.json"), JSON.stringify(ISSUE_JSON));
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!/usr/bin/env bash",
+        'case "$1" in',
+        `  pr) cat ${JSON.stringify(join(bin, "pr.json"))} ;;`,
+        `  issue) cat ${JSON.stringify(join(bin, "issue.json"))} ;;`,
+        '  api) case "$2" in *compare/m41...later*) echo ahead ;; *) echo identical ;; esac ;;',
+        '  *) echo "unexpected gh $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+
+    const asked: { url: string; auth: string }[] = [];
+    const server = createServer((req, res) => {
+      asked.push({ url: req.url ?? "", auth: String(req.headers.authorization ?? "") });
+      res.setHeader("content-type", "application/json");
+      const at = new Date(now - 30 * 60_000).toISOString();
+      res.end(JSON.stringify([{ id: "nfy_cli", commit_ref: "later", context: "production", created_at: at, published_at: at, deploy_ssl_url: "https://nfy-cli--acme-web.netlify.app" }]));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const child = spawn(BUN, [GATE, "--once"], {
+        cwd: project,
+        env: gateEnv(project, {
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          RALPH_VERIFIER_NETLIFY_TOKEN: "test",
+          RALPH_VERIFIER_NETLIFY_API: `http://127.0.0.1:${port}`,
+          RALPH_BASE_BRANCH: "main",
+          GIT_DIR: join(project, ".git"),
+        }),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      let err = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
+      const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+      expect(err).toBe("");
+      expect(code).toBe(1);
+      expect(out.trim()).toMatch(/^verifier-gate: nothing to do — opened 1 watch: PR #41 \(#184\) check-ins /);
+    } finally {
+      server.close();
+    }
+    expect(asked[0]!.url).toMatch(/^\/api\/v1\/sites\/acme-web\/deploys\?production=true&state=ready&/);
+    expect(asked[0]!.auth).toBe("Bearer test");
+    const storePath = join(project, ".git", STORE_RELATIVE_PATH);
+    expect(readStore(storePath).watches["41"]?.deployId).toBe("nfy_cli");
   });
 
   /** A github-deployments project, a gh shim serving `deployments` as given, and the gate's --once run. */

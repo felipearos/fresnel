@@ -109,7 +109,7 @@ folder by what it does; tests sit beside their sources.
   read-only CLI that says whether each is connected on this host and as whom,
   never a token's value. The dashboard's Connectors page reads it (#159).
   `connectors/store.ts` is the host connector store (#160, #162): a
-  Connector's tokens (Sentry, PostHog, Vercel, Buildkite, and Slack's settings) kept
+  Connector's tokens (Sentry, PostHog, Vercel, Netlify, Buildkite, and Slack's settings) kept
   in `~/.config/ralph/connectors/<project>/` (mode 0600), tested, saved and
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
