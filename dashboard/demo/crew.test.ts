@@ -8,8 +8,9 @@
 import { describe, expect, it } from "vitest";
 import { aggregateDashboard } from "../aggregate";
 import { foldCiHealth } from "../ci-health-fold";
+import { STOREFRONT } from "./fleet";
 import { ACME_SHOP, book, crewFacts, numberBuilds, type Busy, type CrewSpec, type RosterChange } from "./crew";
-import { DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
+import { CREW_WARM_MS, DEMO_SEED, advance, createWorld, factsOf, type DemoProjectFacts, type DemoWorld } from "./world";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -38,9 +39,9 @@ function* minutes(count: number) {
 }
 
 describe("the demo's crew project", () => {
-  it("lists tiny-cli first, then acme-shop with the whole crew running, then the fleet", () => {
+  it("lists the busy storefront first, then acme-shop with the whole crew running, then the rest", () => {
     const projects = factsOf(advance(createWorld(DEMO_SEED), 5 * MINUTE), NOW);
-    expect(projects.map((entry) => entry.project.id)).toEqual(["tiny-cli", "acme-shop", "storefront", "pocket", "ledger-api", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
+    expect(projects.map((entry) => entry.project.id)).toEqual(["storefront", "acme-shop", "pocket", "ledger-api", "tiny-cli", "legacy-portal", "kitchen-sink", "night-batch", "status-page", "new-docs"]);
     const { dashboard, facts } = shown(advance(createWorld(DEMO_SEED), 5 * MINUTE));
     expect(dashboard.loops.map(({ loop, role }) => [loop, role])).toEqual([
       ["ralph", "coder"],
@@ -575,5 +576,111 @@ describe("the crew engine", () => {
     expect(facts).toEqual(crewFacts(MULTI, DEMO_SEED, at, NOW, changes));
     const leases = facts.snapshot.claims!.leases!.map((lease) => lease.issue);
     expect(new Set(leases).size).toBe(leases.length);
+  });
+  it("opens a warmed world on two weeks of history, at the spec's calmer red rates", () => {
+    const cold = factsOf(createWorld(DEMO_SEED), NOW, "storefront")[0]!;
+    const warm = factsOf(createWorld(DEMO_SEED, [], [], CREW_WARM_MS), NOW, "storefront")[0]!;
+    const merged = (facts: DemoProjectFacts) => (facts.snapshot.frontier?.prs ?? []).filter((entry) => entry.state === "merged").length;
+    expect(merged(cold)).toBe(0);
+    expect(merged(warm)).toBeGreaterThan(100);
+    // The project was added the warm-up ago, and the ci-doctor has a day's metrics for each day since.
+    expect(Date.parse(warm.project.addedAt)).toBe(NOW - CREW_WARM_MS);
+    expect(Object.keys((warm.ciStore as { metrics: object }).metrics).length).toBeGreaterThanOrEqual(14);
+    expect(warm.ciWaits?.week.ciIterations).toBeGreaterThan(100);
+    // GitHub numbers issues and PRs from one counter: after two weeks no ticket shares a number with a PR, a standing one included.
+    for (const id of ["storefront", "acme-shop"]) {
+      const { frontier } = factsOf(createWorld(DEMO_SEED, [], [], CREW_WARM_MS), NOW, id)[0]!.snapshot;
+      const issues = new Set([...frontier!.view!.tree.flatMap((group) => [...(group.spec === null ? [] : [group.spec.number]), ...group.roots.map((node) => node.number)]), ...(frontier!.prs ?? []).map((entry) => entry.issue)]);
+      const pulls = [...(frontier!.prs ?? []).map((entry) => entry.pr), ...(frontier!.pulls ?? []).map((pull) => pull.number)];
+      expect(pulls.length).toBeGreaterThan(0);
+      for (const pull of pulls) expect(issues.has(pull), `${id} #${pull}`).toBe(false);
+    }
+    // The same engine, the same spec: only the clock's start and the red rates differ.
+    const { learnings: _learnings, ...snapshot } = warm.snapshot;
+    expect(snapshot).toEqual(crewFacts(STOREFRONT, DEMO_SEED, CREW_WARM_MS, NOW).snapshot);
+    // A roster edit is stamped on the world's clock, which starts at 0 however long the project has run.
+    const edits = [
+      { kind: "add-agent", at: MINUTE, project: "storefront", name: "eve" },
+      { kind: "start-agent", at: 2 * MINUTE, project: "storefront", name: "eve" },
+    ] as const;
+    const names = (elapsed: number) => factsOf(advance(createWorld(DEMO_SEED, [], edits, CREW_WARM_MS), elapsed), NOW, "storefront")[0]!.snapshot.roster.map((loop) => loop.name);
+    expect(names(MINUTE)).not.toContain("eve");
+    expect(names(3 * MINUTE)).toContain("eve");
+  });
+
+  it("writes six of every eight user issues under a spec, and draws each open spec with its shipped tickets", () => {
+    const view = crewFacts(STOREFRONT, DEMO_SEED, 30 * HOUR, NOW).snapshot.frontier!.view!;
+    const specs = view.tree.filter((group) => group.spec !== null);
+    expect(specs.length).toBeGreaterThan(10);
+    expect(new Set(specs.map((group) => group.spec!.number)).size).toBe(specs.length);
+    expect(new Set(specs.map((group) => group.spec!.title)).size).toBe(specs.length);
+    for (const group of specs) {
+      expect(group.spec!.title).toMatch(/^Spec: /);
+      expect(group.roots.length).toBeGreaterThan(0);
+      expect(group.roots.length).toBeLessThanOrEqual(6);
+      expect(group.total).toBe(group.roots.length);
+      // Open while one of its tickets is: a spec whose tickets all shipped leaves the tree.
+      expect(group.roots.some((node) => node.state !== "done")).toBe(true);
+    }
+    // A spec partly shipped shows its merged tickets beside the open ones.
+    let partlyShipped = false;
+    for (let elapsed = HOUR; elapsed <= 12 * HOUR && !partlyShipped; elapsed += 10 * MINUTE) {
+      const tree = crewFacts(STOREFRONT, DEMO_SEED, elapsed, NOW).snapshot.frontier!.view!.tree;
+      partlyShipped = tree.some((group) => group.spec !== null && group.roots.some((node) => node.state === "done"));
+    }
+    expect(partlyShipped).toBe(true);
+    expect(view.specs.map((spec) => spec.number)).toEqual(specs.map((group) => group.spec!.number));
+    // Every open ticket is drawn once, under its spec or alone, and a ready one names the same spec.
+    const drawn = view.tree.flatMap((group) => group.roots.filter((node) => node.state !== "done").map((node) => node.number));
+    expect(new Set(drawn).size).toBe(drawn.length);
+    const specOf = new Map(view.tree.flatMap((group) => group.roots.map((node) => [node.number, group.spec?.number ?? null] as const)));
+    for (const group of view.ready) expect(group.spec?.number ?? null).toBe(specOf.get(group.tickets[0]!.number));
+    // A project that names no specs keeps every ticket alone.
+    const flat = crewFacts({ ...STOREFRONT, specTitles: undefined }, DEMO_SEED, 30 * HOUR, NOW).snapshot.frontier!.view!;
+    expect(flat.tree.every((group) => group.spec === null)).toBe(true);
+    expect(flat.specs).toEqual([]);
+  });
+
+  it("lists each open PR for the side panel, and the checkouts no loop owns", () => {
+    let seen = 0;
+    for (let elapsed = 0; elapsed <= 6 * HOUR; elapsed += 5 * MINUTE) {
+      const { snapshot } = crewFacts(STOREFRONT, DEMO_SEED, elapsed, NOW);
+      const open = (snapshot.frontier!.prs ?? []).filter((entry) => entry.state !== "merged");
+      const listed = snapshot.frontier!.pulls ?? [];
+      // The loops' own lead the list; the standing ones (a bot's, a person's) follow, numbered below the first PR, closing nothing.
+      const standing = listed.filter((pull) => pull.number < STOREFRONT.firstPr);
+      expect(standing).toHaveLength(STOREFRONT.standingPulls!.length);
+      for (const pull of standing) expect(pull.closes).toEqual([]);
+      expect(listed.slice(-standing.length)).toEqual(standing);
+      const pulls = listed.filter((pull) => pull.number >= STOREFRONT.firstPr);
+      expect(pulls.map((pull) => pull.number).sort()).toEqual(open.map((entry) => entry.pr).sort());
+      for (const pull of pulls) {
+        const pr = open.find((entry) => entry.pr === pull.number)!;
+        expect(pull).toMatchObject({ state: pr.state, closes: [pr.issue], draft: false });
+        expect(pull.head).toMatch(new RegExp(`^[a-z]+/${pr.issue}-`));
+        expect(pull.additions).toBeGreaterThan(0);
+        expect(Date.parse(pull.updatedAt!)).toBeLessThanOrEqual(NOW);
+      }
+      seen += pulls.length;
+    }
+    expect(seen).toBeGreaterThan(0);
+    // A PR's diffstat never changes between reads.
+    const at = (elapsed: number) => (crewFacts(STOREFRONT, DEMO_SEED, elapsed, NOW).snapshot.frontier!.pulls ?? []).filter((pull) => pull.closes.length > 0);
+    for (const pull of at(3 * HOUR)) {
+      const later = at(3 * HOUR + MINUTE).find((entry) => entry.number === pull.number);
+      if (later !== undefined) expect([later.additions, later.deletions]).toEqual([pull.additions, pull.deletions]);
+    }
+    // A CI wait counts where it ended, at green: a PR green and not yet merged is in the CI median already, and in no queue one.
+    for (let elapsed = HOUR; elapsed <= 6 * HOUR; elapsed += 5 * MINUTE) {
+      const facts = crewFacts(STOREFRONT, DEMO_SEED, elapsed, NOW);
+      expect(facts.ciWaits!.day.ciIterations).toBeGreaterThanOrEqual(facts.ciWaits!.day.queueIterations);
+      expect(facts.ciWaits!.week.ciIterations).toBeGreaterThanOrEqual(facts.ciWaits!.day.ciIterations);
+    }
+    const { reconciliation } = crewFacts(STOREFRONT, DEMO_SEED, HOUR, NOW).snapshot;
+    expect(reconciliation.orphaned).toEqual(["/home/demo/worktrees/storefront/fay-loop"]);
+    expect(reconciliation.prunable).toHaveLength(2);
+    // None of them is a roster loop's own checkout.
+    const worktrees = crewFacts(STOREFRONT, DEMO_SEED, HOUR, NOW).snapshot.loops.map((loop) => loop.worktree);
+    for (const path of [...reconciliation.orphaned, ...reconciliation.prunable]) expect(worktrees).not.toContain(path);
   });
 });

@@ -122,6 +122,11 @@ describe("fixStatus", () => {
       href: "https://github.com/felipearos/loggd/issues/2818",
     });
     expect(fixStatus({ fix: "#168 includes an opt-in live test.", fixPending: false })).toEqual({ kind: "ticket", label: "#168", href: null });
+    // A Linear or Jira key leads the line the same way, and reads as a ticket with nothing to link.
+    expect(fixStatus({ fix: "POC-538: wait on the property in the test setup", fixPending: false })).toEqual({ kind: "ticket", label: "POC-538", href: null });
+    expect(fixStatus({ fix: "LED-2051: blocked by LED-2044", fixPending: false })).toEqual({ kind: "ticket", label: "LED-2051", href: null });
+    expect(fixStatus({ fix: "Re-run it; UTF-8 is not a ticket", fixPending: false })).toEqual({ kind: "none" });
+    expect(fixStatus({ fix: "CVE-2024-1234 in the image library", fixPending: false })).toEqual({ kind: "none" });
   });
 
   it("says queued for the placeholder the filer will turn into a ticket, whatever follows it", () => {

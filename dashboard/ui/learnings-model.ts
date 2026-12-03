@@ -101,6 +101,9 @@ const ISSUE_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/(\d
 /** A Fix that leads with `#123` or `owner/repo#123`. */
 const ISSUE_REF = /^(?:[\w.-]+\/[\w.-]+)?#(\d+)\b/;
 
+/** A Fix that leads with a tracker key, as Linear and Jira spell a ticket: `POC-538`. Not a longer identifier that only starts like one (`CVE-2024-1234`). */
+const TRACKER_KEY = /^([A-Z][A-Z0-9]*-\d+)\b(?!-)/;
+
 /** Where an entry's fix stands; see `FixStatus`. */
 export function fixStatus(entry: Pick<LearningEntryView, "fix" | "fixPending">): FixStatus {
   const fix = entry.fix?.trim() ?? "";
@@ -111,6 +114,9 @@ export function fixStatus(entry: Pick<LearningEntryView, "fix" | "fixPending">):
   if (url !== null) return { kind: "ticket", label: `#${url[1]}`, href: url[0] };
   const ref = ISSUE_REF.exec(fix);
   if (ref !== null) return { kind: "ticket", label: `#${ref[1]}`, href: null };
+  // A Linear or Jira key (`POC-538`, `LED-2051`): a ticket all the same, with no URL to link.
+  const key = TRACKER_KEY.exec(fix);
+  if (key !== null) return { kind: "ticket", label: key[1]!, href: null };
   if (OPERATOR.test(fix)) return { kind: "operator" };
   return { kind: "none" };
 }

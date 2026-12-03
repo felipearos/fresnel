@@ -14,7 +14,7 @@ const NOW = Date.parse("2026-12-01T12:00:00.000Z");
 
 /** What the dashboard would draw for the demo's only loop. */
 function shown(world: DemoWorld) {
-  const [facts] = factsOf(world, NOW);
+  const [facts] = factsOf(world, NOW, "tiny-cli");
   const dashboard = aggregateDashboard(facts!.snapshot, { nowMs: NOW });
   return { facts: facts!, dashboard, loop: dashboard.loops.find((entry) => entry.loop === "ralph")! };
 }

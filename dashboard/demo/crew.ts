@@ -22,6 +22,7 @@ import {
   type IssueHistoryView,
   type JournalEntryView,
   type Phase,
+  type PullRowView,
   type PullState,
   type PullStatusView,
   type RosterLoop,
@@ -92,6 +93,62 @@ export interface CrewSpec {
   firstIssue: number;
   firstPr: number;
   firstBuild: number;
+  /**
+   * The specs the project's user issues are written under: six of every
+   * eight issues are children of one, the other two stand alone, so the
+   * backlog's By spec view draws a tree rather than one flat list. Absent or
+   * empty, every issue stands alone.
+   */
+  specTitles?: readonly string[];
+  /**
+   * How often CI goes red: a PR's first run (default one in three) and main
+   * after a merge (default one in four). The defaults show every path within
+   * minutes on a project that starts at t=0; a project that opens on two weeks
+   * of history names calmer ones, or its CI page reads as a factory on fire.
+   */
+  redRates?: { pr: number; main: number };
+  /**
+   * Open PRs no loop owns — a dependency bot's, a person's draft — listed in
+   * the side panel beside the coders' own, numbered just below `firstPr`.
+   * They close no ticket and never merge.
+   */
+  standingPulls?: readonly StandingPull[];
+  /** Checkouts left behind that belong to no loop, by folder name: what the Reconciliation page lists. */
+  strays?: { orphaned: readonly string[]; prunable: readonly string[] };
+}
+
+/** One PR that is not a loop's: who opened it, where its checks stand, and how long since it moved. */
+export interface StandingPull {
+  title: string;
+  head: string;
+  author: string;
+  state: PullState;
+  review: PullRowView["review"];
+  additions: number;
+  deletions: number;
+  /** Hours since its last push. */
+  idleHours: number;
+  draft?: boolean;
+}
+
+/** Of every `SPEC_BLOCK` user issues in a row, the first `SPEC_CHILDREN` belong to that block's spec. */
+const SPEC_BLOCK = 8;
+const SPEC_CHILDREN = 6;
+/** Spec numbers sit below the project's first issue and wrap after this many, long after the earlier spec closed. */
+const SPEC_NUMBERS = 400;
+
+/** The spec a user issue is written under, as its block's index; null for one that stands alone. */
+const specGroupOf = (spec: CrewSpec, userIndex: number): number | null =>
+  spec.specTitles !== undefined && spec.specTitles.length > 0 && userIndex % SPEC_BLOCK < SPEC_CHILDREN ? Math.floor(userIndex / SPEC_BLOCK) : null;
+
+/** Spec `group`'s ticket: numbered below the project's issues, titled from the pool, which is longer than the specs open at once. */
+function specTicketOf(spec: CrewSpec, group: number): { number: number; title: string } {
+  const titles = spec.specTitles!;
+  const title = titles[group % titles.length]!;
+  return {
+    number: Math.max(1, spec.firstIssue - 1 - (group % SPEC_NUMBERS)),
+    title: `Spec: ${title}`,
+  };
 }
 
 /** The demo's crew project (#101): a small web shop worked by one coder and the whole supporting crew. */
@@ -133,6 +190,20 @@ export const ACME_SHOP: CrewSpec = {
     "web/cart.test.ts > merges a guest cart on sign-in",
     "api/search.test.ts > ranks exact matches first",
   ],
+  specTitles: [
+    "Checkout that never loses a cart",
+    "Search shoppers can trust",
+    "Order history and receipts",
+    "Stock and delivery promises on every page",
+    "Discounts, tax and totals that add up",
+    "Wish lists and saved items",
+  ],
+  strays: { orphaned: [], prunable: ["tmp-bisect"] },
+  redRates: { pr: 1 / 8, main: 1 / 30 },
+  standingPulls: [
+    { title: "Bump the payments SDK to 4.2.1", head: "deps/npm/payments-sdk-4.2.1", author: "deps-bot", state: "green", review: "review-required", additions: 9, deletions: 9, idleHours: 20 },
+    { title: "Reword the order confirmation email", head: "noor/confirmation-copy", author: "noor", state: "green", review: "approved", additions: 41, deletions: 37, idleHours: 3 },
+  ],
   coders: ["ralph"],
   medic: "medi",
   doctor: "doc",
@@ -143,7 +214,8 @@ export const ACME_SHOP: CrewSpec = {
   initialUntriaged: 2,
   openBacklogCap: 12,
   firstIssue: 1001,
-  firstPr: 2001,
+  // Above every issue number a warmed world can reach: on GitHub a PR and an issue never share one.
+  firstPr: 5001,
   firstBuild: 5001,
 };
 
@@ -205,7 +277,7 @@ export const NOTIFICATIONS_KEPT = 200;
 export const MERGED_PRS_KEPT = 200;
 
 /** The separate random streams, one per entity kind; each entity draws from its own index. */
-const STREAM = { coder: 1, triage: 2, sentinel: 3, ci: 4, titles: 5 } as const;
+const STREAM = { coder: 1, triage: 2, sentinel: 3, ci: 4, titles: 5, pulls: 6 } as const;
 /**
  * The first coder draws from `STREAM.coder`, as the one-coder project always
  * did; every further coder from a kind of its own past the shared ones, so
@@ -231,6 +303,8 @@ interface Issue {
   filedAt: number;
   /** When it became ready; null while untriaged. A triage unit sets it to the unit's end. */
   readyAt: number | null;
+  /** The spec it is written under (`specGroupOf`); null for one that stands alone. */
+  group: number | null;
 }
 
 interface TriageUnit {
@@ -292,7 +366,7 @@ function ticketDraws(spec: CrewSpec, seed: number, position: number, index: numb
     idle,
     durations,
     // The first coder's first ticket always goes red, so the fix shows early.
-    red: (position === 0 && index === 0) || redDraw < 1 / 3,
+    red: (position === 0 && index === 0) || redDraw < (spec.redRates?.pr ?? 1 / 3),
     greenTesting: jitter(4 * MINUTE, random),
     redTesting: jitter(3 * MINUTE, random),
     mediDelay: jitter(1 * MINUTE, random),
@@ -373,10 +447,11 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
   };
   let filedCount = 0;
   let userIssues = 0;
-  const file = (at: number, title: string): Issue => ({ number: spec.firstIssue + filedCount++, title, filedAt: at, readyAt: null });
+  const file = (at: number, title: string, group: number | null = null): Issue => ({ number: spec.firstIssue + filedCount++, title, filedAt: at, readyAt: null, group });
   // Without a triager nobody routes an issue, so every user issue is filed ready.
   const fileUser = (at: number, readyNow: boolean): void => {
-    const issue = file(at, titleOf(spec.titles, seed, userIssues++));
+    const group = specGroupOf(spec, userIssues);
+    const issue = file(at, titleOf(spec.titles, seed, userIssues++), group);
     if (readyNow || spec.triager === null) {
       issue.readyAt = at;
       insertReady(issue);
@@ -556,7 +631,7 @@ function simulate(spec: CrewSpec, seed: number, elapsed: number, changes: readon
       const redAt = ticket.mergeAt + jitter(MAIN_BUILD_MS, random);
       const fixAt = redAt + jitter(10 * MINUTE, random);
       const test = spec.tests[Math.floor(random() * spec.tests.length)]!;
-      if (position === 2 || redDraw < 1 / 4) {
+      if (position === 2 || redDraw < (spec.redRates?.main ?? 1 / 4)) {
         const incident = { index: incidents.length, ticket, redAt, fixAt, test };
         incidents.push(incident);
         incidentOf.set(ticket.seq, incident);
@@ -1165,10 +1240,53 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     // The newest merges only: the backlog marks a shipped ticket merged from them, and it draws no more than the last few done.
     ...merged.slice(-MERGED_PRS_KEPT).map((ticket) => ({ issue: ticket.issue.number, pr: ticket.pr, state: "merged" as const, draft: false, mergedAt: stamp(ticket.mergeAt) })),
   ];
+  // The open PRs as the side panel lists them: each coder's PR in hand, newest first.
+  const pulls: PullRowView[] = actives
+    .filter((state) => state.activeState !== null)
+    .map((state) => {
+      const ticket = state.active!;
+      // A made-up diffstat, fixed per PR: drawn from the PR's number so it never changes between reads.
+      const draw = streamOf(seed, STREAM.pulls, ticket.pr);
+      const additions = 12 + Math.floor(draw() * 380);
+      const deletions = Math.floor(draw() * additions * 0.6);
+      return {
+        number: ticket.pr,
+        title: ticket.issue.title,
+        state: state.activeState!,
+        draft: false,
+        head: branchOf(ticket),
+        author: "example-bot",
+        review: state.activeState === "green" || state.activeState === "queued" ? ("approved" as const) : null,
+        additions,
+        deletions,
+        closes: [ticket.issue.number],
+        updatedAt: stamp(Math.min(elapsed, Math.max(ticket.prOpenAt, ticket.red && ticket.mediEndAt <= elapsed ? ticket.mediEndAt : ticket.prOpenAt))),
+      };
+    })
+    .sort((left, right) => right.number - left.number);
+  // After the loops' own, which are the newest: the PRs that were open before any of them.
+  pulls.push(
+    ...(spec.standingPulls ?? []).map((pull, index) => ({
+      number: Math.max(1, spec.firstPr - 1 - index),
+      title: pull.title,
+      state: pull.state,
+      draft: pull.draft ?? false,
+      head: pull.head,
+      author: pull.author,
+      review: pull.review,
+      additions: pull.additions,
+      deletions: pull.deletions,
+      closes: [],
+      updatedAt: stamp(elapsed - pull.idleHours * HOUR),
+    })),
+  );
   const snapshot: RuntimeSnapshot = {
     roster,
     loops,
-    reconciliation: { orphaned: [], prunable: [] },
+    reconciliation: {
+      orphaned: (spec.strays?.orphaned ?? []).map((folder) => `/home/demo/worktrees/${spec.id}/${folder}`),
+      prunable: (spec.strays?.prunable ?? []).map((folder) => `/home/demo/worktrees/${spec.id}/${folder}`),
+    },
     claims: {
       leases: actives.map((state) => ({
         issue: state.active!.issue.number,
@@ -1184,7 +1302,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
       })),
       github: actives.map((state) => ({ issue: state.active!.issue.number, title: state.active!.issue.title, loop: state.name })),
     },
-    frontier: { readAt: now, view: frontierView(sim, actives, merged, elapsed), problem: null, prs },
+    frontier: { readAt: now, view: frontierView(spec, sim, actives, merged, elapsed), problem: null, prs, pulls, pullsProblem: null },
     ...(spec.verifier === null ? {} : { following: { readAt: now, view: { version: 1 as const, watches }, problem: null } }),
     tracker: spec.tracker,
     plugins: [],
@@ -1197,6 +1315,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     setup: { project: spec.id, status: "ready", baseBranch: base, pr: null },
     sleep: { asleep: false, since: null, why: null, by: null, until: null, problem: null },
     ciStore: spec.doctor === null ? null : ciStoreOf(spec, spec.doctor, sim, elapsed, stamp, nowMs),
+    ...(spec.doctor === null ? {} : { ciWaits: ciWaitsOf(sim, elapsed) }),
     notifications,
     sentinel,
   };
@@ -1219,43 +1338,107 @@ function workOf(
   };
 }
 
-/** The backlog as `frontier/next-tasks.ts` would draw it: the open sets, every coder's ticket in flight, the last merges. */
+/** The median of `values`, to one decimal; null when there are none. */
+function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = sorted.length >> 1;
+  const value = sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  return Math.round(value * 10) / 10;
+}
+
+/**
+ * What the coders' iterations waited on CI and on the queue, as the live read
+ * folds it from their logs: a ticket waited from its PR's opening to green on
+ * CI, then from green to its merge on the queue.
+ */
+function ciWaitsOf(sim: Simulation, elapsed: number): NonNullable<DemoProjectFacts["ciWaits"]> {
+  const window = (length: number) => {
+    const within = (at: number): boolean => at <= elapsed && at > elapsed - length;
+    // Each wait counts in the window it ended in: CI's at green, whether or not the PR has merged yet; the queue's at the merge.
+    const ci = sim.tickets.filter((ticket) => within(ticket.greenAt)).map((ticket) => (ticket.greenAt - ticket.prOpenAt) / MINUTE);
+    const queue = sim.tickets
+      .filter((ticket) => within(ticket.mergeAt))
+      .map((ticket) => (ticket.mergeAt - ticket.greenAt) / MINUTE)
+      .filter((minutes) => minutes > 0);
+    return { ciIterations: ci.length, ciMinutes: median(ci), queueIterations: queue.length, queueMinutes: median(queue) };
+  };
+  return { day: window(DAY_MS), week: window(7 * DAY_MS), unreadable: [] };
+}
+
+/** The backlog as `frontier/next-tasks.ts` would draw it: the open sets under their specs, every coder's ticket in flight, the last merges. */
 function frontierView(
+  spec: CrewSpec,
   sim: Simulation,
   actives: readonly { name: string; active: Ticket | null }[],
   merged: readonly Ticket[],
   elapsed: number,
 ): FrontierView {
   // An issue whose triage unit is still running is not ready yet.
-  const ready = sim.ready
-    .filter((issue) => issue.readyAt! <= elapsed)
-    .map((issue) => ({ number: issue.number, title: issue.title }));
-  const untriaged = [...sim.ready.filter((issue) => issue.readyAt! > elapsed), ...sim.untriaged]
-    .sort((left, right) => left.number - right.number)
-    .map((issue) => ({ number: issue.number, title: issue.title }));
+  const readyIssues = sim.ready.filter((issue) => issue.readyAt! <= elapsed);
+  const untriagedIssues = [...sim.ready.filter((issue) => issue.readyAt! > elapsed), ...sim.untriaged].sort((left, right) => left.number - right.number);
+  const untriaged = untriagedIssues.map((issue) => ({ number: issue.number, title: issue.title }));
   const inFlight = actives.map((state) => ({ name: state.name, issue: state.active!.issue }));
+
+  type Node = FrontierView["tree"][number]["roots"][number];
+  const nodeOf = (issue: Issue, state: Node["state"], detail: string | null, human: Node["human"]): Node => ({
+    number: issue.number,
+    title: issue.title,
+    state,
+    detail,
+    human,
+    stuck: null,
+    otherBlockers: [],
+    heldBy: null,
+    frees: 0,
+    children: [],
+  });
+  // Every open ticket, with the spec it is written under.
+  const open: { group: number | null; node: Node }[] = [
+    ...inFlight.map(({ name, issue }) => ({ group: issue.group, node: nodeOf(issue, "in-flight", `${name}-wip`, null) })),
+    ...readyIssues.map((issue) => ({ group: issue.group, node: nodeOf(issue, "ready", null, null) })),
+    ...untriagedIssues.map((issue) => ({ group: issue.group, node: nodeOf(issue, "open", null, "untriaged") })),
+  ];
+  // A spec is open while one of its tickets is; its shipped tickets are drawn done beside them.
+  const openGroups = [...new Set(open.map((entry) => entry.group).filter((group): group is number => group !== null))].sort((left, right) => left - right);
+  const doneOf = new Map<number, Node[]>(openGroups.map((group) => [group, []]));
+  for (const ticket of merged) {
+    const group = ticket.issue.group;
+    if (group !== null) doneOf.get(group)?.push(nodeOf(ticket.issue, "done", null, null));
+  }
+  const specTickets = new Map(openGroups.map((group) => [group, specTicketOf(spec, group)]));
+  const specGroups: FrontierView["tree"] = openGroups.map((group) => {
+    const roots = [...doneOf.get(group)!, ...open.filter((entry) => entry.group === group).map((entry) => entry.node)].sort((left, right) => left.number - right.number);
+    return {
+      spec: { ...specTickets.get(group)!, state: "open" as const, detail: null, stuck: null, blockers: [] },
+      under: null,
+      subSpecs: [],
+      total: roots.length,
+      complete: false,
+      specStillOpen: true,
+      roots,
+    };
+  });
+  const standalone: Node[] = [
+    ...open.filter((entry) => entry.group === null).map((entry) => entry.node),
+    ...merged
+      .filter((ticket) => ticket.issue.group === null)
+      .slice(-3)
+      .map((ticket) => nodeOf(ticket.issue, "done", null, null)),
+  ];
+  const specOf = (issue: Issue): FrontierView["ready"][number]["spec"] => (issue.group === null ? null : specTickets.get(issue.group)!);
   return {
-    ready: ready.map((ticket) => ({ spec: null, staffingGroup: null, waiting: 0, tickets: [{ ...ticket, frees: 0, stuck: null }] })),
+    ready: readyIssues.map((issue) => ({ spec: specOf(issue), staffingGroup: null, waiting: 0, tickets: [{ number: issue.number, title: issue.title, frees: 0, stuck: null }] })),
     occupied: [],
-    specs: [],
+    specs: openGroups.map((group) => ({ ...specTickets.get(group)!, children: doneOf.get(group)!.length + open.filter((entry) => entry.group === group).length })),
     inFlight: inFlight.map(({ name, issue }) => ({ number: issue.number, title: issue.title, loop: name, claim: `${name}-wip`, queued: false })),
     blocked: [],
     gates: [],
     stuck: [],
     tree: [
-      ...inFlight.map(({ name, issue }) => ({ number: issue.number, title: issue.title, state: "in-flight" as const, detail: `${name}-wip`, human: null })),
-      ...ready.map((ticket) => ({ ...ticket, state: "ready" as const, detail: null, human: null })),
-      ...untriaged.map((ticket) => ({ ...ticket, state: "open" as const, detail: null, human: "untriaged" as const })),
-      ...merged.slice(-3).map((ticket) => ({ number: ticket.issue.number, title: ticket.issue.title, state: "done" as const, detail: null, human: null })),
-    ].map((node) => ({
-      spec: null,
-      under: null,
-      subSpecs: [],
-      total: 1,
-      complete: false,
-      specStillOpen: false,
-      roots: [{ ...node, stuck: null, otherBlockers: [], heldBy: null, frees: 0, children: [] }],
-    })),
+      ...specGroups,
+      ...standalone.map((node) => ({ spec: null, under: null, subSpecs: [], total: 1, complete: false, specStillOpen: false, roots: [node] })),
+    ],
     stuckReasons: [],
     untriaged,
     triage: { staffing: 0, routing: 0, intake: untriaged.length, oversize: 0, rescue: 0 },

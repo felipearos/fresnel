@@ -2346,14 +2346,29 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `demo/` — the demo (#99): the real, unforked shell over a seeded,
   simulated factory that runs entirely in the browser, with no server.
   `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for ten projects — `tiny-cli`
-  with one coder, then four run by the crew engine `crew.ts`, one `CrewSpec`
-  each (one or more coders sharing one open backlog, and whichever of
-  pr-medic, ci-doctor, triager, sentinel and verifier the spec names), with
-  their raw ci-doctor stores, notification feeds, sentinel stores and
-  verifier watches: `acme-shop` (#101) with one coder and the whole crew,
-  and the fleet at scale in `fleet.ts` (#102) — `storefront` (GitHub, five
-  coders, ~150 open issues), `pocket` (Linear) and `ledger-api` (Jira) —
+  into raw facts in the live CLIs' shapes, for ten projects — four run by the
+  crew engine `crew.ts`, one `CrewSpec` each (one or more coders sharing one
+  open backlog, and whichever of pr-medic, ci-doctor, triager, sentinel and
+  verifier the spec names), with their raw ci-doctor stores, notification
+  feeds, sentinel stores and verifier watches: the fleet at scale in
+  `fleet.ts` (#102) — `storefront` (GitHub, five coders, ~150 open issues),
+  which leads the rail so a first visit lands on a factory at work, `pocket`
+  (Linear) and `ledger-api` (Jira) — and `acme-shop` (#101) with one coder
+  and the whole crew. In the browser these four open on two weeks of history
+  (`CREW_WARM_MS`, passed by `boot.ts` as the router's `warmMs`): the engine
+  replays them from that much earlier, so merges, CI days, triage units and
+  verifier watches are there at the first read, at each spec's calmer
+  `redRates`; a world made without `warmMs` (every test's) starts empty at
+  the engine's default rates, which show each path within minutes. A spec
+  also names its `specTitles` (six of every eight user issues are written
+  under a spec, so the backlog's By spec view is a tree with shipped,
+  in-flight and ready tickets), its `standingPulls` (a bot's and a person's
+  open PRs, listed in the side panel after the coders' own, each with a
+  diffstat) and its `strays` (checkouts no loop owns, on the Reconciliation
+  page); a project with a ci-doctor reads the medians its iterations waited
+  on CI and on the queue. Every project reads its learnings
+  (`demo/learnings.ts`: its own file, dated beside the request, then the
+  harness's). Then `tiny-cli` with one coder,
   then `legacy-portal` (#103), the bad day the operator practises the
   loop controls on (main red, rex held at a decision gate, rosa failed
   holding its ticket, remy working beside a stale lease): `bad-day.ts` is its

@@ -164,6 +164,12 @@ export interface DemoRouterOptions {
   /** Simulated ms per real ms. */
   speed?: number;
   store?: DemoStore;
+  /**
+   * How long the seeded crew projects have already run when a world is
+   * created (`DemoWorld.warmMs`). The browser passes `CREW_WARM_MS`; absent,
+   * a world starts empty, as the tests that watch a first event need.
+   */
+  warmMs?: number;
 }
 
 /** The demo's own route, outside the route table: no live surface has a world to reset. */
@@ -1103,6 +1109,7 @@ function judgeLineup(file: JsonObject, project: string, loop: string, role: Loop
 
 export function createDemoRouter(options: DemoRouterOptions): (request: Request) => Promise<Response> {
   const { now, store } = options;
+  const warmMs = options.warmMs ?? 0;
   const speed = options.speed ?? DEMO_SPEED;
   const fresh = (): Origin => {
     const origin = now();
@@ -1121,7 +1128,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
 
   /** The world's facts at real time `nowMs`: replayed from the origin, never run backwards; `only` replays one project. */
   const factsAt = (nowMs: number, only?: string): DemoProjectFacts[] =>
-    factsOf(advance(createWorld(start.seed, start.commands, start.edits), simAt(nowMs)), nowMs, only).map((facts) => withCiHealth(facts, nowMs));
+    factsOf(advance(createWorld(start.seed, start.commands, start.edits, warmMs), simAt(nowMs)), nowMs, only).map((facts) => withCiHealth(facts, nowMs));
 
   /**
    * Another tab may have reset the world or sent a command since: the store
@@ -1262,14 +1269,14 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
     start = { ...start, commands: [...start.commands, command] };
     saveOrigin(store, start, speed);
     const answer = answerOf(replayBadDay(start.seed, at, start.commands), key);
-    const after = withCiHealth(factsOf(advance(createWorld(start.seed, start.commands, start.edits), at), nowMs, BAD_DAY_ID)[0]!, nowMs);
+    const after = withCiHealth(factsOf(advance(createWorld(start.seed, start.commands, start.edits, warmMs), at), nowMs, BAD_DAY_ID)[0]!, nowMs);
     const settled: Settled =
       answer === null ? { key, outcome: "refused", why: "the demo could not apply the command", recorded: false } : { key, outcome: answer.outcome, why: answer.why, recorded: answer.recorded };
     return json(resultOf(kind, issued, settled, after, nowMs));
   };
 
   /** The world at simulated ms `simMs`, with every command and edit the log holds. */
-  const worldAt = (simMs: number): DemoWorld => advance(createWorld(start.seed, start.commands, start.edits), simMs);
+  const worldAt = (simMs: number): DemoWorld => advance(createWorld(start.seed, start.commands, start.edits, warmMs), simMs);
 
   /** When the next edit is stamped: now, never before the newest edit, so the log stays in time order. */
   const editAt = (nowMs: number): number => Math.max(simAt(nowMs), start.edits.at(-1)?.at ?? 0);
