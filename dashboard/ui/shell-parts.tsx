@@ -84,7 +84,7 @@ export const TONE_TEXT: Record<Tone, string> = {
   neutral: "text-muted-foreground",
 };
 
-const TONE_DOT: Record<Tone, string> = {
+export const TONE_DOT: Record<Tone, string> = {
   good: "bg-status-good",
   warn: "bg-status-warn",
   bad: "bg-status-bad",
