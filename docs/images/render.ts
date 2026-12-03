@@ -145,13 +145,17 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
     const rows = d.coders
       .map((c) => `<div class="row"><div class="n mono">${c.name}</div><div class="track"><div class="fill" style="width:${pct(c.merged, max)}"></div></div><div class="v mono">${n(c.merged)}</div></div>`)
       .join("");
+    // Six rows fit at full size; past that the rows shrink so the list still
+    // ends above the footnote instead of running off the card.
+    const compact = d.coders.length > 6;
+    const [top, gap, bar, font] = compact ? [48, 14, 28, 24] : [72, 26, 44, 30];
     return page(
-      `.rows { margin-top:72px; display:flex; flex-direction:column; gap:26px; }
+      `.rows { margin-top:${top}px; display:flex; flex-direction:column; gap:${gap}px; }
 .row { display:flex; align-items:center; gap:28px; }
-.n { width:120px; font-size:30px; color:var(--accent); }
-.track { flex:1; height:44px; background:var(--panel); border-radius:8px; overflow:hidden; }
+.n { width:120px; font-size:${font}px; color:var(--accent); }
+.track { flex:1; height:${bar}px; background:var(--panel); border-radius:8px; overflow:hidden; }
 .fill { height:100%; background:var(--accent); border-radius:8px; }
-.v { width:80px; text-align:right; font-size:30px; font-weight:600; }`,
+.v { width:80px; text-align:right; font-size:${font}px; font-weight:600; }`,
       `<div class="kicker">Fresnel · the coders</div>
 <div class="big">${d.coders.length}</div>
 <div class="sub">coding agents <span>· one backlog, never the same ticket</span></div>

@@ -8,10 +8,10 @@ rest. Named after the Fresnel lens, which lets a lighthouse be seen for miles.
 **Website:** <https://fresnel-factory.vercel.app> · **Live demo:** <https://fresnel-demo.vercel.app>
 (a simulated factory in your browser, nothing to install)
 
-It has merged more than 1,250 tickets across three codebases since August 2026,
+It has merged nearly 1,300 tickets across three codebases since August 2026,
 this repository among them.
 
-![1,262 tickets merged by agents since 18 August 2026, by month](docs/images/numbers.png)
+![1,298 tickets merged by agents since 18 August 2026, by month](docs/images/numbers.png)
 
 The harness is called **Ralph**: the supervisor is [`ralph.sh`](ralph.sh), its
 settings are `RALPH_*`, and each project opts in with a committed `.ralph/`
@@ -70,7 +70,8 @@ review of the exact head before it merges
   <img src="docs/images/hours.png" width="49%" alt="56% of tickets merged outside 09:00-19:00">
 </p>
 
-The cards are a snapshot taken on 1 December 2026, rendered from
+The ticket cards are a snapshot taken on 2 December 2026 and the Qodo card one
+taken on 1 December 2026, rendered from
 [`docs/images/data.json`](docs/images/data.json) by `bun run docs:images`.
 
 ## Not tied to one model or tool
