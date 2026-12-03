@@ -74,8 +74,10 @@ export const SLOT_GUIDES: Record<ConnectorSlot, SlotGuide> = {
   chat: {
     interface: "plugins/plugins.ts",
     contract:
-      "no shared suite: `plugins/plugin-boundary.test.ts` and a `plugin.test.ts` shaped like `plugins/discord/plugin.test.ts`",
-    example: "plugins/discord/plugin.ts",
+      "no shared suite: `plugins/plugin-boundary.test.ts`, and a `plugin.test.ts` beside the new plugin shaped like the Discord plugin's",
+    // The directory, not its files: `plugins/plugin-boundary.test.ts` holds
+    // the core to naming no plugin's files, and this module is core.
+    example: "plugins/discord",
     note: "Chat has no shared contract suite; a notify plugin implements the hooks in `plugins/plugins.ts` and gets a suite like Discord's.",
   },
   secrets: {
