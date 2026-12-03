@@ -27,9 +27,9 @@ describe("connectorsPage", () => {
     const page = connectorsPage(
       view({
         slots: [
-          { id: "issue-tracker", title: "Issue tracker", connectors: [connector("linear"), connector("github-issues"), connector("jira")] },
-          { id: "errors", title: "Error monitoring", connectors: [] },
-          { id: "ci", title: "CI", connectors: [connector("buildkite", { slot: "ci" }), connector("github-actions", { slot: "ci" })] },
+          { id: "issue-tracker", title: "Issue tracker", several: false, connectors: [connector("linear"), connector("github-issues"), connector("jira")] },
+          { id: "errors", title: "Error monitoring", several: false, connectors: [] },
+          { id: "ci", title: "CI", several: false, connectors: [connector("buildkite", { slot: "ci" }), connector("github-actions", { slot: "ci" })] },
         ],
       }),
     );
@@ -39,6 +39,21 @@ describe("connectorsPage", () => {
     expect(page.empty).toBe(false);
   });
 
+  it("carries whether a Slot holds several Connectors at once", () => {
+    const page = connectorsPage(
+      view({
+        slots: [
+          { id: "chat", title: "Chat and notifications", several: true, connectors: [connector("slack", { slot: "chat" }), connector("discord", { slot: "chat" })] },
+          { id: "ci", title: "CI", several: false, connectors: [connector("buildkite", { slot: "ci" })] },
+        ],
+      }),
+    );
+    expect(page.slots.map((slot) => [slot.id, slot.several])).toEqual([
+      ["chat", true],
+      ["ci", false],
+    ]);
+  });
+
   it("maps each state to its tone and label", () => {
     const page = connectorsPage(
       view({
@@ -46,6 +61,7 @@ describe("connectorsPage", () => {
           {
             id: "tracker",
             title: "Issue tracker",
+            several: false,
             connectors: [connector("a", { state: "connected" }), connector("b", { state: "not-connected" }), connector("c", { state: "unknown" })],
           },
         ],
@@ -65,6 +81,7 @@ describe("connectorsPage", () => {
           {
             id: "tracker",
             title: "Issue tracker",
+            several: false,
             connectors: [
               connector("a", { state: "connected", as: "acme-bot" }),
               connector("b", { state: "unknown", as: "stale-login" }),
@@ -81,7 +98,7 @@ describe("connectorsPage", () => {
   it("carries name, builtin and detail through", () => {
     const page = connectorsPage(
       view({
-        slots: [{ id: "review", title: "Code review", connectors: [connector("qodo", { name: "Qodo", builtin: false, detail: "no app installed" })] }],
+        slots: [{ id: "review", title: "Code review", several: false, connectors: [connector("qodo", { name: "Qodo", builtin: false, detail: "no app installed" })] }],
       }),
     );
     expect(page.slots[0]!.rows[0]).toMatchObject({ name: "Qodo", builtin: false, detail: "no app installed" });
@@ -91,9 +108,9 @@ describe("connectorsPage", () => {
     const page = connectorsPage(
       view({
         slots: [
-          { id: "tracker", title: "Issue tracker", connectors: [connector("a", { state: "connected" }), connector("b", { state: "unknown" })] },
-          { id: "ci", title: "CI", connectors: [connector("c", { state: "connected" }), connector("d", { state: "connected" })] },
-          { id: "chat", title: "Chat and notifications", connectors: [connector("e")] },
+          { id: "tracker", title: "Issue tracker", several: false, connectors: [connector("a", { state: "connected" }), connector("b", { state: "unknown" })] },
+          { id: "ci", title: "CI", several: false, connectors: [connector("c", { state: "connected" }), connector("d", { state: "connected" })] },
+          { id: "chat", title: "Chat and notifications", several: true, connectors: [connector("e")] },
         ],
       }),
     );
@@ -102,6 +119,6 @@ describe("connectorsPage", () => {
 
   it("is empty with no Slots, and keeps the problems", () => {
     expect(connectorsPage(view({ problems: ["connectors.ts exited 1"] }))).toEqual({ slots: [], problems: ["connectors.ts exited 1"], empty: true });
-    expect(connectorsPage(view({ slots: [{ id: "ci", title: "CI", connectors: [] }] })).empty).toBe(true);
+    expect(connectorsPage(view({ slots: [{ id: "ci", title: "CI", several: false, connectors: [] }] })).empty).toBe(true);
   });
 });

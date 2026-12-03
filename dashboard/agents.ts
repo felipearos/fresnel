@@ -1927,6 +1927,7 @@ const connectorName = (id: string): string => CONNECTOR_NAMES[id] ?? id;
 /** The tracker, secrets manager or switch a connector edit names, in a PR title's words. */
 function connectorWords(edit: ConnectorConfigEdit): string {
   if ("slack" in edit) return `Slack notifications → ${edit.slack ? "on" : "off"}`;
+  if ("discord" in edit) return `Discord notifications → ${edit.discord ? "on" : "off"}`;
   if ("qodo" in edit) return `Qodo review wait → ${edit.qodo ? "on" : "off"}`;
   if ("verifierDeploy" in edit) return `verifier deploys → Netlify (${edit.verifierDeploy.site})`;
   if ("tracker" in edit) {
@@ -1940,9 +1941,10 @@ function connectorWords(edit: ConnectorConfigEdit): string {
 
 /**
  * Propose a project's issue tracker or secrets manager (#161), or its Slack
- * plugin or Qodo review wait (#162), or the verifier's Netlify deploy source
- * (#164), as a config PR, the way `proposeProject` proposes its settings: only
- * `tracker`, `secrets`, `plugins`, `qodo` or `verifier.deploy` in
+ * plugin or Qodo review wait (#162), the Discord plugin (#165), or the
+ * verifier's Netlify deploy source (#164), as a config PR, the way
+ * `proposeProject` proposes its settings: only `tracker`, `secrets`,
+ * `plugins`, `qodo` or `verifier.deploy` in
  * `.ralph/config.json` changes, the same Save twice links the PR the first
  * opened, and an edit the base branch already has is refused, not pushed.
  *
@@ -1971,13 +1973,17 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
   const base = await readBaseConfig(deps, config.value);
   if (!base.ok) return refused(`cannot read the config on ${baseRef(config.value)}: ${base.why}`);
 
-  // Slack and Qodo are switches: unchanged when the base already reads the
-  // asked-for state (absent `plugins` reads off, absent `qodo` reads on).
-  if ("slack" in edit || "qodo" in edit) {
+  // Slack, Discord and Qodo are switches: unchanged when the base already
+  // reads the asked-for state (absent `plugins` reads off, absent `qodo` reads on).
+  if ("slack" in edit || "discord" in edit || "qodo" in edit) {
     const slackOn = (base.value.plugins ?? []).includes("slack");
+    const discordOn = (base.value.plugins ?? []).includes("discord");
     const qodoOn = base.value.qodoEnabled !== false;
     if ("slack" in edit && edit.slack === slackOn) {
       return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Slack plugin ${slackOn ? "on" : "off"}`);
+    }
+    if ("discord" in edit && edit.discord === discordOn) {
+      return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Discord plugin ${discordOn ? "on" : "off"}`);
     }
     if ("qodo" in edit && edit.qodo === qodoOn) {
       return refused(`${NOTHING_TO_CHANGE}: ${base.value.baseBranch} already has the Qodo review wait ${qodoOn ? "on" : "off"}`);
@@ -1992,9 +1998,9 @@ export async function proposeConnector(deps: AgentsDeps, request: ConnectorConfi
     }
   }
 
-  // The config key the PR changes: Slack lives in `plugins`, the deploy source in `verifier.deploy`.
+  // The config key the PR changes: Slack and Discord live in `plugins`, the deploy source in `verifier.deploy`.
   const key =
-    "tracker" in edit ? "tracker" : "secrets" in edit ? "secrets" : "slack" in edit ? "plugins" : "qodo" in edit ? "qodo" : "verifier.deploy";
+    "tracker" in edit ? "tracker" : "secrets" in edit ? "secrets" : "slack" in edit || "discord" in edit ? "plugins" : "qodo" in edit ? "qodo" : "verifier.deploy";
   const unchanged =
     "tracker" in edit
       ? base.value.tracker != null && trackerUnchanged(edit.tracker, base.value.tracker)

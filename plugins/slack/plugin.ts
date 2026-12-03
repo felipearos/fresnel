@@ -294,6 +294,23 @@ function ticketRef(root: string, ticket: unknown): string {
   }
 }
 
+/**
+ * What a template's placeholders stand for, for one alert. Exported for the
+ * Discord plugin (#165), so both chats say the same thing about an alert.
+ */
+export function alertValues(root: string, alert: Record<string, unknown>, env: Env = process.env): Record<string, string> {
+  const url = String(alert.body ?? "").trim();
+  const pr = prNumberOf(url) ?? "";
+  const loop = env.RALPH_LOOP_NAME ?? "ralph";
+  return {
+    loop: `${loop[0]!.toUpperCase()}${loop.slice(1)}`,
+    pr,
+    url,
+    title: pr === "" ? String(alert.subject ?? "") : prTitle(url),
+    ticket: ticketRef(root, alert.ticket),
+  };
+}
+
 export async function post(settings: Settings, text: string, fetcher: typeof fetch = fetch): Promise<Answer> {
   try {
     const response = await fetcher("https://slack.com/api/chat.postMessage", {
@@ -331,17 +348,7 @@ export async function notify(
     const token = await managedToken(env, source);
     if (token !== null) settings = { ...settings, token };
   }
-  const url = String(alert.body ?? "").trim();
-  const pr = prNumberOf(url) ?? "";
-  const loop = env.RALPH_LOOP_NAME ?? "ralph";
-  const text = render(settings.template, {
-    loop: `${loop[0]!.toUpperCase()}${loop.slice(1)}`,
-    pr,
-    url,
-    title: pr === "" ? String(alert.subject ?? "") : prTitle(url),
-    ticket: ticketRef(root, alert.ticket),
-  });
-  return post(settings, text, fetcher);
+  return post(settings, render(settings.template, alertValues(root, alert, env)), fetcher);
 }
 
 async function main(): Promise<Answer | null> {

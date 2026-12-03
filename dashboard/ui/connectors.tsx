@@ -127,6 +127,7 @@ function ConnectorsList() {
               <Badge variant="secondary" className="ml-2 tabular-nums">
                 {slot.connected} connected
               </Badge>
+              {slot.several && <span className="ml-2 text-xs font-normal text-muted-foreground">Several can be on at once</span>}
             </CardTitle>
           </CardHeader>
           <CardContent className="px-5">

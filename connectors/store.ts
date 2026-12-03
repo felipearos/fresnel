@@ -5,7 +5,8 @@
  * `$XDG_CONFIG_HOME/ralph/connectors/<project-id>/<connector-id>.json`, else
  * `~/.config/ralph/connectors/<project-id>/<connector-id>.json`, holding one
  * JSON object: `{ "token": "..." }`, plus `retryToken` for Buildkite and
- * `channel`, `kinds`, `template` for Slack.
+ * `channel`, `kinds`, `template` for Slack, and `kinds`, `template` for
+ * Discord, whose `token` is its webhook URL.
  *
  * On the host and never in the repo, for the reason `tracker/credentials.ts`
  * gives: a token committed to `.ralph/` travels with every clone. Mode 0600
@@ -18,6 +19,7 @@
  *   bun connectors/store.ts test   netlify   --project <id>   < {"token":…,"site"?:…}
  *   bun connectors/store.ts test   buildkite --project <id>   < {"token":…,"retryToken"?:…}
  *   bun connectors/store.ts test   slack     --project <id>   < {"token":…,"channel":"C…"}
+ *   bun connectors/store.ts test   discord   --project <id>   < {"token":"https://discord.com/api/webhooks/…"}
  *   bun connectors/store.ts save   <connector> --project <id> < the same
  *   bun connectors/store.ts remove <connector> --project <id>
  *
@@ -38,6 +40,8 @@ type Env = Record<string, string | undefined>;
 
 /** The Slack plugin's bot token, as the loops are handed it. */
 export const SLACK_TOKEN_ENV = "RALPH_SLACK_BOT_TOKEN";
+/** The Discord plugin's webhook URL, as the loops are handed it (#165). */
+export const DISCORD_WEBHOOK_ENV = "RALPH_DISCORD_WEBHOOK_URL";
 // Spelled here rather than imported: `connectors/status.ts` imports this
 // module, and `secrets/read.ts` loads it on every absent role secret, so its
 // static imports stay the few the store itself needs. The vendor checks
@@ -60,6 +64,7 @@ export const STORABLE_CONNECTORS = {
   netlify: { token: NETLIFY_TOKEN_ENV },
   buildkite: { token: BUILDKITE_READ_TOKEN_ENV, retryToken: BUILDKITE_RETRY_TOKEN_ENV },
   slack: { token: SLACK_TOKEN_ENV },
+  discord: { token: DISCORD_WEBHOOK_ENV },
 } as const satisfies Record<string, Record<string, string>>;
 
 export type StorableConnector = keyof typeof STORABLE_CONNECTORS;
@@ -244,7 +249,7 @@ export function removeStoredToken(projectId: string, connector: StorableConnecto
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 
-export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|posthog|vercel|netlify|buildkite|slack> --project <id>";
+export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|posthog|vercel|netlify|buildkite|slack|discord> --project <id>";
 
 const VERBS = ["test", "save", "remove"] as const;
 type Verb = (typeof VERBS)[number];
@@ -257,6 +262,14 @@ const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
 
 export const SLACK_AUTH_TEST_URL = "https://slack.com/api/auth.test";
 const SLACK_TIMEOUT_MS = 15_000;
+
+/**
+ * A Discord channel webhook: the stable host or its ptb/canary twins, the
+ * legacy discordapp.com, then the webhook's id and token. Anything else is
+ * refused before a request, so a pasted URL never goes to another host.
+ */
+const DISCORD_WEBHOOK_URL = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9_-]+\/?$/;
+const DISCORD_TIMEOUT_MS = 15_000;
 /** Each Buildkite call's bound: well inside the 30 s the dashboard gives the whole CLI run before it kills it. */
 export const BUILDKITE_TIMEOUT_MS = 12_000;
 
@@ -323,6 +336,7 @@ const INPUT_FIELDS: Record<StorableConnector, readonly string[]> = {
   netlify: ["site"],
   buildkite: ["retryToken"],
   slack: ["channel"],
+  discord: [],
 };
 
 function parseInput(connector: StorableConnector, stdin: string): Input | string {
@@ -361,6 +375,7 @@ const CHECKERS: Record<StorableConnector, Checker> = {
   netlify: checkNetlify,
   buildkite: checkBuildkite,
   slack: checkSlack,
+  discord: checkDiscord,
 };
 
 /** The CLI's whole behaviour, without the process: argv after the script, and its deps. */
@@ -373,8 +388,8 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
   const id = connector as StorableConnector;
 
   if ((verb as Verb) === "remove") {
-    if (id === "slack") {
-      const held = slackStillListed(deps);
+    if (id === "slack" || id === "discord") {
+      const held = pluginStillListed(id, deps);
       if (held !== null) return refused(held);
     }
     try {
@@ -404,14 +419,15 @@ export async function runStore(argv: string[], deps: StoreDeps): Promise<StoreRu
 }
 
 /**
- * Why Slack's stored settings must stay, or null when they may go. The
- * dashboard removes them only once the base branch has Slack off, but it
+ * Why a notify plugin's (Slack's, Discord's) stored settings must stay, or
+ * null when they may go. The
+ * dashboard removes them only once the base branch has the plugin off, but it
  * judges that from the PR it tried to open; the checkout the loops run is
  * re-checked here, so a branch not yet pulled (or loops not yet restarted
  * on it) never loses the settings they still post with. A checkout with no
  * config at all runs no loop that could read them.
  */
-function slackStillListed(deps: StoreDeps): string | null {
+function pluginStillListed(plugin: "slack" | "discord", deps: StoreDeps): string | null {
   let plugins: readonly string[];
   try {
     plugins = deps.loadConfig().plugins ?? [];
@@ -419,8 +435,8 @@ function slackStillListed(deps: StoreDeps): string | null {
     if (configMissing(error)) return null;
     return `the project's checkout config could not be read (${firstLine(error)}), so the stored settings are kept`;
   }
-  if (plugins.includes("slack")) {
-    return "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again";
+  if (plugins.includes(plugin)) {
+    return `the project's checkout still lists ${plugin} in plugins: pull its base branch and restart the loops, then Disconnect again`;
   }
   return null;
 }
@@ -735,6 +751,47 @@ async function checkSlack(projectId: string, input: Input, deps: StoreDeps): Pro
     configured,
     record,
   };
+}
+
+async function checkDiscord(projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  // Never quoted back: the URL is the secret.
+  if (!DISCORD_WEBHOOK_URL.test(input.token)) return refused("not a Discord webhook URL (https://discord.com/api/webhooks/<id>/<token>)");
+  let body: Record<string, unknown> = {};
+  try {
+    // A GET reads the webhook's own record and posts nothing, so testing
+    // the connection never writes into the team's channel.
+    const response = await (deps.fetcher ?? fetch)(input.token, { method: "GET", signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS) });
+    if (!response.ok) return refused(`Discord refused the webhook: ${response.status}`);
+    try {
+      const parsed: unknown = await response.json();
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      // A 2xx proves the webhook; only the name it shows as is lost.
+    }
+  } catch (error) {
+    return refused(`Discord could not be reached: ${firstLine(error)}`);
+  }
+  const name = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : "Discord webhook";
+
+  // Which events and how they read are not on the connect form: a save keeps what the store holds.
+  const record: Record<string, unknown> = { token: input.token };
+  try {
+    const existing = readStoredFile(projectId, "discord", deps.env);
+    if (existing.kind === "ok") {
+      const { kinds, template } = existing.record;
+      if (Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string")) record.kinds = kinds;
+      if (typeof template === "string") record.template = template;
+    }
+  } catch {
+    // Unreadable: nothing to carry over; the save still writes.
+  }
+  let configured = false;
+  try {
+    configured = (deps.loadConfig().plugins ?? []).includes("discord");
+  } catch {
+    // Unreadable config: not configured, as far as this can tell.
+  }
+  return { as: name, message: `Discord webhook ok, posting as ${name}`, configured, record };
 }
 
 /** The pre-store Slack settings, else their `.migrated` copy, as a JSON object; null when neither parses. */
