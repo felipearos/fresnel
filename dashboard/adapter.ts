@@ -30,6 +30,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { dirname, join, resolve } from "node:path";
 
 import { readCiHealth } from "./ci-health";
+import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
 import { createIssueListCache } from "./issue-list-cache";
@@ -2682,6 +2683,15 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     // of it is enough, but #163's wait medians come from each coder
     // worktree's own `.ralph/logs`, which the first root cannot see.
     const ciHealth = roots.length > 0 ? readCiHealth(roots[0]!, Date.now(), roots) : null;
+    // Each in-flight ticket's iterations and PR waits, for the pipeline's
+    // chips. Filesystem reads, like the CI health above; the wait results sit
+    // in the loops' own worktrees, so those are read beside the roots. Built
+    // per snapshot rather than kept in the frontier's cache, so a new
+    // iteration shows on the next poll, not the next census.
+    const withTrails = (read: FrontierRead): FrontierRead => ({
+      ...read,
+      trails: readTicketTrails(read, roots[0]!, [...roots, ...loops.map((loop) => loop.worktree)]),
+    });
     // The files live in the harness, so they are read once per project from
     // `journalHome`, not per worktree. A failure reads as "not supplied".
     const learnings = roots.length > 0 ? await learningsFor(roots[0]!) : null;
@@ -2695,7 +2705,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       loops,
       reconciliation,
       claims: mergeClaims(claims),
-      ...(frontier === null ? {} : { frontier }),
+      ...(frontier === null ? {} : { frontier: withTrails(frontier) }),
       ...(following === null ? {} : { following }),
       ...(ciHealth === null ? {} : { ciHealth }),
       ...(learnings === null ? {} : { learnings }),

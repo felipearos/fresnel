@@ -19,17 +19,22 @@ export function Tip({
   content,
   children,
   className,
+  arrowClassName,
 }: {
   content: ReactNode;
   /** One element, which becomes the trigger: it must take a ref and props (a DOM element does). */
   children: ReactElement;
   className?: string;
+  /** For a tooltip drawn in other colours than the default's, so its arrow matches. */
+  arrowClassName?: string;
 }) {
   if (content === undefined || content === null || content === "") return children;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent className={cn("max-w-80 whitespace-pre-line", className)}>{content}</TooltipContent>
+      <TooltipContent className={cn("max-w-80 whitespace-pre-line", className)} arrowClassName={arrowClassName}>
+        {content}
+      </TooltipContent>
     </Tooltip>
   );
 }

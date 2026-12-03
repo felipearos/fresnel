@@ -10,7 +10,7 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, FrontierTreeNode, HumanReason, LoopRole, Phase, PullState } from "../contracts";
+import type { DashboardLoop, FrontierTreeNode, HumanReason, LoopRole, Phase, PullState, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
 import { parkLive, parkText, stuckReasonsByNumber } from "./blocked-model";
 import {
@@ -297,6 +297,122 @@ export interface TicketChip {
   pr: { number: number; state: PullState; url: string | null } | null;
   /** Why a queued ticket is not moving: blocked, stuck, on a person. Null when it is simply next. */
   held: string | null;
+  /** How a claimed ticket has gone since its claim; null when it is not in flight or nothing was read. */
+  trail: ChipTrail | null;
+}
+
+/** One line of a chip's trail: an iteration a loop ran, or a wait on the ticket's PR. */
+export interface TrailStep {
+  kind: "iteration" | "ci" | "merge";
+  /** The iteration's number on this ticket, from 1; null for a wait. */
+  n: number | null;
+  /** When it started: the iteration's start, or the wait's end less its length. */
+  startedAt: string;
+  /** How long it ran, or has run so far. */
+  ms: number;
+  /** Still running. */
+  live: boolean;
+  /** A few words: the loop and how it ended, or the wait's outcome and failed checks. */
+  label: string;
+  tone: "bad" | "good" | "muted";
+}
+
+/** A ticket's trail as the pipeline's tooltip reads it. */
+export interface ChipTrail {
+  iterations: number;
+  /** CI waits that came back red, each sending the PR back to be fixed; null when unknown. */
+  bounces: number | null;
+  claimedAt: string | null;
+  /** Since the claim, or since the first thing the trail holds. */
+  ms: number | null;
+  /** Total time waiting on CI and on the merge queue. */
+  ciMs: number;
+  queueMs: number;
+  /** The failed build's link when the latest CI wait went red; null once a later one passed. */
+  failedBuild: string | null;
+  /** The newest TRAIL_STEPS steps, oldest first; `earlier` counts the ones cut. */
+  steps: TrailStep[];
+  earlier: number;
+}
+
+/** How many steps a chip's tooltip lists before it says how many came before. */
+export const TRAIL_STEPS = 8;
+
+const ITERATION_END: Record<string, string> = {
+  DONE: "done",
+  RETRY_LATER: "retry later",
+  ALL_BLOCKED: "blocked",
+  AWAIT_HOST: "waits on host",
+  NEEDS_TRIAGE: "needs triage",
+  "no-sigil": "no sigil",
+};
+
+const WAIT_WORDS: Record<string, string> = {
+  green: "green",
+  red: "red",
+  merged: "merged",
+  timeout: "timed out",
+  queued: "no agent yet",
+  conflicting: "conflict",
+  "missing-check": "check missing",
+  dequeued: "dequeued",
+  closed: "PR closed",
+  "no-checks": "no checks",
+  "head-mismatch": "head moved",
+  unreadable: "unreadable",
+};
+
+/** The tooltip's reading of a ticket trail: counts, totals and the timeline. */
+export function chipTrail(trail: TicketTrailView, nowMs: number): ChipTrail {
+  const steps: TrailStep[] = [
+    ...trail.iterations.map((iteration, index): TrailStep => {
+      const start = Date.parse(iteration.startedAt);
+      // Only the newest can still be running: an older one with no end record
+      // died without one, and ran at most until the next began.
+      const next = trail.iterations[index + 1];
+      const live = iteration.endedAt === null && next === undefined;
+      const end = iteration.endedAt !== null ? Date.parse(iteration.endedAt) : next === undefined ? nowMs : Date.parse(next.startedAt);
+      const how =
+        iteration.outcome !== null ? (ITERATION_END[iteration.outcome] ?? iteration.outcome.toLowerCase()) : live ? null : "no end recorded";
+      return {
+        kind: "iteration",
+        n: index + 1,
+        startedAt: iteration.startedAt,
+        ms: Math.max(0, end - start),
+        live,
+        label: how === null ? iteration.loop : `${iteration.loop} · ${how}`,
+        tone: live || iteration.outcome === "DONE" ? "muted" : "bad",
+      };
+    }),
+    ...trail.waits.map((wait): TrailStep => {
+      const ms = wait.seconds * 1000;
+      const word = WAIT_WORDS[wait.outcome] ?? wait.outcome;
+      const failed = wait.failed.length > 0 ? ` · ${wait.failed.join(", ")}` : "";
+      return {
+        kind: wait.mode,
+        n: null,
+        startedAt: new Date(Date.parse(wait.endedAt) - ms).toISOString(),
+        ms,
+        live: false,
+        label: `${wait.mode === "ci" ? "CI" : "merge queue"} ${word}${failed}`,
+        tone: wait.outcome === "red" || wait.outcome === "conflicting" ? "bad" : wait.outcome === "green" || wait.outcome === "merged" ? "good" : "muted",
+      };
+    }),
+  ].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  const first = trail.claimedAt ?? steps[0]?.startedAt ?? null;
+  const lastCi = trail.waits.filter((wait) => wait.mode === "ci").at(-1);
+  const total = (mode: "ci" | "merge") => trail.waits.filter((wait) => wait.mode === mode).reduce((sum, wait) => sum + wait.seconds * 1000, 0);
+  return {
+    iterations: trail.iterations.length,
+    bounces: trail.bounces,
+    claimedAt: trail.claimedAt,
+    ms: first === null ? null : Math.max(0, nowMs - Date.parse(first)),
+    ciMs: total("ci"),
+    failedBuild: lastCi?.outcome === "red" ? lastCi.failedUrl : null,
+    queueMs: total("merge"),
+    steps: steps.slice(-TRAIL_STEPS),
+    earlier: Math.max(0, steps.length - TRAIL_STEPS),
+  };
 }
 
 export interface PipelineRow {
@@ -325,6 +441,11 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     const prs = frontier?.prs ?? [];
     const openPr = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
     const columns = Object.fromEntries(STAGE_COLUMNS.map((column) => [column, [] as TicketChip[]])) as Record<StageColumn, TicketChip[]>;
+    const trails = new Map((frontier?.trails ?? []).map((trail) => [trail.issue, trail]));
+    const trailOf = (number: number) => {
+      const trail = trails.get(number);
+      return trail === undefined ? null : chipTrail(trail, nowMs);
+    };
     const seen = new Set<number>();
     const onTicket = new Set<string>();
 
@@ -344,6 +465,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         agent,
         pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull.pr) },
         held,
+        trail: held === null ? trailOf(number) : null,
       };
     };
 
@@ -394,6 +516,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         agent: null,
         pr: { number: pull.pr, state: "merged", url: pullUrl(pull.pr) },
         held: null,
+        trail: null,
       });
     }
     // Next-up first in the queue; newest first among the shipped, as the PR numbers order them.

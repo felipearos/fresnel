@@ -1117,7 +1117,7 @@ them, and refuses the writes.
   JSON. `loops` carries exactly the project's roster (`loops` in its
   `.ralph/config.json`) in roster order, each with its `claims`; each
   `presence.recent` keeps only its newest 5 rows, with `recentTotal` the full
-  count. The frontier carries no `tree` and no `prs`, and there is no
+  count. The frontier carries no `tree`, no `prs` and no `trails`, and there is no
   `learnings` or `ciHealth` (#67).
 - `GET /api/dashboard` — the full dashboard `/api/loops` is cut from, every
   field and every recent row; the remote bridge collects it as `dashboard`.
@@ -1578,7 +1578,16 @@ them, and refuses the writes.
 - `GET /api/ownership` — the machine-wide ownership map on its own.
 - `GET /api/frontier` — the project's backlog as the loops' frontier buckets
   it (`frontier/next-tasks.ts --dry-run --json`, run from the first root):
-  `{ readAt, view, problem, failedAt }`. `view` carries `ready` (one staffing group per
+  `{ readAt, view, problem, failedAt, prs, pulls, pullsProblem, trails }`.
+  `trails` (`ticket-trails.ts`) has one entry per `inFlight` ticket: its
+  `iterations` since the claim, from the speed ledger in the git common
+  directory (`loop/speed.ts`), its `waits` (each CI or merge wait on its open
+  PR, from the `pr-wait-*.json` results in every root's and loop worktree's
+  `.ralph/logs`), and `bounces`, the CI waits that came back red. It is
+  filesystem reads only, rebuilt per snapshot rather than kept with the
+  census, and the Pipeline view's chip tooltips draw it; a right click on a
+  chip opens its actions (open the ticket, the PR or the failed build, go to
+  the agent or the project, copy the number or links). `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
   `blocked` (with `blockers`), `gates`, `stuck`, `stuckReasons`, `untriaged`
