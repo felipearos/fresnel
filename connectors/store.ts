@@ -15,6 +15,7 @@
  *   bun connectors/store.ts test   sentry    --project <id>   < {"token":…,"org"?:…,"project"?:…}
  *   bun connectors/store.ts test   posthog   --project <id>   < {"token":…,"project"?:…,"host"?:…}
  *   bun connectors/store.ts test   vercel    --project <id>   < {"token":…}
+ *   bun connectors/store.ts test   netlify   --project <id>   < {"token":…,"site"?:…}
  *   bun connectors/store.ts test   buildkite --project <id>   < {"token":…,"retryToken"?:…}
  *   bun connectors/store.ts test   slack     --project <id>   < {"token":…,"channel":"C…"}
  *   bun connectors/store.ts save   <connector> --project <id> < the same
@@ -43,6 +44,7 @@ export const SLACK_TOKEN_ENV = "RALPH_SLACK_BOT_TOKEN";
 // (`ci/bk-log.ts`, `verifier/credentials.ts`) are loaded by the CLI's
 // checkers only, when a token is tested.
 const VERCEL_TOKEN_ENV = "RALPH_VERIFIER_VERCEL_TOKEN";
+const NETLIFY_TOKEN_ENV = "RALPH_VERIFIER_NETLIFY_TOKEN";
 const BUILDKITE_READ_TOKEN_ENV = "RALPH_BUILDKITE_READ_TOKEN";
 const BUILDKITE_RETRY_TOKEN_ENV = "RALPH_BUILDKITE_RETRY_TOKEN";
 
@@ -55,6 +57,7 @@ export const STORABLE_CONNECTORS = {
   sentry: { token: SENTRY_TOKEN_ENV },
   posthog: { token: POSTHOG_TOKEN_ENV },
   vercel: { token: VERCEL_TOKEN_ENV },
+  netlify: { token: NETLIFY_TOKEN_ENV },
   buildkite: { token: BUILDKITE_READ_TOKEN_ENV, retryToken: BUILDKITE_RETRY_TOKEN_ENV },
   slack: { token: SLACK_TOKEN_ENV },
 } as const satisfies Record<string, Record<string, string>>;
@@ -241,7 +244,7 @@ export function removeStoredToken(projectId: string, connector: StorableConnecto
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 
-export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|posthog|vercel|buildkite|slack> --project <id>";
+export const USAGE = "usage: bun connectors/store.ts <test|save|remove> <sentry|posthog|vercel|netlify|buildkite|slack> --project <id>";
 
 const VERBS = ["test", "save", "remove"] as const;
 type Verb = (typeof VERBS)[number];
@@ -275,7 +278,7 @@ export interface StoreDeps {
   fetcher?: Fetch;
   /** The project's own `sentinel` rules (null: no block); may throw when the config cannot be read. */
   loadRules: () => SentinelRules | null;
-  /** The project's whole config, for Vercel, Buildkite and Slack; may throw when it cannot be read. */
+  /** The project's whole config, for Vercel, Netlify, Buildkite and Slack; may throw when it cannot be read. */
   loadConfig: () => ProjectConfig;
 }
 
@@ -317,6 +320,7 @@ const INPUT_FIELDS: Record<StorableConnector, readonly string[]> = {
   sentry: ["org", "project"],
   posthog: ["project", "host"],
   vercel: [],
+  netlify: ["site"],
   buildkite: ["retryToken"],
   slack: ["channel"],
 };
@@ -354,6 +358,7 @@ const CHECKERS: Record<StorableConnector, Checker> = {
   sentry: checkSentry,
   posthog: checkPostHog,
   vercel: checkVercel,
+  netlify: checkNetlify,
   buildkite: checkBuildkite,
   slack: checkSlack,
 };
@@ -571,6 +576,34 @@ async function checkVercel(_projectId: string, input: Input, deps: StoreDeps): P
   const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
   if (check.code !== 0) return refused(message);
   return { as: rules.deploy.project, message, configured: true, record: { token: input.token } };
+}
+
+async function checkNetlify(_projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {
+  let rules: VerifierRules | null;
+  try {
+    rules = verifierRules(deps.loadConfig());
+  } catch (error) {
+    return refused(`the project's config could not be read: ${firstLine(error)}`);
+  }
+  // The token is only ever read by the verifier's deploy check, so a project
+  // without one has no use for it. Unlike Vercel, a verifier reading another
+  // source is accepted: the setup PR the dashboard opens next points it here.
+  if (rules === null || !rules.enabled) return refused("the project has no verifier; set it up on the Agents page first");
+  const own = rules.deploy.source === "netlify" ? rules.deploy.site : null;
+  const site = input.site?.trim() || own;
+  if (!site) return refused("name the Netlify site (its id or *.netlify.app name)");
+  // A verifier already reading Netlify reads it where its config says: a
+  // token proved against another site would overwrite the one the loops
+  // check against that site, long before any PR repointing it merged.
+  if (own !== null && own !== "" && own !== site) {
+    return refused(`the verifier reads Netlify site ${own}; change verifier.deploy.site by hand, or type ${own}`);
+  }
+  const { netlifySiteCheck } = await import("../verifier/credentials");
+  const check = await netlifySiteCheck(site, input.token, deps.fetcher ?? fetch);
+  const message = check.message.startsWith(VERIFIER_PREFIX) ? check.message.slice(VERIFIER_PREFIX.length) : check.message;
+  if (check.code !== 0) return refused(message);
+  // `configured: false` tells the dashboard the config does not read this site yet, so it opens the setup PR.
+  return { as: site, message, configured: own === site, record: { token: input.token } };
 }
 
 async function checkBuildkite(projectId: string, input: Input, deps: StoreDeps): Promise<Checked | StoreRun> {

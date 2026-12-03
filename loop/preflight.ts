@@ -84,7 +84,7 @@ import { keyedTriagerLabels, type AppLabels } from "../triage/intake";
 import { TrackerUnavailableError, type Tracker } from "../tracker/types";
 import { readDotenvFile } from "../secrets/dotenv";
 import { JIRA_TOKEN_ENV, JiraError, jiraClient, parseJiraToken, type JiraClient } from "../clerk/jira";
-import { SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { isRateLimited } from "../ci/pr-wait";
 import {
   CREATED_LABELS,
@@ -1442,7 +1442,8 @@ export function checkVerifierCredentials(
     };
   }
   // A block without a usable deploy source never validates (`verifierProblems`
-  // refuses a missing or unknown source and a vercel source with no project),
+  // refuses a missing or unknown source, a vercel source with no project and a
+  // netlify source with no site),
   // so it surfaces as the `project-config` denial, which names the key; the
   // rules this check reads always carry one.
   const source = rules.deploy.source;
@@ -1450,7 +1451,9 @@ export function checkVerifierCredentials(
     { name: SENTRY_TOKEN_ENV, vendor: "Sentry", cannot: "read Sentry for the errors a change brings" },
     ...(source === "vercel"
       ? [{ name: VERCEL_TOKEN_ENV, vendor: "Vercel", cannot: "see a Vercel deploy land" }]
-      : []),
+      : source === "netlify"
+        ? [{ name: NETLIFY_TOKEN_ENV, vendor: "Netlify", cannot: "see a Netlify deploy land" }]
+        : []),
   ];
   const declared = ROLE_DESCRIPTORS[role].secrets.named;
   const names = (value: string | undefined): string[] => (value ?? "").split(/\s+/).filter((name) => name !== "");

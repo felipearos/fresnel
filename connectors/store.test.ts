@@ -16,7 +16,7 @@ import { posthogEmulator } from "../reporter/posthog-emulator";
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { NETLIFY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { BUILDKITE_TOKEN_ENV } from "./status";
 import {
   STORABLE_CONNECTORS,
@@ -403,6 +403,7 @@ describe("connectors/store CLI core", () => {
 describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => {
   it("spells each role secret's name as its own module does (the store keeps its imports few)", () => {
     expect(STORABLE_CONNECTORS.vercel.token).toBe(VERCEL_TOKEN_ENV);
+    expect(STORABLE_CONNECTORS.netlify.token).toBe(NETLIFY_TOKEN_ENV);
     expect(STORABLE_CONNECTORS.buildkite.token).toBe(BUILDKITE_TOKEN_ENV);
   });
 
@@ -423,6 +424,89 @@ describe("connectors/store CLI core: Vercel, Buildkite and Slack (#162)", () => 
     expect(run.code).toBe(1);
     expect(JSON.parse(run.stdout).message).toBe("the project's verifier does not read Vercel deploys; set it up on the Agents page first");
     expect(existsSync(storedTokenPath("acme-app", "vercel", env))).toBe(false);
+  });
+
+  describe("Netlify (#164)", () => {
+    /** Netlify's site read: 200 for a site in `sites`, `status` otherwise; every call recorded. */
+    const netlify = (sites: string[], status = 404) => {
+      const calls: { url: string; init: RequestInit }[] = [];
+      const fetcher = async (url: string, init: RequestInit): Promise<Response> => {
+        calls.push({ url, init });
+        const site = decodeURIComponent(url.replace("https://api.netlify.com/api/v1/sites/", ""));
+        return sites.includes(site) ? Response.json({ name: site }) : new Response(`no ${TOKEN}`, { status });
+      };
+      return { calls, fetcher };
+    };
+    const onNetlify = (site: string) => ({ ...CONFIG, verifier: { ...(CONFIG.verifier as object), deploy: { source: "netlify", site } } }) as unknown as ProjectConfig;
+
+    it("tests a token against the site typed, unconfigured while the verifier reads Vercel", async () => {
+      const env = scratchEnv();
+      const { calls, fetcher } = netlify(["acme-web"]);
+      const tested = await runStore(["test", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher }));
+      expect(tested.code).toBe(0);
+      expect(JSON.parse(tested.stdout)).toEqual({ ok: true, as: "acme-web", message: "Netlify token ok, reads acme-web" });
+      expect(calls[0]!.url).toBe("https://api.netlify.com/api/v1/sites/acme-web");
+      const saved = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher }));
+      expect(JSON.parse(saved.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: false });
+      expect(readStoredSecret("acme-app", NETLIFY_TOKEN_ENV, env)).toEqual({ kind: "ok", token: TOKEN });
+      expect(output(tested) + output(saved)).not.toContain(TOKEN);
+    });
+
+    it("is configured when the verifier already reads that site, and falls back to the config's site", async () => {
+      const env = scratchEnv();
+      const { calls, fetcher } = netlify(["acme-web"]);
+      const typed = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+      expect(JSON.parse(typed.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: true });
+      const fallback = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+      expect(JSON.parse(fallback.stdout)).toMatchObject({ saved: true, as: "acme-web", configured: true });
+      expect(calls.map((call) => call.url)).toEqual(Array(2).fill("https://api.netlify.com/api/v1/sites/acme-web"));
+    });
+
+    it("refuses a site other than the one the verifier already reads, keeping the stored token", async () => {
+      const env = scratchEnv();
+      writeStoredToken("acme-app", "netlify", "the-live-token-for-acme-web", env);
+      const { calls, fetcher } = netlify(["acme-web", "example-docs"]);
+      for (const verb of ["test", "save"]) {
+        const other = await runStore([verb, "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "example-docs" }, { fetcher, loadConfig: () => onNetlify("acme-web") }));
+        expect(other.code).toBe(1);
+        expect(JSON.parse(other.stdout).message).toBe("the verifier reads Netlify site acme-web; change verifier.deploy.site by hand, or type acme-web");
+      }
+      expect(calls).toHaveLength(0);
+      expect(readStoredSecret("acme-app", NETLIFY_TOKEN_ENV, env)).toEqual({ kind: "ok", token: "the-live-token-for-acme-web" });
+    });
+
+    it("refuses with no site named and none in the config, and with no verifier", async () => {
+      const env = scratchEnv();
+      const { calls, fetcher } = netlify(["acme-web"]);
+      const noSite = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "  " }, { fetcher }));
+      expect(noSite.code).toBe(1);
+      expect(JSON.parse(noSite.stdout).message).toBe("name the Netlify site (its id or *.netlify.app name)");
+      for (const verifier of [undefined, { ...(CONFIG.verifier as object), enabled: false }]) {
+        const loadConfig = () => ({ ...CONFIG, verifier }) as unknown as ProjectConfig;
+        const run = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher, loadConfig }));
+        expect(run.code).toBe(1);
+        expect(JSON.parse(run.stdout).message).toBe("the project has no verifier; set it up on the Agents page first");
+      }
+      const unreadable = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher, loadConfig: () => { throw new Error("bad json"); } }));
+      expect(JSON.parse(unreadable.stdout).message).toContain("could not be read");
+      expect(calls).toHaveLength(0);
+      expect(existsSync(storedTokenPath("acme-app", "netlify", env))).toBe(false);
+    });
+
+    it("refuses a token Netlify rejects, clearly and without printing it, and removes a stored one", async () => {
+      const env = scratchEnv();
+      const run = await runStore(["save", "netlify", "--project", "acme-app"], deps(env, { token: TOKEN, site: "acme-web" }, { fetcher: netlify([], 401).fetcher }));
+      expect(run.code).toBe(1);
+      expect(JSON.parse(run.stdout).message).toBe(
+        "Netlify refused RALPH_VERIFIER_NETLIFY_TOKEN (401): the token is invalid or revoked; store a fresh personal access token",
+      );
+      expect(output(run)).not.toContain(TOKEN);
+      expect(existsSync(storedTokenPath("acme-app", "netlify", env))).toBe(false);
+      writeStoredToken("acme-app", "netlify", TOKEN, env);
+      const removed = await runStore(["remove", "netlify", "--project", "acme-app"], deps(env, ""));
+      expect(JSON.parse(removed.stdout)).toEqual({ removed: true });
+      expect(existsSync(storedTokenPath("acme-app", "netlify", env))).toBe(false);
+    });
   });
 
   it("saves a Buildkite read token and its retry token, shown as the pipeline", async () => {

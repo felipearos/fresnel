@@ -11,6 +11,7 @@
  * token or writes a bad block.
  */
 import {
+  NO_VERIFIER,
   NOT_CHOSEN_PREFIX,
   NOTHING_TO_CHANGE,
   QODO_NO_STEP,
@@ -52,7 +53,7 @@ export interface AppCard {
    * it), and a connected or chosen Linear, Jira or Doppler, which a config
    * PR takes back out. A chosen one that is not connected (its credential
    * missing, Doppler signed out) keeps its Add too, to store the credential.
-   * Vercel and Buildkite when connected or their token is stored on this
+   * Vercel, Netlify and Buildkite when connected or their token is stored on this
    * host though not read (the stored token removed), Slack when connected,
    * chosen or stored (a config PR switches it off, and its settings go only
    * once the base branch has it off), and a connected GitHub Actions (which
@@ -93,12 +94,16 @@ const panel = (id: string): boolean => (PANEL_CONNECTOR_IDS as readonly string[]
 export const VERCEL_NOT_CHOSEN = "Set the verifier to read Vercel deploys on the Agents page first";
 export const BUILDKITE_NOT_CHOSEN = "No required check runs on Buildkite: add the buildkite/<pipeline> check to the project's requiredChecks first";
 export const GITHUB_ACTIONS_NO_WORKFLOW = "The project has no workflow under .github/workflows";
+export const NETLIFY_NEEDS_VERIFIER = "Set up the verifier on the Agents page first";
 export const QODO_NEEDS_STEP = "Add the Qodo step (review/qodo-review.ts) to the project's prompt fragment first";
 
 /**
  * Why this card's Add cannot do its job yet, or null. A Vercel token is
  * tested against the verifier's Vercel project, so without one there is
- * nothing to test it on; a Buildkite token with no required check on a
+ * nothing to test it on; a Netlify token is read only by a verifier, so a
+ * project with none has no use for it (one reading Vercel or GitHub
+ * Deployments does not hold it: connecting Netlify is what switches the
+ * source); a Buildkite token with no required check on a
  * Buildkite pipeline would be read by nothing; GitHub Actions with no workflow has nothing to read;
  * Qodo without its prompt step would be waited on by nothing, and that needs
  * a prompt edit, not a config switch.
@@ -107,6 +112,7 @@ export function addHold(connector: { id: string; state: ConnectorState; detail: 
   if (connector.state === "connected") return null;
   const notChosen = connector.detail.startsWith(NOT_CHOSEN_PREFIX);
   if (connector.id === "vercel" && notChosen) return VERCEL_NOT_CHOSEN;
+  if (connector.id === "netlify" && notChosen && connector.detail.includes(NO_VERIFIER)) return NETLIFY_NEEDS_VERIFIER;
   if (connector.id === "buildkite" && notChosen) return BUILDKITE_NOT_CHOSEN;
   if (connector.id === "github-actions" && notChosen) return GITHUB_ACTIONS_NO_WORKFLOW;
   if (connector.id === "qodo" && connector.detail.includes(QODO_NO_STEP)) return QODO_NEEDS_STEP;
@@ -144,7 +150,7 @@ export function disconnectable(connector: { id: string; builtin: boolean; state:
   // A chosen Slack whose settings are missing is still listed under plugins: the PR switching it off is the way back.
   if (connector.id === "slack") return chosen(connector) || stored;
   // PostHog: the sentinel's connected key, and also one stored after the sentinel stopped reading it.
-  if (connector.id === "vercel" || connector.id === "buildkite" || connector.id === "posthog") return stored;
+  if (connector.id === "vercel" || connector.id === "netlify" || connector.id === "buildkite" || connector.id === "posthog") return stored;
   if (panel(connector.id)) return connector.state === "connected";
   // A chosen Linear, Jira or Doppler whose credential is gone is still read by the loops' config: taking it out is the way back.
   // A Linear or Jira the config no longer names whose credential is still stored keeps its Disconnect too, or the token could never be removed.
@@ -510,6 +516,31 @@ export function vercelRequest(token: string): { connector: "vercel"; token: stri
   return trimmed === "" ? null : { connector: "vercel", token: trimmed };
 }
 
+export interface NetlifyForm {
+  token: string;
+  site: string;
+}
+
+export const EMPTY_NETLIFY: NetlifyForm = { token: "", site: "" };
+
+export function netlifyProblems(form: NetlifyForm): Partial<Record<keyof NetlifyForm, string>> {
+  return {
+    ...tokenProblems(form, "Netlify"),
+    ...(form.site.trim() === "" ? { site: "Name the Netlify site: its id, or its name as in example.netlify.app." } : {}),
+  };
+}
+
+/** Netlify's test and save body; null while the token or the site is blank. */
+export function netlifyRequest(form: NetlifyForm): { connector: "netlify"; token: string; site: string } | null {
+  if (Object.keys(netlifyProblems(form)).length > 0) return null;
+  return { connector: "netlify", token: form.token.trim(), site: form.site.trim() };
+}
+
+/** The setup PR's body pointing the verifier at the Netlify site the token was proved on. */
+export const netlifySetupBody = (site: string): { verifierDeploy: { source: "netlify"; site: string } } => ({
+  verifierDeploy: { source: "netlify", site: site.trim() },
+});
+
 export interface BuildkiteForm {
   token: string;
   retryToken: string;
@@ -555,9 +586,10 @@ export function slackRequest(form: SlackForm): { connector: "slack"; token: stri
 }
 
 /**
- * What follows a Vercel, Buildkite or Slack save: a refusal to show, the
- * token stored and nothing more to do, or (Slack only, when the config does
- * not list it under plugins yet) the config PR still to open.
+ * What follows a Vercel, Netlify, Buildkite or Slack save: a refusal to show,
+ * the token stored and nothing more to do, or the config PR still to open
+ * (Slack when the config does not list it under plugins yet, Netlify when the
+ * verifier does not read that site yet).
  */
 export function afterTokenSave(name: string, result: ConnectorSaveResult): AfterSave {
   if (!("saved" in result)) return { kind: "refused", notice: { tone: "bad", text: result.message } };

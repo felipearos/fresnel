@@ -473,6 +473,7 @@ describe("the preflight each role is held to", () => {
       named: [
         { name: "RALPH_VERIFIER_SENTRY_TOKEN", check: "verifier/credentials.ts --check-token sentry", targets: ["gate"] },
         { name: "RALPH_VERIFIER_VERCEL_TOKEN", check: "verifier/credentials.ts --check-token vercel", targets: ["gate"] },
+        { name: "RALPH_VERIFIER_NETLIFY_TOKEN", check: "verifier/credentials.ts --check-token netlify", targets: ["gate"] },
       ],
     });
     expect(verifier.pollSeconds).toBe(300);

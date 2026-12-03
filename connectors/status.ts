@@ -18,7 +18,7 @@ import { currentProjectId } from "../loop/project-id";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { connectorForSecret, legacySlackSettingsPath, readStoredSecret, storedTokenPath, type StoredTokenReading } from "./store";
-import { SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
+import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV as VERIFIER_SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "../verifier/credentials";
 import { parsePluginList, pluginsDir } from "../plugins/plugins";
 import { readDotenvFile, type DotenvFileRead } from "../secrets/dotenv";
 import { pipelineFromChecks } from "../ci/bk-log";
@@ -81,7 +81,7 @@ export interface ConnectorStatus {
    * Linear or Jira the config does not choose whose valid credential is
    * stored on this host all the same (a setup PR still open, or a tracker
    * taken back out): the dashboard holds a switch to the other tracker on
-   * it, and can still disconnect it. Vercel, Buildkite and Slack carry it, in
+   * it, and can still disconnect it. Vercel, Netlify, Buildkite and Slack carry it, in
    * any state, when this project's store file for them exists (for Slack,
    * also its pre-store settings file or that file's `.migrated` copy), so a
    * token stored while the config no longer reads it can still be removed.
@@ -101,7 +101,7 @@ export interface ConnectorsInput {
 }
 
 /** The connectors whose card offers Disconnect from the presence of their store file alone. */
-export type StoredFileConnector = "posthog" | "vercel" | "buildkite" | "slack";
+export type StoredFileConnector = "posthog" | "vercel" | "netlify" | "buildkite" | "slack";
 
 export interface ConnectorsDeps {
   /** Throws when the config cannot be read or is invalid. */
@@ -571,6 +571,13 @@ async function dopplerCheck(reads: Reads): Promise<Judgement> {
  */
 export const QODO_NO_STEP = "does not mention qodo-review.ts";
 
+/**
+ * Why a deploy connector is not chosen when the project has no active
+ * verifier at all. Exported because the dashboard holds Add on exactly this
+ * text: a token stored for no verifier would show connected and do nothing.
+ */
+export const NO_VERIFIER = "the project has no verifier";
+
 async function qodoCheck(reads: Reads): Promise<Judgement> {
   // The fragment first: without the step, switching Qodo on in the config
   // would connect nothing, so the card must say a prompt edit is needed.
@@ -627,6 +634,18 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
         verifier.deploy.project,
         "the verifier reads Vercel deploys and its token is stored",
         `the verifier reads Vercel deploys but its token (${VERCEL_TOKEN_ENV}) is missing`,
+      ));
+    }
+    case "netlify-token": {
+      const verifier = activeRole(verifierRules(config));
+      if (verifier === null) return markStored(reads, "netlify", notChosen(NO_VERIFIER));
+      if (verifier.deploy.source !== "netlify") return markStored(reads, "netlify", notChosen("the verifier does not read Netlify deploys"));
+      return markStored(reads, "netlify", await byToken(
+        reads,
+        NETLIFY_TOKEN_ENV,
+        verifier.deploy.site,
+        "the verifier reads Netlify deploys and its token is stored",
+        `the verifier reads Netlify deploys but its token (${NETLIFY_TOKEN_ENV}) is missing`,
       ));
     }
     case "buildkite-token":

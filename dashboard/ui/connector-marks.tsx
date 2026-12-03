@@ -19,6 +19,9 @@ const PATHS: Record<string, string> = {
     "M2 16h6v6H2zM9 16h6v6H9zM16 16h6v6h-6zM2 9h6v6H2zM9 9h6v6H9zM2 2h6v6H2z",
   vercel:
     "m12 1.608 12 20.784H0Z",
+  // A diamond ring around a diamond core: Netlify's shape in outline, drawn as one path (the ring's inner edge runs the other way, so it stays open).
+  netlify:
+    "M12 1 23 12 12 23 1 12ZM12 5 5 12 12 19 19 12ZM12 9.5 14.5 12 12 14.5 9.5 12Z",
   buildkite:
     "M23.613 8.143l-7.668-3.856v7.712l7.668-3.855zM8.166 15.857V8.143L.387 4.287V12l7.78 3.857zM.183 3.958a.382.382 0 01.377-.017l7.606 3.771 7.607-3.771a.386.386 0 01.346 0l7.668 3.857a.386.386 0 01.213.345v7.71a.388.388 0 01-.213.346l-7.668 3.86a.389.389 0 01-.562-.345v-7.09l-7.219 3.58a.392.392 0 01-.344 0L.215 12.346A.387.387 0 010 12V4.287a.385.385 0 01.183-.329z",
   "github-actions":

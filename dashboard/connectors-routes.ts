@@ -32,6 +32,8 @@ export const CONNECTOR_REMOVE_PATH = "/api/connectors/remove";
 const MAX_TOKEN_LENGTH = 4096;
 /** Longer than any Slack channel id; the store CLI judges the id itself. */
 const MAX_CHANNEL_LENGTH = 64;
+/** Longer than any Netlify site id (a UUID) or `*.netlify.app` name (63 + 12); Netlify judges the site itself. */
+const MAX_SITE_LENGTH = 128;
 
 const WRITE_PATHS = new Set([CONNECTOR_TEST_PATH, CONNECTOR_SAVE_PATH, CONNECTOR_REMOVE_PATH]);
 
@@ -47,7 +49,7 @@ function connectorOf(body: Record<string, unknown>): StorableConnectorId {
 
 /** The token request, checked; no message here ever quotes the token. */
 function tokenRequestOf(body: Record<string, unknown>): ConnectorTokenRequest {
-  const { token, org, project, host, retryToken, channel } = body;
+  const { token, org, project, host, retryToken, channel, site } = body;
   if (typeof token !== "string" || token.trim() === "") throw invalid("'token' is required: paste the Connector's token");
   if (token.length > MAX_TOKEN_LENGTH) throw invalid(`'token' is longer than ${MAX_TOKEN_LENGTH} characters`);
   if (org !== undefined && typeof org !== "string") throw invalid("'org' must be a string");
@@ -56,15 +58,18 @@ function tokenRequestOf(body: Record<string, unknown>): ConnectorTokenRequest {
   if (retryToken !== undefined && typeof retryToken !== "string") throw invalid("'retryToken' must be a string");
   if (typeof retryToken === "string" && retryToken.length > MAX_TOKEN_LENGTH) throw invalid(`'retryToken' is longer than ${MAX_TOKEN_LENGTH} characters`);
   if (channel !== undefined && typeof channel !== "string") throw invalid("'channel' must be a string");
+  if (site !== undefined && typeof site !== "string") throw invalid("'site' must be a string");
   const optional = (value: string | undefined) => (value === undefined || value.trim() === "" ? undefined : value.trim());
   const narrowedOrg = optional(org);
   const narrowedProject = optional(project);
   const narrowedHost = optional(host);
   const narrowedRetryToken = optional(retryToken);
   const narrowedChannel = optional(channel);
+  const narrowedSite = optional(site);
   // A Slack channel id is short; the cap keeps a pasted token or message out
   // of the settings the CLI writes. Its shape (C…) is the CLI's to refuse.
   if (narrowedChannel !== undefined && narrowedChannel.length > MAX_CHANNEL_LENGTH) throw invalid(`'channel' is longer than ${MAX_CHANNEL_LENGTH} characters`);
+  if (narrowedSite !== undefined && narrowedSite.length > MAX_SITE_LENGTH) throw invalid(`'site' is longer than ${MAX_SITE_LENGTH} characters`);
   return {
     token: token.trim(),
     ...(narrowedOrg === undefined ? {} : { org: narrowedOrg }),
@@ -72,6 +77,7 @@ function tokenRequestOf(body: Record<string, unknown>): ConnectorTokenRequest {
     ...(narrowedHost === undefined ? {} : { host: narrowedHost }),
     ...(narrowedRetryToken === undefined ? {} : { retryToken: narrowedRetryToken }),
     ...(narrowedChannel === undefined ? {} : { channel: narrowedChannel }),
+    ...(narrowedSite === undefined ? {} : { site: narrowedSite }),
   };
 }
 

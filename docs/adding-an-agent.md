@@ -49,7 +49,7 @@ another reviewed PR and another round of labels.
 | `ci-doctor` | red builds on the base branch outlive the coder who caused them, and somebody has to own flakes and regressions |
 | `pr-medic` | a red run on the operator's own pull request sits until the operator notices; no coder owns a branch it did not open. Gate, push fence and prompt are live (felipearos/ralph#246–#248); a project onboards it with a roster entry and its `PR_MEDIC_*` prompt sections (felipearos/ralph#249) |
 | `clerk` | reports arrive in a Slack channel and somebody files them in Jira by hand. It needs `RALPH_CLERK_SLACK_TOKEN` and `RALPH_CLERK_JIRA_TOKEN`; starts in `shadow`, and goes live by a reviewed `clerk.mode` edit plus `bun ~/ralph/clerk/cursor.ts --now` (docs/operations.md, "The clerk") |
-| `verifier` | merged changes reach production and nobody checks that they worked there or broke nothing. It needs a `verifier` block in `.ralph/config.json`, `RALPH_VERIFIER_SENTRY_TOKEN` (and `RALPH_VERIFIER_VERCEL_TOKEN` for a Vercel deploy source) and a production test account; starts in `observe`, and moves to `report` and then `act` by reviewed `verifier.mode` edits ([A verifier's prerequisites](#a-verifiers-prerequisites); docs/operations.md, "The verifier") |
+| `verifier` | merged changes reach production and nobody checks that they worked there or broke nothing. It needs a `verifier` block in `.ralph/config.json`, `RALPH_VERIFIER_SENTRY_TOKEN` (and `RALPH_VERIFIER_VERCEL_TOKEN` for a Vercel deploy source, `RALPH_VERIFIER_NETLIFY_TOKEN` for a Netlify one) and a production test account; starts in `observe`, and moves to `report` and then `act` by reviewed `verifier.mode` edits ([A verifier's prerequisites](#a-verifiers-prerequisites); docs/operations.md, "The verifier") |
 | `sentinel` | production errors sit in Sentry or PostHog until somebody opens it, and nobody turns them into tickets. It needs a `sentinel` block in `.ralph/config.json` and `RALPH_SENTINEL_SENTRY_TOKEN` (`RALPH_SENTINEL_POSTHOG_TOKEN` for PostHog); starts in `observe`, and moves to `file` by a reviewed `sentinel.mode` edit ([A sentinel's prerequisites](#a-sentinels-prerequisites); docs/operations.md, "The sentinel") |
 
 [Roles](operations.md#roles) describes what each one does and never does. Two
@@ -131,11 +131,12 @@ none; unknown keys are refused:
 ```
 
 - Required: `productionUrl` (absolute http(s), no user or password in it),
-  `deploy.source` (`vercel` or `github-deployments`), `sentry.org` and
+  `deploy.source` (`vercel`, `github-deployments` or `netlify`), `sentry.org` and
   `sentry.project` (lowercase slugs). A `vercel` source also needs
   `deploy.project` (id or name; `deploy.team` is optional); a
   `github-deployments` source takes an optional `deploy.environment`, default
-  `production`.
+  `production`; a `netlify` source needs `deploy.site` (the site id or its
+  `*.netlify.app` name).
 - Optional, with their defaults: `enabled` `true` (`false` switches the
   verifier off while its gate keeps polling); `windowHours` 24; `checkIns` `[1, 6, 24]`
   (hours after the deploy, ascending, none past `windowHours` — so a
@@ -175,13 +176,15 @@ handles all of them through the tracker, as for every role (step 6).
 
 **The read tokens** (step 10). `RALPH_VERIFIER_SENTRY_TOKEN` always — a Sentry
 token with `project:read` on the org — and `RALPH_VERIFIER_VERCEL_TOKEN` only
-for a `vercel` deploy source, a token that can read the Vercel project. Store
+for a `vercel` deploy source, a token that can read the Vercel project, or
+`RALPH_VERIFIER_NETLIFY_TOKEN` only for a `netlify` one, a Netlify personal
+access token that can read the site. Store
 them in the project's secrets manager scope (Loggd: Doppler `loggd-web/dev`),
 or in the supervisor's environment when the project has none. Only the gate is
 handed them, never the model session. Check one with the token exported:
 
 ```bash
-bun ~/ralph/verifier/credentials.ts --check-token sentry   # or vercel
+bun ~/ralph/verifier/credentials.ts --check-token sentry   # or vercel, netlify
 ```
 
 A `github-deployments` source holds no token: it reads through gh's own, which

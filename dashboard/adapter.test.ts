@@ -1140,6 +1140,7 @@ describe("the contract guard", () => {
         // the path and the value, and Create checkout quotes it in its refusal.
         rosterWhy: expect.stringContaining("$.roster[0].role"),
         verifier: null,
+        verifierDeploy: null,
         sentinel: null,
         configChanges: "commit",
         fragments: { prompt: null, coder: null, plan: null },

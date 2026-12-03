@@ -456,7 +456,7 @@ export interface ProjectConfig {
   verifier?: {
     enabled?: boolean;
     productionUrl?: string;
-    deploy?: { source?: DeploySource; project?: string; team?: string; environment?: string };
+    deploy?: { source?: DeploySource; project?: string; team?: string; environment?: string; site?: string };
     sentry?: { org?: string; project?: string };
     windowHours?: number;
     checkIns?: number[];
@@ -1907,7 +1907,7 @@ export const VERIFIER_MODES = ["observe", "report", "act"] as const;
 export type VerifierMode = (typeof VERIFIER_MODES)[number];
 
 /** Where a verifier learns a merge reached production. */
-export const DEPLOY_SOURCES = ["vercel", "github-deployments"] as const;
+export const DEPLOY_SOURCES = ["vercel", "github-deployments", "netlify"] as const;
 export type DeploySource = (typeof DEPLOY_SOURCES)[number];
 
 /**
@@ -1949,7 +1949,11 @@ export const VERIFIER_DEFAULTS = {
 /** A verifier's whole configuration, every default filled in. */
 export interface VerifierRules {
   productionUrl: string;
-  deploy: { source: "vercel"; project: string; team: string | null } | { source: "github-deployments"; environment: string };
+  deploy:
+    | { source: "vercel"; project: string; team: string | null }
+    | { source: "github-deployments"; environment: string }
+    // `site` is the Netlify site id or its `*.netlify.app` name: the API takes either.
+    | { source: "netlify"; site: string };
   sentry: { org: string; project: string };
   /** False: the gate polls and re-reads its rules, and does nothing else (#789). */
   enabled: boolean;
@@ -1978,7 +1982,9 @@ export function verifierRules(config: ProjectConfig): VerifierRules | null {
     deploy:
       deploy.source === "github-deployments"
         ? { source: "github-deployments", environment: deploy.environment ?? VERIFIER_DEFAULTS.environment }
-        : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
+        : deploy.source === "netlify"
+          ? { source: "netlify", site: deploy.site ?? "" }
+          : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
     sentry: { org: block.sentry?.org ?? "", project: block.sentry?.project ?? "" },
     enabled: block.enabled ?? VERIFIER_DEFAULTS.enabled,
     windowHours: block.windowHours ?? VERIFIER_DEFAULTS.windowHours,
@@ -2034,19 +2040,23 @@ function verifierProblems(block: unknown, loops: unknown): string[] {
 
   const deploy = block.deploy;
   if (!isObject(deploy)) {
-    problems.push(`'verifier.deploy' must be an object with a 'source' of 'vercel' or 'github-deployments'; got ${JSON.stringify(deploy)}`);
+    problems.push(`'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got ${JSON.stringify(deploy)}`);
   } else if (!(DEPLOY_SOURCES as readonly unknown[]).includes(deploy.source)) {
-    problems.push(`'verifier.deploy.source' must be 'vercel' or 'github-deployments'; got ${JSON.stringify(deploy.source)}`);
+    problems.push(`'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got ${JSON.stringify(deploy.source)}`);
   } else {
     // Each source reads its own keys: the other's would read as configured and be ignored.
-    const keys = deploy.source === "vercel" ? ["source", "project", "team"] : ["source", "environment"];
+    const keys =
+      deploy.source === "vercel" ? ["source", "project", "team"] : deploy.source === "netlify" ? ["source", "site"] : ["source", "environment"];
     for (const key of Object.keys(deploy)) {
       if (!keys.includes(key)) problems.push(`unknown key 'verifier.deploy.${key}'`);
     }
     if (deploy.source === "vercel" && !isText(deploy.project)) {
       problems.push(`'verifier.deploy.project' must be the Vercel project id or name; got ${JSON.stringify(deploy.project)}`);
     }
-    for (const key of deploy.source === "vercel" ? ["team"] : ["environment"]) {
+    if (deploy.source === "netlify" && !isText(deploy.site)) {
+      problems.push(`'verifier.deploy.site' must be the Netlify site id or name; got ${JSON.stringify(deploy.site)}`);
+    }
+    for (const key of deploy.source === "vercel" ? ["team"] : deploy.source === "github-deployments" ? ["environment"] : []) {
       if (key in deploy && !isText(deploy[key])) problems.push(`'verifier.deploy.${key}' must be a non-empty string; got ${JSON.stringify(deploy[key])}`);
     }
   }
@@ -3257,7 +3267,9 @@ export const SENTINEL_CONNECT_KEYS: readonly string[] = ["reporter"];
  * keys replace its own and `enabled` turns `true`, its rules kept.
  * Otherwise only a missing block: a block that exists is refused, so this edit can
  * point a verifier or sentinel at a production for the first time but never
- * repoint one — that stays a hand edit, as `editVerifier` keeps it. A key
+ * repoint one — that stays a hand edit, as `editVerifier` keeps it, with one
+ * exception elsewhere: the Netlify card's setup PR repoints `verifier.deploy`
+ * through `editConnectors`' `verifierDeploy` (`--set-connector`). A key
  * outside the connection is refused rather than written, and the whole file
  * is validated, so a bad URL or slug throws with the read's message.
  */
@@ -3405,13 +3417,14 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
  * `--set-connector` (`editConnectors`): which tracker the project reads its
  * issues from, which secrets manager injects its environment, whether the
  * Slack plugin is on (`slack`, a boolean that adds or removes "slack" in
- * `plugins`) and whether a loop waits for Qodo's review (`qodo`, a boolean
- * written as the `qodo` block). Kept out of
+ * `plugins`), whether a loop waits for Qodo's review (`qodo`, a boolean
+ * written as the `qodo` block) and where the verifier learns a deploy landed
+ * (`verifierDeploy`, written as `verifier.deploy`). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "qodo", "verifierDeploy"];
 
 /**
  * The config file with the `tracker` and/or `secrets` block set from
@@ -3427,6 +3440,8 @@ export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "sl
  * file had no `plugins` key to begin with, so a hand-written `[]` stays.
  * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
  * since absent means on. Either refuses a value that is not a boolean.
+ * `verifierDeploy` replaces `verifier.deploy` whole, every other `verifier`
+ * key kept; it needs a `verifier` block to write into.
  * Validated as a whole, so a bad block throws with the read's own message.
  */
 export function editConnectors(text: string, values: unknown, source = CONFIG_RELATIVE_PATH): string {
@@ -3511,6 +3526,18 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
     } else {
       next.qodo = { enabled: false };
     }
+  }
+  if ("verifierDeploy" in values) {
+    const deploy = values.verifierDeploy;
+    if (!isObject(deploy)) throw new ProjectConfigError(`'verifierDeploy' must be an object; got ${JSON.stringify(deploy)}`);
+    // Only the Agents page sets a verifier up: its rules and roster entry are
+    // not this edit's to invent, so a deploy source alone has nowhere to go.
+    if (!isObject(raw.verifier)) {
+      throw new ProjectConfigError("the project has no 'verifier' block; set the verifier up on the Agents page first");
+    }
+    // Whole, not merged: Vercel's project/team beside a Netlify site would
+    // read as configured and be ignored, and the read refuses them anyway.
+    next.verifier = { ...raw.verifier, deploy: { ...deploy } };
   }
   const result = `${JSON.stringify(next, null, 2)}\n`;
   parseProjectConfig(result, source);
