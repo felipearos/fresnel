@@ -28,12 +28,16 @@ export const PROJECT_SLEEP_SURFACE = {
   wake: { script: "loop/project-sleep.ts", args: ["wake", "--json"] },
 } as const;
 
-/** The flags a sleep may carry; `by` is always the page, so the marker says who set it. */
-export const PROJECT_SLEEP_FLAGS = { why: "--why", by: "--by", byPage: "dashboard" } as const;
+/**
+ * The flags a sleep may carry; `by` is always the page, so the marker says who
+ * set it. `until` is an ISO instant: the page sends UTC, so the CLI never reads
+ * it in a zone.
+ */
+export const PROJECT_SLEEP_FLAGS = { why: "--why", until: "--until", by: "--by", byPage: "dashboard" } as const;
 
 export interface ProjectSleepAdapter {
   status(): Promise<ProjectSleepView>;
-  sleep(why: string | null): Promise<ProjectSleepView>;
+  sleep(why: string | null, until: string | null): Promise<ProjectSleepView>;
   wake(): Promise<ProjectSleepView>;
 }
 
@@ -48,7 +52,7 @@ export interface ProjectSleepAdapterConfig {
   exec: Executor;
 }
 
-const AWAKE: Omit<ProjectSleepView, "problem"> = { asleep: false, since: null, why: null, by: null };
+const AWAKE: Omit<ProjectSleepView, "problem"> = { asleep: false, since: null, why: null, by: null, until: null };
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : null;
@@ -79,7 +83,11 @@ export function parseProjectSleepOutput(verb: string, result: ExecResult): Proje
   if (since === null || Number.isNaN(Date.parse(since))) {
     return problemView(`project-sleep.ts ${verb} reports the project asleep without a readable 'since'`);
   }
-  return { asleep: true, since, why: text(value.why), by: text(value.by), problem: null };
+  // A wake time the page cannot read is dropped, not a problem: the project is
+  // still asleep, and "until woken" is the safe reading of it.
+  const until = text(value.until);
+  const readableUntil = until !== null && !Number.isNaN(Date.parse(until)) ? until : null;
+  return { asleep: true, since, why: text(value.why), by: text(value.by), until: readableUntil, problem: null };
 }
 
 export function createProjectSleepAdapter(config: ProjectSleepAdapterConfig): ProjectSleepAdapter {
@@ -94,9 +102,10 @@ export function createProjectSleepAdapter(config: ProjectSleepAdapterConfig): Pr
   };
   return {
     status: () => run("status"),
-    sleep: (why) =>
+    sleep: (why, until) =>
       run("sleep", [
         ...(why === null ? [] : [PROJECT_SLEEP_FLAGS.why, why]),
+        ...(until === null ? [] : [PROJECT_SLEEP_FLAGS.until, until]),
         PROJECT_SLEEP_FLAGS.by,
         PROJECT_SLEEP_FLAGS.byPage,
       ]),

@@ -171,18 +171,23 @@ describe("reading a project's health", () => {
 });
 
 describe("a project's sleep on its health", () => {
-  const awake = { asleep: false, since: null, why: null, by: null, problem: null };
-  const asleep = { asleep: true, since: AT, why: "deploy freeze", by: "dashboard", problem: null };
+  const awake = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
+  const asleep = { asleep: true, since: AT, why: "deploy freeze", by: "dashboard", until: null, problem: null };
 
   it("is the since and why while asleep, null while awake, and absent when unreadable", () => {
-    expect(healthSleep(asleep)).toEqual({ since: AT, why: "deploy freeze" });
+    expect(healthSleep(asleep)).toEqual({ since: AT, why: "deploy freeze", until: null });
     expect(healthSleep(awake)).toBeNull();
     expect(healthSleep({ ...awake, problem: "bun not found" })).toBeUndefined();
   });
 
+  it("carries the wake time, for the rail tile's tooltip", () => {
+    const until = "2026-12-07T11:00:00.000Z";
+    expect(healthSleep({ ...asleep, until })).toEqual({ since: AT, why: "deploy freeze", until });
+  });
+
   it("rides on the health read, and a sleep read that throws costs only the moon", async () => {
     const base = { project: "widgets", local: async (): Promise<LocalSnapshot> => ({ loops: [] }) as unknown as LocalSnapshot, controlStatus: async () => ({ kind: "none" }) as ControlStatusRead };
-    expect((await readProjectHealth({ ...base, sleep: async () => asleep })).sleep).toEqual({ since: AT, why: "deploy freeze" });
+    expect((await readProjectHealth({ ...base, sleep: async () => asleep })).sleep).toEqual({ since: AT, why: "deploy freeze", until: null });
     expect((await readProjectHealth({ ...base, sleep: async () => awake })).sleep).toBeNull();
     const failed = await readProjectHealth({
       ...base,

@@ -536,7 +536,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   refreshes the cache, #729). `reason` is
   `approval`, `blocked` or `errored`. A project that cannot be read is
   `unknown` with its `problem`, never a failed response. `sleep` is
-  `{ since, why }` while the project is asleep (the rail's moon), null awake,
+  `{ since, why, until }` while the project is asleep (the rail's moon), null awake,
   and absent when the sleep CLI could not be read; it is cached with the
   health, and a sleep or wake from the page drops that cache. Served at the
   top level, not per project.
@@ -1081,15 +1081,24 @@ them, and refuses the writes.
   harness's `../project-sleep.ts` (`status`, `sleep` or `wake`, with `--json`)
   through `project-sleep-adapter.ts`, in the project's registered checkout
   with `RALPH_STATE_ROOT` set to it, and answer `{ asleep, since, why, by,
-  problem }`. The POST takes `{ "asleep": true, "why"?: "<one line>" }` to
-  sleep (sent with `--by dashboard`) or `{ "asleep": false }` to wake; both
-  verbs are idempotent, so sleeping an asleep project keeps its first `since`
-  and `why`. A malformed body is a 400 `ControlRequestError`; a CLI that
+  until, problem }`. The POST takes `{ "asleep": true, "why"?: "<one line>",
+  "until"?: "<ISO instant>" }` to sleep (sent with `--by dashboard`, and
+  `--until` when a wake time is set) or `{ "asleep": false }` to wake; both
+  verbs are idempotent, so sleeping an asleep project keeps its first `since`,
+  `why` and `until`. `until` is when the project wakes by itself (#133): the
+  page converts the chosen time to UTC, and the route refuses with a 400 one
+  without a `Z` or offset, one not in the future, or one sent with a wake.
+  A malformed body is a 400 `ControlRequestError`; a CLI that
   failed or printed something unreadable is a 200 view with `problem` set,
   never a 500. Local only: the remote dashboard answers both with its 403 and
   the remote page shows no toggle. The top bar's **Sleep project** button
-  asks for confirmation first; **Wake project** does not, and while asleep a
-  strip under the top bar reads "Asleep since <time> — <why>".
+  asks for confirmation first, with a **Wake** choice (when I wake it, in
+  1/4/8 h, tomorrow at 08:00, or at a picked time) built in the global Time
+  zone setting's zone, which the dialog names with the resulting instant;
+  **Wake project** does not, and while asleep a strip under the top bar reads
+  "Asleep since <time> — <why> — wakes Mon 7 Dec, 08:00 · in 3 h 20 m" (the
+  rail tile's tooltip too). Past the wake time the project reads awake at the
+  next poll with no click.
 - `POST /api/learnings/file` — files one learning as a ticket now. Takes
   `{ "slug": "<entry slug>", "scope": "project" | "harness" }` and runs the
   harness's `../findings.ts file <slug> --scope <scope>` through

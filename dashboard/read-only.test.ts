@@ -294,9 +294,11 @@ const ALLOWED: Record<string, string[]> = {
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
   "intake-routes.ts": ["./contracts", "./intake-adapter"],
   // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
-  // and its route validates a body and calls one of them.
+  // and its route validates a body and calls one of them. The route reads a
+  // wake time with the page's own pure grammar (`ui/wake-time.ts`), so the two
+  // cannot disagree on what a wake time is.
   "project-sleep-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "project-sleep-routes.ts": ["./command-requests", "./contracts", "./project-sleep-adapter"],
+  "project-sleep-routes.ts": ["./command-requests", "./contracts", "./project-sleep-adapter", "./ui/wake-time"],
   // The host's Claude accounts: reaches `runners/claude-account.ts` by CLI only, one
   // read and five writes, and its route validates a body and calls one.
   "claude-accounts-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
@@ -802,7 +804,7 @@ describe("the declared read surfaces are a closed list", () => {
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(CONNECTOR_STORE_PROJECT_FLAG).toBe("--project");
-    expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", by: "--by", byPage: "dashboard" });
+    expect(PROJECT_SLEEP_FLAGS).toEqual({ why: "--why", until: "--until", by: "--by", byPage: "dashboard" });
     expect(LEARNINGS_FILE_FLAGS).toEqual({ scope: "--scope" });
   });
 

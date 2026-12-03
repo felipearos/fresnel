@@ -1939,7 +1939,7 @@ function AppSidebar({
   const tf = useTimeFormat();
   // On the host's settings a tile opens that project's agents: `/settings`
   // there is the host's page, and the project's own settings are not its twin.
-  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep, formatInstant: tf.stamp });
+  const rail = railView({ projects, selected: project, rest: screen.page === "host-settings" ? "/" : rest, health, selectedLoops: data?.loops ?? null, onFloor, selectedSleep, formatInstant: tf.stamp, timeZone: tf.zone });
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
@@ -2282,12 +2282,12 @@ function ProjectApp({
   // others' from the health read, this one's from the read its banner polls.
   const { read: ownSleepRead, refresh: refreshOwnSleep } = useProjectSleep(project);
   const tf = useTimeFormat();
-  const ownSleep = sleepState(ownSleepRead, tf.stamp);
+  const ownSleep = sleepState(ownSleepRead, tf.stamp, tf.zone);
   const sleeps = useMemo<ProjectSleeps>(
     () => ({
       of: (id) => {
         if (id === project) {
-          if (ownSleep.kind === "asleep") return { since: ownSleep.since, why: ownSleep.why };
+          if (ownSleep.kind === "asleep") return { since: ownSleep.since, why: ownSleep.why, until: ownSleep.until };
           return ownSleep.kind === "awake" ? null : undefined;
         }
         const entry = health?.find((view) => view.project === id);

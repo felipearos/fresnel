@@ -27,6 +27,9 @@ const ALLOWED = new Map<string, string>([
   // The Time zone setting validates a zone name and draws the picker's clock
   // in the zone being picked, before it becomes the global one.
   ["host-settings-model.ts", "the Time zone setting's own validation and picker clock"],
+  // A sleep's wake time (#133): turns a wall-clock time in the global zone
+  // into an instant and back, which the shared formatter does not do.
+  ["wake-time.ts", "the wake time's zone arithmetic, always in the zone it is handed"],
 ]);
 
 // Whitespace and line breaks are allowed wherever JavaScript allows them, so

@@ -825,7 +825,7 @@ function loopStep(project: ProjectEntry, action: Extract<Action, { kind: "loop" 
   if (action.op === "sleep" || action.op === "wake") {
     try {
       const path = sleepPathFor(project.path);
-      if (action.op === "sleep") sleepProject(path, { why, by: "automation" });
+      if (action.op === "sleep") sleepProject(path, { why, by: "automation", openEnded: true });
       else wakeProject(path);
       log.line(`${project.id}: ${action.op === "sleep" ? "asleep" : "awake"}`);
       return { ok: true, summary: `${project.id} ${action.op === "sleep" ? "asleep" : "awake"}` };
