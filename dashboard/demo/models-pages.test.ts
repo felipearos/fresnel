@@ -8,7 +8,8 @@
 import { describe, expect, it } from "vitest";
 
 import { LOOP_ROLES, javRoutedRoles, type LoopRole } from "../contracts";
-import { demoJav, demoUsage } from "./models-pages";
+import { LINEUP_SCHEMAS } from "./lineup-rules";
+import { DEMO_CLAUDE_EFFORTS, demoJav, demoLineupCatalog, demoModelUpdates, demoUsage } from "./models-pages";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 
 const NOW_MS = Date.parse("2026-03-04T15:00:00.000Z");
@@ -234,5 +235,48 @@ describe("every project's answers", () => {
       for (const path of text.match(/\/home\/[a-z0-9_-]+/g) ?? []) expect(path).toBe("/home/demo");
       for (const address of text.match(/[\w.+-]+@[\w-]+\.[a-z.]+/g) ?? []) expect(address).toMatch(/@example\.org$/);
     }
+  });
+});
+
+describe("the lineup editor's catalogue and model updates (#106)", () => {
+  const schema = LINEUP_SCHEMAS.coder;
+
+  it("lists every runner the lineup rules know, each available with models the demo's validation accepts", () => {
+    const catalog = demoLineupCatalog(NOW_MS);
+    expect(catalog.fetchedAt).toBe(new Date(NOW_MS).toISOString());
+    expect(Object.keys(catalog.runners).sort()).toEqual([...schema.runners].sort());
+    for (const runner of schema.runners) {
+      const entry = catalog.runners[runner]!;
+      expect(entry).toMatchObject({ available: true, reason: null });
+      expect(entry.source).toContain("demo");
+      expect(entry.version).toEqual(expect.any(String));
+      expect(entry.models.length).toBeGreaterThan(0);
+      for (const { id } of entry.models) {
+        expect(id).toMatch(new RegExp(schema.modelId.pattern));
+        const prefix = schema.modelId.providerPrefix[runner];
+        if (runner === "claude") expect(id.startsWith(schema.claudeIdPrefix ?? "claude-") || schema.aliases.includes(id)).toBe(true);
+        if (prefix === "required") expect(id).toContain("/");
+        if (prefix === "forbidden") expect(id).not.toContain("/");
+      }
+    }
+    // Every alias the catalogue names resolves where the rules say it does.
+    for (const [alias, target] of Object.entries(catalog.runners.claude!.aliases)) expect(schema.aliasTargets[alias]).toBe(target);
+  });
+
+  it("offers Claude every effort the live catalogue can, xhigh and max among them, on each model that takes one", () => {
+    const claude = demoLineupCatalog(NOW_MS).runners.claude!;
+    expect(claude.efforts).toEqual([...DEMO_CLAUDE_EFFORTS]);
+    expect(claude.efforts).toEqual(expect.arrayContaining(["xhigh", "max"]));
+    // Claude is a runner the rules pass an effort to, so the editor's effort field is live for it.
+    expect(Object.values(schema.effortRunnersFor ?? {}).some((runners) => runners.includes("claude"))).toBe(true);
+    for (const model of claude.models.filter((entry) => entry.id.startsWith(schema.claudeIdPrefix ?? "claude-"))) {
+      expect(model.efforts, model.id).toEqual([...DEMO_CLAUDE_EFFORTS]);
+    }
+  });
+
+  it("names the demo's lineup root and lists no agent, as every block is on the latest model", () => {
+    const updates = demoModelUpdates("/home/demo/ralph", "tiny-cli");
+    expect(updates).toMatchObject({ root: "/home/demo/ralph", project: "tiny-cli", agents: [] });
+    for (const [family, id] of Object.entries(updates.latest)) expect(schema.aliasTargets[family]).toBe(id);
   });
 });

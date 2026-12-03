@@ -2322,7 +2322,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
   elsewhere). The Automations page reads a fixed fortnight of automations
   and runs in every status. Every write on those pages, and every other route,
-  is refused with `501 NotInDemo`. `index.html` loads
+  is refused with `501 NotInDemo`, whose `message` is that row's own reason,
+  the sentence the visitor reads (`demo/refusals.ts`). `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the
@@ -2365,12 +2366,25 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   projects, `router-notifications.test.ts` marks alerts read and reads
   both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
   lineup, `parity.test.ts` decides every route-table row once (answered or
-  `NotInDemo`), so a new row fails until someone decides, each `*-pages.test.ts`
+  `NotInDemo` with its reason), so a new row fails until someone decides, each `*-pages.test.ts`
   pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
+  `click-through.e2e.test.ts` (#106) builds that folder, serves it and walks
+  headless Chromium over every page of every project, every loop page, the
+  intake, `/factory` and `/settings`: it fails on any `/api` call the demo
+  left unanswered (recorded inside the page, since the boot answers `/api`
+  without the network), a page error, or a drawn error state (the States
+  gallery and `kitchen-sink` draw theirs on purpose), and checks the banner,
+  every project in the rail, a page changing at 60x and Reset demo. The
+  lineup editor's catalogue and model updates (`/api/lineup/catalog`,
+  `/api/lineup/updates`) are answered from the demo's own model ids
+  (`demo/models-pages.ts`). `tools/docs-sync.ts` reminds an interactive
+  session that changed `route-table.ts`, `routes.ts`, `ui/route-tree.ts` or
+  a page (`ui/*.tsx`) without touching `demo/`, so the demo cannot drift
+  from the live dashboard unnoticed.
 - `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
   (spec #165 §8): the bridge banner under the header, polled from
   `/api/bridge`; "Updated" from `x-ralph-snapshot-at`, stale past 60 s; the
