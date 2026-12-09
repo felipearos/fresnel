@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run (2026-12-09)
+<!-- learning: review-visibility-batches-need-agent-reader-plans -->
+- **Seen:** #4204 / PR #4287 (2026-12-09). The ticket's criterion asks for before/after `EXPLAIN (ANALYZE, BUFFERS)` against production through `agent_reader` (`AGENT_READONLY_DATABASE_URL`, only in `loggd-web/prd`). Loop environments carry the dev config and may not run doppler, so the criterion cannot be met. The ticket text says "not waived; add `hold` and stop". Every hot-scan batch under parent #4227 has the same clause.
+- **Workaround:** do the whole batch anyway. Capture both statements (main and branch) with a query logger wrapped around `client.query` in a throwaway PGlite vitest file, which is not committed, and put them in the PR body with the PGlite plans as supporting evidence. Open the PR with `hold`, convert it to draft, and block the ticket parked on `{"kind":"label-removed","label":"<loop>-blocked"}`. Ask a person to run the plans, then remove `hold` and the blocked label.
+- **Fix:** https://github.com/felipearos/loggd/issues/4288
+
 ### Every PR build red on production-migrations while the prod DB is down (2026-11-23)
 <!-- learning: prod-db-down-migration-check-xx000 -->
 - **Seen:** Buildkite builds 5000-5006 (PRs #3686-#3690, 2026-11-23) all fail only `production-migrations` with "Production migration check failed (classification=ledger-check; host=aws-1-us-east-1.pooler.supabase.com port=6543): Failed query ... code=XX000"; prod DB down since 2026-11-19. No build has passed the step since.
