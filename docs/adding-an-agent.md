@@ -7,7 +7,10 @@ until the first start.
 
 The examples use Loggd's values: repo `felipearos/loggd`, base branch `main`,
 main checkout `/home/faros/loggd`, loop worktrees under
-`/home/faros/.local/share/ralph/workspaces/loggd/<name>-loop`, harness at `~/ralph`. Replace
+`/home/faros/.local/share/ralph/workspaces/loggd/<name>-loop`, harness checkout at
+`/home/faros/Projects/Personal/ralph` (`RALPH_HOME`; `~/ralph`, the path the
+commands below use, is a symlink to it since the checkout moved there on
+2026-11-17). Replace
 `testo` with the new name throughout.
 
 ## Checklist
@@ -20,8 +23,8 @@ main checkout `/home/faros/loggd`, loop worktrees under
 | 4 | Create the worktree, `.ralph/loop-name` and `.ralph/logs` | project checkout, or the dashboard's **Create checkout** | loop runs under the wrong identity (claims as `ralph`); preflight refuses (`logs-writable`) |
 | 5 | Refresh the worktree to `origin/main` after the roster PR merges | loop worktree | stale config (e.g. missing a required check); supervisor refuses a worktree behind base |
 | 6 | Create the labels its ROLE needs (on GitHub, preflight creates a verifier's five verdict labels and a sentinel's `ready-for-human` itself) | project repo on GitHub | **preflight refuses startup** (`loop-labels`) |
-| 7 | Give it a lineup in `models.json` | harness `~/ralph/models.json` | falls back to the project's/file's `default` block |
-| 8 | Route it in `jav.json` (only if Jav is on) | harness `~/ralph/jav.json` | loop picks nothing; its gate waits forever |
+| 7 | Give it a lineup in `models.json` | harness `models/models.json` | falls back to the project's/file's `default` block |
+| 8 | Route it in `jav.json` (only if Jav is on) | harness `jav.json` | loop picks nothing; its gate waits forever |
 | 9 | `bun install` in the worktree | loop worktree | gates (`test`, `typecheck`, `build`) fail inside the first iteration |
 | 10 | Check secrets and refused files (a verifier: its read tokens and test account; a sentinel: `RALPH_SENTINEL_SENTRY_TOKEN`, or `RALPH_SENTINEL_POSTHOG_TOKEN` for PostHog) | loop worktree, secrets manager, `~/.config/ralph/screenshots` | preflight refuses (`doppler-scope`, `repository-state`, `verifier-credentials`); a verifier with no test account never ends a watch `verified`; a sentinel with no usable token is not refused — its gate logs `no Sentry token` on every poll, forever |
 | 11 | Run preflight and the frontier gate by hand | loop worktree | you learn about 6–10 from a failed overnight start |
@@ -490,7 +493,7 @@ no loop reads.
 
 ## 7. Give it a lineup (`models.json`)
 
-The harness's `~/ralph/models.json` says which model runs each stage on which
+The harness's `models/models.json` says which model runs each stage on which
 runner. WHICH stages a loop has is its role's (`roles/roles.ts` `stages`): a coder and
 a ci-doctor run all six — `orchestrator`, `executor`, `mapper`,
 `review.standards`, `review.spec`, `review.correctness` (which a block may
@@ -671,7 +674,7 @@ dashboard config change is needed.
 | `loop-labels — the repository has no <name>-wip…` | step 6 skipped | create the labels |
 | `loop-identity` denied | no `.ralph/loop-name` and no `RALPH_LOOP_NAME` | step 4 |
 | `ralph.sh` refuses the name / dashboard shows `pending-merge` | roster PR not merged, or worktree not refreshed since | steps 3 and 5 |
-| `harness at ~/ralph is behind its origin/main` (warning) | harness checkout stale | `git -C ~/ralph pull --ff-only` when no loop is mid-iteration |
+| `the harness at <RALPH_HOME> is behind its origin/main` (warning) | harness checkout stale | `git -C ~/ralph pull --ff-only` when no loop is mid-iteration |
 | `repository-state` denied | worktree behind base, dirty, or `.env.local` present | step 5 / step 10 |
 | `doppler-scope` denied | secrets CLI not logged in to the scope | step 10 |
 | gate always "no work" while other loops are busy | Jav on with no route, or one ready tree only | step 8 / `frontier/next.ts --dry-run` |

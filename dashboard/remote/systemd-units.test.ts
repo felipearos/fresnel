@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
  * The dashboard and bridge as systemd user units (#170): what the unit files
- * say, that systemd itself accepts them, and that the installer copies them
+ * say, that systemd itself accepts them once rendered, and that the installer
+ * renders them, with the harness checkout's root in place of `@RALPH_HOME@`,
  * into the user's unit directory and nothing else.
  *
  * Nothing here talks to the real user manager. `systemd-analyze verify` only
@@ -9,8 +10,8 @@
  * first on PATH, a scratch HOME and a scratch XDG_CONFIG_HOME.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { scratchDir } from "../../test-support/test-scratch";
@@ -22,6 +23,24 @@ const UNITS_DIR = join(__dirname, "systemd");
 const INSTALLER = join(__dirname, "install-units.sh");
 const DASHBOARD = "ralph-dashboard.service";
 const BRIDGE = "ralph-bridge.service";
+const PLACEHOLDER = "@RALPH_HOME@";
+
+/**
+ * The root the installer names: this repository's main checkout (a linked
+ * worktree's common git dir is the main checkout's `.git`), symlinks resolved.
+ */
+function harnessRoot(): string {
+  const common = spawnSync("git", ["-C", __dirname, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+  });
+  const dir = common.status === 0 ? common.stdout.trim() : "";
+  return realpathSync(dir.endsWith("/.git") ? dirname(dir) : join(__dirname, "..", ".."));
+}
+
+/** A template as the installer writes it, with `root` in every placeholder. */
+function rendered(file: string, root: string): string {
+  return readFileSync(join(UNITS_DIR, file), "utf8").replaceAll(PLACEHOLDER, root);
+}
 
 /** Every `Key=value` in a unit, by section; repeated keys keep each value. */
 function parseUnit(file: string): Record<string, Record<string, string[]>> {
@@ -55,7 +74,8 @@ describe("unit files", () => {
 
   it("runs the existing dashboard wrapper, restarting it, at login", () => {
     expect(one(dashboard, "Service", "ExecStart")).toBe("%h/.local/bin/ralph-dashboard");
-    expect(one(dashboard, "Service", "WorkingDirectory")).toBe("%h/ralph");
+    expect(one(dashboard, "Service", "WorkingDirectory")).toBe(PLACEHOLDER);
+    expect(dashboard.Service?.Environment).toContain(`RALPH_HOME=${PLACEHOLDER}`);
     expect(one(dashboard, "Service", "Restart")).toBe("always");
     expect(one(dashboard, "Service", "RestartSec")).toBe("5");
     expect(one(dashboard, "Install", "WantedBy")).toBe("default.target");
@@ -70,7 +90,7 @@ describe("unit files", () => {
 
   it("runs the bridge under Doppler, after and bound to the dashboard", () => {
     expect(one(bridge, "Service", "ExecStart")).toBe(
-      "doppler run --scope %h/doppler-new-ws --project software-factory --config bridge -- bun %h/ralph/dashboard/remote/bridge.ts",
+      `doppler run --scope %h/doppler-new-ws --project software-factory --config bridge -- bun ${PLACEHOLDER}/dashboard/remote/bridge.ts`,
     );
     expect(one(bridge, "Unit", "Requires")).toBe(DASHBOARD);
     expect(one(bridge, "Unit", "After")?.split(/\s+/)).toContain(DASHBOARD);
@@ -83,6 +103,14 @@ describe("unit files", () => {
     expect(one(bridge, "Service", "Nice")).toBe("10");
     expect(one(bridge, "Service", "IOSchedulingClass")).toBe("idle");
     expect(one(bridge, "Service", "MemoryMax")).toBe("512M");
+  });
+
+  it("names the harness checkout only through the placeholder", () => {
+    for (const file of [DASHBOARD, BRIDGE]) {
+      const text = readFileSync(join(UNITS_DIR, file), "utf8");
+      expect(text, file).not.toMatch(/(%h|~|\$HOME)\/ralph\b/);
+      expect(text, file).toContain(PLACEHOLDER);
+    }
   });
 
   it("holds no secrets and no literal home directory", () => {
@@ -104,16 +132,18 @@ describe("systemd-analyze verify", () => {
   // exist on the host; `doppler` is looked up on systemd's own search path,
   // which no environment variable redirects, so on a host without it that one
   // diagnostic is expected and set aside.
-  it.skipIf(!systemdAnalyze)("accepts both unit files", () => {
-    const home = scratchDir("ralph-units-verify-");
+  it.skipIf(!systemdAnalyze)("accepts both unit files as the installer renders them", () => {
+    const { home, config, env } = installerSandbox();
     mkdirSync(join(home, ".local", "bin"), { recursive: true });
     const wrapper = join(home, ".local", "bin", "ralph-dashboard");
     writeFileSync(wrapper, "#!/bin/sh\nexit 0\n");
     chmodSync(wrapper, 0o755);
+    expect(install(env).status).toBe(0);
+    const unitDir = join(config, "systemd", "user");
 
     const result = spawnSync(
       "systemd-analyze",
-      ["--user", "--man=no", "verify", join(UNITS_DIR, DASHBOARD), join(UNITS_DIR, BRIDGE)],
+      ["--user", "--man=no", "verify", join(unitDir, DASHBOARD), join(unitDir, BRIDGE)],
       { encoding: "utf8", env: { ...process.env, HOME: home } },
     );
     const hasDoppler = spawnSync("sh", ["-c", "command -v doppler"]).status === 0;
@@ -148,6 +178,15 @@ function install(env: NodeJS.ProcessEnv, ...args: string[]) {
   return spawnSync("bash", [INSTALLER, ...args], { encoding: "utf8", env });
 }
 
+/** The same installer run from a copy, so the checkout it names can be chosen. */
+function installFromCopy(root: string, env: NodeJS.ProcessEnv) {
+  cpSync(join(__dirname), join(root, "dashboard", "remote"), {
+    recursive: true,
+    filter: (src) => src === __dirname || basename(src) === "systemd" || /\.(service|sh)$/.test(src),
+  });
+  return spawnSync("bash", [join(root, "dashboard", "remote", "install-units.sh")], { encoding: "utf8", env });
+}
+
 /** Every file under `dir`, relative to it, with its mtime. */
 function tree(dir: string): Record<string, number> {
   const out: Record<string, number> = {};
@@ -160,15 +199,17 @@ function tree(dir: string): Record<string, number> {
 }
 
 describe("install-units.sh", () => {
-  it("copies both units into the user unit dir and reloads the manager, idempotently", () => {
+  it("renders both units into the user unit dir and reloads the manager, idempotently", () => {
     const { home, config, calls, env } = installerSandbox();
 
     const first = install(env);
     expect(first.stderr).toBe("");
     expect(first.status).toBe(0);
+    // The scratch HOME does not hold the checkout, so its root is written out in full.
+    expect(first.stdout).toContain(`harness root ${harnessRoot()}`);
     const unitDir = join(config, "systemd", "user");
     for (const unit of [DASHBOARD, BRIDGE]) {
-      expect(readFileSync(join(unitDir, unit), "utf8")).toBe(readFileSync(join(UNITS_DIR, unit), "utf8"));
+      expect(readFileSync(join(unitDir, unit), "utf8")).toBe(rendered(unit, harnessRoot()));
       expect(statSync(join(unitDir, unit)).mode & 0o777).toBe(0o644);
     }
     // Touches the user unit directory and nothing else in HOME.
@@ -209,6 +250,31 @@ describe("install-units.sh", () => {
     delete env.XDG_CONFIG_HOME;
     expect(install(env, "--dashboard-only").status).toBe(0);
     expect(Object.keys(tree(home))).toEqual([`.config/systemd/user/${DASHBOARD}`]);
+  });
+
+  it("writes a checkout under HOME home-relative, so the unit reads %h", () => {
+    const { config, env } = installerSandbox();
+    const root = harnessRoot();
+    expect(install({ ...env, HOME: dirname(root) }).status).toBe(0);
+    const unitDir = join(config, "systemd", "user");
+    const unit = rendered(DASHBOARD, `%h/${basename(root)}`);
+    expect(readFileSync(join(unitDir, DASHBOARD), "utf8")).toBe(unit);
+    expect(unit).toContain(`WorkingDirectory=%h/${basename(root)}\n`);
+  });
+
+  it("follows the checkout it is run from, and refuses one whose path systemd would split", () => {
+    const { config, env } = installerSandbox();
+    const moved = join(scratchDir("ralph-install-units-moved-"), "harness");
+    const ok = installFromCopy(moved, env);
+    expect(ok.status).toBe(0);
+    expect(readFileSync(join(config, "systemd", "user", DASHBOARD), "utf8")).toContain(
+      `WorkingDirectory=${realpathSync(moved)}\n`,
+    );
+
+    const spaced = join(scratchDir("ralph-install-units-spaced-"), "my harness");
+    const refused = installFromCopy(spaced, { ...env, XDG_CONFIG_HOME: join(config, "other") });
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain("needs escaping");
   });
 
   it("refuses an unknown argument before touching anything", () => {

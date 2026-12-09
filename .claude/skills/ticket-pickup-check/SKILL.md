@@ -22,7 +22,8 @@ explains the answer from the ticket's own body and labels.
   different repository than `.ralph/config.json`'s `repo`, stop and ask.
 - **Project checkout**: the current directory must contain `.ralph/config.json`.
   If it does not, stop and ask which project checkout to run from.
-- **Harness**: `RALPH_HOME` if set, else `~/ralph`, else this checkout when it
+- **Harness**: `RALPH_HOME` if set, else `~/Projects/Personal/ralph`, else
+  `~/ralph`, else this checkout when it
   is the harness repository itself (it has `frontier/next.ts`). Use the first
   that has `frontier/next.ts` and `tracker/tracker.ts`; if none has, stop and ask.
 
@@ -42,7 +43,7 @@ Set these once, in one shell:
 
 ```bash
 N=<issue number>
-H="${RALPH_HOME:-$HOME/ralph}"; [ -f "$H/frontier/next.ts" ] || H="$PWD"
+H="${RALPH_HOME:-$HOME/Projects/Personal/ralph}"; [ -f "$H/frontier/next.ts" ] || H="$HOME/ralph"; [ -f "$H/frontier/next.ts" ] || H="$PWD"
 OUT="${TMPDIR:-/tmp}/ticket-pickup-check-$N"; mkdir -p "$OUT"
 ```
 
