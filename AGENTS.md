@@ -15,7 +15,7 @@ and commit messages refer to the private repository this public one replaced on
 | Purpose | Command | Notes |
 | --- | --- | --- |
 | Install | `bun install --frozen-lockfile` | Bun >= 1.4 |
-| Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui` and `dashboard/site` |
+| Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui` and `dashboard/site`, at once and incrementally (`ci/typecheck.sh`) |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
 | Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
 | One suite | `bun x vitest run <file>.test.ts` | |
@@ -29,8 +29,10 @@ CI is Buildkite (`.buildkite/pipeline.yml`, required check
 loaded machine. A branch build runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
 or everything when a script, prompt or config changes); `main` and the merge
-queue run the full suite. `.github/workflows/ci.yml` runs the full suite, by
-hand only.
+queue run the full suite. A tree that already passed the full suite on that
+host is not tested again (`.buildkite/green-tree.sh`): the push to `main`
+after a merge skips, since the merge queue has just tested its tree.
+`.github/workflows/ci.yml` runs the full suite, by hand only.
 
 ## Where things live
 
@@ -71,7 +73,8 @@ folder by what it does; tests sit beside their sources.
   (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
 - `ci/` — `ci-log.ts` reads a red check's log: routes to `bk-log.ts`
   (Buildkite) or `gh-actions-log.ts` (GitHub Actions, with a one-time
-  `--rerun`); also `pr-wait.ts`, `merge-wait.ts`, `ci-queue.ts`, `base-red.ts`.
+  `--rerun`); also `pr-wait.ts`, `merge-wait.ts`, `ci-queue.ts`, `base-red.ts`,
+  and this repository's own CI helpers: `test-scope.ts` and `typecheck.sh`.
 - `review/` — the review stages' helpers: `local-review.ts`, `qodo-review.ts`,
   `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.
 - `runners/` — what runs a model: `delegate.sh`, `codex-executor.sh`,

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "bun x vitest run",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p dashboard/ui && tsc --noEmit -p dashboard/site",
+    "typecheck": "bash ci/typecheck.sh",
     "lint": "bun x oxlint@1.83.0 --deny-warnings --ignore-pattern node_modules .",
     "next": "bun frontier/next.ts",
     "dashboard": "bun dashboard/server.ts",
