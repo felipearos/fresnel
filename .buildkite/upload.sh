@@ -9,9 +9,10 @@
 # test step, keeps those builds out of the test step's concurrency group,
 # where each one used to wait for a full suite ahead of it just to exit.
 #
-# Only `main` ever skips this way. Pull requests and merge-queue branches
-# upload even for a journal-only change: their check is required. A commit
-# without a parent always uploads: there is nothing to diff against.
+# Only `main` ever skips this way: a pull request's or a merge-queue branch's
+# check is required, so a journal-only change there uploads unless its tree
+# is already known green (below). A commit without a parent always uploads:
+# there is nothing to diff against.
 #
 # Only HEAD~1..HEAD is diffed. Should a code commit's build be superseded by
 # a journal push before it runs, main's newest tree goes green untested; the

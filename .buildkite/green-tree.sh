@@ -11,12 +11,17 @@
 #   green-tree.sh has    exit 0 when HEAD's tree is known green, and say which
 #                        build proved it; exit 1 otherwise
 #   green-tree.sh mark   record HEAD's tree as green
+#   green-tree.sh forget drop HEAD's mark, if it has one
 #
 # The key is HEAD's tree without journal/ and learnings/ (the loops push those
 # to main all day and no test reads them, as in upload.sh and
-# ci/test-scope.ts), plus the bun version, the one tool the suite runs under
-# that the tree does not pin. Marks older than a week are dropped: the rest
-# of the host (chromium, git, bubblewrap) drifts too.
+# ci/test-scope.ts), plus the bun version. Marks older than a week are
+# dropped: the rest of the host (node, chromium, git, bubblewrap) drifts too.
+#
+# Only a checkout whose tracked files are HEAD's can be marked: a run by hand
+# over uncommitted edits proves nothing about the commit. And a build that
+# fails forgets the mark (test.sh), so a rebuild that goes red is not followed
+# by builds that skip to green.
 #
 # Anything that goes wrong reads as "not known green", and the suite runs: a
 # broken cache costs a run, never a skipped one. A build someone rebuilt by
@@ -42,6 +47,7 @@ case "${1:-}" in
     cat "$dir/$k"
     ;;
   mark)
+    git diff --quiet HEAD 2>/dev/null || exit 1
     k=$(key) && [ -n "$k" ] || exit 1
     mkdir -p "$dir" || exit 1
     # Written whole, then renamed: the other agent's upload may read it now.
@@ -49,8 +55,12 @@ case "${1:-}" in
     echo "${BUILDKITE_BUILD_URL:-a run outside Buildkite} (${BUILDKITE_BRANCH:-no branch}, $(date -u +%FT%TZ))" >"$tmp" && mv -f "$tmp" "$dir/$k" || { rm -f "$tmp"; exit 1; }
     find "$dir" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
     ;;
+  forget)
+    k=$(key) && [ -n "$k" ] || exit 1
+    rm -f "$dir/$k"
+    ;;
   *)
-    echo "usage: green-tree.sh has|mark" >&2
+    echo "usage: green-tree.sh has|mark|forget" >&2
     exit 2
     ;;
 esac

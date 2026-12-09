@@ -26,6 +26,10 @@ if tested=$(.buildkite/green-tree.sh has 2>/dev/null 9>&-); then
   exit 0
 fi
 
+# A build of this tree that fails, whichever step and however it was started,
+# takes its mark away: after a red rebuild the next build must run, not skip.
+trap 'status=$?; [ "$status" -eq 0 ] || .buildkite/green-tree.sh forget 9>&- 2>/dev/null; exit "$status"' EXIT
+
 # Typecheck, lint and every test passed: the next build of this tree skips.
 # A mark that cannot be written costs that build a run, not this one its result.
 full_suite() {

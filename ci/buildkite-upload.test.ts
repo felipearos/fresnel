@@ -92,7 +92,7 @@ describe(".buildkite/upload.sh", () => {
     expect(upload(["journal/a.md", "loop/paths.ts"], MAIN_PUSH).calls).toEqual(["pipeline upload .buildkite/pipeline.yml"]);
   });
 
-  it("uploads the pipeline for a pull request, even a journal-only one: its check is required", () => {
+  it("uploads the pipeline for a journal-only pull request whose tree nobody marked: its check is required", () => {
     expect(upload(["journal/a.md"], { branch: "remi/105-x", pr: "152" }).calls).toEqual(["pipeline upload .buildkite/pipeline.yml"]);
   });
 
@@ -141,7 +141,7 @@ function greenFixture(files: string[]) {
     git("add", ".");
     git("commit", "-qm", `change ${file}`);
   };
-  const green = (verb: "has" | "mark", extra: NodeJS.ProcessEnv = {}) => run(["bash", ".buildkite/green-tree.sh", verb], extra);
+  const green = (verb: "has" | "mark" | "forget", extra: NodeJS.ProcessEnv = {}) => run(["bash", ".buildkite/green-tree.sh", verb], extra);
   const uploadAs = (build: { branch: string; pr: string }, extra: NodeJS.ProcessEnv = {}) => {
     const out = run(["bash", ".buildkite/upload.sh"], { BUILDKITE_BRANCH: build.branch, BUILDKITE_PULL_REQUEST: build.pr, ...extra });
     return { ...out, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
@@ -176,7 +176,17 @@ function testStepFixture(failing = "") {
   };
   // The mark is read under the same fake bun: its version is part of the key.
   const isGreen = () => fx.green("has", { PATH: `${bin}:${process.env.PATH}` }).status === 0;
-  return { step, isGreen };
+  /** A build someone rebuilt by hand, whose suite fails. */
+  const redRebuild = () => {
+    writeFileSync(join(bin, "bun"), readFileSync(join(bin, "bun"), "utf8").replace('[ "$*" = "" ]', '[ "$*" = "run test" ]'));
+    return fx.run(["bash", ".buildkite/test.sh"], {
+      PATH: `${bin}:${process.env.PATH}`,
+      BUILDKITE_BRANCH: "main",
+      BUILDKITE_REBUILT_FROM_BUILD_ID: "0191-abc",
+      FRESNEL_CI_LOCK: join(fx.repo, "..", "suite.lock"),
+    });
+  };
+  return { step, isGreen, redRebuild };
 }
 
 describe(".buildkite/test.sh and the trees it has passed", () => {
@@ -191,6 +201,14 @@ describe(".buildkite/test.sh and the trees it has passed", () => {
     expect(second.status).toBe(0);
     expect(second.ran).toEqual([]);
     expect(second.stdout).toContain("already passed the full suite");
+  });
+
+  it("takes the mark away when a rebuild of the tree goes red", () => {
+    const { step, isGreen, redRebuild } = testStepFixture();
+    step("main");
+    expect(isGreen()).toBe(true);
+    expect(redRebuild().status).not.toBe(0);
+    expect(isGreen()).toBe(false);
   });
 
   it("does not mark a tree whose suite failed", () => {
@@ -251,6 +269,20 @@ describe(".buildkite/green-tree.sh", () => {
     // A file where the directory should be.
     writeFileSync(marks, "");
     expect(green("mark").status).toBe(1);
+    expect(green("has").status).toBe(1);
+  });
+
+  it("does not mark a checkout whose tracked files differ from HEAD", () => {
+    const { green, repo } = greenFixture(["loop/a.ts"]);
+    writeFileSync(join(repo, "loop/a.ts"), "edited by hand\n");
+    expect(green("mark").status).toBe(1);
+    expect(green("has").status).toBe(1);
+  });
+
+  it("forgets a mark on request", () => {
+    const { green } = greenFixture(["loop/a.ts"]);
+    green("mark");
+    expect(green("forget").status).toBe(0);
     expect(green("has").status).toBe(1);
   });
 

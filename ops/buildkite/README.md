@@ -46,7 +46,7 @@ Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
   learnings left out of the key), and a later build of the same tree uploads
   no steps and passes in seconds. That is the push to `main` after every
   merge, whose tree the merge queue's build tested minutes before. Marks last
-  a week. To test a tree again, press Rebuild: a rebuilt build always runs.
+  a week. To test a tree again, press Rebuild: a rebuilt build always runs, and a build that fails takes the mark away.
   To forget every mark, delete the directory.
 - Steps (Pipeline Settings → Steps) are a single upload step. It runs
   `.buildkite/upload.sh` when the branch has it, and otherwise uploads the
