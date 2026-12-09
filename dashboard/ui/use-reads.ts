@@ -53,6 +53,7 @@ import type {
   ProjectUsageReport,
   SentinelPanelView,
   SentinelView,
+  ReviewerView,
   VerifierView,
   SetupDefaultsView,
   EvalsView,
@@ -129,6 +130,7 @@ import {
   evalProposalsRead,
   rulesOnlyRead,
   sentinelRulesRead,
+  reviewerRulesRead,
   settingsRead,
   promptsRead,
   verifierRead,
@@ -605,11 +607,13 @@ export const useSentinel = (): OneShot<SentinelView> => useOneShot(sentinelRules
 /** The rules alone, for the agent card's Off line: no open-PR lookup behind it (#65). */
 export const useSentinelRules = (): OneShot<SentinelView> => useOneShot(rulesOnlyRead(shellProject(), "sentinel"));
 export const useVerifierRules = (): OneShot<VerifierView> => useOneShot(rulesOnlyRead(shellProject(), "verifier"));
+export const useReviewer = (): OneShot<ReviewerView> => useOneShot(reviewerRulesRead(shellProject()));
+export const useReviewerRules = (): OneShot<ReviewerView> => useOneShot(rulesOnlyRead(shellProject(), "reviewer"));
 /**
  * Re-reads the agent card's rules-only read after a save, as the sheet's own
  * reload does for its read: the two are separate URLs. A no-op while no card shows.
  */
-export function useRulesOnlyRefresh(kind: "sentinel" | "verifier"): () => void {
+export function useRulesOnlyRefresh(kind: "sentinel" | "verifier" | "reviewer"): () => void {
   const store = useQueryStore();
   const url = rulesOnlyRead(shellProject(), kind).url;
   return useMemo(() => () => store().refresh(url), [store, url]);

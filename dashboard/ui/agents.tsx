@@ -36,6 +36,7 @@ import {
   RotateCw,
   ShieldCheck,
   Siren,
+  ScanEye,
   Tag,
   Trash2,
   TriangleAlert,
@@ -393,6 +394,8 @@ const ROLE_ICON: Record<LoopRole, LucideIcon> = {
   verifier: ShieldCheck,
   // It watches the error reporter for new or regressed production errors.
   sentinel: Siren,
+  // It reads other loops' pull requests and comments on what it finds.
+  reviewer: ScanEye,
 };
 
 /**

@@ -63,7 +63,7 @@ export function ConnectPanel({
   onDirtyChange,
   onSent,
 }: {
-  owner: RulesOwner;
+  owner: Exclude<RulesOwner, "reviewer">;
   /** The loop holding the role, whose roster entry the setup adds when missing. */
   loop: string | null;
   baseBranch: string;

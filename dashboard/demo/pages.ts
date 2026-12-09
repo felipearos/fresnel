@@ -33,6 +33,7 @@ import {
   demoGateRun,
   demoLabels,
   demoSentinel,
+  demoReviewer,
   demoSettings,
   demoSettingsPrompts,
   demoSettingsSuggestions,
@@ -54,6 +55,7 @@ export const DEMO_PAGE_ROWS: readonly string[] = [
   "GET /api/agents/progress",
   "GET /api/agents/verifier",
   "GET /api/agents/sentinel",
+  "GET /api/agents/reviewer",
   "GET /api/claude-accounts",
   "GET /api/evals",
   "GET /api/evals/patches",
@@ -136,6 +138,10 @@ async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequ
     }
     case "GET /api/agents/sentinel": {
       const view = demoSentinel(context);
+      return json(search.get("pending") === "skip" ? { ...view, pending: null } : view);
+    }
+    case "GET /api/agents/reviewer": {
+      const view = demoReviewer(context);
       return json(search.get("pending") === "skip" ? { ...view, pending: null } : view);
     }
     case "GET /api/claude-accounts":

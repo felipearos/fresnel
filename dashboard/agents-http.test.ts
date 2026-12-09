@@ -38,6 +38,8 @@ import type {
   ProposeProjectResult,
   RemoveProjectResult,
   ProposeSentinelResult,
+  ProposeReviewerResult,
+  ReviewerView,
   ProposeVerifierResult,
   RuntimeSnapshot,
   SentinelPanelView,
@@ -2487,6 +2489,41 @@ describe("the sentinel", () => {
   it("answers the panel GET only", async () => {
     const m = sentinelMachine();
     expect((await post(m, "/api/p/proj/sentinel", {})).status).toBe(405);
+  });
+});
+
+describe("the reviewer rules", () => {
+  const reviewerMachine = (extra: Record<string, unknown> = {}): Machine =>
+    machine(["ralph", { name: "revi", role: "reviewer" }], { reviewer: { maxPerDay: 20, skipAuthors: ["renovate[bot]"] }, ...extra });
+
+  it("reads the rules the base branch's reviewer block spells, without its skip lists", async () => {
+    const response = await get(reviewerMachine(), "/api/p/proj/agents/reviewer");
+    expect(response.status).toBe(200);
+    expect((await response.json()) as ReviewerView).toEqual({
+      baseBranch: "main",
+      rostered: true,
+      configured: true,
+      rules: { maxPerDay: 20 },
+      pending: null,
+      configChanges: "commit",
+    });
+  });
+
+  it("commits new rules onto the base branch, keeping the skip lists", async () => {
+    const m = reviewerMachine();
+    const result = (await (await post(m, "/api/p/proj/agents/reviewer", { rules: { mode: "comment", maxPerDay: 20 } })).json()) as ProposeReviewerResult;
+    const subject = "ralph: reviewer rules — mode observe → comment";
+    expect(result).toEqual({ outcome: "committed", commit: { branch: "main", sha: expect.stringMatching(/^[0-9a-f]{40}$/), subject } });
+    expect((configAt(m, "refs/heads/main") as Record<string, unknown>).reviewer).toEqual({ skipAuthors: ["renovate[bot]"], mode: "comment", maxPerDay: 20 });
+    expect((await (await get(m, "/api/p/proj/agents/reviewer")).json()) as ReviewerView).toMatchObject({ rules: { mode: "comment" } });
+  });
+
+  it("refuses a bad rule in the config's words, and a body with no rules", async () => {
+    const m = reviewerMachine();
+    const result = (await (await post(m, "/api/p/proj/agents/reviewer", { rules: { mode: "loud" } })).json()) as ProposeReviewerResult;
+    expect(result).toEqual({ outcome: "refused", why: expect.stringContaining("'reviewer.mode' must be 'observe' or 'comment'") });
+    expect(writes(m.gitCalls()).filter((line) => line.startsWith("push"))).toEqual([]);
+    expect((await post(m, "/api/p/proj/agents/reviewer", { mode: "comment" })).status).toBe(400);
   });
 });
 

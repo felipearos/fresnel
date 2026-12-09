@@ -2995,7 +2995,7 @@ describe('parseFlags', () => {
     expect(parseFlags(['--take-one', '--role', 'ci-doctor']).role).toBe('ci-doctor');
     // Defaulting an unrecognised role would hand it the coder's candidates and
     // claim work it never asked for.
-    expect(() => parseFlags(['--take-one', '--role', 'reviewer'])).toThrow(/--role requires one of/);
+    expect(() => parseFlags(['--take-one', '--role', 'auditor'])).toThrow(/--role requires one of/);
     expect(() => parseFlags(['--take-one', '--role'])).toThrow(/received nothing/);
   });
 

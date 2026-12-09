@@ -118,7 +118,7 @@ describe.skipIf(!bwrapUsable())("opencodeJudge", () => {
     if (answer.ok) {
       expect(JSON.parse(answer.text)).toEqual({
         first: "You are judging candidate changes.", secret: "unreadable", cwd: "/tmp/judge", home: [], auth: "mounted",
-        args: "run --pure --format json -m opencode-go/kimi-k3 --dir /tmp/judge", rails: "/ralph-opencode/opencode-judge.jsonc", perm: "unset",
+        args: "run --standalone --format json -m opencode-go/kimi-k3", rails: "/ralph-opencode/opencode-judge.jsonc", perm: "unset",
         startup: "1/1",
       });
     }

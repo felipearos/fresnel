@@ -88,7 +88,7 @@ export const SHIPPED_WINDOW_MS = 24 * 3_600_000;
  * verifier's comes after it because its work starts where every other lane's
  * ends: it follows a merged pull request into production.
  */
-const ROLE_ORDER: readonly LoopRole[] = ["triager", "coder", "pr-medic", "ci-doctor", "clerk", "verifier", "sentinel"];
+const ROLE_ORDER: readonly LoopRole[] = ["triager", "coder", "reviewer", "pr-medic", "ci-doctor", "clerk", "verifier", "sentinel"];
 
 /**
  * A loop is working when its supervisor is alive AND it is mid-iteration. A

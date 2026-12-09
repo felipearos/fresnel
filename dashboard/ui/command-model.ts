@@ -69,6 +69,7 @@ const DECLARED = [
   ["POST", "/api/agents/roster-pr"],
   ["POST", "/api/agents/verifier"],
   ["POST", "/api/agents/sentinel"],
+  ["POST", "/api/agents/reviewer"],
   ["POST", "/api/connectors/test"],
   ["POST", "/api/connectors/save"],
   ["POST", "/api/connectors/remove"],

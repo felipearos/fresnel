@@ -32,6 +32,7 @@ behaviour is declared ([`roles/roles.ts`](roles/roles.ts)).
 | `pr-medic` | Takes a red PR and gets it back to green | Merge |
 | `sentinel` | Turns new or regressed production errors into diagnosed tickets | Write code, or mark anything ready for an agent |
 | `verifier` | Follows merged PRs into production and checks each against its ticket | Write code |
+| `reviewer` | Reviews each open PR with a panel of models (Claude, OpenCode Go, …) and posts their merged findings as inline comments | Fail a check or request changes: it only advises |
 | `clerk` | Files reports from a Slack channel as tracker issues for a person to confirm | Write anything from the session itself; code makes every write |
 
 Several coders can share one backlog. Each claims its ticket under a lease and

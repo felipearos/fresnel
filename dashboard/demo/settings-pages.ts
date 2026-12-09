@@ -48,6 +48,8 @@ import {
   type RosterPrView,
   type SentinelRulesView,
   type SentinelView,
+  type ReviewerRulesView,
+  type ReviewerView,
   type SettingsPrView,
   type SettingsSuggestionsView,
   type SettingsWorktreeView,
@@ -375,6 +377,11 @@ const ROLE_BRIEFS: Record<LoopRole, readonly string[]> = {
     "File one ticket per issue that clears the bar for events and users, with the stack trace's first project frame and a link back.",
     "Stop at the daily cap and say that you stopped: a flood of tickets is an outage of its own.",
   ],
+  reviewer: [
+    "Review one open pull request at its current head with every reviewer on the panel, each a runner and a model of its own.",
+    "Merge the findings two reviewers agree on into one, tag each P1–P3, and sign it with the reviewers that made it.",
+    "Advise only: never fail a check, and never let a failed reviewer stop the others.",
+  ],
 };
 
 function renderedPrompt(context: DemoPageContext, role: LoopRole, loop: string): string {
@@ -687,6 +694,7 @@ const ROLE_LABELS: Record<LoopRole, readonly string[]> = {
   clerk: [],
   verifier: ["following", "verified", "unexercised", "inconclusive", "needs-human"],
   sentinel: ["ready-for-human"],
+  reviewer: [],
 };
 
 /** How the repository shows a label a loop needs: its colour, and a description where someone wrote one. */
@@ -1004,7 +1012,7 @@ export function demoAddProgress(context: DemoPageContext, name: string): { progr
 const configChangesOf = (context: DemoPageContext): ConfigChanges => (isShowcase(context) || variantOf(context, "config-changes", 3) === 0 ? "pr" : "commit");
 
 /** An open rules PR, as the rules lookup reads one: no checks, no mergeability (it never asks for them). */
-function rulesPrOf(context: DemoPageContext, kind: "verifier" | "sentinel", agoMs: number): RosterPrView {
+function rulesPrOf(context: DemoPageContext, kind: "verifier" | "sentinel" | "reviewer", agoMs: number): RosterPrView {
   // The branch's stamp is when the save was made, as the live branch name carries it.
   const stamp = agoOf(context, agoMs).replace(/[-:]/g, "").slice(0, 15);
   return { url: prUrlOf(context, prNumberOf(context, `${kind}-rules`)), branch: `ralph-roster/${kind}-rules-${stamp}`, state: "open" };
@@ -1081,6 +1089,25 @@ export function demoSentinel(context: DemoPageContext): SentinelView {
       // A block left behind by a sentinel that was taken off the roster, switched off.
       return view(true, { enabled: false, mode: "observe" }, null);
   }
+}
+
+/** `GET /api/agents/reviewer`: the reviewer's rules as the base branch's config spells them (loggd#3618). */
+export function demoReviewer(context: DemoPageContext): ReviewerView {
+  const rostered = hasRole(context, "reviewer");
+  const view = (configured: boolean, rules: ReviewerRulesView | null, pending: RosterPrView | null): ReviewerView => ({
+    baseBranch: context.baseBranch,
+    rostered,
+    configured,
+    rules,
+    pending,
+    configChanges: configChangesOf(context),
+  });
+  // Every rule spelled, none at its default, and a rules PR waiting.
+  if (isShowcase(context)) return view(true, { enabled: true, mode: "comment", settleMinutes: 10, maxPerDay: 25 }, rulesPrOf(context, "reviewer", 35 * MINUTE));
+  // No block is a reviewer on its defaults: observe mode, nothing to connect.
+  const spelled: readonly (ReviewerRulesView | null)[] = [null, { mode: "comment" }, { maxPerDay: 20 }];
+  const rules = spelled[variantOf(context, "reviewer-rules", 3) % spelled.length]!;
+  return view(rules !== null, rules, null);
 }
 
 /* --------------------------------------------------- GET /api/claude-accounts */

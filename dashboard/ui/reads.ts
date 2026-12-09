@@ -44,6 +44,7 @@ import type {
   ProjectUsageReport,
   SentinelPanelView,
   SentinelView,
+  ReviewerView,
   VerifierView,
   SetupDefaultsView,
   EvalsView,
@@ -302,10 +303,15 @@ export function sentinelRulesRead(project: string | null): ReadTarget<SentinelVi
  * reads only the rules, and asking GitHub for the PR costs ~3 s on a cold load.
  * Its own URL, so the sheets' full read never answers from it.
  */
-export function rulesOnlyRead<K extends "sentinel" | "verifier">(
+/** The reviewer's rules (loggd#3618), read as the sentinel's are. */
+export function reviewerRulesRead(project: string | null): ReadTarget<ReviewerView> {
+  return oneShot(scoped(project, "/api/agents/reviewer"));
+}
+
+export function rulesOnlyRead<K extends "sentinel" | "verifier" | "reviewer">(
   project: string | null,
   kind: K,
-): ReadTarget<K extends "sentinel" ? SentinelView : VerifierView> {
+): ReadTarget<K extends "sentinel" ? SentinelView : K extends "reviewer" ? ReviewerView : VerifierView> {
   return oneShot(scoped(project, `/api/agents/${kind}?pending=skip`));
 }
 

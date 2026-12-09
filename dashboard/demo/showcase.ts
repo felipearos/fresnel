@@ -126,6 +126,7 @@ const LOOPS: readonly LoopSpec[] = [
   { name: "clara", role: "clerk", status: "running", stage: "gate", iteration: 63, lastEvent: ["iteration.ended", 12] },
   { name: "veri", role: "verifier", status: "running", stage: "iteration", issue: 4093, iteration: 27, lastEvent: ["iteration.started", 1], doing: "6h check-in on PR #7093" },
   { name: "senti", role: "sentinel", status: "running", stage: "gate", iteration: 52, lastEvent: ["iteration.ended", 8] },
+  { name: "revi", role: "reviewer", status: "running", stage: "gate", iteration: 14, lastEvent: ["iteration.ended", 3] },
 ];
 
 export const SHOWCASE_ROSTER: readonly RosterLoop[] = LOOPS.map(({ name, role }) => ({ name, role }));

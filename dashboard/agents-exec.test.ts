@@ -18,8 +18,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { addAgent } from "./agents";
-import { createAgentsAdapter, insideFolder, narrowSentinelRules } from "./agents-adapter";
-import { SENTINEL_RULE_DEFAULTS, type SentinelIssueRow } from "./contracts";
+import { createAgentsAdapter, insideFolder, narrowReviewerRules, narrowSentinelRules } from "./agents-adapter";
+import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, type SentinelIssueRow } from "./contracts";
 import type { ExecResult, Invocation } from "./control-adapter";
 import { createRecordingExecutor, type Answer } from "./recording-executor";
 
@@ -260,6 +260,51 @@ describe("narrowSentinelRules", () => {
       }),
     ).toEqual({ lookbackHours: 12, minUsers: 3, mode: "file" });
     expect(narrowSentinelRules({ mode: "act" })).toEqual({});
+  });
+});
+
+describe("the reviewer's rules edit", () => {
+  const reviewerAdapter = (answer: Answer) => {
+    const recorder = createRecordingExecutor().on(() => true, answer);
+    const agents = createAgentsAdapter({
+      cliDir: "/nonexistent/cli",
+      root: ROOT,
+      project: "proj",
+      workspaces: "/nonexistent/ws",
+      bunPath: "bun",
+      env: {},
+      exec: recorder.exec,
+    });
+    return { agents, recorder };
+  };
+
+  it("edits the rules over stdin with --set-reviewer --at ref, printing the file", async () => {
+    const { agents, recorder } = reviewerAdapter(ok("{\"edited\":true}\n"));
+    expect(await agents.editReviewer(REVIEWER_RULE_DEFAULTS, "origin/main")).toEqual({ ok: true, value: "{\"edited\":true}\n" });
+    const call = recorder.calls[0]?.invocation;
+    expect(call?.args).toEqual(["/nonexistent/cli/loop/project-config.ts", "--set-reviewer", "--at", "origin/main"]);
+    expect(JSON.parse(call?.input ?? "")).toEqual(REVIEWER_RULE_DEFAULTS);
+  });
+
+  it("names a rules branch per proposal and finds the open one by its prefix", async () => {
+    const prs = [
+      { url: "https://github.com/o/r/pull/1", state: "OPEN", headRefName: "ralph-roster/sentinel-rules-1" },
+      { url: "https://github.com/o/r/pull/2", state: "OPEN", headRefName: "ralph-roster/reviewer-rules-2" },
+    ];
+    const { agents } = reviewerAdapter(ok(JSON.stringify(prs)));
+    expect(agents.reviewerBranch("20261208")).toBe("ralph-roster/reviewer-rules-20261208");
+    expect(await agents.reviewerPr("o/r")).toEqual({ ok: true, value: { url: "https://github.com/o/r/pull/2", branch: "ralph-roster/reviewer-rules-2", state: "open" } });
+  });
+});
+
+describe("narrowReviewerRules", () => {
+  it("copies each rule key only when its JSON type is right, leaving the skip lists behind", () => {
+    expect(narrowReviewerRules(undefined)).toBeNull();
+    expect(narrowReviewerRules([])).toBeNull();
+    expect(
+      narrowReviewerRules({ skipAuthors: ["renovate[bot]"], docsPattern: "x", enabled: false, mode: "comment", settleMinutes: 0, maxPerDay: "40" }),
+    ).toEqual({ enabled: false, mode: "comment", settleMinutes: 0 });
+    expect(narrowReviewerRules({ mode: "file", settleMinutes: -1 })).toEqual({});
   });
 });
 

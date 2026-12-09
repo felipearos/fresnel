@@ -1,6 +1,6 @@
 /**
  * The header's Agents menu: one button whose dot is the worst state among
- * the Verifier, Sentinel and Difficulty routing sheets, and whose rows say
+ * the Verifier, Sentinel, Reviewer and Difficulty routing sheets, and whose rows say
  * each one's state before it is opened. Each row opens its sheet, which asks
  * before closing over unsaved edits. The words are `agents-menu-model.ts`'s.
  */
@@ -24,8 +24,9 @@ import { agentEntry, routingEntry, worstTone, type MenuEntry, type MenuSheet, ty
 import { isRemote } from "./api";
 import { JavSettings } from "./jav";
 import { GuardedSheet } from "./rules-ui";
+import { ReviewerSettings } from "./reviewer";
 import { SentinelSettings } from "./sentinel";
-import { useJav, useRulesOnlyRefresh, useSentinelRules, useVerifierRules } from "./use-reads";
+import { useJav, useReviewerRules, useRulesOnlyRefresh, useSentinelRules, useVerifierRules } from "./use-reads";
 import { VerifierSettings } from "./verifier";
 
 const DOT: Record<MenuTone, string> = {
@@ -57,9 +58,18 @@ function SentinelProbe({ onView }: { onView: (entry: MenuEntry) => void }) {
   return null;
 }
 
+function ReviewerProbe({ onView }: { onView: (entry: MenuEntry) => void }) {
+  const read = useReviewerRules().read;
+  const view = read.state === "loading" ? null : read.data;
+  const failed = read.state === "error";
+  useEffect(() => onView(agentEntry("reviewer", { rostered: true, remote: false, view, failed })), [view, failed, onView]);
+  return null;
+}
+
 const SHEET_COPY: Record<MenuSheet, { title: string; description: string }> = {
   verifier: { title: "Verifier", description: "How the verifier judges a merge in production, and what it may do about one." },
   sentinel: { title: "Sentinel", description: "Which production errors the sentinel turns into tickets, and how many a day." },
+  reviewer: { title: "Reviewer", description: "Whether the reviewer panel posts its findings on pull requests, and how many heads it reviews a day." },
   routing: {
     title: "Difficulty routing",
     description: "Send each difficulty label to the loops that should take it, e.g. hard tickets to the loops on a frontier model.",
@@ -71,6 +81,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
   const remote = isRemote();
   const verifierLoop = loops.find((entry) => entry.role === "verifier")?.loop ?? null;
   const sentinelLoop = loops.find((entry) => entry.role === "sentinel")?.loop ?? null;
+  const reviewerLoop = loops.find((entry) => entry.role === "reviewer")?.loop ?? null;
   const javRead = useJav();
   const jav = javRead.read;
   const javView = jav.state === "loading" ? null : jav.data;
@@ -80,10 +91,12 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
   const reloadJav = javRead.reload;
   const refreshVerifier = useRulesOnlyRefresh("verifier");
   const refreshSentinel = useRulesOnlyRefresh("sentinel");
+  const refreshReviewer = useRulesOnlyRefresh("reviewer");
 
-  const [probed, setProbed] = useState<Partial<Record<"verifier" | "sentinel", MenuEntry>>>({});
+  const [probed, setProbed] = useState<Partial<Record<"verifier" | "sentinel" | "reviewer", MenuEntry>>>({});
   const onVerifier = useCallback((entry: MenuEntry) => setProbed((now) => ({ ...now, verifier: entry })), []);
   const onSentinel = useCallback((entry: MenuEntry) => setProbed((now) => ({ ...now, sentinel: entry })), []);
+  const onReviewer = useCallback((entry: MenuEntry) => setProbed((now) => ({ ...now, reviewer: entry })), []);
   const [open, setOpen] = useState<MenuSheet | null>(null);
   const [dirty, setDirty] = useState(0);
   // A sheet opened anew starts clean; its form reports its own count once it mounts.
@@ -95,9 +108,14 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
 
   const probeVerifier = verifierLoop !== null && !remote;
   const probeSentinel = sentinelLoop !== null && !remote;
+  const probeReviewer = reviewerLoop !== null && !remote;
   const entries: MenuEntry[] = [
     probeVerifier && probed.verifier ? probed.verifier : agentEntry("verifier", { rostered: verifierLoop !== null, remote, view: null }),
     probeSentinel && probed.sentinel ? probed.sentinel : agentEntry("sentinel", { rostered: sentinelLoop !== null, remote, view: null }),
+    // The reviewer's row only where one is rostered: most projects have none, and it needs no setup to run.
+    ...(reviewerLoop === null
+      ? []
+      : [probeReviewer && probed.reviewer ? probed.reviewer : agentEntry("reviewer", { rostered: true, remote, view: null })]),
     routingEntry(javView, jav.state === "error"),
   ];
   const tone = worstTone(entries);
@@ -106,6 +124,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
     <>
       {probeVerifier && <VerifierProbe onView={onVerifier} />}
       {probeSentinel && <SentinelProbe onView={onSentinel} />}
+      {probeReviewer && <ReviewerProbe onView={onReviewer} />}
       <DropdownMenu
         onOpenChange={(next) => {
           if (!next) return;
@@ -113,6 +132,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
           reloadJav();
           if (probeVerifier) refreshVerifier();
           if (probeSentinel) refreshSentinel();
+          if (probeReviewer) refreshReviewer();
         }}
       >
         <DropdownMenuTrigger asChild>
@@ -121,7 +141,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
             variant="ghost"
             className="relative size-8 text-muted-foreground"
             aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
-            title="Verifier, Sentinel and Difficulty routing"
+            title="Verifier, Sentinel, Reviewer and Difficulty routing"
           >
             <SlidersHorizontal className="size-4" />
             {/* The worst of the three, on the icon's corner like a rail tile's health. */}
@@ -163,6 +183,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
           <div className="p-4">
             {open === "verifier" && <VerifierSettings loop={verifierLoop} onDirtyChange={setDirty} />}
             {open === "sentinel" && <SentinelSettings loop={sentinelLoop} onDirtyChange={setDirty} />}
+            {open === "reviewer" && <ReviewerSettings onDirtyChange={setDirty} />}
             {open === "routing" && (
               <JavSettings
                 intake={{ untriaged: data?.frontier?.view?.untriaged.length ?? null, triagers: triagers(loops).map((entry) => entry.loop) }}

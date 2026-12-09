@@ -36,7 +36,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot } from "./adapter";
-import { SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
+import { REVIEWER_MODES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
 import type {
   ConfigChanges,
   ConnectorConfigEdit,
@@ -55,6 +55,9 @@ import type {
   SentinelMode,
   SentinelRules,
   SentinelRulesView,
+  ReviewerMode,
+  ReviewerRules,
+  ReviewerRulesView,
   VerifierMode,
   VerifierRules,
   VerifierRulesView,
@@ -86,6 +89,7 @@ export const AGENT_SURFACE = {
     role: "--role",
     setVerifier: "--set-verifier",
     setSentinel: "--set-sentinel",
+    setReviewer: "--set-reviewer",
     setProject: "--set-project",
     setConnector: "--set-connector",
     connectVerifier: "--connect-verifier",
@@ -309,6 +313,8 @@ export interface AgentProjectConfig {
   verifier: VerifierRulesView | null;
   /** The rule keys the raw `sentinel` block spells, or null when it has none; never a reason to fail the read, as for `verifier`. */
   sentinel: SentinelRulesView | null;
+  /** The rule keys the raw `reviewer` block spells, or null when it has none; never a reason to fail the read, as for `verifier`. */
+  reviewer: ReviewerRulesView | null;
   /**
    * How a sentinel or verifier rules save lands (#787): `pr` only when the
    * config spells it, `commit` otherwise — the default, and what an absent
@@ -460,6 +466,12 @@ export interface AgentsAdapter {
   sentinelBranch(stamp: string): string;
   /** The open sentinel rules PR among the repository's open PRs, or null when there is none. */
   sentinelPr(repo: string): Promise<Read<RosterPrView | null>>;
+  /** The config file at `ref` with the `reviewer` block's rules replaced by `rules`, validated. */
+  editReviewer(rules: ReviewerRules, ref: string): Promise<Read<string>>;
+  /** A new reviewer rules PR's branch, unique per proposal, for the same reason as `verifierBranch`. */
+  reviewerBranch(stamp: string): string;
+  /** The open reviewer rules PR among the repository's open PRs, or null when there is none. */
+  reviewerPr(repo: string): Promise<Read<RosterPrView | null>>;
   /**
    * `sentinel/issues.ts --json`, narrowed. A failed read is unknown, never
    * "the sentinel saw nothing": a missing store is an empty view, not a failure.
@@ -721,6 +733,22 @@ export function narrowSentinelRules(block: unknown): SentinelRulesView | null {
   return rules;
 }
 
+/**
+ * Copy the four rule keys out of a raw `reviewer` block, each only when it
+ * has the right JSON type, as `narrowSentinelRules` does. The skip lists and
+ * docs pattern are not rules the form edits, so they are left behind.
+ */
+export function narrowReviewerRules(block: unknown): ReviewerRulesView | null {
+  if (!isRecord(block)) return null;
+  const rules: ReviewerRulesView = {};
+  if (typeof block.enabled === "boolean") rules.enabled = block.enabled;
+  if (typeof block.mode === "string" && (REVIEWER_MODES as readonly string[]).includes(block.mode)) rules.mode = block.mode as ReviewerMode;
+  // Zero is a valid settle window: review a head as soon as it is seen.
+  if (typeof block.settleMinutes === "number" && Number.isInteger(block.settleMinutes) && block.settleMinutes >= 0) rules.settleMinutes = block.settleMinutes;
+  if (isCount(block.maxPerDay)) rules.maxPerDay = block.maxPerDay;
+  return rules;
+}
+
 const PROBLEM_PREFIX = "  - ";
 
 const optionalText = (field: unknown): string | null => (typeof field === "string" ? field : null);
@@ -928,6 +956,7 @@ export function parseAgentConfig(result: ExecResult): Read<AgentProjectConfig> {
       rosterWhy,
       verifier: narrowVerifierRules(value.verifier),
       sentinel: narrowSentinelRules(value.sentinel),
+      reviewer: narrowReviewerRules(value.reviewer),
       configChanges: value.configChanges === "pr" ? "pr" : "commit",
       fragments: {
         prompt: optionalText(value.promptFragment),
@@ -1357,6 +1386,7 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
   const indexed = (staged: StagedCommit): Env => ({ GIT_INDEX_FILE: staged.index });
   const verifierPrefix = `${surface.branchPrefix}/verifier-rules-`;
   const sentinelPrefix = `${surface.branchPrefix}/sentinel-rules-`;
+  const reviewerPrefix = `${surface.branchPrefix}/reviewer-rules-`;
   // The trailing `-` ends the key, so one key can never prefix-match another.
   const projectPrefix = (key: string): string => `${surface.branchPrefix}/project-settings-${key}-`;
 
@@ -1382,6 +1412,10 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
   });
   const sentinelEditInvocation = (rules: SentinelRules, ref: string): Invocation => ({
     ...bun([surface.config.setSentinel, surface.config.at, ref]),
+    input: JSON.stringify(rules),
+  });
+  const reviewerEditInvocation = (rules: ReviewerRules, ref: string): Invocation => ({
+    ...bun([surface.config.setReviewer, surface.config.at, ref]),
     input: JSON.stringify(rules),
   });
   const connectInvocation = (kind: "verifier" | "sentinel", connection: unknown, loop: string, ref: string): Invocation => ({
@@ -1516,6 +1550,13 @@ export function createAgentsAdapter(config: AgentsAdapterConfig): AgentsAdapter 
       const listed = parsePrs(await run(gh([...surface.gh.openPrList, "--repo", repo])));
       if (!listed.ok) return listed;
       return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(sentinelPrefix)) ?? null };
+    },
+    editReviewer: async (rules, ref) => parseRosterEdit(await run(reviewerEditInvocation(rules, ref))),
+    reviewerBranch: (stamp) => `${reviewerPrefix}${stamp}`,
+    reviewerPr: async (repo) => {
+      const listed = parsePrs(await run(gh([...surface.gh.openPrList, "--repo", repo])));
+      if (!listed.ok) return listed;
+      return { ok: true, value: listed.value.find((pr) => pr.state === "open" && pr.branch.startsWith(reviewerPrefix)) ?? null };
     },
     sentinelIssues: async () => parseSentinelIssues(await run(sentinelIssuesInvocation())),
     editProject: async (values, ref) => parseRosterEdit(await run(projectEditInvocation(values, ref))),

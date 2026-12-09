@@ -88,7 +88,7 @@ ${behaviour}
 };
 
 const run = (h: Harness, env: Record<string, string> = {}) =>
-  spawnSync('bash', [SCRIPT, h.root, 'run', '--dir', h.root], {
+  spawnSync('bash', [SCRIPT, h.root, 'run', '--standalone'], {
     encoding: 'utf8',
     env: {
       // Inherited rather than replaced, so the harness under test runs the way
@@ -153,7 +153,7 @@ sleep 60
       [creating('live111', h.root), streaming('live111')],
       `exec python3 -c 'import time; print("LIVE_EVENT"); time.sleep(2)'`,
     );
-    const child = spawn('bash', [SCRIPT, h.root, 'run', '--dir', h.root], {
+    const child = spawn('bash', [SCRIPT, h.root, 'run', '--standalone'], {
       env: {
         ...process.env,
         PATH: `${h.binDir}:${process.env.PATH ?? ''}`,

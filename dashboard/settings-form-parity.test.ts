@@ -257,6 +257,7 @@ const NOT_FORM_EDITED: Record<string, string> = {
   clerk: "role config, edited in the config file",
   verifier: "the verifier rules, proposed by their own rules form (proposeVerifier), not Settings",
   sentinel: "the sentinel rules, proposed by the Sentinel sheet's rules form (--set-sentinel); the reporter is edited in the config file",
+  reviewer: "the reviewer rules, proposed by the Reviewer sheet's rules form (--set-reviewer); the skip lists are edited in the config file",
   triage: "role config, edited in the config file",
   learnings: "where learnings go, edited in the config file",
   tracker: "which tracker the tickets live in; its credentials stay on the host",

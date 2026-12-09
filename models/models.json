@@ -70,6 +70,26 @@
     "Token accounting accepts every model id. Context occupancy is available",
     "when `ralph/usage.py` knows the model's context window."
   ],
+  "$comment_reviewers": [
+    "`reviewers` is the reviewer role's panel (loggd#3618): every open pull",
+    "request it takes is reviewed by EVERY entry, each a runner plus a model",
+    "under the stage rules above, as its own process, so one that fails or has",
+    "spent its usage window never stops the others. `axes` picks which of the",
+    "existing review axes it reads the change on: `correctness` (the P1–P3 bug",
+    "hunt, the default) and `standards`. `effort` only on claude and codex.",
+    "`fallback` lists models on the same runner tried in order when the one",
+    "before fails on an axis (a timeout, a spent window, no findings block);",
+    "with one, the first model gets 10 of the axis's 14 minutes.",
+    "",
+    "OpenCode reviewers run on the OpenCode Go plan: `opencode-go/…` only —",
+    "`opencode/…` (Zen) is billed separately, and no Claude model ever runs",
+    "inside opencode. `opencode models` lists the Go models.",
+    "",
+    "Optional in a block: the first of <project>.<loop>, <project>.@reviewer,",
+    "<project>.default and `default` that names it wins, whole. To change the",
+    "panel for every project, edit it here in `default`; check what a loop",
+    "would run with `bun models/models.ts --reviewers`."
+  ],
   "default": {
     "orchestrator": {
       "runner": "claude",
@@ -78,11 +98,11 @@
     },
     "executor": {
       "runner": "opencode",
-      "model": "opencode-go/deepseek-v4-flash"
+      "model": "opencode-go/deepseek-v4.1-flash"
     },
     "mapper": {
       "runner": "opencode",
-      "model": "opencode-go/deepseek-v4-flash",
+      "model": "opencode-go/deepseek-v4.1-flash",
       "fallback": [
         "opencode-go/glm-5.3-flash",
         "opus"
@@ -91,7 +111,7 @@
     "review": {
       "standards": {
         "runner": "opencode",
-        "model": "opencode-go/deepseek-v4-flash",
+        "model": "opencode-go/deepseek-v4.1-flash",
         "fallback": [
           "opencode-go/glm-5.3-flash",
           "opus"
@@ -99,7 +119,7 @@
       },
       "spec": {
         "runner": "opencode",
-        "model": "opencode-go/deepseek-v4-flash",
+        "model": "opencode-go/deepseek-v4.1-flash",
         "fallback": [
           "opencode-go/glm-5.3-flash",
           "opus"
@@ -110,7 +130,29 @@
         "model": "claude-opus-5-5",
         "effort": "high"
       }
-    }
+    },
+    "reviewers": [
+      {
+        "name": "claude",
+        "runner": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "axes": [
+          "correctness"
+        ]
+      },
+      {
+        "name": "opencode",
+        "runner": "opencode",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "axes": [
+          "correctness"
+        ],
+        "fallback": [
+          "opencode-go/glm-5.3-flash"
+        ]
+      }
+    ]
   },
   "$comment_loops": [
     "Each named loop in the roster gets a block of its own so it never falls to",

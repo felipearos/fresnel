@@ -259,7 +259,7 @@ describe("the behaviour a role hands the supervisor", () => {
   it("prints the same values as JSON, and refuses anything that is not a role", () => {
     expect(JSON.parse(run("--json", "triager"))).toEqual(JSON.parse(JSON.stringify(roleBehaviour("triager"))));
     expect(run("--export", "coder")).toBe(exportLines("coder").join("\n"));
-    for (const argv of [["--export", "reviewer"], ["--export"], ["--what", "coder"]]) {
+    for (const argv of [["--export", "auditor"], ["--export"], ["--what", "coder"]]) {
       expect(() => run(...argv)).toThrow();
     }
   });

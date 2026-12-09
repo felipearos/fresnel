@@ -353,7 +353,7 @@ old PR's images go with it.
 ## Roles
 
 Each loop on the roster holds a **role** ([`roles/roles.ts`](../roles/roles.ts)): `coder`,
-`triager`, `ci-doctor`, `pr-medic`, `clerk`, `verifier` or `sentinel`. The role is the one
+`triager`, `ci-doctor`, `pr-medic`, `clerk`, `verifier`, `sentinel` or `reviewer`. The role is the one
 place a loop's behaviour is declared — which stages it runs, which prompt it renders, what its intake asks,
 which preflight checks apply, which labels it needs and which verdicts it may
 end on. No decision reads the role from the environment: `RALPH_LOOP_ROLE` is
@@ -390,22 +390,22 @@ roster of coders stays spelled the way it always was.
 
 ### What each role is
 
-| | `coder` | `triager` | `ci-doctor` | `pr-medic` | `clerk` | `verifier` | `sentinel` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Does | takes a ready ticket off the frontier, builds it and shepherds its pull request to merge | reads untriaged issues and makes them ready for a coder, or says why not | watches the base branch's CI and diagnoses, retries or fixes what breaks it | takes a red run on one of the operator's pull requests and gets it back to green | files the settled reports of one Slack channel as Linear issues, and keeps the channel's canvas in step | follows merged pull requests into production and verifies each against its ticket | watches the error reporter and files diagnosed `ready-for-human` tickets for new or regressed production errors |
-| Never does | triages nothing: applies no difficulty label and promotes nothing | writes no code, opens no pull request, waits for no CI | takes nothing off the frontier | merges nothing, and touches an agent loop's own branch only to adopt the red pull request of a loop that is unattended, handing it back when that loop returns | writes nothing from the session: it only classifies, and code makes every Slack and Linear write | writes no code and opens no pull request from the session: act mode's revert is the gate's | writes no code, never writes to Sentry and never labels `ready-for-agent`; the session makes no tracker write — code does |
-| Stages | all six | `orchestrator`, `mapper`, `review.spec` | all six | all six | `orchestrator`, `code-context` | `orchestrator` | `orchestrator` |
-| Intake gate | `frontier/frontier-gate.ts` | `frontier/frontier-gate.ts` | `ci-doctor/gate.ts` | `pr-medic/gate.ts` | `clerk/gate.ts` | `verifier/gate.ts` | `sentinel/gate.ts` |
-| Frontier bucket | READY NOW | the triage buckets | none — a case lease, then the issue by number | none — a red operator pull request, or an unattended loop's adopted one, claimed with `-wip` on the PR | none — settled reports in its Slack channel | none — a due check-in of a watch, leased | none — a qualifying reporter issue, leased |
-| Prompt | [`prompt.md`](../prompts/prompt.md) | [`prompts/triager.md`](../prompts/triager.md) | [`prompts/ci-doctor.md`](../prompts/ci-doctor.md) | [`prompts/pr-medic.md`](../prompts/pr-medic.md) | [`prompts/clerk.md`](../prompts/clerk.md) | [`prompts/verifier.md`](../prompts/verifier.md) | [`prompts/sentinel.md`](../prompts/sentinel.md) |
-| Fragment prefix | none (unprefixed) | `TRIAGER` | `CI_DOCTOR` | `PR_MEDIC` | `CLERK` | `VERIFIER` | `SENTINEL` |
-| Poll interval | 300s | 600s | 300s | 300s | 300s | 300s | 300s |
-| Phases | yes | no | yes | yes | no | no | no |
-| Host lease | yes | no | yes | yes | no | no | no |
-| Worktree invariant | none | `clean-detached` | none | none | `clean-detached` | `clean-detached` | `clean-detached` |
-| Jav-routed | yes | no | no | no | no | no | no |
-| Sigils | all eight | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | all but `COMPLETE` | all but `COMPLETE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` |
-| Labels beyond the triple | none | the seven triage labels, plus the project's Jav difficulty labels | `ci-health`, `priority:urgent` | none — its triple goes on the pull request | none | `following`, `verified`, `unexercised`, `inconclusive`, `needs-human` | `ready-for-human` |
+| | `coder` | `triager` | `ci-doctor` | `pr-medic` | `clerk` | `verifier` | `sentinel` | `reviewer` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Does | takes a ready ticket off the frontier, builds it and shepherds its pull request to merge | reads untriaged issues and makes them ready for a coder, or says why not | watches the base branch's CI and diagnoses, retries or fixes what breaks it | takes a red run on one of the operator's pull requests and gets it back to green | files the settled reports of one Slack channel as Linear issues, and keeps the channel's canvas in step | follows merged pull requests into production and verifies each against its ticket | watches the error reporter and files diagnosed `ready-for-human` tickets for new or regressed production errors | reviews each open pull request's head with every reviewer on its panel and posts their merged findings as one advisory review |
+| Never does | triages nothing: applies no difficulty label and promotes nothing | writes no code, opens no pull request, waits for no CI | takes nothing off the frontier | merges nothing, and touches an agent loop's own branch only to adopt the red pull request of a loop that is unattended, handing it back when that loop returns | writes nothing from the session: it only classifies, and code makes every Slack and Linear write | writes no code and opens no pull request from the session: act mode's revert is the gate's | writes no code, never writes to Sentry and never labels `ready-for-agent`; the session makes no tracker write — code does | writes no code, never fails a check or requests changes, and the session makes no GitHub write — the gate posts |
+| Stages | all six | `orchestrator`, `mapper`, `review.spec` | all six | all six | `orchestrator`, `code-context` | `orchestrator` | `orchestrator` | `orchestrator` (its panel runs `review.correctness` / `review.standards` through `loop/inspect.sh`) |
+| Intake gate | `frontier/frontier-gate.ts` | `frontier/frontier-gate.ts` | `ci-doctor/gate.ts` | `pr-medic/gate.ts` | `clerk/gate.ts` | `verifier/gate.ts` | `sentinel/gate.ts` | `reviewer/gate.ts` |
+| Frontier bucket | READY NOW | the triage buckets | none — a case lease, then the issue by number | none — a red operator pull request, or an unattended loop's adopted one, claimed with `-wip` on the PR | none — settled reports in its Slack channel | none — a due check-in of a watch, leased | none — a qualifying reporter issue, leased | none — a settled pull request head, leased |
+| Prompt | [`prompt.md`](../prompts/prompt.md) | [`prompts/triager.md`](../prompts/triager.md) | [`prompts/ci-doctor.md`](../prompts/ci-doctor.md) | [`prompts/pr-medic.md`](../prompts/pr-medic.md) | [`prompts/clerk.md`](../prompts/clerk.md) | [`prompts/verifier.md`](../prompts/verifier.md) | [`prompts/sentinel.md`](../prompts/sentinel.md) | [`prompts/reviewer.md`](../prompts/reviewer.md) |
+| Fragment prefix | none (unprefixed) | `TRIAGER` | `CI_DOCTOR` | `PR_MEDIC` | `CLERK` | `VERIFIER` | `SENTINEL` | `REVIEWER` |
+| Poll interval | 300s | 600s | 300s | 300s | 300s | 300s | 300s | 120s |
+| Phases | yes | no | yes | yes | no | no | no | no |
+| Host lease | yes | no | yes | yes | no | no | no | no |
+| Worktree invariant | none | `clean-detached` | none | none | `clean-detached` | `clean-detached` | `clean-detached` | `clean-detached` |
+| Jav-routed | yes | no | no | no | no | no | no | no |
+| Sigils | all eight | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | all but `COMPLETE` | all but `COMPLETE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` | `DONE`, `ALL_BLOCKED`, `RETRY_LATER`, `NEEDS_TRIAGE` |
+| Labels beyond the triple | none | the seven triage labels, plus the project's Jav difficulty labels | `ci-health`, `priority:urgent` | none — its triple goes on the pull request | none | `following`, `verified`, `unexercised`, `inconclusive`, `needs-human` | `ready-for-human` | none |
 
 The five stages are `orchestrator`, `executor`, `mapper`, `review.standards`
 and `review.spec`. The eight sigils are `DONE`, `ALL_BLOCKED`, `COMPLETE`,
@@ -2161,6 +2161,111 @@ never a stuck loop.
 Rolling one out on loggd is in
 [`docs/adding-an-agent.md`](adding-an-agent.md#rolling-out-a-sentinel-on-loggd).
 
+### The reviewer
+
+A `reviewer` loop (loggd#3618) reviews every open pull request's head with a
+**panel**: several reviewers, each a runner and a model, every one reading the
+same diff. Their findings are merged — two reviewers that agree make one
+comment signed by both — and posted as one `COMMENT` review with inline
+comments tagged `P1`–`P3`. It only advises: it never sets a check, never
+requests changes, and a reviewer that fails, times out or has spent its usage
+window is left out of that review while the others still post. A project adds
+one with `{ "name": "revi", "role": "reviewer" }` on the roster; the
+`reviewer` block in `.ralph/config.json` is optional.
+
+**The panel** is `reviewers` in [`models/models.json`](../models/models.json),
+beside the stages, resolved like one: the loop's block, the project's
+`@reviewer`, the project's `default`, then the file's `default`; the first
+that names `reviewers` wins, and with none the built-in panel runs.
+
+```json
+"reviewers": [
+  { "name": "claude",   "runner": "claude",   "model": "claude-opus-5-5", "effort": "high", "axes": ["correctness"] },
+  { "name": "opencode", "runner": "opencode", "model": "opencode-go/deepseek-v4.1-flash",
+    "axes": ["correctness"], "fallback": ["opencode-go/glm-5.3-flash"] }
+]
+```
+
+That is the shipped panel: Opus 5.5, and DeepSeek V4.1 Flash on the Go plan
+— on Kodus's code-review benchmark of 2026-12-04 it out-scored Opus 5.5
+(34.3% recall, 71.7% precision) at about $0.04 of Go allowance a review.
+`fallback` lists models on the same runner, tried in order when the one before
+fails on an axis: a timeout, a spent usage window, or a report with no
+findings block. Each axis has 14 minutes; with a fallback the first model gets
+10 of them, so a model that loops without reporting still leaves the fallback
+time to answer. A usage limit is remembered per runner account, as for the
+executor, so a spent Go window skips the whole `opencode` reviewer for the
+next hour.
+
+`name` signs the reviewer's comments, with the model that answered. `runner` and `model` (and each `fallback` entry) follow the
+lineup's id rules (`provider/model` through OpenCode, bare ids through Claude
+or Codex). An `opencode` reviewer must name an `opencode-go/…` model: Zen
+(`opencode/…`) is billed apart from the Go plan, and a Claude model inside
+opencode is refused. `axes` picks the review stages it runs, `correctness`
+(`review.correctness`) and `standards` (`review.standards`); each axis is one
+run. At most six reviewers. The list is open to any runner `models.ts` knows,
+so a third engine joins it as a runner, not as a new mechanism.
+
+```bash
+bun ~/ralph/models/models.ts --reviewers   # the resolved panel and where it came from, as JSON
+```
+
+**What it skips.** Drafts; pull requests opened by `skipAuthors` (Renovate
+and Dependabot by default) or from a `skipBranchPrefixes` branch; empty diffs;
+and diffs whose every file matches `docsPattern` (docs, journals, learnings,
+`.md`/`.mdx`/`.txt`/`.rst`). A head is reviewed once it has not moved for
+`settleMinutes` (5), at most `maxPerDay` heads a UTC day (40), so the panel's
+usage windows — OpenCode Go's five-hour and weekly limits are shared with
+other tools on the host — go to code that settled.
+
+**The iteration.** The gate (`reviewer/gate.ts`) lists open pull requests,
+records each head in `<git-common-dir>/ralph/reviewer-pulls.json`, leases the
+oldest settled one and hands it over in `RALPH_INTAKE_CASE`. The session runs
+`bun "$RALPH_HOME/reviewer/review.ts" run`, which checks the head out in a
+throwaway worktree per reviewer and axis and runs them at once through
+`loop/inspect.sh` with the reviewer's runner and model (its logs and reports
+under `.ralph/logs/reviewer/pr-<n>-<sha>/`), then merges the findings into a
+draft. The session may refine that draft — merge what the automatic match
+missed, drop a false positive — and hands it over with `review.ts draft
+<file>`, or `review.ts draft --keep`. A session that ends without either
+leaves the automatic draft, which is posted as it is. A head whose panel
+failed entirely is retried once, then left.
+
+**Posting.** The gate is the only GitHub writer. On its next poll it reads the
+pull request's files and review comments, drops every finding already posted
+(by the hidden `<!-- ralph-reviewer:… -->` marker, or by our own comment near
+the same line on the same subject), places each remaining finding inline when
+its line is in the diff and in the review's body otherwise, and posts. A new
+push starts a new head; findings already posted on the pull request are never
+posted again.
+
+**Modes.** `observe` (the default) does every read and records what it would
+have posted, in the store and the gate's log line, and writes nothing to
+GitHub. `comment` posts. Switch with a merged config change; the gate reads
+the rules from the base branch on each poll, so no restart is needed:
+
+```json
+"reviewer": { "mode": "comment" }
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | `false` stops listing, posting and handing over |
+| `mode` | `observe` | `observe` or `comment` |
+| `settleMinutes` | `5` | how long a head must sit still before it is reviewed |
+| `maxPerDay` | `40` | heads handed to a session per UTC day |
+| `skipAuthors` | Renovate and Dependabot logins | authors never reviewed |
+| `skipBranchPrefixes` | `renovate/`, `dependabot/` | head branches never reviewed |
+| `docsPattern` | docs, journals, learnings and prose files | a diff whose every path matches is skipped |
+
+The dashboard edits `enabled`, `mode`, `settleMinutes` and `maxPerDay` from
+the header's Agents menu → Reviewer (local dashboard only), committed to the
+base branch or opened as a PR as the sentinel's rules are; the skip lists, the
+docs pattern and the panel stay hand-edited.
+
+Every comment is an ordinary review thread, so a merge rule that waits for
+resolved threads (Mergify's, on loggd) waits for these too.
+
 ### The ci-doctor's diff guard
 
 The doctor may make a flaky test reliable and a slow test fast. It may not buy
@@ -3312,6 +3417,7 @@ bun ~/ralph/models/models.ts --json [F]   # resolved lineup as JSON (F defaults 
 bun ~/ralph/models/models.ts --schema     # allowed runners and effort per stage, agent names, alias set, model-id rules
                                    #   --role R reports R's stages, which is the set a new block must be complete over
 bun ~/ralph/models/models.ts --validate F # validate a candidate config; F is a path or '-' for stdin
+bun ~/ralph/models/models.ts --reviewers  # the reviewer role's resolved panel (see The reviewer)
 ```
 
 `--json` prints `{ "project": …, "loop": …, "role": …, "stages": { "<stage>": { model, runner, effort?, fallback?: string[], source } } }`
@@ -3805,6 +3911,15 @@ RALPH_OPENCODE_WATCHDOG=0 ~/ralph/ralph.sh
 
 Disabling the watchdog removes recovery, not the underlying stall. Inspect the
 current defaults in the runner wrapper before changing them.
+
+OpenCode 2.x (2.4.6 on the loop host) changed the CLI the wrappers drive:
+`run --dir` and `--pure` are gone, so `runners/opencode-run.sh` changes into
+the checkout instead, and every run passes `--standalone`. Without it a run
+attaches to a shared `opencode serve` service, which ignores the
+`OPENCODE_CONFIG` the read-only and executor rails are written to and fails
+with `Agent not found`. The watchdog attributes a 2.x run by its `location
+services booted directory=<root>` log line, as it did a 1.x run by `creating
+instance`.
 
 ### GitHub side
 

@@ -416,9 +416,9 @@ else
   "${EXECUTOR_ENV[@]}" \
     timeout "${TIMEOUT}" nice -n 5 \
     "${RALPH_HOME}/runners/opencode-run.sh" "$ROOT" run ${CONTINUE} \
+      --standalone \
       --agent ralph-coder \
       -m "$MODEL" \
-      --dir "$ROOT" \
       --auto \
       --format json \
       "$msg" 2>&1 | bun "${RALPH_HOME}/runners/runner-failure.ts" redact | tee "${log}.jsonl" \

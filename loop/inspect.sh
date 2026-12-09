@@ -122,16 +122,48 @@ esac
 # and print a model, which is the refusal this exists to get.
 STAGE_ROLE_ARGS=()
 [ -n "${RALPH_LOOP_ROLE:-}" ] && STAGE_ROLE_ARGS=(--role "$RALPH_LOOP_ROLE")
-if ! RUNNER="$(bun "${RALPH_HOME}/models/models.ts" "$STAGE" --runner "${STAGE_ROLE_ARGS[@]}")"; then
-  echo "inspect: could not resolve a runner for '${STAGE}' (see above)." >&2
-  observe --exit 3 --note "could not resolve a runner for '${STAGE}'"
-  exit 3
+# An EXPLICIT route: the reviewer role's panel (`reviewer/review.ts`,
+# loggd#3618) runs every reviewer it lists through this script, each its own
+# runner and model, from `models.json` `reviewers` — not from the stage's
+# lineup, which names one model per stage. Both halves or neither: a runner
+# with no model is a call that lost an argument, refused here like any other
+# bad call. The caller validated the pair (`models.ts` `reviewerProblems`),
+# and the stage still decides the rails and the axis prompt.
+#
+# On the `claude` runner an explicit route runs `claude -p` as a confined
+# process below rather than degrading to an in-session Agent call: the panel
+# has no in-session agent to fall back to, and the reviewer's own session is
+# not the reviewer.
+EXPLICIT_ROUTE=0
+if [ -n "${RALPH_INSPECT_RUNNER:-}" ] || [ -n "${RALPH_INSPECT_MODEL:-}" ]; then
+  if [ -z "${RALPH_INSPECT_RUNNER:-}" ] || [ -z "${RALPH_INSPECT_MODEL:-}" ]; then
+    echo "inspect: RALPH_INSPECT_RUNNER and RALPH_INSPECT_MODEL go together; got only one." >&2
+    exit 3
+  fi
+  EXPLICIT_ROUTE=1
+  RUNNER="$RALPH_INSPECT_RUNNER"
+  MODEL="$RALPH_INSPECT_MODEL"
+else
+  if ! RUNNER="$(bun "${RALPH_HOME}/models/models.ts" "$STAGE" --runner "${STAGE_ROLE_ARGS[@]}")"; then
+    echo "inspect: could not resolve a runner for '${STAGE}' (see above)." >&2
+    observe --exit 3 --note "could not resolve a runner for '${STAGE}'"
+    exit 3
+  fi
+  if ! MODEL="$(bun "${RALPH_HOME}/models/models.ts" "$STAGE" "${STAGE_ROLE_ARGS[@]}")"; then
+    echo "inspect: could not resolve a model for '${STAGE}' (see above)." >&2
+    observe --exit 3 --note "could not resolve a model for '${STAGE}'"
+    exit 3
+  fi
 fi
-if ! MODEL="$(bun "${RALPH_HOME}/models/models.ts" "$STAGE" "${STAGE_ROLE_ARGS[@]}")"; then
-  echo "inspect: could not resolve a model for '${STAGE}' (see above)." >&2
-  observe --exit 3 --note "could not resolve a model for '${STAGE}'"
-  exit 3
-fi
+# The effort the stage runs at, resolved once for the claude and codex
+# branches below: the explicit route's own, else the lineup's.
+stage_effort() {
+  if [ "$EXPLICIT_ROUTE" -eq 1 ]; then
+    printf '%s' "${RALPH_INSPECT_EFFORT:-}"
+    return 0
+  fi
+  bun "${RALPH_HOME}/models/models.ts" "$STAGE" --effort "${STAGE_ROLE_ARGS[@]}"
+}
 
 TIMELINE_STAGE="${STAGE//-/.}"
 STAGE_INVOCATION="${TIMELINE_STAGE}-$(date +%Y%m%dT%H%M%S)-$$"
@@ -154,6 +186,10 @@ degrade() {
 # the iteration to make. Exit 2 rather than 1 so a caller that shells out
 # blindly falls back to the right thing instead of losing the stage.
 ORCHESTRATOR_RUNNER="${RALPH_RUNNER_ORCHESTRATOR:-}"
+if [ "$EXPLICIT_ROUTE" -eq 1 ]; then
+  # Never in-session; see EXPLICIT_ROUTE above.
+  ORCHESTRATOR_RUNNER=none
+fi
 if [ "$RUNNER" = claude ] && [ -z "$ORCHESTRATOR_RUNNER" ]; then
   ORCHESTRATOR_RUNNER="$(bun "${RALPH_HOME}/models/models.ts" orchestrator --runner "${STAGE_ROLE_ARGS[@]}")" || exit 3
 fi
@@ -398,7 +434,7 @@ case "$RUNNER" in
       exit 4
     fi
     # The same effort a Claude-hosted run puts in the named agent's definition.
-    EFFORT="$(bun "${RALPH_HOME}/models/models.ts" "$STAGE" --effort "${STAGE_ROLE_ARGS[@]}")" || exit 3
+    EFFORT="$(stage_effort)" || exit 3
     STAGE_ACTIVE=1
     stage_event started
     "${STAGE_ENV[@]}" timeout "$TIMEOUT" nice -n 5 \
@@ -441,9 +477,9 @@ case "$RUNNER" in
     "${STAGE_ENV[@]}" OPENCODE_CONFIG="${RALPH_HOME}/runners/opencode-readonly.jsonc" \
       timeout "${TIMEOUT}" nice -n 5 \
       "${RALPH_HOME}/runners/opencode-run.sh" "$ROOT" run \
+        --standalone \
         --agent ralph-inspector \
         -m "$MODEL" \
-        --dir "$ROOT" \
         --auto \
         --format json \
         "$msg" 2>&1 | bun "${RALPH_HOME}/runners/runner-failure.ts" redact | tee "${log}.jsonl" \
@@ -564,7 +600,7 @@ case "$RUNNER" in
     #
     # `< /dev/null` because codex appends a non-tty stdin to the prompt as a
     # `<stdin>` block, and the loop's stdin is whatever the supervisor left.
-    EFFORT="$(bun "${RALPH_HOME}/models/models.ts" "$STAGE" --effort "${STAGE_ROLE_ARGS[@]}")" || exit 3
+    EFFORT="$(stage_effort)" || exit 3
     if [ -n "$EFFORT" ]; then
       CODEX_ARGS+=(-c "model_reasoning_effort=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$EFFORT")")
     fi

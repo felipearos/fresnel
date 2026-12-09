@@ -8,7 +8,7 @@ import { Power } from "lucide-react";
 
 import { agentSwitch } from "./rules-save-model";
 import { isRemote } from "./api";
-import { useSentinelRules, useVerifierRules } from "./use-reads";
+import { useReviewerRules, useSentinelRules, useVerifierRules } from "./use-reads";
 
 function OffLine({ text }: { text: string | null }) {
   if (text === null) return null;
@@ -36,13 +36,20 @@ function VerifierOff() {
   return <OffLine text={view === null ? null : agentSwitch(view.rules, "verifier", view.configChanges, view.baseBranch).card} />;
 }
 
+function ReviewerOff() {
+  const read = useReviewerRules().read;
+  const view = read.state === "loading" ? null : read.data;
+  return <OffLine text={view === null ? null : agentSwitch(view.rules, "reviewer", view.configChanges, view.baseBranch).card} />;
+}
+
 /**
- * The card's `Off: disabled in config` line, for a sentinel or verifier loop.
+ * The card's `Off: disabled in config` line, for a sentinel, verifier or reviewer loop.
  * Local only: the rules read is a local route, as the sheets are.
  */
 export function ConfigOffNote({ role }: { role: string }) {
   if (isRemote()) return null;
   if (role === "sentinel") return <SentinelOff />;
   if (role === "verifier") return <VerifierOff />;
+  if (role === "reviewer") return <ReviewerOff />;
   return null;
 }

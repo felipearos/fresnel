@@ -1410,7 +1410,7 @@ describe("a role's stage set", () => {
   it('refuses a @key that names no role, wherever it is read', () => {
     const file = config({ loggd: { '@triaging': structuredClone(TRIAGER_BLOCK) } });
     expect(collectProblems(file)).toEqual([
-      "models.json 'loggd.@triaging' names no role. A role default is one of: @coder, @triager, @ci-doctor, @pr-medic, @clerk, @verifier, @sentinel.",
+      "models.json 'loggd.@triaging' names no role. A role default is one of: @coder, @triager, @ci-doctor, @pr-medic, @clerk, @verifier, @sentinel, @reviewer.",
     ]);
     // And at resolution, even for a loop that would never read that block.
     expect(() => resolveLineup({ config: file, env: {}, loopName: 'ralph', project: 'loggd' }))

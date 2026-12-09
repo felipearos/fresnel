@@ -28,8 +28,8 @@ import {
 } from "./roles";
 
 describe("the role descriptors", () => {
-  it("names the seven roles, with coder the default", () => {
-    expect(ROLES).toEqual(["coder", "triager", "ci-doctor", "pr-medic", "clerk", "verifier", "sentinel"]);
+  it("names the eight roles, with coder the default", () => {
+    expect(ROLES).toEqual(["coder", "triager", "ci-doctor", "pr-medic", "clerk", "verifier", "sentinel", "reviewer"]);
     expect(DEFAULT_ROLE).toBe("coder");
   });
 
@@ -283,7 +283,7 @@ describe("the role descriptors", () => {
 
   it("recognises a role only as its exact spelling", () => {
     for (const role of ROLES) expect(isRole(role)).toBe(true);
-    for (const value of ["Coder", "ci_doctor", "cidoctor", "", "reviewer", null, undefined, 1, {}]) {
+    for (const value of ["Coder", "ci_doctor", "cidoctor", "", "auditor", null, undefined, 1, {}]) {
       expect(isRole(value)).toBe(false);
     }
   });
@@ -521,6 +521,33 @@ describe("the preflight each role is held to", () => {
     expect(sentinel.pollSeconds).toBe(300);
   });
 
+  it("makes the reviewer's set expressible: one pull request head's panel review per iteration", () => {
+    const reviewer = roleDescriptor("reviewer");
+    // The session runs the panel through `reviewer/review.ts`, which calls
+    // `loop/inspect.sh` per reviewer; it delegates no code and maps nothing.
+    expect(reviewer.stages).toEqual(["orchestrator"]);
+    // Its own gate lists open pull requests; nothing in the backlog names one.
+    expect(reviewer.intakeGate).toBe("reviewer/gate.ts");
+    expect(reviewer.frontierBucket).toBeNull();
+    expect(reviewer.javRouted).toBe(false);
+    expect(reviewer.prompt).toBe("prompts/reviewer.md");
+    expect(reviewer.fragmentSection).toBe("REVIEWER");
+    // Advisory only (loggd#3618): it never waits on a pull request it reviews,
+    // and pull requests never stop arriving, so no COMPLETE.
+    expect([...reviewer.sigils].sort()).toEqual(["ALL_BLOCKED", "DONE", "NEEDS_TRIAGE", "RETRY_LATER"]);
+    expect(reviewer.recoveryPrompt).toContain("This is the only recovery turn.");
+    expect(reviewer.recoveryPrompt).toContain("review.ts");
+    expect(shepherds("reviewer")).toBe(false);
+    expect(reviewer).toMatchObject({ phases: false, hostLease: false, invariant: "clean-detached", orchestratorSettings: "reviewer/orchestrator-settings.json" });
+    expect(readOnlyCheckout("reviewer")).toBe(true);
+    expect(reviewer.preflight.checks).toEqual(without("frontier-prerequisites", "buildkite-logs", "actions-logs"));
+    expect(reviewer.preflight.labels).toEqual([]);
+    // The gate is the only GitHub writer, with the loop's own `gh`; the
+    // runners read their own credentials.
+    expect(reviewer.secrets).toEqual({ manager: false, named: [] });
+    expect(reviewer.pollSeconds).toBe(120);
+  });
+
   it("asks `buildkite-retry` only of a role that declares the token", () => {
     // What keeps AC 3 true without the coder's list refusing the check:
     // `loop/preflight.ts` resolves the check against `secrets.named`, so the
@@ -596,8 +623,8 @@ describe("a role's stage set", () => {
 describe("a role's orchestrator rails", () => {
   const HOME = dirname(__dirname);
 
-  it("are declared by the pr-medic, the clerk, the verifier and the sentinel alone, so every other role's session is unchanged", () => {
-    expect(ROLES.filter((role) => roleDescriptor(role).orchestratorSettings !== null)).toEqual(["pr-medic", "clerk", "verifier", "sentinel"]);
+  it("are declared by the pr-medic, the clerk, the verifier, the sentinel and the reviewer alone, so every other role's session is unchanged", () => {
+    expect(ROLES.filter((role) => roleDescriptor(role).orchestratorSettings !== null)).toEqual(["pr-medic", "clerk", "verifier", "sentinel", "reviewer"]);
   });
 
   it("deny the sentinel's session edits, the network, tracker writes, edits to its store and any code write, on top of the harness rails", () => {

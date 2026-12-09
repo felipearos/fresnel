@@ -1103,6 +1103,7 @@ describe("the adapter's command surface is read-only", () => {
       role: "--role",
       setVerifier: "--set-verifier",
       setSentinel: "--set-sentinel",
+      setReviewer: "--set-reviewer",
       setProject: "--set-project",
       setConnector: "--set-connector",
       // Sets up a missing verifier or sentinel block (and its roster entry):

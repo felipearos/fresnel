@@ -29,6 +29,12 @@ import {
   withStore as withSentinelStore,
 } from "../sentinel/store";
 import {
+  PULL_LEASE_SECONDS,
+  readStore as readReviewerStore,
+  storePathFromGit as reviewerStorePathFromGit,
+  withStore as withReviewerStore,
+} from "../reviewer/store";
+import {
   CHECK_IN_LEASE_SECONDS,
   readStore as readVerifierStore,
   storePathFromGit as verifierStorePathFromGit,
@@ -166,6 +172,16 @@ export const ROLE_LEASE_STORES: Readonly<Partial<Record<Role, RoleLeaseRegistrat
     read: readSentinelStore,
     withStore: (path, critical) => withSentinelStore(path, critical),
     leaseMs: ISSUE_LEASE_SECONDS * 1000,
+  },
+  // The pull request a reviewer session is reviewing stays leased to it while
+  // its panel runs, so a second reviewer's gate does not hand the same head
+  // to a second panel (loggd#3618).
+  reviewer: {
+    what: "the reviewer pull request store",
+    path: reviewerStorePathFromGit,
+    read: readReviewerStore,
+    withStore: (path, critical) => withReviewerStore(path, critical),
+    leaseMs: PULL_LEASE_SECONDS * 1000,
   },
 };
 

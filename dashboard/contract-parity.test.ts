@@ -61,6 +61,9 @@ import {
   SENTINEL_DEFAULTS as HARNESS_SENTINEL_DEFAULTS,
   SENTINEL_MODES as HARNESS_SENTINEL_MODES,
   SENTINEL_RULE_KEYS as HARNESS_SENTINEL_RULE_KEYS,
+  REVIEWER_DEFAULTS as HARNESS_REVIEWER_DEFAULTS,
+  REVIEWER_MODES as HARNESS_REVIEWER_MODES,
+  REVIEWER_RULE_KEYS as HARNESS_REVIEWER_RULE_KEYS,
   VERIFIER_DEFAULTS as HARNESS_VERIFIER_DEFAULTS,
   VERIFIER_MODES as HARNESS_VERIFIER_MODES,
 } from "../loop/project-config";
@@ -126,6 +129,9 @@ import {
   NO_VERIFIER as CONTRACT_NO_VERIFIER,
   SENTINEL_RULE_KEYS as CONTRACT_SENTINEL_RULE_KEYS,
   SENTINEL_RULE_DEFAULTS as CONTRACT_SENTINEL_RULE_DEFAULTS,
+  REVIEWER_MODES as CONTRACT_REVIEWER_MODES,
+  REVIEWER_RULE_KEYS as CONTRACT_REVIEWER_RULE_KEYS,
+  REVIEWER_RULE_DEFAULTS as CONTRACT_REVIEWER_RULE_DEFAULTS,
   SENTINEL_ISSUE_STATES as CONTRACT_SENTINEL_ISSUE_STATES,
   type SentinelIssuesView as ContractSentinelIssuesView,
   type IntakeMetricsRow as ContractIntakeMetricsRow,
@@ -485,6 +491,20 @@ describe("the dashboard's copy of the sentinel rules", () => {
 
   it("defaults every rule as SENTINEL_DEFAULTS does", () => {
     expect(CONTRACT_SENTINEL_RULE_DEFAULTS).toEqual(HARNESS_SENTINEL_DEFAULTS);
+  });
+});
+
+describe("the dashboard's copy of the reviewer rules", () => {
+  it("knows exactly the modes and rule keys loop/project-config.ts does", () => {
+    expect([...CONTRACT_REVIEWER_MODES]).toEqual([...HARNESS_REVIEWER_MODES]);
+    // `--set-reviewer` refuses a key outside REVIEWER_RULE_KEYS.
+    expect([...CONTRACT_REVIEWER_RULE_KEYS]).toEqual([...HARNESS_REVIEWER_RULE_KEYS]);
+    expect(Object.keys(CONTRACT_REVIEWER_RULE_DEFAULTS).sort()).toEqual([...HARNESS_REVIEWER_RULE_KEYS].sort());
+  });
+
+  it("defaults every rule as REVIEWER_DEFAULTS does", () => {
+    const harness = Object.fromEntries(HARNESS_REVIEWER_RULE_KEYS.map((key) => [key, HARNESS_REVIEWER_DEFAULTS[key]]));
+    expect(CONTRACT_REVIEWER_RULE_DEFAULTS).toEqual(harness);
   });
 });
 
