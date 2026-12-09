@@ -1096,6 +1096,15 @@ them, and refuses the writes.
   file; the commit goes straight to the base branch (`ralph: sentinel rules —
   mode observe → file`) or, with `configChanges: "pr"` or a refused push, up
   as a rules PR. One rules PR at a time. Not relayed by the remote dashboard.
+- `GET /api/agents/reviewer` — `{ baseBranch, rostered, configured, rules,
+  pending, configChanges }`, the sentinel's read for the `reviewer` block
+  (loggd#3618); head `ralph-roster/reviewer-rules-*`. No block is a reviewer on
+  its defaults, so the sheet shows the form, never a Connect. The Reviewer
+  sheet (the header's Agents menu, listed only when a reviewer is rostered) reads it.
+- `POST /api/agents/reviewer` `{ rules }` — save new reviewer rules, as the
+  sentinel's POST does: `project-config --set-reviewer` replaces only
+  `enabled`, `mode`, `settleMinutes` and `maxPerDay`, keeping `skipAuthors`,
+  `skipBranchPrefixes` and `docsPattern`. Not relayed by the remote dashboard.
 - `GET /api/sentinel` — the Sentinel panel: `{ rostered, rules, issues,
   problem }`, the checkout's sentinel rules with their defaults filled in and
   `sentinel/issues.ts --json`'s view of the issue store (each issue's state,

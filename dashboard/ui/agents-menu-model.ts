@@ -4,10 +4,10 @@
  * (on in observe, off, not set up, a routing with problems). Kept apart from
  * the React so the words and tones are tested without a DOM.
  */
-import type { JavView, SentinelView, VerifierView } from "../contracts";
+import type { JavView, ReviewerView, SentinelView, VerifierView } from "../contracts";
 
 export type MenuTone = "good" | "warn" | "bad" | "idle";
-export type MenuSheet = "verifier" | "sentinel" | "routing";
+export type MenuSheet = "verifier" | "sentinel" | "reviewer" | "routing";
 
 export interface MenuEntry {
   sheet: MenuSheet;
@@ -19,7 +19,7 @@ export interface MenuEntry {
   available: boolean;
 }
 
-const LABELS: Record<MenuSheet, string> = { verifier: "Verifier", sentinel: "Sentinel", routing: "Difficulty routing" };
+const LABELS: Record<MenuSheet, string> = { verifier: "Verifier", sentinel: "Sentinel", reviewer: "Reviewer", routing: "Difficulty routing" };
 
 /**
  * A verifier's or sentinel's row. Without a loop holding the role, or on the
@@ -27,8 +27,13 @@ const LABELS: Record<MenuSheet, string> = { verifier: "Verifier", sentinel: "Sen
  * the row says which; a read still in flight is neutral, never a guess.
  */
 export function agentEntry(
-  sheet: "verifier" | "sentinel",
-  { rostered, remote, view, failed = false }: { rostered: boolean; remote: boolean; view: VerifierView | SentinelView | null; failed?: boolean },
+  sheet: "verifier" | "sentinel" | "reviewer",
+  {
+    rostered,
+    remote,
+    view,
+    failed = false,
+  }: { rostered: boolean; remote: boolean; view: VerifierView | SentinelView | ReviewerView | null; failed?: boolean },
 ): MenuEntry {
   const label = LABELS[sheet];
   if (!rostered) return { sheet, label, state: "no loop", tone: "idle", available: false };
@@ -38,7 +43,8 @@ export function agentEntry(
   if (failed) return { sheet, label, state: "unreadable", tone: "bad", available: true };
   if (view === null) return { sheet, label, state: "…", tone: "idle", available: true };
   // The menu reads `?pending=skip`, so an open setup PR is not known here; the sheet shows it.
-  if (!view.configured) return { sheet, label, state: "not set up", tone: "warn", available: true };
+  // A reviewer needs no block: without one it runs on the defaults, so it is on.
+  if (!view.configured && sheet !== "reviewer") return { sheet, label, state: "not set up", tone: "warn", available: true };
   if (view.rules?.enabled === false) return { sheet, label, state: "off", tone: "warn", available: true };
   return { sheet, label, state: `on · ${view.rules?.mode ?? "observe"}`, tone: "good", available: true };
 }

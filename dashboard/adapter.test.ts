@@ -1117,7 +1117,7 @@ describe("the contract guard", () => {
     // The message must name the role it did not know: it is all an operator
     // sees when the harness moves ahead of the dashboard.
     expect(() => narrowRoster({ roster: [{ name: "ralph", role: "sleuth" }] })).toThrow(
-      /\$\.roster\[0\]\.role expected one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel, got 'sleuth'/,
+      /\$\.roster\[0\]\.role expected one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel, reviewer, got 'sleuth'/,
     );
     expect(() => narrowRoster({ roster: [{ name: "ralph" }] })).toThrow(/\$\.roster\[0\]\.role/);
   });
@@ -1141,6 +1141,7 @@ describe("the contract guard", () => {
         rosterWhy: expect.stringContaining("$.roster[0].role"),
         verifier: null,
         verifierDeploy: null,
+        reviewer: null,
         sentinel: null,
         configChanges: "commit",
         fragments: { prompt: null, coder: null, plan: null },

@@ -12,6 +12,8 @@ import {
   RULES_PR_TTL_MS,
   connectAgent,
   proposeSentinel,
+  proposeReviewer,
+  reviewerChanges,
   proposeVerifier,
   readSentinel,
   readVerifier,
@@ -22,7 +24,7 @@ import {
   type RulesPrCache,
 } from "./agents";
 import { parseAgentConfig, pushRefusal } from "./agents-adapter";
-import { SENTINEL_RULE_DEFAULTS, VERIFIER_RULE_DEFAULTS, type RosterPrView } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, VERIFIER_RULE_DEFAULTS, type RosterPrView } from "./contracts";
 
 describe("what a rules save changes", () => {
   it("compares the sentinel's rules with the base branch's, defaults filled on both sides", () => {
@@ -31,6 +33,13 @@ describe("what a rules save changes", () => {
     ]);
     // Spelling out a default the block left implicit is no change.
     expect(sentinelChanges(null, { ...SENTINEL_RULE_DEFAULTS })).toEqual([]);
+  });
+
+  it("compares the reviewer's rules with the base branch's, defaults filled on both sides", () => {
+    expect(reviewerChanges({ maxPerDay: 20 }, { ...REVIEWER_RULE_DEFAULTS, maxPerDay: 20, mode: "comment" })).toEqual([
+      { key: "mode", from: "observe", to: "comment" },
+    ]);
+    expect(reviewerChanges(null, { ...REVIEWER_RULE_DEFAULTS })).toEqual([]);
   });
 
   it("names a nested verifier rule by its path and compares lists by value", () => {
@@ -155,6 +164,12 @@ function rulesDeps(fake: RulesFake = {}) {
     sentinelBranch: (stamp: string) => `ralph-roster/sentinel-rules-${stamp}`,
     verifierBranch: (stamp: string) => `ralph-roster/verifier-rules-${stamp}`,
     editSentinel: () => done("{}\n"),
+    editReviewer: () => done("{}\n"),
+    reviewerPr: () => {
+      calls.push("open?");
+      return fake.openFails === undefined ? done(fake.open ?? null) : Promise.resolve({ ok: false, why: fake.openFails });
+    },
+    reviewerBranch: (stamp: string) => `ralph-roster/reviewer-rules-${stamp}`,
     editVerifier: () => done("{}\n"),
     connectAgent: (kind: string, _connection: unknown, loop: string) => {
       calls.push(`connect ${kind} ${loop}`);
@@ -184,6 +199,24 @@ function rulesDeps(fake: RulesFake = {}) {
 }
 
 const FILE = { ...SENTINEL_RULE_DEFAULTS, mode: "file" };
+
+describe("a reviewer rules save", () => {
+  it("commits onto the fetched base like the sentinel's, naming the reviewer in its subject", async () => {
+    const { deps, calls } = rulesDeps();
+    expect(await proposeReviewer(deps, { ...REVIEWER_RULE_DEFAULTS, mode: "comment" })).toEqual({
+      outcome: "committed",
+      commit: { branch: "main", sha: "c0ffee1234567", subject: "ralph: reviewer rules — mode observe → comment" },
+    });
+    expect(calls).toEqual(["fetch", "commit on origin/main: ralph: reviewer rules — mode observe → comment", "push c0ffee1234567 main"]);
+  });
+
+  it("opens a PR with the reviewer's own branch when the project asks for PRs", async () => {
+    const { deps, bodies } = rulesDeps({ configChanges: "pr" });
+    const result = await proposeReviewer(deps, { ...REVIEWER_RULE_DEFAULTS, mode: "comment" });
+    expect(result).toMatchObject({ outcome: "proposed", pr: { branch: expect.stringMatching(/^ralph-roster\/reviewer-rules-/) } });
+    expect(bodies[0]).toContain("skip lists and docs pattern are kept");
+  });
+});
 
 describe("a rules save", () => {
   it("commits onto the fetched base and pushes it to the base branch, opening no PR", async () => {

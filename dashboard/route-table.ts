@@ -367,6 +367,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // panel's GET /api/sentinel is relayed.
   localOnly("project", "GET", "/api/agents/sentinel"),
   localOnly("project", "POST", "/api/agents/sentinel"),
+  localOnly("project", "GET", "/api/agents/reviewer"),
+  localOnly("project", "POST", "/api/agents/reviewer"),
   // Running a gate executes its command on this host, in the project's
   // checkout (agents-routes.ts SETTINGS_GATE_RUN_PATH), so neither starting
   // a run nor reading it is relayed; only the gates list, inside the GET

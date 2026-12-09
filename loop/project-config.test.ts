@@ -14,7 +14,7 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editVerifier, exportLines, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editReviewer, editVerifier, exportLines, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -488,10 +488,10 @@ describe("validating .ralph/config.json", () => {
   });
 
   it("refuses an unknown role, a stray key or a nameless entry", () => {
-    expect(loopsProblems(["ralph", { name: "tria", role: "reviewer" }])).toEqual([
-      "'loops[1].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel; got \"reviewer\"",
+    expect(loopsProblems(["ralph", { name: "tria", role: "auditor" }])).toEqual([
+      "'loops[1].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel, reviewer; got \"auditor\"",
     ]);
-    expect(loopsProblems([{ name: "tria", role: 7 }])).toEqual(["'loops[0].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel; got 7"]);
+    expect(loopsProblems([{ name: "tria", role: 7 }])).toEqual(["'loops[0].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel, reviewer; got 7"]);
     expect(loopsProblems([{ name: "tria", role: "triager", model: "x" }])).toEqual(["unknown key 'loops[0].model'"]);
     expect(loopsProblems([{ role: "triager" }])).toEqual(["missing 'loops[0].name'"]);
   });
@@ -932,10 +932,10 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
 
   it("--add-loop refuses an unknown role, a repeated name across forms, and --role without --add-loop", () => {
     const root = repoAt({ ...LOGGD, loops: ["ralph", { name: "doc", role: "ci-doctor" }] });
-    const unknown = run(root, "--add-loop", "tria", "--role", "reviewer", "--at", "base");
+    const unknown = run(root, "--add-loop", "tria", "--role", "auditor", "--at", "base");
     expect(unknown.status).toBe(1);
     expect(unknown.stdout).toBe("");
-    expect(unknown.stderr).toContain("'loops[2].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel");
+    expect(unknown.stderr).toContain("'loops[2].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel, reviewer");
     const repeat = run(root, "--add-loop", "doc", "--at", "base");
     expect(repeat.status).toBe(1);
     expect(repeat.stderr).toContain("'loops[2]' repeats 'doc'");
@@ -1078,6 +1078,34 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(() => editSentinel(sentriedText, { enabled: "no" })).toThrow("'sentinel.enabled' must be true or false; got \"no\"");
   });
 
+  /** `LOGGD` with a reviewer on the roster and a block holding a hand-kept skip list. */
+  const REVIEWED = {
+    ...LOGGD,
+    loops: [...LOGGD.loops, { name: "revi", role: "reviewer" }],
+    reviewer: { maxPerDay: 20, skipAuthors: ["renovate[bot]"] },
+    journal,
+  };
+  const reviewedText = `${JSON.stringify(REVIEWED, null, 2)}\n`;
+
+  it("edits the reviewer's rules, keeping its skip lists and every other key in place", () => {
+    const edited = editReviewer(reviewedText, { mode: "comment", settleMinutes: 10 });
+    expect(edited).toBe(`${JSON.stringify({ ...REVIEWED, reviewer: { skipAuthors: ["renovate[bot]"], mode: "comment", settleMinutes: 10 } }, null, 2)}\n`);
+    // The omitted `maxPerDay` is dropped: absent means the default.
+    expect(reviewerRules(parseProjectConfig(edited))).toMatchObject({ mode: "comment", settleMinutes: 10, maxPerDay: REVIEWER_DEFAULTS.maxPerDay, skipAuthors: ["renovate[bot]"] });
+    // No block yet: the rules alone make one.
+    const { reviewer: _r, ...unblocked } = REVIEWED;
+    expect(JSON.parse(editReviewer(`${JSON.stringify(unblocked, null, 2)}\n`, { enabled: false })).reviewer).toEqual({ enabled: false });
+  });
+
+  it("refuses a non-rule key, a non-object, an invalid rule, and a reviewer block with no reviewer rostered", () => {
+    expect(() => editReviewer(reviewedText, { skipAuthors: [], x: 1 })).toThrow("refused 'skipAuthors', 'x'");
+    expect(() => editReviewer(reviewedText, [])).toThrow("the reviewer rules must be an object");
+    expect(() => editReviewer(reviewedText, { maxPerDay: 0 })).toThrow("'reviewer.maxPerDay' must be a whole number of at least 1; got 0");
+    expect(() => editReviewer(reviewedText, { mode: "loud" })).toThrow("'reviewer.mode' must be 'observe' or 'comment'; got \"loud\"");
+    expect(() => editReviewer(reviewedText, { enabled: "no" })).toThrow("'reviewer.enabled' must be true or false; got \"no\"");
+    expect(() => editReviewer(`${JSON.stringify(LOGGD, null, 2)}\n`, { mode: "comment" })).toThrow("'reviewer' needs a roster entry with the reviewer role");
+  });
+
   it("connects a rostered verifier with no block: writes the connection alone, rules left to their defaults", () => {
     const { verifier: _v, ...unblocked } = WATCHED;
     const connection = { productionUrl: "https://app.example.com", deploy: { source: "github-deployments" }, sentry: { org: "acme", project: "web" } };
@@ -1207,6 +1235,21 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(invalid.stderr).toContain("'sentinel.mode' must be 'observe' or 'file'");
 
     expect(run(root, "--set-sentinel", "--role", "triager", "--at", "base").status).toBe(2);
+  });
+
+  it("--set-reviewer prints the ref's config with the stdin rules, and refuses an invalid rule", () => {
+    const root = repoAt(REVIEWED);
+    const set = (input: string, ...args: string[]) =>
+      spawnSync(bun, [cli, "--set-reviewer", ...args], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
+    const rules = { mode: "comment" };
+    const edited = set(JSON.stringify(rules), "--at", "base");
+    expect(edited.status).toBe(0);
+    expect(edited.stdout).toBe(editReviewer(reviewedText, rules));
+
+    const invalid = set(JSON.stringify({ mode: "loud" }), "--at", "base");
+    expect(invalid.status).toBe(1);
+    expect(invalid.stdout).toBe("");
+    expect(invalid.stderr).toContain("'reviewer.mode' must be 'observe' or 'comment'");
   });
 
   const loggdText = `${JSON.stringify(LOGGD, null, 2)}\n`;
@@ -2265,7 +2308,7 @@ describe("a verifier's block", () => {
       { name: "sent", role: "verifier" },
     ]);
     expect(loopsProblems([{ name: "sent", role: "sentry" }])).toEqual([
-      "'loops[0].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel; got \"sentry\"",
+      "'loops[0].role' must be one of coder, triager, ci-doctor, pr-medic, clerk, verifier, sentinel, reviewer; got \"sentry\"",
     ]);
   });
 });

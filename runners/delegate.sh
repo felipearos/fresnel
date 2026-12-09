@@ -261,7 +261,7 @@ fi
 # enough to start. Capture rather than pipe: the two failures are different
 # repairs, and `grep -q` exiting early on a pipeline under `pipefail` would
 # report the wrong one.
-if [ "$RUNNER" = opencode ] && ! auth_list="$("${EXECUTOR_ENV[@]}" opencode auth list 2>&1)"; then
+if [ "$RUNNER" = opencode ] && ! auth_list="$("${EXECUTOR_ENV[@]}" opencode auth list --standalone 2>&1)"; then
   echo "delegate: opencode could not run under the executor's cleared environment:" >&2
   printf '%s\n' "$auth_list" | tail -3 >&2
   echo "delegate: implement this task yourself." >&2
@@ -416,9 +416,9 @@ else
   "${EXECUTOR_ENV[@]}" \
     timeout "${TIMEOUT}" nice -n 5 \
     "${RALPH_HOME}/runners/opencode-run.sh" "$ROOT" run ${CONTINUE} \
+      --standalone \
       --agent ralph-coder \
       -m "$MODEL" \
-      --dir "$ROOT" \
       --auto \
       --format json \
       "$msg" 2>&1 | bun "${RALPH_HOME}/runners/runner-failure.ts" redact | tee "${log}.jsonl" \

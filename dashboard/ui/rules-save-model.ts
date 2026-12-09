@@ -16,7 +16,7 @@ export interface SaveNotice {
 }
 
 /** Whose rules: the sentence names the loop that reads them. */
-export type RulesOwner = "sentinel" | "verifier";
+export type RulesOwner = "sentinel" | "verifier" | "reviewer";
 
 export function rulesSaveNotice(result: RulesSaveResult, owner: RulesOwner): SaveNotice {
   switch (result.outcome) {

@@ -98,7 +98,7 @@ folder by what it does; tests sit beside their sources.
   fake and shared contract suite, `read.ts`, the CLI `ralph.sh` calls, and
   `dotenv-run.sh` / `onepassword-run.sh`, the wrappers a dotenv or 1Password
   project's children run under.
-- `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/` —
+- `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/`, `reviewer/` —
   each role's own gate, stores and rails.
 - `plugins/` — the plugin host and `plugin-doctor.ts`; the `slack` and
   `discord` (#165) notify plugins, which can be on together.

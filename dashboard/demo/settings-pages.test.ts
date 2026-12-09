@@ -63,6 +63,7 @@ const FULL_ROSTER: Roster = [
   { name: "clara", role: "clerk" },
   { name: "veri", role: "verifier" },
   { name: "senti", role: "sentinel" },
+  { name: "revi", role: "reviewer" },
   { name: "rafa", role: "coder" },
 ];
 

@@ -256,6 +256,7 @@ const ROLE_WEIGHT: Record<LoopRole, number> = {
   verifier: 0.1,
   clerk: 0.08,
   sentinel: 0.05,
+  reviewer: 0.05,
 };
 
 /** The loop that has booked nothing yet, if the project has one: it was added after the last run. */

@@ -571,7 +571,7 @@ describe("claude orchestrator rails", () => {
 
   it("is repeated by every role file that replaces it", () => {
     for (const role of ["pr-medic/orchestrator-settings.json", "clerk/orchestrator-settings.json", "verifier/orchestrator-settings.json",
-      "sentinel/orchestrator-settings.json"]) {
+      "sentinel/orchestrator-settings.json", "reviewer/orchestrator-settings.json"]) {
       for (const rule of harness) expect(file(role)).toContain(rule);
     }
   });

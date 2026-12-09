@@ -515,6 +515,30 @@ export interface ProjectConfig {
     language?: "en" | "es";
   };
   /**
+   * What a `reviewer` loop reviews and what it does with its findings
+   * (loggd#3618). Optional: a rostered reviewer with no block runs on
+   * `REVIEWER_DEFAULTS`, in `observe` mode, which records what it would post
+   * and posts nothing — so a reviewer that comments on pull requests is
+   * always a reviewed edit to this file. `comment` posts each finding as an
+   * inline review comment. The panel itself — which runners and models review
+   * — is the harness's, in `models/models.json` `reviewers`.
+   *
+   * `settleMinutes` is how long a head commit must stay unchanged before it
+   * is reviewed, so a loop pushing three fixes in a row is reviewed once.
+   * `maxPerDay` caps reviews a UTC day, and the skips keep drafts, Renovate
+   * bumps and docs-only diffs (every changed path matches `docsPattern`) off
+   * the shared usage windows.
+   */
+  reviewer?: {
+    enabled?: boolean;
+    mode?: ReviewerMode;
+    settleMinutes?: number;
+    maxPerDay?: number;
+    skipAuthors?: string[];
+    skipBranchPrefixes?: string[];
+    docsPattern?: string;
+  };
+  /**
    * The loops that work this project, by name and whatever their role: the
    * roster its `loop-name` files, claim labels and lineup/Jav blocks are
    * checked against. The file may spell an entry as an object
@@ -872,7 +896,7 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "qodo"] as const;
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "qodo"] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1289,6 +1313,10 @@ export function validateProjectConfig(raw: unknown): string[] {
   // Unconditional for the verifier's reason: a rostered sentinel with no block
   // has no reporter to read.
   problems.push(...sentinelProblems("sentinel" in raw ? raw.sentinel : undefined, raw.loops));
+
+  // Optional, unlike the sentinel's: a reviewer needs nothing the harness
+  // cannot default, so only a block that is there is judged.
+  if ("reviewer" in raw) problems.push(...reviewerConfigProblems(raw.reviewer, raw.loops));
 
   if ("triage" in raw) problems.push(...triageProblems(raw.triage));
 
@@ -2378,6 +2406,109 @@ function sentinelProblems(block: unknown, loops: unknown): string[] {
 }
 
 /**
+ * What a reviewer does with its findings: `observe` records the review it
+ * would post, `comment` posts it as inline pull request comments.
+ */
+export const REVIEWER_MODES = ["observe", "comment"] as const;
+export type ReviewerMode = (typeof REVIEWER_MODES)[number];
+
+/**
+ * What a reviewer runs on when the file says nothing (loggd#3618): observe
+ * only, a head that has sat still for five minutes, at most forty reviews a
+ * UTC day (the busiest loggd day so far opened 35 pull requests), and none of
+ * the pull requests whose review would only spend the shared usage windows —
+ * Renovate and Dependabot bumps, and a diff of nothing but docs and notes.
+ */
+export const REVIEWER_DEFAULTS = {
+  enabled: true,
+  mode: "observe",
+  settleMinutes: 5,
+  maxPerDay: 40,
+  skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"],
+  skipBranchPrefixes: ["renovate/", "dependabot/"],
+  docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
+} as const;
+
+/**
+ * The reviewer's rules the dashboard edits (`editReviewer`): whether it runs,
+ * its mode, and how hard it may spend the panel's usage windows. The skip
+ * lists and the docs pattern stay hand-edited.
+ */
+export const REVIEWER_RULE_KEYS = ["enabled", "mode", "settleMinutes", "maxPerDay"] as const;
+
+/** A reviewer's whole configuration, every default filled in. */
+export interface ReviewerRules {
+  enabled: boolean;
+  mode: ReviewerMode;
+  settleMinutes: number;
+  maxPerDay: number;
+  skipAuthors: string[];
+  skipBranchPrefixes: string[];
+  docsPattern: string;
+}
+
+/** The project's `reviewer` block with every default applied; never null, since no key is required. */
+export function reviewerRules(config: ProjectConfig): ReviewerRules {
+  const block = config.reviewer ?? {};
+  return {
+    enabled: block.enabled ?? REVIEWER_DEFAULTS.enabled,
+    mode: block.mode ?? REVIEWER_DEFAULTS.mode,
+    settleMinutes: block.settleMinutes ?? REVIEWER_DEFAULTS.settleMinutes,
+    maxPerDay: block.maxPerDay ?? REVIEWER_DEFAULTS.maxPerDay,
+    skipAuthors: [...(block.skipAuthors ?? REVIEWER_DEFAULTS.skipAuthors)],
+    skipBranchPrefixes: [...(block.skipBranchPrefixes ?? REVIEWER_DEFAULTS.skipBranchPrefixes)],
+    docsPattern: block.docsPattern ?? REVIEWER_DEFAULTS.docsPattern,
+  };
+}
+
+/** Every problem with a `reviewer` block, in document order. `loops` comes in raw, as for `sentinelProblems`. */
+function reviewerConfigProblems(block: unknown, loops: unknown): string[] {
+  const problems: string[] = [];
+  const REVIEWER = "reviewer" satisfies Role;
+  const rostered = Array.isArray(loops) && loops.some((entry) => isObject(entry) && entry.role === REVIEWER);
+  if (Array.isArray(loops) && !rostered) problems.push("'reviewer' needs a roster entry with the reviewer role; no loop in 'loops' has it");
+  if (!isObject(block)) return [...problems, "'reviewer' must be an object of the reviewer's rules"];
+  const known = ["enabled", "mode", "settleMinutes", "maxPerDay", "skipAuthors", "skipBranchPrefixes", "docsPattern"];
+  for (const key of Object.keys(block)) {
+    if (!known.includes(key)) problems.push(`unknown key 'reviewer.${key}'`);
+  }
+  if ("enabled" in block && typeof block.enabled !== "boolean") {
+    problems.push(`'reviewer.enabled' must be true or false; got ${JSON.stringify(block.enabled)}`);
+  }
+  if ("mode" in block && !(REVIEWER_MODES as readonly unknown[]).includes(block.mode)) {
+    problems.push(`'reviewer.mode' must be 'observe' or 'comment'; got ${JSON.stringify(block.mode)}`);
+  }
+  if ("settleMinutes" in block) {
+    const problem = wholeNumberProblem(block.settleMinutes, "reviewer.settleMinutes", 0);
+    if (problem !== null) problems.push(problem);
+  }
+  if ("maxPerDay" in block) {
+    const problem = wholeNumberProblem(block.maxPerDay, "reviewer.maxPerDay", 1);
+    if (problem !== null) problems.push(problem);
+  }
+  for (const key of ["skipAuthors", "skipBranchPrefixes"]) {
+    if (!(key in block)) continue;
+    const list = block[key];
+    if (!Array.isArray(list) || list.some((item) => typeof item !== "string" || item.trim() === "")) {
+      problems.push(`'reviewer.${key}' must be a list of non-empty strings; got ${JSON.stringify(list)}`);
+    }
+  }
+  if ("docsPattern" in block) {
+    const pattern = block.docsPattern;
+    let compiles = typeof pattern === "string" && pattern !== "";
+    if (compiles) {
+      try {
+        new RegExp(pattern as string);
+      } catch {
+        compiles = false;
+      }
+    }
+    if (!compiles) problems.push(`'reviewer.docsPattern' must be a regular expression over a changed path; got ${JSON.stringify(pattern)}`);
+  }
+  return problems;
+}
+
+/**
  * The project's `triage` block with the default applied. Unlike `clerkRules`
  * never null: a project with no block triages with the operator's approval
  * step, which is what every triager did before the block existed.
@@ -3281,6 +3412,32 @@ export function editSentinel(text: string, rules: unknown, source = CONFIG_RELAT
   return next;
 }
 
+/**
+ * The config file with its `reviewer` rules replaced by `rules`, the
+ * `editSentinel` shape: the skip lists and docs pattern are kept as the file
+ * has them, a key outside the rules is refused rather than written, and a
+ * rule `rules` omits is dropped, because absent means the default. A file
+ * with no block gets one from the rules alone; one with no reviewer on the
+ * roster is refused by the whole-file read.
+ */
+export function editReviewer(text: string, rules: unknown, source = CONFIG_RELATIVE_PATH): string {
+  parseProjectConfig(text, source);
+  if (!isObject(rules)) throw new ProjectConfigError(`the reviewer rules must be an object; got ${JSON.stringify(rules)}`);
+  const ruleKeys: readonly string[] = REVIEWER_RULE_KEYS;
+  const refused = Object.keys(rules).filter((key) => !ruleKeys.includes(key));
+  if (refused.length > 0) {
+    throw new ProjectConfigError(
+      `the reviewer rules may only set ${ruleKeys.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`,
+    );
+  }
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  const current = isObject(raw.reviewer) ? raw.reviewer : {};
+  const kept = Object.fromEntries(Object.entries(current).filter(([key]) => !ruleKeys.includes(key)));
+  const next = `${JSON.stringify({ ...raw, reviewer: { ...kept, ...rules } }, null, 2)}\n`;
+  parseProjectConfig(next, source);
+  return next;
+}
+
 /** What the dashboard's Connect form may write into a new `verifier` block: where it looks, never its rules. */
 export const VERIFIER_CONNECT_KEYS: readonly string[] = ["productionUrl", "deploy", "sentry"];
 /** What the Connect form may write into a new `sentinel` block. */
@@ -3596,6 +3753,7 @@ function main(argv: string[]): number {
   // The rules come on stdin as JSON: the dashboard's form sends a whole object.
   const setVerifier = mode === "--set-verifier";
   const setSentinel = mode === "--set-sentinel";
+  const setReviewer = mode === "--set-reviewer";
   const connectVerifierMode = mode === "--connect-verifier";
   const connectSentinelMode = mode === "--connect-sentinel";
   const disconnectSentinelMode = mode === "--disconnect-sentinel";
@@ -3619,19 +3777,20 @@ function main(argv: string[]): number {
         "--intake-gate-of <loop> | --poll-seconds-of [loop] | " +
         `--add-loop <name> [--role <${ROLES.join("|")}>] [--at <ref>] | --remove-loop <name> [--at <ref>] | ` +
         "--set-verifier [--at <ref>] (rules JSON on stdin) | --set-sentinel [--at <ref>] (rules JSON on stdin) | " +
+        "--set-reviewer [--at <ref>] (rules JSON on stdin) | " +
         "--connect-verifier [--loop <name>] [--at <ref>] (connection JSON on stdin) | --connect-sentinel [--loop <name>] [--at <ref>] (connection JSON on stdin) | " +
         "--disconnect-sentinel [--at <ref>] | --set-project [--at <ref>] (values JSON on stdin) | " +
         "--set-connector [--at <ref>] (values JSON on stdin)",
     );
     return 2;
   };
-  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setProject && !setConnector && !connectVerifierMode && !connectSentinelMode && !disconnectSentinelMode) return usage();
+  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setReviewer && !setProject && !setConnector && !connectVerifierMode && !connectSentinelMode && !disconnectSentinelMode) return usage();
   if (ref === undefined || (ref !== null && (mode === "--export" || roleOf !== undefined))) return usage();
   if ((edit !== undefined && edit.startsWith("--")) || (roleOf !== undefined && roleOf.startsWith("--"))) return usage();
   if (role === undefined || (role !== null && (mode !== "--add-loop" || role.startsWith("--")))) return usage();
   const root = projectRoot();
   try {
-    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setProject || setConnector || connectVerifierMode || connectSentinelMode || disconnectSentinelMode) {
+    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setReviewer || setProject || setConnector || connectVerifierMode || connectSentinelMode || disconnectSentinelMode) {
       const source = ref === null ? join(root, CONFIG_RELATIVE_PATH) : `${ref}:${CONFIG_RELATIVE_PATH}`;
       const text = ref === null ? readFileSync(source, "utf8") : readProjectConfigAt(root, ref);
       if (connectVerifierMode || connectSentinelMode) {
@@ -3646,6 +3805,8 @@ function main(argv: string[]): number {
         process.stdout.write(editVerifier(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setSentinel) {
         process.stdout.write(editSentinel(text, JSON.parse(readFileSync(0, "utf8")), source));
+      } else if (setReviewer) {
+        process.stdout.write(editReviewer(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setProject) {
         process.stdout.write(editProject(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setConnector) {

@@ -301,6 +301,42 @@ export const LINEUP_SCHEMAS: Readonly<Record<LoopRole, RuntimeSchema>> = {
         "codex": "forbidden"
       }
     }
+  },
+  "reviewer": {
+    "role": "reviewer",
+    "stages": ["orchestrator"],
+    "runners": ["claude", "opencode", "codex"],
+    "runnersFor": {
+      "orchestrator": ["claude", "codex"]
+    },
+    "effortRunnersFor": {
+      "orchestrator": ["claude", "codex"]
+    },
+    "agentToolStages": [],
+    "agentNames": {
+      "mapper": "ralph-mapper",
+      "review.standards": "ralph-review-standards",
+      "review.spec": "ralph-review-spec",
+      "review.correctness": "ralph-review-correctness"
+    },
+    "claudeIdPrefix": "claude-",
+    "aliases": ["opus", "sonnet", "haiku", "fable"],
+    "aliasTargets": {
+      "opus": "claude-opus-5-5",
+      "sonnet": "claude-sonnet-5-5",
+      "haiku": "claude-haiku-5-5",
+      "fable": "claude-fable-5-2"
+    },
+    "defaultFallback": "opus",
+    "defaultFallbacks": ["opus"],
+    "modelId": {
+      "pattern": "^[A-Za-z0-9._:/@[\\]-]+$",
+      "providerPrefix": {
+        "claude": "optional",
+        "opencode": "required",
+        "codex": "forbidden"
+      }
+    }
   }
 };
 

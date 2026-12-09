@@ -64,6 +64,10 @@ import type {
   SentinelRules,
   SentinelRulesView,
   SentinelView,
+  ProposeReviewerResult,
+  ReviewerRules,
+  ReviewerRulesView,
+  ReviewerView,
   VerifierRules,
   VerifierRulesView,
   VerifierView,
@@ -72,7 +76,7 @@ import type {
   WorktreeSetupStepConfig,
   WorktreeSetupStepView,
 } from "./contracts";
-import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
+import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE, REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
 import {
   LABEL_LIST_LIMIT,
   SETUP_DEFAULT_TIMEOUT_SECONDS,
@@ -192,7 +196,7 @@ export interface RulesPrCache {
  */
 export const RULES_PR_TTL_MS = 60_000;
 
-type RulesPrKind = "sentinel" | "verifier";
+type RulesPrKind = "sentinel" | "verifier" | "reviewer";
 
 // A NUL cannot appear in a repo name, so the two kinds never share a key.
 const rulesPrKey = (kind: RulesPrKind, repo: string): string => `${kind}\u0000${repo}`;
@@ -1306,6 +1310,10 @@ const ruleChanges = (keys: readonly string[], before: Record<string, unknown>, a
 export const sentinelChanges = (before: SentinelRulesView | null, after: SentinelRules): RuleChange[] =>
   ruleChanges(SENTINEL_RULE_KEYS, { ...SENTINEL_RULE_DEFAULTS, ...before }, { ...SENTINEL_RULE_DEFAULTS, ...after });
 
+/** The reviewer rules a save changes, against the base branch's block. */
+export const reviewerChanges = (before: ReviewerRulesView | null, after: ReviewerRules): RuleChange[] =>
+  ruleChanges(REVIEWER_RULE_KEYS, { ...REVIEWER_RULE_DEFAULTS, ...before }, { ...REVIEWER_RULE_DEFAULTS, ...after });
+
 /** The verifier's rules flattened, so a nested rule is named by its own path. */
 const flatVerifier = (rules: VerifierRulesView | null): Record<string, unknown> => {
   const full = {
@@ -1333,12 +1341,12 @@ export const verifierChanges = (before: VerifierRulesView | null, after: Verifie
  * (`ralph: sentinel rules — mode observe → file`), several by their keys.
  * The body lists every change either way.
  */
-export function rulesCommitMessage(kind: "sentinel" | "verifier", changes: readonly RuleChange[]): { subject: string; message: string } {
+export function rulesCommitMessage(kind: RulesPrKind, changes: readonly RuleChange[]): { subject: string; message: string } {
   const spelled = (change: RuleChange): string => `${change.key} ${ruleWord(change.from)} → ${ruleWord(change.to)}`;
   const subject =
     changes.length === 1 ? `ralph: ${kind} rules — ${spelled(changes[0]!)}` : `ralph: ${kind} rules — ${joinWords(changes.map((change) => change.key))}`;
   const body = [
-    `Saved from the dashboard's ${kind === "sentinel" ? "Sentinel" : "Verifier"} sheet. Changes only these \`${kind}\` rules in \`.ralph/config.json\`:`,
+    `Saved from the dashboard's ${kind === "sentinel" ? "Sentinel" : kind === "reviewer" ? "Reviewer" : "Verifier"} sheet. Changes only these \`${kind}\` rules in \`.ralph/config.json\`:`,
     "",
     ...changes.map((change) => `- ${spelled(change)}`),
   ].join("\n");
@@ -1347,7 +1355,7 @@ export function rulesCommitMessage(kind: "sentinel" | "verifier", changes: reado
 
 /** What differs between the sentinel's and the verifier's save: everything else is `saveRules`. */
 interface RulesKind {
-  kind: "sentinel" | "verifier";
+  kind: RulesPrKind;
   /** The open rules PR, for the one-at-a-time refusal. */
   openPr(repo: string): Promise<Read<RosterPrView | null>>;
   /** A new rules PR's branch, unique per proposal. */
@@ -1558,6 +1566,49 @@ export function proposeSentinel(deps: AgentsDeps, rules: unknown): Promise<Propo
     prBody: (baseBranch) =>
       "Changes only the `sentinel` rules in `.ralph/config.json`; its reporter and language are kept.\n\n" +
       `The sentinel reads them once this merges into \`${baseBranch}\`.`,
+  });
+}
+
+/* ------------------------------------------------------- reviewer rules */
+
+/**
+ * The reviewer's rules as the base branch holds them and the rules PR still
+ * open, if any — as `readSentinel`. No key is required, so a rostered
+ * reviewer with no block runs on the defaults the form shows.
+ */
+export async function readReviewer(deps: AgentsDeps, options: RulesReadOptions = {}): Promise<Read<ReviewerView>> {
+  const config = await readConfig(deps);
+  if (!config.ok) return { ok: false, why: `cannot read the project config: ${config.why}` };
+  const base = await readBaseConfig(deps, config.value);
+  if (!base.ok) return { ok: false, why: `cannot read the config on ${baseRef(config.value)}: ${base.why}` };
+  const pending =
+    options.pending === "skip" ? null : await pendingRulesPr(deps, "reviewer", base.value.repo, (repo) => deps.agents.reviewerPr(repo));
+  return {
+    ok: true,
+    value: {
+      baseBranch: base.value.baseBranch,
+      rostered: (base.value.roster ?? []).some((loop) => loop.role === "reviewer"),
+      configured: base.value.reviewer !== null,
+      rules: base.value.reviewer,
+      pending,
+      configChanges: base.value.configChanges,
+    },
+  };
+}
+
+/** Save new reviewer rules, as `proposeSentinel`: a commit onto the base branch, or a PR (see `saveRules`). */
+export function proposeReviewer(deps: AgentsDeps, rules: unknown): Promise<ProposeReviewerResult> {
+  // `rules` is typed for the edit only: `project-config` refuses any key or value that is not a rule.
+  const typed = rules as ReviewerRules;
+  return saveRules(deps, {
+    kind: "reviewer",
+    openPr: (repo) => deps.agents.reviewerPr(repo),
+    branch: (stamp) => deps.agents.reviewerBranch(stamp),
+    edit: (ref) => deps.agents.editReviewer(typed, ref),
+    changes: (base) => reviewerChanges(base.reviewer, typed),
+    prBody: (baseBranch) =>
+      "Changes only the `reviewer` rules in `.ralph/config.json`; its skip lists and docs pattern are kept.\n\n" +
+      `The reviewer's gate reads them on its next poll once this merges into \`${baseBranch}\`.`,
   });
 }
 

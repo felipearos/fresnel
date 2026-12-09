@@ -62,6 +62,7 @@ export const DEMO_REFUSED: Readonly<Record<string, string>> = {
   "POST /api/intake/logout": REMOTE_ONLY,
   "POST /api/agents/verifier": CONFIG_PR,
   "POST /api/agents/sentinel": CONFIG_PR,
+  "POST /api/agents/reviewer": CONFIG_PR,
   "POST /api/settings/gates/run": HOST_PROCESS,
   "POST /api/settings/gates/stop": "It would stop a gate's process on the machine, and the demo runs no gates.",
   "POST /api/settings/worktrees": "It would change where the machine keeps the project's worktrees, and the demo's projects have no worktrees.",

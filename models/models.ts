@@ -731,6 +731,7 @@ export function collectProblems(config: unknown, roles?: RolesByProject): string
     // falls back to them: a `default` narrowed to a triager's three stages
     // would leave a coder with no executor and no standards review.
     readBlock(defaultBlock, "models.json 'default'", DEFAULT_ROLE, problems);
+    if ('reviewers' in defaultBlock) problems.push(...reviewerProblems(defaultBlock.reviewers, "models.json 'default'"));
   }
   // `$`-prefixed keys are commentary (`$comment`, `$comment_loops`) and
   // `default` was read above; everything else is a project.
@@ -772,9 +773,266 @@ export function collectProblems(config: unknown, roles?: RolesByProject): string
         ? keyed.role
         : (loop === 'default' ? DEFAULT_ROLE : roles?.[project]?.[loop] ?? DEFAULT_ROLE);
       readBlock(loopBlock, `models.json '${project}.${loop}'`, role, problems);
+      if ('reviewers' in loopBlock) {
+        problems.push(...reviewerProblems(loopBlock.reviewers, `models.json '${project}.${loop}'`));
+      }
     }
   }
   return problems;
+}
+
+/* -------------------------------------------------------------------------
+ * The reviewer role's panel (loggd#3618): who reviews an open pull request.
+ *
+ * A stage names ONE runner and model, which is right for a pipeline step and
+ * wrong for a review panel: the point of the reviewer role is that a pull
+ * request written by Claude is read by more than one model family, and the
+ * studies quoted on loggd#3618 found two different families catch more than
+ * two runs of the same one. So the panel is a list, `reviewers`, inside a
+ * lineup block beside its stages:
+ *
+ *   "reviewers": [
+ *     { "name": "claude",   "runner": "claude",   "model": "claude-opus-5-5", "effort": "high" },
+ *     { "name": "opencode", "runner": "opencode", "model": "opencode-go/deepseek-v4.1-flash",
+ *       "fallback": ["opencode-go/glm-5.3-flash"] }
+ *   ]
+ *
+ * Each entry is a runner plus a model under the stage rules above — a
+ * `provider/model` id runs through OpenCode, a bare one through Claude or
+ * Codex — and `axes`, the existing review axes it reads the change on
+ * (`correctness`, the P1–P3 bug hunt, by default; `standards` too when asked).
+ * Every pull request is reviewed by every entry, each as its own process
+ * (`loop/inspect.sh`), so one that fails or has spent its usage window costs
+ * that reviewer's findings and never the others'.
+ *
+ * OpenCode entries are held to the OpenCode Go plan: `opencode-go/…` only,
+ * because `opencode/…` (Zen) is billed per token on a separate account, and
+ * never a Claude model inside opencode — Anthropic models run on `claude`.
+ *
+ * Resolved like a stage's block but not required in one: the first of the
+ * loop's own block, its project's `@reviewer`, its project's `default` and
+ * the file's `default` that names `reviewers` wins, whole; none names it and
+ * the built-in panel below runs. Validated in every block that names it, so a
+ * typo is refused at save time rather than at the first review.
+ * ----------------------------------------------------------------------- */
+
+/** The review axes a reviewer may read a change on: two of the coder's own stages. */
+export const REVIEW_AXES = ['correctness', 'standards'] as const;
+export type ReviewAxis = (typeof REVIEW_AXES)[number];
+
+/** The stage whose rails and prompt each axis reuses (`prompts/inspector.md`). */
+export const AXIS_STAGE: Readonly<Record<ReviewAxis, Stage>> = {
+  correctness: 'review.correctness',
+  standards: 'review.standards',
+};
+
+export interface Reviewer {
+  /** How the reviewer signs its comments, and its key in the logs. */
+  name: string;
+  runner: Runner;
+  model: string;
+  /** Claude or Codex effort; opencode has no knob. */
+  effort?: string;
+  axes: ReviewAxis[];
+  /**
+   * Models on the same runner, tried in order when the one before fails on an
+   * axis — a timeout, a spent usage window, or a report with no findings.
+   */
+  fallback?: string[];
+}
+
+export interface ResolvedReviewers {
+  reviewers: Reviewer[];
+  /** Which block the panel came from, for the session's `show` and the logs. */
+  source: 'loop' | 'role' | 'project' | 'default' | 'built-in';
+}
+
+/**
+ * The panel when no block names one: a Claude reviewer and an OpenCode Go
+ * reviewer, so a pull request is read by two model families. DeepSeek V4.1
+ * Flash is the Go reviewer (loggd#3618): on Kodus's code-review benchmark of
+ * 2026-12-04 it scored 34.3% recall and 71.7% precision, above Opus 5.5, at
+ * about $0.04 of Go allowance a review — some 2,300 reviews a week against
+ * about 150 for V4 Pro. It can loop without reporting, so GLM 5.3 Flash
+ * takes an axis it times out or fails on.
+ */
+export const BUILT_IN_REVIEWERS: readonly Reviewer[] = [
+  { name: 'claude', runner: 'claude', model: 'claude-opus-5-5', effort: 'high', axes: ['correctness'] },
+  {
+    name: 'opencode',
+    runner: 'opencode',
+    model: 'opencode-go/deepseek-v4.1-flash',
+    axes: ['correctness'],
+    fallback: ['opencode-go/glm-5.3-flash'],
+  },
+];
+
+/** The most fallback models one reviewer may name: each costs an axis's remaining time. */
+export const MAX_REVIEWER_FALLBACK = 2;
+
+/** The most entries a panel may hold: each is a model run per pull request, out of shared usage windows. */
+export const MAX_REVIEWERS = 6;
+
+const REVIEWER_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** The provider an opencode reviewer must use: the paid Go plan, never Zen. */
+export const OPENCODE_REVIEWER_PROVIDER = 'opencode-go';
+
+/** Why `model` cannot be a reviewer's model on `runner`, as problems spoken of `at`. */
+function reviewerModelProblems(at: string, model: string, runner: Runner): string[] {
+  const problems: string[] = [];
+  const wrong = whyNotAModelFor('review.correctness', model, runner);
+  if (wrong) problems.push(`${at} ${wrong}`);
+  if (runner === 'opencode') {
+    const [provider, id = ''] = model.split('/', 2);
+    if (provider !== OPENCODE_REVIEWER_PROVIDER) {
+      problems.push(
+        `${at} is '${model}', but an opencode reviewer runs on the OpenCode Go plan: name an ` +
+          `'${OPENCODE_REVIEWER_PROVIDER}/…' model. 'opencode/…' (Zen) is billed separately.`,
+      );
+    } else if (id.toLowerCase().startsWith('claude')) {
+      problems.push(`${at} is '${model}', a Claude model inside opencode. Anthropic models run on the 'claude' runner.`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Why `node` is not a usable `reviewers` list, as a problem list. Collected
+ * rather than thrown, like a block's stages: an operator wants every typo in
+ * one pass.
+ */
+export function reviewerProblems(node: unknown, where: string): string[] {
+  const problems: string[] = [];
+  if (!Array.isArray(node) || node.length === 0) {
+    return [`${where} 'reviewers' must be a non-empty array of { name, runner, model } entries.`];
+  }
+  if (node.length > MAX_REVIEWERS) {
+    problems.push(`${where} 'reviewers' names ${node.length} reviewers; the most is ${MAX_REVIEWERS}, since each one runs on every pull request.`);
+  }
+  const names = new Set<string>();
+  node.forEach((entry, index) => {
+    const at = `${where} 'reviewers[${index}]'`;
+    if (!isPlainObject(entry)) {
+      problems.push(`${at} must be an object with name, runner and model.`);
+      return;
+    }
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!REVIEWER_NAME.test(name)) {
+      problems.push(`${at}.name must be a short lowercase name (a-z, 0-9, -), e.g. "claude" or "opencode".`);
+    } else if (names.has(name)) {
+      problems.push(`${at}.name repeats '${name}'; each reviewer signs its comments with its own name.`);
+    } else {
+      names.add(name);
+    }
+    const runner = typeof entry.runner === 'string' ? entry.runner.trim() : '';
+    if (!(RUNNERS as readonly string[]).includes(runner)) {
+      problems.push(`${at}.runner is '${runner}', which is not a harness this loop knows: ${RUNNERS.join(', ')}.`);
+      return;
+    }
+    const model = typeof entry.model === 'string' ? entry.model.trim() : '';
+    if (model === '') {
+      problems.push(`${at}.model must be a non-empty string.`);
+      return;
+    }
+    problems.push(...reviewerModelProblems(`${at}.model`, model, runner as Runner));
+    if (entry.fallback !== undefined) {
+      const fallback = entry.fallback;
+      if (
+        !Array.isArray(fallback) || fallback.length === 0 || fallback.length > MAX_REVIEWER_FALLBACK ||
+        fallback.some((id) => typeof id !== 'string' || id.trim() === '') ||
+        new Set([model, ...fallback.map((id) => String(id).trim())]).size !== fallback.length + 1
+      ) {
+        problems.push(
+          `${at}.fallback must be a list of 1 to ${MAX_REVIEWER_FALLBACK} distinct model ids, none of them its 'model'.`,
+        );
+      } else {
+        fallback.forEach((id, slot) => {
+          problems.push(...reviewerModelProblems(`${at}.fallback[${slot}]`, String(id).trim(), runner as Runner));
+        });
+      }
+    }
+    if (entry.effort !== undefined) {
+      if (!takesEffort('review.correctness', runner as Runner)) {
+        problems.push(`${at} sets 'effort', but nothing passes an effort to a reviewer on '${runner}'.`);
+      } else if (typeof entry.effort !== 'string' || entry.effort.trim() === '') {
+        problems.push(`${at}.effort must be a non-empty string.`);
+      }
+    }
+    if (entry.axes !== undefined) {
+      const axes = entry.axes;
+      if (
+        !Array.isArray(axes) || axes.length === 0 ||
+        axes.some((axis) => !(REVIEW_AXES as readonly unknown[]).includes(axis)) ||
+        new Set(axes).size !== axes.length
+      ) {
+        problems.push(`${at}.axes must be a non-empty list of distinct axes from: ${REVIEW_AXES.join(', ')}.`);
+      }
+    }
+    for (const key of Object.keys(entry)) {
+      if (!['name', 'runner', 'model', 'effort', 'axes', 'fallback'].includes(key)) {
+        problems.push(`${at} has an unknown key '${key}'. A reviewer takes: name, runner, model, effort, axes, fallback.`);
+      }
+    }
+  });
+  return problems;
+}
+
+/** A list `reviewerProblems` accepted, as typed entries. */
+function readReviewers(node: unknown[]): Reviewer[] {
+  return node.map((raw) => {
+    const entry = raw as Record<string, unknown>;
+    const reviewer: Reviewer = {
+      name: String(entry.name).trim(),
+      runner: String(entry.runner).trim() as Runner,
+      model: String(entry.model).trim(),
+      axes: Array.isArray(entry.axes) ? [...(entry.axes as ReviewAxis[])] : ['correctness'],
+    };
+    if (typeof entry.effort === 'string') reviewer.effort = entry.effort.trim();
+    if (Array.isArray(entry.fallback)) reviewer.fallback = entry.fallback.map((id) => String(id).trim());
+    return reviewer;
+  });
+}
+
+/**
+ * The review panel for one reviewer loop: the first block on the loop's
+ * resolution path that names `reviewers`, else `BUILT_IN_REVIEWERS`. Throws
+ * `ModelConfigError` on a malformed list in the block it would read, so a
+ * broken panel is refused rather than silently replaced by the built-in one.
+ */
+export function resolveReviewers(options: {
+  config: Record<string, unknown>;
+  project?: string;
+  loopName?: string;
+  role?: Role;
+}): ResolvedReviewers {
+  const project = options.project;
+  const projectBlock = project === undefined || project.startsWith('$') ? undefined : options.config[project];
+  const inProject = (key: string): Record<string, unknown> | undefined => {
+    if (!isPlainObject(projectBlock)) return undefined;
+    const block = projectBlock[key];
+    return isPlainObject(block) ? block : undefined;
+  };
+  const path: [ResolvedReviewers['source'], Record<string, unknown> | undefined, string][] = [
+    ['loop', options.loopName === undefined ? undefined : inProject(options.loopName), `models.json '${project}.${options.loopName}'`],
+    ['role', inProject(`@${options.role ?? 'reviewer'}`), `models.json '${project}.@${options.role ?? 'reviewer'}'`],
+    ['project', inProject('default'), `models.json '${project}.default'`],
+    ['default', isPlainObject(options.config.default) ? options.config.default : undefined, "models.json 'default'"],
+  ];
+  for (const [source, block, where] of path) {
+    if (block === undefined || !('reviewers' in block)) continue;
+    const problems = reviewerProblems(block.reviewers, where);
+    if (problems.length > 0) throw new ModelConfigError(problems.join('\n       '));
+    return { reviewers: readReviewers(block.reviewers as unknown[]), source };
+  }
+  return {
+    reviewers: BUILT_IN_REVIEWERS.map((reviewer) => ({
+      ...reviewer,
+      axes: [...reviewer.axes],
+      ...(reviewer.fallback === undefined ? {} : { fallback: [...reviewer.fallback] }),
+    })),
+    source: 'built-in',
+  };
 }
 
 export interface ValidationResult {
@@ -1719,6 +1977,7 @@ function main(argv: string[]): number {
     '       bun "$RALPH_HOME/models/models.ts" --list             # the resolved lineup, readable',
     '       bun "$RALPH_HOME/models/models.ts" --json [F]         # the resolved lineup as JSON (F defaults to models.json)',
     '       bun "$RALPH_HOME/models/models.ts" --schema           # the resolver’s rules as JSON',
+    '       bun "$RALPH_HOME/models/models.ts" --reviewers        # the reviewer role\'s review panel as JSON',
     '       --role R on --list, --json, --export, --schema, --validate, --render-prompt and a',
     '       stage query: resolve as R — its stages, and its project default block (@R) between',
     '       the loop\'s own and the project\'s. Without it, the roster answers for this loop.',
@@ -1821,6 +2080,21 @@ function main(argv: string[]): number {
   // roles existed.
   const role = explicitRole ?? rosterRole(project, loopName) ?? DEFAULT_ROLE;
 
+  if (command === '--reviewers') {
+    // The reviewer role's panel (loggd#3618). Answered for any role, so an
+    // operator can check what a reviewer loop would run from any checkout.
+    try {
+      const resolved = resolveReviewers({ config: loadConfig(), project, loopName, role: 'reviewer' });
+      console.log(JSON.stringify(resolved, null, 2));
+    } catch (error) {
+      if (error instanceof ModelConfigError) {
+        console.error(`models: ${error.message}`);
+        return 1;
+      }
+      throw error;
+    }
+    return 0;
+  }
   if (command === '--json') {
     const source = rest[1];
     try {

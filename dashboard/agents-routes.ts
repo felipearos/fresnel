@@ -37,6 +37,10 @@
  *     rules PR, if any (cached and skippable as for the verifier). Read-only.
  *   - `POST /api/agents/sentinel` `{ rules }` — propose new sentinel rules as
  *     a PR changing only the `sentinel` block's rules.
+ *   - `GET /api/agents/reviewer` — the reviewer's rules (loggd#3618) as the
+ *     base branch's config spells them, read as the sentinel's are.
+ *   - `POST /api/agents/reviewer` `{ rules }` — save new reviewer rules,
+ *     changing only the `reviewer` block's rules.
  *   - `GET /api/labels` — every label the roster's loops need, which loops
  *     need each and whether the repository has it, then the repository's
  *     other labels. Read-only.
@@ -93,6 +97,8 @@ import type {
   ProjectSettingsView,
   ProposeProjectResult,
   ProposeSentinelResult,
+  ProposeReviewerResult,
+  ReviewerView,
   RulesSaveResult,
   ProposeVerifierResult,
   RemoveProjectResult,
@@ -124,6 +130,8 @@ import {
   proposeConnector,
   proposeProject,
   proposeSentinel,
+  proposeReviewer,
+  readReviewer,
   proposeVerifier,
   readSentinel,
   readVerifier,
@@ -170,6 +178,8 @@ export const START_AGENT_PATH = "/api/agents/start";
 export const VERIFIER_PATH = "/api/agents/verifier";
 /** The sentinel's rules: GET reads them off the base branch, POST proposes new ones as a PR. */
 export const SENTINEL_PATH = "/api/agents/sentinel";
+/** The reviewer's rules: GET reads them off the base branch, POST saves new ones. */
+export const REVIEWER_PATH = "/api/agents/reviewer";
 export const LABELS_PATH = "/api/labels";
 export const REMOVE_PROJECT_PATH = "/api/projects/remove";
 /** The Settings overview of the project: a read, so the bridge may relay it. */
@@ -339,6 +349,7 @@ export async function handleAgentRoute(
     RERUN_SETUP_PATH,
     VERIFIER_PATH,
     SENTINEL_PATH,
+    REVIEWER_PATH,
     SETTINGS_PATH,
     SETTINGS_PROMPTS_PATH,
     SENTINEL_PANEL_PATH,
@@ -353,7 +364,7 @@ export async function handleAgentRoute(
   if (!paths.includes(pathname)) return null;
   // The reads are GET only: none has a write path, so a POST to any
   // is refused here rather than falling through to a shape that has one.
-  const allowed = READ_ONLY.includes(pathname) ? ["GET"] : [AGENTS_PATH, VERIFIER_PATH, SENTINEL_PATH, SETTINGS_GATE_RUN_PATH].includes(pathname) ? ["GET", "POST"] : ["POST"];
+  const allowed = READ_ONLY.includes(pathname) ? ["GET"] : [AGENTS_PATH, VERIFIER_PATH, SENTINEL_PATH, REVIEWER_PATH, SETTINGS_GATE_RUN_PATH].includes(pathname) ? ["GET", "POST"] : ["POST"];
   if (!allowed.includes(request.method)) {
     return new Response("method not allowed", { status: 405, headers: { allow: allowed.join(", ") } });
   }
@@ -461,6 +472,11 @@ export async function handleAgentRoute(
       if (!sentinel.ok) throw new ControlRouteError(502, "SentinelUnreadable", sentinel.why);
       return json(sentinel.value satisfies SentinelView);
     }
+    if (pathname === REVIEWER_PATH && request.method === "GET") {
+      const reviewer = await readReviewer(deps, rulesReadOptions(request));
+      if (!reviewer.ok) throw new ControlRouteError(502, "ReviewerUnreadable", reviewer.why);
+      return json(reviewer.value satisfies ReviewerView);
+    }
     const raw = await readBody(request);
     if (pathname === AGENTS_PATH) {
       const { body, name } = parseAgentName(raw);
@@ -486,6 +502,11 @@ export async function handleAgentRoute(
       const saved: ProposeVerifierResult | ProposeSentinelResult =
         kind === "verifier" ? await proposeVerifier(deps, raw.rules) : await proposeSentinel(deps, raw.rules);
       return json(saved);
+    }
+    if (pathname === REVIEWER_PATH) {
+      // Only the shape, as for the sentinel: `project-config` judges the rules.
+      if (!isObject(raw) || !isObject(raw.rules)) throw invalid("'rules' is required: a JSON object of reviewer rules");
+      return json((await proposeReviewer(deps, raw.rules)) satisfies ProposeReviewerResult);
     }
     if (pathname === SETTINGS_PROJECT_PATH) {
       const result = await proposeProject(deps, parseProjectEdit(raw));

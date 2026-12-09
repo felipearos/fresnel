@@ -156,12 +156,17 @@ fi
 # No message argument: `opencode run` reads it from piped stdin, and three
 # large diffs do not fit an argument. No --auto: nothing is to be approved.
 # The event stream is kept for the answer and copied to stderr for the log.
+#
+# OpenCode 2.x dropped `--pure` and `--dir`: the sandbox's empty config home
+# already keeps every plugin out, and `--chdir /tmp/judge` above is the
+# directory. `--standalone` keeps the run off a shared background service,
+# which would never read this sandbox's OPENCODE_CONFIG (see
+# runners/opencode-run.sh).
 set +e
 bwrap "${BWRAP_ARGS[@]}" "$SANDBOX_BIN" run \
-  --pure \
+  --standalone \
   --format json \
   -m "$MODEL" \
-  --dir /tmp/judge \
   > "$OUT/events.jsonl"
 STATUS=$?
 set -e

@@ -953,7 +953,7 @@ describe('a role render', () => {
   });
 
   it('refuses a role it does not have', () => {
-    const run = render(null, loggdProject(), ['--role', 'reviewer']);
+    const run = render(null, loggdProject(), ['--role', 'auditor']);
     expect(run.status).not.toBe(0);
     expect(run.stdout).toBe('');
     expect(run.stderr).toContain('--role takes one of');
@@ -2100,6 +2100,58 @@ describe("the sentinel's prompt", () => {
       expect(run.status).toBe(0);
       expect(run.stdout).not.toContain('Loggd errors from the offline sync queue');
     }
+  });
+});
+
+describe("the reviewer's prompt", () => {
+  // Rendered against loggd's fixture with a reviewer rostered (loggd#3618).
+  // The REVIEWER section goes into the temp copy, as the sentinel's does.
+  const GUIDANCE = [
+    '<!-- ralph:section REVIEWER -->',
+    'In Loggd, a change to the offline sync queue is worth a P1 when it can',
+    'send one log entry twice.',
+  ].join('\n');
+
+  function reviewerProject(): string {
+    const root = loggdProject();
+    const config = JSON.parse(readFileSync(join(root, '.ralph', 'config.json'), 'utf8'));
+    writeFileSync(
+      join(root, '.ralph', 'config.json'),
+      JSON.stringify({ ...config, loops: [...config.loops, { name: 'revi', role: 'reviewer' }] }),
+    );
+    const fragment = join(root, '.ralph', 'prompt.md');
+    writeFileSync(fragment, `${readFileSync(fragment, 'utf8')}\n${GUIDANCE}\n`);
+    return root;
+  }
+  const project = reviewerProject();
+
+  it("renders the role's own template with loggd's REVIEWER section placed", () => {
+    const run = render(null, project, ['--role', 'reviewer']);
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('# Reviewer iteration — Loggd');
+    expect(run.stdout).not.toContain('{{');
+    const guidance = run.stdout.indexOf('a change to the offline sync queue is worth a P1');
+    expect(guidance).toBeGreaterThan(run.stdout.indexOf('## Project guidance'));
+    expect(guidance).toBeLessThan(run.stdout.indexOf('## 1. Take the case'));
+    expect(run.stdout).toContain("**Never run the project's secrets manager yourself**");
+  });
+
+  it("runs the panel before handing a draft over", () => {
+    const out = render(null, project, ['--role', 'reviewer']).stdout;
+    const show = out.indexOf('reviewer/review.ts" show');
+    const run = out.indexOf('reviewer/review.ts" run');
+    const draft = out.indexOf('reviewer/review.ts" draft');
+    expect(show).toBeGreaterThan(out.indexOf('## 1. Take the case'));
+    expect(run).toBeGreaterThan(show);
+    expect(draft).toBeGreaterThan(run);
+  });
+
+  it("keeps the REVIEWER section out of the coder's render", () => {
+    const run = render('prompts/prompt.md', project, []);
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain('a change to the offline sync queue is worth a P1');
   });
 });
 

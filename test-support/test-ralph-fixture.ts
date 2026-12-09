@@ -232,6 +232,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'verifier/watches.ts',
     // And the sentinel's issue store, whose issue leases it renews (#681).
     'sentinel/store.ts',
+    // And the reviewer's pull request store, whose head leases it renews (loggd#3618).
+    'reviewer/store.ts',
     // Every named secret is read through the secret-source seam (#759), run
     // for real so the fake doppler on PATH answers it.
     'secrets/read.ts',

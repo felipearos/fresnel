@@ -25,7 +25,7 @@
  */
 
 /** Every role, in the order problems and usage lines list them. */
-export const ROLES = ["coder", "triager", "ci-doctor", "pr-medic", "clerk", "verifier", "sentinel"] as const;
+export const ROLES = ["coder", "triager", "ci-doctor", "pr-medic", "clerk", "verifier", "sentinel", "reviewer"] as const;
 
 export type Role = (typeof ROLES)[number];
 
@@ -994,6 +994,58 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     // Five minutes: a new error needs a few events before it is worth a
     // ticket, so polling faster would only re-read issues still settling.
     pollSeconds: 300,
+  },
+  reviewer: {
+    role: "reviewer",
+    summary: "reviews open pull requests with a panel of reviewers and posts their findings as advisory inline comments",
+    // The session runs the panel and merges what it found. The panel is not a
+    // stage — a stage names one runner and model, and the point of this role
+    // is several (`models/models.ts` `reviewers`, loggd#3618) — so the
+    // session itself is the only stage the lineup resolves.
+    stages: ["orchestrator"],
+    // Its case is an open pull request at one head commit, which the
+    // backlog's ready bucket cannot see: the sentinel's shape, a gate of its
+    // own and no frontier bucket.
+    intakeGate: "reviewer/gate.ts",
+    frontierBucket: null,
+    javRouted: false,
+    prompt: "prompts/reviewer.md",
+    fragmentSection: "REVIEWER",
+    // One pull request per iteration, in one pass. It opens no pull request,
+    // runs no local gate and never finishes the backlog, so no AWAIT_*, PHASE
+    // or COMPLETE. Posting is the gate's, so no session waits on GitHub.
+    // NEEDS_TRIAGE is every role's way to report a broken harness.
+    sigils: ["DONE", "ALL_BLOCKED", "NEEDS_TRIAGE", "RETRY_LATER"],
+    recoveryPrompt: "Your previous Ralph turn ended without a control sigil while work was pending. This is the only recovery turn. You review one pull request in one pass rather than in phases: `reviewer/review.ts run` runs the review panel and records an automatic draft, and `reviewer/review.ts draft <file>` replaces it with your merged one. You write no code, post nothing to GitHub and run no local gates, and the worktree must be left clean and detached at the base branch. If the panel already ran, record the draft you can make now, or leave the automatic one. If the work is blocked only on something outside the repository that time or an operator will clear, end with <ralph>RETRY_LATER</ralph>; the supervisor backs off and re-checks. Otherwise end with exactly one valid Ralph sigil on its own final line: <ralph>DONE</ralph>, <ralph>ALL_BLOCKED</ralph>, or <ralph>NEEDS_TRIAGE</ralph>.",
+    phases: false,
+    phaseTicketProbe: false,
+    // No application environment: the reviewers read a diff and run nothing
+    // from it. No named secret either — the gate posts through the host's own
+    // `gh` login, the one every coder's pushes already use, and the panel's
+    // runners authenticate from their own credential stores.
+    secrets: { manager: false, named: [] },
+    // The sentinel's checks, for the sentinel's reasons: it takes nothing off
+    // the frontier and never reads why a CI check is red. No labels: it
+    // writes review comments, never a label.
+    preflight: {
+      checks: without("frontier-prerequisites", "buildkite-logs", "actions-logs"),
+      verdicts: {},
+      labels: [],
+      requiresDifficultyLabels: false,
+    },
+    // Each reviewer reads the change in a throwaway worktree of its own
+    // (`reviewer/review.ts`), so the loop's checkout is never moved off the
+    // base branch; its records go under `.ralph/logs/`.
+    invariant: "clean-detached",
+    hostLease: false,
+    gateHolds: false,
+    // No edits, no pushes and no GitHub writes from the session: the gate is
+    // the one writer, and only in `comment` mode.
+    orchestratorSettings: "reviewer/orchestrator-settings.json",
+    // Two minutes: a review is worth most before the pull request merges, and
+    // the gate waits for a head to stop moving (`settleMinutes`) anyway, so a
+    // faster poll costs a `gh pr list` and buys nothing.
+    pollSeconds: 120,
   },
 };
 

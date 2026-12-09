@@ -77,10 +77,19 @@
 # Usage:
 #   ralph/opencode-run.sh <root> <opencode-args...>
 #
-# `<root>` is the worktree opencode is run against — the same path the callers
-# pass as `--dir`. It is how a log line is attributed to THIS invocation rather
-# than to a stage running concurrently in another worktree, which is a thing
-# two loops on one machine do routinely.
+# `<root>` is the worktree opencode is run against. It is how a log line is
+# attributed to THIS invocation rather than to a stage running concurrently in
+# another worktree, which is a thing two loops on one machine do routinely.
+#
+# OpenCode 2.x (2.4.6 on this host since 2026-12-08) dropped `run --dir`: the
+# working directory IS the project, so this script changes into `<root>`
+# before it starts the harness, and the callers no longer pass `--dir`. They
+# pass `--standalone` instead, which 2.x needs for a different reason: without
+# it `opencode run` hands the request to the user's shared background service
+# (`opencode serve --service`), which was started with ITS OWN configuration
+# and never reads this stage's `OPENCODE_CONFIG` or `OPENCODE_DB` — so the
+# rails and the `ralph-*` agents silently vanish ("Agent not found"). Probed on
+# 2.4.6: with `--standalone` the run gets a private server that loads both.
 #
 # Exits with opencode's own status, so the pipeline's `PIPESTATUS[0]` keeps
 # meaning what it meant before this file existed.
@@ -104,6 +113,13 @@ if [ "$#" -lt 2 ]; then
 fi
 ROOT="$1"
 shift
+# 2.x has no `--dir`; see the usage note above. A root that cannot be entered
+# is a bad call, not a hang, so it fails here rather than running opencode
+# against whatever directory the caller happened to be in.
+if ! cd "$ROOT" 2>/dev/null; then
+  echo "opencode-run: cannot enter the worktree: ${ROOT}" >&2
+  exit 3
+fi
 
 # Turned off unless it is a positive integer. A malformed value must not be
 # read as zero — that would make every run instantly "hung".
@@ -156,10 +172,21 @@ since_mark() {
 # with certainty. Certainty is one candidate: a second concurrent run in the
 # same worktree makes both lines equally plausible, and a watchdog that guessed
 # would eventually kill the wrong one.
+#
+# 1.x opens a run with `message="creating instance" directory=<root>`; 2.x has
+# no such line and opens it with `message="location services booted"
+# directory=<root>` from the private server `--standalone` starts. Either one
+# attributes the run. 2.x writes no `message=stream` either, so an attributed
+# 2.x run is spared by the line count in `made_progress` (its boot alone
+# writes dozens of lines), which leaves the byte-stall measure below as the
+# guard for the hang that never boots at all.
 our_run_id() {
-  local mark="$1" ids
+  local mark="$1" ids root_re
+  # The root as a literal inside an extended regex: a path may hold `.`, `+`
+  # or brackets, and an unescaped one would attribute another worktree's run.
+  root_re="$(printf '%s' "$ROOT" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
   ids="$(since_mark "$mark" \
-    | grep -aF "message=\"creating instance\" directory=${ROOT}" \
+    | grep -aE "message=\"(creating instance|location services booted)\" directory=${root_re}( |\$)" \
     | sed -nE 's/.* run=([a-f0-9]+) .*/\1/p' \
     | sort -u)"
   [ "$(printf '%s\n' "$ids" | grep -c .)" -eq 1 ] || return 0

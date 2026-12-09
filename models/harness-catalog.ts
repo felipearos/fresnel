@@ -294,7 +294,8 @@ async function claudeCatalog(): Promise<RunnerCatalog> {
 
 async function opencodeCatalog(): Promise<RunnerCatalog> {
   const source = "opencode models";
-  const list = await run("opencode", ["models"], { timeoutMs: 45_000 });
+  // opencode 2.x: without --standalone this starts (or needs) the shared background service.
+  const list = await run("opencode", ["models", "--standalone"], { timeoutMs: 45_000 });
   if (!list.ok) return unavailable(source, `opencode models failed: ${list.stderr.trim() || "not on PATH"}`);
   const version = await run("opencode", ["--version"]);
   const models = list.stdout

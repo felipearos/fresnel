@@ -2551,7 +2551,7 @@ function ProjectApp({
                   </div>
                   {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
                   <ProjectSleepToggle project={project} compact />
-                  {/* Verifier, Sentinel and Difficulty routing, each with its state, behind one button. */}
+                  {/* Verifier, Sentinel, Reviewer and Difficulty routing, each with its state, behind one button. */}
                   <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
                   <Button
                     variant="ghost"

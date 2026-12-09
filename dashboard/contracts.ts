@@ -51,7 +51,7 @@ export type Phase = (typeof PHASES)[number];
  * A role decides which of a loop's panels mean anything: only a coder shepherds
  * a pull request, waits on CI, takes the host lease or runs in phases.
  */
-export const LOOP_ROLES = ["coder", "triager", "ci-doctor", "pr-medic", "clerk", "verifier", "sentinel"] as const;
+export const LOOP_ROLES = ["coder", "triager", "ci-doctor", "pr-medic", "clerk", "verifier", "sentinel", "reviewer"] as const;
 export type LoopRole = (typeof LOOP_ROLES)[number];
 
 /**
@@ -122,6 +122,10 @@ export const ROLE_PANELS: Record<LoopRole, RolePanels> = {
   // A sentinel drafts tickets from the error reporter in one pass: no pull
   // request, no host lease, and neither the triage nor the CI panel is its work.
   sentinel: { pr: false, hostLease: false, phases: false, triage: false, ciHealth: false },
+  // A reviewer reviews other loops' pull requests in one pass: none of its
+  // own to shepherd, no host lease, and neither the triage nor the CI panel is
+  // its work.
+  reviewer: { pr: false, hostLease: false, phases: false, triage: false, ciHealth: false },
 };
 
 /**
@@ -138,6 +142,7 @@ export const ROLE_SUMMARIES: Record<LoopRole, string> = {
   clerk: "files the settled reports of one Slack channel on its Jira intake board, and keeps the channel's canvas in step",
   verifier: "follows merged pull requests into production and verifies them against their tickets",
   sentinel: "watches the error reporter and drafts diagnosed tickets for new or regressed production errors",
+  reviewer: "reviews open pull requests with a panel of reviewers and posts their findings as advisory inline comments",
 };
 
 /**
@@ -147,7 +152,7 @@ export const ROLE_SUMMARIES: Record<LoopRole, string> = {
  * restarting (`chat-handback.ts`). A mirror, like the role list, and asserted
  * against the descriptors in `adapter.test.ts`.
  */
-export const readOnlyCheckoutRoles: readonly LoopRole[] = ["triager", "clerk", "verifier", "sentinel"];
+export const readOnlyCheckoutRoles: readonly LoopRole[] = ["triager", "clerk", "verifier", "sentinel", "reviewer"];
 
 /**
  * The roles that take frontier work, so a Jav route can be made for them —
@@ -4032,6 +4037,62 @@ export interface SentinelView {
 
 /** `POST /api/agents/sentinel`'s answer. */
 export type ProposeSentinelResult = RulesSaveResult;
+
+/* ------------------------------------------------------- reviewer rules */
+
+/**
+ * A reviewer's rules as the settings form edits them (loggd#3618): a
+ * hand-kept copy of `loop/project-config.ts`'s `REVIEWER_MODES`,
+ * `REVIEWER_RULE_KEYS` and the rule part of `REVIEWER_DEFAULTS`
+ * (`contract-parity.test.ts` fences them). The skip lists and docs pattern
+ * stay hand-edited; the panel of reviewers lives in `models.json`.
+ */
+export const REVIEWER_MODES = ["observe", "comment"] as const;
+export type ReviewerMode = (typeof REVIEWER_MODES)[number];
+
+export const REVIEWER_RULE_KEYS = ["enabled", "mode", "settleMinutes", "maxPerDay"] as const;
+
+/** A reviewer's rules, every key spelled. */
+export interface ReviewerRules {
+  /** False stops its gate listing, posting and handing over. */
+  enabled: boolean;
+  mode: ReviewerMode;
+  settleMinutes: number;
+  maxPerDay: number;
+}
+
+export const REVIEWER_RULE_DEFAULTS = {
+  enabled: true,
+  mode: "observe",
+  settleMinutes: 5,
+  maxPerDay: 40,
+} as const satisfies ReviewerRules;
+
+/** The rules as the base branch's `reviewer` block spells them: a key it leaves out is absent. */
+export interface ReviewerRulesView {
+  enabled?: boolean;
+  mode?: ReviewerMode;
+  settleMinutes?: number;
+  maxPerDay?: number;
+}
+
+/** `GET /api/agents/reviewer`'s answer. */
+export interface ReviewerView {
+  baseBranch: string;
+  /** A roster loop on the base branch has the role `reviewer`. */
+  rostered: boolean;
+  /** The base branch's config has a `reviewer` block. No key is required, so a rostered reviewer without one runs on defaults. */
+  configured: boolean;
+  /** That block's rule keys, or null when there is no block. */
+  rules: ReviewerRulesView | null;
+  /** The open PR proposing new rules, if there is one. */
+  pending: RosterPrView | null;
+  /** How a save lands: committed to the base branch, or proposed as a PR. */
+  configChanges: ConfigChanges;
+}
+
+/** `POST /api/agents/reviewer`'s answer. */
+export type ProposeReviewerResult = RulesSaveResult;
 
 /**
  * The project settings the Settings page edits through a config PR (#691),

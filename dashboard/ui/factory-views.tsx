@@ -68,10 +68,11 @@ export const ROLE_TITLE: Record<LoopRole, string> = {
   clerk: "Clerk",
   verifier: "Verifier",
   sentinel: "Sentinel",
+  reviewer: "Reviewer",
 };
 
 /** The order a ticket passes the roles, as the lanes draw them. */
-const ROLE_ORDER: readonly LoopRole[] = ["triager", "coder", "pr-medic", "ci-doctor", "clerk", "verifier", "sentinel"];
+const ROLE_ORDER: readonly LoopRole[] = ["triager", "coder", "reviewer", "pr-medic", "ci-doctor", "clerk", "verifier", "sentinel"];
 
 /**
  * What the views share with the rest of the shell: each project's rail
