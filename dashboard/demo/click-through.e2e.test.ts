@@ -20,6 +20,12 @@
  * rule 4). A project's failures are collected and reported together, with the
  * URL and the recorded calls, so one run shows them all.
  *
+ * The projects are walked two at a time, each in a browser context of its
+ * own (its own page, world and failure lists). One after another on one page
+ * they took 130 of this file's 144 s, and the file was the last to finish in
+ * every full run of the suite on an idle host: the whole suite took as long
+ * as this file did.
+ *
  * The browser is Playwright's chromium, found by `e2e-chromium.ts`; with none
  * on the host the suite is skipped, except on Buildkite: there this suite is
  * the demo's gate, so a CI host without a browser fails rather than passing
@@ -30,7 +36,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 import { findChromium } from "../e2e-chromium";
@@ -41,6 +47,15 @@ import { DEMO_CLOCK_PATH } from "./router";
 import { DEMO_PROJECT_IDS } from "./world";
 
 subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
+
+/**
+ * How many projects are walked at once: two. Each is a renderer drawing pages
+ * against a 30s render budget and a 150s project deadline, on a host that may
+ * be carrying the loops. Measured at a load average of 60-75 on 16 cores: two
+ * at a time left a project's time where it was (52s at worst, 50s one after
+ * another), while three took the slowest project to 135s of its 150s.
+ */
+vi.setConfig({ maxConcurrency: 2 });
 
 const CHROMIUM = findChromium();
 
@@ -177,11 +192,49 @@ const dist = join(scratch, "dist");
 let server: Server | null = null;
 let origin = "";
 let browser: Browser | null = null;
-let context: BrowserContext | null = null;
-let page: Page | null = null;
-/** Same-origin non-/api requests that failed or answered non-2xx, and uncaught page errors, since the last drain. */
-let networkFailures: string[] = [];
-let pageErrors: string[] = [];
+/**
+ * One page and what went wrong on it since the last drain: same-origin
+ * non-/api requests that failed or answered non-2xx, and uncaught page errors.
+ */
+interface Session {
+  context: BrowserContext;
+  page: Page;
+  networkFailures: string[];
+  pageErrors: string[];
+}
+
+/** The page the one-at-a-time tests share, and with it one world. */
+let shared: Session | null = null;
+
+/** A page in a browser context of its own: its own world, recorder and failure lists. */
+async function openSession(): Promise<Session> {
+  const context = await browser!.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await context.addInitScript(recordUnanswered);
+  const page = await context.newPage();
+  const session: Session = { context, page, networkFailures: [], pageErrors: [] };
+  page.on("pageerror", (error) => session.pageErrors.push(error.message));
+  page.on("requestfailed", (request) => {
+    const url = new URL(request.url());
+    const reason = request.failure()?.errorText ?? "";
+    // A navigation away aborts the reads still in flight: that is the page leaving, not a failure.
+    if (url.origin !== origin || url.pathname.startsWith("/api/") || reason.includes("ERR_ABORTED")) return;
+    session.networkFailures.push(`request failed ${request.method()} ${url.pathname} (${reason})`);
+  });
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (url.origin !== origin || url.pathname.startsWith("/api/")) return;
+    if (response.status() < 200 || response.status() > 299) session.networkFailures.push(`${response.status()} for ${url.pathname}`);
+  });
+  return session;
+}
+
+/** The network failures and page errors since the last drain, as problems of `where`; both lists are emptied. */
+function drain(session: Session, where: string): string[] {
+  const problems = [...session.networkFailures.map((failure) => `${where}: ${failure}`), ...session.pageErrors.map((error) => `${where}: page error ${error}`)];
+  session.networkFailures = [];
+  session.pageErrors = [];
+  return problems;
+}
 
 /** Serves the built folder: the file at the path, else `index.html` (the build's links are absolute). */
 function serve(root: string): Promise<string> {
@@ -241,17 +294,15 @@ async function unansweredCalls(target: Page): Promise<Unanswered[]> {
 const describeCall = (call: Unanswered): string => `${call.method} ${call.path} -> ${call.status} ${call.message}`;
 
 /** Opens one URL and returns what went wrong on it: an error state, a page that never drew, unanswered calls. */
-async function visit(target: Page, path: string): Promise<{ problems: string[]; drew: boolean }> {
+async function visit(session: Session, path: string): Promise<{ problems: string[]; drew: boolean }> {
+  const target = session.page;
   const problems: string[] = [];
   await target.goto(`${origin}${path}`);
   const drew = await rendered(target);
   if (!drew) problems.push(`${path}: did not finish rendering in ${RENDER_TIMEOUT_MS}ms`);
   if (!drawsErrorsOnPurpose(path)) for (const line of await errorStates(target)) problems.push(`${path}: error state "${line}"`);
   for (const call of await unansweredCalls(target)) problems.push(`${path}: unanswered ${describeCall(call)}`);
-  for (const failure of networkFailures) problems.push(`${path}: ${failure}`);
-  for (const error of pageErrors) problems.push(`${path}: page error ${error}`);
-  networkFailures = [];
-  pageErrors = [];
+  problems.push(...drain(session, path));
   return { problems, drew };
 }
 
@@ -269,7 +320,8 @@ async function demoClock(target: Page): Promise<{ speed: number; paused: boolean
  * went wrong in it: error-state text inside it, unanswered calls, network
  * failures and page errors.
  */
-async function sheetProblems(target: Page, name: string): Promise<string[]> {
+async function sheetProblems(session: Session, name: string): Promise<string[]> {
+  const target = session.page;
   const problems: string[] = [];
   const sheet = target.locator('[data-slot="sheet-content"]');
   try {
@@ -288,10 +340,7 @@ async function sheetProblems(target: Page, name: string): Promise<string[]> {
   const text = (await sheet.count()) > 0 ? await sheet.first().innerText() : "";
   for (const line of text.split("\n").filter((entry) => ERROR_STATE.test(entry))) problems.push(`${name}: error state "${line.trim()}"`);
   for (const call of await unansweredCalls(target)) problems.push(`${name}: unanswered ${describeCall(call)}`);
-  for (const failure of networkFailures) problems.push(`${name}: ${failure}`);
-  for (const error of pageErrors) problems.push(`${name}: page error ${error}`);
-  networkFailures = [];
-  pageErrors = [];
+  problems.push(...drain(session, name));
   return problems;
 }
 
@@ -309,33 +358,18 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     execFileSync(bunPath(), [join(import.meta.dirname, "build.ts"), dist], { stdio: "pipe" });
     origin = await serve(dist);
     browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
-    context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-    await context.addInitScript(recordUnanswered);
-    page = await context.newPage();
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    page.on("requestfailed", (request) => {
-      const url = new URL(request.url());
-      const reason = request.failure()?.errorText ?? "";
-      // A navigation away aborts the reads still in flight: that is the page leaving, not a failure.
-      if (url.origin !== origin || url.pathname.startsWith("/api/") || reason.includes("ERR_ABORTED")) return;
-      networkFailures.push(`request failed ${request.method()} ${url.pathname} (${reason})`);
-    });
-    page.on("response", (response) => {
-      const url = new URL(response.url());
-      if (url.origin !== origin || url.pathname.startsWith("/api/")) return;
-      if (response.status() < 200 || response.status() > 299) networkFailures.push(`${response.status()} for ${url.pathname}`);
-    });
+    shared = await openSession();
   });
 
   afterAll(async () => {
-    await context?.close();
+    await shared?.context.close();
     await browser?.close();
     await new Promise<void>((resolve) => (server === null ? resolve() : server.close(() => resolve())));
     rmSync(scratch, { recursive: true, force: true });
   });
 
   it("shows the demo banner and every seeded project in the rail", async () => {
-    const target = page!;
+    const target = shared!.page;
     // Only that it drew: what each page shows is the per-project test's to judge.
     await target.goto(`${origin}/`);
     expect(await rendered(target)).toBe(true);
@@ -356,7 +390,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
   });
 
   it("changes what it shows over time at 60x", async () => {
-    const target = page!;
+    const target = shared!.page;
     const speedSelect = "[data-demo-banner] select";
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
     expect(await rendered(target)).toBe(true);
@@ -393,8 +427,10 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     }
   });
 
-  it.each([...DEMO_PROJECT_IDS])("renders every page of %s with no error state and no unanswered call", async (id) => {
-    const target = page!;
+  // Two at a time (maxConcurrency above), each project in a context of its own.
+  it.concurrent.each([...DEMO_PROJECT_IDS])("renders every page of %s with no error state and no unanswered call", async (id) => {
+    const session = await openSession();
+    const target = session.page;
     const problems: string[] = [];
     const started = Date.now();
     // Why the test stopped visiting, once it has; the pages it then skipped.
@@ -407,38 +443,42 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
         skipped.push(path);
         return;
       }
-      const visited = await visit(target, path);
+      const visited = await visit(session, path);
       problems.push(...visited.problems);
       undrawnInARow = visited.drew ? 0 : undrawnInARow + 1;
       if (undrawnInARow >= 2) stopped = "two pages in a row did not finish rendering";
     };
-    await go(`/p/${id}/`);
-    for (const name of PROJECT_PAGES) await go(`/p/${id}/${name}`);
+    try {
+      await go(`/p/${id}/`);
+      for (const name of PROJECT_PAGES) await go(`/p/${id}/${name}`);
 
-    // The project's loops, read in the page through the demo's own fetch.
-    const loops = await target.evaluate(async (project) => {
-      const response = await fetch(`/api/p/${project}/loops`);
-      if (!response.ok) return null;
-      const body = (await response.json()) as { loops?: { loop?: unknown }[] };
-      return (body.loops ?? []).map((entry) => entry.loop).filter((loop): loop is string => typeof loop === "string");
-    }, id);
-    if (loops === null) problems.push(`/p/${id}/: GET /api/p/${id}/loops did not answer`);
-    // The first project runs a crew: an empty list would mean no loop page was visited at all.
-    if (id === DEMO_PROJECT_IDS[0] && loops?.length === 0) problems.push(`/p/${id}/: GET /api/p/${id}/loops listed no loop`);
-    for (const loop of loops ?? []) await go(`/p/${id}/loops/${encodeURIComponent(loop)}`);
+      // The project's loops, read in the page through the demo's own fetch.
+      const loops = await target.evaluate(async (project) => {
+        const response = await fetch(`/api/p/${project}/loops`);
+        if (!response.ok) return null;
+        const body = (await response.json()) as { loops?: { loop?: unknown }[] };
+        return (body.loops ?? []).map((entry) => entry.loop).filter((loop): loop is string => typeof loop === "string");
+      }, id);
+      if (loops === null) problems.push(`/p/${id}/: GET /api/p/${id}/loops did not answer`);
+      // The first project runs a crew: an empty list would mean no loop page was visited at all.
+      if (id === DEMO_PROJECT_IDS[0] && loops?.length === 0) problems.push(`/p/${id}/: GET /api/p/${id}/loops listed no loop`);
+      for (const loop of loops ?? []) await go(`/p/${id}/loops/${encodeURIComponent(loop)}`);
 
-    await go(`/p/${id}/intake`);
-    // The unscoped pages, once, with the first project.
-    if (id === DEMO_PROJECT_IDS[0]) {
-      await go("/factory");
-      await go("/settings");
+      await go(`/p/${id}/intake`);
+      // The unscoped pages, once, with the first project.
+      if (id === DEMO_PROJECT_IDS[0]) {
+        await go("/factory");
+        await go("/settings");
+      }
+      if (stopped !== null) problems.push(`/p/${id}/: stopped visiting because ${stopped}; skipped ${skipped.length === 0 ? "nothing" : skipped.join(", ")}`);
+    } finally {
+      await session.context.close();
     }
-    if (stopped !== null) problems.push(`/p/${id}/: stopped visiting because ${stopped}; skipped ${skipped.length === 0 ? "nothing" : skipped.join(", ")}`);
     expect(problems).toEqual([]);
   });
 
   it("draws the lineup editor and the difficulty routing sheet, each opened by a click", async () => {
-    const target = page!;
+    const target = shared!.page;
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
     expect(await rendered(target)).toBe(true);
     // The first project whose roster has a coder, read through the demo's own fetch.
@@ -456,8 +496,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     const { project, loop } = found!;
     await target.goto(`${origin}/p/${project}/`);
     expect(await rendered(target)).toBe(true);
-    networkFailures = [];
-    pageErrors = [];
+    drain(shared!, "before the sheets");
     const sheet = target.locator('[data-slot="sheet-content"]');
     const problems: string[] = [];
 
@@ -470,7 +509,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await target.getByRole("menuitem", { name: /^Models/ }).click();
     await expect.poll(() => sheet.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
     expect(await sheet.innerText()).toContain("Model lineup");
-    problems.push(...(await sheetProblems(target, `/p/${project}/ lineup editor of ${loop}`)));
+    problems.push(...(await sheetProblems(shared!, `/p/${project}/ lineup editor of ${loop}`)));
     await target.keyboard.press("Escape");
     await expect.poll(() => sheet.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
 
@@ -480,7 +519,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await target.getByRole("menuitem", { name: /Difficulty routing/ }).click();
     await expect.poll(() => sheet.isVisible(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
     expect(await sheet.innerText()).toContain("Difficulty routing");
-    problems.push(...(await sheetProblems(target, `/p/${project}/ difficulty routing`)));
+    problems.push(...(await sheetProblems(shared!, `/p/${project}/ difficulty routing`)));
     await target.keyboard.press("Escape");
     await expect.poll(() => sheet.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
 
@@ -488,7 +527,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
   });
 
   it("resets the demo to a fresh world", async () => {
-    const target = page!;
+    const target = shared!.page;
     await target.goto(`${origin}/p/${DEMO_PROJECT_IDS[0]}/`);
     expect(await rendered(target)).toBe(true);
     await expect.poll(() => target.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY), { timeout: RENDER_TIMEOUT_MS }).not.toBeNull();

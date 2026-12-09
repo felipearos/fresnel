@@ -41,6 +41,13 @@ Linger must be on (`loginctl enable-linger`) for the agent to start at boot.
 - Skip and cancel superseded builds on every branch, `main` included: the
   merge queue (`.mergify.yml`) already tested each batch, so `main` only
   needs its newest commit checked.
+- A tree that passed typecheck, lint and the full suite is marked in
+  `~/.cache/fresnel-ci/green-trees` (`.buildkite/green-tree.sh`; journal and
+  learnings left out of the key), and a later build of the same tree uploads
+  no steps and passes in seconds. That is the push to `main` after every
+  merge, whose tree the merge queue's build tested minutes before. Marks last
+  a week. To test a tree again, press Rebuild: a rebuilt build always runs.
+  To forget every mark, delete the directory.
 - Steps (Pipeline Settings → Steps) are a single upload step. It runs
   `.buildkite/upload.sh` when the branch has it, and otherwise uploads the
   branch's `pipeline.yml`, or main's for a branch cut before that existed:
