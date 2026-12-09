@@ -2567,7 +2567,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   left unanswered (recorded inside the page, since the boot answers `/api`
   without the network), a page error, or a drawn error state (the States
   gallery and `kitchen-sink` draw theirs on purpose), and checks the banner,
-  every project in the rail, a page changing at 60x and Reset demo. The
+  every project in the rail, a page changing at 60x and Reset demo. It walks
+  the projects two at a time, each in a browser context of its own. The
   lineup editor's catalogue and model updates (`/api/lineup/catalog`,
   `/api/lineup/updates`) are answered from the demo's own model ids
   (`demo/models-pages.ts`). `tools/docs-sync.ts` reminds an interactive

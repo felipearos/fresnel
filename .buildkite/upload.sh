@@ -9,8 +9,9 @@
 # test step, keeps those builds out of the test step's concurrency group,
 # where each one used to wait for a full suite ahead of it just to exit.
 #
-# Only `main` ever skips. Pull requests and merge-queue branches always
-# upload: their check is required. A commit without a parent always uploads:
+# Only `main` ever skips this way: a pull request's or a merge-queue branch's
+# check is required, so a journal-only change there uploads unless its tree
+# is already known green (below). A commit without a parent always uploads:
 # there is nothing to diff against.
 #
 # Only HEAD~1..HEAD is diffed. Should a code commit's build be superseded by
@@ -23,6 +24,16 @@ if [ "${BUILDKITE_PULL_REQUEST:-false}" = "false" ] && [ "${BUILDKITE_BRANCH:-}"
   && changed=$(git diff --name-only HEAD~1 HEAD 2>/dev/null) \
   && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
   echo "journal/learnings-only push to main: nothing to test"
+  exit 0
+fi
+
+# A tree that already passed the full suite on this host is not tested again
+# (green-tree.sh): above all the push to main that follows a merge, whose tree
+# the merge queue's build has just tested. Any branch may skip: the tree is
+# what the tests read, and its check goes green as it would have.
+if tested=$(.buildkite/green-tree.sh has 2>/dev/null); then
+  echo "this tree already passed the full suite: nothing to test"
+  echo "  $tested"
   exit 0
 fi
 
