@@ -231,7 +231,8 @@ export function alreadyPosted(finding: Finding, existing: readonly ExistingComme
     if (key === findingKey(finding)) return true;
     if (normalizePath(comment.path) !== finding.path) return false;
     if (finding.line !== null && comment.line !== null && Math.abs(comment.line - finding.line) > NEAR_LINES) return false;
-    const firstLine = comment.body.split("\n")[0] ?? "";
+    // The badge image's words (P1, Badge, shields…) are not the subject's.
+    const firstLine = (comment.body.split("\n")[0] ?? "").replace(/!\[[^\]]*\]\([^)]*\)/g, "");
     return overlap(title, words(firstLine)) >= 0.5;
   });
 }
@@ -299,14 +300,26 @@ const signature = (finding: Finding, panel: readonly Signer[]): string =>
     })
     .join(" · ");
 
+const BADGE_COLOR: Readonly<Record<Finding["severity"], string>> = { P1: "red", P2: "orange", P3: "yellow" };
+
 /**
- * One inline comment: the badge and title first, so the thread list reads as
- * a list of findings; the reviewers that made it last; the marker hidden.
+ * A finding's priority badge, spelled as Codex's GitHub connector spells it
+ * (`![P1 Badge](…shields.io/badge/P1-…)`), so whatever reads Codex's threads
+ * — `review/review-threads.ts`'s `priorityOf` and `titleOf`, a project's
+ * skills — reads ours the same way (loggd#3618).
+ */
+export const badgeOf = (severity: Finding["severity"]): string =>
+  `![${severity} Badge](https://img.shields.io/badge/${severity}-${BADGE_COLOR[severity]}?style=flat)`;
+
+/**
+ * One inline comment: the badge and the bold title first, so the thread list
+ * reads as a list of findings; the reviewers that made it last; the marker
+ * hidden.
  */
 export function commentBody(finding: Finding, panel: readonly Signer[]): string {
   const agreed = finding.reviewers.length > 1 ? " — reviewers agree" : "";
   return [
-    `**${finding.severity}** ${finding.title}`,
+    `${badgeOf(finding.severity)} **${finding.title.replace(/\*/g, "")}**`,
     "",
     finding.body,
     "",

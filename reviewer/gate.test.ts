@@ -245,7 +245,7 @@ describe("publishing", () => {
     expect(review).toMatchObject({ commit_id: SHA, event: "COMMENT" });
     expect(review.comments).toHaveLength(1);
     expect(review.comments[0]).toMatchObject({ path: "src/sync/queue.ts", line: 41, side: "RIGHT" });
-    expect(review.comments[0].body).toContain("**P2** Retry builds a new idempotency key");
+    expect(review.comments[0].body).toContain("![P2 Badge](https://img.shields.io/badge/P2-orange?style=flat) **Retry builds a new idempotency key**");
     expect(review.comments[0].body).toContain("reviewers agree");
     expect(review.body).toContain("Logs the token");
     expect(h.record()).toMatchObject({ state: "posted", posted: { reviewId: 991, inline: 1, outside: 1 } });

@@ -15,6 +15,7 @@ import {
   reviewBody,
   type RawFinding,
 } from "./findings";
+import { priorityOf, titleOf } from "../review/review-threads";
 import type { Finding } from "./store";
 
 const report = (findings: unknown, prose = "## Findings\n\nP1 src/a.ts:10 — it breaks.\n"): string =>
@@ -162,7 +163,10 @@ describe("comments", () => {
 
   it("opens with the badge and title, signs it with every reviewer and its model, and carries the marker", () => {
     const body = commentBody(finding, panel);
-    expect(body.split("\n")[0]).toBe(`**P1** ${finding.title}`);
+    expect(body.split("\n")[0]).toBe(`![P1 Badge](https://img.shields.io/badge/P1-red?style=flat) **${finding.title}**`);
+    // Read the way ralph reads Codex's threads: the same priority and headline.
+    expect(priorityOf(body)).toBe("P1");
+    expect(titleOf(body)).toBe(finding.title);
     expect(body).toContain("Found by claude (`claude-opus-5-5`) · opencode (`opencode-go/deepseek-v4.1-flash`) — reviewers agree.");
     expect(markerOf(body)).toBe(findingKey(finding));
   });
