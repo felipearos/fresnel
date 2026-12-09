@@ -3917,7 +3917,10 @@ OpenCode 2.x (2.4.6 on the loop host) changed the CLI the wrappers drive:
 the checkout instead, and every run passes `--standalone`. Without it a run
 attaches to a shared `opencode serve` service, which ignores the
 `OPENCODE_CONFIG` the read-only and executor rails are written to and fails
-with `Agent not found`. The watchdog attributes a 2.x run by its `location
+with `Agent not found`. The credential check (`opencode auth list`) and the
+model catalog (`opencode models`) run standalone too: through the service
+they start one as a side effect, and fail outright when another home's
+service already holds its port. The watchdog attributes a 2.x run by its `location
 services booted directory=<root>` log line, as it did a 1.x run by `creating
 instance`.
 

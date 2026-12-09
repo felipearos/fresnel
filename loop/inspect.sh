@@ -449,7 +449,7 @@ case "$RUNNER" in
     # Under the same cleared environment as the run itself, so this proves the
     # allowlist is enough to authenticate and not merely enough to start.
     if ! auth_list="$("${STAGE_ENV[@]}" OPENCODE_CONFIG="${RALPH_HOME}/runners/opencode-readonly.jsonc" \
-        opencode auth list 2>&1)"; then
+        opencode auth list --standalone 2>&1)"; then
       echo "inspect: opencode could not run under the stage's cleared environment:" >&2
       printf '%s\n' "$auth_list" | tail -3 >&2
       degrade "opencode could not run under the stage's cleared environment: $(printf '%s' "$auth_list" | tail -1)"
