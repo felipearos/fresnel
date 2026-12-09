@@ -99,7 +99,7 @@ units live in [`remote/systemd/`](remote/systemd/):
 
 - `ralph-dashboard.service` runs the wrapper `~/.local/bin/ralph-dashboard`
   (the server on `127.0.0.1:8791` plus its `tailscale serve` mapping) from
-  `~/ralph`, with `Restart=always`. Loops started from the dashboard do not
+  the harness checkout, with `Restart=always`. Loops started from the dashboard do not
   live in its cgroup: `start.sh` runs each in a transient user scope of its
   own, `ralph-loop-<project>-<loop>.scope`, so an oomd kill or a
   `systemctl --user kill` of the dashboard leaves them running. It still uses
@@ -107,9 +107,9 @@ units live in [`remote/systemd/`](remote/systemd/):
   falls back to `nohup setsid`, those loops do sit in its cgroup, and a restart
   must not take them down.
 - `ralph-bridge.service` runs `doppler run --scope ~/doppler-new-ws --project
-  software-factory --config bridge -- bun ~/ralph/dashboard/remote/bridge.ts`.
+  software-factory --config bridge -- bun <checkout>/dashboard/remote/bridge.ts`.
   The `--scope` selects the CLI login for the Personal workspace, which holds
-  `software-factory`; `~/ralph` itself resolves to another workspace's login. It requires the dashboard and starts
+  `software-factory`; the checkout itself resolves to another workspace's login. It requires the dashboard and starts
   after it, runs at `Nice=10` with `IOSchedulingClass=idle`, and is capped at
   `MemoryMax=512M`. Every secret comes from Doppler; the unit holds none.
 
@@ -122,16 +122,22 @@ key sooner than twice its last read time. The timers stay the fallback: a
 stream that is refused or drops only makes the bridge slower, and it reopens
 with backoff. Idle projects are never streamed.
 
-**Install.** From the deployed checkout:
+The unit files name the checkout as `@RALPH_HOME@`; the installer fills it in.
+
+**Install.** From the deployed checkout (here `~/ralph`):
 
 ```bash
 ~/ralph/dashboard/remote/install-units.sh                  # both units
 ~/ralph/dashboard/remote/install-units.sh --dashboard-only # before the bridge exists
 ```
 
-It copies the units into `~/.config/systemd/user` (`$XDG_CONFIG_HOME` if set),
-runs `systemctl --user daemon-reload`, and prints the commands below without
-running them. It is idempotent: rerun it after a pull that changes a unit file.
+It writes the units into `~/.config/systemd/user` (`$XDG_CONFIG_HOME` if set)
+with the root of the checkout it lives in, symlinks resolved, in place of
+`@RALPH_HOME@` (as `%h/...` when that is under `$HOME`; run from a linked
+worktree, the repository's main checkout), runs `systemctl --user
+daemon-reload`, and prints the commands below without running them. It is
+idempotent: rerun it after a pull that changes a unit file, or after moving the
+checkout.
 
 **Enable** (once, by the operator). A dashboard started by hand or with
 `systemd-run` holds the port, or the unit name; stop it first:
@@ -149,7 +155,7 @@ journalctl --user -u ralph-dashboard -f
 journalctl --user -u ralph-bridge -f
 ```
 
-**Deploy.** Deploying `~/ralph` gains one step. After pulling it:
+**Deploy.** Deploying the harness checkout gains one step. After pulling it:
 
 ```bash
 systemctl --user restart ralph-dashboard ralph-bridge
@@ -211,7 +217,7 @@ vercel deploy --prod --yes --scope felipearosrs-projects
 cd - && git worktree remove --force /tmp/ralph-deploy
 ```
 
-The bridge deploys with `~/ralph`: restart it after a pull
+The bridge deploys with the harness checkout: restart it after a pull
 (`systemctl --user restart ralph-dashboard ralph-bridge`).
 
 **Kill switch.** Set `RALPH_BRIDGE_CONTROLS=off` in Doppler `software-factory/bridge` and

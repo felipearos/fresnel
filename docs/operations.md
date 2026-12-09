@@ -5,7 +5,8 @@ harness is called Ralph: the supervisor is `ralph.sh`, the settings are `RALPH_*
 each project keeps its config in `.ralph/`.
 
 Ralph works one backlog item per iteration. The harness is one shared checkout
-(`RALPH_HOME`, conventionally `~/ralph`) that runs against any project worktree
+(`RALPH_HOME`, the checkout's root, wherever you clone it; this guide writes it
+as `~/ralph`) that runs against any project worktree
 (`RALPH_PROJECT`, the git toplevel of the directory you launch it from). The
 project opts in by committing `.ralph/config.json` plus its prompt fragments;
 the harness never carries project-specific knowledge.
@@ -23,7 +24,8 @@ cd ~/ralph && bun install
 ```
 
 Every command below is run from **inside a project worktree** and names the
-harness by path. Update the harness with `git -C ~/ralph pull --ff-only` when no
+harness by path; with the harness cloned elsewhere, put its root in place of
+`~/ralph`. Update the harness with `git -C ~/ralph pull --ff-only` when no
 loop is mid-iteration; a supervisor warns (but still starts) when the harness is
 behind its `origin/main`, and refuses when the project worktree is behind its
 base branch.
