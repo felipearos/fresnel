@@ -10,9 +10,10 @@ After=network-online.target
 
 [Service]
 Type=simple
-# ~/ralph is the deployed harness and dashboard.
-WorkingDirectory=%h/ralph
-Environment=RALPH_HOME=%h/ralph
+# The deployed harness and dashboard: install-units.sh writes the harness
+# checkout's root into the placeholders, as %h/... when it is under $HOME.
+WorkingDirectory=@RALPH_HOME@
+Environment=RALPH_HOME=@RALPH_HOME@
 # A user manager's PATH has no ~/.bun or ~/.local: the dashboard runs bun, gh,
 # git, python3 and claude, and the loops it starts inherit this environment.
 Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.opencode/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin

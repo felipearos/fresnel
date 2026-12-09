@@ -4,8 +4,9 @@
 # the dashboard up: Requires= stops it with the dashboard, After= starts it once
 # the dashboard has. Every secret comes from Doppler (project software-factory,
 # config bridge, in the Personal workspace); this file holds none. --scope picks
-# the CLI login for that workspace: %h/ralph itself resolves to another one.
-# Installed by ../install-units.sh; enabling it is the operator's step.
+# the CLI login for that workspace: the harness checkout itself resolves to
+# another one. Installed by ../install-units.sh, which writes the harness
+# checkout's root into the placeholders; enabling it is the operator's step.
 [Unit]
 Description=Ralph remote-dashboard bridge
 Requires=ralph-dashboard.service
@@ -13,10 +14,10 @@ After=ralph-dashboard.service network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/ralph
-Environment=RALPH_HOME=%h/ralph
+WorkingDirectory=@RALPH_HOME@
+Environment=RALPH_HOME=@RALPH_HOME@
 Environment=PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=doppler run --scope %h/doppler-new-ws --project software-factory --config bridge -- bun %h/ralph/dashboard/remote/bridge.ts
+ExecStart=doppler run --scope %h/doppler-new-ws --project software-factory --config bridge -- bun @RALPH_HOME@/dashboard/remote/bridge.ts
 Restart=always
 RestartSec=5
 # A background pusher: it yields CPU and disk to the loops, and its memory is

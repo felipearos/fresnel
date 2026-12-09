@@ -104,6 +104,9 @@ bun run dashboard:preview      # http://127.0.0.1:8792 — fake loops, touches n
 bun run dashboard:demo         # http://127.0.0.1:8795 — a simulated factory, all in the browser
 ```
 
+The commands on this page use `~/ralph` for the clone; cloned elsewhere, use
+its root instead.
+
 The preview serves the real operator dashboard over canned projects, so you can
 click through loops, the backlog, CI health and the lineup editor without a
 token or a running agent.
