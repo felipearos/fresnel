@@ -55,26 +55,23 @@ flowchart LR
   G2 -- red --> C
   G2 --> PR["open PR"] --> CI{"CI"}
   CI -- red --> C
-  CI --> R{"code review of the<br/>exact final commit"}
+  CI --> R{"review threads on the<br/>exact final commit"}
   R -- valid finding --> C
   R -- clean --> M["merge"]
-  R -- disputed twice --> Y["hand off to you"]
 ```
 
 A loop never waits forever on a missing signal: every gate degrades to the
 existing behaviour instead of a stuck loop ([house rule 1](AGENTS.md#house-rules)).
 
-On this repository, Qodo reviews every PR and the loop waits for a finished
-review of the exact head before it merges
-([A Qodo review as a merge condition](docs/operations.md#a-qodo-review-as-a-merge-condition)).
+A merge waits for no outside reviewer: the required checks, no conflict and no
+open review thread are the whole gate
+([No external review gate](docs/operations.md#no-external-review-gate)).
 
 <p>
-  <img src="docs/images/qodo.png" width="49%" alt="82% of Qodo's findings fixed: 168 of 205 across 50 PRs">
   <img src="docs/images/hours.png" width="49%" alt="56% of tickets merged outside 09:00-19:00">
 </p>
 
-The ticket cards are a snapshot taken on 2 December 2026 and the Qodo card one
-taken on 1 December 2026, rendered from
+The ticket cards are a snapshot taken on 2 December 2026, rendered from
 [`docs/images/data.json`](docs/images/data.json) by `bun run docs:images`.
 
 ## Not tied to one model or tool
@@ -156,19 +153,20 @@ loop in any role.
 
 Optional services, each needing its own account: Buildkite or GitHub Actions
 (CI logs), Sentry (sentinel, verifier) or PostHog (sentinel), Linear or Jira (tracker), Slack
-(clerk), Qodo (PR review as a merge condition), Doppler or 1Password (secrets).
+(clerk), Doppler or 1Password (secrets).
 
 ## Where human judgment stays
 
 - Deciding what is ready to build (`ready-for-agent` versus `ready-for-human`).
-- Anything an agent disputes twice with the reviewer, or a CI failure it can't
-  explain: the PR is handed to you with a `<loop>-blocked` label.
+- A CI failure an agent can't explain: the PR is handed to you with a `<loop>-blocked` label.
 - Anything listed in a project's `.ralph/plan.md` as never to be picked.
 
 ## Qodo Hackathon 2026
 
 Fresnel is my entry in Qodo's [Build a Software Factory in 30 Days](https://github.com/qodo-hackathon/software-factory-hackathon)
 (November 2 to December 2, 2026). The repository was called Software Factory during the challenge, and old links redirect.
+Qodo's trial has since ended and the factory no longer uses it: the Qodo merge gate, its config and its connector were
+removed in December 2026, so the links below to those files point at the last commit that had them.
 
 **What existed before, and what was built during it.** The harness has run my own projects since August 2026 in a private
 repository. On 2026-11-20 I published it here as a fresh history, and everything since is public. That includes the Qodo merge
@@ -176,8 +174,8 @@ gate, the tracker CLI, the learnings-to-tickets pipeline, the dashboard's onboar
 
 **Footprint during the challenge** (2026-11-21 to 2026-12-02):
 - 114 PRs merged into this repository; the loops built and merged 55 of them end to end.
-- Qodo reviewed every PR but one ([#194](https://github.com/felipearos/fresnel/pull/194), a missed event). The loops fixed 168 of its 205 findings across 50 PRs ([`docs/images/qodo.png`](docs/images/qodo.png)).
-- Qodo reads 26 imported rules from [`AGENTS.md`](AGENTS.md) and the frontier's contracts from [`.pr_agent.toml`](.pr_agent.toml).
+- Qodo reviewed every PR but one ([#194](https://github.com/felipearos/fresnel/pull/194), a missed event). The loops fixed 168 of its 205 findings across 50 PRs ([`docs/images/qodo.png`](https://github.com/felipearos/fresnel/blob/a2d37ef6d5cad8e099bf6b304613e8b895a02f15/docs/images/qodo.png)).
+- Qodo reads 26 imported rules from [`AGENTS.md`](AGENTS.md) and the frontier's contracts from [`.pr_agent.toml`](https://github.com/felipearos/fresnel/blob/a2d37ef6d5cad8e099bf6b304613e8b895a02f15/.pr_agent.toml).
 
 | Day | Challenge | What it shows | Submission |
 |---|---|---|---|
@@ -189,9 +187,9 @@ gate, the tracker CLI, the learnings-to-tickets pipeline, the dashboard's onboar
 | 6 | Ask your codebase before you build | Qodo Codebase Wisdom on ticket [#22](https://github.com/felipearos/fresnel/issues/22) before building it | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/8#discussioncomment-19819531) |
 | 7 | Close the feedback loop | Loops read and answer Qodo's findings; a merge needs a finished review ([#26](https://github.com/felipearos/fresnel/pull/26), [#33](https://github.com/felipearos/fresnel/pull/33)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/9#discussioncomment-19800639) |
 | 8 | Review before you commit | `qodo review` on an uncommitted change to the frontier (#22) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/10#discussioncomment-19819670) |
-| 9 | Set up quality gates | The written gate in [`.ralph/prompt.md`](.ralph/prompt.md) and [`review/qodo-review.ts`](review/qodo-review.ts) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/11#discussioncomment-19819541) |
+| 9 | Set up quality gates | The written gate in [`.ralph/prompt.md`](https://github.com/felipearos/fresnel/blob/a2d37ef6d5cad8e099bf6b304613e8b895a02f15/.ralph/prompt.md) and [`review/qodo-review.ts`](https://github.com/felipearos/fresnel/blob/a2d37ef6d5cad8e099bf6b304613e8b895a02f15/review/qodo-review.ts) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/11#discussioncomment-19819541) |
 | 10 | Factory with verification | The ticket-to-merge pipeline diagram with every gate | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/12#discussioncomment-19819542) |
-| 11 | Make the reviewer yours | [`.pr_agent.toml`](.pr_agent.toml) teaches Qodo the frontier's contracts ([#42](https://github.com/felipearos/fresnel/pull/42)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/13#discussioncomment-19819984) |
+| 11 | Make the reviewer yours | [`.pr_agent.toml`](https://github.com/felipearos/fresnel/blob/a2d37ef6d5cad8e099bf6b304613e8b895a02f15/.pr_agent.toml) teaches Qodo the frontier's contracts ([#42](https://github.com/felipearos/fresnel/pull/42)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/13#discussioncomment-19819984) |
 | 12 | Give your factory the full picture | Every PR carries its ticket and acceptance criteria ([#17](https://github.com/felipearos/fresnel/issues/17) → [#35](https://github.com/felipearos/fresnel/pull/35)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/14#discussioncomment-19819544) |
 | 13 | Teach your factory a new skill | The `ticket-pickup-check` skill: "will a loop take #N, and why not" ([#21](https://github.com/felipearos/fresnel/pull/21)) | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/15#discussioncomment-19797466) |
 | 14 | Turn your quality gate into a workflow | A Qodo workflow labels clean PRs; an approval guard keeps `.github/**` for me | [Comment](https://github.com/qodo-hackathon/software-factory-hackathon/discussions/16#discussioncomment-19843232) |

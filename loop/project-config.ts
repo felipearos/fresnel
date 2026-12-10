@@ -81,6 +81,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, resolve } from "node:path";
 
 import type { IssueType } from "../clerk/plan";
+import { DEFAULT_NEVER_TOUCH, matchesGlob } from "../executor-guard/diff-guard";
 import { CONFIG_RELATIVE_PATH, projectRoot } from "./paths";
 import { currentProjectId } from "./project-id";
 import { DEFAULT_ROLE, ROLES, isRole, roleDescriptor, type Role } from "../roles/roles";
@@ -208,14 +209,6 @@ export interface ProjectConfig {
    */
   plugins?: string[];
   /**
-   * Whether a loop waits for Qodo's review of its pull request
-   * (`review/qodo-review.ts`). Optional in the file and absent means on, so a
-   * project that never names it keeps the wait it always had; `{ "enabled":
-   * false }` makes the tool answer "nothing to wait for" (exit 0), so a prompt
-   * fragment that still runs the step simply proceeds.
-   */
-  qodo: { enabled: boolean };
-  /**
    * Commands the executor's guard (`executor-guard/guard.ts`) refuses on top
    * of its built-in tool knowledge: `refuse` outright, `requireTargets` unless
    * given a narrow file target. Each is a command as typed — `bun run
@@ -231,6 +224,14 @@ export interface ProjectConfig {
    * gate's interval, `windowHours` how far back a candidate flake counts,
    * `autoRevert` whether it may revert a main regression unasked, and `retry`
    * how many failed jobs it may re-run.
+   *
+   * `quarantine` opts the project into test quarantine: `file` is the
+   * repo-relative path of the project's own list of tests whose failures its
+   * fixture reports as expected, and `cap` how many entries that list may hold.
+   * When it is set, the doctor may edit that one file although it lies outside
+   * `fixScope` (`executor-guard/diff-guard.ts`), and its prompt's quarantine
+   * case renders. The harness never reads the file's syntax: the project
+   * states it in its `CI_DOCTOR_QUARANTINE` prompt section.
    *
    * `retry` may only be LOWERED. One rerun per candidate is what distinguishes
    * a flake from a break; a second proves nothing new and spends a CI slot, and
@@ -249,6 +250,7 @@ export interface ProjectConfig {
     testTimeoutCeilingMs?: number;
     hookTimeoutCeilingMs?: number;
     retry?: { perCandidate?: number; perDay?: number };
+    quarantine?: { file: string; cap: number };
   };
   /**
    * The rules a `pr-medic` loop works under: `branches` is the glob list that
@@ -896,7 +898,15 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "qodo"] as const;
+/**
+ * `qodo` switched a loop's wait on Qodo's PR review, which was retired when
+ * Qodo's trial ended. A config written before then may still carry the block,
+ * so it is accepted, whatever it holds, and ignored: refusing it would stop a
+ * project's loops over a setting that no longer does anything (house rule 1).
+ */
+export const RETIRED_QODO_KEY = "qodo";
+
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", RETIRED_QODO_KEY] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1264,17 +1274,6 @@ export function validateProjectConfig(raw: unknown): string[] {
     }
   }
 
-  if ("qodo" in raw) {
-    if (!isObject(raw.qodo)) {
-      problems.push("'qodo' must be an object like { \"enabled\": false }");
-    } else {
-      for (const key of Object.keys(raw.qodo)) {
-        if (key !== "enabled") problems.push(`unknown key 'qodo.${key}'`);
-      }
-      if (typeof raw.qodo.enabled !== "boolean") problems.push("'qodo.enabled' must be true or false");
-    }
-  }
-
   if ("executorGuard" in raw) {
     const guard = raw.executorGuard;
     if (!isObject(guard)) {
@@ -1494,6 +1493,7 @@ function ciDoctorProblems(block: unknown, loops: unknown): string[] {
     "testTimeoutCeilingMs",
     "hookTimeoutCeilingMs",
     "retry",
+    "quarantine",
   ];
   for (const key of Object.keys(block)) {
     if (!known.includes(key)) problems.push(`unknown key 'ciDoctor.${key}'`);
@@ -1533,6 +1533,50 @@ function ciDoctorProblems(block: unknown, loops: unknown): string[] {
         }
       }
     }
+  }
+  if ("quarantine" in block) problems.push(...quarantineProblems(block.quarantine, block.neverTouch));
+  return problems;
+}
+
+/**
+ * Every problem with `ciDoctor.quarantine`. Both keys are required: a list
+ * with no cap is a quarantine that grows without bound, and a cap with no file
+ * is a policy nothing can apply.
+ */
+function quarantineProblems(value: unknown, neverTouch: unknown): string[] {
+  if (!isObject(value)) return ["'ciDoctor.quarantine' must be an object with 'file' and 'cap'"];
+  const problems: string[] = [];
+  for (const key of Object.keys(value)) {
+    if (key !== "file" && key !== "cap") problems.push(`unknown key 'ciDoctor.quarantine.${key}'`);
+  }
+  if (!("file" in value)) {
+    problems.push("'ciDoctor.quarantine.file' is required");
+  } else {
+    const problem = relativePathProblem(value.file);
+    if (problem) {
+      problems.push(`'ciDoctor.quarantine.file' ${problem}`);
+    } else if (normalize(value.file as string) !== value.file || (value.file as string).endsWith("/")) {
+      // The diff guard compares it to a diff's paths byte for byte, and git
+      // never writes `./`, `..` or a doubled slash into one.
+      problems.push(`'ciDoctor.quarantine.file' must be written the way git names it (no './', '..', '//' or trailing '/'); got ${JSON.stringify(value.file)}`);
+    } else if (/[*?[\]{}]/.test(value.file as string)) {
+      // One file, compared exactly: a glob here would read as a pattern and
+      // match nothing, refusing every quarantine pull request at verify time.
+      problems.push(`'ciDoctor.quarantine.file' names one file, not a glob; got ${JSON.stringify(value.file)}`);
+    } else {
+      // The diff guard refuses `neverTouch` before it reads the quarantine
+      // exception, so a list inside it could never be edited: every
+      // quarantine pull request would be refused, and only at verify time.
+      const fenced = Array.isArray(neverTouch) && neverTouch.every(isText) ? neverTouch : DEFAULT_NEVER_TOUCH;
+      const hit = fenced.find((glob) => matchesGlob(glob, value.file as string));
+      if (hit !== undefined) problems.push(`'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('${hit}'), so the doctor could never edit it`);
+    }
+  }
+  if (!("cap" in value)) {
+    problems.push("'ciDoctor.quarantine.cap' is required");
+  } else {
+    const problem = wholeNumberProblem(value.cap, "ciDoctor.quarantine.cap", 1);
+    if (problem !== null) problems.push(problem);
   }
   return problems;
 }
@@ -3216,8 +3260,10 @@ export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH):
     spelt.learnings === false
       ? false
       : { file: spelt.learnings?.file ?? defaultLearningsFile(spelt.journal.dir) };
+  // The retired key is accepted but never handed on: nothing may read it as live.
+  const { [RETIRED_QODO_KEY]: _retired, ...kept } = raw as Record<string, unknown>;
   return {
-    ...(raw as object),
+    ...kept,
     loops: roster.map((entry) => entry.name),
     roster,
     merge: (raw as { merge?: "loop" | "human" }).merge ?? "loop",
@@ -3227,7 +3273,6 @@ export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH):
       ? { screenshots: resolveScreenshots((raw as { screenshots: Record<string, unknown> }).screenshots) }
       : {}),
     worktreeSetup: resolveWorktreeSetup((raw as { worktreeSetup?: unknown }).worktreeSetup),
-    qodo: { enabled: (raw as { qodo?: { enabled: boolean } }).qodo?.enabled ?? true },
   } as ProjectConfig;
 }
 
@@ -3604,14 +3649,13 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
  * `--set-connector` (`editConnectors`): which tracker the project reads its
  * issues from, which secrets manager injects its environment, whether the
  * Slack and Discord plugins are on (`slack`, `discord`: booleans that add or
- * remove that name in `plugins`), whether a loop waits for Qodo's review
- * (`qodo`, a boolean written as the `qodo` block) and where the verifier
+ * remove that name in `plugins`) and where the verifier
  * learns a deploy landed (`verifierDeploy`, written as `verifier.deploy`). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "discord", "qodo", "verifierDeploy"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "discord", "verifierDeploy"];
 
 /**
  * `config` with `plugin` added to (`on: true`, never twice) or removed from
@@ -3649,8 +3693,6 @@ function switchPlugin(config: Record<string, unknown>, hadPlugins: boolean, plug
  * `slack: false` removes it, and drops a list it leaves empty only when the
  * file had no `plugins` key to begin with, so a hand-written `[]` stays;
  * `discord` does the same for "discord", and both may be set at once.
- * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
- * since absent means on. Either refuses a value that is not a boolean.
  * `verifierDeploy` replaces `verifier.deploy` whole, every other `verifier`
  * key kept; it needs a `verifier` block to write into.
  * Validated as a whole, so a bad block throws with the read's own message.
@@ -3717,15 +3759,6 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
   for (const plugin of ["slack", "discord"] as const) {
     if (plugin in values) next = switchPlugin(next, "plugins" in raw, plugin, values[plugin]);
   }
-  if ("qodo" in values) {
-    if (typeof values.qodo !== "boolean") throw new ProjectConfigError(`'qodo' must be true or false; got ${JSON.stringify(values.qodo)}`);
-    if (values.qodo) {
-      const { qodo: _removed, ...rest } = next;
-      next = rest;
-    } else {
-      next.qodo = { enabled: false };
-    }
-  }
   if ("verifierDeploy" in values) {
     const deploy = values.verifierDeploy;
     if (!isObject(deploy)) throw new ProjectConfigError(`'verifierDeploy' must be an object; got ${JSON.stringify(deploy)}`);
@@ -3759,7 +3792,7 @@ function main(argv: string[]): number {
   const disconnectSentinelMode = mode === "--disconnect-sentinel";
   // Likewise the Settings form's project values and gates.
   const setProject = mode === "--set-project";
-  // And the Connectors page's tracker, secrets, Slack and Qodo edits.
+  // And the Connectors page's tracker, secrets, Slack, Discord and verifier deploy edits.
   const setConnector = mode === "--set-connector";
   // Three questions about one loop, answered from the same roster lookup: which
   // role it holds, which intake gate that role declares, and how long that

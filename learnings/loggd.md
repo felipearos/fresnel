@@ -5,6 +5,15 @@ split.
 
 ## Open: fix these
 
+### Shrink-only ratchets compare against main's tip in Buildkite and red any PR that main has moved past (2026-12-10)
+<!-- learning: ci-shallow-base-ratchet-tip-compare -->
+- **Seen:** PR #4425 (#4322) red 3 times on 2026-12-10 for baseline shrinks it did not contain: build 6117 (book-route-gate-conformance after #4415), 6137 (resolved-book-read-conformance after #4432), 6156 (resolved-book-read-conformance + review-visibility-conformance after #4437/#4431/#4436). In `.buildkite/pipeline.yml:314` the quality step fetches the base with `git fetch --depth=1`, so `ratchetBase()`'s `git merge-base HEAD origin/main` finds no merge-base and falls back to the tip. That brings back PR #1728's problem, which `src/test/ratchet-base.ts` was written to fix.
+- **Workaround:** Read the failing ratchet's file list. If none of the files is in the PR's diff, the red is main moving on, not the diff. Rebase onto origin/main, re-run the ratchet tests and push. This uses a §5.6 round. With several loops shrinking baselines, a PR can spend its whole round budget this way.
+- **Fix:** https://github.com/felipearos/loggd/issues/4446
+- **Change:** In the quality step, fetch the base deeply enough that `git merge-base HEAD origin/<base>` resolves, for example `git fetch --shallow-since` or `--deepen`, or `git fetch --unshallow` of the base ref, so `ratchetBase()` compares against the fork point and not main's tip.
+- **Verify:** On a PR branch cut before a baseline-shrinking commit landed on main, the quality job's ratchet tests (book-route-gate-conformance, resolved-book-read-conformance, review-visibility-conformance) pass without a rebase.
+- **Seen again:** 2026-12-10
+
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
 - **Seen:** PR #4400 dequeued 2026-12-10 09:23Z, Buildkite build 6074 (branch mergify/merge-queue/b9cec41f2a, draft PR #4408): only `migration-apply` failed, with "migrate agent: refused this job (a pull-request build)". The build carried BUILDKITE_PULL_REQUEST set, so the agent's environment hook refused it. Queue builds 6048, 6053 and 6065 the same morning passed that hook, which points to Buildkite creating the build from the draft PR's webhook instead of the branch push.

@@ -35,7 +35,7 @@ import { dirname, join, relative, resolve } from "node:path";
 export const AREAS: readonly { name: string; pattern: RegExp; docs: readonly string[] }[] = [
   { name: "the dashboard", pattern: /^dashboard\//, docs: ["dashboard/README.md"] },
   { name: "the lineup editor", pattern: /^lineup\//, docs: ["lineup/README.md"] },
-  { name: "the README cards' data or look", pattern: /^docs\/images\/(data\.json|render\.ts)$/, docs: ["docs/images/numbers.png", "docs/images/crew.png", "docs/images/coders.png", "docs/images/hours.png", "docs/images/qodo.png"] },
+  { name: "the README cards' data or look", pattern: /^docs\/images\/(data\.json|render\.ts)$/, docs: ["docs/images/numbers.png", "docs/images/crew.png", "docs/images/coders.png", "docs/images/hours.png"] },
   {
     name: "a role",
     pattern: /^(roles\.ts|role-[a-z-]+\.ts|prompts\/|ci-doctor\/|pr-medic\/|sentinel\/|verifier\/|clerk\/|triage\/)/,
@@ -48,7 +48,7 @@ export const AREAS: readonly { name: string; pattern: RegExp; docs: readonly str
   },
   {
     name: "the supervisor",
-    pattern: /^(ralph\.sh|ralph-once\.sh|models\.ts|models\.json|jav\.ts|frontier\/|frontier-gate\.ts|tracker\/|tracker\.ts|secrets\/|plugins\/|plugins\.ts|controls\.ts|usage-[a-z]+\.ts|claude-account\.ts|qodo-review\.ts)/,
+    pattern: /^(ralph\.sh|ralph-once\.sh|models\.ts|models\.json|jav\.ts|frontier\/|frontier-gate\.ts|tracker\/|tracker\.ts|secrets\/|plugins\/|plugins\.ts|controls\.ts|usage-[a-z]+\.ts|claude-account\.ts)/,
     docs: ["docs/operations.md"],
   },
 ];

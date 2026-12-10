@@ -59,15 +59,13 @@ const roots: string[] = [];
 afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
 describe("validating .ralph/config.json", () => {
-  it("takes an optional qodo block, on when absent, and refuses a malformed one", () => {
-    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: false } })).toEqual([]);
-    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: true } })).toEqual([]);
-    expect(parseProjectConfig(JSON.stringify(LOGGD)).qodo).toEqual({ enabled: true });
-    expect(parseProjectConfig(JSON.stringify({ ...LOGGD, qodo: { enabled: false } })).qodo).toEqual({ enabled: false });
-    expect(validateProjectConfig({ ...LOGGD, qodo: false })).toEqual(["'qodo' must be an object like { \"enabled\": false }"]);
-    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: "no" } })).toEqual(["'qodo.enabled' must be true or false"]);
-    expect(validateProjectConfig({ ...LOGGD, qodo: {} })).toEqual(["'qodo.enabled' must be true or false"]);
-    expect(validateProjectConfig({ ...LOGGD, qodo: { enabled: false, wait: 5 } })).toEqual(["unknown key 'qodo.wait'"]);
+  it("accepts a retired qodo block of any shape and ignores it", () => {
+    // Qodo's review wait was retired; a config written before then must still
+    // load (house rule 1), and the block must not reach the parsed config.
+    for (const qodo of [{ enabled: false }, { enabled: true }, false, {}, { enabled: "no", wait: 5 }]) {
+      expect(validateProjectConfig({ ...LOGGD, qodo })).toEqual([]);
+      expect(parseProjectConfig(JSON.stringify({ ...LOGGD, qodo }))).toEqual(parseProjectConfig(JSON.stringify(LOGGD)));
+    }
   });
 
   it("accepts loggd's config as written", () => {
@@ -287,6 +285,43 @@ describe("validating .ralph/config.json", () => {
     expect(validateProjectConfig({ ...DOCTOR, ciDoctor: { autoRevertt: true } })).toContain("unknown key 'ciDoctor.autoRevertt'");
     expect(validateProjectConfig({ ...DOCTOR, ciDoctor: [] })).toContain("'ciDoctor' must be an object of the ci-doctor's rules");
     expect(validateProjectConfig({ ...DOCTOR, ciDoctor: null })).toContain("'ciDoctor' must be an object of the ci-doctor's rules");
+  });
+
+  it("accepts a quarantine list with a file and a cap, and refuses anything less", () => {
+    const quarantine = (value: unknown) => validateProjectConfig({ ...DOCTOR, ciDoctor: { quarantine: value } });
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 3 })).toEqual([]);
+    expect(quarantine("e2e/quarantine.ts")).toContain("'ciDoctor.quarantine' must be an object with 'file' and 'cap'");
+    expect(quarantine({ cap: 3 })).toContain("'ciDoctor.quarantine.file' is required");
+    expect(quarantine({ file: "e2e/quarantine.ts" })).toContain("'ciDoctor.quarantine.cap' is required");
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 0 })).toContain(
+      "'ciDoctor.quarantine.cap' must be a whole number of at least 1; got 0",
+    );
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 2.5 })).toContain(
+      "'ciDoctor.quarantine.cap' must be a whole number of at least 1; got 2.5",
+    );
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 3, max: 4 })).toContain("unknown key 'ciDoctor.quarantine.max'");
+  });
+
+  it("holds the quarantine file to a repo-relative path git would name, outside neverTouch", () => {
+    const file = (path: unknown, neverTouch?: string[]) =>
+      validateProjectConfig({ ...DOCTOR, ciDoctor: { ...(neverTouch ? { neverTouch } : {}), quarantine: { file: path, cap: 3 } } });
+    expect(file("/repo/e2e/quarantine.ts")).toContain("'ciDoctor.quarantine.file' must be relative to the project root");
+    expect(file("../quarantine.ts")).toContain("'ciDoctor.quarantine.file' must stay inside the project");
+    expect(file("")).toContain("'ciDoctor.quarantine.file' must be a non-empty string");
+    expect(file("e2e/my quarantine.ts")).toContain("'ciDoctor.quarantine.file' must not contain whitespace");
+    expect(file("./e2e/quarantine.ts")).toContain(
+      "'ciDoctor.quarantine.file' must be written the way git names it (no './', '..', '//' or trailing '/'); got \"./e2e/quarantine.ts\"",
+    );
+    expect(file("e2e//quarantine.ts")).toHaveLength(1);
+    expect(file("e2e/*.ts")).toContain("'ciDoctor.quarantine.file' names one file, not a glob; got \"e2e/*.ts\"");
+    // The diff guard refuses neverTouch first, so a list there could never be edited.
+    expect(file(".ralph/quarantine.json")).toContain(
+      "'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('.ralph/**'), so the doctor could never edit it",
+    );
+    expect(file("ci/quarantine.json", ["ci/**"])).toContain(
+      "'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('ci/**'), so the doctor could never edit it",
+    );
+    expect(file(".ralph/quarantine.json", ["ci/**"])).toEqual([]);
   });
 
   it("refuses the doctor's block on a roster with no ci-doctor in it", () => {
@@ -813,7 +848,7 @@ describe("the exports ralph.sh evals", () => {
     writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify(LOGGD));
     const ok = spawnSync(bun, [cli, "--json"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
     expect(ok.status).toBe(0);
-    expect(JSON.parse(ok.stdout)).toEqual({ ...LOGGD, learnings: { file: "learnings/loggd.md" }, roster: LOGGD.loops.map((name) => ({ name, role: "coder" })), tracker: { kind: "github" }, merge: "loop", worktreeSetup: [], qodo: { enabled: true } });
+    expect(JSON.parse(ok.stdout)).toEqual({ ...LOGGD, learnings: { file: "learnings/loggd.md" }, roster: LOGGD.loops.map((name) => ({ name, role: "coder" })), tracker: { kind: "github" }, merge: "loop", worktreeSetup: [] });
 
     writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify({ ...LOGGD, loops: ["nova", "vera"] }));
     const own = spawnSync(bun, [cli, "--json"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
@@ -1435,18 +1470,6 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(JSON.parse(editConnectors(loggdText, { slack: false, discord: false }))).toEqual(LOGGD);
   });
 
-  it("editConnectors switches Qodo's review wait off with a block and on by removing it", () => {
-    const off = editConnectors(loggdText, { qodo: false });
-    expect(JSON.parse(off)).toEqual({ ...LOGGD, qodo: { enabled: false } });
-    expect(parseProjectConfig(off).qodo).toEqual({ enabled: false });
-    const on = editConnectors(off, { qodo: true });
-    expect(JSON.parse(on)).toEqual(LOGGD);
-    expect(parseProjectConfig(on).qodo).toEqual({ enabled: true });
-    // Combined with another key, validated as a whole.
-    const both = JSON.parse(editConnectors(loggdText, { slack: true, qodo: false, secrets: { runner: "none" } }));
-    expect(both).toMatchObject({ plugins: ["slack"], qodo: { enabled: false }, secrets: { runner: "none" } });
-  });
-
   it("editConnectors replaces the verifier's deploy source whole, keeping its other keys", () => {
     const edited = JSON.parse(editConnectors(watchedText, { verifierDeploy: { source: "netlify", site: "acme-web" } }));
     expect(edited.verifier).toEqual({ ...WATCHED.verifier, deploy: { source: "netlify", site: "acme-web" } });
@@ -1464,16 +1487,16 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     );
   });
 
-  it("editConnectors refuses a slack, discord or qodo value that is not a boolean", () => {
+  it("editConnectors refuses a slack or discord value that is not a boolean", () => {
     expect(() => editConnectors(loggdText, { slack: "yes" })).toThrow(`'slack' must be true or false; got "yes"`);
     expect(() => editConnectors(loggdText, { discord: 1 })).toThrow("'discord' must be true or false; got 1");
-    expect(() => editConnectors(loggdText, { qodo: null })).toThrow("'qodo' must be true or false; got null");
-    expect(() => editConnectors(loggdText, { qodo: { enabled: false } })).toThrow("'qodo' must be true or false");
   });
 
   it("editConnectors refuses an unknown key, an empty edit, a non-object and a bad block in the read's words", () => {
-    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, discord, qodo, verifierDeploy; refused 'displayName'");
-    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or discord or qodo or verifierDeploy; got {}");
+    // Qodo's review wait was a connector switch until it was retired.
+    expect(() => editConnectors(loggdText, { qodo: false })).toThrow("refused 'qodo'");
+    expect(() => editConnectors(loggdText, { displayName: "x" })).toThrow("the connector values may only set tracker, secrets, slack, discord, verifierDeploy; refused 'displayName'");
+    expect(() => editConnectors(loggdText, {})).toThrow("the connector values must set tracker or secrets or slack or discord or verifierDeploy; got {}");
     expect(() => editConnectors(loggdText, [])).toThrow("the connector values must be an object");
     expect(() => editConnectors(loggdText, { tracker: { kind: "trello" } })).toThrow(
       "'tracker.kind' must be 'github', 'linear', 'jira' or 'local'; got \"trello\"",
@@ -1493,7 +1516,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     const refused = set(JSON.stringify({ owner: "someone" }), "--at", "base");
     expect(refused.status).toBe(1);
     expect(refused.stdout).toBe("");
-    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, discord, qodo, verifierDeploy; refused 'owner'");
+    expect(refused.stderr).toContain("project-config: the connector values may only set tracker, secrets, slack, discord, verifierDeploy; refused 'owner'");
 
     expect(run(root, "--set-connector", "--role", "triager", "--at", "base").status).toBe(2);
   });

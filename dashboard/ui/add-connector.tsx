@@ -22,7 +22,7 @@
  * the verifier does not read yet opens the PR pointing its deploy source
  * there; its Disconnect, like Vercel's, removes the stored token. GitHub
  * Actions rides on this host's gh login and stores
- * nothing; Qodo is a switch in the project config. Every decision is in
+ * nothing. Every decision is in
  * `add-connector-model.ts`; this file only draws.
  *
  * A token lives in its form's state only, never drawn back into the page
@@ -67,9 +67,6 @@ import {
   chatSettingsFree,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_LOGOUT,
-  QODO_OFF_BODY,
-  QODO_ON_BODY,
-  qodoDisconnectNotice,
   SLACK_OFF_BODY,
   switchesSentinelOff,
   SLACK_ON_BODY,
@@ -889,47 +886,6 @@ function GithubActionsAdd({ detail, onBack, refresh }: { detail: string; onBack:
   );
 }
 
-/** Qodo: a switch in the project config, turned on by a setup PR. */
-function QodoAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => void }) {
-  const propose = useCommand(CONNECTOR_ROUTE);
-  const [notice, setNotice] = useState<SaveNotice | null>(null);
-  const [done, setDone] = useState(false);
-
-  const turnOn = async () => {
-    const result = await propose.send<ProposeProjectResult>(QODO_ON_BODY);
-    if (!result.ok || result.value === null) {
-      if (!result.ok && result.error.kind === "Aborted") return;
-      setNotice({ tone: "bad", text: `The setup PR was not opened: ${result.ok ? "the server answered nothing" : noticeText(result.error)}` });
-      return;
-    }
-    setNotice(configNotice("Qodo", result.value, { stored: false }));
-    if (configSettled(result.value)) setDone(true);
-    onChanged();
-  };
-
-  return (
-    <div className="space-y-4">
-      <FormHead id="qodo" title="Connect Qodo" onBack={onBack} />
-      {notice !== null && <SaveBanner notice={notice} />}
-      {!done && (
-        <>
-          <p className="text-sm">
-            Turn Qodo's review wait on: a setup PR removes <code>qodo.enabled false</code> from <code>.ralph/config.json</code>.
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <DisabledTip why={propose.why} disabled={propose.disabled || propose.pending}>
-              <Button size="sm" disabled={propose.disabled || propose.pending} onClick={turnOn}>
-                {propose.pending ? "Opening…" : "Turn on"}
-              </Button>
-            </DisabledTip>
-            <LocalOnlyNote route={CONNECTOR_ROUTE} />
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
 /** What the inline confirm asks before each Disconnect. */
 const CONFIRM: Record<string, string> = {
   sentry: "Remove the token and switch the sentinel off?",
@@ -943,7 +899,6 @@ const CONFIRM: Record<string, string> = {
   slack: "Open the PR switching Slack off? Its stored settings go once the base branch has it off.",
   discord: "Open the PR switching Discord off? Its stored webhook goes once the base branch has it off.",
   "github-actions": GITHUB_ACTIONS_LOGOUT,
-  qodo: "Open the PR turning Qodo's review wait off?",
   "1password": "Open the PR taking 1Password out of the project config?",
 };
 
@@ -960,7 +915,7 @@ const confirmText = (card: AppCard): string =>
  * a PostHog key the sentinel no longer reads is removed alone, no PR.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
- * Linear or Jira tracker is the credential removed. Doppler, 1Password and Qodo: the
+ * Linear or Jira tracker is the credential removed. Doppler and 1Password: the
  * PR alone, there is no token. Vercel, Netlify and Buildkite: the stored token
  * removed. Slack and Discord: the PR switching it off, keeping the stored
  * settings while it is open; only when the base branch already has it off
@@ -1008,10 +963,6 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     const removed = await remove.send<ConnectorRemoveResult>({ connector });
     onNotice(chatDisconnectNotice(card.name, result, removed.ok ? removed.value : null, removed.ok ? null : noticeText(removed.error)));
   };
-  const qodo = async () => {
-    const out = await remove.send<ProposeProjectResult>(QODO_OFF_BODY, {}, CONNECTOR_ROUTE);
-    onNotice(qodoDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
-  };
   const onePassword = async () => {
     const out = await remove.send<ProposeProjectResult>(onePasswordDisconnectBody(), {}, CONNECTOR_ROUTE);
     onNotice(onePasswordDisconnectNotice(out.ok ? out.value : null, out.ok ? null : noticeText(out.error)));
@@ -1023,7 +974,6 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     else if (card.id === "doppler") await doppler();
     else if (card.id === "vercel" || card.id === "netlify" || card.id === "buildkite") await token(card.id);
     else if (card.id === "slack" || card.id === "discord") await chat(card.id);
-    else if (card.id === "qodo") await qodo();
     else if (card.id === "github-actions") onNotice(GITHUB_ACTIONS_DISCONNECT_NOTICE);
     else if (card.id === "1password") await onePassword();
     setConfirming(false);
@@ -1210,8 +1160,6 @@ export function AddConnectorDialog({
           <DiscordAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "github-actions" ? (
           <GithubActionsAdd detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
-        ) : adding?.id === "qodo" ? (
-          <QodoAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : adding?.id === "1password" ? (
           <OnePasswordAdd onBack={() => setAdding(null)} onChanged={refresh} />
         ) : (

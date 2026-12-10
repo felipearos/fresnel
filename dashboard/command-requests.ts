@@ -778,25 +778,25 @@ const isOnePasswordName = (value: string): boolean =>
 /**
  * The shape of a Connectors edit (`POST /api/settings/connector`, #161), and
  * only the shape: exactly one of `tracker` (null, or a block object),
- * `secrets` (a runner with its own string keys), or the `slack`, `discord`
- * and `qodo` booleans. Whether the block is a valid
+ * `secrets` (a runner with its own string keys), the `slack` and `discord`
+ * booleans, or `verifierDeploy`. Whether the block is a valid
  * tracker is `project-config`'s to say, as a `refused` result in its words.
  */
 export const parseConnectorEdit = (raw: unknown): ConnectorConfigEdit => {
-  if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker', 'secrets', 'slack', 'discord', 'qodo' and 'verifierDeploy'");
+  if (!isObject(raw)) throw invalid("the body must be a JSON object with exactly one of 'tracker', 'secrets', 'slack', 'discord' and 'verifierDeploy'");
   const keys = Object.keys(raw).filter((key) => key !== "from");
-  if (keys.length !== 1 || !["tracker", "secrets", "slack", "discord", "qodo", "verifierDeploy"].includes(keys[0]!)) {
-    throw invalid("send exactly one of 'tracker', 'secrets', 'slack', 'discord', 'qodo' and 'verifierDeploy', and nothing else");
+  if (keys.length !== 1 || !["tracker", "secrets", "slack", "discord", "verifierDeploy"].includes(keys[0]!)) {
+    throw invalid("send exactly one of 'tracker', 'secrets', 'slack', 'discord' and 'verifierDeploy', and nothing else");
   }
   // `from` names the Connector a disconnect means, so a stale card is refused; only a disconnect carries one.
   const from = raw.from;
-  // Slack, Discord and Qodo are a plain on/off: there is no other Connector a stale card could mean.
-  if ("slack" in raw || "discord" in raw || "qodo" in raw) {
-    const key = "slack" in raw ? "slack" : "discord" in raw ? "discord" : "qodo";
+  // Slack and Discord are a plain on/off: there is no other Connector a stale card could mean.
+  if ("slack" in raw || "discord" in raw) {
+    const key = "slack" in raw ? "slack" : "discord";
     const value = raw[key];
     if (typeof value !== "boolean") throw invalid(`'${key}' must be true or false`);
     if (from !== undefined) throw invalid(`'from' does not go with '${key}'`);
-    return key === "slack" ? { slack: value } : key === "discord" ? { discord: value } : { qodo: value };
+    return key === "slack" ? { slack: value } : { discord: value };
   }
   // Only Netlify's card points the verifier at a deploy source; the store
   // proved its token against this site first.

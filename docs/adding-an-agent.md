@@ -86,7 +86,9 @@ consequences worth knowing before you commit to one:
   `ciDoctor.autoRevert: false`. It reads five `CI_DOCTOR_*` sections from the
   project's prompt fragment — without them it has no gate commands, no host
   fence, no job→command map and no known-flake list, so write those with the
-  roster entry.
+  roster entry. A project that keeps a test quarantine list sets
+  `ciDoctor.quarantine` and states the list's entry syntax in a sixth,
+  `CI_DOCTOR_QUARANTINE`.
 - A **clerk** works no repository at all. It lives in a project of its own
   that holds only `.ralph/` — empty `gates` and `requiredChecks`, a `clerk`
   block naming its Slack channel and Jira project, and its `CLERK`,

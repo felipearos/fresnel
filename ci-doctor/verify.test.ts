@@ -126,6 +126,23 @@ describe("verify", () => {
     ]);
   });
 
+  it("lets the project's quarantine file through, and only that file", () => {
+    // The list lives outside the fix scope (it is not a test), and
+    // `ciDoctor.quarantine.file` is what opens exactly that one path.
+    const add = (path: string) =>
+      [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, "@@ -1 +1,2 @@", " head", "+entry", ""].join("\n");
+    const withList = JSON.stringify({ ciDoctor: { quarantine: { file: "e2e/quarantine.ts", cap: 3 } } });
+    const options = { base: "base", revertOf: null, prBody: null };
+    const listed = deps({ git: { "diff base": add("e2e/quarantine.ts") }, files: { "/repo/.ralph/config.json": withList } });
+    expect(verify(listed, "/repo", options)).toEqual([]);
+    const neighbour = deps({ git: { "diff base": add("e2e/quarantine.tsx") }, files: { "/repo/.ralph/config.json": withList } });
+    expect(verify(neighbour, "/repo", options)[0]).toContain("e2e/quarantine.tsx: outside the doctor's fix scope");
+    // Without the block the same file is just outside the scope.
+    expect(verify(deps({ git: { "diff base": add("e2e/quarantine.ts") } }), "/repo", options)[0]).toContain(
+      "e2e/quarantine.ts: outside the doctor's fix scope",
+    );
+  });
+
   it("takes the timeout evidence from the PR body", () => {
     const raise = [
       "diff --git a/src/a.test.ts b/src/a.test.ts",
