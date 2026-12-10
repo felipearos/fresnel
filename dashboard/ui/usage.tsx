@@ -33,6 +33,7 @@ import { Loading, SkeletonTable } from "./loading";
 import { matchesQuery, paginate } from "./pager-model";
 import { FacetSelect, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 export { compactTokens, usd } from "./usage-format";
 
@@ -135,16 +136,21 @@ function LimitMeter({ window }: { window: LimitWindow }) {
           <div className={cn("h-full rounded-full", TONE_FILL[window.tone])} style={{ width: `${window.percent}%` }} />
         )}
         {window.expectedPercent !== null && (
-          <div
-            className="absolute -top-0.5 h-2.5 w-0.5 rounded-full bg-foreground/80"
-            style={{ left: `calc(${window.expectedPercent}% - 1px)` }}
-            title={`At an even pace it would be at ${Math.round(window.expectedPercent)}% by now`}
-          />
+          <Tip content={`At an even pace it would be at ${Math.round(window.expectedPercent)}% by now`}>
+            <div
+              className="absolute -top-0.5 h-2.5 w-0.5 rounded-full bg-foreground/80"
+              style={{ left: `calc(${window.expectedPercent}% - 1px)` }}
+            />
+          </Tip>
         )}
       </div>
       {(window.reset !== null || window.pace !== null) && (
         <p className="text-xs text-muted-foreground">
-          {window.reset !== null && <span title={window.resetsAt === null ? undefined : tf.stamp(window.resetsAt)}>{window.reset}</span>}
+          {window.reset !== null && (
+            <Tip content={window.resetsAt === null ? undefined : tf.stamp(window.resetsAt)}>
+              <span>{window.reset}</span>
+            </Tip>
+          )}
           {window.reset !== null && window.pace !== null && " · "}
           {window.pace !== null && <span className={TONE_TEXT[window.paceTone]}>{window.pace}</span>}
         </p>
@@ -163,13 +169,20 @@ function LimitSource({ row, nowMs }: { row: LimitRow; nowMs: number }) {
       <>
         {source.account}
         {source.account !== null && source.updatedAt !== null && " · "}
-        {source.updatedAt !== null && <span title={tf.stamp(source.updatedAt)}>updated {ago(source.updatedAt, nowMs)}</span>}
+        {source.updatedAt !== null && (
+          <Tip content={tf.stamp(source.updatedAt)}>
+            <span>updated {ago(source.updatedAt, nowMs)}</span>
+          </Tip>
+        )}
       </>
     );
   }
   return (
     <>
-      <span title={tf.stamp(source.at)}>Reported {ago(source.at, nowMs)}</span> by <span className="font-mono">{source.loop}</span>
+      <Tip content={tf.stamp(source.at)}>
+        <span>Reported {ago(source.at, nowMs)}</span>
+      </Tip>{" "}
+      by <span className="font-mono">{source.loop}</span>
       {source.project !== null && (
         <>
           {" "}
@@ -263,7 +276,9 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
         {usagebar !== undefined && (
           <CardAction className="text-xs text-muted-foreground">
             {usagebar.state === "read" ? (
-              <span title={tf.stamp(usagebar.readAt)}>UsageBar · read {ago(usagebar.readAt, nowMs)}</span>
+              <Tip content={tf.stamp(usagebar.readAt)}>
+                <span>UsageBar · read {ago(usagebar.readAt, nowMs)}</span>
+              </Tip>
             ) : usagebar.state === "reading" ? (
               "Reading UsageBar…"
             ) : (
@@ -318,9 +333,9 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
 function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | null }) {
   if (task.issue === null) {
     return (
-      <span className="text-muted-foreground" title="No ledger label names the issue these runs worked on">
-        No issue
-      </span>
+      <Tip content="No ledger label names the issue these runs worked on">
+        <span className="text-muted-foreground">No issue</span>
+      </Tip>
     );
   }
   return (
@@ -352,20 +367,21 @@ function StageSplit({ task, colors }: { task: TaskCostView; colors: Map<string, 
   const total = task.stages.reduce((sum, stage) => sum + Math.max(0, stage.costUsd), 0);
   if (task.stages.length === 0 || total <= 0) return <span className="text-xs text-muted-foreground">—</span>;
   return (
-    <span
-      className="flex h-1.5 w-28 overflow-hidden rounded-full bg-muted"
-      role="img"
-      aria-label={task.stages.map((stage) => `${stage.stage} ${usd(stage.costUsd)}`).join(", ")}
-      title={task.stages.map((stage) => `${stage.stage} ${usd(stage.costUsd)}`).join("\n")}
-    >
-      {task.stages.map((stage) => (
-        <span
-          key={stage.stage}
-          className="h-full"
-          style={{ width: `${(Math.max(0, stage.costUsd) / total) * 100}%`, backgroundColor: colors.get(stage.stage) }}
-        />
-      ))}
-    </span>
+    <Tip content={task.stages.map((stage) => `${stage.stage} ${usd(stage.costUsd)}`).join("\n")}>
+      <span
+        className="flex h-1.5 w-28 overflow-hidden rounded-full bg-muted"
+        role="img"
+        aria-label={task.stages.map((stage) => `${stage.stage} ${usd(stage.costUsd)}`).join(", ")}
+      >
+        {task.stages.map((stage) => (
+          <span
+            key={stage.stage}
+            className="h-full"
+            style={{ width: `${(Math.max(0, stage.costUsd) / total) * 100}%`, backgroundColor: colors.get(stage.stage) }}
+          />
+        ))}
+      </span>
+    </Tip>
   );
 }
 
@@ -472,13 +488,11 @@ function TaskTable({
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-2">
                     {task.unreported && (
-                      <Badge
-                        variant="outline"
-                        className="px-1.5 py-0 text-[10px] font-normal text-status-info"
-                        title="An iteration of this task has not reported its cost yet: it is still running, or ended without a final report."
-                      >
-                        pending
-                      </Badge>
+                      <Tip content="An iteration of this task has not reported its cost yet: it is still running, or ended without a final report.">
+                        <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal text-status-info">
+                          pending
+                        </Badge>
+                      </Tip>
                     )}
                     <span className="font-medium tabular-nums">{usd(task.costUsd)}</span>
                   </div>
@@ -491,21 +505,23 @@ function TaskTable({
                     {task.unpricedTokens === 0 ? (
                       <span className="text-muted-foreground">—</span>
                     ) : (
-                      <span
-                        title={task.models
+                      <Tip
+                        content={task.models
                           .filter((model) => model.costUsd === null)
                           .map((model) => `${model.model}: ${tokenCount.format(totalTokens(model))} tokens`)
                           .join("\n")}
                       >
-                        {compactTokens(task.unpricedTokens)}
-                      </span>
+                        <span>{compactTokens(task.unpricedTokens)}</span>
+                      </Tip>
                     )}
                   </TableCell>
                 )}
                 <TableCell className="text-right tabular-nums">{task.iterations}</TableCell>
-                <TableCell className="pr-5 text-right text-xs text-muted-foreground" title={tf.stamp(task.lastAt)}>
-                  {ago(task.lastAt, nowMs)}
-                </TableCell>
+                <Tip content={tf.stamp(task.lastAt)}>
+                  <TableCell className="pr-5 text-right text-xs text-muted-foreground">
+                    {ago(task.lastAt, nowMs)}
+                  </TableCell>
+                </Tip>
               </TableRow>
             ))}
           </TableBody>
@@ -547,9 +563,9 @@ function ModelTable({ models }: { models: ModelSpendView[] }) {
               <TableCell className="pl-5 font-mono text-xs">{model.model}</TableCell>
               <TableCell className="text-right tabular-nums">
                 {model.costUsd === null ? (
-                  <span className="text-xs text-muted-foreground" title="This harness reports tokens but no cost">
-                    not reported
-                  </span>
+                  <Tip content="This harness reports tokens but no cost">
+                    <span className="text-xs text-muted-foreground">not reported</span>
+                  </Tip>
                 ) : (
                   usd(model.costUsd)
                 )}

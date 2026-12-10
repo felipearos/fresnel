@@ -11,6 +11,7 @@ import { ProviderMark, providerColor, Segmented } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
 import { compactTokens, usd } from "./usage-format";
 import { calendarDay } from "./time-format";
+import { Tip, TipCard } from "./tip";
 import { providerBrand } from "./usagebar-brand";
 
 /*
@@ -66,35 +67,34 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
             const values = valuesOf(day);
             const total = values.reduce((sum, value) => sum + value, 0);
             return (
-              <Tooltip key={day.date}>
-                <TooltipTrigger asChild>
-                  <div className="relative flex h-full min-w-0 flex-1 flex-col-reverse hover:bg-muted/60">
-                    {providers.map((provider, index) => {
-                      const value = values[index] ?? 0;
-                      if (value <= 0) return null;
-                      return (
-                        <div
-                          key={provider}
-                          className="w-full"
-                          style={{ height: `${(value / top) * 100}%`, backgroundColor: providerColor(provider) }}
-                        />
-                      );
-                    })}
-                  </div>
-                </TooltipTrigger>
-                <TooltipContent className="flex-col items-start gap-0.5">
-                  <span className="font-medium">
-                    {dayText(day.date)} · {tick(total)}
-                  </span>
-                  {providers.map((provider, index) =>
-                    (values[index] ?? 0) > 0 ? (
-                      <span key={provider} className="tabular-nums">
-                        {providerBrand(provider).name} {tick(values[index] ?? 0)}
-                      </span>
-                    ) : null,
-                  )}
-                </TooltipContent>
-              </Tooltip>
+              <Tip
+                key={day.date}
+                card
+                content={
+                  <TipCard
+                    eyebrow={dayText(day.date)}
+                    title={tick(total)}
+                    rows={providers.flatMap((provider, index) =>
+                      (values[index] ?? 0) > 0 ? [[providerBrand(provider).name, tick(values[index] ?? 0)] as const] : [],
+                    )}
+                    className="w-56"
+                  />
+                }
+              >
+                <div className="relative flex h-full min-w-0 flex-1 flex-col-reverse hover:bg-muted/60">
+                  {providers.map((provider, index) => {
+                    const value = values[index] ?? 0;
+                    if (value <= 0) return null;
+                    return (
+                      <div
+                        key={provider}
+                        className="w-full"
+                        style={{ height: `${(value / top) * 100}%`, backgroundColor: providerColor(provider) }}
+                      />
+                    );
+                  })}
+                </div>
+              </Tip>
             );
           })}
         </div>
@@ -245,10 +245,12 @@ export function SpendPanel({
             <dt className="order-2">input from cache</dt>
             <dd className="font-medium text-foreground tabular-nums">{pct(observed > 0 ? ov.cacheRead / observed : 0)}</dd>
           </div>
-          <div className="flex gap-1" title={`${compactTokens(ov.cacheWrite)} cache writes`}>
-            <dt className="order-2">uncached input</dt>
-            <dd className="font-medium text-foreground tabular-nums">{compactTokens(ov.input)}</dd>
-          </div>
+          <Tip content={`${compactTokens(ov.cacheWrite)} cache writes`}>
+            <div className="flex gap-1">
+              <dt className="order-2">uncached input</dt>
+              <dd className="font-medium text-foreground tabular-nums">{compactTokens(ov.input)}</dd>
+            </div>
+          </Tip>
           <div className="flex gap-1">
             <dt className="order-2">output</dt>
             <dd className="font-medium text-foreground tabular-nums">{compactTokens(ov.output)}</dd>
@@ -286,9 +288,9 @@ export function ModelBreakdown({ ov }: { ov: SpendOverview }) {
                 </TableCell>
                 <TableCell>
                   {model.costUsd === null ? (
-                    <span className="text-xs text-muted-foreground" title="No cost was reported for this model">
-                      not reported
-                    </span>
+                    <Tip content="No cost was reported for this model">
+                      <span className="text-xs text-muted-foreground">not reported</span>
+                    </Tip>
                   ) : (
                     <ShareBar value={model.costUsd} top={top} color={providerColor(model.provider)} />
                   )}

@@ -98,6 +98,7 @@ import {
   RoleBadge,
   ageOf,
 } from "./shell-parts";
+import { DisabledTip, Tip } from "./tip";
 
 // The lineup editor is its own chunk, fetched when first shown (#119):
 // a static import of `./lineup` would pull it into the entry. While it loads,
@@ -181,23 +182,23 @@ function Gates({
       {PHASE_NAMES.map((phase) => {
         const gate = gates.find((armed) => armed.phase === phase);
         return (
-          <button
-            key={phase}
-            type="button"
-            aria-pressed={gate !== undefined}
-            disabled={busy}
-            title={gate ? (gate.why ?? `asking since ${tf.stamp(gate.since)}`) : `Ask before ${phase}`}
-            onClick={() => (gate ? onDisarm(phase) : onArm(phase))}
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
-              gate
-                ? "border-status-warn/45 bg-status-warn/15 text-status-warn"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            {gate && <Check className="size-3" aria-hidden />}
-            {phase}
-          </button>
+          <Tip key={phase} content={gate ? (gate.why ?? `asking since ${tf.stamp(gate.since)}`) : `Ask before ${phase}`}>
+            <button
+              type="button"
+              aria-pressed={gate !== undefined}
+              disabled={busy}
+              onClick={() => (gate ? onDisarm(phase) : onArm(phase))}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+                gate
+                  ? "border-status-warn/45 bg-status-warn/15 text-status-warn"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {gate && <Check className="size-3" aria-hidden />}
+              {phase}
+            </button>
+          </Tip>
         );
       })}
     </div>
@@ -208,9 +209,9 @@ function Gates({
 function Age({ iso }: { iso: string }) {
   const tf = useTimeFormat();
   return (
-    <span className="text-muted-foreground tabular-nums" title={tf.stamp(iso)}>
-      {ageOf(iso, Date.now())}
-    </span>
+    <Tip content={tf.stamp(iso)}>
+      <span className="text-muted-foreground tabular-nums">{ageOf(iso, Date.now())}</span>
+    </Tip>
   );
 }
 
@@ -530,15 +531,19 @@ function ConfirmDialog({
         <p className="mb-1.5 text-xs font-medium">What stays in the worktree</p>
         {worktree}
       </div>
-      <Input
-        aria-label="Reason"
-        placeholder="Reason (optional, kept with the record)"
-        value={why}
-        maxLength={300}
-        disabled={busy}
-        title={lockTitle}
-        onChange={(event) => onWhy(event.target.value)}
-      />
+      {/* A disabled field takes no hover: the lock's reason hangs on a wrapper that keeps the field's full width. */}
+      <Tip content={busy ? lockTitle : undefined}>
+        <div>
+          <Input
+            aria-label="Reason"
+            placeholder="Reason (optional, kept with the record)"
+            value={why}
+            maxLength={300}
+            disabled={busy}
+            onChange={(event) => onWhy(event.target.value)}
+          />
+        </div>
+      </Tip>
       {copy.details && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">Technical details</summary>
@@ -552,10 +557,12 @@ function ConfirmDialog({
       <Button variant="outline" onClick={onCancel}>
         Cancel
       </Button>
-      <Button variant="destructive" disabled={busy} title={lockTitle} onClick={() => onConfirm(confirm)}>
-        {copy.icon}
-        {copy.confirm}
-      </Button>
+      <DisabledTip why={lockTitle} disabled={busy}>
+        <Button variant="destructive" disabled={busy} onClick={() => onConfirm(confirm)}>
+          {copy.icon}
+          {copy.confirm}
+        </Button>
+      </DisabledTip>
     </>
   );
   // The states gallery draws a seeded confirmation in place: a dozen open
@@ -649,7 +656,7 @@ function SplitButton({
   variant,
   size = "sm",
   disabled,
-  title,
+  why,
   onClick,
   moreLabel,
   children,
@@ -659,35 +666,37 @@ function SplitButton({
   variant: "outline" | "destructive" | "default";
   size?: "sm" | "xs";
   disabled: boolean;
-  title: string | undefined;
+  /** Why it is disabled, on hover over either half. */
+  why: string | undefined;
   onClick: () => void;
   moreLabel: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="inline-flex">
-      <Button size={size} variant={variant} className="rounded-r-none" disabled={disabled} title={title} onClick={onClick}>
-        {icon}
-        {label}
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size={size === "xs" ? "icon-xs" : "icon-sm"}
-            variant={variant}
-            className={cn(size === "xs" ? "w-6 rounded-l-none" : "w-7 rounded-l-none", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
-            disabled={disabled}
-            title={title}
-            aria-label={moreLabel}
-          >
-            <ChevronDown className="size-3.5" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
-          {children}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    <DisabledTip why={why} disabled={disabled}>
+      <div className="inline-flex">
+        <Button size={size} variant={variant} className="rounded-r-none" disabled={disabled} onClick={onClick}>
+          {icon}
+          {label}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size={size === "xs" ? "icon-xs" : "icon-sm"}
+              variant={variant}
+              className={cn(size === "xs" ? "w-6 rounded-l-none" : "w-7 rounded-l-none", variant === "outline" ? "border-l-0" : "border-l border-l-black/15")}
+              disabled={disabled}
+              aria-label={moreLabel}
+            >
+              <ChevronDown className="size-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            {children}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </DisabledTip>
   );
 }
 
@@ -981,16 +990,20 @@ export function Controls({
         ) : children}
         <div className={cn("ml-auto flex flex-wrap items-center justify-end gap-2", contextMenu && "hidden")}>
           {!contextMenu && canStart && !canRetry && (
-            <Button size="sm" disabled={busy} title={lockTitle} onClick={() => void send("start")}>
-              <Play className="size-3.5 fill-current" />
-              {label("start")}
-            </Button>
+            <DisabledTip why={lockTitle} disabled={busy}>
+              <Button size="sm" disabled={busy} onClick={() => void send("start")}>
+                <Play className="size-3.5 fill-current" />
+                {label("start")}
+              </Button>
+            </DisabledTip>
           )}
           {!contextMenu && canResume && (
-            <Button size="sm" disabled={busy} title={lockTitle} onClick={() => void send("resume")}>
-              <Play className="size-3.5 fill-current" />
-              {label("resume")}
-            </Button>
+            <DisabledTip why={lockTitle} disabled={busy}>
+              <Button size="sm" disabled={busy} onClick={() => void send("resume")}>
+                <Play className="size-3.5 fill-current" />
+                {label("resume")}
+              </Button>
+            </DisabledTip>
           )}
           {!contextMenu && canPause && (phases ? (
             <SplitButton
@@ -998,7 +1011,7 @@ export function Controls({
               icon={<Pause className="size-3.5 fill-current" />}
               variant="outline"
               disabled={busy}
-              title={lockTitle}
+              why={lockTitle}
               onClick={() => void send("pause")}
               moreLabel="More pause options"
             >
@@ -1006,10 +1019,12 @@ export function Controls({
               <DropdownMenuItem disabled={busy} onSelect={() => void send("pause", scoped("phase"))}>After this phase</DropdownMenuItem>
             </SplitButton>
           ) : (
-            <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("pause")}>
-              <Pause className="size-3.5 fill-current" />
-              {label("pause")}
-            </Button>
+            <DisabledTip why={lockTitle} disabled={busy}>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("pause")}>
+                <Pause className="size-3.5 fill-current" />
+                {label("pause")}
+              </Button>
+            </DisabledTip>
           ))}
           {!contextMenu && canStop && (
             <SplitButton
@@ -1018,7 +1033,7 @@ export function Controls({
               icon={<CircleStop className="size-3.5" />}
               variant="destructive"
               disabled={busy}
-              title={lockTitle}
+              why={lockTitle}
               onClick={() => open({ kind: "stop", scope: "iteration" })}
               moreLabel="More stop options"
             >
@@ -1125,10 +1140,12 @@ export function Controls({
           hint="The orchestrator reads the lineup only when the loop starts."
           actions={
             canRestart && (
-              <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => open({ kind: "restart" })}>
-                <RotateCcw className="size-3.5" />
-                Restart now…
-              </Button>
+              <DisabledTip why={lockTitle} disabled={busy}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => open({ kind: "restart" })}>
+                  <RotateCcw className="size-3.5" />
+                  Restart now…
+                </Button>
+              </DisabledTip>
             )
           }
         >
@@ -1154,14 +1171,18 @@ export function Controls({
           hint="Retry & start clears the failure and runs the loop again. Start without retry starts it over the recorded failure."
           actions={
             <>
-              <Button size="sm" variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("start")}>
-                <Play className="size-3.5" />
-                Start without retry
-              </Button>
-              <Button size="sm" disabled={busy} title={lockTitle} onClick={retryAndStart}>
-                <RotateCw className="size-3.5" />
-                {pending?.action === "retry" || pending?.action === "start" ? "Retry & start…" : "Retry & start"}
-              </Button>
+              <DisabledTip why={lockTitle} disabled={busy}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("start")}>
+                  <Play className="size-3.5" />
+                  Start without retry
+                </Button>
+              </DisabledTip>
+              <DisabledTip why={lockTitle} disabled={busy}>
+                <Button size="sm" disabled={busy} onClick={retryAndStart}>
+                  <RotateCw className="size-3.5" />
+                  {pending?.action === "retry" || pending?.action === "start" ? "Retry & start…" : "Retry & start"}
+                </Button>
+              </DisabledTip>
             </>
           }
         >
@@ -1190,21 +1211,24 @@ export function Controls({
           actions={
             // Stacked, primary first: two long labels side by side would squeeze the worktree report.
             <div className="flex flex-col items-stretch gap-2">
-              <Button size="sm" disabled={busy} title={lockTitle} onClick={() => void send("resume-work")}>
-                <Play className="size-3.5 fill-current" />
-                {label("resume-work")}
-              </Button>
-              {ticket !== null && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  title={lockTitle}
-                  onClick={() => open({ kind: "claim", action: "release", issue: ticket })}
-                >
-                  <Undo2 className="size-3.5" />
-                  Give #{ticket} back…
+              <DisabledTip why={lockTitle} disabled={busy}>
+                <Button size="sm" disabled={busy} onClick={() => void send("resume-work")}>
+                  <Play className="size-3.5 fill-current" />
+                  {label("resume-work")}
                 </Button>
+              </DisabledTip>
+              {ticket !== null && (
+                <DisabledTip why={lockTitle} disabled={busy}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => open({ kind: "claim", action: "release", issue: ticket })}
+                  >
+                    <Undo2 className="size-3.5" />
+                    Give #{ticket} back…
+                  </Button>
+                </DisabledTip>
               )}
             </div>
           }
@@ -1240,16 +1264,17 @@ export function Controls({
                     {action === "abandon" ? "lease ran out" : "held by this stopped run"} · {expiry(claim, tf)}
                   </span>
                 </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  title={lockTitle}
-                  onClick={() => open({ kind: "claim", action, issue: claim.issue })}
-                >
-                  <Undo2 className="size-3.5" />
-                  Give back…
-                </Button>
+                <DisabledTip why={lockTitle} disabled={busy}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => open({ kind: "claim", action, issue: claim.issue })}
+                  >
+                    <Undo2 className="size-3.5" />
+                    Give back…
+                  </Button>
+                </DisabledTip>
               </li>
             ))}
           </ul>
@@ -1292,23 +1317,29 @@ export function Controls({
           actions={
             <>
               {retryable && (
-                <Button size={holdSize} variant="outline" disabled={busy} title={lockTitle} onClick={() => void send("retry-phase")}>
-                  <RotateCw className="size-3.5" />
-                  {pending?.action === "retry-phase" ? `Redo ${retryable}…` : `Redo ${retryable}`}
-                </Button>
+                <DisabledTip why={lockTitle} disabled={busy}>
+                  <Button size={holdSize} variant="outline" disabled={busy} onClick={() => void send("retry-phase")}>
+                    <RotateCw className="size-3.5" />
+                    {pending?.action === "retry-phase" ? `Redo ${retryable}…` : `Redo ${retryable}`}
+                  </Button>
+                </DisabledTip>
               )}
               {canResume && (
-                <Button size={holdSize} disabled={busy} title={lockTitle} onClick={() => void send("resume")}>
-                  <Play className="size-3.5 fill-current" />
-                  {label("resume")}
-                </Button>
+                <DisabledTip why={lockTitle} disabled={busy}>
+                  <Button size={holdSize} disabled={busy} onClick={() => void send("resume")}>
+                    <Play className="size-3.5 fill-current" />
+                    {label("resume")}
+                  </Button>
+                </DisabledTip>
               )}
               {canDecide && (
                 <>
-                  <Button size={holdSize} variant="outline" className={TONE_TEXT.bad} disabled={busy} title={lockTitle} onClick={() => void send("deny")}>
-                    <CircleStop className="size-3.5" />
-                    {label("deny")}
-                  </Button>
+                  <DisabledTip why={lockTitle} disabled={busy}>
+                    <Button size={holdSize} variant="outline" className={TONE_TEXT.bad} disabled={busy} onClick={() => void send("deny")}>
+                      <CircleStop className="size-3.5" />
+                      {label("deny")}
+                    </Button>
+                  </DisabledTip>
                   {stopAsking ? (
                     <SplitButton
                       label={label("approve")}
@@ -1316,7 +1347,7 @@ export function Controls({
                       variant="default"
                       size={holdSize}
                       disabled={busy}
-                      title={lockTitle}
+                      why={lockTitle}
                       onClick={() => void send("approve")}
                       moreLabel="More ways to continue"
                     >
@@ -1326,10 +1357,12 @@ export function Controls({
                       </DropdownMenuItem>
                     </SplitButton>
                   ) : (
-                    <Button size={holdSize} disabled={busy} title={lockTitle} onClick={() => void send("approve")}>
-                      <Check className="size-3.5" />
-                      {label("approve")}
-                    </Button>
+                    <DisabledTip why={lockTitle} disabled={busy}>
+                      <Button size={holdSize} disabled={busy} onClick={() => void send("approve")}>
+                        <Check className="size-3.5" />
+                        {label("approve")}
+                      </Button>
+                    </DisabledTip>
                   )}
                 </>
               )}

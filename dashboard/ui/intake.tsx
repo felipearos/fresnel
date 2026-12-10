@@ -376,7 +376,11 @@ const byInstant =
     instantMs(a.original[field]) - instantMs(b.original[field]);
 
 /** The column's header, saying which clock it reads on hover. */
-const chileHeader = (text: string) => () => <span title={CHILE_TIME_LABEL}>{text}</span>;
+const chileHeader = (text: string) => () => (
+  <Tip content={CHILE_TIME_LABEL}>
+    <span>{text}</span>
+  </Tip>
+);
 
 const TICKET_COLUMNS: ColumnDef<IntakeTicketView>[] = [
   {

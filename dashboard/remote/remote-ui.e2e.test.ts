@@ -17,7 +17,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
 import type { JavView, ProjectPromptsView, ProjectSettingsView } from "../contracts";
 import { SNAPSHOT_SCHEMA } from "../contracts";
@@ -86,6 +86,21 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 const banner = (page: Page) => page.locator("[data-bridge-banner]");
+
+/**
+ * A disabled control's reason: it hangs on the focusable wrapper `DisabledTip`
+ * puts around the control, and shows as a tooltip when that wrapper takes focus.
+ */
+async function reasonOf(page: Page, control: Locator): Promise<string> {
+  const wrapper = control.locator("xpath=ancestor::span[@tabindex='0'][1]");
+  await wrapper.focus();
+  const tip = page.getByRole("tooltip");
+  await tip.waitFor({ state: "attached" });
+  const text = (await tip.textContent()) ?? "";
+  await wrapper.blur();
+  await tip.waitFor({ state: "detached" });
+  return text;
+}
 
 describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed snapshot", () => {
   beforeAll(async () => {
@@ -203,14 +218,14 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     for (const name of ["Pause", "More pause options", "Stop…", "More stop options"]) {
       const button = page.getByRole("button", { name, exact: true });
       await expect.poll(() => button.isDisabled(), { message: name }).toBe(true);
-      expect(await button.getAttribute("title"), name).toBe(KILL_SWITCH);
+      expect(await reasonOf(page, button), name).toBe(KILL_SWITCH);
     }
 
     await page.goto(`${origin}/p/preview/notifications`);
     const markRead = page.getByRole("button", { name: "Mark read" }).first();
     await markRead.waitFor();
     expect(await markRead.isDisabled()).toBe(true);
-    expect(await markRead.getAttribute("title")).toBe(KILL_SWITCH);
+    expect(await reasonOf(page, markRead)).toBe(KILL_SWITCH);
     await page.context().close();
   });
 

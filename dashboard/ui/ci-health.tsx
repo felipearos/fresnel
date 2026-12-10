@@ -40,6 +40,7 @@ import { Loading, SkeletonLines, SkeletonRows } from "./loading";
 import { matchesQuery, paginate } from "./pager-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 import { useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 const TONE_TEXT = {
   good: "text-status-good",
@@ -56,13 +57,13 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
   </div>
 );
 
-/** A timestamp in the global Time zone setting, with the raw instant in the title. */
+/** A timestamp in the global Time zone setting, with the raw instant on hover. */
 function When({ at }: { at: string }) {
   const tf = useTimeFormat();
   return (
-    <span title={at} className="tabular-nums">
-      {tf.stamp(at)}
-    </span>
+    <Tip content={at}>
+      <span className="tabular-nums">{tf.stamp(at)}</span>
+    </Tip>
   );
 }
 
@@ -83,12 +84,9 @@ function Strip({ tiles }: { tiles: CiStripTile[] }) {
         <div key={tile.key} className={cn("min-w-0 rounded-lg border p-3", TONE_FRAME[tile.tone])}>
           <p className="text-xs font-medium text-muted-foreground">{tile.label}</p>
           <p className="mt-1 flex items-baseline gap-1.5">
-            <span
-              className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[tile.tone])}
-              title={tile.title ?? undefined}
-            >
-              {tile.value}
-            </span>
+            <Tip content={tile.title}>
+              <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[tile.tone])}>{tile.value}</span>
+            </Tip>
             {tile.unit !== null && <span className="text-xs text-muted-foreground">{tile.unit}</span>}
           </p>
           <p className="mt-1 truncate text-xs text-muted-foreground" title={tile.detail}>
@@ -183,18 +181,19 @@ function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null
             const cost = costParts(entry);
             return (
               <TableRow key={entry.key}>
-                <TableCell
-                  className={cn(
-                    "max-w-[24rem]",
-                    caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
-                  )}
-                  title={entry.subject}
-                >
-                  <p className="truncate text-sm font-medium">{test.name}</p>
-                  {test.path !== null && (
-                    <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>
-                  )}
-                </TableCell>
+                <Tip content={entry.subject}>
+                  <TableCell
+                    className={cn(
+                      "max-w-[24rem]",
+                      caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
+                    )}
+                  >
+                    <p className="truncate text-sm font-medium">{test.name}</p>
+                    {test.path !== null && (
+                      <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>
+                    )}
+                  </TableCell>
+                </Tip>
                 <TableCell>
                   <Badge
                     variant="outline"
@@ -423,14 +422,16 @@ const Wait = ({
   return (
     <div className="min-w-0 space-y-1">
       <p className="text-xs text-muted-foreground">{title}</p>
-      <p className="flex items-baseline gap-1.5" title={cell.title}>
-        {cell.figure !== null && (
-          <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[waitTone(day.minutes)])}>
-            {cell.figure}
-          </span>
-        )}
-        <span className="text-xs text-muted-foreground">{cell.unit}</span>
-      </p>
+      <Tip content={cell.title}>
+        <p className="flex items-baseline gap-1.5">
+          {cell.figure !== null && (
+            <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[waitTone(day.minutes)])}>
+              {cell.figure}
+            </span>
+          )}
+          <span className="text-xs text-muted-foreground">{cell.unit}</span>
+        </p>
+      </Tip>
       <p className="text-xs tabular-nums text-muted-foreground">{cell.week}</p>
     </div>
   );
@@ -475,9 +476,11 @@ const PanelCard = ({
     <CardHeader className="px-5">
       <CardTitle className="text-sm">{title}</CardTitle>
       {action != null && (
-        <CardAction className="text-xs tabular-nums text-muted-foreground" title={actionTitle}>
-          {action}
-        </CardAction>
+        <Tip content={actionTitle}>
+          <CardAction className="text-xs tabular-nums text-muted-foreground">
+            {action}
+          </CardAction>
+        </Tip>
       )}
     </CardHeader>
     <CardContent className="space-y-5 px-5">{children}</CardContent>
@@ -512,9 +515,11 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
             read taken fresh on every poll, so saying when is cheap and the
             operator should not have to assume it. */}
         {panel.readAt !== null && (
-          <span className="text-xs text-muted-foreground" title={panel.readAt}>
-            read {tf.timeSeconds(panel.readAt)}
-          </span>
+          <Tip content={panel.readAt}>
+            <span className="text-xs text-muted-foreground">
+              read {tf.timeSeconds(panel.readAt)}
+            </span>
+          </Tip>
         )}
       </div>
 
@@ -705,9 +710,11 @@ export function CiHealthPanel({ data, repoUrls }: { data: Dashboard; repoUrls: R
           {panel.doctors.map((row) => (
             <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
               <span className="font-mono text-xs text-muted-foreground">{row.loop}</span>
-              <span className={cn("truncate", row.case === null && "text-muted-foreground")} title={row.case?.key}>
-                {caseWord(row.case, health !== null)}
-              </span>
+              <Tip content={row.case?.key}>
+                <span className={cn("truncate", row.case === null && "text-muted-foreground")}>
+                  {caseWord(row.case, health !== null)}
+                </span>
+              </Tip>
             </li>
           ))}
         </ul>

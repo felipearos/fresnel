@@ -28,6 +28,7 @@ import { ReviewerSettings } from "./reviewer";
 import { SentinelSettings } from "./sentinel";
 import { useJav, useReviewerRules, useRulesOnlyRefresh, useSentinelRules, useVerifierRules } from "./use-reads";
 import { VerifierSettings } from "./verifier";
+import { Tip } from "./tip";
 
 const DOT: Record<MenuTone, string> = {
   good: "bg-status-good",
@@ -135,19 +136,20 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
           if (probeReviewer) refreshReviewer();
         }}
       >
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="relative size-8 text-muted-foreground"
-            aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
-            title="Verifier, Sentinel, Reviewer and Difficulty routing"
-          >
-            <SlidersHorizontal className="size-4" />
-            {/* The worst of the three, on the icon's corner like a rail tile's health. */}
-            <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-2 ring-background", DOT[tone])} aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
+        <Tip content="Verifier, Sentinel, Reviewer and Difficulty routing">
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="relative size-8 text-muted-foreground"
+              aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
+            >
+              <SlidersHorizontal className="size-4" />
+              {/* The worst of the three, on the icon's corner like a rail tile's health. */}
+              <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-2 ring-background", DOT[tone])} aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+        </Tip>
         <DropdownMenuContent align="end" className="w-64">
           <DropdownMenuLabel className="text-xs text-muted-foreground">Project agents</DropdownMenuLabel>
           <DropdownMenuSeparator />

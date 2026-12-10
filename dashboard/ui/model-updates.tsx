@@ -24,6 +24,7 @@ import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
 import { answerBody, answerMessage, menuAnswers, stageChange, updatePanel, type UpdateCard } from "./model-updates-model";
 import { useModelUpdates, useTimeFormat } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 const ROUTE = "/api/lineup/updates/answer";
 
@@ -132,12 +133,16 @@ export function ModelUpdatesPanel() {
             count={asking.length}
             actions={
               <>
-                <Button size="xs" disabled={locked} title={why} onClick={() => void sendAll("update")}>
-                  {busy === "*" ? "Saving…" : asking.length === 1 ? "Update" : `Update all ${asking.length}`}
-                </Button>
-                <Button size="xs" variant="outline" disabled={locked} title={why} onClick={() => void sendAll("auto")}>
-                  {asking.length === 1 ? "Always keep it updated" : "Always update all"}
-                </Button>
+                <DisabledTip why={why} disabled={locked}>
+                  <Button size="xs" disabled={locked} onClick={() => void sendAll("update")}>
+                    {busy === "*" ? "Saving…" : asking.length === 1 ? "Update" : `Update all ${asking.length}`}
+                  </Button>
+                </DisabledTip>
+                <DisabledTip why={why} disabled={locked}>
+                  <Button size="xs" variant="outline" disabled={locked} onClick={() => void sendAll("auto")}>
+                    {asking.length === 1 ? "Always keep it updated" : "Always update all"}
+                  </Button>
+                </DisabledTip>
               </>
             }
           >
@@ -165,9 +170,13 @@ export function ModelUpdatesPanel() {
                   <span className="font-mono font-medium">{card.name}</span>
                   <span className="font-mono text-xs text-muted-foreground">{card.agent.outdated.map(stageChange).join(", ")}</span>
                   <span className="text-xs text-muted-foreground">{card.quiet}</span>
-                  <Button size="xs" variant="ghost" className="ml-auto" disabled={locked} title={why} onClick={() => void send(card, "ask")}>
-                    Ask again
-                  </Button>
+                  <span className="ml-auto">
+                    <DisabledTip why={why} disabled={locked}>
+                      <Button size="xs" variant="ghost" disabled={locked} onClick={() => void send(card, "ask")}>
+                        Ask again
+                      </Button>
+                    </DisabledTip>
+                  </span>
                   <OutcomeLine outcome={outcomes[card.key]} />
                 </li>
               ))}
@@ -240,18 +249,30 @@ function AskingRow({
           <span className="block font-mono text-xs text-muted-foreground">{card.agent.outdated.map(stageChange).join(" · ")}</span>
         </span>
         <span className="flex items-center gap-1">
-          <Button size="xs" variant="outline" disabled={disabled} title={why ?? `Update to ${card.targets.join(", ")}`} onClick={() => onAnswer("update")}>
-            {busy ? "Saving…" : "Update"}
-          </Button>
-          <Button size="xs" variant="ghost" disabled={disabled} title={why ?? "Ask again in a week"} onClick={() => onAnswer("snooze")}>
-            Not now
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-xs" variant="ghost" disabled={disabled} aria-label={`More answers for ${card.name}`} title={why ?? "More answers"}>
-                <Ellipsis />
+          <DisabledTip why={why} disabled={disabled}>
+            <Tip content={`Update to ${card.targets.join(", ")}`}>
+              <Button size="xs" variant="outline" disabled={disabled} onClick={() => onAnswer("update")}>
+                {busy ? "Saving…" : "Update"}
               </Button>
-            </DropdownMenuTrigger>
+            </Tip>
+          </DisabledTip>
+          <DisabledTip why={why} disabled={disabled}>
+            <Tip content="Ask again in a week">
+              <Button size="xs" variant="ghost" disabled={disabled} onClick={() => onAnswer("snooze")}>
+                Not now
+              </Button>
+            </Tip>
+          </DisabledTip>
+          <DropdownMenu>
+            <DisabledTip why={why} disabled={disabled}>
+              <Tip content="More answers">
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon-xs" variant="ghost" disabled={disabled} aria-label={`More answers for ${card.name}`}>
+                    <Ellipsis />
+                  </Button>
+                </DropdownMenuTrigger>
+              </Tip>
+            </DisabledTip>
             <DropdownMenuContent align="end" className="w-72">
               {menuAnswers(card).map((choice) => (
                 <DropdownMenuItem key={choice.answer} className="flex-col items-start gap-0.5" onSelect={() => onAnswer(choice.answer)}>

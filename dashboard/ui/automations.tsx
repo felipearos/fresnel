@@ -99,6 +99,7 @@ import { SkeletonTable } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot } from "./shell-parts";
 import { useAutomations, useProjects, useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 const SAVE = "/api/automations";
 const REMOVE = "/api/automations/remove";
@@ -332,33 +333,41 @@ function AutomationRow({
       <TableCell>
         <button type="button" className="text-left" onClick={() => onEdit(automation)}>
           <div className="font-medium text-foreground">{automation.name}</div>
-          <div className="text-xs text-muted-foreground" title={`${automation.schedule} (${automation.timezone})`}>
-            {describeSchedule(automation.schedule)}
-          </div>
+          <Tip content={`${automation.schedule} (${automation.timezone})`}>
+            <div className="text-xs text-muted-foreground">
+              {describeSchedule(automation.schedule)}
+            </div>
+          </Tip>
         </button>
       </TableCell>
       <TableCell>
         {automation.project === null ? <Badge variant="secondary">{ALL_PROJECTS_LABEL}</Badge> : <span>{automation.project}</span>}
       </TableCell>
-      <TableCell className="max-w-56 truncate" title={automation.action.kind === "prompt" ? automation.action.prompt : undefined}>
-        {actionLabel(automation.action)}
-      </TableCell>
-      <TableCell title={automation.nextRunAt ?? undefined}>
-        <span className="inline-flex items-center gap-1.5">
-          {!automation.enabled && <Pause className="size-3" />}
-          {nextRunLabel(automation, nowMs)}
-        </span>
-      </TableCell>
-      <TableCell title={last?.summary}>
-        {last === null ? (
-          <span className="text-muted-foreground">Never</span>
-        ) : (
+      <Tip content={automation.action.kind === "prompt" ? automation.action.prompt : undefined}>
+        <TableCell className="max-w-56 truncate">
+          {actionLabel(automation.action)}
+        </TableCell>
+      </Tip>
+      <Tip content={automation.nextRunAt}>
+        <TableCell>
           <span className="inline-flex items-center gap-1.5">
-            <Dot tone={RUN_STATUS_TONES[last.status]} pulse={last.status === "running"} />
-            {lastRunLabel(last, nowMs)}
+            {!automation.enabled && <Pause className="size-3" />}
+            {nextRunLabel(automation, nowMs)}
           </span>
-        )}
-      </TableCell>
+        </TableCell>
+      </Tip>
+      <Tip content={last?.summary}>
+        <TableCell>
+          {last === null ? (
+            <span className="text-muted-foreground">Never</span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">
+              <Dot tone={RUN_STATUS_TONES[last.status]} pulse={last.status === "running"} />
+              {lastRunLabel(last, nowMs)}
+            </span>
+          )}
+        </TableCell>
+      </Tip>
       <TableCell>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -479,9 +488,11 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>
-              <div className="truncate text-xs text-muted-foreground" title={`${run.summary}\n${run.logPath}`}>
-                {run.summary}
-              </div>
+              <Tip content={`${run.summary}\n${run.logPath}`}>
+                <div className="truncate text-xs text-muted-foreground">
+                  {run.summary}
+                </div>
+              </Tip>
             </TableCell>
             <TableCell className="align-top">
               <span className="inline-flex items-center gap-1.5">
@@ -489,9 +500,11 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
                 {RUN_STATUS_LABELS[run.status]}
               </span>
             </TableCell>
-            <TableCell className="align-top" title={run.workspaces.map((entry) => entry.path).join("\n") || undefined}>
-              {workspaceLabel(run)}
-            </TableCell>
+            <Tip content={run.workspaces.map((entry) => entry.path).join("\n")}>
+              <TableCell className="align-top">
+                {workspaceLabel(run)}
+              </TableCell>
+            </Tip>
           </TableRow>
         ))}
       </TableBody>

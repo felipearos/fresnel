@@ -30,6 +30,7 @@ import {
 } from "./factory-model";
 import { remember, type Sample, sampleOf } from "./factory-views-model";
 import {
+  AgentCard,
   AgentDot,
   AgentFace,
   agentKey,
@@ -53,7 +54,7 @@ import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
 import { projectMarks } from "./project-rail-model";
 import { FLOOR_POLL_MS } from "./reads";
-import { Tip } from "./tip";
+import { Tip, TipCard } from "./tip";
 import { useDashboards, useFloorFrontiers } from "./use-reads";
 
 /** How much of the timeline this browser keeps. */
@@ -135,7 +136,7 @@ function useFloor(projects: readonly ProjectView[] | null): { reads: ProjectRead
 function AgentMark({ agent, showProject }: { agent: AgentCell; showProject: boolean }) {
   const label = agent.lines.join("\n");
   return (
-    <Tip content={label} className="font-mono">
+    <Tip content={<AgentCard agent={agent} />} card>
       <InAppLink
         href={agent.href}
         aria-label={label}
@@ -170,6 +171,14 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
           const tasks = Object.fromEntries(
             CELL_STATES.map((state) => [state, lane.cells.filter((cell) => cell.state === state).length]),
           ) as Record<CellState, number>;
+          const counts = (
+            <TipCard
+              eyebrow={ROLE_TITLE[lane.role]}
+              title={`${lane.running} of ${lane.agents} working`}
+              rows={CELL_STATES.map((state) => [TASK_WORD[state].replace(/^./, (c) => c.toUpperCase()), String(tasks[state])] as const)}
+              className="w-56"
+            />
+          );
           const work = CELL_STATES.filter((state) => tasks[state] > 0)
             .map((state) => `${tasks[state]} ${TASK_WORD[state]}`)
             .join(" · ");
@@ -182,13 +191,13 @@ function Lanes({ reads, nowMs }: { reads: readonly ProjectRead[]; nowMs: number 
               <div className="space-y-0.5">
                 <p className="flex items-baseline gap-2">
                   <span className="text-sm font-medium">{ROLE_TITLE[lane.role]}</span>
-                  <Tip content={`${lane.running} of ${lane.agents} working`}>
+                  <Tip content={counts} card>
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {lane.running}/{lane.agents}
                     </span>
                   </Tip>
                 </p>
-                <Tip content={work === "" ? "no tasks" : `tasks: ${work}`}>
+                <Tip content={counts} card>
                   <p className="truncate text-xs text-muted-foreground tabular-nums">{work === "" ? "no tasks" : work}</p>
                 </Tip>
               </div>

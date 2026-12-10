@@ -38,6 +38,7 @@ import { IssueLink } from "./label";
 import { SkeletonRows } from "./loading";
 import { FacetSelect, FilterChips, Pager, SearchBox } from "./pager";
 import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
   good: "text-status-good",
@@ -77,9 +78,11 @@ function ageOf(iso: string, nowMs: number): string {
 function When({ iso }: { iso: string }) {
   const tf = useTimeFormat();
   return (
-    <time dateTime={iso} className="tabular-nums" title={tf.stamp(iso)}>
-      {ageOf(iso, Date.now())}
-    </time>
+    <Tip content={tf.stamp(iso)}>
+      <time dateTime={iso} className="tabular-nums">
+        {ageOf(iso, Date.now())}
+      </time>
+    </Tip>
   );
 }
 
@@ -119,22 +122,23 @@ function MarkReadButton({ marks, onDone }: { marks: { loop: string; through: str
         <div className="text-xs text-status-bad">{typeof error === "string" ? error : <CommandNotice error={error} />}</div>
       )}
       {queued && <span className="text-xs text-muted-foreground">{RELAY_QUEUED}…</span>}
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={busy || command.disabled}
-        title={command.disabled ? (command.why ?? undefined) : undefined}
-        onClick={async () => {
-          setBusy(true);
-          setError(await markRead(marks, command, () => setQueued(true)));
-          setQueued(false);
-          setBusy(false);
-          onDone();
-        }}
-      >
-        {busy ? <LoaderCircle className="animate-spin" /> : <CheckCheck />}
-        Mark read
-      </Button>
+      <DisabledTip why={command.why} disabled={busy || command.disabled}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || command.disabled}
+          onClick={async () => {
+            setBusy(true);
+            setError(await markRead(marks, command, () => setQueued(true)));
+            setQueued(false);
+            setBusy(false);
+            onDone();
+          }}
+        >
+          {busy ? <LoaderCircle className="animate-spin" /> : <CheckCheck />}
+          Mark read
+        </Button>
+      </DisabledTip>
     </div>
   );
 }

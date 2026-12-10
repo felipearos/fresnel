@@ -40,6 +40,7 @@ import {
   type LearningsFilter,
   type LearningsPanelView,
 } from "./learnings-model";
+import { Tip } from "./tip";
 
 const FILE_ROUTE = "/api/learnings/file";
 
@@ -112,29 +113,34 @@ function FixColumn({ item, filed, filing }: { item: LearningItem; filed: FilingO
       );
     case "text":
       return (
-        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" title={cell.title ?? undefined}>
-          <FixIconMark icon={cell.icon} />
-          {cell.text}
-        </span>
+        <Tip content={cell.title}>
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <FixIconMark icon={cell.icon} />
+            {cell.text}
+          </span>
+        </Tip>
       );
     case "file":
       return (
-        <button type="button" className={button} title={cell.title ?? undefined} disabled={pending} onClick={() => void file()}>
-          {pending ? "Filing…" : "File ticket"}
-        </button>
+        <Tip content={cell.title}>
+          <button type="button" className={button} disabled={pending} onClick={() => void file()}>
+            {pending ? "Filing…" : "File ticket"}
+          </button>
+        </Tip>
       );
     case "retry":
       return (
-        <button
-          type="button"
-          className="text-xs text-status-bad underline-offset-2 hover:underline disabled:opacity-60"
-          title={cell.title}
-          aria-label={`${cell.text}: ${cell.title}`}
-          disabled={pending}
-          onClick={() => void file()}
-        >
-          {pending ? "Filing…" : cell.text}
-        </button>
+        <Tip content={cell.title}>
+          <button
+            type="button"
+            className="text-xs text-status-bad underline-offset-2 hover:underline disabled:opacity-60"
+            aria-label={`${cell.text}: ${cell.title}`}
+            disabled={pending}
+            onClick={() => void file()}
+          >
+            {pending ? "Filing…" : cell.text}
+          </button>
+        </Tip>
       );
     case "empty":
       return null;
@@ -159,12 +165,11 @@ function Entry({ item }: { item: LearningItem }) {
           <span className="min-w-0 flex-1 truncate text-sm group-data-[state=open]:font-medium group-data-[state=open]:whitespace-normal">
             <Inline text={item.title} />
           </span>
-          <span
-            className={cn("w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground", item.hot && "font-semibold text-status-bad")}
-            title={item.lastSeen === null ? undefined : `last seen ${item.lastSeen}`}
-          >
-            {item.seenCount > 1 ? `×${item.seenCount}` : ""}
-          </span>
+          <Tip content={item.lastSeen === null ? undefined : `last seen ${item.lastSeen}`}>
+            <span className={cn("w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground", item.hot && "font-semibold text-status-bad")}>
+              {item.seenCount > 1 ? `×${item.seenCount}` : ""}
+            </span>
+          </Tip>
         </CollapsibleTrigger>
         <span className="flex min-w-16 shrink-0 justify-end">
           <FixColumn item={item} filed={filed} filing={filing} />

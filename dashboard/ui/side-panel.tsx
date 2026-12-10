@@ -753,9 +753,9 @@ function PullList({
                       {linked && pull.closes.length > 0 && (
                         <>
                           <Sep />
-                          <span className="truncate" title={pull.closes.map((issue) => titleOf(issue) ?? issueRef(issue)).join(", ")}>
-                            {pull.closes.map(issueRef).join(", ")}
-                          </span>
+                          <Tip content={pull.closes.map((issue) => titleOf(issue) ?? issueRef(issue)).join(", ")}>
+                            <span className="truncate">{pull.closes.map(issueRef).join(", ")}</span>
+                          </Tip>
                         </>
                       )}
                       <Sep />

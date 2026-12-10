@@ -29,6 +29,7 @@ import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, prop
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
 import { useEvalProposals, useTimeFormat } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 const TONE_CLASS: Record<ProposalTone, string> = {
   good: "text-status-good",
@@ -71,9 +72,13 @@ function OpenPr({ proposal }: { proposal: string }) {
   };
   return (
     <div className="space-y-1">
-      <Button size="xs" disabled={open.disabled || open.pending} title={open.why ?? "Opens a PR against ralph with this change and its evidence; it is never merged for you."} onClick={() => void send()}>
-        {open.queued ? "Waiting for the machine…" : open.pending ? "Opening…" : "Open PR"}
-      </Button>
+      <DisabledTip why={open.why} disabled={open.disabled || open.pending}>
+        <Tip content="Opens a PR against ralph with this change and its evidence; it is never merged for you.">
+          <Button size="xs" disabled={open.disabled || open.pending} onClick={() => void send()}>
+            {open.queued ? "Waiting for the machine…" : open.pending ? "Opening…" : "Open PR"}
+          </Button>
+        </Tip>
+      </DisabledTip>
       {notice !== null && <div className="text-xs">{notice}</div>}
     </div>
   );
@@ -96,7 +101,9 @@ function ProposalRow({ row, onOpenRun, onOpenTab }: { row: EvalProposalRowView; 
       <TableCell className="align-top">
         <div className="font-medium">{proposalLabel(row)}</div>
         {row.target !== undefined && <div className="text-xs">{row.target}</div>}
-        <div className="text-xs text-muted-foreground" title={tf.stamp(row.createdAt)}>{tf.dayTime(row.createdAt)}</div>
+        <Tip content={tf.stamp(row.createdAt)}>
+          <div className="text-xs text-muted-foreground">{tf.dayTime(row.createdAt)}</div>
+        </Tip>
       </TableCell>
       <TableCell className="align-top">
         {next === null ? (

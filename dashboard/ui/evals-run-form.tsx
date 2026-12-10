@@ -42,6 +42,7 @@ import {
 } from "./evals-model";
 import { Quiet } from "./label";
 import { Loading, SkeletonLines } from "./loading";
+import { DisabledTip, Tip } from "./tip";
 
 export const Field = ({ label, children, className, problem }: { label: string; children: React.ReactNode; className?: string; problem?: string }) => (
   <label className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)}>
@@ -457,21 +458,29 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
           </CollapsibleContent>
         </Collapsible>
 
-        <div className="space-y-1" title={cost.text}>
-          <div className="flex flex-wrap gap-1.5">
-            {chips.map((chip) => <span key={chip} className="rounded-md border px-2 py-0.5 text-xs tabular-nums">{chip}</span>)}
+        <Tip content={cost.text}>
+          <div className="space-y-1">
+            <div className="flex flex-wrap gap-1.5">
+              {chips.map((chip) => <span key={chip} className="rounded-md border px-2 py-0.5 text-xs tabular-nums">{chip}</span>)}
+            </div>
+            <p className="text-[11px] text-muted-foreground">Trials wait for the live loops' host lease and a Claude window under the usage guard; the range runs to every repeat.</p>
           </div>
-          <p className="text-[11px] text-muted-foreground">Trials wait for the live loops' host lease and a Claude window under the usage guard; the range runs to every repeat.</p>
-        </div>
+        </Tip>
         {notice !== null && <div className="text-xs">{notice}</div>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" disabled={!ready || start.disabled || start.pending} title={start.why ?? blocker ?? undefined} onClick={() => void submit()}>
-            {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start"}
-          </Button>
-          {!inboxOpen && (
-            <Button size="sm" variant="outline" disabled={!ready || add.disabled} title={add.why ?? blocker ?? "Keep this plan in the Inbox to start later"} onClick={() => setInboxOpen(true)}>
-              Add to inbox…
+          <DisabledTip why={start.why ?? blocker} disabled={!ready || start.disabled || start.pending}>
+            <Button size="sm" disabled={!ready || start.disabled || start.pending} onClick={() => void submit()}>
+              {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start"}
             </Button>
+          </DisabledTip>
+          {!inboxOpen && (
+            <DisabledTip why={add.why ?? blocker} disabled={!ready || add.disabled}>
+              <Tip content="Keep this plan in the Inbox to start later">
+                <Button size="sm" variant="outline" disabled={!ready || add.disabled} onClick={() => setInboxOpen(true)}>
+                  Add to inbox…
+                </Button>
+              </Tip>
+            </DisabledTip>
           )}
           {blocker !== null && <span className={cn("text-xs", emptyPrs ? "text-muted-foreground" : "text-status-warn")}>{blocker}</span>}
           {start.why !== null && <span className="text-xs text-muted-foreground">{start.why}</span>}

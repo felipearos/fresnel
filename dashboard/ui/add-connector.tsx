@@ -128,6 +128,7 @@ import { ConnectorMark } from "./connector-marks";
 import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
 import type { SaveNotice } from "./rules-save-model";
 import { SaveBanner } from "./rules-ui";
+import { DisabledTip } from "./tip";
 import { useSentinel } from "./use-reads";
 
 const SENTINEL_ROUTE = "/api/agents/sentinel";
@@ -306,12 +307,16 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
             onChange={(value) => edit("loop", value)}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} title={test.why ?? undefined} onClick={runTest}>
-              {busy === "test" ? "Testing…" : "Test"}
-            </Button>
-            <Button size="sm" disabled={!tested || busy !== null || test.disabled} title={test.why ?? undefined} onClick={connect}>
-              {busy === "connect" ? "Connecting…" : "Connect"}
-            </Button>
+            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
+              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
+                {busy === "test" ? "Testing…" : "Test"}
+              </Button>
+            </DisabledTip>
+            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
+              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
+                {busy === "connect" ? "Connecting…" : "Connect"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route="/api/connectors/test" />
           </div>
         </>
@@ -466,12 +471,16 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
             onChange={(value) => edit("loop", value)}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} title={test.why ?? undefined} onClick={runTest}>
-              {busy === "test" ? "Testing…" : "Test"}
-            </Button>
-            <Button size="sm" disabled={!tested || busy !== null || test.disabled} title={test.why ?? undefined} onClick={connect}>
-              {busy === "connect" ? "Connecting…" : "Connect"}
-            </Button>
+            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
+              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
+                {busy === "test" ? "Testing…" : "Test"}
+              </Button>
+            </DisabledTip>
+            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
+              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
+                {busy === "connect" ? "Connecting…" : "Connect"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route="/api/connectors/test" />
           </div>
         </>
@@ -515,9 +524,11 @@ function TrackerAdd({ kind, name, onBack, onChanged }: { kind: "linear" | "jira"
         <>
           <TrackerConnect kind={kind} draft={draft} onDraft={setDraft} saved={saved} onSaved={setSaved} />
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={hold !== null || propose.disabled || propose.pending} title={hold !== null ? `First ${hold}.` : (propose.why ?? undefined)} onClick={open}>
-              {propose.pending ? "Opening…" : "Open setup PR"}
-            </Button>
+            <DisabledTip why={hold !== null ? `First ${hold}.` : propose.why} disabled={hold !== null || propose.disabled || propose.pending}>
+              <Button size="sm" disabled={hold !== null || propose.disabled || propose.pending} onClick={open}>
+                {propose.pending ? "Opening…" : "Open setup PR"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
           </div>
         </>
@@ -555,14 +566,11 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
         <>
           <DopplerConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              disabled={body === null || propose.disabled || propose.pending}
-              title={body === null ? "First pick the Doppler project and config." : (propose.why ?? undefined)}
-              onClick={open}
-            >
-              {propose.pending ? "Opening…" : "Open setup PR"}
-            </Button>
+            <DisabledTip why={body === null ? "First pick the Doppler project and config." : propose.why} disabled={body === null || propose.disabled || propose.pending}>
+              <Button size="sm" disabled={body === null || propose.disabled || propose.pending} onClick={open}>
+                {propose.pending ? "Opening…" : "Open setup PR"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
           </div>
         </>
@@ -600,14 +608,11 @@ function OnePasswordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: 
         <>
           <OnePasswordConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              disabled={body === null || propose.disabled || propose.pending}
-              title={body === null ? "First pick the 1Password vault and name the item." : (propose.why ?? undefined)}
-              onClick={open}
-            >
-              {propose.pending ? "Opening…" : "Open setup PR"}
-            </Button>
+            <DisabledTip why={body === null ? "First pick the 1Password vault and name the item." : propose.why} disabled={body === null || propose.disabled || propose.pending}>
+              <Button size="sm" disabled={body === null || propose.disabled || propose.pending} onClick={open}>
+                {propose.pending ? "Opening…" : "Open setup PR"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
           </div>
         </>
@@ -752,12 +757,16 @@ function TokenAdd<K extends string>({
             />
           ))}
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} title={test.why ?? undefined} onClick={runTest}>
-              {busy === "test" ? "Testing…" : "Test"}
-            </Button>
-            <Button size="sm" disabled={!tested || busy !== null || test.disabled} title={test.why ?? undefined} onClick={connect}>
-              {busy === "connect" ? "Connecting…" : "Connect"}
-            </Button>
+            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
+              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
+                {busy === "test" ? "Testing…" : "Test"}
+              </Button>
+            </DisabledTip>
+            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
+              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
+                {busy === "connect" ? "Connecting…" : "Connect"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route="/api/connectors/test" />
           </div>
         </>
@@ -908,9 +917,11 @@ function QodoAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () => v
             Turn Qodo's review wait on: a setup PR removes <code>qodo.enabled false</code> from <code>.ralph/config.json</code>.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={propose.disabled || propose.pending} title={propose.why ?? undefined} onClick={turnOn}>
-              {propose.pending ? "Opening…" : "Turn on"}
-            </Button>
+            <DisabledTip why={propose.why} disabled={propose.disabled || propose.pending}>
+              <Button size="sm" disabled={propose.disabled || propose.pending} onClick={turnOn}>
+                {propose.pending ? "Opening…" : "Turn on"}
+              </Button>
+            </DisabledTip>
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
           </div>
         </>
@@ -1020,9 +1031,11 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
   };
   if (!confirming) {
     return (
-      <Button size="sm" variant="outline" disabled={remove.disabled} title={remove.why ?? undefined} onClick={() => setConfirming(true)}>
-        Disconnect
-      </Button>
+      <DisabledTip why={remove.why} disabled={remove.disabled}>
+        <Button size="sm" variant="outline" disabled={remove.disabled} onClick={() => setConfirming(true)}>
+          Disconnect
+        </Button>
+      </DisabledTip>
     );
   }
   return (
@@ -1064,13 +1077,12 @@ function CardRow({ card, onAdd, onChanged, onNotice }: { card: AppCard; onAdd: (
             </Button>
           )}
           {card.action === "unavailable" && (
-            // A disabled button takes no hover: the title sits on the wrapper so the reason still shows.
-            <span title={card.reason}>
+            <DisabledTip why={card.reason} disabled>
               <Button size="sm" variant="outline" disabled>
                 <Plus className="size-3.5" />
                 Add
               </Button>
-            </span>
+            </DisabledTip>
           )}
         </>
       }
@@ -1119,10 +1131,12 @@ function CreateWithAgent({ onStart }: { onStart: (start: CreateWithAgentStart) =
       </div>
       <p className="text-xs text-muted-foreground">An agent writes the Connector as harness code and opens a PR; it appears here only once that PR is merged.</p>
       <div className="flex items-center gap-2">
-        <Button size="sm" disabled={!draft.ok} title={draft.ok ? undefined : draft.why} onClick={start}>
-          <Bot className="size-3.5" />
-          Create with agent
-        </Button>
+        <DisabledTip why={draft.ok ? undefined : draft.why} disabled={!draft.ok}>
+          <Button size="sm" disabled={!draft.ok} onClick={start}>
+            <Bot className="size-3.5" />
+            Create with agent
+          </Button>
+        </DisabledTip>
         {!draft.ok && (app !== "" || slot !== "") && <span className="text-xs text-muted-foreground">{draft.why}</span>}
       </div>
     </div>

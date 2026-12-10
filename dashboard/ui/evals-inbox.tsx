@@ -21,6 +21,7 @@ import { inboxCost } from "./evals-model";
 import { Quiet } from "./label";
 import { SkeletonTable } from "./loading";
 import { useEvalInbox, useEvals, useTimeFormat } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 /** A write's answer as the row's notice: the transport error, the CLI's refusal verbatim, or `done` (given the answer). */
 function writeNotice(
@@ -49,9 +50,11 @@ function StartAction({ row, onChanged, onNotice, onOpenRun }: { row: EvalInboxRo
   };
 
   return (
-    <Button size="sm" disabled={start.disabled || start.pending} title={start.why ?? undefined} onClick={() => void submit()}>
-      {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start"}
-    </Button>
+    <DisabledTip why={start.why} disabled={start.disabled || start.pending}>
+      <Button size="sm" disabled={start.disabled || start.pending} onClick={() => void submit()}>
+        {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Start"}
+      </Button>
+    </DisabledTip>
   );
 }
 
@@ -70,9 +73,11 @@ function DismissAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; on
 
   if (!armed) {
     return (
-      <Button size="sm" variant="ghost" disabled={dismiss.disabled} title={dismiss.why ?? undefined} onClick={() => setArmed(true)}>
-        Dismiss
-      </Button>
+      <DisabledTip why={dismiss.why} disabled={dismiss.disabled}>
+        <Button size="sm" variant="ghost" disabled={dismiss.disabled} onClick={() => setArmed(true)}>
+          Dismiss
+        </Button>
+      </DisabledTip>
     );
   }
   return (
@@ -102,7 +107,9 @@ function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowVie
           <span>{row.recommendedBy.name}</span>
           <Badge variant="outline" className="text-[10px]">{row.recommendedBy.kind}</Badge>
         </div>
-        <div className="text-muted-foreground" title={tf.stamp(row.addedAt)}>{tf.dayTime(row.addedAt)}</div>
+        <Tip content={tf.stamp(row.addedAt)}>
+          <div className="text-muted-foreground">{tf.dayTime(row.addedAt)}</div>
+        </Tip>
       </TableCell>
       <TableCell className="max-w-64 align-top text-xs whitespace-normal text-muted-foreground">{inboxCost(row.trials, history)}</TableCell>
       <TableCell className="align-top">

@@ -29,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { duration } from "./backlog-model";
-import { AGENT_WORD, type AgentState, type ProjectRead } from "./factory-model";
+import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead } from "./factory-model";
 import {
   age,
   type AgentLine,
@@ -56,7 +56,7 @@ import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
 import { ProjectSleepButton } from "./project-sleep";
 import { expressionFor } from "./shell-parts";
-import { Tip } from "./tip";
+import { Tip, TipCard, TipSection } from "./tip";
 import { toast } from "./toast";
 import { useTimeFormat } from "./use-reads";
 
@@ -109,6 +109,33 @@ export function AgentDot({ state, className }: { state: AgentState; className?: 
   return <span className={cn("block size-2 shrink-0 rounded-full transition-colors duration-500", AGENT_LOOK[state], className)} />;
 }
 
+/** An agent on hover, wherever its name or square is drawn: who, in what state, on what, and its last word. */
+export function AgentCard({ agent }: { agent: AgentCell }) {
+  const hover = agent.hover;
+  return (
+    <TipCard
+      eyebrow={`${agent.project} · ${hover.role}`}
+      title={
+        <span className="inline-flex items-center gap-2">
+          {agent.loop}
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+            <AgentDot state={agent.state} className="size-1.5" />
+            {AGENT_WORD[agent.state]}
+          </span>
+        </span>
+      }
+      rows={[
+        hover.ticket !== null && ["Ticket", hover.ticket],
+        hover.case !== null && ["Case", hover.case],
+        hover.phase !== null && ["Phase", hover.phase],
+        hover.last !== null && ["Last", hover.last],
+        hover.ago !== null && ["When", `${hover.ago} ago`],
+      ]}
+      footer={hover.stop ?? undefined}
+    />
+  );
+}
+
 /** The agent's creature, with the face the sidebar and its own page give it. */
 export function AgentFace({ project, loop, className }: { project: string; loop: string; className?: string }) {
   const entry = useContext(FloorContext).loops.get(agentKey(project, loop));
@@ -155,7 +182,7 @@ const isQuiet = (agent: Pick<AgentLine, "state">) => agent.state === "idle" || a
 function AgentChip({ agent, detail = false, dot = true }: { agent: AgentLine; detail?: boolean; dot?: boolean }) {
   const quiet = isQuiet(agent);
   return (
-    <Tip content={agent.lines.join("\n")} className="font-mono">
+    <Tip content={<AgentCard agent={agent} />} card>
       <InAppLink href={agent.href} className="group/agent inline-flex min-w-0 items-center gap-1.5 text-xs">
         <AgentFace project={agent.project} loop={agent.loop} className={cn("size-4", agent.state === "down" && "opacity-50 grayscale")} />
         <span className={cn("group-hover/agent:underline", quiet ? "text-muted-foreground" : "font-medium")}>{agent.loop}</span>
@@ -455,7 +482,7 @@ function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: numbe
                     <AgentFace project={agent.project} loop={agent.loop} />
                     {agent.loop}
                   </InAppLink>
-                  <Tip content={agent.lines.join("\n")} className="font-mono">
+                  <Tip content={<AgentCard agent={agent} />} card>
                     {agent.issueUrl ? (
                       <a href={agent.issueUrl} target="_blank" rel="noreferrer" className="truncate text-muted-foreground hover:underline">
                         <span className="font-mono text-xs">#{agent.issue}</span> {agent.title}
@@ -816,40 +843,22 @@ function ChipCard({ chip }: { chip: TicketChip }) {
     trail !== null && trail.queueMs > 0 ? `queue ${duration(trail.queueMs)}` : null,
   ].filter((part): part is string => part !== null);
   return (
-    <div className="w-80 font-mono text-[11px]">
-      <div className="border-b border-border px-3 pt-2.5 pb-2">
-        <div className="text-muted-foreground">
-          #{chip.number}
-          {chip.pr ? ` · PR #${chip.pr.number}` : ""}
-        </div>
-        <div className="mt-0.5 line-clamp-2 font-sans text-xs leading-snug font-semibold">{chip.title}</div>
-      </div>
-      {rows.length > 0 && (
-        <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 px-3 py-2">
-          {rows.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="font-sans text-muted-foreground">{key}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+    <TipCard
+      eyebrow={`#${chip.number}${chip.pr ? ` · PR #${chip.pr.number}` : ""}`}
+      title={chip.title}
+      rows={rows}
+      footer={waited.length > 0 ? `waited on ${waited.join(" · ")}` : undefined}
+    >
       {trail !== null && trail.steps.length > 0 && (
-        <div className="border-t border-border px-3 pt-1.5 pb-2">
-          <div className="mb-1 font-sans text-[10px] tracking-wide text-muted-foreground uppercase">
-            Timeline{trail.earlier > 0 ? ` · ${trail.earlier} earlier` : ""}
-          </div>
+        <TipSection label={`Timeline${trail.earlier > 0 ? ` · ${trail.earlier} earlier` : ""}`}>
           {trail.steps.map((step, index) => (
             // Two waits can end in the same second; the order is the identity.
             // oxlint-disable-next-line react/no-array-index-key
             <TrailLine key={index} step={step} />
           ))}
-        </div>
+        </TipSection>
       )}
-      {waited.length > 0 && (
-        <div className="border-t border-border bg-muted/50 px-3 py-1.5 text-muted-foreground">waited on {waited.join(" · ")}</div>
-      )}
-    </div>
+    </TipCard>
   );
 }
 
@@ -933,11 +942,7 @@ function ChipMenu({ chip, project }: { chip: TicketChip; project: string }) {
 function Chip({ chip, project }: { chip: TicketChip; project: string }) {
   return (
     <ContextMenu>
-      <Tip
-        content={<ChipCard chip={chip} />}
-        className="block max-w-none overflow-hidden border border-border bg-popover p-0 whitespace-normal text-popover-foreground shadow-md"
-        arrowClassName="bg-popover fill-popover"
-      >
+      <Tip content={<ChipCard chip={chip} />} card>
         <ContextMenuTrigger asChild>
           <span
             className={cn(
@@ -970,7 +975,32 @@ function Chip({ chip, project }: { chip: TicketChip; project: string }) {
   );
 }
 
-function PipelineCell({ chips, project }: { chips: readonly TicketChip[]; project: string }) {
+/** How many hidden tickets the "+n" card lists before it only counts the rest. */
+const OVERFLOW_LIMIT = 8;
+
+/** The tickets a column hides behind its "+n": a short list, so a long column cannot become a wall of text. */
+function OverflowCard({ chips, project, column }: { chips: readonly TicketChip[]; project: string; column: StageColumn }) {
+  const listed = chips.slice(0, OVERFLOW_LIMIT);
+  const rest = chips.length - listed.length;
+  return (
+    <TipCard
+      eyebrow={`${COLUMN_TITLE[column]} · ${project}`}
+      title={`${chips.length} more ticket${chips.length === 1 ? "" : "s"}`}
+      footer={rest > 0 ? `and ${rest} more in the backlog` : undefined}
+    >
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 px-3 py-2">
+        {listed.map((chip) => (
+          <div key={chip.key} className="contents">
+            <span className="text-muted-foreground tabular-nums">#{chip.number}</span>
+            <span className="truncate font-sans">{chip.title}</span>
+          </div>
+        ))}
+      </div>
+    </TipCard>
+  );
+}
+
+function PipelineCell({ chips, project, column }: { chips: readonly TicketChip[]; project: string; column: StageColumn }) {
   if (chips.length === 0) return <span className="text-muted-foreground/50">—</span>;
   const shown = chips.slice(0, COLUMN_LIMIT);
   return (
@@ -979,7 +1009,7 @@ function PipelineCell({ chips, project }: { chips: readonly TicketChip[]; projec
         <Chip key={chip.key} chip={chip} project={project} />
       ))}
       {chips.length > shown.length && (
-        <Tip content={chips.slice(COLUMN_LIMIT).map((chip) => `#${chip.number} ${chip.title}`).join("\n")} className="font-mono">
+        <Tip content={<OverflowCard chips={chips.slice(COLUMN_LIMIT)} project={project} column={column} />} card>
           <span className="self-center px-1 text-xs text-muted-foreground tabular-nums">+{chips.length - shown.length}</span>
         </Tip>
       )}
@@ -1023,7 +1053,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
                   </TableCell>
                   {STAGE_COLUMNS.map((column) => (
                     <TableCell key={column} className="py-3 align-top whitespace-normal">
-                      <PipelineCell chips={row.columns[column]} project={row.id} />
+                      <PipelineCell chips={row.columns[column]} project={row.id} column={column} />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -1090,12 +1120,23 @@ function TrackBar({ track, fromMs, toMs }: { track: Track; fromMs: number; toMs:
         return (
           <Tip
             key={segment.from}
-            content={[
-              `${track.loop} · ${track.project}`,
-              `${label}${segment.issue !== null ? ` · #${segment.issue}` : ""}`,
-              `${tf.time(segment.from)} – ${tf.time(segment.to)}`,
-            ].join("\n")}
-            className="font-mono"
+            card
+            content={
+              <TipCard
+                eyebrow={`${track.project} · ${track.loop}`}
+                title={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={cn("block size-1.5 rounded-full", look)} />
+                    {label}
+                  </span>
+                }
+                rows={[
+                  segment.issue !== null && ["Ticket", `#${segment.issue}`],
+                  ["Time", `${tf.time(segment.from)} – ${tf.time(segment.to)}`],
+                  ["Lasted", duration(Math.max(segment.to - segment.from, 0))],
+                ]}
+              />
+            }
           >
             <span
               className={cn("absolute inset-y-0 overflow-hidden rounded-sm px-1.5 text-[11px] leading-6 font-medium whitespace-nowrap text-white", look)}

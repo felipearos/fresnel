@@ -119,6 +119,10 @@ import {
   type Tone,
 } from "./agents-model";
 import { useAgents } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
+
+/** Why a card whose role could not be read opens its setup instead of the roster PR. */
+const ROLELESS = "Its role could not be read: choose one in its setup";
 
 const TONE_TEXT: Record<Tone, string> = {
   good: "text-status-good",
@@ -191,17 +195,18 @@ export function Confirming({
   const [armed, setArmed] = useState(false);
   if (!armed) {
     return (
-      <Button
-        size="sm"
-        variant="outline"
-        className={TONE_TEXT.bad}
-        disabled={busy || unavailable}
-        title={why ?? undefined}
-        onClick={() => setArmed(true)}
-      >
-        <Trash2 className="size-3.5" />
-        {label}
-      </Button>
+      <DisabledTip why={why} disabled={busy || unavailable}>
+        <Button
+          size="sm"
+          variant="outline"
+          className={TONE_TEXT.bad}
+          disabled={busy || unavailable}
+          onClick={() => setArmed(true)}
+        >
+          <Trash2 className="size-3.5" />
+          {label}
+        </Button>
+      </DisabledTip>
     );
   }
   const buttons = (
@@ -834,16 +839,17 @@ function AddAgentFlow({
     if (command === undefined || label === undefined) return null;
     const roleless = key === "pr" && retryRole === null;
     return (
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={busy || command.disabled || roleless}
-        title={roleless ? "Its role could not be read" : command.disabled ? (command.why ?? undefined) : undefined}
-        onClick={() => void retry(key)}
-      >
-        <RotateCw className="size-3" />
-        {label}
-      </Button>
+      <DisabledTip why={roleless ? "Its role could not be read" : command.why} disabled={busy || command.disabled || roleless}>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy || command.disabled || roleless}
+          onClick={() => void retry(key)}
+        >
+          <RotateCw className="size-3" />
+          {label}
+        </Button>
+      </DisabledTip>
     );
   };
 
@@ -892,20 +898,21 @@ function AddAgentFlow({
                       }}
                       aria-invalid={name !== "" && problem !== null}
                     />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label="Suggest another name"
-                      title="Suggest another name"
-                      onClick={() => {
-                        setTyped(false);
-                        setSeed(seed + 1);
-                        setName(suggestName(taken, seed + 1));
-                      }}
-                    >
-                      <RotateCw className="size-3.5" />
-                    </Button>
+                    <Tip content="Suggest another name">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Suggest another name"
+                        onClick={() => {
+                          setTyped(false);
+                          setSeed(seed + 1);
+                          setName(suggestName(taken, seed + 1));
+                        }}
+                      >
+                        <RotateCw className="size-3.5" />
+                      </Button>
+                    </Tip>
                   </span>
                   {name !== "" && problem !== null ? (
                     <p className="text-xs text-status-bad">{problem}</p>
@@ -999,16 +1006,19 @@ function AddAgentFlow({
                       ) : line.key === "labels" && line.state === "fail" ? (
                         fixButton("labels")
                       ) : line.key === "preflight" && !preflight.busy ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={preflight.disabled}
-                          title={preflight.disabled ? (preflight.why ?? undefined) : "Check preflight again"}
-                          onClick={() => void askPreflight()}
-                        >
-                          <RotateCw className="size-3" />
-                          {line.state === "pass" ? "Again" : "Check again"}
-                        </Button>
+                        <DisabledTip why={preflight.why} disabled={preflight.disabled}>
+                          <Tip content="Check preflight again">
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={preflight.disabled}
+                              onClick={() => void askPreflight()}
+                            >
+                              <RotateCw className="size-3" />
+                              {line.state === "pass" ? "Again" : "Check again"}
+                            </Button>
+                          </Tip>
+                        </DisabledTip>
                       ) : null
                     }
                   />
@@ -1031,16 +1041,17 @@ function AddAgentFlow({
             <span className="flex flex-wrap items-center justify-end gap-2">
               <LocalOnlyNote route="/api/agents" />
               {step === "create" && !creating && (
-                <Button
-                  type="submit"
-                  form="add-agent-create"
-                  size="sm"
-                  disabled={problem !== null || busy || adding.disabled}
-                  title={adding.disabled ? (adding.why ?? undefined) : undefined}
-                >
-                  <Plus className="size-3.5" />
-                  Create agent
-                </Button>
+                <DisabledTip why={adding.why} disabled={problem !== null || busy || adding.disabled}>
+                  <Button
+                    type="submit"
+                    form="add-agent-create"
+                    size="sm"
+                    disabled={problem !== null || busy || adding.disabled}
+                  >
+                    <Plus className="size-3.5" />
+                    Create agent
+                  </Button>
+                </DisabledTip>
               )}
               {creating && (
                 <Button size="sm" variant={busy ? "outline" : "default"} disabled={busy} onClick={() => go("merge")}>
@@ -1048,15 +1059,16 @@ function AddAgentFlow({
                 </Button>
               )}
               {step === "merge" && action === "merge" && (
-                <Button
-                  size="sm"
-                  disabled={busy || merging.disabled}
-                  title={merging.disabled ? (merging.why ?? undefined) : undefined}
-                  onClick={() => void merge()}
-                >
-                  <GitMerge className="size-3.5" />
-                  {busy ? "Merging…" : `Merge ${prName(card)}`}
-                </Button>
+                <DisabledTip why={merging.why} disabled={busy || merging.disabled}>
+                  <Button
+                    size="sm"
+                    disabled={busy || merging.disabled}
+                    onClick={() => void merge()}
+                  >
+                    <GitMerge className="size-3.5" />
+                    {busy ? "Merging…" : `Merge ${prName(card)}`}
+                  </Button>
+                </DisabledTip>
               )}
               {step === "merge" && action === "open-pr" && card?.pr && (
                 <Button size="sm" variant="outline" asChild>
@@ -1067,15 +1079,16 @@ function AddAgentFlow({
                 </Button>
               )}
               {step === "merge" && action === "retry-pr" && (
-                <Button
-                  size="sm"
-                  disabled={busy || reopening.disabled || retryRole === null}
-                  title={retryRole === null ? "Its role could not be read" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
-                  onClick={() => void reopen()}
-                >
-                  <GitPullRequest className="size-3.5" />
-                  Open roster PR again
-                </Button>
+                <DisabledTip why={retryRole === null ? "Its role could not be read" : reopening.why} disabled={busy || reopening.disabled || retryRole === null}>
+                  <Button
+                    size="sm"
+                    disabled={busy || reopening.disabled || retryRole === null}
+                    onClick={() => void reopen()}
+                  >
+                    <GitPullRequest className="size-3.5" />
+                    Open roster PR again
+                  </Button>
+                </DisabledTip>
               )}
               {step === "merge" && action === "wait" && (
                 <Button size="sm" disabled={refreshing} onClick={onChanged}>
@@ -1084,15 +1097,16 @@ function AddAgentFlow({
                 </Button>
               )}
               {step === "start" && (
-                <Button
-                  size="sm"
-                  disabled={busy || agent === null || starting.disabled}
-                  title={starting.disabled ? (starting.why ?? undefined) : undefined}
-                  onClick={() => void start()}
-                >
-                  <Play className="size-3.5" />
-                  {busy ? "Starting…" : `Start ${name}`}
-                </Button>
+                <DisabledTip why={starting.why} disabled={busy || agent === null || starting.disabled}>
+                  <Button
+                    size="sm"
+                    disabled={busy || agent === null || starting.disabled}
+                    onClick={() => void start()}
+                  >
+                    <Play className="size-3.5" />
+                    {busy ? "Starting…" : `Start ${name}`}
+                  </Button>
+                </DisabledTip>
               )}
             </span>
           </DialogFooter>
@@ -1187,22 +1201,25 @@ function PendingAgentCard({
             </Button>
           </span>
         ) : (
-          <Button
-            size="sm"
-            disabled={busy || merging.disabled}
-            title={merging.disabled ? (merging.why ?? undefined) : undefined}
-            onClick={() => setMergeArmed(true)}
-          >
-            <GitMerge className="size-3.5" />
-            Merge {prName(card)}…
-          </Button>
+          <DisabledTip why={merging.why} disabled={busy || merging.disabled}>
+            <Button
+              size="sm"
+              disabled={busy || merging.disabled}
+              onClick={() => setMergeArmed(true)}
+            >
+              <GitMerge className="size-3.5" />
+              Merge {prName(card)}…
+            </Button>
+          </DisabledTip>
         );
       case "wait":
         return (
-          <Button size="sm" variant="outline" disabled={busy} onClick={onChanged} title="Merged; read the base branch again">
-            <RotateCw className="size-3.5" />
-            Refresh
-          </Button>
+          <Tip content="Merged; read the base branch again">
+            <Button size="sm" variant="outline" disabled={busy} onClick={onChanged}>
+              <RotateCw className="size-3.5" />
+              Refresh
+            </Button>
+          </Tip>
         );
       case "open-pr":
         return card.pr === null ? null : (
@@ -1215,31 +1232,35 @@ function PendingAgentCard({
         );
       case "retry-pr":
         return (
-          <Button
-            size="sm"
-            disabled={busy || reopening.disabled}
-            title={agent.role === null ? "Its role could not be read: choose one in its setup" : reopening.disabled ? (reopening.why ?? undefined) : undefined}
-            onClick={() =>
-              agent.role === null
-                ? onOpen()
-                : void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)
-            }
-          >
-            <GitPullRequest className="size-3.5" />
-            Open roster PR again
-          </Button>
+          <DisabledTip why={agent.role === null ? ROLELESS : reopening.why} disabled={busy || reopening.disabled}>
+            <Tip content={agent.role === null ? ROLELESS : undefined}>
+              <Button
+                size="sm"
+                disabled={busy || reopening.disabled}
+                onClick={() =>
+                  agent.role === null
+                    ? onOpen()
+                    : void run(() => reopening.send<RetryRosterPrResult>({ name: agent.name, role: agent.role }), retryPrNotice)
+                }
+              >
+                <GitPullRequest className="size-3.5" />
+                Open roster PR again
+              </Button>
+            </Tip>
+          </DisabledTip>
         );
       case "start":
         return (
-          <Button
-            size="sm"
-            disabled={busy || starting.disabled}
-            title={starting.disabled ? (starting.why ?? undefined) : undefined}
-            onClick={() => void start()}
-          >
-            <Play className="size-3.5" />
-            Start {agent.name}
-          </Button>
+          <DisabledTip why={starting.why} disabled={busy || starting.disabled}>
+            <Button
+              size="sm"
+              disabled={busy || starting.disabled}
+              onClick={() => void start()}
+            >
+              <Play className="size-3.5" />
+              Start {agent.name}
+            </Button>
+          </DisabledTip>
         );
     }
   })();
@@ -1254,11 +1275,13 @@ function PendingAgentCard({
         <span className="text-xs text-muted-foreground">{agent.role ?? "role unknown"}</span>
         <span className="flex-1" />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="icon" variant="ghost" className="size-7" aria-label={`More actions for ${agent.name}`} title="More actions">
-              <Ellipsis className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
+          <Tip content="More actions">
+            <DropdownMenuTrigger asChild>
+              <Button size="icon" variant="ghost" className="size-7" aria-label={`More actions for ${agent.name}`}>
+                <Ellipsis className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+          </Tip>
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem
               disabled={busy || rerunning.disabled}
@@ -1326,18 +1349,19 @@ function PendingAgentCard({
             </label>
           )}
           <span className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={busy || deleting.disabled}
-              title={deleting.why ?? undefined}
-              onClick={() => {
-                setCancelling(false);
-                void run(() => deleting.send<DeleteAgentResult>({ name: agent.name, confirm: true, deleteLabels: dropLabels }), deleteNotice);
-              }}
-            >
-              {retiring ? "Retire" : "Cancel"} {agent.name}
-            </Button>
+            <DisabledTip why={deleting.why} disabled={busy || deleting.disabled}>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={busy || deleting.disabled}
+                onClick={() => {
+                  setCancelling(false);
+                  void run(() => deleting.send<DeleteAgentResult>({ name: agent.name, confirm: true, deleteLabels: dropLabels }), deleteNotice);
+                }}
+              >
+                {retiring ? "Retire" : "Cancel"} {agent.name}
+              </Button>
+            </DisabledTip>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setCancelling(false)}>
               Keep
             </Button>
@@ -1420,15 +1444,16 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="flex items-center gap-2">
           <LocalOnlyNote route="/api/agents" />
-          <Button
-            size="sm"
-            disabled={adding.disabled}
-            title={adding.disabled ? (adding.why ?? undefined) : undefined}
-            onClick={() => setFlow({ kind: "new" })}
-          >
-            <Plus className="size-3.5" />
-            Add agent
-          </Button>
+          <DisabledTip why={adding.why} disabled={adding.disabled}>
+            <Button
+              size="sm"
+              disabled={adding.disabled}
+              onClick={() => setFlow({ kind: "new" })}
+            >
+              <Plus className="size-3.5" />
+              Add agent
+            </Button>
+          </DisabledTip>
         </span>
       </div>
       {unreadable !== null && <p className="text-xs text-muted-foreground">The agents could not be read: {unreadable}</p>}
@@ -1483,27 +1508,28 @@ export function CreateAgentCheckout({ loop, onCreated }: { loop: string; onCreat
         <code>.ralph/loop-name</code> and log directory — the same checkout Add agent makes. No roster PR: {loop} is on
         the roster already.
       </p>
-      <Button
-        size="sm"
-        disabled={busy || command.disabled}
-        title={command.disabled ? (command.why ?? undefined) : undefined}
-        onClick={async () => {
-          setBusy(true);
-          setSetup(null);
-          const result = await command.send<CreateCheckoutResult>({ name: loop });
-          setBusy(false);
-          if (!result.ok) {
-            setNotice(shown(result.error));
-            return;
-          }
-          setNotice(result.value === null ? null : checkoutNotice(result.value));
-          setSetup(result.value?.setup ?? null);
-          onCreated();
-        }}
-      >
-        <FolderPlus className="size-3.5" />
-        {busy ? "Creating checkout…" : "Create checkout"}
-      </Button>
+      <DisabledTip why={command.why} disabled={busy || command.disabled}>
+        <Button
+          size="sm"
+          disabled={busy || command.disabled}
+          onClick={async () => {
+            setBusy(true);
+            setSetup(null);
+            const result = await command.send<CreateCheckoutResult>({ name: loop });
+            setBusy(false);
+            if (!result.ok) {
+              setNotice(shown(result.error));
+              return;
+            }
+            setNotice(result.value === null ? null : checkoutNotice(result.value));
+            setSetup(result.value?.setup ?? null);
+            onCreated();
+          }}
+        >
+          <FolderPlus className="size-3.5" />
+          {busy ? "Creating checkout…" : "Create checkout"}
+        </Button>
+      </DisabledTip>
       <LocalOnlyNote route="/api/agents/checkout" className="ml-2" />
       {notice && <Answer notice={notice} />}
       <SetupSteps record={setup} />
@@ -1560,16 +1586,17 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
               </Button>
             </span>
           ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || stop.disabled}
-              title={stop.disabled ? (stop.why ?? undefined) : undefined}
-              onClick={() => setStopArmed(true)}
-            >
-              <CircleStop className="size-3.5" />
-              Stop {loop}…
-            </Button>
+            <DisabledTip why={stop.why} disabled={busy || stop.disabled}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || stop.disabled}
+                onClick={() => setStopArmed(true)}
+              >
+                <CircleStop className="size-3.5" />
+                Stop {loop}…
+              </Button>
+            </DisabledTip>
           )}
         </div>
       )}
@@ -1578,28 +1605,29 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
         {/* While it runs the notice above says why, so no dead button sits here. */}
         <span className={cn("flex items-center gap-2", live && "hidden")}>
           <LocalOnlyNote route="/api/agents/setup" />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || live || rerun.disabled}
-            title={rerun.disabled ? (rerun.why ?? undefined) : live ? `Stop ${loop} first.` : undefined}
-            onClick={async () => {
-              setBusy(true);
-              setSetup(null);
-              setNotice(null);
-              const result = await rerun.send<RerunSetupResult>({ name: loop });
-              setBusy(false);
-              if (!result.ok) setNotice(shown(result.error));
-              else if (result.value !== null) {
-                setNotice(rerunNotice(result.value));
-                setSetup(result.value.setup);
-              }
-              onDone();
-            }}
-          >
-            <RotateCw className="size-3.5" />
-            {busy && rerun.pending ? "Running setup…" : "Rerun setup"}
-          </Button>
+          <DisabledTip why={rerun.disabled ? rerun.why : live ? `Stop ${loop} first.` : undefined} disabled={busy || live || rerun.disabled}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || live || rerun.disabled}
+              onClick={async () => {
+                setBusy(true);
+                setSetup(null);
+                setNotice(null);
+                const result = await rerun.send<RerunSetupResult>({ name: loop });
+                setBusy(false);
+                if (!result.ok) setNotice(shown(result.error));
+                else if (result.value !== null) {
+                  setNotice(rerunNotice(result.value));
+                  setSetup(result.value.setup);
+                }
+                onDone();
+              }}
+            >
+              <RotateCw className="size-3.5" />
+              {busy && rerun.pending ? "Running setup…" : "Rerun setup"}
+            </Button>
+          </DisabledTip>
         </span>
       </div>
       <div className="flex flex-wrap items-start justify-between gap-2">

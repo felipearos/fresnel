@@ -41,6 +41,7 @@ import { ConnectPanel } from "./connect-panel";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import type { CommandError } from "./command-model";
 import { useSentinel, useRulesOnlyRefresh } from "./use-reads";
+import { DisabledTip } from "./tip";
 
 const MODES: readonly ModeOption[] = [
   { value: "observe", label: "Observe", hint: "Drafts a ticket for each issue over the bar and files nothing." },
@@ -243,7 +244,7 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
         detail={power.on ? `${read.rules?.mode ?? SENTINEL_RULE_DEFAULTS.mode} mode` : undefined}
         busy={switching}
         disabled={saving || proposing.disabled}
-        title={proposing.why ?? undefined}
+        why={proposing.why ?? undefined}
         onSwitch={flip}
       />
 
@@ -327,9 +328,11 @@ export function SentinelSettings({ loop = null, onDirtyChange }: { loop?: string
       </div>
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
-        <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} title={proposing.why ?? undefined} onClick={commit}>
-          {saving ? copy.busy : copy.button}
-        </Button>
+        <DisabledTip why={proposing.why} disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled}>
+          <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} onClick={commit}>
+            {saving ? copy.busy : copy.button}
+          </Button>
+        </DisabledTip>
         <LocalOnlyNote route="/api/agents/sentinel" />
         <Button
           size="sm"
