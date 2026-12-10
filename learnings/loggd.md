@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
+<!-- learning: queue-build-registered-as-pr-build -->
+- **Seen:** PR #4400 dequeued 2026-12-10 09:23Z, Buildkite build 6074 (branch mergify/merge-queue/b9cec41f2a, draft PR #4408): only `migration-apply` failed, with "migrate agent: refused this job (a pull-request build)". The build carried BUILDKITE_PULL_REQUEST set, so the agent's environment hook refused it. Queue builds 6048, 6053 and 6065 the same morning passed that hook, which points to Buildkite creating the build from the draft PR's webhook instead of the branch push.
+- **Workaround:** No repo fix is needed. Check `bun $RALPH_HOME/ci/ci-log.ts <build>` for that exact refusal line, then post `@mergifyio requeue` once on the unchanged head. Do not rebase or push for it.
+- **Fix:** https://github.com/felipearos/loggd/issues/4410
+
 ### Review-visibility migrate batches demand production EXPLAIN plans the loops cannot run (2026-12-09)
 <!-- learning: review-visibility-batches-need-agent-reader-plans -->
 - **Seen:** #4204 / PR #4287 (2026-12-09). The ticket's criterion asks for before/after `EXPLAIN (ANALYZE, BUFFERS)` against production through `agent_reader` (`AGENT_READONLY_DATABASE_URL`, only in `loggd-web/prd`). Loop environments carry the dev config and may not run doppler, so the criterion cannot be met. The ticket text says "not waived; add `hold` and stop". Every hot-scan batch under parent #4227 has the same clause.
