@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { NO_VERIFIER, QODO_NO_STEP, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
+import { NO_VERIFIER, type ConnectorView, type ConnectorsView, type ProposeProjectResult, type RosterPrView, type RulesSaveResult } from "../contracts";
 import { CONNECTOR_SLOTS } from "../chat-connector-seed";
 import { EMPTY_TRACKER } from "./onboarding-model";
 import {
@@ -39,10 +39,6 @@ import {
   switchesSentinelOff,
   GITHUB_ACTIONS_DISCONNECT_NOTICE,
   GITHUB_ACTIONS_NO_WORKFLOW,
-  QODO_NEEDS_STEP,
-  QODO_OFF_BODY,
-  QODO_ON_BODY,
-  qodoDisconnectNotice,
   SLACK_OFF_BODY,
   SLACK_ON_BODY,
   slackDisconnectNotice,
@@ -536,7 +532,7 @@ describe("switching between Linear and Jira", () => {
   });
 });
 
-describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
+describe("Vercel, Buildkite, Slack and GitHub Actions (#162)", () => {
   const card = (id: string, fields: Partial<ConnectorView>) => appCards({ ...VIEW, slots: [{ id: "x", title: "X", several: false, connectors: [connector(id, "x", fields)] }] })[0]!;
   const notChosen = (why: string) => ({ state: "not-connected" as const, detail: `not chosen: ${why}` });
   const proposed: ProposeProjectResult = { outcome: "proposed", pr: PR, warnings: [] };
@@ -605,21 +601,11 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(GITHUB_ACTIONS_DISCONNECT_NOTICE.text).toBe("GitHub Actions stores nothing here: disconnect it with gh auth logout on this host");
   });
 
-  it("Qodo: unavailable without its prompt step, Add when switched off, Disconnect once connected", () => {
-    // A detail with both reasons (switched off and no prompt step) still holds Add: the prompt step comes first.
-    expect(card("qodo", notChosen(`the project's config turns Qodo's review wait off (qodo.enabled is false); the prompt fragment .ralph/prompt.md ${QODO_NO_STEP}`))).toMatchObject({
-      action: "unavailable",
-      reason: QODO_NEEDS_STEP,
-    });
-    expect(card("qodo", notChosen(`the prompt fragment .ralph/prompt.md ${QODO_NO_STEP}`))).toMatchObject({ action: "unavailable", reason: QODO_NEEDS_STEP, disconnectable: false });
-    expect(card("qodo", notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)"))).toMatchObject({ action: "add", disconnectable: false });
-    expect(card("qodo", { state: "connected" })).toMatchObject({ action: "added", disconnectable: true });
-  });
-
   it("decides the hold and Disconnect from the card alone", () => {
     expect(addHold({ id: "vercel", state: "connected", detail: "not chosen: stale" })).toBeNull();
     expect(addHold({ id: "sentry", state: "not-connected", detail: "not chosen: x" })).toBeNull();
-    expect(cardAction({ id: "qodo", builtin: false, state: "not-connected", detail: `x ${QODO_NO_STEP}` })).toBe("unavailable");
+    // A Connector this modal has no form for cannot be added here.
+    expect(cardAction({ id: "acme-review", builtin: false, state: "not-connected", detail: "x" })).toBe("unavailable");
     expect(disconnectable({ id: "vercel", builtin: false, state: "unknown", detail: "refused" })).toBe(false);
   });
 
@@ -653,11 +639,9 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(configNotice("Slack", proposed, { stored: true }).text).toBe("Token stored on this host. Opened the setup PR: Slack is read once it merges and the loops restart.");
   });
 
-  it("switches Slack and Qodo with the connector route's bodies", () => {
+  it("switches Slack with the connector route's bodies", () => {
     expect(SLACK_ON_BODY).toEqual({ slack: true });
     expect(SLACK_OFF_BODY).toEqual({ slack: false });
-    expect(QODO_ON_BODY).toEqual({ qodo: true });
-    expect(QODO_OFF_BODY).toEqual({ qodo: false });
   });
 
   it("says what became of a Vercel or Buildkite token", () => {
@@ -724,19 +708,6 @@ describe("Vercel, Buildkite, Slack, GitHub Actions and Qodo (#162)", () => {
     expect(discordDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
     expect(discordDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Discord is already off in the project config. Removed the stored settings." });
     expect(discordDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Discord is already off in the project config. No settings were stored on this host." });
-  });
-
-  it("says what a Qodo disconnect's PR came to", () => {
-    expect(qodoDisconnectNotice(proposed)).toEqual({
-      tone: "warn",
-      text: "Opened the PR turning Qodo's review wait off: the loops stop waiting for Qodo once it merges and they restart.",
-      url: PR.url,
-    });
-    expect(qodoDisconnectNotice(reused)).toMatchObject({ tone: "warn", url: PR.url, text: expect.stringContaining("the loops stop waiting for Qodo once it merges and they restart") });
-    expect(qodoDisconnectNotice(nothing).tone).toBe("good");
-    expect(qodoDisconnectNotice(refused)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
-    expect(qodoDisconnectNotice(failed)).toMatchObject({ tone: "warn", text: expect.stringContaining(failed.why) });
-    expect(qodoDisconnectNotice(null, "Network down").text).toContain("Network down");
   });
 });
 
@@ -842,7 +813,7 @@ describe("one Connector per Slot, except chat (#165)", () => {
 
 describe("the Create with agent card (#167)", () => {
   it("offers the seven Slots in catalog order, the server's own list", () => {
-    expect(CREATE_SLOTS.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets", "code-review"]);
+    expect(CREATE_SLOTS.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets"]);
     expect(CREATE_SLOTS).toEqual(CONNECTOR_SLOTS);
     expect(CREATE_SLOTS.every((slot) => slot.title !== "")).toBe(true);
   });

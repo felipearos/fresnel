@@ -304,7 +304,6 @@ bun ~/ralph/loop/project-sleep.ts wake`}</Code>
                   ["Sentry, PostHog", "Error reports for the sentinel; Sentry also for the verifier."],
                   ["Linear, Jira", "The tracker, when your issues don't live in GitHub."],
                   ["Slack", "The clerk's intake channel, and notifications."],
-                  ["Qodo", "A pull request review as a merge condition."],
                   ["Doppler", "Secrets. A dotenv file on the host works without it."],
                 ]}
               />

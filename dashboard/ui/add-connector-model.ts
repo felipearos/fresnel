@@ -15,7 +15,6 @@ import {
   NO_VERIFIER,
   NOT_CHOSEN_PREFIX,
   NOTHING_TO_CHANGE,
-  QODO_NO_STEP,
   STORABLE_CONNECTOR_IDS,
   type ConnectorRemoveResult,
   type ConnectorSaveResult,
@@ -59,7 +58,7 @@ export interface AppCard {
    * host though not read (the stored token removed), Slack when connected,
    * chosen or stored (a config PR switches it off, and its settings go only
    * once the base branch has it off), and a connected GitHub Actions (which
-   * only says to log gh out) or Qodo (a config PR turns its wait off).
+   * only says to log gh out).
    */
   disconnectable: boolean;
 }
@@ -86,10 +85,9 @@ export const isConfigConnector = (id: string): id is ConfigConnectorId => (CONFI
 
 /**
  * The Connectors added without a pasted token or a config block: GitHub
- * Actions rides on this host's `gh` login, and Qodo is a switch in the
- * project config. Their Add opens a panel that says so.
+ * Actions rides on this host's `gh` login. Its Add opens a panel that says so.
  */
-export const PANEL_CONNECTOR_IDS = ["github-actions", "qodo"] as const;
+export const PANEL_CONNECTOR_IDS = ["github-actions"] as const;
 
 const panel = (id: string): boolean => (PANEL_CONNECTOR_IDS as readonly string[]).includes(id);
 
@@ -97,7 +95,6 @@ export const VERCEL_NOT_CHOSEN = "Set the verifier to read Vercel deploys on the
 export const BUILDKITE_NOT_CHOSEN = "No required check runs on Buildkite: add the buildkite/<pipeline> check to the project's requiredChecks first";
 export const GITHUB_ACTIONS_NO_WORKFLOW = "The project has no workflow under .github/workflows";
 export const NETLIFY_NEEDS_VERIFIER = "Set up the verifier on the Agents page first";
-export const QODO_NEEDS_STEP = "Add the Qodo step (review/qodo-review.ts) to the project's prompt fragment first";
 
 /**
  * Why this card's Add cannot do its job yet, or null. A Vercel token is
@@ -106,9 +103,7 @@ export const QODO_NEEDS_STEP = "Add the Qodo step (review/qodo-review.ts) to the
  * project with none has no use for it (one reading Vercel or GitHub
  * Deployments does not hold it: connecting Netlify is what switches the
  * source); a Buildkite token with no required check on a
- * Buildkite pipeline would be read by nothing; GitHub Actions with no workflow has nothing to read;
- * Qodo without its prompt step would be waited on by nothing, and that needs
- * a prompt edit, not a config switch.
+ * Buildkite pipeline would be read by nothing; GitHub Actions with no workflow has nothing to read.
  */
 export function addHold(connector: { id: string; state: ConnectorState; detail: string }): string | null {
   if (connector.state === "connected") return null;
@@ -117,7 +112,6 @@ export function addHold(connector: { id: string; state: ConnectorState; detail: 
   if (connector.id === "netlify" && notChosen && connector.detail.includes(NO_VERIFIER)) return NETLIFY_NEEDS_VERIFIER;
   if (connector.id === "buildkite" && notChosen) return BUILDKITE_NOT_CHOSEN;
   if (connector.id === "github-actions" && notChosen) return GITHUB_ACTIONS_NO_WORKFLOW;
-  if (connector.id === "qodo" && connector.detail.includes(QODO_NO_STEP)) return QODO_NEEDS_STEP;
   return null;
 }
 
@@ -538,7 +532,7 @@ export function dopplerDisconnectNotice(result: ProposeProjectResult | null, fai
   }
 }
 
-/* ------------------------------- Vercel, Buildkite, Slack, GitHub Actions, Qodo (#162) */
+/* ------------------------------- Vercel, Buildkite, Slack, GitHub Actions (#162) */
 
 /** A Vercel or Buildkite form's one required field, in plain words. */
 export function tokenProblems(form: { token: string }, name: string): { token?: string } {
@@ -658,13 +652,11 @@ export function afterTokenSave(name: string, result: ConnectorSaveResult): After
   return { kind: "open-pr" };
 }
 
-/** The connector route's bodies switching Slack, Discord or Qodo on or off in the project config. */
+/** The connector route's bodies switching Slack or Discord on or off in the project config. */
 export const SLACK_ON_BODY = { slack: true } as const;
 export const SLACK_OFF_BODY = { slack: false } as const;
 export const DISCORD_ON_BODY = { discord: true } as const;
 export const DISCORD_OFF_BODY = { discord: false } as const;
-export const QODO_ON_BODY = { qodo: true } as const;
-export const QODO_OFF_BODY = { qodo: false } as const;
 
 export const TOKEN_REMOVED = "Removed the stored token.";
 export const TOKEN_NOT_STORED = "No token is stored on this host: it comes from the secrets manager; remove it there.";
@@ -728,23 +720,6 @@ export const slackDisconnectNotice = (result: ProposeProjectResult | null, remov
 /** What a Discord disconnect says (`chatDisconnectNotice` by Discord's name). */
 export const discordDisconnectNotice = (result: ProposeProjectResult | null, removal: ConnectorRemoveResult | null, failure: string | null = null): SaveNotice =>
   chatDisconnectNotice("Discord", result, removal, failure);
-
-/** What a Qodo disconnect says: the PR alone, there is no token. */
-export function qodoDisconnectNotice(result: ProposeProjectResult | null, failure: string | null = null): SaveNotice {
-  if (result === null) return { tone: "bad", text: `The PR turning Qodo's review wait off could not be opened: ${failure ?? "the server answered nothing"}` };
-  const after = "the loops stop waiting for Qodo once it merges and they restart.";
-  switch (result.outcome) {
-    case "proposed":
-      return { tone: "warn", text: `Opened the PR turning Qodo's review wait off: ${after}`, url: result.pr.url };
-    case "reused":
-      return { tone: "warn", text: `The PR turning Qodo's review wait off is already open: ${after}`, url: result.pr.url };
-    case "refused":
-      if (result.why.startsWith(NOTHING_TO_CHANGE)) return { tone: "good", text: "Qodo's review wait is already off in the project config." };
-      return { tone: "bad", text: `The PR turning Qodo's review wait off was refused: ${result.why}` };
-    case "pr-failed":
-      return { tone: "warn", text: `The branch may be pushed, but the PR turning Qodo's review wait off was not opened: ${result.why}` };
-  }
-}
 
 /**
  * GitHub Actions reads through this host's `gh` login and stores nothing

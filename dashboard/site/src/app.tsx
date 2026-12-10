@@ -160,7 +160,7 @@ function Stats() {
     [HEADLINES.total, "tickets merged by agents"],
     [HEADLINES.codebases, "codebases, this one among them"],
     [HEADLINES.outsideHours, "merged outside working hours"],
-    [HEADLINES.findingsFixed, `of review findings fixed, last ${HEADLINES.qodoPrs} PRs here`],
+    [HEADLINES.coders, "coding agents with merged tickets"],
   ];
   return (
     <section className="mx-auto mt-14 max-w-6xl px-4 sm:px-6">

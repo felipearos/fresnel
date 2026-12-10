@@ -234,7 +234,7 @@ describe("check incidents on an Actions project", () => {
   });
 });
 
-describe("Qodo findings on the Actions wiring (#52)", () => {
+describe("review findings on the Actions wiring (#52)", () => {
   it("wires the retry for an env-only project with no base branch, on main as the scan is", () => {
     const deps = retryDepsFrom(tempDir(), { RALPH_REQUIRED_CHECKS: "test", RALPH_PROJECT_REPO: REPO });
     expect(deps).toBeDefined();

@@ -2898,14 +2898,6 @@ export interface ConnectorsView {
 export const NOT_CHOSEN_PREFIX = "not chosen: ";
 
 /**
- * The fixed part of Qodo's not-chosen detail when the prompt fragment has no
- * Qodo step (`QODO_NO_STEP` in `connectors/status.ts`, pinned equal by
- * `contract-parity.test.ts`): connecting it needs a prompt edit, where a
- * switched-off Qodo needs only a config PR.
- */
-export const QODO_NO_STEP = "does not mention qodo-review.ts";
-
-/**
  * A deploy connector's not-chosen detail when the project has no active
  * verifier (`NO_VERIFIER` in `connectors/status.ts`, pinned equal by
  * `contract-parity.test.ts`): Add is held there, since a token stored for no
@@ -4127,9 +4119,9 @@ export const NOTHING_TO_CHANGE = "nothing to change";
 /**
  * `POST /api/settings/connector` (#161, #162): the project's issue tracker,
  * its secrets manager, its Slack or Discord notifications (the `plugins`
- * list) or its Qodo review wait (`qodo.enabled`), set on the base branch's
- * `.ralph/config.json` as a PR. Exactly one of the five per edit; `slack`,
- * `discord` and `qodo` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
+ * list) or the verifier's Netlify deploy source (`verifier.deploy`), set on
+ * the base branch's `.ralph/config.json` as a PR. Exactly one of the five per
+ * edit; `slack` and `discord` are a plain on/off and take no `from`. `tracker: null` goes back to GitHub
  * issues; an object is the whole block, as the setup form's `trackerBlock`
  * writes it. `secrets` names the runner and its own keys; the config's
  * `withhold` list is carried over by `project-config`, never sent. Its result
@@ -4150,7 +4142,6 @@ export type ConnectorConfigEdit =
   | { secrets: { runner: "none" }; from?: "doppler" | "dotenv" | "1password" }
   | { slack: boolean }
   | { discord: boolean }
-  | { qodo: boolean }
   | { verifierDeploy: { source: "netlify"; site: string } };
 
 /** `POST /api/p/:project/setup/tracker/remove`: whether a stored Linear/Jira credential was on this host to remove. */
@@ -4225,7 +4216,7 @@ export interface StartedChat {
 /** The Custom connector a Create with agent chat writes (#167), as `chat.ts` keeps it. */
 export interface ChatCreate {
   app: string;
-  slot: "issue-tracker" | "error-monitoring" | "deploys" | "ci" | "chat" | "secrets" | "code-review";
+  slot: "issue-tracker" | "error-monitoring" | "deploys" | "ci" | "chat" | "secrets";
   /** The sheet's title: `Create <app> (<Slot title>)`. */
   title: string;
   branch: string;

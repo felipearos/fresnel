@@ -1,7 +1,6 @@
 /**
  * The Connectors page (#159): the project's Connectors, Slot by Slot — the
- * issue tracker, error monitoring, deploys, CI, chat, secrets and code review
- * — and whether each is connected.
+ * issue tracker, error monitoring, deploys, CI, chat and secrets — and whether each is connected.
  *
  * The Add connector modal (`add-connector.tsx`, #160) connects one: its
  * token goes into the host connector store and, when the project's config

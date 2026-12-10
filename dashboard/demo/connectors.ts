@@ -19,7 +19,6 @@ const CATALOG: readonly { slot: string; title: string; connectors: readonly [id:
   { slot: "ci", title: "CI", connectors: [["buildkite", "Buildkite", false], ["github-actions", "GitHub Actions", false]] },
   { slot: "chat", title: "Chat and notifications", connectors: [["slack", "Slack", false], ["discord", "Discord", false]] },
   { slot: "secrets", title: "Secrets", connectors: [["dotenv", "dotenv", true], ["doppler", "Doppler", false], ["1password", "1Password", false]] },
-  { slot: "code-review", title: "Code review", connectors: [["qodo", "Qodo", false]] },
 ];
 
 /** What the project says about one Connector, where it says anything: the rest are not chosen. */
@@ -54,7 +53,6 @@ function chosenOf(context: DemoPageContext): { chosen: Chosen; problems: string[
         doppler: connected("example-org / kitchen-sink / dev", "The loops' named secrets are read from this config."),
         dotenv: { state: "not-connected", as: null, detail: "No dotenv file is named: the secrets come from Doppler." },
         "1password": { state: "not-connected", as: null, detail: "not chosen: the project's secrets runner is doppler" },
-        qodo: connected("example-org", "Each PR's review findings are read before the coder hands it over."),
       },
       problems: ["The Vercel connector could not be read: the API answered 503 (Service Unavailable)."],
     };
@@ -65,11 +63,10 @@ function chosenOf(context: DemoPageContext): { chosen: Chosen; problems: string[
   if (has("ci-doctor") || has("pr-medic")) chosen.buildkite = connected(`example-org/${context.id}`, "Red checks' logs are read from the pipeline.");
   else chosen["github-actions"] = connected("example-bot", "Red checks' logs are read from the workflow runs.");
   // The optional Slots differ from project to project, so the page never reads as one template.
-  const extra = variantOf(context, "connectors", 7919) % 4;
+  const extra = variantOf(context, "connectors", 7919) % 3;
   if (extra === 0) chosen.slack = connected("#factory", "High-priority alerts are posted to the channel.");
   if (extra === 1) chosen.doppler = connected(`example-org / ${context.id} / dev`, "The loops' named secrets are read from this config.");
   if (extra === 2) chosen.dotenv = connected(null, "The loops' named secrets are read from .env.local on this host.");
-  if (extra === 3) chosen.qodo = connected("example-org", "Each PR's review findings are read before the coder hands it over.");
   return { chosen, problems: [] };
 }
 

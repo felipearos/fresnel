@@ -413,7 +413,7 @@ describe("review fixes (#52)", () => {
   });
 });
 
-describe("Qodo findings (#52)", () => {
+describe("review findings (#52)", () => {
   it("fails the poll, cursor unmoved, when the look-back fills every page it may read", async () => {
     // Ten pages is the cap: an eleventh full page holds the oldest-created
     // runs, and a red one there would be skipped for good if the source still

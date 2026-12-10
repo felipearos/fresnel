@@ -3,7 +3,7 @@
 The Connector screen copies the look of an "add apps" modal, but its
 connectors are not MCP servers handed to agents. Each Connector fills one Slot
 (issue tracker, error monitoring, deploys, CI, chat and notifications,
-secrets, code review) behind that slot's existing interface and contract
+secrets, and at the time code review, since retired with Qodo) behind that slot's existing interface and contract
 tests, and only the harness's own code calls it. Agents keep running with no
 MCP servers (`--strict-mcp-config` and the executor rails probe), because a
 tool an agent can call is a path for a ticket's text to drive outside writes,
