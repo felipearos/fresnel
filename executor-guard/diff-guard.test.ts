@@ -23,6 +23,9 @@ import {
   isTestConfig,
   matchesGlob,
   parseDiff,
+  quarantineProblems,
+  readDiffGuardConfig,
+  resolveConfig,
   scopeProblems,
   timeoutProblems,
   weakeningProblems,
@@ -242,6 +245,23 @@ diff --git a/${path} b/${path}
 
   it("lets an exact revert leave the fix scope", () => {
     expect(scopeOf(edit("src/lib/thing.ts"), true)).toEqual([]);
+  });
+
+  it("lets the quarantine file leave the fix scope, by its exact path only", () => {
+    const config = resolveConfig({ quarantineFile: "e2e/quarantine.ts" });
+    const scoped = (diff: string) => scopeProblems(parseDiff(diff), config, { exactRevert: false });
+    expect(scoped(edit("e2e/quarantine.ts"))).toEqual([]);
+    expect(scoped(edit("e2e/quarantine.tsx"))).toHaveLength(1);
+    expect(scoped(edit("other/e2e/quarantine.ts"))).toHaveLength(1);
+    // No quarantine configured: the same file is outside the scope.
+    expect(scopeOf(edit("e2e/quarantine.ts"))).toHaveLength(1);
+  });
+
+  it("never lets a quarantine file inside neverTouch through", () => {
+    const config = resolveConfig({ quarantineFile: ".ralph/quarantine.json" });
+    expect(scopeProblems(parseDiff(edit(".ralph/quarantine.json")), config, { exactRevert: false })).toEqual([
+      ".ralph/quarantine.json: CI configuration is never the doctor's to edit (matches neverTouch).",
+    ]);
   });
 
   it("judges both sides of a rename", () => {
@@ -883,5 +903,78 @@ describe("the ways round the guard, and the false refusals, that round 2 found",
       "",
     ].join("\n");
     expect(diffGuardProblems(show)).toEqual([]);
+  });
+});
+
+describe("quarantineProblems", () => {
+  const LIST = "e2e/quarantine.ts";
+  const config = resolveConfig({ quarantineFile: LIST });
+  const hunk = (path: string, lines: string[]): string =>
+    [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, "@@ -1,2 +1,2 @@", ...lines, ""].join("\n");
+  const addEntry = hunk(LIST, [" export const QUARANTINE = [", '+  { test: "a > b", issue: 7, added: "2026-12-01" },']);
+  const dropEntry = hunk(LIST, [" export const QUARANTINE = [", '-  { test: "a > b", issue: 7, added: "2026-12-01" },']);
+  const fix = hunk("src/a.test.ts", ["-  const rows = walk(repo);", "+  const rows = scanned.rows;"]);
+
+  it("passes a diff that only adds to the list", () => {
+    expect(diffGuardProblems(addEntry, { config })).toEqual([]);
+  });
+
+  it("refuses a diff that adds to the list and changes anything else", () => {
+    expect(diffGuardProblems(addEntry + fix, { config })).toEqual([
+      `${LIST}: a pull request that adds to the quarantine list changes only that file; this diff also changes src/a.test.ts.`,
+    ]);
+  });
+
+  it("lets a fix remove its entry in the same diff", () => {
+    expect(diffGuardProblems(fix + dropEntry, { config })).toEqual([]);
+  });
+
+  it("treats an edited entry as an addition", () => {
+    const edited = hunk(LIST, ['-  { test: "a > b", issue: 7, added: "2026-12-01" },', '+  { test: "a > c", issue: 7, added: "2026-12-01" },']);
+    expect(quarantineProblems(parseDiff(edited + fix), config)).toHaveLength(1);
+  });
+
+  it("counts a binary change to the list as an addition", () => {
+    const binary = [`diff --git a/${LIST} b/${LIST}`, "index 1..2 100644", `Binary files a/${LIST} and b/${LIST} differ`, ""].join("\n");
+    expect(quarantineProblems(parseDiff(binary + fix), config)).toHaveLength(1);
+  });
+
+  it("refuses a file renamed onto the list, alone or not", () => {
+    const rename = [`diff --git a/src/x.test.ts b/${LIST}`, "similarity index 100%", "rename from src/x.test.ts", `rename to ${LIST}`, ""].join("\n");
+    expect(quarantineProblems(parseDiff(rename), config)).toEqual([
+      `${LIST}: the quarantine list is edited in place, never renamed onto from src/x.test.ts.`,
+    ]);
+    expect(diffGuardProblems(rename + fix, { config }).length).toBeGreaterThan(0);
+  });
+
+  it("lets the list be deleted beside a fix: that only makes tests count again", () => {
+    const gone = [`diff --git a/${LIST} b/${LIST}`, "deleted file mode 100644", `--- a/${LIST}`, "+++ /dev/null", "@@ -1 +0,0 @@", "-export const QUARANTINE = [];", ""].join("\n");
+    expect(diffGuardProblems(fix + gone, { config })).toEqual([]);
+  });
+
+  it("does not read the list's own syntax as a weakened test", () => {
+    const spelled = hunk(LIST, [" export const QUARANTINE = [", '+  { test: "a > b", issue: 7, added: "2026-12-01", mode: test.fixme, retries: 2 },']);
+    expect(diffGuardProblems(spelled, { config })).toEqual([]);
+    // The same line in a test file is still refused.
+    expect(diffGuardProblems(spelled.replaceAll(LIST, "src/a.test.ts")).length).toBeGreaterThan(0);
+  });
+
+  it("says nothing when the project has no quarantine", () => {
+    expect(quarantineProblems(parseDiff(addEntry + fix), DEFAULT_DIFF_GUARD_CONFIG)).toEqual([]);
+  });
+});
+
+describe("readDiffGuardConfig and the quarantine file", () => {
+  const read = (config: unknown) => readDiffGuardConfig("/c.json", () => JSON.stringify(config));
+
+  it("reads ciDoctor.quarantine.file", () => {
+    expect(read({ ciDoctor: { quarantine: { file: "e2e/quarantine.ts", cap: 3 } } }).quarantineFile).toBe("e2e/quarantine.ts");
+  });
+
+  it("reads an absent or malformed block as no quarantine", () => {
+    expect(read({ ciDoctor: {} }).quarantineFile).toBeNull();
+    expect(read({ ciDoctor: { quarantine: { file: 3 } } }).quarantineFile).toBeNull();
+    expect(read({ ciDoctor: { quarantine: { file: "/abs/q.ts" } } }).quarantineFile).toBeNull();
+    expect(readDiffGuardConfig(null, () => "").quarantineFile).toBeNull();
   });
 });

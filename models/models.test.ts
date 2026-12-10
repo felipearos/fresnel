@@ -34,6 +34,7 @@ import {
   listLines,
   migrateConfig,
   renderPrompt,
+  resolveConditionals,
   schemaJson,
   stagesFor,
   RUNNERS,
@@ -690,6 +691,41 @@ describe('rendering the prompt', () => {
       .toBe('effort=[the CLI default]');
     expect(exportLines(resolve({ config: noEffort })))
       .toContain('unset RALPH_MODEL_ORCHESTRATOR_EFFORT');
+  });
+
+  it('keeps a ralph:if block only when its condition holds, and never its markers', () => {
+    const text = ['a', '<!-- ralph:if CI_DOCTOR_QUARANTINE -->', 'b', '<!-- ralph:endif CI_DOCTOR_QUARANTINE -->', 'c'].join('\n');
+    expect(resolveConditionals(text, { CI_DOCTOR_QUARANTINE: true })).toBe('a\nb\nc');
+    expect(resolveConditionals(text, { CI_DOCTOR_QUARANTINE: false })).toBe('a\nc');
+    // A condition nobody set is a feature the project has not opted into.
+    expect(resolveConditionals(text)).toBe('a\nc');
+  });
+
+  it('drops a dropped block\u2019s project placeholders before the splice reads them', () => {
+    const text = [
+      '{{PROJECT_PROMPT_CI_DOCTOR}}',
+      '<!-- ralph:if CI_DOCTOR_QUARANTINE -->',
+      '{{PROJECT_PROMPT_CI_DOCTOR_QUARANTINE}}',
+      '<!-- ralph:endif CI_DOCTOR_QUARANTINE -->',
+    ].join('\n');
+    const fragment = '<!-- ralph:section CI_DOCTOR -->\ndoctor\n<!-- ralph:section CI_DOCTOR_QUARANTINE -->\nthe syntax';
+    const project = { fragments: { PROMPT: fragment }, values: {} };
+    expect(renderPrompt(text, resolve(), { ...project, conditions: { CI_DOCTOR_QUARANTINE: true } }, 'ci-doctor')).toBe('doctor\nthe syntax');
+    // Off, the project's section is guidance the prompt never places: refused.
+    expect(() => renderPrompt(text, resolve(), project, 'ci-doctor')).toThrow(/never places: \{\{PROJECT_PROMPT_CI_DOCTOR_QUARANTINE\}\}/);
+  });
+
+  it('refuses an unknown, nested, mismatched or unclosed ralph:if', () => {
+    const open = (name: string) => `<!-- ralph:if ${name} -->`;
+    const close = (name: string) => `<!-- ralph:endif ${name} -->`;
+    expect(() => resolveConditionals([open('CI_DOCTOR_QUARANTIN'), close('CI_DOCTOR_QUARANTIN')].join('\n'))).toThrow(
+      /unknown condition: ralph:if CI_DOCTOR_QUARANTIN/,
+    );
+    expect(() =>
+      resolveConditionals([open('CI_DOCTOR_QUARANTINE'), open('CI_DOCTOR_QUARANTINE'), close('CI_DOCTOR_QUARANTINE')].join('\n')),
+    ).toThrow(/nests/);
+    expect(() => resolveConditionals(close('CI_DOCTOR_QUARANTINE'))).toThrow(/while no block is open/);
+    expect(() => resolveConditionals(open('CI_DOCTOR_QUARANTINE'))).toThrow(/never closes ralph:if CI_DOCTOR_QUARANTINE/);
   });
 
   it('leaves another tool\u2019s template syntax alone', () => {

@@ -81,6 +81,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, resolve } from "node:path";
 
 import type { IssueType } from "../clerk/plan";
+import { DEFAULT_NEVER_TOUCH, matchesGlob } from "../executor-guard/diff-guard";
 import { CONFIG_RELATIVE_PATH, projectRoot } from "./paths";
 import { currentProjectId } from "./project-id";
 import { DEFAULT_ROLE, ROLES, isRole, roleDescriptor, type Role } from "../roles/roles";
@@ -232,6 +233,14 @@ export interface ProjectConfig {
    * `autoRevert` whether it may revert a main regression unasked, and `retry`
    * how many failed jobs it may re-run.
    *
+   * `quarantine` opts the project into test quarantine: `file` is the
+   * repo-relative path of the project's own list of tests whose failures its
+   * fixture reports as expected, and `cap` how many entries that list may hold.
+   * When it is set, the doctor may edit that one file although it lies outside
+   * `fixScope` (`executor-guard/diff-guard.ts`), and its prompt's quarantine
+   * case renders. The harness never reads the file's syntax: the project
+   * states it in its `CI_DOCTOR_QUARANTINE` prompt section.
+   *
    * `retry` may only be LOWERED. One rerun per candidate is what distinguishes
    * a flake from a break; a second proves nothing new and spends a CI slot, and
    * the daily cap is there so a bad night cannot spend the whole pipeline.
@@ -249,6 +258,7 @@ export interface ProjectConfig {
     testTimeoutCeilingMs?: number;
     hookTimeoutCeilingMs?: number;
     retry?: { perCandidate?: number; perDay?: number };
+    quarantine?: { file: string; cap: number };
   };
   /**
    * The rules a `pr-medic` loop works under: `branches` is the glob list that
@@ -1494,6 +1504,7 @@ function ciDoctorProblems(block: unknown, loops: unknown): string[] {
     "testTimeoutCeilingMs",
     "hookTimeoutCeilingMs",
     "retry",
+    "quarantine",
   ];
   for (const key of Object.keys(block)) {
     if (!known.includes(key)) problems.push(`unknown key 'ciDoctor.${key}'`);
@@ -1533,6 +1544,50 @@ function ciDoctorProblems(block: unknown, loops: unknown): string[] {
         }
       }
     }
+  }
+  if ("quarantine" in block) problems.push(...quarantineProblems(block.quarantine, block.neverTouch));
+  return problems;
+}
+
+/**
+ * Every problem with `ciDoctor.quarantine`. Both keys are required: a list
+ * with no cap is a quarantine that grows without bound, and a cap with no file
+ * is a policy nothing can apply.
+ */
+function quarantineProblems(value: unknown, neverTouch: unknown): string[] {
+  if (!isObject(value)) return ["'ciDoctor.quarantine' must be an object with 'file' and 'cap'"];
+  const problems: string[] = [];
+  for (const key of Object.keys(value)) {
+    if (key !== "file" && key !== "cap") problems.push(`unknown key 'ciDoctor.quarantine.${key}'`);
+  }
+  if (!("file" in value)) {
+    problems.push("'ciDoctor.quarantine.file' is required");
+  } else {
+    const problem = relativePathProblem(value.file);
+    if (problem) {
+      problems.push(`'ciDoctor.quarantine.file' ${problem}`);
+    } else if (normalize(value.file as string) !== value.file || (value.file as string).endsWith("/")) {
+      // The diff guard compares it to a diff's paths byte for byte, and git
+      // never writes `./`, `..` or a doubled slash into one.
+      problems.push(`'ciDoctor.quarantine.file' must be written the way git names it (no './', '..', '//' or trailing '/'); got ${JSON.stringify(value.file)}`);
+    } else if (/[*?[\]{}]/.test(value.file as string)) {
+      // One file, compared exactly: a glob here would read as a pattern and
+      // match nothing, refusing every quarantine pull request at verify time.
+      problems.push(`'ciDoctor.quarantine.file' names one file, not a glob; got ${JSON.stringify(value.file)}`);
+    } else {
+      // The diff guard refuses `neverTouch` before it reads the quarantine
+      // exception, so a list inside it could never be edited: every
+      // quarantine pull request would be refused, and only at verify time.
+      const fenced = Array.isArray(neverTouch) && neverTouch.every(isText) ? neverTouch : DEFAULT_NEVER_TOUCH;
+      const hit = fenced.find((glob) => matchesGlob(glob, value.file as string));
+      if (hit !== undefined) problems.push(`'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('${hit}'), so the doctor could never edit it`);
+    }
+  }
+  if (!("cap" in value)) {
+    problems.push("'ciDoctor.quarantine.cap' is required");
+  } else {
+    const problem = wholeNumberProblem(value.cap, "ciDoctor.quarantine.cap", 1);
+    if (problem !== null) problems.push(problem);
   }
   return problems;
 }

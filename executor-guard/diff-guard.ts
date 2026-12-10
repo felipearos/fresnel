@@ -12,8 +12,9 @@
  * exists because `rafa #1108` ran the command its brief forbade (see
  * `guard.ts`), and the same reasoning applies here.
  *
- * The rules are the project's, read from `ciDoctor.fixScope` and
- * `ciDoctor.neverTouch`; the defaults below are loggd's. A refusal is a
+ * The rules are the project's, read from `ciDoctor.fixScope`,
+ * `ciDoctor.neverTouch` and `ciDoctor.quarantine.file`; the defaults below
+ * are loggd's. A refusal is a
  * finding, in this repo's validator shape: an array of problem strings, empty
  * means the diff may land (`triage/validate.ts`, `loop/project-config.ts`).
  *
@@ -59,6 +60,13 @@ export interface DiffGuardConfig {
   testTimeoutCeilingMs: number;
   /** The hard ceiling for one hook's timeout. */
   hookTimeoutCeilingMs: number;
+  /**
+   * `ciDoctor.quarantine.file`: the project's list of tests whose failures
+   * its fixture reports as expected, which the doctor may edit although it
+   * lies outside `fixScope`. Absent or null when the project has no
+   * quarantine. See `quarantineProblems`.
+   */
+  quarantineFile?: string | null;
 }
 
 /** loggd's fix scope, from felipearos/ralph#152. */
@@ -262,12 +270,47 @@ export function scopeProblems(
         continue;
       }
       if (options.exactRevert) continue;
+      if (config.quarantineFile != null && path === config.quarantineFile) continue;
       if (!matchesAny(config.fixScope, path)) {
         problems.push(`${path}: outside the doctor's fix scope (${config.fixScope.join(", ")}).`);
       }
     }
   }
   return problems;
+}
+
+/**
+ * The quarantine file's one rule beyond scope: a diff that ADDS to it touches
+ * nothing else.
+ *
+ * Adding an entry is the one sanctioned way to weaken a test (guardrail 1's
+ * exception), so it travels alone, where a reviewer reads it as exactly that
+ * and the queue can drop it without dropping a fix. Removing an entry is the
+ * other direction — a fix retiring its own quarantine — and rides with the
+ * fix. "Adds" is any added line, because the harness does not know the file's
+ * syntax: an edited entry is a removal and an addition, and is a quarantine
+ * change too.
+ */
+export function quarantineProblems(files: readonly DiffFile[], config: DiffGuardConfig): string[] {
+  const list = config.quarantineFile;
+  if (list == null) return [];
+  const touched = files.find((file) => file.path === list && !file.deleted);
+  if (touched === undefined) return [];
+  // Renamed onto from another path, the list would be some other file's
+  // content under the list's name — a test file's, say, which then stops
+  // running without the rename ever reading as a deletion.
+  if (touched.renamed && touched.oldPath !== list) {
+    return [`${list}: the quarantine list is edited in place, never renamed onto from ${touched.oldPath}.`];
+  }
+  // A binary change hides its lines from this parser, so it counts as an
+  // addition: the strict reading.
+  const adds = touched.added || touched.binary || touched.hunks.some((hunk) => hunk.lines.some((line) => line.kind === "+"));
+  if (!adds) return [];
+  const others = [...new Set(files.flatMap(pathsOf).filter((path) => path !== list))];
+  if (others.length === 0) return [];
+  return [
+    `${list}: a pull request that adds to the quarantine list changes only that file; this diff also changes ${others.join(", ")}.`,
+  ];
 }
 
 /**
@@ -793,6 +836,7 @@ export function resolveConfig(partial: Partial<DiffGuardConfig> | undefined): Di
     neverTouch: partial?.neverTouch ?? [...DEFAULT_NEVER_TOUCH],
     testTimeoutCeilingMs: partial?.testTimeoutCeilingMs ?? DEFAULT_TEST_TIMEOUT_CEILING_MS,
     hookTimeoutCeilingMs: partial?.hookTimeoutCeilingMs ?? DEFAULT_HOOK_TIMEOUT_CEILING_MS,
+    quarantineFile: partial?.quarantineFile ?? null,
   };
 }
 
@@ -854,7 +898,12 @@ export function diffGuardProblems(diff: string, context: DiffGuardContext = {}):
   // An exact revert is the culprit's own change backwards, so the rules about
   // what the doctor may write do not apply to it.
   if (exactRevert) return problems;
-  problems.push(...weakeningProblems(files));
+  problems.push(...quarantineProblems(files, config));
+  // The list is the project's data in the project's syntax, which this guard
+  // does not know: an entry that happens to spell `.fixme` or `retries` is not
+  // a weakened test, and the list's own rule is `quarantineProblems`.
+  const list = config.quarantineFile;
+  problems.push(...weakeningProblems(list == null ? files : files.filter((file) => file.path !== list || file.renamed)));
   problems.push(...timeoutProblems(files, config, context.evidence ?? null));
   return problems;
 }
@@ -880,11 +929,17 @@ export function readDiffGuardConfig(configPath: string | null, read: (path: stri
     Array.isArray(value) && value.every((entry) => typeof entry === "string") && value.length > 0 ? (value as string[]) : undefined;
   const ms = (value: unknown): number | undefined =>
     typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+  // Only a plain path opens the exception: an absent or malformed block is no
+  // quarantine at all, which is the strict reading, never a wider one.
+  const quarantine = block?.quarantine as { file?: unknown } | undefined;
+  const quarantineFile =
+    typeof quarantine?.file === "string" && quarantine.file.trim() !== "" && !quarantine.file.startsWith("/") ? quarantine.file : null;
   return resolveConfig({
     fixScope: globs(block?.fixScope),
     neverTouch: globs(block?.neverTouch),
     testTimeoutCeilingMs: ms(block?.testTimeoutCeilingMs),
     hookTimeoutCeilingMs: ms(block?.hookTimeoutCeilingMs),
+    quarantineFile,
   });
 }
 

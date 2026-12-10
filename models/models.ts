@@ -1373,6 +1373,70 @@ export interface ProjectRender {
   fragments: Partial<Record<FragmentKind, string>>;
   /** Extra `{{RALPH_…}}` values, e.g. `RALPH_PROJECT_OWNER`. */
   values: Record<string, string>;
+  /**
+   * Which `<!-- ralph:if NAME -->` blocks render (`resolveConditionals`). A
+   * name left out is false: the block is a feature the project has not
+   * opted into.
+   */
+  conditions?: Partial<Record<PromptCondition, boolean>>;
+}
+
+/**
+ * The names a template's `<!-- ralph:if NAME -->` blocks may test, each read
+ * from the project's config by `projectConditions`.
+ */
+export const PROMPT_CONDITIONS = ['CI_DOCTOR_QUARANTINE'] as const;
+export type PromptCondition = (typeof PROMPT_CONDITIONS)[number];
+
+const CONDITION_OPEN = /^<!--\s*ralph:if\s+([A-Z0-9_]+)\s*-->\s*$/;
+const CONDITION_CLOSE = /^<!--\s*ralph:endif\s+([A-Z0-9_]+)\s*-->\s*$/;
+
+/**
+ * Keep or drop each `<!-- ralph:if NAME -->` … `<!-- ralph:endif NAME -->`
+ * block, by the project's conditions; the marker lines themselves never render.
+ *
+ * Done BEFORE the fragments are spliced, on purpose: a block may place a
+ * project section (`{{PROJECT_PROMPT_CI_DOCTOR_QUARANTINE}}`), and a dropped
+ * block must take that placeholder with it, so a project that writes the
+ * section without opting in is refused by `spliceProject` as guidance the
+ * prompt never places rather than shown a case it cannot use.
+ *
+ * Refused, loudly: an unknown name (a typo would otherwise hide its block
+ * forever), a nested or unclosed block, and a close that names a different
+ * block than the one open.
+ */
+export function resolveConditionals(text: string, conditions: ProjectRender['conditions'] = {}): string {
+  const out: string[] = [];
+  let open: string | null = null;
+  let keep = true;
+  for (const line of text.split('\n')) {
+    const opening = CONDITION_OPEN.exec(line);
+    const closing = CONDITION_CLOSE.exec(line);
+    if (opening) {
+      const name = opening[1]!;
+      if (!(PROMPT_CONDITIONS as readonly string[]).includes(name)) {
+        throw new ModelConfigError(`the prompt tests an unknown condition: ralph:if ${name}.`);
+      }
+      if (open !== null) throw new ModelConfigError(`the prompt nests ralph:if ${name} inside ralph:if ${open}.`);
+      open = name;
+      keep = conditions[name as PromptCondition] === true;
+    } else if (closing) {
+      if (open !== closing[1]) {
+        throw new ModelConfigError(`the prompt closes ralph:if ${closing[1]} while ${open === null ? 'no block' : `ralph:if ${open}`} is open.`);
+      }
+      open = null;
+      keep = true;
+    } else if (keep) {
+      out.push(line);
+    }
+  }
+  if (open !== null) throw new ModelConfigError(`the prompt never closes ralph:if ${open}.`);
+  return out.join('\n');
+}
+
+/** Which of `PROMPT_CONDITIONS` hold for this project. */
+export function projectConditions(config: ProjectConfig): Record<PromptCondition, boolean> {
+  return { CI_DOCTOR_QUARANTINE: config.ciDoctor?.quarantine !== undefined };
 }
 
 export const FRAGMENT_KINDS = ['PROMPT', 'CODER'] as const;
@@ -1521,6 +1585,15 @@ export function projectValues(config: ProjectConfig): Record<string, string> {
     RALPH_MERGE_ROUTE: mergeRoute(humanMerges ? undefined : config.mergeMethod),
     RALPH_MERGE_ENQUEUE: mergeEnqueue(humanMerges ? undefined : config.mergeMethod),
     RALPH_MERGE_REQUEUE: mergeRequeue(humanMerges ? undefined : config.mergeMethod),
+    // Only when the project opted in: the doctor's quarantine case names its
+    // list and cap, and that case renders only inside `ralph:if
+    // CI_DOCTOR_QUARANTINE`, so a stray use elsewhere is refused as unrendered.
+    ...(config.ciDoctor?.quarantine === undefined
+      ? {}
+      : {
+          RALPH_CI_DOCTOR_QUARANTINE_FILE: config.ciDoctor.quarantine.file,
+          RALPH_CI_DOCTOR_QUARANTINE_CAP: String(config.ciDoctor.quarantine.cap),
+        }),
   };
 }
 
@@ -1673,8 +1746,11 @@ export function clerkAgentApps(pwaAgents: boolean): string {
 }
 
 export function renderPrompt(text: string, lineup: Lineup, project?: ProjectRender, role: Role = DEFAULT_ROLE): string {
-  // Fragments first, so project guidance may itself name lineup values
-  // (`{{RALPH_HOWTO_REVIEW_SPEC}}`) and have them filled by the pass below.
+  // Conditional blocks first, so a dropped block takes its project
+  // placeholders with it; then fragments, so project guidance may itself name
+  // lineup values (`{{RALPH_HOWTO_REVIEW_SPEC}}`) and have them filled by the
+  // pass below.
+  text = resolveConditionals(text, project?.conditions);
   text = spliceProject(text, project, role);
   const stages = lineupStages(lineup);
   const values = new Map<string, string>(stages.map((stage) => [envNameFor(stage), lineup[stage]!.model]));
@@ -1860,7 +1936,8 @@ export function listLines(lineup: Lineup): string[] {
  */
 function projectRenderFor(text: string): ProjectRender | undefined {
   const kinds = FRAGMENT_KINDS.filter((kind) => new RegExp(`\\{\\{PROJECT_${kind}(?:_[A-Z0-9_]+)?\\}\\}`).test(text));
-  const wantsValues = /\{\{RALPH_(?:PROJECT_[A-Z_]+|BASE_BRANCH|ROSTER)\}\}/.test(text);
+  const wantsValues =
+    /\{\{RALPH_(?:PROJECT_[A-Z_]+|BASE_BRANCH|ROSTER|CI_DOCTOR_[A-Z_]+)\}\}/.test(text) || /<!--\s*ralph:if\s/.test(text);
   if (kinds.length === 0 && !wantsValues) return undefined;
   const root = projectRoot();
   const config = loadProjectConfig(root);
@@ -1874,7 +1951,7 @@ function projectRenderFor(text: string): ProjectRender | undefined {
       throw new ModelConfigError(`cannot read the project ${kind.toLowerCase()} fragment ${path}: ${(error as Error).message}`);
     }
   }
-  return { fragments, values: projectValues(config) };
+  return { fragments, values: projectValues(config), conditions: projectConditions(config) };
 }
 
 /**
