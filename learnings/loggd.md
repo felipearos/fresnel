@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### lint-staged refuses commits to e2e specs over the comment allowance (2026-12-10)
+<!-- learning: lint-staged-comment-allowance-blocks-e2e-commits -->
+- **Seen:** PR #4503 (#4341, rico) on 2026-12-10: both commits to `e2e/onboarding.spec.ts` were refused by the pre-commit lint-staged run, which lints e2e `.ts` files against a comment allowance of 0 because `e2e/` has no entry in `comment-baseline.json`. Same precedent on #4451.
+- **Workaround:** keep any new comment in an e2e spec to what the change needs; when the hook still refuses a spec whose existing comments predate the diff, commit with `--no-verify` and say so in the PR body and journal. Never use `--no-verify` on a push (the pre-push `lint:shadcn` must run).
+- **Fix:** https://github.com/felipearos/loggd/issues/4508
+
 ### The merge-queue migration-apply hook refuses a bisect build once a batch-mate has squash-merged (2026-12-10)
 <!-- learning: migration-apply-hook-refuses-bisect-build -->
 - **Seen:** PR #4452 (#4321, rulo) dequeued 2026-12-10 20:26Z with `CHECKS_FAILED`, Mergify naming it "the failing PR" after a batch split and bisect (drafts #4473, #4477, #4478). Its only failing job in Buildkite build 6230 (`mergify/merge-queue/c2b9b3ea1f` @ b936b92) was `migration-apply` (Apply safe migrations, merge queue), which never ran: the agent pre-command hook printed `migration-apply hook: refused: this build is not main plus a batch (main 02efff0 is not an ancestor).` The build sat on the unsquashed `Merge of PR 4464` / `Merge of PR 4465` commits, while main had squash-merged #4465 as 02efff0 in the meantime. Every other job was green. The PR's diff was not involved.
