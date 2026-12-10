@@ -289,7 +289,8 @@ The failing Buildkite job maps to one local command, and only this map:
 
 | Buildkite job | locally, on T's file only |
 | ------------- | ------------------------- |
-| quality       | `bun run test:coverage -- <file>` |
+| quality — a unit test | `bun run test:coverage -- <file>` |
+| quality — a `mobile/` test | `bun run --cwd mobile test -- <file>` (Jest; the path is relative to `mobile/`) |
 | typecheck     | `bun run typecheck` |
 | e2e, when its log shows `next build` failing | `bun run build` (no quality job builds; Playwright's web server does) |
 | lint-full     | `bun lint` (runs on `main` only, uncached, after a merge) |
@@ -312,7 +313,8 @@ can start after an idle check — if it does, stop your own command and defer it
 The gate is loggd's coder gate, in this order, and the first one is scoped to
 the files the fix touched:
 
-1. `bun run test <paths>`
+1. `bun run test <paths>`, or `bun run --cwd mobile test -- <paths>` for
+   paths under `mobile/`, then `bun run --cwd mobile typecheck`
 2. `bun run typecheck`
 3. `bun lint`
 4. `bun run lint:shadcn`
