@@ -49,10 +49,10 @@ function scratchStarter(roster?: RosterFixture): { root: string; home: string; a
   chmodSync(join(home, "start.sh"), 0o755);
   // Only for the role case: the poll interval is read by a real
   // `loop/project-config.ts`, so the scratch harness needs that module and the
-  // three it imports. Without them the read fails and 300 stays the default,
+  // four it imports. Without them the read fails and 300 stays the default,
   // which is what every other test here asserts.
   if (roster !== undefined) {
-    for (const file of ["loop/project-config.ts", "loop/paths.ts", "loop/project-id.ts", "roles/roles.ts"]) {
+    for (const file of ["loop/project-config.ts", "loop/paths.ts", "loop/project-id.ts", "roles/roles.ts", "executor-guard/diff-guard.ts"]) {
       cpSync(join(HARNESS, file), join(home, file));
     }
     writeProjectConfig(root, roster);

@@ -168,6 +168,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/project.sh',
     'loop/paths.ts',
     'loop/project-config.ts',
+    // It matches `ciDoctor.quarantine.file` against `neverTouch` with the diff
+    // guard's own glob matcher, a leaf that imports nothing.
+    'executor-guard/diff-guard.ts',
     'loop/project-id.ts',
     'roles/roles.ts',
     // The supervisor evals this one at startup for the role's sigils, phases,
