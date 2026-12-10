@@ -12,6 +12,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/4446
 - **Change:** In the quality step, fetch the base deeply enough that `git merge-base HEAD origin/<base>` resolves, for example `git fetch --shallow-since` or `--deepen`, or `git fetch --unshallow` of the base ref, so `ratchetBase()` compares against the fork point and not main's tip.
 - **Verify:** On a PR branch cut before a baseline-shrinking commit landed on main, the quality job's ratchet tests (book-route-gate-conformance, resolved-book-read-conformance, review-visibility-conformance) pass without a rebase.
+- **Seen again:** 2026-12-10
 
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
