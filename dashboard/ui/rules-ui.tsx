@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import type { KillSwitchCopy, SaveNotice, Sensitivity } from "./rules-save-model";
 import { SENSITIVITIES, SENSITIVITY_LABELS } from "./rules-save-model";
 import { Loading } from "./loading";
+import { DisabledTip } from "./tip";
 
 /* ------------------------------------------------------------ result banner */
 
@@ -75,7 +76,7 @@ export function KillSwitch({
   detail,
   busy,
   disabled,
-  title,
+  why,
   onSwitch,
 }: {
   on: boolean;
@@ -84,7 +85,8 @@ export function KillSwitch({
   detail?: string;
   busy: boolean;
   disabled: boolean;
-  title?: string;
+  /** Why the switch is disabled, on hover. */
+  why?: string;
   onSwitch: (enabled: boolean) => void;
 }) {
   return (
@@ -93,17 +95,14 @@ export function KillSwitch({
         <span className={cn("size-2 shrink-0 rounded-full", on ? "bg-status-good" : "bg-status-warn")} aria-hidden />
         <span className="text-sm font-medium">{copy.status}</span>
         {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-auto"
-          disabled={disabled || busy}
-          title={title}
-          onClick={() => onSwitch(!on)}
-        >
-          <Power className="size-3.5" />
-          {busy ? "Switching…" : copy.action}
-        </Button>
+        <span className="ml-auto">
+          <DisabledTip why={why} disabled={disabled || busy}>
+            <Button size="sm" variant="outline" disabled={disabled || busy} onClick={() => onSwitch(!on)}>
+              <Power className="size-3.5" />
+              {busy ? "Switching…" : copy.action}
+            </Button>
+          </DisabledTip>
+        </span>
       </div>
       <p className="text-xs text-muted-foreground">{copy.applies}</p>
     </section>

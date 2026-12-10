@@ -20,6 +20,7 @@ import type { CommandError } from "./command-model";
 import { EMPTY_CONNECT, connectChanged, connectionFromForm, connectProblems, type ConnectField, type ConnectForm, type DeploySource } from "./connect-model";
 import { connectNotice, type RulesOwner, type SaveNotice } from "./rules-save-model";
 import { FixNote, SaveBanner } from "./rules-ui";
+import { DisabledTip } from "./tip";
 
 type ConnectState = { kind: "idle" } | { kind: "sending" } | { kind: "done"; notice: SaveNotice; opened: boolean } | { kind: "refused"; error: CommandError };
 
@@ -233,9 +234,11 @@ export function ConnectPanel({
       </div>
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
-        <Button size="sm" disabled={state.kind === "sending" || command.disabled || loop === null} title={command.why ?? undefined} onClick={submit}>
-          {state.kind === "sending" ? "Opening the PR…" : `Set up ${title}`}
-        </Button>
+        <DisabledTip why={command.why} disabled={state.kind === "sending" || command.disabled || loop === null}>
+          <Button size="sm" disabled={state.kind === "sending" || command.disabled || loop === null} onClick={submit}>
+            {state.kind === "sending" ? "Opening the PR…" : `Set up ${title}`}
+          </Button>
+        </DisabledTip>
         <LocalOnlyNote route={route} />
         <FixNote count={touched.size > 0 ? problemCount : 0} />
         {loop === null && <span className="text-xs text-status-warn">No loop holds the {owner} role yet: add one on the Agents page first.</span>}

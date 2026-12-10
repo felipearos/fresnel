@@ -33,6 +33,7 @@ import { DirtyNote, FixNote, KillSwitch, ModeCards, RulesLoading, SaveBanner, Un
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import type { CommandError } from "./command-model";
 import { useReviewer, useRulesOnlyRefresh } from "./use-reads";
+import { DisabledTip } from "./tip";
 
 const MODES: readonly ModeOption[] = [
   { value: "observe", label: "Observe", hint: "Runs the panel on each pull request and records what it would post. Writes nothing to GitHub." },
@@ -201,7 +202,7 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
         detail={power.on ? `${read.rules?.mode ?? REVIEWER_RULE_DEFAULTS.mode} mode` : undefined}
         busy={switching}
         disabled={saving || proposing.disabled}
-        title={proposing.why ?? undefined}
+        why={proposing.why ?? undefined}
         onSwitch={flip}
       />
 
@@ -236,9 +237,11 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
       </div>
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
-        <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} title={proposing.why ?? undefined} onClick={commit}>
-          {saving ? copy.busy : copy.button}
-        </Button>
+        <DisabledTip why={proposing.why} disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled}>
+          <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} onClick={commit}>
+            {saving ? copy.busy : copy.button}
+          </Button>
+        </DisabledTip>
         <LocalOnlyNote route={ROUTE} />
         <Button
           size="sm"

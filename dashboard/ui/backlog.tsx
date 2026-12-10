@@ -802,27 +802,30 @@ function BlockerLink({ issue, repoUrl }: { issue: number; repoUrl: string | null
   // With no tracker page to fall back to, a button keeps the jump reachable by keyboard.
   if (href === null) {
     return (
-      <button type="button" onClick={() => showIssue(issue)} title={title} className={look}>
-        {ref}
-      </button>
+      <Tip content={title}>
+        <button type="button" onClick={() => showIssue(issue)} className={look}>
+          {ref}
+        </button>
+      </Tip>
     );
   }
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      title={title}
-      className={look}
-      onClick={(event) => {
-        // A modified click keeps the browser's own meaning: open the issue.
-        if (!isPlainClick(event)) return;
-        event.preventDefault();
-        showIssue(issue);
-      }}
-    >
-      {ref}
-    </a>
+    <Tip content={title}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className={look}
+        onClick={(event) => {
+          // A modified click keeps the browser's own meaning: open the issue.
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          showIssue(issue);
+        }}
+      >
+        {ref}
+      </a>
+    </Tip>
   );
 }
 

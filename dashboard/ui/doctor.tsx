@@ -24,6 +24,7 @@ import {
 } from "./doctor-model";
 import { CommandNotice, send, useCommandAvailability } from "./command";
 import type { CommandError } from "./command-model";
+import { Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
   good: "text-status-good",
@@ -266,9 +267,9 @@ function PluginPanel({
                       <div className="flex flex-wrap items-center gap-x-3 text-xs">
                         <span>{row.what}</span>
                         <span className={TONE_TEXT[row.tone]}>{row.result}</span>
-                        <span className="ml-auto text-muted-foreground" title={row.at}>
-                          {row.when}
-                        </span>
+                        <Tip content={row.at}>
+                          <span className="ml-auto text-muted-foreground">{row.when}</span>
+                        </Tip>
                       </div>
                       {row.why && <p className="text-xs break-words text-muted-foreground">{row.why}</p>}
                     </li>

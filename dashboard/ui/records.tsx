@@ -27,6 +27,7 @@ import { SkeletonTable } from "./loading";
 import type { TimeFormat } from "./time-format";
 import { compactTokens } from "./usage";
 import { useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 /* ------------------------------------------------------------- primitives */
 
@@ -82,9 +83,9 @@ export function ClaimsList({ claims, repoUrl }: { claims: ClaimView[]; repoUrl: 
               <IssueLink repoUrl={repoUrl} issue={claim.issue} />
             </span>
             <StatusChip status={claim.status} />
-            <span className="text-xs text-muted-foreground" title={claim.expiresAt ? tf.stamp(claim.expiresAt) : undefined}>
-              {expiry(claim, tf)}
-            </span>
+            <Tip content={claim.expiresAt ? tf.stamp(claim.expiresAt) : undefined}>
+              <span className="text-xs text-muted-foreground">{expiry(claim, tf)}</span>
+            </Tip>
             <span className="ml-auto text-xs text-muted-foreground">{evidence(claim)}</span>
           </div>
           {claim.title && <p className="truncate text-sm text-muted-foreground">{claim.title}</p>}
@@ -211,9 +212,9 @@ export function JournalList({ journal, repoUrl }: { journal: JournalEntryView[] 
             </span>
             <span>{entry.outcome ?? "no outcome recorded"}</span>
             {entry.at && (
-              <span className="ml-auto tabular-nums" title={tf.stamp(entry.at)}>
-                {tf.date(entry.at)}
-              </span>
+              <Tip content={tf.stamp(entry.at)}>
+                <span className="ml-auto tabular-nums">{tf.date(entry.at)}</span>
+              </Tip>
             )}
           </div>
           <p className="truncate text-sm" title={entry.title ?? entry.name}>

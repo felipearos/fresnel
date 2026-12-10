@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
 import { bucketTone, triagePanel, triageWaiting, type TriagerRow } from "./triage-model";
 import { useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 /** The units one triager has decided, newest first. */
 function Units({ row, repoUrl }: { row: TriagerRow; repoUrl: string | null }) {
@@ -26,12 +27,9 @@ function Units({ row, repoUrl }: { row: TriagerRow; repoUrl: string | null }) {
           </span>
           <span className="text-muted-foreground">{unit.outcome ?? "no outcome recorded"}</span>
           {unit.at && (
-            <span
-              className="ml-auto text-xs tabular-nums text-muted-foreground"
-              title={tf.stamp(unit.at)}
-            >
-              {tf.date(unit.at)}
-            </span>
+            <Tip content={tf.stamp(unit.at)}>
+              <span className="ml-auto text-xs tabular-nums text-muted-foreground">{tf.date(unit.at)}</span>
+            </Tip>
           )}
         </li>
       ))}

@@ -165,9 +165,12 @@ function Who({ actor, size = "sm", github = true }: { actor: PullActorView | nul
 export function LabelChip({ label }: { label: PullLabelView }) {
   const style = labelStyle(label.color);
   return (
-    <Badge variant="outline" className="max-w-48 truncate rounded-full font-normal" style={style ?? undefined} title={label.description ?? label.name}>
-      {label.name}
-    </Badge>
+    // A description says something the chip does not; without one the native title only finishes a cut name.
+    <Tip content={label.description}>
+      <Badge variant="outline" className="max-w-48 truncate rounded-full font-normal" style={style ?? undefined} title={label.description ? undefined : label.name}>
+        {label.name}
+      </Badge>
+    </Tip>
   );
 }
 

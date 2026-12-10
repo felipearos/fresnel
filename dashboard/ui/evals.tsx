@@ -84,6 +84,7 @@ import { SkeletonCard, SkeletonCards, SkeletonFields } from "./loading";
 import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
 import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 const TONE: Record<ReturnType<typeof runStatus>["tone"], string> = {
   live: "text-status-info",
@@ -184,9 +185,11 @@ function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; 
       </Field>
       {notice !== null && <div className="text-xs">{notice}</div>}
       <div className="flex items-center gap-2">
-        <Button size="sm" disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending} title={calibrate.why ?? (built !== null && !built.ok ? built.why : undefined)} onClick={() => void submit()}>
-          {calibrate.queued ? "Waiting for the machine…" : calibrate.pending ? "Recording…" : "Record verdict"}
-        </Button>
+        <DisabledTip why={calibrate.why ?? (built !== null && !built.ok ? built.why : undefined)} disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending}>
+          <Button size="sm" disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending} onClick={() => void submit()}>
+            {calibrate.queued ? "Waiting for the machine…" : calibrate.pending ? "Recording…" : "Record verdict"}
+          </Button>
+        </DisabledTip>
         <Button size="sm" variant="ghost" disabled={calibrate.pending} onClick={() => { setForm(null); setNotice(null); }}>Cancel</Button>
         {built !== null && !built.ok && <span className="text-xs text-muted-foreground">{built.why}</span>}
       </div>
@@ -228,13 +231,17 @@ function CaseBlock({ run, entry, project, relayPatches, setRows, onSetChanged }:
         <TableBody>
           {entry.arms.map((arm) => (
             <TableRow key={arm.arm}>
-              <TableCell className="font-medium" title={modelsLabel(armResolutionFor(run, arm.arm)) ?? undefined}>{armLabel(arm.arm, entry)}</TableCell>
+              <Tip content={modelsLabel(armResolutionFor(run, arm.arm))}>
+                <TableCell className="font-medium">{armLabel(arm.arm, entry)}</TableCell>
+              </Tip>
               <TableCell>{arm.outcome ?? "merged"}</TableCell>
               <TableCell className="tabular-nums">{arm.gates ?? "—"}</TableCell>
               <TableCell className="tabular-nums">{arm.heldOut ?? "—"}</TableCell>
               <TableCell className="tabular-nums">{arm.findings === null ? "—" : `P1 ${arm.findings.P1} · P2 ${arm.findings.P2} · P3 ${arm.findings.P3}`}</TableCell>
               <TableCell className="tabular-nums">{arm.rounds ?? "—"}</TableCell>
-              <TableCell className="tabular-nums" title={arm.arm === "a" ? "open to merge" : "trial run time"}>{durationLabel(arm.wallSeconds)}</TableCell>
+              <Tip content={arm.arm === "a" ? "open to merge" : "trial run time"}>
+                <TableCell className="tabular-nums">{durationLabel(arm.wallSeconds)}</TableCell>
+              </Tip>
               <TableCell className="tabular-nums">{tokensLabel(arm.tokens)}</TableCell>
               <TableCell className="tabular-nums">{arm.arm === "a" ? "—" : costLabel(arm.costUsd)}</TableCell>
               {graded && <TableCell>{objectiveLabel(arm.objective)}</TableCell>}
@@ -360,12 +367,20 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
             <CollapsibleTrigger className="text-left text-sm font-medium hover:underline">{sourceLabel(run)}</CollapsibleTrigger>
             <Badge variant="outline" className="text-[10px]">{run.kind}</Badge>
             <span className={cn("text-xs", TONE[status.tone])}>{status.label}</span>
-            <span className="text-xs text-muted-foreground" title={tf.stamp(run.startedAt)}>{tf.dayTime(run.startedAt)}</span>
+            <Tip content={tf.stamp(run.startedAt)}>
+              <span className="text-xs text-muted-foreground">{tf.dayTime(run.startedAt)}</span>
+            </Tip>
             <span className="text-xs text-muted-foreground">{run.arms.map((arm) => arm.name).join(" · ")}</span>
             {run.running && (
-              <Button variant="outline" size="xs" className="ml-auto" disabled={stop.disabled || stop.pending} title={stop.why ?? "Kills the current trial; starting the same plan again resumes the run."} onClick={() => void stopRun()}>
-                {stop.queued ? "Waiting…" : "Stop (resumable)"}
-              </Button>
+              <span className="ml-auto">
+                <DisabledTip why={stop.why} disabled={stop.disabled || stop.pending}>
+                  <Tip content="Kills the current trial; starting the same plan again resumes the run.">
+                    <Button variant="outline" size="xs" disabled={stop.disabled || stop.pending} onClick={() => void stopRun()}>
+                      {stop.queued ? "Waiting…" : "Stop (resumable)"}
+                    </Button>
+                  </Tip>
+                </DisabledTip>
+              </span>
             )}
           </div>
           {progress !== null && (
@@ -601,12 +616,16 @@ function ProposeImprovement({ run, onSet, onOpenTab }: { run: string; onSet: boo
     <div className="space-y-1 pt-1">
       <p className="text-xs text-muted-foreground">Let the improver turn these into one change and a run that tests it:</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="xs" disabled={disabled} title={title} onClick={() => void send("quality")}>
-          {propose.pending ? "Starting…" : "Improve quality"}
-        </Button>
-        <Button variant="outline" size="xs" disabled={disabled} title={title} onClick={() => void send("cost")}>
-          {propose.pending ? "Starting…" : "Cut cost"}
-        </Button>
+        <DisabledTip why={title} disabled={disabled}>
+          <Button variant="outline" size="xs" disabled={disabled} onClick={() => void send("quality")}>
+            {propose.pending ? "Starting…" : "Improve quality"}
+          </Button>
+        </DisabledTip>
+        <DisabledTip why={title} disabled={disabled}>
+          <Button variant="outline" size="xs" disabled={disabled} onClick={() => void send("cost")}>
+            {propose.pending ? "Starting…" : "Cut cost"}
+          </Button>
+        </DisabledTip>
         {!onSet && <span className="text-xs text-muted-foreground">Needs a test-set run: start one with these arms from New run, Source Test set.</span>}
       </div>
       {notice !== null && <div className="text-xs">{notice}</div>}

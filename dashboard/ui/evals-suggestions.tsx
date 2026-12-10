@@ -21,6 +21,7 @@ import { AddCaseCard } from "./evals-set";
 import { Quiet } from "./label";
 import { SkeletonCards } from "./loading";
 import { useEvalSuggestions, useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSuggestionView; onChanged: () => void; onAdded: (line: string) => void }) {
   const tf = useTimeFormat();
@@ -35,10 +36,14 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
               <a href={suggestion.url} target="_blank" rel="noopener noreferrer" className="font-mono underline-offset-2 hover:underline">
                 {suggestionLabel(suggestion)}
               </a>
-              <span title={tf.stamp(suggestion.mergedAt)}>merged {tf.date(suggestion.mergedAt)}</span>
+              <Tip content={tf.stamp(suggestion.mergedAt)}>
+                <span>merged {tf.date(suggestion.mergedAt)}</span>
+              </Tip>
               {suggestion.tickets.length > 0 && <span>tickets {suggestion.tickets.map((ticket) => `#${ticket}`).join(", ")}</span>}
               {/* The score only orders the list; the reasons are what the operator judges. */}
-              <span title="Ranking score">score {suggestion.score}</span>
+              <Tip content="Ranking score">
+                <span>score {suggestion.score}</span>
+              </Tip>
             </div>
           </div>
           <Button size="sm" variant={adding ? "ghost" : "outline"} onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add"}</Button>

@@ -140,8 +140,8 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
             size="icon"
             variant="ghost"
             className="relative size-8 text-muted-foreground"
-            aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
             title="Verifier, Sentinel, Reviewer and Difficulty routing"
+            aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
           >
             <SlidersHorizontal className="size-4" />
             {/* The worst of the three, on the icon's corner like a rail tile's health. */}

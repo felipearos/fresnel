@@ -23,6 +23,7 @@ import { browserTimeZone, isKnownTimeZone, sameZone, timeZoneOptions, zoneClock 
 import { Loading } from "./loading";
 import { TONE_TEXT } from "./shell-parts";
 import { useHostSettings, useTimeZone } from "./use-reads";
+import { DisabledTip } from "./tip";
 
 const PATH = "/api/host-settings";
 /** How often the clocks tick: a minute-precision clock needs no faster, and 15s keeps it under a quarter-minute late. */
@@ -140,9 +141,11 @@ function TimeZoneSection() {
                     setMode(next as Mode);
                   }}
                 >
-                  <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Time zone mode" title={command.why ?? undefined}>
-                    <SelectValue />
-                  </SelectTrigger>
+                  <DisabledTip why={command.why} disabled={view === null || command.disabled} className="max-w-full">
+                    <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Time zone mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </DisabledTip>
                   <SelectContent>
                     <SelectItem value="automatic">{`Automatic (${browser})`}</SelectItem>
                     <SelectItem value="named">A named zone</SelectItem>
@@ -171,9 +174,11 @@ function TimeZoneSection() {
                   </datalist>
                 </>
               )}
-              <Button size="sm" disabled={!canSave} title={command.why ?? undefined} onClick={() => void save()}>
-                {command.pending ? "Saving…" : "Save"}
-              </Button>
+              <DisabledTip why={command.why} disabled={!canSave}>
+                <Button size="sm" disabled={!canSave} onClick={() => void save()}>
+                  {command.pending ? "Saving…" : "Save"}
+                </Button>
+              </DisabledTip>
               {said !== null && <span className={cn("text-xs", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</span>}
             </div>
             {mode === "named" && pick !== "" && !pickKnown && <p className={cn("text-xs", TONE_TEXT.warn)}>Not a time zone this browser knows: pick one from the list.</p>}

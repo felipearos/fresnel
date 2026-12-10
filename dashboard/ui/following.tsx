@@ -18,6 +18,7 @@ import { issueHref } from "./issue-link";
 import { PullLink, Quiet } from "./label";
 import { PanelLink } from "./panel-link";
 import { useTimeFormat } from "./use-reads";
+import { Tip } from "./tip";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
@@ -59,9 +60,11 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
       <CardHeader className="px-5">
         <CardTitle className="text-sm">Following</CardTitle>
         {panel.readAt !== null && (
-          <span className="text-xs text-muted-foreground" title={panel.readAt}>
-            read {tf.timeSeconds(panel.readAt)}
-          </span>
+          <Tip content={panel.readAt}>
+            <span className="text-xs text-muted-foreground">
+              read {tf.timeSeconds(panel.readAt)}
+            </span>
+          </Tip>
         )}
       </CardHeader>
       <CardContent className="space-y-5 px-5">
@@ -97,12 +100,11 @@ export function FollowingPanel({ data, repoUrls }: { data: DashboardOverview; re
                     <span className="text-xs text-muted-foreground">round {row.round}</span>
                     <span className="text-xs tabular-nums text-muted-foreground">{row.checkIns} check-ins</span>
                     {row.next !== null && (
-                      <span
-                        className={cn("ml-auto text-xs tabular-nums", row.next.overdue ? "text-status-warn" : "text-muted-foreground")}
-                        title={row.next.dueAt}
-                      >
-                        next {row.next.label} · {row.next.relative}
-                      </span>
+                      <Tip content={row.next.dueAt}>
+                        <span className={cn("ml-auto text-xs tabular-nums", row.next.overdue ? "text-status-warn" : "text-muted-foreground")}>
+                          next {row.next.label} · {row.next.relative}
+                        </span>
+                      </Tip>
                     )}
                   </li>
                 ))}

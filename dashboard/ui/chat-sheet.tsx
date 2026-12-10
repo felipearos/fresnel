@@ -72,6 +72,7 @@ import {
   type ToolBlock,
   type ToolKind,
 } from "./chat-model";
+import { DisabledTip, Tip } from "./tip";
 
 const TONE_TEXT: Record<StatusTone, string> = {
   neutral: "text-muted-foreground",
@@ -286,14 +287,16 @@ function AgentName({ loop, busy, fix }: { loop: string; busy: boolean; fix: bool
 function ModeDivider({ entry, loop }: { entry: Extract<Entry, { kind: "status" }>; loop: string }) {
   const fix = entry.label === "Fix";
   return (
-    <div data-chat="mode" className={cn("flex items-center gap-2 text-xs", fix ? "text-status-warn" : "text-status-info")} title={entry.text}>
-      <span className={cn("h-px flex-1", fix ? "bg-status-warn/30" : "bg-status-info/30")} />
-      <span className="flex shrink-0 items-center gap-1 rounded-full border border-current/30 px-2 py-0.5 font-medium">
-        {fix ? <Wrench className="size-3" /> : <MessageSquare className="size-3" />}
-        {fix ? `Fix on · ${loop} can edit its worktree` : "Back to Ask · read-only"}
-      </span>
-      <span className={cn("h-px flex-1", fix ? "bg-status-warn/30" : "bg-status-info/30")} />
-    </div>
+    <Tip content={entry.text}>
+      <div data-chat="mode" className={cn("flex items-center gap-2 text-xs", fix ? "text-status-warn" : "text-status-info")}>
+        <span className={cn("h-px flex-1", fix ? "bg-status-warn/30" : "bg-status-info/30")} />
+        <span className="flex shrink-0 items-center gap-1 rounded-full border border-current/30 px-2 py-0.5 font-medium">
+          {fix ? <Wrench className="size-3" /> : <MessageSquare className="size-3" />}
+          {fix ? `Fix on · ${loop} can edit its worktree` : "Back to Ask · read-only"}
+        </span>
+        <span className={cn("h-px flex-1", fix ? "bg-status-warn/30" : "bg-status-info/30")} />
+      </div>
+    </Tip>
   );
 }
 
@@ -509,24 +512,35 @@ function ModeToggle({ state, controls, onAsk, onArmFix }: { state: ChatState; co
         else if (mode === "fix") onArmFix();
       }}
     >
-      <ToggleGroupItem
-        value="ask"
-        disabled={state.mode !== "ask" && !controls.ask.enabled}
-        title={controls.ask.why ?? "Ask · read-only tools"}
-        className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-status-info data-[state=on]:shadow-xs"
-      >
-        <MessageSquare className="size-3" /> Ask
-        <span className="sr-only"> · read-only</span>
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="fix"
-        disabled={state.mode !== "fix" && !controls.fix.enabled}
-        title={controls.fix.why ?? "Fix · edits the loop's worktree, under its executor's limits"}
-        className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-status-warn data-[state=on]:shadow-xs"
-      >
-        <Wrench className="size-3" /> Fix
-        <span className="sr-only"> · edits worktree</span>
-      </ToggleGroupItem>
+      {/* Each hint sits inside its item: a tooltip trigger's own data-state would replace the item's on/off. */}
+      <DisabledTip why={controls.ask.why} disabled={state.mode !== "ask" && !controls.ask.enabled}>
+        <ToggleGroupItem
+          value="ask"
+          disabled={state.mode !== "ask" && !controls.ask.enabled}
+          className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-status-info data-[state=on]:shadow-xs"
+        >
+          <Tip content={controls.ask.why ?? "Ask · read-only tools"}>
+            <span className="inline-flex items-center gap-1">
+              <MessageSquare className="size-3" /> Ask
+              <span className="sr-only"> · read-only</span>
+            </span>
+          </Tip>
+        </ToggleGroupItem>
+      </DisabledTip>
+      <DisabledTip why={controls.fix.why} disabled={state.mode !== "fix" && !controls.fix.enabled}>
+        <ToggleGroupItem
+          value="fix"
+          disabled={state.mode !== "fix" && !controls.fix.enabled}
+          className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-status-warn data-[state=on]:shadow-xs"
+        >
+          <Tip content={controls.fix.why ?? "Fix · edits the loop's worktree, under its executor's limits"}>
+            <span className="inline-flex items-center gap-1">
+              <Wrench className="size-3" /> Fix
+              <span className="sr-only"> · edits worktree</span>
+            </span>
+          </Tip>
+        </ToggleGroupItem>
+      </DisabledTip>
     </ToggleGroup>
   );
 }
@@ -641,16 +655,19 @@ function StopAndFix({
     );
   }
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={!controls.stopAndFix.enabled}
-      title={controls.stopAndFix.why ?? "Stop the loop after its current iteration, then switch to Fix"}
-      onClick={() => setArming(true)}
-      className="max-w-full whitespace-normal"
-    >
-      <Square /> Stop &amp; fix
-    </Button>
+    <DisabledTip why={controls.stopAndFix.why} disabled={!controls.stopAndFix.enabled} className="max-w-full">
+      <Tip content={controls.stopAndFix.why ?? "Stop the loop after its current iteration, then switch to Fix"}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!controls.stopAndFix.enabled}
+          onClick={() => setArming(true)}
+          className="max-w-full whitespace-normal"
+        >
+          <Square /> Stop &amp; fix
+        </Button>
+      </Tip>
+    </DisabledTip>
   );
 }
 
@@ -721,9 +738,11 @@ function HandbackAnswer({
             <MessageSquare /> Ask {result.loop} about them
           </Button>
         )}
-        <Button size="xs" variant="outline" disabled={!post.enabled} title={post.why ?? undefined} onClick={onRetry}>
-          <RotateCcw /> Retry
-        </Button>
+        <DisabledTip why={post.why} disabled={!post.enabled}>
+          <Button size="xs" variant="outline" disabled={!post.enabled} onClick={onRetry}>
+            <RotateCcw /> Retry
+          </Button>
+        </DisabledTip>
       </div>
     </div>
   );
@@ -800,9 +819,11 @@ function Handback({
                   <li>write a journal entry and restart {loop}</li>
                 </ul>
               </div>
-              <Button className="w-full" size="sm" disabled={stage.text.trim() === "" || !post.enabled} title={post.why ?? undefined} onClick={onConfirm}>
-                Post &amp; resume {loop}
-              </Button>
+              <DisabledTip why={post.why} disabled={stage.text.trim() === "" || !post.enabled} className="flex w-full">
+                <Button className="w-full" size="sm" disabled={stage.text.trim() === "" || !post.enabled} onClick={onConfirm}>
+                  Post &amp; resume {loop}
+                </Button>
+              </DisabledTip>
             </>
           )}
           {stage.stage === "sending" && <p className="animate-pulse text-xs text-muted-foreground">Posting and resuming {loop}…</p>}
@@ -965,9 +986,11 @@ export function ChatSheet({
                       ) : (
                         <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-warn" />
                       )}
-                      <span className="min-w-0 break-words" title={source.title}>
-                        <span className={cn("font-medium", source.resumed ? "text-status-good" : "text-status-warn")}>{source.text}</span> · {source.detail}
-                      </span>
+                      <Tip content={source.title}>
+                        <span className="min-w-0 break-words">
+                          <span className={cn("font-medium", source.resumed ? "text-status-good" : "text-status-warn")}>{source.text}</span> · {source.detail}
+                        </span>
+                      </Tip>
                     </>
                   )}
                 </div>
@@ -1074,12 +1097,13 @@ export function ChatSheet({
                           <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> new line
                         </span>
                       )}
-                      <PromptInputSubmit
-                        aria-label="Send"
-                        title={controls.composer.why ?? undefined}
-                        busy={answering}
-                        disabled={!controls.composer.enabled || draft.trim() === ""}
-                      />
+                      <DisabledTip why={controls.composer.why} disabled={!controls.composer.enabled || draft.trim() === ""}>
+                        <PromptInputSubmit
+                          aria-label="Send"
+                          busy={answering}
+                          disabled={!controls.composer.enabled || draft.trim() === ""}
+                        />
+                      </DisabledTip>
                     </div>
                   </PromptInputToolbar>
                 </PromptInput>
@@ -1090,15 +1114,18 @@ export function ChatSheet({
                         ? "Ask the agent something first: the summary is drafted from the conversation."
                         : `Settled? Post the decision and restart ${loop}.`}
                     </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!controls.unblock.enabled}
-                      title={controls.unblock.why ?? "Draft a decision summary, edit it, then post it and restart the loop"}
-                      onClick={() => void actions.draft()}
-                    >
-                      <LifeBuoy /> Unblock &amp; resume
-                    </Button>
+                    <DisabledTip why={controls.unblock.why} disabled={!controls.unblock.enabled}>
+                      <Tip content={controls.unblock.why ?? "Draft a decision summary, edit it, then post it and restart the loop"}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!controls.unblock.enabled}
+                          onClick={() => void actions.draft()}
+                        >
+                          <LifeBuoy /> Unblock &amp; resume
+                        </Button>
+                      </Tip>
+                    </DisabledTip>
                   </div>
                 ) : (
                   <Handback

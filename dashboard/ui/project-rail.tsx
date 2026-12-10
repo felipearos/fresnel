@@ -28,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { lazyDialog } from "./lazy";
+import { DisabledTip } from "./tip";
 import { useCommandAvailability } from "./command";
 import type { AgentState } from "./factory-model";
 import { pagePath, type HealthTone } from "./project-model";
@@ -61,10 +62,12 @@ export function AddProjectButton({ go }: { go: (path: string) => void }) {
   const [adding, setAdding] = useState(false);
   return (
     <>
-      <Button size="sm" variant="outline" disabled={addLock.disabled} title={addLock.why ?? undefined} onClick={() => setAdding(true)}>
-        <Plus className="size-3.5" />
-        Add project
-      </Button>
+      <DisabledTip why={addLock.why} disabled={addLock.disabled}>
+        <Button size="sm" variant="outline" disabled={addLock.disabled} onClick={() => setAdding(true)}>
+          <Plus className="size-3.5" />
+          Add project
+        </Button>
+      </DisabledTip>
       <AddProjectDialog
         open={adding}
         onOpenChange={setAdding}
@@ -216,9 +219,9 @@ function ProjectTile({
       <RailItem
         label={
           <span className="grid gap-0.5">
-            <span className="font-medium">{tile.lines[0]}</span>
+            <span className="font-semibold">{tile.lines[0]}</span>
             {tile.lines.slice(1).map((line) => (
-              <span key={line} className="opacity-70">
+              <span key={line} className="text-muted-foreground">
                 {line}
               </span>
             ))}
@@ -417,7 +420,7 @@ export function ProjectRail({
           ) : (
             <span className="flex items-center gap-2">
               Add project
-              <kbd className="rounded-sm bg-background/20 px-1 font-sans text-xs uppercase">{ADD_PROJECT_KEY}</kbd>
+              <kbd className="rounded-sm border border-border bg-muted px-1 font-sans text-xs text-muted-foreground uppercase">{ADD_PROJECT_KEY}</kbd>
             </span>
           )
         }
