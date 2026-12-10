@@ -97,7 +97,9 @@
     {
       "name": "senti",
       "role": "sentinel"
-    }
+    },
+    "rico",
+    "rita"
   ],
   "sentinel": {
     "reporter": {
