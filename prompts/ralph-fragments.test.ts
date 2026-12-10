@@ -43,7 +43,6 @@ describe("ralph's own merge gate", () => {
     expect(prompt).not.toContain("<!-- ralph:section CODEX -->");
     expect(prompt).not.toMatch(/qodo/i);
   });
-
 });
 
 describe("ralph's own plan", () => {

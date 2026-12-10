@@ -1,5 +1,6 @@
-# Merge queue: loops comment `@mergifyio queue` once the required CI check passes
-# (.ralph/config.json `mergeMethod: mergify`). PRs that queue together are
+# Merge queue: loops comment `@mergifyio queue` once the merge gate passes
+# (required check green, no conflict, no open review thread;
+# .ralph/config.json `mergeMethod: mergify`). PRs that queue together are
 # tested once as a batch, then merged, instead of each re-running CI on main.
 # CI is fast (~6 min), so the batch waits only 30 s to fill.
 merge_queue:

@@ -812,7 +812,7 @@ describe("one Connector per Slot, except chat (#165)", () => {
 });
 
 describe("the Create with agent card (#167)", () => {
-  it("offers the seven Slots in catalog order, the server's own list", () => {
+  it("offers the six Slots in catalog order, the server's own list", () => {
     expect(CREATE_SLOTS.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets"]);
     expect(CREATE_SLOTS).toEqual(CONNECTOR_SLOTS);
     expect(CREATE_SLOTS.every((slot) => slot.title !== "")).toBe(true);

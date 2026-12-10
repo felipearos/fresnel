@@ -58,7 +58,6 @@ flowchart LR
   CI --> R{"review threads on the<br/>exact final commit"}
   R -- valid finding --> C
   R -- clean --> M["merge"]
-  R -- disputed twice --> Y["hand off to you"]
 ```
 
 A loop never waits forever on a missing signal: every gate degrades to the
@@ -159,8 +158,7 @@ Optional services, each needing its own account: Buildkite or GitHub Actions
 ## Where human judgment stays
 
 - Deciding what is ready to build (`ready-for-agent` versus `ready-for-human`).
-- Anything an agent disputes twice with a reviewer, or a CI failure it can't
-  explain: the PR is handed to you with a `<loop>-blocked` label.
+- A CI failure an agent can't explain: the PR is handed to you with a `<loop>-blocked` label.
 - Anything listed in a project's `.ralph/plan.md` as never to be picked.
 
 ## Qodo Hackathon 2026

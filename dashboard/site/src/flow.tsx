@@ -32,7 +32,7 @@ const LANES: Lane[] = [
     ],
   },
   {
-    name: "Review",
+    name: "CI and review",
     from: "11:49",
     to: "12:10",
     idle: true,
@@ -128,7 +128,6 @@ const FLOW_SPECS: Spec[] = [
       ["P3", "Fixed at the coder's judgment"],
       ["review-threads.ts", "Lists every thread still waiting on a reply"],
       ["Reply on every thread", "Fixed or not, never resolved without a reply"],
-      ["Disputed twice", "The pull request is handed to you"],
     ],
   },
   {
