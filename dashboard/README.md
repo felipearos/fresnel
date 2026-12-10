@@ -660,12 +660,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `{ ok: false, message }`; no response ever holds the token. Local only.
 - `POST /api/settings/connector` `{ tracker: <block> | null }` or
   `{ secrets: { runner: "doppler", project, config } | { runner: "dotenv", file } | { runner: "1password", vault, item } | { runner: "none" } }`
-  or `{ slack: boolean }` or `{ discord: boolean }` or `{ qodo: boolean }` or
+  or `{ slack: boolean }` or `{ discord: boolean }` or
   `{ verifierDeploy: { source: "netlify", site } }`
   — `ProposeProjectResult` (#161, #162, #164, #165, #166): propose the project's issue tracker
   (`null` is GitHub issues), secrets manager, Slack or Discord plugin (on adds
-  `slack` or `discord` to `plugins`), Qodo review wait (off writes
-  `qodo.enabled: false`) or the verifier's Netlify deploy source (replaces
+  `slack` or `discord` to `plugins`) or the verifier's Netlify deploy source (replaces
   `verifier.deploy`) as a
   config PR, exactly one per request (else 400; `from` goes only with a
   tracker or secrets disconnect). Validated by `project-config --set-connector --at

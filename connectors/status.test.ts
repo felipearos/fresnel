@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, onePasswordAccount, parseDiscordStatus, parseSlackStatus, QODO_NO_STEP, type ConnectorsDeps, type DiscordStatus, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
+import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, onePasswordAccount, parseDiscordStatus, parseSlackStatus, type ConnectorsDeps, type DiscordStatus, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
 
@@ -26,7 +26,6 @@ interface Fakes {
   /** One answer for every op command, or one per argv. */
   op?: RunResult | ((argv: string[]) => RunResult);
   workflows?: string[] | Error;
-  fragment?: string;
   credential?: ReturnType<ConnectorsDeps["readCredential"]>;
   slack?: SlackStatus | Error;
   discord?: DiscordStatus | Error;
@@ -96,7 +95,6 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][]; sourceEn
       if (workflows instanceof Error) throw workflows;
       return workflows;
     },
-    readText: () => fakes.fragment ?? "Answer every review thread.",
     env: {},
   };
 }
@@ -111,7 +109,7 @@ describe("connectorStatuses", () => {
   it("reports every Slot in order, a project on GitHub issues as connected as the gh login", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps());
     expect(report.project).toBe("acme-app");
-    expect(report.slots.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets", "code-review"]);
+    expect(report.slots.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets"]);
     expect(report.slots[0]!.connectors.map((connector) => connector.id)).toEqual(["github-issues", "local", "linear", "jira"]);
     expect(find(report, "github-issues")).toMatchObject({ state: "connected", as: "acme-bot", builtin: true });
     expect(find(report, "linear")).toMatchObject({ state: "not-connected", as: null });
@@ -145,7 +143,7 @@ describe("connectorStatuses", () => {
   it("marks every Connector unknown when the config cannot load", async () => {
     const report = await connectorStatuses({ root: ROOT }, deps({ config: new Error("cannot read /srv/acme-app/.ralph/config.json (ENOENT)") }));
     const all = report.slots.flatMap((slot) => slot.connectors);
-    expect(all).toHaveLength(17);
+    expect(all).toHaveLength(16);
     for (const connector of all) expect(connector.state, connector.id).toBe("unknown");
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]).toContain("cannot read /srv/acme-app/.ralph/config.json");
@@ -486,7 +484,7 @@ describe("connectorStatuses", () => {
 
     it("leaves them unchosen when nothing in the config names them", async () => {
       const report = await connectorStatuses({ root: ROOT }, deps());
-      for (const id of ["sentry", "vercel", "netlify", "buildkite", "github-deployments", "github-actions", "slack", "discord", "qodo"]) {
+      for (const id of ["sentry", "vercel", "netlify", "buildkite", "github-deployments", "github-actions", "slack", "discord"]) {
         expect(find(report, id).state, id).toBe("not-connected");
         expect(find(report, id).detail, id).toMatch(/^not chosen: /);
       }
@@ -740,34 +738,8 @@ describe("connectorStatuses", () => {
     });
   });
 
-  it("connects Qodo when the prompt fragment runs qodo-review.ts", async () => {
-    const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }));
-    expect(find(report, "qodo")).toMatchObject({ state: "connected", as: null });
-  });
-
-  it("reads Qodo switched off in the config as not chosen, when the fragment has the step", async () => {
-    const report = await connectorStatuses(
-      { root: ROOT },
-      deps({ config: config({ qodo: { enabled: false } }), fragment: "Run `bun $RALPH_HOME/qodo-review.ts` on every PR." }),
-    );
-    expect(find(report, "qodo")).toEqual(
-      expect.objectContaining({
-        state: "not-connected",
-        as: null,
-        detail: `${NOT_CHOSEN_PREFIX}the project's config turns Qodo's review wait off (qodo.enabled is false)`,
-      }),
-    );
-  });
-
-  it("says a fragment without the Qodo step does not mention qodo-review.ts", async () => {
-    const report = await connectorStatuses({ root: ROOT }, deps({ fragment: "No review step here." }));
-    expect(find(report, "qodo").detail).toContain(QODO_NO_STEP);
-  });
-
-  it("names the missing Qodo step over the switch: a fragment without it is a prompt edit even with qodo.enabled false", async () => {
-    const report = await connectorStatuses({ root: ROOT }, deps({ config: config({ qodo: { enabled: false } }), fragment: "No review step here." }));
-    expect(find(report, "qodo")).toMatchObject({ state: "not-connected", as: null });
-    expect(find(report, "qodo").detail).toContain(QODO_NO_STEP);
-    expect(find(report, "qodo").detail).not.toContain("qodo.enabled");
+  it("offers no Qodo connector: its review wait was retired", async () => {
+    const report = await connectorStatuses({ root: ROOT }, deps());
+    expect(report.slots.flatMap((slot) => slot.connectors.map((connector) => connector.id))).not.toContain("qodo");
   });
 });

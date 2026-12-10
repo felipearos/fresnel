@@ -28,15 +28,6 @@ export type Snapshot = {
   projects: { name: string; merged: number }[];
   coders: { name: string; merged: number }[];
   hours: { timezone: string; workday: [number, number]; merged: number[]; weekendShare: number };
-  qodo: {
-    window: string;
-    prsReviewed: number;
-    findings: number;
-    fixed: number;
-    actionRequired: number;
-    security: { found: number; fixed: number };
-    categories: { name: string; count: number }[];
-  };
 };
 
 const SIZE = 1200;
@@ -191,36 +182,6 @@ export const CARDS: Record<string, (d: Snapshot) => string> = {
     );
   },
 
-  qodo: (d) => {
-    const q = d.qodo;
-    const max = Math.max(...q.categories.map((c) => c.count));
-    const cats = q.categories
-      .map((c) => `<div class="r"><div class="n">${c.name}</div><div class="t"><div class="f" style="width:${pct(c.count, max)}"></div></div><div class="v">${n(c.count)}</div></div>`)
-      .join("");
-    return page(
-      `.grid { margin-top:72px; display:grid; grid-template-columns:repeat(3,1fr); gap:20px; }
-.card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:26px; }
-.card b { display:block; font-family:'JetBrains Mono', monospace; font-size:54px; font-weight:600; }
-.card span { display:block; font-size:22px; color:var(--muted); margin-top:6px; line-height:1.3; }
-.card.g b { color:var(--gate); } .card.w b { color:var(--warn); }
-.cats { margin-top:44px; display:flex; flex-direction:column; gap:16px; }
-.r { display:flex; align-items:center; gap:22px; }
-.r .n { width:220px; font-size:24px; color:var(--muted); }
-.r .t { flex:1; height:26px; background:var(--panel); border-radius:6px; overflow:hidden; }
-.r .f { height:100%; background:var(--accent); border-radius:6px; }
-.r .v { width:60px; text-align:right; font-family:'JetBrains Mono', monospace; font-size:24px; }`,
-      `<div class="kicker">Fresnel · the review gate</div>
-<div class="big">${Math.round((100 * q.fixed) / q.findings)}%</div>
-<div class="sub">of Qodo's findings fixed <span>· ${n(q.fixed)} of ${n(q.findings)}</span></div>
-<div class="grid">
-<div class="card"><b>${q.prsReviewed}</b><span>PRs reviewed<br>by Qodo</span></div>
-<div class="card w"><b>${q.actionRequired}</b><span>"action required"<br>findings</span></div>
-<div class="card g"><b>${q.security.fixed}/${q.security.found}</b><span>security findings<br>fixed</span></div>
-</div>
-<div class="cats">${cats}</div>
-<div class="foot"><div class="note">Every merged PR on the factory's own repo, ${q.window}.<br>Fixed = marked implemented by Qodo's re-review.</div><div class="repo">${REPO}</div></div>`,
-    );
-  },
 };
 
 async function main(args: string[]): Promise<number> {

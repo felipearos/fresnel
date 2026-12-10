@@ -9,7 +9,7 @@
  * to different fixes. A secret's value is read only to learn that it exists;
  * it never reaches the report, a log or an error.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotId } from "./catalog";
@@ -149,8 +149,6 @@ export interface ConnectorsDeps {
   run: ProcessRunner;
   /** The file names under `<root>/.github/workflows`; throws when it cannot be listed. */
   listWorkflows(root: string): string[];
-  /** A file's text; throws when it cannot be read. */
-  readText(path: string): string;
   env: Record<string, string | undefined>;
 }
 
@@ -191,7 +189,6 @@ export const defaultDeps: ConnectorsDeps = {
         : secretSourceFor(runner, env),
   run: runProcess,
   listWorkflows: (root) => readdirSync(join(root, ".github", "workflows")),
-  readText: (path) => readFileSync(path, "utf8"),
   env: process.env,
 };
 
@@ -638,13 +635,6 @@ async function dopplerCheck(reads: Reads): Promise<Judgement> {
   return { state: "connected", as: workplace, detail: `the project's secrets come from Doppler (${secrets.project}/${secrets.config}) and it is signed in` };
 }
 
-/**
- * The fixed part of Qodo's not-chosen detail when the prompt fragment has no
- * Qodo step: the dashboard tells it from "switched off" (connecting needs a
- * prompt edit, not a config PR), through its copy in `dashboard/contracts.ts`.
- */
-export const QODO_NO_STEP = "does not mention qodo-review.ts";
-
 async function onePasswordCheck(reads: Reads): Promise<Judgement> {
   const secrets = reads.config.secrets;
   if (secrets.runner !== "1password") return notChosen(`the project's secrets runner is ${secrets.runner}`);
@@ -678,25 +668,6 @@ async function onePasswordCheck(reads: Reads): Promise<Judgement> {
  * text: a token stored for no verifier would show connected and do nothing.
  */
 export const NO_VERIFIER = "the project has no verifier";
-
-async function qodoCheck(reads: Reads): Promise<Judgement> {
-  // The fragment first: without the step, switching Qodo on in the config
-  // would connect nothing, so the card must say a prompt edit is needed.
-  const fragment = reads.config.promptFragment;
-  let text: string;
-  try {
-    text = reads.deps.readText(resolve(reads.root, fragment));
-  } catch (error) {
-    return { state: "unknown", as: null, detail: `the prompt fragment ${fragment} could not be read: ${messageOf(error)}` };
-  }
-  if (!text.includes("qodo-review.ts")) return notChosen(`the prompt fragment ${fragment} ${QODO_NO_STEP}`);
-  // Optional chaining: a config built by hand (not through the read, which
-  // always defaults the block) reads as on, the behaviour it had before.
-  if (reads.config.qodo?.enabled === false) {
-    return notChosen("the project's config turns Qodo's review wait off (qodo.enabled is false)");
-  }
-  return { state: "connected", as: null, detail: `the prompt fragment ${fragment} has the loop answer Qodo's review` };
-}
 
 /** `judged`, marked `stored` when this project's store file for `connector` exists, whatever its state. */
 const markStored = (reads: Reads, connector: StoredFileConnector, judged: Judgement): Judgement =>
@@ -763,8 +734,6 @@ async function judge(check: ConnectorCheck, reads: Reads): Promise<Judgement> {
       return dopplerCheck(reads);
     case "op-signin":
       return onePasswordCheck(reads);
-    case "qodo-fragment":
-      return qodoCheck(reads);
   }
 }
 

@@ -98,10 +98,10 @@ describe("connectorsPage", () => {
   it("carries name, builtin and detail through", () => {
     const page = connectorsPage(
       view({
-        slots: [{ id: "review", title: "Code review", several: false, connectors: [connector("qodo", { name: "Qodo", builtin: false, detail: "no app installed" })] }],
+        slots: [{ id: "error-monitoring", title: "Error monitoring", several: true, connectors: [connector("sentry", { name: "Sentry", builtin: false, detail: "no token stored" })] }],
       }),
     );
-    expect(page.slots[0]!.rows[0]).toMatchObject({ name: "Qodo", builtin: false, detail: "no app installed" });
+    expect(page.slots[0]!.rows[0]).toMatchObject({ name: "Sentry", builtin: false, detail: "no token stored" });
   });
 
   it("counts the connected Connectors per Slot", () => {

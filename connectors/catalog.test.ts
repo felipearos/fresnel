@@ -4,8 +4,8 @@ import { CONNECTORS, SLOTS } from "./catalog";
 
 describe("the Connector catalog", () => {
   it("lists the Slots in their fixed order", () => {
-    expect(SLOTS.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets", "code-review"]);
-    expect(SLOTS.map((slot) => slot.title)).toEqual(["Issue tracker", "Error monitoring", "Deploys", "CI", "Chat and notifications", "Secrets", "Code review"]);
+    expect(SLOTS.map((slot) => slot.id)).toEqual(["issue-tracker", "error-monitoring", "deploys", "ci", "chat", "secrets"]);
+    expect(SLOTS.map((slot) => slot.title)).toEqual(["Issue tracker", "Error monitoring", "Deploys", "CI", "Chat and notifications", "Secrets"]);
   });
 
   it("lets several Connectors be on at once only in the chat Slot (ADR 0001)", () => {

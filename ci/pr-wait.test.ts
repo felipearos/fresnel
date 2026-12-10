@@ -334,14 +334,14 @@ describe("ending a CI wait that nothing will change", () => {
   });
 
   it("names the absent required checks only once every check that reported has settled", () => {
-    expect(absentRequired([passed("Qodo")], ["test"])).toEqual(["test"]);
+    expect(absentRequired([passed("acme-review")], ["test"])).toEqual(["test"]);
     // One stale name beside a valid one: the valid one reporting is CI having run.
     expect(absentRequired([passed("buildkite/sf")], ["test", "buildkite/sf"])).toEqual(["test"]);
     // CI still at work may yet create the required check (a job that `needs:` another).
-    expect(absentRequired([passed("Qodo"), pending("build")], ["test"])).toBeNull();
-    expect(absentRequired([pending("test"), passed("Qodo")], ["test"])).toBeNull();
+    expect(absentRequired([passed("acme-review"), pending("build")], ["test"])).toBeNull();
+    expect(absentRequired([pending("test"), passed("acme-review")], ["test"])).toBeNull();
     expect(absentRequired([], ["test"])).toBeNull();
-    expect(absentRequired([passed("Qodo")], [])).toBeNull();
+    expect(absentRequired([passed("acme-review")], [])).toBeNull();
   });
 
   it("ends a conflicting PR as conflicting, well before the deadline", async () => {
@@ -388,12 +388,12 @@ describe("ending a CI wait that nothing will change", () => {
   it("ends a head missing a required check others reported beside as missing-check", async () => {
     const result = await wait(
       options({ required: ["test"], ciTimeoutSeconds: 3600, missingPolls: 3 }),
-      sequence([snapshot({ checks: [passed("Qodo"), passed("buildkite/x")] })]),
+      sequence([snapshot({ checks: [passed("acme-review"), passed("buildkite/x")] })]),
     );
     expect(result.outcome).toBe("missing-check");
     expect(result.polls).toBe(3);
     expect(result.detail).toContain("test");
-    expect(result.detail).toContain("Qodo, buildkite/x");
+    expect(result.detail).toContain("acme-review, buildkite/x");
     expect(result.detail).toContain("requiredChecks");
   });
 
@@ -409,14 +409,14 @@ describe("ending a CI wait that nothing will change", () => {
   it("keeps waiting while other checks are still running", async () => {
     const result = await wait(
       options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }),
-      sequence([snapshot({ checks: [passed("Qodo"), pending("build")] })]),
+      sequence([snapshot({ checks: [passed("acme-review"), pending("build")] })]),
     );
     expect(result.outcome).toBe("timeout");
   });
 
   it("restarts the count when the required check shows up", async () => {
-    const absent = snapshot({ checks: [passed("Qodo")] });
-    const present = snapshot({ checks: [passed("Qodo"), pending("test")] });
+    const absent = snapshot({ checks: [passed("acme-review")] });
+    const present = snapshot({ checks: [passed("acme-review"), pending("test")] });
     const result = await wait(
       options({ required: ["test"], ciTimeoutSeconds: 3600, missingPolls: 2 }),
       sequence([absent, present, absent, absent]),
@@ -427,7 +427,7 @@ describe("ending a CI wait that nothing will change", () => {
   it("keeps waiting on a required check that is there but pending, and on a head with no checks", async () => {
     const slow = await wait(
       options({ required: ["test"], ciTimeoutSeconds: 0, missingPolls: 1 }),
-      sequence([snapshot({ checks: [passed("Qodo"), pending("test")] })]),
+      sequence([snapshot({ checks: [passed("acme-review"), pending("test")] })]),
     );
     expect(slow.outcome).toBe("timeout");
     const empty = await wait(

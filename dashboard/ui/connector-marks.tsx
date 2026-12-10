@@ -3,12 +3,12 @@
  * The pattern of `tracker-marks.tsx`, whose GitHub, Linear and Jira marks are
  * reused as they are: Simple Icons paths (CC0), inlined rather than taken as a
  * dependency. Slack's is from simple-icons 15.0.0 (it was removed later); the
- * rest are from 16.36.0. Doppler, 1Password, Qodo and Discord have no mark here, and the
+ * rest are from 16.36.0. Doppler, 1Password and Discord have no mark here, and the
  * local tracker is no brand at all, so those draw a lucide icon instead.
  * PostHog's is an original geometric glyph (a staircase of squares), not the
  * vendor's logo.
  */
-import { FileText, KeyRound, MessagesSquare, Plug, ShieldCheck, type LucideIcon } from "lucide-react";
+import { FileText, KeyRound, MessagesSquare, Plug, type LucideIcon } from "lucide-react";
 
 import { TrackerMark } from "./tracker-marks";
 
@@ -44,7 +44,6 @@ const ICONS: Record<string, LucideIcon> = {
   local: FileText,
   doppler: KeyRound,
   "1password": KeyRound,
-  qodo: ShieldCheck,
   discord: MessagesSquare,
 };
 

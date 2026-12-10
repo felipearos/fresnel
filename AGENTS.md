@@ -75,7 +75,7 @@ folder by what it does; tests sit beside their sources.
   (Buildkite) or `gh-actions-log.ts` (GitHub Actions, with a one-time
   `--rerun`); also `pr-wait.ts`, `merge-wait.ts`, `ci-queue.ts`, `base-red.ts`,
   and this repository's own CI helpers: `test-scope.ts` and `typecheck.sh`.
-- `review/` — the review stages' helpers: `local-review.ts`, `qodo-review.ts`,
+- `review/` — the review stages' helpers: `local-review.ts`,
   `review-threads.ts`, `findings.ts`, `issue-spec.ts`, `ui-shots.ts`.
 - `runners/` — what runs a model: `delegate.sh`, `codex-executor.sh`,
   `opencode-run.sh`, the stream renderers, `claude-account.ts` (which Claude

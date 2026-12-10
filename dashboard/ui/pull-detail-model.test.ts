@@ -122,7 +122,7 @@ describe("looks", () => {
   it("splits a path, names a bot as people do, and folds long bodies", () => {
     expect(splitPath("dashboard/ui/app.tsx")).toEqual({ dir: "dashboard/ui/", name: "app.tsx" });
     expect(splitPath("README.md")).toEqual({ dir: "", name: "README.md" });
-    expect(displayLogin("qodo-code-review[bot]")).toBe("qodo-code-review");
+    expect(displayLogin("mergify[bot]")).toBe("mergify");
     expect(foldsAt("short")).toBe(false);
     expect(foldsAt("x".repeat(700))).toBe(true);
     expect(foldsAt(Array.from({ length: 20 }, () => "line").join("\n"))).toBe(true);

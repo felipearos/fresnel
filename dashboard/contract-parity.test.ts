@@ -68,7 +68,7 @@ import {
   VERIFIER_MODES as HARNESS_VERIFIER_MODES,
 } from "../loop/project-config";
 import { STORABLE_CONNECTORS as HARNESS_STORABLE_CONNECTORS } from "../connectors/store";
-import { NO_VERIFIER as HARNESS_NO_VERIFIER, NOT_CHOSEN_PREFIX as HARNESS_NOT_CHOSEN_PREFIX, QODO_NO_STEP as HARNESS_QODO_NO_STEP } from "../connectors/status";
+import { NO_VERIFIER as HARNESS_NO_VERIFIER, NOT_CHOSEN_PREFIX as HARNESS_NOT_CHOSEN_PREFIX } from "../connectors/status";
 import { CONNECTORS as HARNESS_CONNECTORS, SLOTS as HARNESS_SLOTS } from "../connectors/catalog";
 import { SECRETS_CARDS as UI_SECRETS_CARDS, TRACKER_CARDS as UI_TRACKER_CARDS } from "./ui/connector-cards-model";
 import {
@@ -125,7 +125,6 @@ import {
   SENTINEL_MODES as CONTRACT_SENTINEL_MODES,
   STORABLE_CONNECTOR_IDS as CONTRACT_STORABLE_CONNECTOR_IDS,
   NOT_CHOSEN_PREFIX as CONTRACT_NOT_CHOSEN_PREFIX,
-  QODO_NO_STEP as CONTRACT_QODO_NO_STEP,
   NO_VERIFIER as CONTRACT_NO_VERIFIER,
   SENTINEL_RULE_KEYS as CONTRACT_SENTINEL_RULE_KEYS,
   SENTINEL_RULE_DEFAULTS as CONTRACT_SENTINEL_RULE_DEFAULTS,
@@ -445,13 +444,6 @@ describe("the dashboard's copy of the not-chosen detail prefix", () => {
   it("is the prefix connectors/status.ts starts a not-chosen Connector's detail with", () => {
     // A drift would read every not-chosen card as chosen, offering a Disconnect that opens a PR for nothing.
     expect(CONTRACT_NOT_CHOSEN_PREFIX).toBe(HARNESS_NOT_CHOSEN_PREFIX);
-  });
-});
-
-describe("the dashboard's copy of Qodo's no-step detail", () => {
-  it("is the words connectors/status.ts uses when the prompt fragment has no Qodo step", () => {
-    // A drift would read a missing prompt step as a switched-off Qodo, offering a config PR that connects nothing.
-    expect(CONTRACT_QODO_NO_STEP).toBe(HARNESS_QODO_NO_STEP);
   });
 });
 

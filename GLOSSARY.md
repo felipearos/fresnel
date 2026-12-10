@@ -13,7 +13,8 @@ _Avoid_: integration, app, MCP server, plugin
 **Slot**:
 A job the factory needs an outside app for, with one fixed set of operations
 every Connector filling it must provide: issue tracker, error monitoring,
-deploys, CI, chat and notifications, secrets, code review.
+deploys, CI, chat and notifications, secrets. (A code review Slot, filled
+by Qodo, was retired with Qodo.)
 _Avoid_: category, provider type
 
 **Custom connector**:

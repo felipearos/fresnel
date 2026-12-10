@@ -18,7 +18,7 @@
  * `chat-connector-seed.test.ts` reads that file's text to keep the two equal.
  */
 
-/** The seven Slots, in `connectors/catalog.ts` order, with their titles. */
+/** The six Slots, in `connectors/catalog.ts` order, with their titles. */
 export const CONNECTOR_SLOTS = [
   { id: "issue-tracker", title: "Issue tracker" },
   { id: "error-monitoring", title: "Error monitoring" },
@@ -26,7 +26,6 @@ export const CONNECTOR_SLOTS = [
   { id: "ci", title: "CI" },
   { id: "chat", title: "Chat and notifications" },
   { id: "secrets", title: "Secrets" },
-  { id: "code-review", title: "Code review" },
 ] as const;
 
 export type ConnectorSlot = (typeof CONNECTOR_SLOTS)[number]["id"];
@@ -87,12 +86,6 @@ export const SLOT_GUIDES: Record<ConnectorSlot, SlotGuide> = {
     // interface it implements, as `dopplerSource` in `secrets/source.ts`.
     example: "secrets/source.ts",
     note: "Every named-secret read goes through `SecretSource`, and the shared contract suite proves a source keeps it.",
-  },
-  "code-review": {
-    interface: "review/qodo-review.ts",
-    contract: "no shared suite: a suite shaped like `review/qodo-review.test.ts`",
-    example: "review/qodo-review.ts",
-    note: "Code review has no shared contract suite; the review gate is read by its exit codes, which a suite like Qodo's pins.",
   },
 };
 

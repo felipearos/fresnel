@@ -30,7 +30,7 @@ export const PROJECT_SECTIONS: readonly SettingsSection<ProjectSectionId>[] = [
   { id: "gates", title: "Gates", blurb: "Commands a loop runs to check its own work before it hands it off." },
   { id: "worktrees", title: "Worktrees", blurb: "Where agents work, and how a new worktree is set up." },
   { id: "agents", title: "Agents", blurb: "Which Claude account each agent runs on. Unset rows follow the project, and the project follows the machine login." },
-  { id: "connectors", title: "Connectors", blurb: "The tracker, error monitoring, deploys, CI, chat, secrets and code review this project uses." },
+  { id: "connectors", title: "Connectors", blurb: "The tracker, error monitoring, deploys, CI, chat and secrets this project uses." },
   { id: "prompts", title: "Prompts", blurb: "What an agent of this project reads. Read only: a fragment changes by a PR to the project's .ralph folder." },
   { id: "danger", title: "Danger zone", blurb: "Removes the project from this dashboard." },
 ];
