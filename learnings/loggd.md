@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### The merge-queue migration-apply hook refuses a bisect build once a batch-mate has squash-merged (2026-12-10)
+<!-- learning: migration-apply-hook-refuses-bisect-build -->
+- **Seen:** PR #4452 (#4321, rulo) dequeued 2026-12-10 20:26Z with `CHECKS_FAILED`, Mergify naming it "the failing PR" after a batch split and bisect (drafts #4473, #4477, #4478). Its only failing job in Buildkite build 6230 (`mergify/merge-queue/c2b9b3ea1f` @ b936b92) was `migration-apply` (Apply safe migrations, merge queue), which never ran: the agent pre-command hook printed `migration-apply hook: refused: this build is not main plus a batch (main 02efff0 is not an ancestor).` The build sat on the unsquashed `Merge of PR 4464` / `Merge of PR 4465` commits, while main had squash-merged #4465 as 02efff0 in the meantime. Every other job was green. The PR's diff was not involved.
+- **Workaround:** read the queue build with `ci-log.ts <build-url>`. If `migration-apply` is the only red job and its last line is this hook refusal, treat it as an external blocker, not as the diff: no code fix and no strike. If §5.6 rounds remain, post `@mergifyio requeue` once on the unchanged head; it re-runs on top of the new main. If the rounds are spent, leave the claim, update the handoff note and end `DONE`, so the next iteration requeues it.
+- **Fix:** https://github.com/felipearos/loggd/issues/4480
+- **Change:** in the merge-queue `migration-apply` pre-command hook, when a bisect/split build's base is not current main, skip (soft-fail or exit 0 with a note) rather than fail the build; or compare against the batch's recorded base instead of live `origin/main`.
+- **Verify:** a Mergify bisect build created before a batch-mate squash-merges passes `migration-apply` (skipped) instead of failing the pre-command hook, and the PR is not dequeued for it.
+
 ### Shrink-only ratchets compare against main's tip in Buildkite and red any PR that main has moved past (2026-12-10)
 <!-- learning: ci-shallow-base-ratchet-tip-compare -->
 - **Seen:** PR #4425 (#4322) red 3 times on 2026-12-10 for baseline shrinks it did not contain: build 6117 (book-route-gate-conformance after #4415), 6137 (resolved-book-read-conformance after #4432), 6156 (resolved-book-read-conformance + review-visibility-conformance after #4437/#4431/#4436). In `.buildkite/pipeline.yml:314` the quality step fetches the base with `git fetch --depth=1`, so `ratchetBase()`'s `git merge-base HEAD origin/main` finds no merge-base and falls back to the tip. That brings back PR #1728's problem, which `src/test/ratchet-base.ts` was written to fix.
