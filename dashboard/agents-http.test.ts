@@ -1893,23 +1893,17 @@ describe("the connectors config (#161)", () => {
     expect(prCreates(m)[0]![prCreates(m)[0]!.indexOf("--title") + 1]).toBe("Ralph connectors: secrets → Doppler");
   });
 
-  it("turns the Slack plugin on and the Qodo review wait off, each as a PR on its own key (#162)", async () => {
+  it("turns the Slack plugin on as a PR on plugins (#162)", async () => {
     const m = machine();
     const slack = (await (await post(m, PATH, { slack: true })).json()) as ProposeProjectResult;
     expect(slack.outcome).toBe("proposed");
     const SLACK_BRANCH = slack.outcome === "proposed" ? slack.pr.branch : "";
     expect((configAt(m, `refs/heads/${SLACK_BRANCH}`) as unknown as Record<string, unknown>).plugins).toEqual(["slack"]);
-    const qodo = (await (await post(m, PATH, { qodo: false })).json()) as ProposeProjectResult;
-    expect(qodo.outcome).toBe("proposed");
-    const QODO_BRANCH = qodo.outcome === "proposed" ? qodo.pr.branch : "";
-    expect((configAt(m, `refs/heads/${QODO_BRANCH}`) as unknown as Record<string, unknown>).qodo).toEqual({ enabled: false });
     const created = prCreates(m);
     expect(created.map((call) => call[call.indexOf("--title") + 1])).toEqual([
       "Ralph connectors: Slack notifications → on",
-      "Ralph connectors: Qodo review wait → off",
     ]);
     expect(created[0]![created[0]!.indexOf("--body") + 1]).toContain("Changes only `plugins` in `.ralph/config.json`");
-    expect(created[1]![created[1]!.indexOf("--body") + 1]).toContain("Changes only `qodo` in `.ralph/config.json`");
   });
 
   it("points the verifier at a Netlify site, replacing its deploy source and keeping its other keys (#164)", async () => {
@@ -1987,18 +1981,13 @@ describe("the connectors config (#161)", () => {
     }
   });
 
-  it("refuses a Slack or Qodo switch main already has, pushing nothing (#162)", async () => {
+  it("refuses a Slack switch main already has, pushing nothing (#162)", async () => {
     const slackOn = machine(CONFIG.loops, { plugins: ["slack"] });
     expect((await (await post(slackOn, PATH, { slack: true })).json()) as ProposeProjectResult).toEqual({
       outcome: "refused",
       why: "nothing to change: main already has the Slack plugin on",
     });
-    // The fixture's main has no `qodo` block, which reads on.
     const m = machine();
-    expect((await (await post(m, PATH, { qodo: true })).json()) as ProposeProjectResult).toEqual({
-      outcome: "refused",
-      why: "nothing to change: main already has the Qodo review wait on",
-    });
     expect((await (await post(m, PATH, { slack: false })).json()) as ProposeProjectResult).toEqual({
       outcome: "refused",
       why: expect.stringContaining("nothing to change"),
@@ -2149,8 +2138,9 @@ describe("the connectors config (#161)", () => {
       { secrets: { runner: "none" }, from: "linear" },
       { from: "linear" },
       { slack: "yes" },
-      { qodo: null },
-      { slack: true, qodo: false },
+      // Qodo's review wait was a switch here until it was retired.
+      { qodo: false },
+      { qodo: true },
       { slack: false, from: "slack" },
       { verifierDeploy: { source: "netlify" } },
       { verifierDeploy: { source: "netlify", site: "  " } },

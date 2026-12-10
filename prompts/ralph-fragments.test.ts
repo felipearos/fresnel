@@ -32,35 +32,16 @@ describe("ralph's own fragments", () => {
   });
 });
 
-describe("ralph's own review gate", () => {
-  // The CODEX section is spliced in just before §5 step 6's merge conditions,
-  // which is what makes Qodo's review of the head a condition of the merge here.
-  const gate = (): string => {
+describe("ralph's own merge gate", () => {
+  // Qodo's review of the head was a merge condition here until its trial
+  // ended; its CODEX section and review/qodo-review.ts are gone. The generic
+  // prompt's §5 step 6 (required checks, no conflict, no open review thread)
+  // is the whole gate now, so nothing may send a loop to wait on a reviewer
+  // that no longer answers.
+  it("adds no reviewer wait to §5 step 6", () => {
     const prompt = read(".ralph/prompt.md");
-    const start = prompt.indexOf("<!-- ralph:section CODEX -->");
-    expect(start).toBeGreaterThanOrEqual(0);
-    const end = prompt.indexOf("<!-- ralph:section", start + 1);
-    return prompt.slice(start, end === -1 ? undefined : end);
-  };
-
-  it("waits on a Qodo review of the head through the tool that exists", () => {
-    expect(gate()).toContain('bun "$RALPH_HOME/review/qodo-review.ts" <pr>');
-    expect(existsSync(join(ROOT, "review/qodo-review.ts"))).toBe(true);
-  });
-
-  it("states the fix threshold, the Low report, and the stall stop", () => {
-    const text = gate();
-    expect(text).toMatch(/Fix every \*valid\* \*\*High\*\* or \*\*Medium\*\*/);
-    expect(text).toContain("### Low findings for the");
-    expect(text).toContain("Stall stop.");
-    // A reply Qodo is not addressed in never reaches it, and its findings are not threads.
-    expect(text).toContain("one PR comment that starts with `@qodo `");
-    expect(text).toContain("do NOT arrive as review threads");
-  });
-
-  it("never merges past an unmet gate: exit 4 hands the PR to a person", () => {
-    expect(gate()).toMatch(/\*\*Exit 4\*\*[\s\S]*Do\s+not merge/);
-    expect(gate()).toContain('tracker.ts"\n   handoff <n> --pr <pr-url>');
+    expect(prompt).not.toContain("<!-- ralph:section CODEX -->");
+    expect(prompt).not.toMatch(/qodo/i);
   });
 });
 

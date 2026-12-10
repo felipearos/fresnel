@@ -40,7 +40,7 @@ const REVIEW_SPECS: Spec[] = [
   {
     name: "Pull request body",
     icon: ScrollText,
-    description: "Every pull request a loop opens carries its ticket and the ticket's acceptance criteria, so a reviewer, human or Qodo, checks it against what was asked.",
+    description: "Every pull request a loop opens carries its ticket and the ticket's acceptance criteria, so a reviewer, human or agent, checks it against what was asked.",
     preview: { title: "PR #420 Export orders as CSV", meta: ["Closes #412", "3 criteria"], body: "Each criterion with how it was checked." },
     previewLabel: "What a reviewer opens",
     properties: [
@@ -65,12 +65,12 @@ const REVIEW_SPECS: Spec[] = [
   {
     name: "Merge comment",
     icon: MessageSquareText,
-    description: "When a loop merges, it says what it left for you: every Low finding it chose not to fix, with a link and a one-line reason.",
-    preview: { title: "Merged #420", meta: ["CI green", "Qodo clean", "1 Low left"], body: "Low findings for the operator: a naming nit in csv-cell.ts." },
+    description: "When a loop merges, it comments what the run cost and, when it landed a ticket another loop claimed, names that loop, so the history reads truthfully.",
+    preview: { title: "Merged #420", meta: ["CI green", "0 open threads"], body: "Claimed by rafa, landed by ralph." },
     previewLabel: "After the merge",
     properties: [
-      ["### Low findings for the operator", "Each Low finding left, with its link and why"],
-      ["Fixed findings", "Answered in the one @qodo comment before the merge"],
+      ["Token footer", "What the run spent, from usage.py"],
+      ["Claimed by, landed by", "Named when the claim was another loop's"],
     ],
   },
   {

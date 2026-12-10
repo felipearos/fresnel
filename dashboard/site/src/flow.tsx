@@ -32,12 +32,12 @@ const LANES: Lane[] = [
     ],
   },
   {
-    name: "Qodo review",
+    name: "CI and review",
     from: "11:49",
     to: "12:10",
     idle: true,
     marks: [
-      { time: "11:53", label: "1 Medium", tone: "warn" },
+      { time: "11:53", label: "1 P2", tone: "warn" },
       { time: "12:10", label: "Clean", tone: "ok" },
     ],
   },
@@ -120,15 +120,14 @@ const FLOW_SPECS: Spec[] = [
     name: "Review gate",
     icon: ShieldCheck,
     description:
-      "A merge needs a finished Qodo review of the exact final commit. The coder fixes the valid findings, answers in one comment and waits for the re-review.",
-    preview: { title: "Qodo review of 615d24ba", meta: ["0 open", "1 implemented", "approved"], body: "The Medium finding was fixed with a test that fails on the old head." },
+      "A merge needs no open review thread on the exact final commit. The coder reads each finding against the code, fixes the real ones and replies on every thread.",
+    preview: { title: "Review threads on 615d24ba", meta: ["0 open", "1 fixed"], body: "The P2 finding was fixed with a test that fails on the old head." },
     previewLabel: "A clean review",
     properties: [
-      ["High and Medium", "Every valid finding is fixed, with a test where it has behaviour"],
-      ["Low", "Listed for you in the merge comment"],
-      ["@qodo comment", "One reply that answers every finding by number"],
-      ["Disputed twice", "The pull request is handed to you"],
-      ["RALPH_QODO_REVIEW_MINUTES", "No review within 30 minutes hands it to you too"],
+      ["P1 and P2", "Every real finding is fixed, with a test where it has behaviour"],
+      ["P3", "Fixed at the coder's judgment"],
+      ["review-threads.ts", "Lists every thread still waiting on a reply"],
+      ["Reply on every thread", "Fixed or not, never resolved without a reply"],
     ],
   },
   {
@@ -152,9 +151,9 @@ const TICKS = ["11:30", "11:40", "11:50", "12:00", "12:10", "12:20", "12:30"];
 const LOG = [
   { time: "11:34", text: "rafa claimed #143" },
   { time: "11:49", text: "PR #149 opened, 472 test files green" },
-  { time: "11:53", text: "Qodo: 1 Medium finding", tone: "warn" },
-  { time: "12:09", text: "fixed, and answered @qodo" },
-  { time: "12:10", text: "Qodo re-review: 0 open", tone: "ok" },
+  { time: "11:53", text: "review: 1 P2 thread", tone: "warn" },
+  { time: "12:09", text: "fixed, and replied on the thread" },
+  { time: "12:10", text: "review threads: 0 open", tone: "ok" },
   { time: "12:21", text: "merged, learning retired", tone: "ok" },
 ] as const;
 

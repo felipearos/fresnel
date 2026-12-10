@@ -100,7 +100,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `journal.branch` | optional: publish this project's journal and project learnings to this branch of the project's own repo instead (see [The journal](#the-journal)) |
 | `loops` | the roster: each entry a loop name (a coder) or `{ "name": "tria", "role": "triager" }` — see [GitHub side](#github-side) |
 | `plugins` | optional; plugins to turn on, by name (e.g. `["orca"]`). Off by default — see [Plugins](#plugins) |
-| `qodo` | optional; `{ "enabled": false }` turns Qodo's review wait off (`review/qodo-review.ts` answers "nothing to wait for"). Absent is on. The Connectors page's Qodo card switches it through a config PR (#162) |
+| `qodo` | retired, and ignored. It switched the loop's wait on a Qodo PR review, which was removed when Qodo's trial ended; a config that still carries the block loads as before, whatever the block holds |
 | `executorGuard` | optional; `{ "refuse": [...], "requireTargets": [...] }` — project commands the executor may not run at all, or only with file targets, on top of the built-in ones (see [Delegated code generation](#delegated-code-generation)) |
 | `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 }, "quarantine": { "file": "<path>", "cap": 3 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)). `quarantine` has no default: it opts the project into [quarantine proposals](#the-ci-doctors-quarantine-proposals), and needs both keys |
 | `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
@@ -110,7 +110,8 @@ that commits `.ralph/` never commits a pending operator command.)
 | `sentinel` | optional, and required once the roster names a `sentinel` (and refused when it names none); `{ "reporter": { "kind": "sentry", "org": "…", "project": "…", "environment": "production" }, "lookbackHours": 24, "minEvents": 10, "minUsers": 2, "maxPerDay": 5, "mode": "observe" }`, plus optional `language`, and `enabled` (default `true`; `false` switches the sentinel off while its gate keeps polling). PostHog instead takes `{ "kind": "posthog", "project": "<numeric id>", "host": "https://eu.posthog.com" }` (`host` optional, an https URL, PostHog Cloud US when absent; no `org`). Connecting a reporter again keeps only the old `environment`; the Add connector modal refuses a key for one reporter while an active sentinel reads the other (disconnect it first). `reporter.kind`, `reporter.org` (Sentry's) and `reporter.project` have no default; `reporter.environment` is optional, and absent reads every environment (see [The sentinel](#the-sentinel)) |
 | `worktreeSetup` | optional; the ordered steps a new agent worktree runs right after `git worktree add`, e.g. `[{ "name": "install", "command": "bun install --frozen-lockfile", "timeoutSeconds": 120, "installsDependencies": true }]`. `name` is kebab-case and unique, `command` one line; `timeoutSeconds` (1–150, default 120) and `installsDependencies` (default false) are optional. Every step's limit, defaults included, may sum to at most 150 s: the dashboard runs the steps inside the Add agent / Create checkout request, alongside its fetch, roster edit, push and PR, and its server times out an idle request at 255 s. Absent means `[]`, and a worktree is made exactly as before. Add agent and Create checkout run the steps in the new worktree, with the main checkout's path in their environment, so a step can copy an untracked env file from it (`dashboard/README.md` names the variable); the first step that fails or times out stops the rest and keeps the worktree, and the agent's page has Rerun setup. With an `installsDependencies` step, the readiness checklist's dependencies item reads that step's recorded result (`.ralph/logs/worktree-setup.json` in the worktree) instead of looking for `node_modules` (see `dashboard/README.md`) |
 
-Unknown keys are refused, not ignored. Check a config with
+Unknown keys are refused, not ignored (the retired `qodo` alone is
+ignored). Check a config with
 `bun ~/ralph/loop/project-config.ts --json`.
 
 `displayName`, `baseBranch`, `gates`, `requiredChecks`, `refuseFiles` and
@@ -134,8 +135,7 @@ reach. The Connectors page changes them through `--set-connector` instead
 sets `withhold` itself is refused); `null` removes
 the tracker block. It also takes `{ "slack": true | false }` and `{
 "discord": true | false }` (#165), which add or remove that name in
-`plugins`, `{ "qodo": true | false }`, which removes the `qodo` block or
-writes `{ "enabled": false }` (#162), and `{ "verifierDeploy": { "source":
+`plugins`, and `{ "verifierDeploy": { "source":
 "netlify", "site": "…" } }`, which replaces `verifier.deploy` whole and is
 refused for a project with no `verifier` block (#164). It too lands only as a
 config PR a person merges.
@@ -2912,7 +2912,7 @@ this CLI.
 
 The dashboard's **Connectors** page (`/p/<project>/connectors`, local only)
 lists the project's Connectors Slot by Slot — issue tracker, error
-monitoring, deploys, CI, chat and notifications, secrets, code review — each
+monitoring, deploys, CI, chat and notifications, secrets — each
 `connected`, `not connected` or `unknown`, as whom, and why (#159). It reads
 `connectors/connectors.ts --json`, which judges each one from the project's
 `.ralph/config.json` and what this host holds, reusing the existing readers:
@@ -2974,10 +2974,7 @@ while another non-builtin Connector there is connected and names it to
 disconnect first (a Sentry only the verifier reads holds nothing back), and
 `connectors.ts --json` marks each Slot `several: true | false`. Buildkite's Add waits for a required
 `buildkite/<pipeline>` check, and a token stored but no longer read keeps
-its Disconnect. Qodo is a switch: Connect and Disconnect open
-the PR writing `"qodo": { "enabled": false }` or taking it out (an absent
-block is on), and Add waits for the prompt fragment to run
-`review/qodo-review.ts`. GitHub Actions stores nothing: it reads this host's
+its Disconnect. GitHub Actions stores nothing: it reads this host's
 `gh` login, its Add says to run `gh auth login` and check again, and its
 Disconnect says to run `gh auth logout`. The catalog is
 `connectors/catalog.ts`; a new Connector is one entry there and one check in
@@ -4145,41 +4142,16 @@ closed, timeout, unreadable — are findings to act on or hand off, never a
 merge. Being behind the base branch is no longer a reason to rebase; the queue
 builds the combination itself, and a rebase is reserved for a real conflict.
 
-### A Qodo review as a merge condition
+### No external review gate
 
-A project whose PRs Qodo Code Review reviews can make that review a merge
-condition: its `.ralph/prompt.md` reviewer section (`CODEX`, spliced just
-before §5 step 6) tells the loop to run
-
-```bash
-bun ~/ralph/review/qodo-review.ts <pr> [--wait <seconds>] [--json]
-```
-
-It reads Qodo's "Code Review by Qodo" summary comment and answers whether a
-finished review covers the PR head: the summary names the reviewed commit,
-is not a failed run, and carries a finished body (the counts line, numbered
-findings, "no issues found" or "no open findings"). Exit 0 reviewed with no open finding,
-1 reviewed with open findings (listed by number, severity, type and link,
-read from the summary: Qodo publishes them there, not as review threads),
-3 pending, 4 gave up, 5 unreadable, 75 throttled. A failed Qodo run ("Sorry,
-something went wrong"), or a review of an older commit five minutes after the
-head was first seen, is asked again with `/agentic_review`, once per head.
-The wait is bounded: each call polls for at most `--wait` seconds (240,
-capped at 480), and past `RALPH_QODO_REVIEW_MINUTES` (30) from when the tool
-first saw the head it exits 4, which the prompt turns into a hand-off to a
-person, never a merge. When it first saw each head, and whether it asked
-again, is kept in `<git-common-dir>/ralph/qodo-review.json`. Qodo edits its summary in
-place while it reviews, so a finished-looking summary counts only once it
-has gone unedited for `RALPH_QODO_QUIET_MINUTES` (5). The loop answers
-the findings in one PR comment starting `@qodo `, so Qodo reads it. This
-repository's own gate (fix valid High and Medium findings, report Low ones,
-stop after two rounds) is in its `.ralph/prompt.md`.
-
-A project turns the wait off with `"qodo": { "enabled": false }` in
-`.ralph/config.json` (the Connectors page's Qodo Disconnect opens that PR,
-#162): the tool then answers at once with exit 0 and "nothing to wait for",
-so a prompt that still runs the step simply proceeds. An absent block, or a
-config the tool cannot read, keeps the wait on.
+A merge needs only §5 step 6: every required check green, no conflict, and no
+open review thread. Until 2026-12 this repository also waited on a finished
+Qodo review of the head (`review/qodo-review.ts`, a `CODEX` section in its
+`.ralph/prompt.md`, and a Code review Slot on the Connectors page). Qodo's
+trial ended, so all of it was removed rather than switched off: a gate on a
+reviewer that no longer answers would only hand every PR to a person after
+its 30-minute budget. A project whose reviewer leaves review threads (as
+loggd's Codex does) is already covered by step 6's thread check.
 
 ### Controlling a loop
 

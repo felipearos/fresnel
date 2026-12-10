@@ -354,13 +354,11 @@ export interface AgentProjectConfig {
   tracker?: Record<string, unknown> | null;
   secrets?: Record<string, unknown> | null;
   /**
-   * The config's `plugins` list, and whether its Qodo review wait is on
-   * (false only for an explicit `qodo.enabled: false`). Optional as for
-   * `tracker`: only a Slack, Discord or Qodo Connectors edit (#162, #165) reads them, to
-   * refuse one that changes nothing; absent reads as `[]` and on.
+   * The config's `plugins` list. Optional as for `tracker`: only a Slack or
+   * Discord Connectors edit (#162, #165) reads it, to refuse one that
+   * changes nothing; absent reads as `[]`.
    */
   plugins?: string[];
-  qodoEnabled?: boolean;
   /**
    * The `verifier` block's `deploy`, as the config spells it, or null when
    * there is none. Optional as for `tracker`: only the Netlify card's
@@ -970,8 +968,6 @@ export function parseAgentConfig(result: ExecResult): Read<AgentProjectConfig> {
       tracker: isRecord(value.tracker) ? value.tracker : null,
       secrets: isRecord(value.secrets) ? value.secrets : null,
       plugins: narrowStrings(value.plugins),
-      // Absent means on (project-config resolves it so), so only an explicit `enabled: false` reads off.
-      qodoEnabled: !(isRecord(value.qodo) && value.qodo.enabled === false),
       verifierDeploy: isRecord(value.verifier) && isRecord(value.verifier.deploy) ? value.verifier.deploy : null,
     },
   };

@@ -1,7 +1,7 @@
 {
   "asOf": "2026-12-02",
   "since": "2026-08-18",
-  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/fresnel (formerly software-factory), felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3. Qodo (snapshot of 2026-12-01): qodo read pr-review-session findings for every merged PR of felipearos/software-factory.",
+  "method": "Tickets: distinct issue numbers on merged PRs from loop branches (<loop>/<issue>-…) in felipearos/loggd, felipearos/fresnel (formerly software-factory), felipearos/ralph-archive and one client repository, each counted on its first merge. Hours: that merge's local time, UTC-3.",
   "total": 1298,
   "months": [
     { "label": "Aug", "merged": 48 },
@@ -33,22 +33,5 @@
     "workday": [9, 19],
     "merged": [47, 49, 52, 38, 40, 34, 37, 38, 36, 46, 40, 57, 50, 43, 66, 61, 67, 68, 75, 89, 61, 73, 67, 64],
     "weekendShare": 17
-  },
-  "qodo": {
-    "window": "21 Nov – 1 Dec 2026",
-    "prsReviewed": 50,
-    "findings": 205,
-    "fixed": 168,
-    "actionRequired": 42,
-    "security": { "found": 10, "fixed": 9 },
-    "categories": [
-      { "name": "Correctness", "count": 143 },
-      { "name": "Reliability", "count": 29 },
-      { "name": "Maintainability", "count": 11 },
-      { "name": "Security", "count": 10 },
-      { "name": "Performance", "count": 6 },
-      { "name": "Observability", "count": 4 },
-      { "name": "Testability", "count": 2 }
-    ]
   }
 }

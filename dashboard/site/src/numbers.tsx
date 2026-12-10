@@ -21,11 +21,10 @@ export const HEADLINES = {
   since: longDate.format(new Date(data.since)),
   asOf: longDate.format(new Date(data.asOf)),
   totalRounded: format.format(Math.floor(data.total / 50) * 50),
-  qodoPrs: String(data.qodo.prsReviewed),
   total: format.format(data.total),
   codebases: String(data.projects.length),
   outsideHours: `${100 - percent(inHours, data.total)}%`,
-  findingsFixed: `${percent(data.qodo.fixed, data.qodo.findings)}%`,
+  coders: String(data.coders.length),
 };
 
 /** Marks its element `data-in` once it scrolls into view, which lets the bars grow in. */
@@ -171,36 +170,6 @@ function CoderBars() {
   );
 }
 
-function ReviewBreakdown() {
-  const { qodo } = data;
-  const shown = qodo.categories.slice(0, 4);
-  const top = shown[0]!.count;
-  return (
-    <>
-      <div className="mt-6 h-2 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
-        <span
-          className="hbar block h-full rounded-full bg-ok"
-          style={{ width: `${(qodo.fixed / qodo.findings) * 100}%` }}
-        />
-      </div>
-      <ul className="mt-6 flex flex-col gap-2.5">
-        {shown.map(({ name, count }, index) => (
-          <li key={name} className="grid grid-cols-[1fr_5rem_2rem] items-center gap-3 text-[13px]">
-            <span className="text-muted-foreground">{name}</span>
-            <span className="h-1.5 overflow-hidden rounded-full bg-secondary">
-              <span
-                className="hbar block h-full rounded-full bg-muted-foreground/70"
-                style={{ width: `max(3px, ${(count / top) * 100}%)`, "--bar-i": index } as CSSProperties}
-              />
-            </span>
-            <span className="text-right font-mono text-[12px] text-card-foreground">{count}</span>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 function HoursChart() {
   const { merged } = data.hours;
   const top = Math.max(...merged);
@@ -243,10 +212,10 @@ function HoursChart() {
 }
 
 export function NumbersGrid() {
-  const { qodo, current } = data;
+  const { current } = data;
   return (
-    <div className="mt-14 grid gap-4 lg:grid-cols-3">
-      <Panel className="lg:col-span-3">
+    <div className="mt-14 grid gap-4 lg:grid-cols-2">
+      <Panel className="lg:col-span-2">
         <div className="grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)] lg:gap-14">
           <div className="flex flex-col justify-between gap-8">
             <Headline
@@ -267,15 +236,6 @@ export function NumbersGrid() {
 
       <Panel>
         <Headline
-          label="Review findings fixed"
-          value={HEADLINES.findingsFixed}
-          note={`${qodo.fixed} of ${qodo.findings} Qodo findings across ${qodo.prsReviewed} reviewed PRs, ${qodo.window}.`}
-        />
-        <ReviewBreakdown />
-      </Panel>
-
-      <Panel>
-        <Headline
           label="Merged outside working hours"
           value={HEADLINES.outsideHours}
           note={`By hour of day, ${data.hours.timezone}. ${data.hours.weekendShare}% landed on a weekend.`}
@@ -286,7 +246,7 @@ export function NumbersGrid() {
       <Panel>
         <Headline
           label="Coders with merged tickets"
-          value={String(data.coders.length)}
+          value={HEADLINES.coders}
           note="Tickets merged per coding agent, each claimed under a lease."
         />
         <CoderBars />

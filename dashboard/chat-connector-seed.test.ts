@@ -87,9 +87,9 @@ describe("CONNECTOR_SLOTS", () => {
 });
 
 describe("isConnectorSlot", () => {
-  it("accepts the seven ids and nothing else", () => {
+  it("accepts the six ids and nothing else", () => {
     for (const slot of CONNECTOR_SLOTS) expect(isConnectorSlot(slot.id)).toBe(true);
-    for (const value of ["", "Chat", "tracker", "issue_tracker", null, undefined, 3, {}, ["ci"]]) {
+    for (const value of ["", "Chat", "tracker", "issue_tracker", "code-review", null, undefined, 3, {}, ["ci"]]) {
       expect(isConnectorSlot(value)).toBe(false);
     }
   });

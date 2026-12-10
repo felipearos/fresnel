@@ -1152,7 +1152,6 @@ describe("the contract guard", () => {
         tracker: null,
         secrets: null,
         plugins: [],
-        qodoEnabled: true,
       },
     });
   });

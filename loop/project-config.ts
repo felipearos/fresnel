@@ -209,14 +209,6 @@ export interface ProjectConfig {
    */
   plugins?: string[];
   /**
-   * Whether a loop waits for Qodo's review of its pull request
-   * (`review/qodo-review.ts`). Optional in the file and absent means on, so a
-   * project that never names it keeps the wait it always had; `{ "enabled":
-   * false }` makes the tool answer "nothing to wait for" (exit 0), so a prompt
-   * fragment that still runs the step simply proceeds.
-   */
-  qodo: { enabled: boolean };
-  /**
    * Commands the executor's guard (`executor-guard/guard.ts`) refuses on top
    * of its built-in tool knowledge: `refuse` outright, `requireTargets` unless
    * given a narrow file target. Each is a command as typed — `bun run
@@ -906,7 +898,15 @@ export type EvalSuggestionWeightKey = (typeof EVAL_SUGGESTION_WEIGHT_KEYS)[numbe
 export const MERGE_METHODS = ["mergify", "github-queue", "direct"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
 
-export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", "qodo"] as const;
+/**
+ * `qodo` switched a loop's wait on Qodo's PR review, which was retired when
+ * Qodo's trial ended. A config written before then may still carry the block,
+ * so it is accepted, whatever it holds, and ignored: refusing it would stop a
+ * project's loops over a setting that no longer does anything (house rule 1).
+ */
+export const RETIRED_QODO_KEY = "qodo";
+
+export const OPTIONAL_KEYS = ["plugins", "executorGuard", "ciDoctor", "prMedic", "clerk", "verifier", "sentinel", "reviewer", "triage", "learnings", "tracker", "merge", "mergeMethod", "screenshots", "worktreeSetup", "configChanges", "hostLease", "usageStop", "claudeAccounts", "relayEvalPatches", "appLabels", "evalSuggestionWeights", "evalsNoiseFloor", "evalsSaturation", "evalsGuardrails", "evalsImprover", RETIRED_QODO_KEY] as const;
 
 /**
  * A loop name: one lowercase word. It becomes a label (`<loop>-wip`), a branch
@@ -1271,17 +1271,6 @@ export function validateProjectConfig(raw: unknown): string[] {
   if ("plugins" in raw) {
     if (!Array.isArray(raw.plugins) || !raw.plugins.every((name) => typeof name === "string" && PLUGIN_NAME.test(name))) {
       problems.push("'plugins' must be an array of plugin names (lowercase kebab-case)");
-    }
-  }
-
-  if ("qodo" in raw) {
-    if (!isObject(raw.qodo)) {
-      problems.push("'qodo' must be an object like { \"enabled\": false }");
-    } else {
-      for (const key of Object.keys(raw.qodo)) {
-        if (key !== "enabled") problems.push(`unknown key 'qodo.${key}'`);
-      }
-      if (typeof raw.qodo.enabled !== "boolean") problems.push("'qodo.enabled' must be true or false");
     }
   }
 
@@ -3271,8 +3260,10 @@ export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH):
     spelt.learnings === false
       ? false
       : { file: spelt.learnings?.file ?? defaultLearningsFile(spelt.journal.dir) };
+  // The retired key is accepted but never handed on: nothing may read it as live.
+  const { [RETIRED_QODO_KEY]: _retired, ...kept } = raw as Record<string, unknown>;
   return {
-    ...(raw as object),
+    ...kept,
     loops: roster.map((entry) => entry.name),
     roster,
     merge: (raw as { merge?: "loop" | "human" }).merge ?? "loop",
@@ -3282,7 +3273,6 @@ export function parseProjectConfig(text: string, source = CONFIG_RELATIVE_PATH):
       ? { screenshots: resolveScreenshots((raw as { screenshots: Record<string, unknown> }).screenshots) }
       : {}),
     worktreeSetup: resolveWorktreeSetup((raw as { worktreeSetup?: unknown }).worktreeSetup),
-    qodo: { enabled: (raw as { qodo?: { enabled: boolean } }).qodo?.enabled ?? true },
   } as ProjectConfig;
 }
 
@@ -3659,14 +3649,13 @@ export function editProject(text: string, values: unknown, source = CONFIG_RELAT
  * `--set-connector` (`editConnectors`): which tracker the project reads its
  * issues from, which secrets manager injects its environment, whether the
  * Slack and Discord plugins are on (`slack`, `discord`: booleans that add or
- * remove that name in `plugins`), whether a loop waits for Qodo's review
- * (`qodo`, a boolean written as the `qodo` block) and where the verifier
+ * remove that name in `plugins`) and where the verifier
  * learns a deploy landed (`verifierDeploy`, written as `verifier.deploy`). Kept out of
  * `PROJECT_EDIT_KEYS` on purpose, so the Settings form still cannot touch
  * what a loop can reach; the Connectors page edits them here, and the change
  * still lands only as a config PR a person merges.
  */
-export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "discord", "qodo", "verifierDeploy"];
+export const CONNECTOR_EDIT_KEYS: readonly string[] = ["tracker", "secrets", "slack", "discord", "verifierDeploy"];
 
 /**
  * `config` with `plugin` added to (`on: true`, never twice) or removed from
@@ -3704,8 +3693,6 @@ function switchPlugin(config: Record<string, unknown>, hadPlugins: boolean, plug
  * `slack: false` removes it, and drops a list it leaves empty only when the
  * file had no `plugins` key to begin with, so a hand-written `[]` stays;
  * `discord` does the same for "discord", and both may be set at once.
- * `qodo: false` writes `{ "enabled": false }`; `qodo: true` removes the key,
- * since absent means on. Either refuses a value that is not a boolean.
  * `verifierDeploy` replaces `verifier.deploy` whole, every other `verifier`
  * key kept; it needs a `verifier` block to write into.
  * Validated as a whole, so a bad block throws with the read's own message.
@@ -3772,15 +3759,6 @@ export function editConnectors(text: string, values: unknown, source = CONFIG_RE
   for (const plugin of ["slack", "discord"] as const) {
     if (plugin in values) next = switchPlugin(next, "plugins" in raw, plugin, values[plugin]);
   }
-  if ("qodo" in values) {
-    if (typeof values.qodo !== "boolean") throw new ProjectConfigError(`'qodo' must be true or false; got ${JSON.stringify(values.qodo)}`);
-    if (values.qodo) {
-      const { qodo: _removed, ...rest } = next;
-      next = rest;
-    } else {
-      next.qodo = { enabled: false };
-    }
-  }
   if ("verifierDeploy" in values) {
     const deploy = values.verifierDeploy;
     if (!isObject(deploy)) throw new ProjectConfigError(`'verifierDeploy' must be an object; got ${JSON.stringify(deploy)}`);
@@ -3814,7 +3792,7 @@ function main(argv: string[]): number {
   const disconnectSentinelMode = mode === "--disconnect-sentinel";
   // Likewise the Settings form's project values and gates.
   const setProject = mode === "--set-project";
-  // And the Connectors page's tracker, secrets, Slack and Qodo edits.
+  // And the Connectors page's tracker, secrets, Slack, Discord and verifier deploy edits.
   const setConnector = mode === "--set-connector";
   // Three questions about one loop, answered from the same roster lookup: which
   // role it holds, which intake gate that role declares, and how long that

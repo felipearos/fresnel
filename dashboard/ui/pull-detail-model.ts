@@ -228,7 +228,7 @@ export function labelStyle(color: string | null): { backgroundColor: string; bor
 
 /* ---------------------------------------------------------------- comments */
 
-/** A GitHub login as people say it: `qodo-code-review[bot]` is `qodo-code-review`. */
+/** A GitHub login as people say it: `mergify[bot]` is `mergify`. */
 export const displayLogin = (login: string): string => login.replace(/\[bot\]$/, "");
 
 /** Bodies longer than this start folded, with a "Show more". */

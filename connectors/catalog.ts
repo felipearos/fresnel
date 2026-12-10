@@ -21,7 +21,6 @@ export const SLOTS = [
   { id: "ci", title: "CI", several: false },
   { id: "chat", title: "Chat and notifications", several: true },
   { id: "secrets", title: "Secrets", several: false },
-  { id: "code-review", title: "Code review", several: false },
 ] as const;
 
 export type SlotId = (typeof SLOTS)[number]["id"];
@@ -46,8 +45,7 @@ export type ConnectorCheck =
   | "discord-settings"
   | "dotenv-file"
   | "doppler-login"
-  | "op-signin"
-  | "qodo-fragment";
+  | "op-signin";
 
 export const CONNECTORS = [
   { id: "github-issues", slot: "issue-tracker", name: "GitHub issues", builtin: true, check: "github-issues" },
@@ -66,7 +64,6 @@ export const CONNECTORS = [
   { id: "dotenv", slot: "secrets", name: "dotenv", builtin: true, check: "dotenv-file" },
   { id: "doppler", slot: "secrets", name: "Doppler", builtin: false, check: "doppler-login" },
   { id: "1password", slot: "secrets", name: "1Password", builtin: false, check: "op-signin" },
-  { id: "qodo", slot: "code-review", name: "Qodo", builtin: false, check: "qodo-fragment" },
 ] as const satisfies readonly { id: string; slot: SlotId; name: string; builtin: boolean; check: ConnectorCheck }[];
 
 export type ConnectorId = (typeof CONNECTORS)[number]["id"];
