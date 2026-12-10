@@ -777,6 +777,29 @@ describe("rows from a log", () => {
     ]);
   });
 
+  it("files a Docker failure inside the job's own command as infra, never over a test failure", () => {
+    const build = synthBuild({ number: 5942, commit: sha(5942), state: "failed", finished: "2026-12-09T23:00:00Z" });
+    const job = build.jobs![0]!;
+    // Loggd build 5942's E2E job, trimmed: `supabase start` met a container a
+    // previous job had left behind, before any test ran.
+    const conflict = [
+      "~~~ Running commands",
+      "$ supabase start",
+      'failed to create docker container: Error response from daemon: Conflict. The container name "/supabase_db_loggd" is already in use by container "f4ece7ad". You have to remove (or rename) that container to be able to reuse that name.',
+      "Try rerunning the command with --debug to troubleshoot the error.",
+      "🚨 Error: The command exited with status 1",
+    ].join("\n");
+    expect(rowsFromLog(build, job, conflict, false)).toMatchObject([
+      { testId: "bootstrap:docker-name-conflict", kind: "bootstrap", file: null, line: expect.stringContaining('"/supabase_db_loggd" is already in use') },
+    ]);
+    const daemon = ["~~~ Running commands", "$ docker compose up -d", "Error response from daemon: no space left on device", "exit status 1"].join("\n");
+    expect(rowsFromLog(build, job, daemon, false)).toMatchObject([{ testId: "bootstrap:docker", kind: "bootstrap" }]);
+    // A run that names a failing test is that test's failure, whatever else
+    // the log says about the daemon.
+    expect(rowsFromLog(build, job, `${timeoutLog}\nError response from daemon: Conflict. The container name "/x" is already in use`, false)
+      .every((row) => row.kind !== "bootstrap")).toBe(true);
+  });
+
   it("reads the merged PR from a squash commit's trailing (#n)", () => {
     expect(mergedPrs("perf(api): verify bearer tokens locally (#1409) (#1458)")).toEqual([1458]);
     expect(mergedPrs("Merge of #1707")).toEqual([1707]);

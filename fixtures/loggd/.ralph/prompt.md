@@ -10,7 +10,7 @@ Never `/code-review`: it names no model of its
    `journal/loggd/progress.md` in the harness repository is the closed archive
    of the same journal — worth reading for older history, never appended to.
 
-4. Read `CONTEXT.md` (the domain glossary — terms and the `_Avoid_` synonyms
+4. Read `GLOSSARY.md` (the domain glossary — terms and the `_Avoid_` synonyms
    they replace) and any `docs/adr/` entry touching the area you are about to
    work in. These are binding vocabulary, not background: see §3.
 
@@ -23,7 +23,7 @@ Here: the adult-title gate, `~/` vs `@/`, solid colour
    tokens, session checks before mutations.
 
 <!-- ralph:section BRIEF_VOCABULARY -->
-   **Name domain concepts the way `CONTEXT.md` names them**, and quote the
+   **Name domain concepts the way `GLOSSARY.md` names them**, and quote the
    definition inline when the brief leans on one. The brief is where naming
    drift turns into code: an executor told "poster ID" writes a bare TMDB id
    where the glossary requires a media-type-specific Media Reference, and you
@@ -153,10 +153,14 @@ bug to fix: the build only parses it. Nothing in your gate connects to a
 database, and if a ticket seems to need one, it needs a human — say so and hand
 off rather than reaching for `doppler`.
 
-**Never run Playwright, at any point in the iteration.** CI owns e2e, and
-proves it twice: Buildkite — the automatic control plane here, the GitHub
-Actions workflow being `workflow_dispatch`-only — runs the hermetic Playwright
-suite on the pull request, and again in the merge queue before the merge.
+**Never run Playwright, at any point in the iteration.** CI owns e2e:
+Buildkite — the automatic control plane here, the GitHub Actions workflow
+being `workflow_dispatch`-only — runs the hermetic Playwright suite in the
+merge queue before every merge, and on the pull request too whenever its
+diff touches the suite, the authorization suite or the database under them
+(`e2e/**`, `security/**`, `supabase/**`, `drizzle/**` and their config
+files). A pull request that leaves those alone gets its E2E verdict in the
+queue, not on the PR.
 The Buildkite agents share a nested Docker daemon and its Supabase ports;
 local development has a separate namespace, but still shares the host's RAM.
 Network isolation does not make simultaneous heavy suites safe (#809).
@@ -267,7 +271,7 @@ A rebase marks open Codex threads outdated, but they still count:
 <!-- ralph:section JOURNAL_GLOSSARY -->
 If this ticket settled a domain term — a concept the code now names one way
 and the glossary doesn't carry, or a synonym you had to rule out — add it to
-`CONTEXT.md` in the existing format (definition plus an `_Avoid_` line), in
+`GLOSSARY.md` in the existing format (definition plus an `_Avoid_` line), in
 the ticket PR. That is the one file outside the ticket's own scope you may
 touch, and it is how the glossary grows: from work that actually resolved the
 term, not from a documentation pass. Contradicting an existing ADR is not a
@@ -287,14 +291,15 @@ The failing Buildkite job maps to one local command, and only this map:
 | ------------- | ------------------------- |
 | quality       | `bun run test:coverage -- <file>` |
 | typecheck     | `bun run typecheck` |
-| build         | `bun run build` |
+| e2e, when its log shows `next build` failing | `bun run build` (no quality job builds; Playwright's web server does) |
+| lint-full     | `bun lint` (runs on `main` only, uncached, after a merge) |
 | e2e           | nothing — you never run Playwright (file it, §2.2) |
 
 <!-- ralph:section CI_DOCTOR_KNOWN_FLAKES -->
 `e2e/onboarding.spec.ts` flakes on every branch and is E2E, so it is filed and
-never fixed here. Any other E2E spec is the same: CI owns Playwright twice
-over, on the pull request and again in the queue, and the doctor neither runs
-nor repairs it.
+never fixed here. Any other E2E spec is the same: CI owns Playwright, in the
+merge queue and on any pull request that touches the suite, and the doctor
+neither runs nor repairs it.
 
 <!-- ralph:section CI_DOCTOR_HOST_FENCE -->
 Before each batch of timing runs, inspect `docker top buildkite-agent -eo
@@ -378,7 +383,7 @@ The failing Buildkite job maps to one local command, and only this map:
 | quality — a `mobile/` test | `bun run --cwd mobile test -- <file>` |
 | quality — mobile typecheck | `bun run --cwd mobile typecheck` |
 | typecheck | `bun run typecheck` |
-| build | `bun run build` |
+| e2e — the log shows `next build` or `storybook build` failing | `bun run build`, or `bun run build-storybook`: no quality job builds any more, Playwright's web servers do |
 | production-migrations | nothing: it reads the production ledger, which is the operator's. A `Pending safe apply withheld:` line on a PR adding a migration is the coder rail's (migrations HARD RAIL), not yours |
 | e2e | nothing: you never run Playwright. A screenshot diff is placed above; any other E2E red is placed by the diff and `known:`, and CI re-runs it after your push |
 
@@ -411,7 +416,7 @@ hook runs it again inside `push.ts`'s push, so a finding there fails the push.
 On Loggd, route a ticket `difficulty:hard` if ANY of these hold:
 
 - the change crosses surfaces — web and mobile, or api and db — or it adds a
-  domain concept (a new term for `CONTEXT.md`);
+  domain concept (a new term for `GLOSSARY.md`);
 - it touches a conformance or ratchet test, or an allowlist;
 - an acceptance criterion needs a measurement from a production build or a quiet
   host (the host-lease case, felipearos/loggd#1604);
@@ -453,7 +458,7 @@ any of these, and say which in the comment:
 - a Vercel, Buildkite or host configuration change;
 - an end-to-end or Playwright check as its only verification, since no loop may
   run Playwright;
-- a product or design decision that neither `CONTEXT.md` nor `docs/adr/**`
+- a product or design decision that neither `GLOSSARY.md` nor `docs/adr/**`
   settles.
 
 A ticket that only READS a table a migration already created is ordinary work;

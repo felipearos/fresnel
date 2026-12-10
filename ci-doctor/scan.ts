@@ -124,6 +124,27 @@ export function bootstrapReason(job: Job, log: string): { reason: string; line: 
   return { reason, line: (errorLine ?? `exit ${job.exit_status ?? "?"}`).slice(0, 240) };
 }
 
+/**
+ * Infrastructure that fails a job AFTER its commands started, so
+ * `bootstrapReason` cannot see it: the job's own command needs a service the
+ * host failed to give it. Checked only when the log names no failing test, so
+ * a real test failure is never filed as infra. Loggd builds 5942 and 5943 died
+ * this way on a Supabase container a previous job left behind.
+ */
+const IN_RUN_INFRA: readonly { reason: string; pattern: RegExp }[] = [
+  { reason: "docker-name-conflict", pattern: /Error response from daemon: Conflict\. The container name "[^"]*" is already in use/ },
+  { reason: "docker", pattern: /Error response from daemon:/ },
+];
+
+/** The in-run infrastructure signature a test-free failed log matches, or null. */
+export function inRunInfraReason(log: string): { reason: string; line: string } | null {
+  for (const { reason, pattern } of IN_RUN_INFRA) {
+    const line = log.split("\n").find((candidate) => pattern.test(candidate));
+    if (line !== undefined) return { reason, line: line.trim().slice(0, 240) };
+  }
+  return null;
+}
+
 export function kindOf(detail: readonly string[]): FailureKind {
   if (detail.some((line) => HOOK_TIMEOUT.test(line))) return "hook-timeout";
   if (detail.some((line) => TIMEOUT.test(line))) return "timeout";
@@ -155,6 +176,8 @@ export function rowsFromLog(build: ApiBuild, job: Job, log: string, retried: boo
     add({ ...base, ...identify(failure.title, digest.files, failure.file), kind: kindOf(failure.detail), line: firstErrorLine(failure) });
   }
   if (rows.length > 0) return rows;
+  const infra = inRunInfraReason(log);
+  if (infra !== null) return [{ ...base, testId: `bootstrap:${infra.reason}`, file: null, kind: "bootstrap", line: infra.line }];
   // No failure marker the digest knows: the runner's per-file summary, else the step itself.
   const fallback = digest.summary[0] ?? digest.exit[0] ?? digest.tail.at(-1) ?? `exit ${job.exit_status ?? "?"}`;
   for (const file of digest.files) add({ ...base, testId: file, file, kind: "no-marker", line: fallback });
