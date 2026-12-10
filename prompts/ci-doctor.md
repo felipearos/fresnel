@@ -617,8 +617,11 @@ propose nothing, and say so in the journal rather than guessing a syntax.
 store and GitHub rather than remembered:
 
 - the case is a `flake:` case the rules confirmed — state `confirmed`, or
-  `filed` once its issue exists — and it has an **open `ci-health` issue**:
-  the one §2.1's `ensure` or §2.2's `file` gave it, this iteration's included;
+  `filed` once its issue exists — and it has an **open `ci-health` issue**
+  filed for the coders: the one §2.2's `file` gave it, this iteration's
+  included. A case you took with §2.1's `ensure` and now cannot fix is handed
+  over first with the same `file` command, which releases your `-wip`: a
+  quarantined test's issue is the coders' work, never a claim you keep;
 - its **`cost72h.dequeues` is at least 1, or its `cost72h.mainReds` is at
   least 1**. A flake that only reddens pull request builds costs a re-run, not
   the queue, and is not worth a test that stops counting;
@@ -641,12 +644,15 @@ retires one.
 and nothing else, adding exactly one entry:** the test id exactly as the store
 spells it after `flake:`, the `ci-health` issue's number and today's date, in
 the syntax above. `ci-doctor/verify.ts` refuses a diff that adds to the list
-and changes any other file. Write the entry yourself: there is no slice to
-delegate, and the journal says so. Its branch is
-`$RALPH_LOOP_NAME/<n>-quarantine`, and it ships as every pull request does —
-§4's gates on that one file and the diff guard, §5's review axes, provenance
-line, CI handoff and the project's own queue command. Nothing about a
-quarantine skips a required check.
+and changes any other file. Its branch is `$RALPH_LOOP_NAME/<n>-quarantine`.
+It runs the phases from `select` to `implement` (no §3.1 measurement: an
+entry is data, so write it yourself under §3.2's take-over carve-out and say
+so in the journal), then `verify` — §4's gates on that one file and the diff
+guard — then `review` and `finish`: §5's review axes, provenance line, CI
+handoff and the project's own queue command. Nothing about a quarantine skips
+a required check. §5 step 2's claim re-check reads differently here: a coder
+claiming the issue is the hand-off working, not a reason to stop; abandon only
+if another open pull request already adds this test to the list.
 
 Its body is `.ralph/logs/pr-body.md` as §5 says, carrying the case key, the
 evidence table and the 72-hour cost from `.ralph/logs/case-evidence.md`, and it
@@ -655,7 +661,8 @@ until the fix lands. Once the pull request exists, comment on the issue with
 its link, and say there that the fix pull request must remove the entry:
 `bun "$RALPH_HOME/tracker/tracker.ts" comment <n> --body-file <file>`. When it
 merges, §5 step 7 applies to the pull request only — the issue is not closed
-and not marked done, because its work has not started.
+and not marked done, because its work has not started. If a `-wip` of yours is
+still on it, remove it.
 
 **Retiring an entry.** The fix pull request for a quarantined test removes the
 entry in the same pull request, whoever writes it; yours does it under §2.1.
@@ -669,6 +676,11 @@ Otherwise comment one, starting with that phrase: how long the test has been
 quarantined, that it still has no fix, and that the fix pull request removes
 the entry. A reminder never edits the list, never closes the issue and never
 proposes a second entry.
+
+Two limits, so you do not mistake them for coverage: the gate offers a flake
+only while it is `confirmed`, so a filed flake whose queue cost arrives later is
+not offered again for a quarantine; and reminders happen only on iterations the
+gate starts for some other case, so a quiet week may send none.
 <!-- ralph:endif CI_DOCTOR_QUARANTINE -->
 
 ## 3. Implement — measure first, then delegate the code

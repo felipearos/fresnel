@@ -1352,7 +1352,7 @@ describe("the ci-doctor's quarantine case", () => {
   // routing row render only for a project that sets it, and the entry syntax
   // is the project's own section. Rendered through the real CLI, as above.
   const SYNTAX = 'an entry is one line: { test, issue, added }';
-  const FRAGMENT = ['<!-- ralph:section CI_DOCTOR -->', 'doctor the loggd way'].join('\n');
+  const FRAGMENT = ['<!-- ralph:section CI_DOCTOR -->', 'doctor the acme way'].join('\n');
   const WITH_SYNTAX = [FRAGMENT, '<!-- ralph:section CI_DOCTOR_QUARANTINE -->', SYNTAX].join('\n');
 
   /** Loggd's fixture with `fragment`, and `quarantine` set on its ciDoctor block (or left out). */
@@ -1401,6 +1401,9 @@ describe("the ci-doctor's quarantine case", () => {
       // The pull request.
       '**The quarantine pull request changes `e2e/quarantine.ts` and nothing else, adding exactly one entry:**',
       '**never `Closes`**',
+      // The issue is the coders' once filed: no claim kept, and their claim is not a stop.
+      'handed over first with the same `file` command, which releases your `-wip`',
+      'a coder claiming the issue is the hand-off working, not a reason to stop',
       "the project's own queue command",
       // Retiring.
       'The fix pull request for a quarantined test removes the entry in the same pull request',

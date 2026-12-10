@@ -934,6 +934,31 @@ describe("quarantineProblems", () => {
     expect(quarantineProblems(parseDiff(edited + fix), config)).toHaveLength(1);
   });
 
+  it("counts a binary change to the list as an addition", () => {
+    const binary = [`diff --git a/${LIST} b/${LIST}`, "index 1..2 100644", `Binary files a/${LIST} and b/${LIST} differ`, ""].join("\n");
+    expect(quarantineProblems(parseDiff(binary + fix), config)).toHaveLength(1);
+  });
+
+  it("refuses a file renamed onto the list, alone or not", () => {
+    const rename = [`diff --git a/src/x.test.ts b/${LIST}`, "similarity index 100%", "rename from src/x.test.ts", `rename to ${LIST}`, ""].join("\n");
+    expect(quarantineProblems(parseDiff(rename), config)).toEqual([
+      `${LIST}: the quarantine list is edited in place, never renamed onto from src/x.test.ts.`,
+    ]);
+    expect(diffGuardProblems(rename + fix, { config }).length).toBeGreaterThan(0);
+  });
+
+  it("lets the list be deleted beside a fix: that only makes tests count again", () => {
+    const gone = [`diff --git a/${LIST} b/${LIST}`, "deleted file mode 100644", `--- a/${LIST}`, "+++ /dev/null", "@@ -1 +0,0 @@", "-export const QUARANTINE = [];", ""].join("\n");
+    expect(diffGuardProblems(fix + gone, { config })).toEqual([]);
+  });
+
+  it("does not read the list's own syntax as a weakened test", () => {
+    const spelled = hunk(LIST, [" export const QUARANTINE = [", '+  { test: "a > b", issue: 7, added: "2026-12-01", mode: test.fixme, retries: 2 },']);
+    expect(diffGuardProblems(spelled, { config })).toEqual([]);
+    // The same line in a test file is still refused.
+    expect(diffGuardProblems(spelled.replaceAll(LIST, "src/a.test.ts")).length).toBeGreaterThan(0);
+  });
+
   it("says nothing when the project has no quarantine", () => {
     expect(quarantineProblems(parseDiff(addEntry + fix), DEFAULT_DIFF_GUARD_CONFIG)).toEqual([]);
   });

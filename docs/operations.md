@@ -606,7 +606,7 @@ reads that file and knows nothing of its syntax; it knows the path and a cap:
 "ciDoctor": { "quarantine": { "file": "e2e/quarantine.ts", "cap": 3 } }
 ```
 
-`file` is a repo-relative path as git names it, outside `neverTouch`; `cap` a
+`file` is one repo-relative path as git names it (no glob), outside `neverTouch`; `cap` a
 whole number of at least 1. With the block set, `prompts/ci-doctor.md` renders
 §2.5 and its routing row (prompt-level routing: the gate is unchanged, and its
 `confirmed flake …` verdict is what reaches §2.5), and guardrail 1 names the
@@ -624,6 +624,13 @@ the project's queue like any other. The fix pull request removes the entry;
 an entry older than 7 days whose issue is open with no fix pull request gets
 one `quarantine reminder:` comment per 7 days, rate-limited by reading the
 issue's comments first.
+
+Two limits follow from leaving the gate alone. The gate offers a flake only
+while it is `confirmed`, so the cost check runs in the iteration that files
+it: a filed flake whose dequeues arrive later is not offered for a
+quarantine. And reminders run only on iterations the gate starts for some
+other case, so a quiet week may send none. Either would need a gate verdict
+of its own.
 
 ### The ci-doctor's case issue
 
@@ -2319,8 +2326,10 @@ that:
 - touches a path outside `ciDoctor.fixScope` (the one file
   `ciDoctor.quarantine.file` names is let through), or any
   `ciDoctor.neverTouch` path;
-- adds to the quarantine file and changes any other file in the same diff
-  (removing an entry may ride with a fix);
+- adds to the quarantine file (a binary change counts as adding) and changes
+  any other file in the same diff, or renames another file onto it; removing
+  an entry may ride with a fix, and the list itself is never read for
+  weakening patterns, since its syntax is the project's;
 - adds `.skip`, `.only`, `.todo`, `.fails`, `.fixme`, `skipIf`, `runIf`, `xit`,
   `xdescribe` or a retry count — each counted **net within one hunk**, so
   moving or reindenting a line that already had one is not a refusal, but

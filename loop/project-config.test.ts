@@ -315,6 +315,7 @@ describe("validating .ralph/config.json", () => {
       "'ciDoctor.quarantine.file' must be written the way git names it (no './', '..', '//' or trailing '/'); got \"./e2e/quarantine.ts\"",
     );
     expect(file("e2e//quarantine.ts")).toHaveLength(1);
+    expect(file("e2e/*.ts")).toContain("'ciDoctor.quarantine.file' names one file, not a glob; got \"e2e/*.ts\"");
     // The diff guard refuses neverTouch first, so a list there could never be edited.
     expect(file(".ralph/quarantine.json")).toContain(
       "'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('.ralph/**'), so the doctor could never edit it",

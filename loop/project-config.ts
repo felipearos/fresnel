@@ -1570,6 +1570,10 @@ function quarantineProblems(value: unknown, neverTouch: unknown): string[] {
       // The diff guard compares it to a diff's paths byte for byte, and git
       // never writes `./`, `..` or a doubled slash into one.
       problems.push(`'ciDoctor.quarantine.file' must be written the way git names it (no './', '..', '//' or trailing '/'); got ${JSON.stringify(value.file)}`);
+    } else if (/[*?[\]{}]/.test(value.file as string)) {
+      // One file, compared exactly: a glob here would read as a pattern and
+      // match nothing, refusing every quarantine pull request at verify time.
+      problems.push(`'ciDoctor.quarantine.file' names one file, not a glob; got ${JSON.stringify(value.file)}`);
     } else {
       // The diff guard refuses `neverTouch` before it reads the quarantine
       // exception, so a list inside it could never be edited: every

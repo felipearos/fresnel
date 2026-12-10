@@ -296,7 +296,15 @@ export function quarantineProblems(files: readonly DiffFile[], config: DiffGuard
   if (list == null) return [];
   const touched = files.find((file) => file.path === list && !file.deleted);
   if (touched === undefined) return [];
-  const adds = touched.added || touched.hunks.some((hunk) => hunk.lines.some((line) => line.kind === "+"));
+  // Renamed onto from another path, the list would be some other file's
+  // content under the list's name — a test file's, say, which then stops
+  // running without the rename ever reading as a deletion.
+  if (touched.renamed && touched.oldPath !== list) {
+    return [`${list}: the quarantine list is edited in place, never renamed onto from ${touched.oldPath}.`];
+  }
+  // A binary change hides its lines from this parser, so it counts as an
+  // addition: the strict reading.
+  const adds = touched.added || touched.binary || touched.hunks.some((hunk) => hunk.lines.some((line) => line.kind === "+"));
   if (!adds) return [];
   const others = [...new Set(files.flatMap(pathsOf).filter((path) => path !== list))];
   if (others.length === 0) return [];
@@ -891,7 +899,11 @@ export function diffGuardProblems(diff: string, context: DiffGuardContext = {}):
   // what the doctor may write do not apply to it.
   if (exactRevert) return problems;
   problems.push(...quarantineProblems(files, config));
-  problems.push(...weakeningProblems(files));
+  // The list is the project's data in the project's syntax, which this guard
+  // does not know: an entry that happens to spell `.fixme` or `retries` is not
+  // a weakened test, and the list's own rule is `quarantineProblems`.
+  const list = config.quarantineFile;
+  problems.push(...weakeningProblems(list == null ? files : files.filter((file) => file.path !== list || file.renamed)));
   problems.push(...timeoutProblems(files, config, context.evidence ?? null));
   return problems;
 }
