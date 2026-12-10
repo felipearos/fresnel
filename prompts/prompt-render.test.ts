@@ -559,11 +559,11 @@ describe('rendering for Loggd', () => {
     for (const line of [
       '# Ralph iteration — Loggd backlog',
       'Felipe has given a standing grant',
-      'Read `CONTEXT.md` (the domain glossary',
+      'Read `GLOSSARY.md` (the domain glossary',
       'docs/adr/',
       'design-audit, loggd-nextjs-rendering, mobile, storybook',
       'the adult-title gate, `~/` vs `@/`',
-      '**Name domain concepts the way `CONTEXT.md` names them**',
+      '**Name domain concepts the way `GLOSSARY.md` names them**',
       'HARD RAIL — migrations',
       'src/server/db/schema.ts',
       '`bun run build`',
@@ -578,7 +578,7 @@ describe('rendering for Loggd', () => {
       '**Codex reviews every push on its own; answer it, never wait for it.**',
       "GitHub's `Protect main` ruleset",
       'A rebase marks open Codex threads outdated, but they still count:',
-      'add it to\n`CONTEXT.md` in the existing format',
+      'add it to\n`GLOSSARY.md` in the existing format',
       'every PR here is authored by `felipearosr`',
       'as felipearosr, in small steps',
       'Never `/code-review`',
@@ -593,7 +593,7 @@ describe('rendering for Loggd', () => {
     const order = [
       'Felipe has given a standing grant',
       'Never `/code-review`',
-      'Read `CONTEXT.md`',
+      'Read `GLOSSARY.md`',
       'design-audit, loggd-nextjs-rendering',
       'the adult-title gate',
       'HARD RAIL — migrations',
@@ -607,7 +607,7 @@ describe('rendering for Loggd', () => {
       "GitHub's `Protect main` ruleset",
       'A rebase marks open Codex threads outdated, but they still count:',
       '## 6. Journal and stop',
-      '`CONTEXT.md` in the existing format',
+      '`GLOSSARY.md` in the existing format',
     ].map((needle) => out.indexOf(needle));
     expect(order.every((at) => at > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -619,7 +619,7 @@ describe('rendering for Loggd', () => {
     expect(run.status).toBe(0);
     const out = run.stdout;
     for (const line of [
-      '**`CONTEXT.md` at the repo root is the domain glossary, and it is binding.**',
+      '**`GLOSSARY.md` at the repo root is the domain glossary, and it is binding.**',
       'Web imports use `~/` from `src/`; mobile imports use `@/`.',
       'Plain `<img>`, never `next/image`.',
       'No `/N` colour-opacity syntax',

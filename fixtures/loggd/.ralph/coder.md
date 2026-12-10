@@ -7,7 +7,7 @@
 <!-- ralph:section CONVENTIONS -->
 ## Conventions (the repo's AGENTS.md (imported by CLAUDE.md) and .claude/skills are loaded — follow them)
 
-- **`CONTEXT.md` at the repo root is the domain glossary, and it is binding.**
+- **`GLOSSARY.md` at the repo root is the domain glossary, and it is binding.**
   Name concepts the way it names them, and never use a synonym its `_Avoid_`
   line rules out. A term it defines has a precise meaning — a Media Reference
   is media-type-specific and provider-aware, so it must never be reduced to a
