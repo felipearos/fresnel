@@ -532,8 +532,8 @@ function ConfirmDialog({
         {worktree}
       </div>
       {/* A disabled field takes no hover: the lock's reason hangs on a wrapper that keeps the field's full width. */}
-      <Tip content={busy ? lockTitle : undefined}>
-        <div>
+      <DisabledTip why={lockTitle} disabled={busy} className="flex w-full">
+        <div className="w-full">
           <Input
             aria-label="Reason"
             placeholder="Reason (optional, kept with the record)"
@@ -543,7 +543,7 @@ function ConfirmDialog({
             onChange={(event) => onWhy(event.target.value)}
           />
         </div>
-      </Tip>
+      </DisabledTip>
       {copy.details && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">Technical details</summary>

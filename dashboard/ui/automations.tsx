@@ -343,11 +343,9 @@ function AutomationRow({
       <TableCell>
         {automation.project === null ? <Badge variant="secondary">{ALL_PROJECTS_LABEL}</Badge> : <span>{automation.project}</span>}
       </TableCell>
-      <Tip content={automation.action.kind === "prompt" ? automation.action.prompt : undefined}>
-        <TableCell className="max-w-56 truncate">
-          {actionLabel(automation.action)}
-        </TableCell>
-      </Tip>
+      <TableCell className="max-w-56 truncate" title={automation.action.kind === "prompt" ? automation.action.prompt : undefined}>
+        {actionLabel(automation.action)}
+      </TableCell>
       <Tip content={automation.nextRunAt}>
         <TableCell>
           <span className="inline-flex items-center gap-1.5">
@@ -488,11 +486,9 @@ function RunsTable({ runs }: { runs: AutomationRunView[] }) {
             </TableCell>
             <TableCell className="max-w-md align-top">
               <div>{run.automationName}</div>
-              <Tip content={`${run.summary}\n${run.logPath}`}>
-                <div className="truncate text-xs text-muted-foreground">
-                  {run.summary}
-                </div>
-              </Tip>
+              <div className="truncate text-xs text-muted-foreground" title={`${run.summary}\n${run.logPath}`}>
+                {run.summary}
+              </div>
             </TableCell>
             <TableCell className="align-top">
               <span className="inline-flex items-center gap-1.5">

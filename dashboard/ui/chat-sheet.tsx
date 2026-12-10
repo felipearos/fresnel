@@ -655,7 +655,7 @@ function StopAndFix({
     );
   }
   return (
-    <DisabledTip why={controls.stopAndFix.why} disabled={!controls.stopAndFix.enabled}>
+    <DisabledTip why={controls.stopAndFix.why} disabled={!controls.stopAndFix.enabled} className="max-w-full">
       <Tip content={controls.stopAndFix.why ?? "Stop the loop after its current iteration, then switch to Fix"}>
         <Button
           size="sm"

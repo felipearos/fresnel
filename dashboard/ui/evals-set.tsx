@@ -401,9 +401,13 @@ function CalibrationList({ verdicts }: { verdicts: NonNullable<EvalSetRowView["c
       {verdicts.map((verdict, index) => (
         <li key={`${verdict.at}-${index}`}>
           <span className="font-medium">{EVAL_AXIS_LABELS[verdict.axis]}: {calibrationVerdictLabel(verdict)}</span>
-          <span className="text-muted-foreground"> — {verdict.reason} · {verdict.by}, <Tip content={tf.stamp(verdict.at)}>
+          <span className="text-muted-foreground">
+            {" "}
+            — {verdict.reason} · {verdict.by},{" "}
+            <Tip content={tf.stamp(verdict.at)}>
               <span>{tf.date(verdict.at)}</span>
-            </Tip></span>
+            </Tip>
+          </span>
         </li>
       ))}
     </ul>
@@ -484,13 +488,11 @@ function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: bo
               <Button size="sm" variant="ghost" onClick={() => toggle("edit")}>{open === "edit" ? "Close" : "Edit"}</Button>
               {!retired && (
                 <DropdownMenu>
-                  <Tip content="More actions">
-                    <DropdownMenuTrigger asChild>
-                      <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${row.title}`}>
-                        <Ellipsis className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                  </Tip>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon-sm" variant="ghost" title="More actions" aria-label={`More actions for ${row.title}`}>
+                      <Ellipsis className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-48">
                     <DropdownMenuItem onSelect={() => toggle("check")}>{open === "check" ? "Close check" : "Attach check…"}</DropdownMenuItem>
                     <DropdownMenuItem className="text-destructive" onSelect={() => setRetiring(true)}>Retire…</DropdownMenuItem>

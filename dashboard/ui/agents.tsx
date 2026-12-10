@@ -839,7 +839,7 @@ function AddAgentFlow({
     if (command === undefined || label === undefined) return null;
     const roleless = key === "pr" && retryRole === null;
     return (
-      <DisabledTip why={roleless ? "Its role could not be read" : command.why} disabled={busy || command.disabled || roleless}>
+      <DisabledTip why={roleless ? ROLELESS : command.why} disabled={busy || command.disabled || roleless}>
         <Button
           size="xs"
           variant="outline"
@@ -1079,7 +1079,7 @@ function AddAgentFlow({
                 </Button>
               )}
               {step === "merge" && action === "retry-pr" && (
-                <DisabledTip why={retryRole === null ? "Its role could not be read" : reopening.why} disabled={busy || reopening.disabled || retryRole === null}>
+                <DisabledTip why={retryRole === null ? ROLELESS : reopening.why} disabled={busy || reopening.disabled || retryRole === null}>
                   <Button
                     size="sm"
                     disabled={busy || reopening.disabled || retryRole === null}
@@ -1275,13 +1275,11 @@ function PendingAgentCard({
         <span className="text-xs text-muted-foreground">{agent.role ?? "role unknown"}</span>
         <span className="flex-1" />
         <DropdownMenu>
-          <Tip content="More actions">
-            <DropdownMenuTrigger asChild>
-              <Button size="icon" variant="ghost" className="size-7" aria-label={`More actions for ${agent.name}`}>
-                <Ellipsis className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-          </Tip>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon" variant="ghost" className="size-7" title="More actions" aria-label={`More actions for ${agent.name}`}>
+              <Ellipsis className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem
               disabled={busy || rerunning.disabled}

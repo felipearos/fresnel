@@ -904,7 +904,7 @@ function NoEffort({ runner }: { runner: string }) {
           Not used
         </button>
       </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4} className="block max-w-72 leading-relaxed">
+      <TooltipContent side="top" sideOffset={4} className="block max-w-64 leading-relaxed">
         {harnessName(runner)} takes no effort setting for this stage.
       </TooltipContent>
     </Tooltip>
@@ -1308,9 +1308,9 @@ function StageRow({
       {(note !== null || issues.length > 0) && (
         <div className="space-y-1 px-3 pb-2">
           {issues.map((issue) => (
-            <p key={issue.problem} className="text-xs text-status-bad" title={issue.problem}>
-              {issue.message}
-            </p>
+            <Tip key={issue.problem} content={issue.problem}>
+              <p className="text-xs text-status-bad">{issue.message}</p>
+            </Tip>
           ))}
           {note !== null && (
             <p role="status" className="border-l-2 border-status-info bg-status-info/[0.08] px-2 py-1 text-xs">

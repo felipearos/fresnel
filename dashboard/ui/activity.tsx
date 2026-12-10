@@ -200,38 +200,37 @@ function StepRow({
     step.count > 1 ? `${step.count} times, ${tf.stamp(step.firstAt)} – ${tf.stamp(step.at)}` : tf.stamp(step.at);
 
   return (
-    <Tip content={title}>
-      <li
-        className={cn(
-          "group/step flex items-start gap-2.5 rounded-md px-2 py-1 -mx-2",
-          expandable && "cursor-pointer hover:bg-muted/40",
-          look.dim && "opacity-60",
-          isError(step.parsed) && "bg-status-bad/5",
-        )}
-        onClick={expandable ? onToggle : undefined}
-        aria-expanded={expandable ? open : undefined}
-      >
-        <span className="flex h-5 w-4 shrink-0 items-center justify-center">
-          {live ? <LiveDot /> : <Icon className={cn("size-3.5", look.iconClass)} />}
-        </span>
-        <span className="flex min-h-5 min-w-0 flex-1 items-center">
-          <StepBody step={step} open={open} />
-        </span>
-        {step.count > 1 && (
-          <Badge variant="secondary" className="mt-0.5 shrink-0 px-1.5 py-0 text-[10px] font-normal tabular-nums">
-            ×{step.count}
-          </Badge>
-        )}
-        {gap && <span className="mt-0.5 shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{tf.clock24(step.firstAt)}</span>}
-        {expandable ? (
-          <ChevronRight
-            className={cn("mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-          />
-        ) : (
-          <span className="size-3.5 shrink-0" />
-        )}
-      </li>
-    </Tip>
+    <li
+      className={cn(
+        "group/step flex items-start gap-2.5 rounded-md px-2 py-1 -mx-2",
+        expandable && "cursor-pointer hover:bg-muted/40",
+        look.dim && "opacity-60",
+        isError(step.parsed) && "bg-status-bad/5",
+      )}
+      onClick={expandable ? onToggle : undefined}
+      aria-expanded={expandable ? open : undefined}
+      title={title}
+    >
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+        {live ? <LiveDot /> : <Icon className={cn("size-3.5", look.iconClass)} />}
+      </span>
+      <span className="flex min-h-5 min-w-0 flex-1 items-center">
+        <StepBody step={step} open={open} />
+      </span>
+      {step.count > 1 && (
+        <Badge variant="secondary" className="mt-0.5 shrink-0 px-1.5 py-0 text-[10px] font-normal tabular-nums">
+          ×{step.count}
+        </Badge>
+      )}
+      {gap && <span className="mt-0.5 shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{tf.clock24(step.firstAt)}</span>}
+      {expandable ? (
+        <ChevronRight
+          className={cn("mt-1 size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+        />
+      ) : (
+        <span className="size-3.5 shrink-0" />
+      )}
+    </li>
   );
 }
 

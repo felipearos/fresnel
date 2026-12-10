@@ -387,7 +387,7 @@ function AssignmentRow({
       <TableCell className="space-y-1.5 align-top">
         <div>
           <Select value={form.account} disabled={disabled} onValueChange={(account) => void save(formAfterAccountPick(form, account, accounts))}>
-            <DisabledTip why={command.why} disabled={disabled}>
+            <DisabledTip why={command.why} disabled={disabled} className="max-w-full">
               <SelectTrigger size="sm" className="w-72 max-w-full" aria-label={`Account for ${label}`}>
                 <SelectValue />
               </SelectTrigger>

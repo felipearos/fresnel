@@ -265,13 +265,11 @@ function AskingRow({
           </DisabledTip>
           <DropdownMenu>
             <DisabledTip why={why} disabled={disabled}>
-              <Tip content="More answers">
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon-xs" variant="ghost" disabled={disabled} aria-label={`More answers for ${card.name}`}>
-                    <Ellipsis />
-                  </Button>
-                </DropdownMenuTrigger>
-              </Tip>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon-xs" variant="ghost" disabled={disabled} title="More answers" aria-label={`More answers for ${card.name}`}>
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
             </DisabledTip>
             <DropdownMenuContent align="end" className="w-72">
               {menuAnswers(card).map((choice) => (

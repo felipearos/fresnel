@@ -129,7 +129,7 @@ export function AgentCard({ agent }: { agent: AgentCell }) {
         hover.case !== null && ["Case", hover.case],
         hover.phase !== null && ["Phase", hover.phase],
         hover.last !== null && ["Last", hover.last],
-        hover.ago !== null && ["When", `${hover.ago} ago`],
+        hover.age !== null && ["When", `${hover.age} ago`],
       ]}
       footer={hover.stop ?? undefined}
     />

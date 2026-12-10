@@ -58,8 +58,8 @@ export interface AgentHover {
   case: string | null;
   phase: string | null;
   last: string | null;
-  /** How long ago the last event was, as `since` says it. */
-  ago: string | null;
+  /** How long since the last event, as `since` says it ("12m"). */
+  age: string | null;
   stop: string | null;
 }
 
@@ -149,7 +149,7 @@ export function agentCell(id: string, loop: DashboardLoop, nowMs: number): Agent
     case: busy && loop.case !== null ? loop.case.subject : null,
     phase: state === "working" ? loop.phase : null,
     last: loop.lastEvent === null ? null : (loop.lastEvent.detail ?? loop.lastEvent.name),
-    ago: age,
+    age,
     stop: (state === "blocked" || state === "down") && loop.stopReason !== null ? loop.stopReason.why : null,
   };
   const lines = [`${loop.loop} · ${id}`, AGENT_WORD[state]];

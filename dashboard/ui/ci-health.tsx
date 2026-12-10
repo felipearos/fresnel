@@ -181,19 +181,18 @@ function Cases({ cases, repoUrl }: { cases: CiCaseView[]; repoUrl: string | null
             const cost = costParts(entry);
             return (
               <TableRow key={entry.key}>
-                <Tip content={entry.subject}>
-                  <TableCell
-                    className={cn(
-                      "max-w-[24rem]",
-                      caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
-                    )}
-                  >
-                    <p className="truncate text-sm font-medium">{test.name}</p>
-                    {test.path !== null && (
-                      <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>
-                    )}
-                  </TableCell>
-                </Tip>
+                <TableCell
+                  className={cn(
+                    "max-w-[24rem]",
+                    caseTone(entry) === "bad" && "shadow-[inset_2px_0_0_var(--status-bad)]",
+                  )}
+                  title={entry.subject}
+                >
+                  <p className="truncate text-sm font-medium">{test.name}</p>
+                  {test.path !== null && (
+                    <p className="truncate font-mono text-xs text-muted-foreground">{test.path}</p>
+                  )}
+                </TableCell>
                 <TableCell>
                   <Badge
                     variant="outline"

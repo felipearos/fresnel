@@ -20,33 +20,27 @@ import type { ReactElement, ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
+/** Nothing to say: a hint, reason or footer that is absent or empty draws nothing. */
+const blank = (node: ReactNode): boolean => node === undefined || node === null || node === "";
+
 export function Tip({
   content,
   children,
   className,
-  arrowClassName,
   card = false,
-  side,
 }: {
   content: ReactNode;
   /** One element, which becomes the trigger: it must take a ref and props (a DOM element does). */
   children: ReactElement;
   className?: string;
-  /** For a tooltip drawn in other colours than the default's, so its arrow matches. */
-  arrowClassName?: string;
   /** The content is a `TipCard`: drop the plain hint's padding so its sections reach the edges. */
   card?: boolean;
-  side?: "top" | "right" | "bottom" | "left";
 }) {
-  if (content === undefined || content === null || content === "") return children;
+  if (blank(content)) return children;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent
-        side={side}
-        className={cn("max-w-80 whitespace-pre-line", card && "block max-w-none overflow-hidden p-0 whitespace-normal", className)}
-        arrowClassName={arrowClassName}
-      >
+      <TooltipContent className={cn("max-w-80 whitespace-pre-line", card && "block max-w-none overflow-hidden p-0 whitespace-normal", className)}>
         {content}
       </TooltipContent>
     </Tooltip>
@@ -70,7 +64,7 @@ export function DisabledTip({
   /** For the wrapper, so a full-width control keeps its width while disabled. */
   className?: string;
 }) {
-  if (!disabled || why === undefined || why === null || why === "") return children;
+  if (!disabled || blank(why)) return children;
   return (
     <Tip content={why}>
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the reason must be reachable by keyboard too */}
@@ -124,7 +118,7 @@ export function TipCard({
         </dl>
       )}
       {children}
-      {footer !== undefined && footer !== null && footer !== "" && (
+      {!blank(footer) && (
         <div className={cn("bg-muted/50 px-3 py-1.5 text-muted-foreground", (head || shown.length > 0 || children) && "border-t border-border")}>
           {footer}
         </div>

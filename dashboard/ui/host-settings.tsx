@@ -141,7 +141,7 @@ function TimeZoneSection() {
                     setMode(next as Mode);
                   }}
                 >
-                  <DisabledTip why={command.why} disabled={view === null || command.disabled}>
+                  <DisabledTip why={command.why} disabled={view === null || command.disabled} className="max-w-full">
                     <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Time zone mode">
                       <SelectValue />
                     </SelectTrigger>
