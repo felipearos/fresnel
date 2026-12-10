@@ -1347,6 +1347,101 @@ describe("the ci-doctor's prompt", () => {
   });
 });
 
+describe("the ci-doctor's quarantine case", () => {
+  // `ciDoctor.quarantine` is opt-in: the case, its guardrail exception and its
+  // routing row render only for a project that sets it, and the entry syntax
+  // is the project's own section. Rendered through the real CLI, as above.
+  const SYNTAX = 'an entry is one line: { test, issue, added }';
+  const FRAGMENT = ['<!-- ralph:section CI_DOCTOR -->', 'doctor the loggd way'].join('\n');
+  const WITH_SYNTAX = [FRAGMENT, '<!-- ralph:section CI_DOCTOR_QUARANTINE -->', SYNTAX].join('\n');
+
+  /** Loggd's fixture with `fragment`, and `quarantine` set on its ciDoctor block (or left out). */
+  function quarantineProject(fragment: string, quarantine?: object): string {
+    const root = projectWithFragment(fragment);
+    const path = join(root, '.ralph', 'config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8'));
+    if (quarantine !== undefined) config.ciDoctor = { ...config.ciDoctor, quarantine };
+    writeFileSync(path, JSON.stringify(config));
+    return root;
+  }
+  const doctorOf = (root: string) => render(null, root, ['--role', 'ci-doctor']);
+
+  it('renders nothing of it for a project that has not opted in', () => {
+    const run = doctorOf(quarantineProject(FRAGMENT));
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toMatch(/quarantine/i);
+    expect(run.stdout).not.toContain('### 2.5');
+    expect(run.stdout).not.toContain('ralph:if');
+    expect(run.stdout).not.toContain('ralph:endif');
+  });
+
+  it("renders the case, its rules and the project's syntax for a project that has", () => {
+    const run = doctorOf(quarantineProject(WITH_SYNTAX, { file: 'e2e/quarantine.ts', cap: 3 }));
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+    const out = run.stdout;
+    expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
+    expect(out).not.toContain('ralph:if');
+    const flat = out.replace(/\s+/g, ' ');
+    for (const line of [
+      '### 2.5 A flake that costs the queue — quarantine it while the fix waits',
+      // Guardrail 1's one exception, and only through this file.
+      '**The one exception is this project\'s quarantine list, `e2e/quarantine.ts`.**',
+      // §2's routing row.
+      '| `confirmed flake …` that cost a dequeue or a main red | fix it if you can this iteration (§2.1); if not, file it (§2.2) and quarantine it (§2.5) |',
+      // When to propose one.
+      'it has an **open `ci-health` issue**',
+      '**`cost72h.dequeues` is at least 1, or its `cost72h.mainReds` is at least 1**',
+      'you **cannot fix it inside the fix scope this iteration**',
+      'under its cap',
+      '**no open pull request adds or changes the test.**',
+      // At the cap.
+      'the quarantine list is full (3 entries)',
+      // The pull request.
+      '**The quarantine pull request changes `e2e/quarantine.ts` and nothing else, adding exactly one entry:**',
+      '**never `Closes`**',
+      "the project's own queue command",
+      // Retiring.
+      'The fix pull request for a quarantined test removes the entry in the same pull request',
+      '**older than 7 days**',
+      'at most **one per 7 days**',
+      'its entry from `e2e/quarantine.ts` (§2.5)',
+    ]) {
+      expect(flat, `rendered quarantine case lost: ${line}`).toContain(line);
+    }
+    // The project's syntax lands inside §2.5, after the guardrail and the table.
+    const at = (needle: string) => out.indexOf(needle);
+    expect(at(SYNTAX)).toBeGreaterThan(at('### 2.5'));
+    expect(at('### 2.5')).toBeGreaterThan(at('### 2.4'));
+    expect(at('## 3. Implement')).toBeGreaterThan(at(SYNTAX));
+  });
+
+  it('renders with no syntax section, telling the doctor to propose nothing', () => {
+    const run = doctorOf(quarantineProject(FRAGMENT, { file: 'e2e/quarantine.ts', cap: 3 }));
+    expect(run.stderr).toBe('');
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('If nothing is written above, the project has not said how an entry is spelled');
+  });
+
+  it('refuses a syntax section on a project that has not opted in, rather than dropping it', () => {
+    const run = doctorOf(quarantineProject(WITH_SYNTAX));
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain('{{PROJECT_PROMPT_CI_DOCTOR_QUARANTINE}}');
+  });
+
+  it('carries nothing project-specific in its generic text', () => {
+    const template = readFileSync(join(HOME, 'prompts/ci-doctor.md'), 'utf8');
+    const blocks = [...template.matchAll(/<!-- ralph:if CI_DOCTOR_QUARANTINE -->\n([\s\S]*?)<!-- ralph:endif CI_DOCTOR_QUARANTINE -->/g)].map(
+      (match) => match[1]!,
+    );
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const needle of ['Loggd', 'loggd', 'Playwright', 'playwright', 'e2e/', 'quarantine.ts', '.spec.', 'QUARANTINE =', 'MAX_QUARANTINED', 'Buildkite']) {
+      for (const block of blocks) expect(block, `the quarantine text names ${needle}`).not.toContain(needle);
+    }
+  });
+});
+
 describe("the pr-medic's prompt", () => {
   // `prompts/pr-medic.md` is the real prompt from felipearos/ralph#248, and the
   // acceptance criteria are asserted on a real `--render-prompt --role

@@ -102,7 +102,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `plugins` | optional; plugins to turn on, by name (e.g. `["orca"]`). Off by default — see [Plugins](#plugins) |
 | `qodo` | optional; `{ "enabled": false }` turns Qodo's review wait off (`review/qodo-review.ts` answers "nothing to wait for"). Absent is on. The Connectors page's Qodo card switches it through a config PR (#162) |
 | `executorGuard` | optional; `{ "refuse": [...], "requireTargets": [...] }` — project commands the executor may not run at all, or only with file targets, on top of the built-in ones (see [Delegated code generation](#delegated-code-generation)) |
-| `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)) |
+| `ciDoctor` | optional, and only on a roster that names a `ci-doctor`; `{ "fixScope": [...], "neverTouch": [...], "pollSeconds": 300, "windowHours": 72, "autoRevert": true, "testTimeoutCeilingMs": 30000, "hookTimeoutCeilingMs": 120000, "retry": { "perCandidate": 1, "perDay": 6 }, "quarantine": { "file": "<path>", "cap": 3 } }` — every key optional and defaulted by the harness. `retry` may be lowered, never raised (see [The CI doctor](#the-ci-doctor)). `quarantine` has no default: it opts the project into [quarantine proposals](#the-ci-doctors-quarantine-proposals), and needs both keys |
 | `prMedic` | optional, and required once the roster names a `pr-medic`; `{ "branches": ["felipearosr/*"], "quietMinutes": 15, "maxPushes": 3 }`. `branches` says whose pull requests the medic may touch and has no default — a glob reaching a roster loop's own `<loop>/` branches, or one outside the harness's `*`/`?`/`**` dialect, is refused. The other two are bounded here and defaulted by the medic's own tickets (see [The PR medic](#the-pr-medic)) |
 | `clerk` | optional, and required once the roster names a `clerk`; `{ "mode": "shadow", "channel": "C…", "canvas": "F…", "shadowCanvas": "F…", "operator": "U…", "dashboardUrl": "https://…/p/<project>/intake", "ignoreUsers": ["U…"], "jira": { "site": "example.atlassian.net", "project": "OA", "intakeProject": "OAI" }, "settleMinutes": 10, "joinMinutes": 3, "canvasMinutes": 15, "batchSize": 20, "regressionDays": 30, "rowCap": 32, "attachmentMaxMb": 100 }`. `channel` and `jira` have no default; `jira.intakeProject` is the Jira intake board a live clerk files on and reads its duplicate candidates from (required in `live` and `quiet`; see [Slack intake on a Jira board](#slack-intake-on-a-jira-board)) and `jira.project` the person board a confirmed ticket moves to; `operator` is the Slack user a canvas the clerk has to create is shared with; `ignoreUsers` (optional, Slack `U…`/`W…` ids, empty by default) are the team members whose messages are never reports (see [The clerk](#the-clerk)); `prRepos` (optional, `owner/name` repos, default `example-org/acme-backoffice` and `example-org/acme-pwa`, empty for none) are the app repos whose PRs the intake page links when one names a ticket's key; `dashboardUrl` (optional, https) is the intake page the canvas links to on a `Ver todo el backlog:` line, left out when absent (see `dashboard/README.md`, "The intake page"); `mode` defaults to `shadow`, which writes nothing to Slack or Jira, and `quiet` writes Jira as live does and nothing the team sees in Slack (see [Quiet mode](#quiet-mode)); `holdOaMove` (live or quiet; default true in quiet, false in live) keeps a confirmed to-person ticket on the intake board instead of creating it on `jira.project`; `pwaAgents` (optional, default false) says an agent project works the pwa repo, so a `pwa` report the session judges `agent` is not forced to a person; the plan validator and the clerk's prompt both read it; the numbers default to the values shown, `rowCap` may not exceed 32, `batchSize` 50 and `attachmentMaxMb` (the largest report file attached to a ticket, in MB) 1024 (see [The clerk](#the-clerk) and [Report files on the ticket](#report-files-on-the-ticket)) |
 | `appLabels` | optional, and required beside a `clerk` and for a triager on a Linear or Jira tracker; `{ "backoffice": "<label>", "pwa": "<label>" }`. The Slack intake's two app labels on the tracker: the clerk files each ticket under its app's label, and the rules that send a report to a person (both apps, or the pwa app with no agent project) read them. Not a harness default, because they are one deployment's label names; a keyed triager without them is refused at preflight, and a plan applied without them sends the report to a person. |
@@ -152,6 +152,14 @@ the harness templates place each section with a `{{PROJECT_PROMPT_NAME}}` /
 `{{PROJECT_PROMPT}}`). A section the template does not place is refused rather
 than silently dropped. `bun ~/ralph/models/models.ts --render-prompt ~/ralph/prompt.md`
 prints the fully rendered prompt for the project you are standing in.
+
+A template may also wrap lines in `<!-- ralph:if NAME -->` …
+`<!-- ralph:endif NAME -->`: the block renders only when the project's config
+turns `NAME` on (`PROMPT_CONDITIONS` in `models/models.ts`; today only
+`CI_DOCTOR_QUARANTINE`, on when `ciDoctor.quarantine` is set), and the marker
+lines never render. Blocks are resolved before the fragments are spliced, so a
+project section placed only inside a block that is off counts as unplaced and
+is refused. An unknown name, a nested block and an unclosed one are refused.
 
 One fragment carries every role's guidance, namespaced by a prefix the role
 declares: `TRIAGER_*` sections are the triager's, `CI_DOCTOR_*` the doctor's,
@@ -585,6 +593,37 @@ the loop — and the five labels a `doc` loop needs (`doc-wip`, `doc-blocked`,
 `doc-done`, `ci-health`, `priority:urgent`) exist on that repository. What is
 still outstanding for loggd itself is the roster pull request above, the two
 Buildkite tokens in the operator's Doppler, and the first supervised night.
+
+### The ci-doctor's quarantine proposals
+
+A flaky E2E test can drop pull request after pull request from a serial merge
+queue while its fix, which the doctor may not write, takes hours. A project
+that opts in keeps a **quarantine list** in its own repository: a file of test
+ids whose failures its own test fixture reports as expected. The harness never
+reads that file and knows nothing of its syntax; it knows the path and a cap:
+
+```json
+"ciDoctor": { "quarantine": { "file": "e2e/quarantine.ts", "cap": 3 } }
+```
+
+`file` is a repo-relative path as git names it, outside `neverTouch`; `cap` a
+whole number of at least 1. With the block set, `prompts/ci-doctor.md` renders
+§2.5 and its routing row (prompt-level routing: the gate is unchanged, and its
+`confirmed flake …` verdict is what reaches §2.5), and guardrail 1 names the
+list as its one exception. The project states the entry syntax in a
+`CI_DOCTOR_QUARANTINE` prompt-fragment section, which §2.5 places; a project
+that writes that section without the block is refused at render.
+
+The doctor proposes an entry only for a confirmed flake with an open
+`ci-health` issue and `cost72h.dequeues` or `cost72h.mainReds` of at least 1,
+that it cannot fix in scope this iteration, that no open pull request changes,
+while the list is under its cap — at the cap it files or comments and says the
+list is full. The pull request adds one entry and changes nothing else (the
+diff guard enforces that half), links the issue with `Refs`, and goes through
+the project's queue like any other. The fix pull request removes the entry;
+an entry older than 7 days whose issue is open with no fix pull request gets
+one `quarantine reminder:` comment per 7 days, rate-limited by reading the
+issue's comments first.
 
 ### The ci-doctor's case issue
 
@@ -2277,7 +2316,11 @@ sentence in a brief has already failed once (see
 [Delegated code generation](#delegated-code-generation)). It refuses a diff
 that:
 
-- touches a path outside `ciDoctor.fixScope`, or any `ciDoctor.neverTouch` path;
+- touches a path outside `ciDoctor.fixScope` (the one file
+  `ciDoctor.quarantine.file` names is let through), or any
+  `ciDoctor.neverTouch` path;
+- adds to the quarantine file and changes any other file in the same diff
+  (removing an entry may ride with a fix);
 - adds `.skip`, `.only`, `.todo`, `.fails`, `.fixme`, `skipIf`, `runIf`, `xit`,
   `xdescribe` or a retry count — each counted **net within one hunk**, so
   moving or reindenting a line that already had one is not a refusal, but

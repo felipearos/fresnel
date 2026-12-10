@@ -289,6 +289,42 @@ describe("validating .ralph/config.json", () => {
     expect(validateProjectConfig({ ...DOCTOR, ciDoctor: null })).toContain("'ciDoctor' must be an object of the ci-doctor's rules");
   });
 
+  it("accepts a quarantine list with a file and a cap, and refuses anything less", () => {
+    const quarantine = (value: unknown) => validateProjectConfig({ ...DOCTOR, ciDoctor: { quarantine: value } });
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 3 })).toEqual([]);
+    expect(quarantine("e2e/quarantine.ts")).toContain("'ciDoctor.quarantine' must be an object with 'file' and 'cap'");
+    expect(quarantine({ cap: 3 })).toContain("'ciDoctor.quarantine.file' is required");
+    expect(quarantine({ file: "e2e/quarantine.ts" })).toContain("'ciDoctor.quarantine.cap' is required");
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 0 })).toContain(
+      "'ciDoctor.quarantine.cap' must be a whole number of at least 1; got 0",
+    );
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 2.5 })).toContain(
+      "'ciDoctor.quarantine.cap' must be a whole number of at least 1; got 2.5",
+    );
+    expect(quarantine({ file: "e2e/quarantine.ts", cap: 3, max: 4 })).toContain("unknown key 'ciDoctor.quarantine.max'");
+  });
+
+  it("holds the quarantine file to a repo-relative path git would name, outside neverTouch", () => {
+    const file = (path: unknown, neverTouch?: string[]) =>
+      validateProjectConfig({ ...DOCTOR, ciDoctor: { ...(neverTouch ? { neverTouch } : {}), quarantine: { file: path, cap: 3 } } });
+    expect(file("/repo/e2e/quarantine.ts")).toContain("'ciDoctor.quarantine.file' must be relative to the project root");
+    expect(file("../quarantine.ts")).toContain("'ciDoctor.quarantine.file' must stay inside the project");
+    expect(file("")).toContain("'ciDoctor.quarantine.file' must be a non-empty string");
+    expect(file("e2e/my quarantine.ts")).toContain("'ciDoctor.quarantine.file' must not contain whitespace");
+    expect(file("./e2e/quarantine.ts")).toContain(
+      "'ciDoctor.quarantine.file' must be written the way git names it (no './', '..', '//' or trailing '/'); got \"./e2e/quarantine.ts\"",
+    );
+    expect(file("e2e//quarantine.ts")).toHaveLength(1);
+    // The diff guard refuses neverTouch first, so a list there could never be edited.
+    expect(file(".ralph/quarantine.json")).toContain(
+      "'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('.ralph/**'), so the doctor could never edit it",
+    );
+    expect(file("ci/quarantine.json", ["ci/**"])).toContain(
+      "'ciDoctor.quarantine.file' matches ciDoctor.neverTouch ('ci/**'), so the doctor could never edit it",
+    );
+    expect(file(".ralph/quarantine.json", ["ci/**"])).toEqual([]);
+  });
+
   it("refuses the doctor's block on a roster with no ci-doctor in it", () => {
     // A project carrying rules no loop of its reads has stated a policy that
     // looks configured and is not — the failure mode the whole key exists to
