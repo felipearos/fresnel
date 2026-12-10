@@ -2849,6 +2849,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   sits behind a `?` (`ui/help-tip.tsx`) so its blurb stays one line. The
   Factory's pages are `ui/factory-settings.tsx`.
 
+  Every hover hint is one popover card (`ui/tip.tsx`): `Tip` for a sentence,
+  `TipCard` (a mono eyebrow, a title, label and value rows, a footer) for
+  anything with parts, as the pipeline's ticket chip draws it, and
+  `DisabledTip` for a disabled control's reason. A native `title` is kept
+  only where it finishes truncated text.
+
   The config is edited in place, with no read-only copy beside a form:
   Project (display name, base branch, beside the read-only repository,
   owner and checkout), Gates (each gate's name and command, required CI

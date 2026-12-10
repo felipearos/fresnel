@@ -149,7 +149,7 @@ import { retryLine } from "./retry-model";
 import { setTrackerLinks } from "./issue-link";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
+import { Kbd, ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
 import { PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
 import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, type PanelTab } from "./side-panel-model";
@@ -167,6 +167,7 @@ import {
   ageOf,
 } from "./shell-parts";
 import { Controls, LoopHeader, OUTCOME_TONE } from "./controls";
+import { Tip } from "./tip";
 
 // The heavier screens load on demand, each its own chunk, so the first load
 // carries only the overview and loop pages (#119). Import them only lazily:
@@ -355,27 +356,25 @@ function CardStopReason({ reason, action = null }: { reason: NonNullable<Dashboa
   const tone = toneOf(reason.kind);
   const tf = useTimeFormat();
   return (
-    <Alert
-      variant={reason.kind === "failed" ? "destructive" : "default"}
-      className="px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]"
-      title={`${reason.why}\n${tf.stamp(reason.at)}`}
-    >
-      <Icon className={TONE_TEXT[tone]} />
-      <AlertTitle className="line-clamp-none">
-        <div className="flex min-w-0 items-center gap-2">
-          <Badge variant="outline" className={cn("capitalize", TONE_TEXT[tone])}>
-            {reason.kind}
-          </Badge>
-          <span className="truncate text-xs font-normal text-muted-foreground tabular-nums">
-            {tf.dayTime(reason.at)}
-          </span>
-          {action && <span className="ml-auto shrink-0">{action}</span>}
-        </div>
-      </AlertTitle>
-      <AlertDescription className="text-foreground">
-        <span className="block w-full truncate">{reason.why}</span>
-      </AlertDescription>
-    </Alert>
+    <Tip content={`${reason.why}\n${tf.stamp(reason.at)}`}>
+      <Alert variant={reason.kind === "failed" ? "destructive" : "default"} className="px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]">
+        <Icon className={TONE_TEXT[tone]} />
+        <AlertTitle className="line-clamp-none">
+          <div className="flex min-w-0 items-center gap-2">
+            <Badge variant="outline" className={cn("capitalize", TONE_TEXT[tone])}>
+              {reason.kind}
+            </Badge>
+            <span className="truncate text-xs font-normal text-muted-foreground tabular-nums">
+              {tf.dayTime(reason.at)}
+            </span>
+            {action && <span className="ml-auto shrink-0">{action}</span>}
+          </div>
+        </AlertTitle>
+        <AlertDescription className="text-foreground">
+          <span className="block w-full truncate">{reason.why}</span>
+        </AlertDescription>
+      </Alert>
+    </Tip>
   );
 }
 
@@ -452,13 +451,13 @@ function WorkflowRail({ phase }: { phase: PresenceView["phase"] }) {
 
 /* ------------------------------------------------------------------ time */
 
-/** An instant as its age, with the absolute time as the hover title. */
+/** An instant as its age, with the absolute time on hover. */
 function When({ iso, nowMs }: { iso: string; nowMs: number }) {
   const tf = useTimeFormat();
   return (
-    <span className="tabular-nums" title={tf.stamp(iso)}>
-      {ageOf(iso, nowMs)}
-    </span>
+    <Tip content={tf.stamp(iso)}>
+      <span className="tabular-nums">{ageOf(iso, nowMs)}</span>
+    </Tip>
   );
 }
 
@@ -631,7 +630,9 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
       {setup !== null && feed.state !== "ready" ? (
         <>
           <Dot tone="info" />
-          <span title={setup.detail}>{setup.label}</span>
+          <Tip content={setup.detail}>
+            <span>{setup.label}</span>
+          </Tip>
         </>
       ) : feed.state === "error" ? (
         <>
@@ -639,20 +640,21 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
           <span className="text-status-bad">Unavailable: {feed.message}</span>
         </>
       ) : stamp !== null && quiet ? (
-        <span
-          className="flex items-center gap-2"
-          title={
+        <Tip
+          content={
             live === "fallback"
               ? `Updated ${tf.timeSeconds(stamp.at)}. Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`
               : `Updated ${tf.timeSeconds(stamp.at)}`
           }
         >
-          {/* Only an open stream earns "Live"; amber while it polls, the one time the time matters. */}
-          <Dot tone={live === "live" ? "good" : live === "fallback" ? "warn" : "neutral"} pulse={live === "live"} />
-          <span className={live === "fallback" ? TONE_TEXT.warn : undefined}>
-            {live === "live" ? "Live" : live === "fallback" ? "Polling" : "Connecting…"}
+          <span className="flex items-center gap-2">
+            {/* Only an open stream earns "Live"; amber while it polls, the one time the time matters. */}
+            <Dot tone={live === "live" ? "good" : live === "fallback" ? "warn" : "neutral"} pulse={live === "live"} />
+            <span className={live === "fallback" ? TONE_TEXT.warn : undefined}>
+              {live === "live" ? "Live" : live === "fallback" ? "Polling" : "Connecting…"}
+            </span>
           </span>
-        </span>
+        </Tip>
       ) : stamp !== null ? (
         <>
           <Dot tone={stamp.stale ? "warn" : "good"} pulse={!stamp.stale} />
@@ -662,12 +664,9 @@ function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: Set
           </span>
           {/* A sibling, so the stamp's own text stays "Updated <time>" for whoever reads it. */}
           {live === "fallback" && (
-            <span
-              className="text-xs"
-              title={`Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`}
-            >
-              · polling
-            </span>
+            <Tip content={`Live updates are off: the page reads the dashboard every ${POLL_MS / 1000} seconds.`}>
+              <span className="text-xs">· polling</span>
+            </Tip>
           )}
         </>
       ) : (
@@ -769,9 +768,11 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                     action={
                       offerTalk && (
                         // The read-only note rides on hover: as a line of its own it made this card taller than its row.
-                        <span title={chatWith.status === "none" ? `Investigate with ${entry.loop}: read-only until you choose Fix` : undefined}>
-                          <TalkButton label="Investigate" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
-                        </span>
+                        <Tip content={chatWith.status === "none" ? `Investigate with ${entry.loop}: read-only until you choose Fix` : undefined}>
+                          <span>
+                            <TalkButton label="Investigate" status={chatWith.status} onClick={() => chatWith.setOpen(true)} />
+                          </span>
+                        </Tip>
                       )
                     }
                   />
@@ -803,23 +804,18 @@ function LoopCard({ entry }: { entry: DashboardLoop }) {
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
                       {currentClaims.map((claim) => (
-                        <Badge
-                          key={claim.issue}
-                          variant="outline"
-                          className={cn("font-mono", TONE_TINT[claim.status === "active" ? "good" : "warn"])}
-                          title={claim.title ?? undefined}
-                        >
-                          #{claim.issue} {claim.status}
-                        </Badge>
+                        <Tip key={claim.issue} content={claim.title}>
+                          <Badge variant="outline" className={cn("font-mono", TONE_TINT[claim.status === "active" ? "good" : "warn"])}>
+                            #{claim.issue} {claim.status}
+                          </Badge>
+                        </Tip>
                       ))}
                       {expiredClaims.length > 0 && (
-                        <Badge
-                          variant="outline"
-                          className={cn("font-mono", TONE_TINT.neutral)}
-                          title={`Expired claims: ${expiredClaims.map((claim) => `#${claim.issue}`).join(", ")}`}
-                        >
-                          {expiredClaims.length} expired
-                        </Badge>
+                        <Tip content={`Expired claims: ${expiredClaims.map((claim) => `#${claim.issue}`).join(", ")}`}>
+                          <Badge variant="outline" className={cn("font-mono", TONE_TINT.neutral)}>
+                            {expiredClaims.length} expired
+                          </Badge>
+                        </Tip>
                       )}
                     </div>
                   )}
@@ -2553,17 +2549,18 @@ function ProjectApp({
                   <ProjectSleepToggle project={project} compact />
                   {/* Verifier, Sentinel, Reviewer and Difficulty routing, each with its state, behind one button. */}
                   <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn("size-8", !panelShown && "hidden", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
-                    aria-label="Toggle side panel"
-                    aria-pressed={panelOpen}
-                    title="Tickets and pull requests  ]"
-                    onClick={() => setPanel((current) => ({ ...current, open: !current.open }))}
-                  >
-                    <PanelRight className="size-4" />
-                  </Button>
+                  <Tip content={<>Tickets and pull requests <Kbd>]</Kbd></>}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={cn("size-8", !panelShown && "hidden", panelOpen ? "bg-accent text-foreground" : "text-muted-foreground")}
+                      aria-label="Toggle side panel"
+                      aria-pressed={panelOpen}
+                      onClick={() => setPanel((current) => ({ ...current, open: !current.open }))}
+                    >
+                      <PanelRight className="size-4" />
+                    </Button>
+                  </Tip>
                 </div>
               )}
             </header>

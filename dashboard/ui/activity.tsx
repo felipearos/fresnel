@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { LabelText } from "./label";
+import { Tip } from "./tip";
 import {
   FILTERS,
   applyFilter,
@@ -72,10 +73,12 @@ function toolIcon(name: string): LucideIcon {
 
 function LiveDot() {
   return (
-    <span className="relative inline-flex size-2 shrink-0" title="The loop is on this step now">
-      <span className="absolute inline-flex size-full animate-ping rounded-full bg-status-info opacity-60" />
-      <span className="relative inline-flex size-2 rounded-full bg-status-info" />
-    </span>
+    <Tip content="The loop is on this step now">
+      <span className="relative inline-flex size-2 shrink-0">
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-status-info opacity-60" />
+        <span className="relative inline-flex size-2 rounded-full bg-status-info" />
+      </span>
+    </Tip>
   );
 }
 
@@ -316,9 +319,9 @@ function GroupBlock({
           {group.degraded && group.state === "completed" && <span className="text-xs text-status-warn">after degrading</span>}
           {facts.length > 0 && <span className="text-xs text-muted-foreground">{facts.join(" · ")}</span>}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums" title={tf.stamp(group.startedAt)}>
-          {tf.clock24(group.startedAt)}
-        </span>
+        <Tip content={tf.stamp(group.startedAt)}>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{tf.clock24(group.startedAt)}</span>
+        </Tip>
         {canOpen ? (
           <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
         ) : (

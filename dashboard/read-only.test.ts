@@ -2000,7 +2000,7 @@ describe("the loop controls", () => {
     expect(confirmed).toMatch(/case "claim":\s*return void send\(subject\.action, \{ issue: subject\.issue, [^}]*confirm: true \}\)/);
     // And that handler runs only from the dialog's destructive button.
     expect(controls).toMatch(/onConfirm=\{confirmed\}/);
-    expect(controls).toMatch(/<Button variant="destructive" disabled=\{busy\} title=\{lockTitle\} onClick=\{\(\) => onConfirm\(confirm\)\}>/);
+    expect(controls).toMatch(/<Button variant="destructive" disabled=\{busy\} onClick=\{\(\) => onConfirm\(confirm\)\}>/);
   });
 
   it("posts start and restart to their routes, start without a confirmation", () => {

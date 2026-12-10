@@ -42,10 +42,25 @@ export interface AgentCell {
   project: string;
   loop: string;
   state: AgentState;
-  /** What it is doing, line by line, for the hover text. */
+  /** What it is doing, line by line: the accessible name of its mark. */
   lines: string[];
+  /** The same, in parts, for the hover card. */
+  hover: AgentHover;
   /** The loop's own page. */
   href: string;
+}
+
+/** An agent's hover card: what it is on, its last event and why it stopped, each absent when it has none. */
+export interface AgentHover {
+  role: LoopRole;
+  /** `#n` and the ticket's title when the loop knows it. */
+  ticket: string | null;
+  case: string | null;
+  phase: string | null;
+  last: string | null;
+  /** How long since the last event, as `since` says it ("12m"). */
+  age: string | null;
+  stop: string | null;
 }
 
 export interface Lane {
@@ -126,23 +141,30 @@ export function agentState(
 
 export function agentCell(id: string, loop: DashboardLoop, nowMs: number): AgentCell {
   const state = agentState(loop);
-  const lines = [`${loop.loop} · ${id}`, AGENT_WORD[state]];
   const busy = state === "working" || state === "waiting" || state === "blocked";
-  if (busy && loop.issue !== null) lines.push(`#${loop.issue}${loop.issueTitle ? ` ${loop.issueTitle}` : ""}`);
-  if (busy && loop.case !== null) lines.push(`case: ${loop.case.subject}`);
-  if (state === "working" && loop.phase !== null) lines.push(`phase: ${loop.phase}`);
-  if (loop.lastEvent !== null) {
-    const age = since(loop.lastEvent.at, nowMs);
-    const ago = age === null ? "" : ` (${age} ago)`;
-    lines.push(`last: ${loop.lastEvent.detail ?? loop.lastEvent.name}${ago}`);
-  }
-  if ((state === "blocked" || state === "down") && loop.stopReason !== null) lines.push(loop.stopReason.why);
+  const age = loop.lastEvent === null ? null : since(loop.lastEvent.at, nowMs);
+  const hover: AgentHover = {
+    role: loop.role,
+    ticket: busy && loop.issue !== null ? `#${loop.issue}${loop.issueTitle ? ` ${loop.issueTitle}` : ""}` : null,
+    case: busy && loop.case !== null ? loop.case.subject : null,
+    phase: state === "working" ? loop.phase : null,
+    last: loop.lastEvent === null ? null : (loop.lastEvent.detail ?? loop.lastEvent.name),
+    age,
+    stop: (state === "blocked" || state === "down") && loop.stopReason !== null ? loop.stopReason.why : null,
+  };
+  const lines = [`${loop.loop} · ${id}`, AGENT_WORD[state]];
+  if (hover.ticket !== null) lines.push(hover.ticket);
+  if (hover.case !== null) lines.push(`case: ${hover.case}`);
+  if (hover.phase !== null) lines.push(`phase: ${hover.phase}`);
+  if (hover.last !== null) lines.push(`last: ${hover.last}${age === null ? "" : ` (${age} ago)`}`);
+  if (hover.stop !== null) lines.push(hover.stop);
   return {
     key: `${id}:${loop.loop}`,
     project: id,
     loop: loop.loop,
     state,
     lines,
+    hover,
     href: `/p/${encodeURIComponent(id)}/loops/${encodeURIComponent(loop.loop)}`,
   };
 }

@@ -20,6 +20,7 @@ import type { DashboardLoop } from "../contracts";
 import type { RailTile, RailView } from "./project-rail-model";
 import { healthPills, loopHealth } from "./project-header-model";
 import { Dot, TONE_DOT, toneOf } from "./shell-parts";
+import { Tip } from "./tip";
 
 /** A rail tile's letters at header size, in the same hue as on the rail. */
 function Mark({ tile }: { tile: Pick<RailTile, "mark" | "hue"> }) {
@@ -107,17 +108,17 @@ export function HealthPills({ loops, onOpen }: { loops: readonly DashboardLoop[]
   return (
     <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
       {counts.map((entry) => (
-        <button
-          key={entry.label}
-          type="button"
-          onClick={onOpen}
-          title="Open the agents"
-          className="inline-flex h-6 items-center gap-1.5 rounded-full border bg-muted/40 px-2 text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
-        >
-          <Dot tone={entry.tone} />
-          <span className="font-semibold text-foreground">{entry.count}</span>
-          {entry.label}
-        </button>
+        <Tip key={entry.label} content="Open the agents">
+          <button
+            type="button"
+            onClick={onOpen}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full border bg-muted/40 px-2 text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
+          >
+            <Dot tone={entry.tone} />
+            <span className="font-semibold text-foreground">{entry.count}</span>
+            {entry.label}
+          </button>
+        </Tip>
       ))}
     </div>
   );

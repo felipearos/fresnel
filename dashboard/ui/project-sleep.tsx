@@ -38,6 +38,7 @@ import { LOCAL_ONLY } from "./remote-model";
 import { toast } from "./toast";
 import { useProjectSleep, useTimeFormat, useTimeZone } from "./use-reads";
 import { zoneLabel } from "./wake-time";
+import { DisabledTip, Tip } from "./tip";
 
 /** A project's sleep as the rail and the floor know it: asleep since when, why and until when, null awake, undefined unread. */
 export type KnownSleep = { since: string; why: string | null; until: string | null } | null | undefined;
@@ -244,56 +245,65 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
   if (state.kind === "hidden") return null;
   if (state.kind === "unknown") {
     return (
-      <span className="text-xs text-muted-foreground" title={state.problem}>
-        Sleep unreadable
-      </span>
+      <Tip content={state.problem}>
+        <span className="text-xs text-muted-foreground">Sleep unreadable</span>
+      </Tip>
     );
   }
   if (state.kind === "asleep") {
     return (
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={waking || disabled}
-        title={why ?? "Let every agent go on with its next iteration"}
-        onClick={() => {
-          setWaking(true);
-          void wakeProject(project, () => {
-            refresh();
-            sleeps.refresh();
-          }).then(() => setWaking(false));
-        }}
-      >
-        <Sun className="size-3.5" />
-        {waking ? "Waking…" : "Wake project"}
-      </Button>
+      <DisabledTip why={why} disabled={waking || disabled}>
+        <Tip content="Let every agent go on with its next iteration">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={waking || disabled}
+            onClick={() => {
+              setWaking(true);
+              void wakeProject(project, () => {
+                refresh();
+                sleeps.refresh();
+              }).then(() => setWaking(false));
+            }}
+          >
+            <Sun className="size-3.5" />
+            {waking ? "Waking…" : "Wake project"}
+          </Button>
+        </Tip>
+      </DisabledTip>
     );
   }
   return (
     <>
       {compact ? (
-        <Button
-          size="icon"
-          variant="ghost"
-          className="size-8 text-muted-foreground"
-          disabled={disabled}
-          aria-label="Sleep project"
-          title={why ?? "Sleep project: pause every agent at its next iteration boundary"}
-          onClick={() => setConfirming(true)}
-        >
-          <Moon className="size-4" />
-        </Button>
+        <DisabledTip why={why} disabled={disabled}>
+          <Tip content="Sleep project: pause every agent at its next iteration boundary">
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-8 text-muted-foreground"
+              disabled={disabled}
+              aria-label="Sleep project"
+              onClick={() => setConfirming(true)}
+            >
+              <Moon className="size-4" />
+            </Button>
+          </Tip>
+        </DisabledTip>
       ) : (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled}
-          title={why ?? "Pause every agent of the project at its next iteration boundary"}
-          onClick={() => setConfirming(true)}
-        >
-          <Moon className="size-3.5" />
-          Sleep project
-        </Button>
+        <DisabledTip why={why} disabled={disabled}>
+          <Tip content="Pause every agent of the project at its next iteration boundary">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => setConfirming(true)}
+            >
+              <Moon className="size-3.5" />
+              Sleep project
+            </Button>
+          </Tip>
+        </DisabledTip>
       )}
       <ProjectSleepDialog project={project} open={confirming} onOpenChange={setConfirming} onSettled={sleeps.refresh} />
     </>
@@ -364,32 +374,37 @@ export function ProjectSleepButton({ project }: { project: string }) {
   if (known !== null) {
     return (
       <span className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 text-xs text-status-info" title={asleepLine(known, tf.stamp, tf.zone)}>
-          <Moon aria-hidden className="size-3" />
-          Asleep
-        </span>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={waking}
-          title="Let every agent go on with its next iteration"
-          onClick={() => {
-            setWaking(true);
-            void wakeProject(project, sleeps.refresh).then(() => setWaking(false));
-          }}
-        >
-          <Sun />
-          {waking ? "Waking…" : "Wake"}
-        </Button>
+        <Tip content={asleepLine(known, tf.stamp, tf.zone)}>
+          <span className="inline-flex items-center gap-1 text-xs text-status-info">
+            <Moon aria-hidden className="size-3" />
+            Asleep
+          </span>
+        </Tip>
+        <Tip content="Let every agent go on with its next iteration">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={waking}
+            onClick={() => {
+              setWaking(true);
+              void wakeProject(project, sleeps.refresh).then(() => setWaking(false));
+            }}
+          >
+            <Sun />
+            {waking ? "Waking…" : "Wake"}
+          </Button>
+        </Tip>
       </span>
     );
   }
   return (
     <>
-      <Button size="xs" variant="ghost" title="Pause every agent of the project at its next iteration boundary" onClick={() => setConfirming(true)}>
-        <Moon />
-        Sleep…
-      </Button>
+      <Tip content="Pause every agent of the project at its next iteration boundary">
+        <Button size="xs" variant="ghost" onClick={() => setConfirming(true)}>
+          <Moon />
+          Sleep…
+        </Button>
+      </Tip>
       {confirming && <ProjectSleepDialog project={project} open onOpenChange={setConfirming} onSettled={sleeps.refresh} />}
     </>
   );
@@ -401,18 +416,19 @@ export function ProjectSleepBanner({ project }: { project: string }) {
   const state = sleepState(useProjectSleep(project).read, tf.stamp, tf.zone);
   if (state.kind !== "asleep") return null;
   return (
-    <div
-      role="status"
-      aria-label="Project asleep"
-      data-sleep-banner
-      className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur"
-      title={state.by === null ? state.since : `${state.since}, by ${state.by}`}
-    >
-      <span className="inline-flex items-center gap-2 text-foreground">
-        <Moon className="size-3.5 text-status-info" />
-        {state.line}
-      </span>
-      <span className="text-muted-foreground">Agents wait before their next iteration until you wake the project.</span>
-    </div>
+    <Tip content={state.by === null ? state.since : `${state.since}, by ${state.by}`}>
+      <div
+        role="status"
+        aria-label="Project asleep"
+        data-sleep-banner
+        className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur"
+      >
+        <span className="inline-flex items-center gap-2 text-foreground">
+          <Moon className="size-3.5 text-status-info" />
+          {state.line}
+        </span>
+        <span className="text-muted-foreground">Agents wait before their next iteration until you wake the project.</span>
+      </div>
+    </Tip>
   );
 }

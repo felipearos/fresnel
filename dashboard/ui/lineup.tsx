@@ -47,6 +47,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { HarnessMark, harnessName } from "./harness-marks";
 import { HelpTip } from "./help-tip";
+import { DisabledTip, Tip } from "./tip";
 import { changedCount, changedFields, effortName, harnessVersion, stageGroups, type ChangedFields, type StageValues } from "./lineup-model";
 import { groupModels, modelName } from "./model-groups";
 import { isRemote } from "./api";
@@ -641,16 +642,14 @@ export function LineupEditor({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {catalog ? (
             Object.entries(catalog.runners).map(([name, runner]) => (
-              <span
-                key={name}
-                className="inline-flex items-center gap-1.5"
-                title={runner.available ? (runner.version ?? undefined) : (runner.reason ?? "unavailable")}
-              >
-                <span className={cn("size-1.5 rounded-full", runner.available ? "bg-status-good" : "bg-status-bad")} />
-                {harnessName(name)}
-                {runner.available && harnessVersion(runner.version) !== null && ` ${harnessVersion(runner.version)}`}
-                {!runner.available && " unavailable"}
-              </span>
+              <Tip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={cn("size-1.5 rounded-full", runner.available ? "bg-status-good" : "bg-status-bad")} />
+                  {harnessName(name)}
+                  {runner.available && harnessVersion(runner.version) !== null && ` ${harnessVersion(runner.version)}`}
+                  {!runner.available && " unavailable"}
+                </span>
+              </Tip>
             ))
           ) : (
             <span>
@@ -660,17 +659,18 @@ export function LineupEditor({
             </span>
           )}
           {!isRemote() && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-6 gap-1.5 px-2 text-xs"
-              disabled={catalogState === "loading"}
-              onClick={refreshCatalog}
-              title="Ask the harnesses again which models they offer"
-            >
-              <RefreshCw className={cn("size-3", catalogState === "loading" && "animate-spin")} />
-              Refresh models
-            </Button>
+            <Tip content="Ask the harnesses again which models they offer">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 gap-1.5 px-2 text-xs"
+                disabled={catalogState === "loading"}
+                onClick={refreshCatalog}
+              >
+                <RefreshCw className={cn("size-3", catalogState === "loading" && "animate-spin")} />
+                Refresh models
+              </Button>
+            </Tip>
           )}
         </div>
       </div>
@@ -827,34 +827,37 @@ export function LineupEditor({
                 {/* An orchestrator change only applies from the next start: offer both. */}
                 {dirty && orchestratorChanged && onRestart ? (
                   <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
-                      title={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)}
-                      onClick={() => void commit()}
-                    >
-                      Save for next start
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
-                      title={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)}
-                      onClick={() => void commit(true)}
-                    >
-                      <RotateCw />
-                      {save.kind === "saving" ? "Saving…" : "Save & restart now"}
-                    </Button>
+                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || save.kind === "saving" || saving.disabled}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
+                        onClick={() => void commit()}
+                      >
+                        Save for next start
+                      </Button>
+                    </DisabledTip>
+                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || save.kind === "saving" || saving.disabled}>
+                      <Button
+                        size="sm"
+                        disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
+                        onClick={() => void commit(true)}
+                      >
+                        <RotateCw />
+                        {save.kind === "saving" ? "Saving…" : "Save & restart now"}
+                      </Button>
+                    </DisabledTip>
                   </>
                 ) : (
-                  <Button
-                    size="sm"
-                    disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
-                    title={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)}
-                    onClick={() => void commit()}
-                  >
-                    {save.kind === "saving" ? "Saving…" : "Save lineup"}
-                  </Button>
+                  <DisabledTip why={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)} disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}>
+                    <Button
+                      size="sm"
+                      disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
+                      onClick={() => void commit()}
+                    >
+                      {save.kind === "saving" ? "Saving…" : "Save lineup"}
+                    </Button>
+                  </DisabledTip>
                 )}
               </>
             )}
@@ -911,15 +914,16 @@ function NoEffort({ runner }: { runner: string }) {
 /** A model picker while the harnesses are first being asked: the current value, and why it cannot open yet. */
 function LoadingModel({ label, name }: { label: string; name: string }) {
   return (
-    <div
-      role="status"
-      aria-label={label}
-      className={cn(cellTrigger(false), "flex items-center gap-1.5 text-muted-foreground")}
-      title="Asking the harnesses which models they offer…"
-    >
-      <span className="min-w-0 flex-1 truncate">{name || "Loading models…"}</span>
-      <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
-    </div>
+    <Tip content="Asking the harnesses which models they offer…">
+      <div
+        role="status"
+        aria-label={label}
+        className={cn(cellTrigger(false), "flex items-center gap-1.5 text-muted-foreground")}
+      >
+        <span className="min-w-0 flex-1 truncate">{name || "Loading models…"}</span>
+        <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
+      </div>
+    </Tip>
   );
 }
 
@@ -1304,9 +1308,9 @@ function StageRow({
       {(note !== null || issues.length > 0) && (
         <div className="space-y-1 px-3 pb-2">
           {issues.map((issue) => (
-            <p key={issue.problem} className="text-xs text-status-bad" title={issue.problem}>
-              {issue.message}
-            </p>
+            <Tip key={issue.problem} content={issue.problem}>
+              <p className="text-xs text-status-bad">{issue.message}</p>
+            </Tip>
           ))}
           {note !== null && (
             <p role="status" className="border-l-2 border-status-info bg-status-info/[0.08] px-2 py-1 text-xs">
@@ -1337,9 +1341,9 @@ function StageRow({
               </button>
             </p>
           ) : runnerCatalog && !runnerCatalog.available ? (
-            <p className="-mt-1 pb-2 pl-3 text-xs text-status-warn" title={runnerCatalog.reason ?? undefined}>
-              {harnessName(runner)} could not be asked for its models; type the id.
-            </p>
+            <Tip content={runnerCatalog.reason}>
+              <p className="-mt-1 pb-2 pl-3 text-xs text-status-warn">{harnessName(runner)} could not be asked for its models; type the id.</p>
+            </Tip>
           ) : null}
         </>
       )}
@@ -1421,9 +1425,9 @@ function StageRow({
                       <HarnessMark runner={routeRunner} className="size-3.5" />
                       {modelName(id, routeRunner, catalog?.runners[routeRunner], schema.aliasTargets)}
                     </span>
-                    <span className="border px-1.5 text-[10px] text-muted-foreground" title="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
-                      default
-                    </span>
+                    <Tip content="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
+                      <span className="border px-1.5 text-[10px] text-muted-foreground">default</span>
+                    </Tip>
                   </li>
                 );
               })}
@@ -1514,7 +1518,9 @@ function StageRow({
                         </SelectContent>
                       </Select>
                     ) : (
-                      <span className="hidden px-2 text-sm text-muted-foreground/50 sm:block" title="Only Codex takes an effort per fallback">—</span>
+                      <Tip content="Only Codex takes an effort per fallback">
+                        <span className="hidden px-2 text-sm text-muted-foreground/50 sm:block">—</span>
+                      </Tip>
                     )}
                     <div className="col-start-3 row-start-1 flex shrink-0 sm:col-start-auto sm:row-start-auto">
                       <Button type="button" variant="ghost" size="icon" className="size-7" disabled={index === 0} onClick={() => moveFallback(index, -1)}>

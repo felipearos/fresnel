@@ -38,6 +38,7 @@ import { DirtyNote, SaveBanner } from "./rules-ui";
 import type { CommandError } from "./command-model";
 import { Loading } from "./loading";
 import { useJav, useTimeFormat } from "./use-reads";
+import { DisabledTip } from "./tip";
 
 type SaveState =
   | { kind: "idle" }
@@ -441,14 +442,15 @@ export function JavSettings({
       </div>
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
-        <Button
-          size="sm"
-          disabled={!dirty || save.kind === "saving" || saving.disabled}
-          title={saving.why ?? undefined}
-          onClick={commit}
-        >
-          {save.kind === "saving" ? "Saving…" : "Save routing"}
-        </Button>
+        <DisabledTip why={saving.why} disabled={!dirty || save.kind === "saving" || saving.disabled}>
+          <Button
+            size="sm"
+            disabled={!dirty || save.kind === "saving" || saving.disabled}
+            onClick={commit}
+          >
+            {save.kind === "saving" ? "Saving…" : "Save routing"}
+          </Button>
+        </DisabledTip>
         <LocalOnlyNote route="/api/jav/save" />
         <Button
           size="sm"

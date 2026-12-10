@@ -17,6 +17,7 @@ import { Loading } from "./loading";
 import { PanelLink } from "./panel-link";
 import { sentinelPanel, type SentinelRow } from "./sentinel-model";
 import { useAgents, useSentinelPanel } from "./use-reads";
+import { Tip } from "./tip";
 
 /** A section heading with its count, in the weight the other panels use. */
 const Section = ({ title, count, children }: { title: string; count: number; children: React.ReactNode }) => (
@@ -60,9 +61,9 @@ function IssueLine({ row }: { row: SentinelRow }) {
           {row.regressed}
         </Badge>
       )}
-      <span className="ml-auto text-xs text-muted-foreground" title={row.updatedAt}>
-        {row.updated}
-      </span>
+      <Tip content={row.updatedAt}>
+        <span className="ml-auto text-xs text-muted-foreground">{row.updated}</span>
+      </Tip>
     </li>
   );
 }

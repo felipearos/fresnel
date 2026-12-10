@@ -66,6 +66,7 @@ import { Quiet } from "./label";
 import { SkeletonFields, SkeletonTable } from "./loading";
 import { screenProject } from "./screen-project";
 import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals, useTimeFormat } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 const Field = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
   <label className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)}>
@@ -142,9 +143,11 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
         {!built.ok && (form.prs.trim() !== "" || form.reason.trim() !== "") && <p className="text-xs text-status-warn">{built.why}</p>}
         {notice !== null && <div className="text-xs">{notice}</div>}
         <div className="flex items-center gap-3">
-          <Button size="sm" disabled={!built.ok || add.disabled || add.pending} title={add.why ?? undefined} onClick={() => void submit()}>
-            {add.queued ? "Waiting for the machine…" : add.pending ? "Adding…" : "Add"}
-          </Button>
+          <DisabledTip why={add.why} disabled={!built.ok || add.disabled || add.pending}>
+            <Button size="sm" disabled={!built.ok || add.disabled || add.pending} onClick={() => void submit()}>
+              {add.queued ? "Waiting for the machine…" : add.pending ? "Adding…" : "Add"}
+            </Button>
+          </DisabledTip>
           {add.why !== null && <span className="text-xs text-muted-foreground">{add.why}</span>}
         </div>
       </CardContent>
@@ -204,9 +207,11 @@ function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSe
         {!built.ok && <p className="text-xs text-status-warn">{built.why}</p>}
         {notice !== null && <div className="text-xs">{notice}</div>}
         <div className="flex items-center gap-3">
-          <Button size="sm" disabled={!built.ok || start.disabled || start.pending} title={start.why ?? (built.ok ? undefined : built.why)} onClick={() => void submit()}>
-            {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Measure noise floor"}
-          </Button>
+          <DisabledTip why={start.why ?? (built.ok ? undefined : built.why)} disabled={!built.ok || start.disabled || start.pending}>
+            <Button size="sm" disabled={!built.ok || start.disabled || start.pending} onClick={() => void submit()}>
+              {start.queued ? "Waiting for the machine…" : start.pending ? "Starting…" : "Measure noise floor"}
+            </Button>
+          </DisabledTip>
           {start.why !== null && <span className="text-xs text-muted-foreground">{start.why}</span>}
         </div>
       </CardContent>
@@ -279,9 +284,11 @@ function EditCaseFields({ current, notesKnown, onClose, onChanged }: {
       {!baselineNotesKnown && <Quiet>Notes stay on the host for this project: a blank field leaves them as they are, and text typed here replaces them.</Quiet>}
       {notice !== null && <div className="text-xs">{notice}</div>}
       <div className="flex items-center gap-3">
-        <Button size="sm" disabled={!built.ok || edit.disabled || edit.pending} title={edit.why ?? (built.ok ? undefined : "Nothing changed")} onClick={() => void submit()}>
-          {edit.queued ? "Waiting for the machine…" : edit.pending ? "Saving…" : "Save"}
-        </Button>
+        <DisabledTip why={edit.why ?? (built.ok ? undefined : "Nothing changed")} disabled={!built.ok || edit.disabled || edit.pending}>
+          <Button size="sm" disabled={!built.ok || edit.disabled || edit.pending} onClick={() => void submit()}>
+            {edit.queued ? "Waiting for the machine…" : edit.pending ? "Saving…" : "Save"}
+          </Button>
+        </DisabledTip>
         <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
         {edit.why !== null && <span className="text-xs text-muted-foreground">{edit.why}</span>}
       </div>
@@ -325,9 +332,11 @@ function CheckCaseForm({ row, onClose, onChanged }: { row: EvalSetRowView; onClo
       {!built.ok && form.value.trim() !== "" && <p className="text-xs text-status-warn">{built.why}</p>}
       {notice !== null && <div className="text-xs">{notice}</div>}
       <div className="flex items-center gap-3">
-        <Button size="sm" disabled={!built.ok || check.disabled || check.pending} title={check.why ?? (built.ok ? undefined : built.why)} onClick={() => void submit()}>
-          {check.queued ? "Waiting for the machine…" : check.pending ? "Checking…" : "Attach check"}
-        </Button>
+        <DisabledTip why={check.why ?? (built.ok ? undefined : built.why)} disabled={!built.ok || check.disabled || check.pending}>
+          <Button size="sm" disabled={!built.ok || check.disabled || check.pending} onClick={() => void submit()}>
+            {check.queued ? "Waiting for the machine…" : check.pending ? "Checking…" : "Attach check"}
+          </Button>
+        </DisabledTip>
         <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
         {check.why !== null && <span className="text-xs text-muted-foreground">{check.why}</span>}
       </div>
@@ -349,9 +358,11 @@ function RetireConfirm({ row, onChanged, onNotice, onCancel }: { row: EvalSetRow
 
   return (
     <span className="inline-flex items-center gap-1">
-      <Button size="sm" variant="destructive" disabled={retire.disabled || retire.pending} title={retire.why ?? undefined} onClick={() => void submit()}>
-        {retire.queued ? "Waiting for the machine…" : retire.pending ? "Retiring…" : "Confirm retire"}
-      </Button>
+      <DisabledTip why={retire.why} disabled={retire.disabled || retire.pending}>
+        <Button size="sm" variant="destructive" disabled={retire.disabled || retire.pending} onClick={() => void submit()}>
+          {retire.queued ? "Waiting for the machine…" : retire.pending ? "Retiring…" : "Confirm retire"}
+        </Button>
+      </DisabledTip>
       <Button size="sm" variant="ghost" disabled={retire.pending} onClick={onCancel}>Cancel</Button>
     </span>
   );
@@ -370,9 +381,11 @@ function KeepAction({ row, onChanged, onNotice }: { row: EvalSetRowView; onChang
   };
 
   return (
-    <Button size="sm" variant="ghost" disabled={keep.disabled || keep.pending} title={keep.why ?? undefined} onClick={() => void submit()}>
-      {keep.queued ? "Waiting for the machine…" : keep.pending ? "Keeping…" : "Keep"}
-    </Button>
+    <DisabledTip why={keep.why} disabled={keep.disabled || keep.pending}>
+      <Button size="sm" variant="ghost" disabled={keep.disabled || keep.pending} onClick={() => void submit()}>
+        {keep.queued ? "Waiting for the machine…" : keep.pending ? "Keeping…" : "Keep"}
+      </Button>
+    </DisabledTip>
   );
 }
 
@@ -388,7 +401,13 @@ function CalibrationList({ verdicts }: { verdicts: NonNullable<EvalSetRowView["c
       {verdicts.map((verdict, index) => (
         <li key={`${verdict.at}-${index}`}>
           <span className="font-medium">{EVAL_AXIS_LABELS[verdict.axis]}: {calibrationVerdictLabel(verdict)}</span>
-          <span className="text-muted-foreground"> — {verdict.reason} · {verdict.by}, <span title={tf.stamp(verdict.at)}>{tf.date(verdict.at)}</span></span>
+          <span className="text-muted-foreground">
+            {" "}
+            — {verdict.reason} · {verdict.by},{" "}
+            <Tip content={tf.stamp(verdict.at)}>
+              <span>{tf.date(verdict.at)}</span>
+            </Tip>
+          </span>
         </li>
       ))}
     </ul>
@@ -470,7 +489,7 @@ function CaseRow({ row, details, onChanged }: { row: EvalSetRowView; details: bo
               {!retired && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${row.title}`} title="More actions">
+                    <Button size="icon-sm" variant="ghost" title="More actions" aria-label={`More actions for ${row.title}`}>
                       <Ellipsis className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -529,9 +548,11 @@ function SuggestedRow({ row, onChanged }: { row: EvalProposalRowView; onChanged:
         <Badge variant="outline" className="text-[10px]">{proposalLabel(row)}</Badge>
         <span className="break-all">{suggestionLine(row)}</span>
         {confirm !== null && (
-          <Button size="xs" variant="outline" disabled={command.disabled || command.pending} title={command.why ?? undefined} onClick={() => void submit()}>
-            {command.queued ? "Waiting for the machine…" : command.pending ? "Confirming…" : "Confirm"}
-          </Button>
+          <DisabledTip why={command.why} disabled={command.disabled || command.pending}>
+            <Button size="xs" variant="outline" disabled={command.disabled || command.pending} onClick={() => void submit()}>
+              {command.queued ? "Waiting for the machine…" : command.pending ? "Confirming…" : "Confirm"}
+            </Button>
+          </DisabledTip>
         )}
       </div>
       {confirm === null && <Quiet>This project does not relay eval details, so its content is not here to confirm; add it with the form above.</Quiet>}
@@ -677,14 +698,15 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
           </p>
         )}
         {view !== null && (
-          <button
-            type="button"
-            title={noiseStatusLabel(view.noiseFloor, false, tf.date)}
-            className={cn("rounded-md border px-2 py-0.5 text-xs hover:bg-muted", noiseState === "fresh" ? "text-muted-foreground" : "text-status-warn")}
-            onClick={() => setSheet("noise")}
-          >
-            Noise floor: {noiseState === "fresh" ? "fresh" : noiseState === "stale" ? "stale" : "not measured"}
-          </button>
+          <Tip content={noiseStatusLabel(view.noiseFloor, false, tf.date)}>
+            <button
+              type="button"
+              className={cn("rounded-md border px-2 py-0.5 text-xs hover:bg-muted", noiseState === "fresh" ? "text-muted-foreground" : "text-status-warn")}
+              onClick={() => setSheet("noise")}
+            >
+              Noise floor: {noiseState === "fresh" ? "fresh" : noiseState === "stale" ? "stale" : "not measured"}
+            </button>
+          </Tip>
         )}
         <span className="flex-1" />
         {(loading || view !== null) && <Button size="sm" variant="outline" disabled={loading} onClick={() => setSheet("noise")}>Measure noise floor</Button>}

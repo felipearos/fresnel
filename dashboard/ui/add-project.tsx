@@ -31,6 +31,7 @@ import { HelpTip } from "./help-tip";
 import { TrackerMark } from "./tracker-marks";
 import { toast } from "./toast";
 import { useGithubRepos, useProjectSources } from "./use-reads";
+import { Tip } from "./tip";
 
 /** Each source says what adding from it does, so the choice is made knowing the outcome. */
 const SOURCES: readonly { id: AddTab; title: string; blurb: ReactNode; icon: LucideIcon | "github" }[] = [
@@ -226,29 +227,32 @@ function CheckoutList({ sources, picked, onPick }: { sources: Sources; picked: s
               const slash = shown.lastIndexOf("/");
               const chosen = pathOf(picked) === path || pathOf(picked) === shown;
               return (
-                <li key={path} className="border-b border-border/50 last:border-b-0">
-                  <button
-                    type="button"
-                    aria-pressed={chosen}
-                    disabled={registered !== null}
-                    title={registered === null ? path : `Already added as ${registered}`}
-                    onClick={() => onPick(shown)}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent",
-                      chosen && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
-                    )}
-                  >
-                    <span className={cn("min-w-0 flex-1 truncate font-mono text-xs", registered !== null && "opacity-50")}>
-                      <span className="text-muted-foreground">{shown.slice(0, slash + 1)}</span>
-                      <span className="font-semibold">{shown.slice(slash + 1)}</span>
-                    </span>
-                    {registered !== null ? (
-                      <span className="shrink-0 text-xs text-muted-foreground">already added</span>
-                    ) : (
-                      chosen && <Check aria-hidden className="size-3.5 shrink-0" />
-                    )}
-                  </button>
-                </li>
+                // A disabled button takes no hover, so its reason hangs on the row.
+                <Tip key={path} content={registered === null ? undefined : `Already added as ${registered}`}>
+                  <li className="border-b border-border/50 last:border-b-0">
+                    <button
+                      type="button"
+                      aria-pressed={chosen}
+                      disabled={registered !== null}
+                      title={registered === null ? path : undefined}
+                      onClick={() => onPick(shown)}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/40 disabled:cursor-default disabled:hover:bg-transparent",
+                        chosen && "bg-foreground/[0.07] shadow-[inset_2px_0_0_var(--foreground)] hover:bg-foreground/[0.07]",
+                      )}
+                    >
+                      <span className={cn("min-w-0 flex-1 truncate font-mono text-xs", registered !== null && "opacity-50")}>
+                        <span className="text-muted-foreground">{shown.slice(0, slash + 1)}</span>
+                        <span className="font-semibold">{shown.slice(slash + 1)}</span>
+                      </span>
+                      {registered !== null ? (
+                        <span className="shrink-0 text-xs text-muted-foreground">already added</span>
+                      ) : (
+                        chosen && <Check aria-hidden className="size-3.5 shrink-0" />
+                      )}
+                    </button>
+                  </li>
+                </Tip>
               );
             })}
           </ul>

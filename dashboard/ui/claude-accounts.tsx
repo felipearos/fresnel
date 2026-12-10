@@ -69,6 +69,7 @@ import { SkeletonTable } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { Dot, TONE_TEXT } from "./shell-parts";
 import { useClaudeAccounts, useTimeFormat } from "./use-reads";
+import { DisabledTip, Tip } from "./tip";
 
 const PATH = "/api/claude-accounts";
 /** How long a "Saved" line and its Undo stay on a row. */
@@ -227,32 +228,36 @@ function SpentAlertCard({ project, alert, now, refresh }: { project: string; ale
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {alert.switchTo !== null ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            title={command.why ?? undefined}
-            onClick={() =>
-              void command
-                .runAll(alert.requests)
-                .then((answer) => setSaid(answer?.ok ? { ok: true, text: `Saved · ${alert.loops.join(", ")} move to ${alert.switchTo} from their next iteration` } : answer))
-            }
-          >
-            {command.pending ? "Switching…" : `Switch ${alert.loops.length === 1 ? "it" : "them"} to ${alert.switchTo}`}
-          </Button>
+          <DisabledTip why={command.why} disabled={busy}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void command
+                  .runAll(alert.requests)
+                  .then((answer) => setSaid(answer?.ok ? { ok: true, text: `Saved · ${alert.loops.join(", ")} move to ${alert.switchTo} from their next iteration` } : answer))
+              }
+            >
+              {command.pending ? "Switching…" : `Switch ${alert.loops.length === 1 ? "it" : "them"} to ${alert.switchTo}`}
+            </Button>
+          </DisabledTip>
         ) : (
           <AccountsLink>No other account is free: add one</AccountsLink>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          title="Use this if the limit was lifted early (new plan, extra usage)"
-          onClick={() => void command.run({ action: "clear-limit", name: alert.account }).then(setSaid)}
-        >
-          <RotateCcw className="size-3.5" />
-          Try again now
-        </Button>
+        <DisabledTip why={command.why} disabled={busy}>
+          <Tip content="Use this if the limit was lifted early (new plan, extra usage)">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void command.run({ action: "clear-limit", name: alert.account }).then(setSaid)}
+            >
+              <RotateCcw className="size-3.5" />
+              Try again now
+            </Button>
+          </Tip>
+        </DisabledTip>
         <SaidLine said={said} />
       </div>
     </div>
@@ -371,18 +376,22 @@ function AssignmentRow({
       <TableCell className="align-top font-medium">
         {loop ? <span className="font-mono">{label}</span> : label}
         {current !== null && (
-          <div className={cn("flex min-w-36 items-center gap-1.5 text-xs font-normal whitespace-normal", TONE_TEXT[current.tone])} title={state?.choice.detail}>
-            <Dot tone={current.tone} />
-            {command.pending ? "Saving…" : current.text}
-          </div>
+          <Tip content={state?.choice.detail}>
+            <div className={cn("flex min-w-36 items-center gap-1.5 text-xs font-normal whitespace-normal", TONE_TEXT[current.tone])}>
+              <Dot tone={current.tone} />
+              {command.pending ? "Saving…" : current.text}
+            </div>
+          </Tip>
         )}
       </TableCell>
       <TableCell className="space-y-1.5 align-top">
         <div>
           <Select value={form.account} disabled={disabled} onValueChange={(account) => void save(formAfterAccountPick(form, account, accounts))}>
-            <SelectTrigger size="sm" className="w-72 max-w-full" aria-label={`Account for ${label}`} title={command.why ?? undefined}>
-              <SelectValue />
-            </SelectTrigger>
+            <DisabledTip why={command.why} disabled={disabled} className="max-w-full">
+              <SelectTrigger size="sm" className="w-72 max-w-full" aria-label={`Account for ${label}`}>
+                <SelectValue />
+              </SelectTrigger>
+            </DisabledTip>
             <SelectContent>
               {options.map((option) => (
                 <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
@@ -461,18 +470,19 @@ function Accounts({ project, view, now, refresh }: { project: string; view: Clau
       )}
       <div className="flex flex-wrap items-center gap-2">
         {found.length > 1 && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={registerAll.disabled || registerAll.pending}
-            title={registerAll.why ?? undefined}
-            onClick={() =>
-              void registerAll.runAll(found.map((entry) => ({ action: "add", name: entry.suggestedName, dir: entry.configDir }))).then(setSaid)
-            }
-          >
-            <Plus className="size-3.5" />
-            {registerAll.pending ? "Registering…" : `Register all found (${found.length})`}
-          </Button>
+          <DisabledTip why={registerAll.why} disabled={registerAll.disabled || registerAll.pending}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={registerAll.disabled || registerAll.pending}
+              onClick={() =>
+                void registerAll.runAll(found.map((entry) => ({ action: "add", name: entry.suggestedName, dir: entry.configDir }))).then(setSaid)
+              }
+            >
+              <Plus className="size-3.5" />
+              {registerAll.pending ? "Registering…" : `Register all found (${found.length})`}
+            </Button>
+          </DisabledTip>
         )}
         <SaidLine said={said} />
       </div>
@@ -503,16 +513,17 @@ function FoundRow({ project, entry, taken, refresh }: { project: string; entry: 
       </TableCell>
       <TableCell className="space-y-1.5 align-top text-xs whitespace-normal">
         <div>Found on this machine, not registered</div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!nameOk || command.disabled || command.pending}
-          title={command.why ?? undefined}
-          onClick={() => void command.run({ action: "add", name: normalized, dir: entry.configDir }).then(setSaid)}
-        >
-          <Plus className="size-3.5" />
-          {command.pending ? "Registering…" : "Register"}
-        </Button>
+        <DisabledTip why={command.why} disabled={!nameOk || command.disabled || command.pending}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!nameOk || command.disabled || command.pending}
+            onClick={() => void command.run({ action: "add", name: normalized, dir: entry.configDir }).then(setSaid)}
+          >
+            <Plus className="size-3.5" />
+            {command.pending ? "Registering…" : "Register"}
+          </Button>
+        </DisabledTip>
         <div>
           <SaidLine said={said} />
         </div>
@@ -578,20 +589,21 @@ function AccountRow({ project, account, view, now, refresh }: { project: string;
           <>
             <div className={TONE_TEXT.warn}>Not logged in</div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="sm"
-                disabled={busy}
-                title={command.why ?? undefined}
-                onClick={() =>
-                  void command.run({ action: "login", name: account.name }).then((answer) => {
-                    setSaid(answer);
-                    if (answer?.ok) setAwaiting(true);
-                  })
-                }
-              >
-                <SquareTerminal className="size-3.5" />
-                {command.pending ? "Opening…" : "Log in…"}
-              </Button>
+              <DisabledTip why={command.why} disabled={busy}>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void command.run({ action: "login", name: account.name }).then((answer) => {
+                      setSaid(answer);
+                      if (answer?.ok) setAwaiting(true);
+                    })
+                  }
+                >
+                  <SquareTerminal className="size-3.5" />
+                  {command.pending ? "Opening…" : "Log in…"}
+                </Button>
+              </DisabledTip>
               <Button size="sm" variant="ghost" onClick={copy}>
                 <Copy className="size-3.5" />
                 {copied === true ? "Copied" : copied === false ? "Copy failed" : "Copy command"}
@@ -619,16 +631,19 @@ function AccountRow({ project, account, view, now, refresh }: { project: string;
                 {waiting.length > 0 && ` · ${waiting.join(", ")} waiting`}
               </div>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              title="Forget the spent-limit mark: agents try this account again at their next iteration"
-              onClick={() => void command.run({ action: "clear-limit", name: account.name }).then(setSaid)}
-            >
-              <RotateCcw className="size-3.5" />
-              Try again now
-            </Button>
+            <DisabledTip why={command.why} disabled={busy}>
+              <Tip content="Forget the spent-limit mark: agents try this account again at their next iteration">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void command.run({ action: "clear-limit", name: account.name }).then(setSaid)}
+                >
+                  <RotateCcw className="size-3.5" />
+                  Try again now
+                </Button>
+              </Tip>
+            </DisabledTip>
             <div className="text-muted-foreground">Use this if the limit was lifted early (new plan, extra usage).</div>
           </>
         ) : (
@@ -731,10 +746,12 @@ function NewAccount({ project, refresh }: { project: string; refresh: () => void
             onChange={(event) => setTypedDir(event.target.value)}
           />
         )}
-        <Button type="submit" size="sm" disabled={!nameOk || dir === "" || command.disabled || command.pending} title={command.why ?? undefined}>
-          <Plus className="size-3.5" />
-          {command.pending ? "Adding…" : "New account"}
-        </Button>
+        <DisabledTip why={command.why} disabled={!nameOk || dir === "" || command.disabled || command.pending}>
+          <Button type="submit" size="sm" disabled={!nameOk || dir === "" || command.disabled || command.pending}>
+            <Plus className="size-3.5" />
+            {command.pending ? "Adding…" : "New account"}
+          </Button>
+        </DisabledTip>
         <SaidLine said={said} />
       </div>
       <div className="text-xs text-muted-foreground">

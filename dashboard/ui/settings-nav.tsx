@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 import type { ProjectView } from "../contracts";
 import { projectHue, projectMarks } from "./project-rail-model";
 import { FACTORY_SECTIONS, PROJECT_SECTIONS, type FactorySectionId, type ProjectSectionId } from "./settings-sections";
+import { Tip } from "./tip";
 
 const FACTORY_ICONS: Record<FactorySectionId, LucideIcon> = {
   general: SlidersHorizontal,
@@ -171,9 +172,9 @@ export function SettingsNav({
                                   <Icon />
                                   <span>{section.title}</span>
                                   {unsent > 0 && (
-                                    <span className="ml-auto rounded-sm border border-status-warn/50 px-1 text-[10px] text-status-warn tabular-nums" title={`${unsent} unsent`}>
-                                      {unsent}
-                                    </span>
+                                    <Tip content={`${unsent} unsent`}>
+                                      <span className="ml-auto rounded-sm border border-status-warn/50 px-1 text-[10px] text-status-warn tabular-nums">{unsent}</span>
+                                    </Tip>
                                   )}
                                 </RouterLink>
                               </SidebarMenuSubButton>

@@ -20,6 +20,7 @@ import { SkeletonRows } from "./loading";
 import { LOCAL_ONLY } from "./remote-model";
 import { createCommand, labelHref, labelsPage, swatch } from "./labels-model";
 import { useLabels } from "./use-reads";
+import { Tip } from "./tip";
 
 function Swatch({ color }: { color: string | null }) {
   const fill = swatch(color);
@@ -54,9 +55,11 @@ function Row({ label, repo }: { label: ProjectLabelView; repo: string | null }) 
         )}
         <span className="ml-auto flex flex-wrap gap-1">
           {label.usedBy.map((user) => (
-            <Badge key={user.loop} variant="outline" className="font-mono text-[11px]" title={user.role}>
-              {user.loop}
-            </Badge>
+            <Tip key={user.loop} content={user.role}>
+              <Badge variant="outline" className="font-mono text-[11px]">
+                {user.loop}
+              </Badge>
+            </Tip>
           ))}
         </span>
       </div>

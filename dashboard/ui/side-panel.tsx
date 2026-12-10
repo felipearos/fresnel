@@ -327,7 +327,7 @@ export function Kbd({ children }: { children: ReactNode }) {
   return (
     <kbd
       data-slot="kbd"
-      className="pointer-events-none ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none [[data-slot=tooltip-content]_&]:bg-background/20 [[data-slot=tooltip-content]_&]:text-background"
+      className="pointer-events-none ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none"
     >
       {children}
     </kbd>
@@ -753,9 +753,9 @@ function PullList({
                       {linked && pull.closes.length > 0 && (
                         <>
                           <Sep />
-                          <span className="truncate" title={pull.closes.map((issue) => titleOf(issue) ?? issueRef(issue)).join(", ")}>
-                            {pull.closes.map(issueRef).join(", ")}
-                          </span>
+                          <Tip content={pull.closes.map((issue) => titleOf(issue) ?? issueRef(issue)).join(", ")}>
+                            <span className="truncate">{pull.closes.map(issueRef).join(", ")}</span>
+                          </Tip>
                         </>
                       )}
                       <Sep />

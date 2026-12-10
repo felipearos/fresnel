@@ -153,6 +153,7 @@ import {
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
+import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
 function ProjectScope({ project, via }: { project: string; via: "pr" | "machine" | "read" }) {
@@ -1415,12 +1416,12 @@ function SetupBudget({ form, problems }: { form: SetupForm; problems: string[] }
     <div className="space-y-1">
       <div className="flex h-2 gap-px overflow-hidden rounded-full bg-muted" aria-hidden>
         {budget.segments.map((segment, index) => (
-          <div
-            key={index}
-            className={cn(budget.over ? "bg-status-bad" : index % 2 === 0 ? "bg-status-info" : "bg-status-info/55")}
-            style={{ width: `${(segment.seconds / scale) * 100}%` }}
-            title={`${segment.name || `step ${index + 1}`}: ${segment.seconds} s`}
-          />
+          <Tip key={index} content={`${segment.name || `step ${index + 1}`}: ${segment.seconds} s`}>
+            <div
+              className={cn(budget.over ? "bg-status-bad" : index % 2 === 0 ? "bg-status-info" : "bg-status-info/55")}
+              style={{ width: `${(segment.seconds / scale) * 100}%` }}
+            />
+          </Tip>
         ))}
       </div>
       <p className={cn("text-xs", budget.over ? TONE_TEXT.bad : "text-muted-foreground")}>
