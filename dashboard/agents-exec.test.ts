@@ -367,13 +367,23 @@ describe("the reviewer's rules edit", () => {
 });
 
 describe("narrowReviewerRules", () => {
-  it("copies each rule key only when its JSON type is right, leaving the skip lists behind", () => {
+  it("copies each rule key only when its JSON type is right, the skip lists and docs pattern included", () => {
     expect(narrowReviewerRules(undefined)).toBeNull();
     expect(narrowReviewerRules([])).toBeNull();
     expect(
-      narrowReviewerRules({ skipAuthors: ["renovate[bot]"], docsPattern: "x", enabled: false, mode: "comment", settleMinutes: 0, maxPerDay: "40" }),
-    ).toEqual({ enabled: false, mode: "comment", settleMinutes: 0 });
+      narrowReviewerRules({
+        skipAuthors: ["renovate[bot]"],
+        skipBranchPrefixes: [],
+        docsPattern: "x",
+        enabled: false,
+        mode: "comment",
+        settleMinutes: 0,
+        maxPerDay: "40",
+      }),
+    ).toEqual({ skipAuthors: ["renovate[bot]"], skipBranchPrefixes: [], docsPattern: "x", enabled: false, mode: "comment", settleMinutes: 0 });
     expect(narrowReviewerRules({ mode: "file", settleMinutes: -1 })).toEqual({});
+    // A list with one stray item, or a list where a pattern belongs, is left out whole.
+    expect(narrowReviewerRules({ skipAuthors: ["acme-bot", 7], skipBranchPrefixes: "acme/", docsPattern: ["^docs/"] })).toEqual({});
   });
 });
 

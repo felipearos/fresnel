@@ -7,14 +7,14 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { REVIEWER_PULL_STATES, type ReviewerPanelView, type ReviewerPullRow, type ReviewerRules } from "../contracts";
+import { REVIEWER_PULL_STATES, REVIEWER_RULE_DEFAULTS, type ReviewerPanelView, type ReviewerPullRow, type ReviewerRules } from "../contracts";
 import { OFF_CARD } from "./rules-save-model";
 import { COMMENT_HEADLINE, OBSERVE_HEADLINE, REVIEWER_STATE_LABELS, reviewerPanel, shortSha, stateLabel } from "./reviewer-model";
 
 const NOW = new Date("2026-11-04T12:00:00.000Z");
 const REPO = "https://github.com/acme/app";
 
-const RULES: ReviewerRules = { enabled: true, mode: "observe", settleMinutes: 5, maxPerDay: 40 };
+const RULES: ReviewerRules = { ...REVIEWER_RULE_DEFAULTS, enabled: true, mode: "observe", settleMinutes: 5, maxPerDay: 40 };
 
 const pull = (number: number, extra: Partial<ReviewerPullRow> = {}): ReviewerPullRow => ({
   number,

@@ -2421,10 +2421,12 @@ the rules from the base branch on each poll, so no restart is needed:
 | `skipBranchPrefixes` | `renovate/`, `dependabot/` | head branches never reviewed |
 | `docsPattern` | docs, journals, learnings and prose files | a diff whose every path matches is skipped |
 
-The dashboard edits `enabled`, `mode`, `settleMinutes` and `maxPerDay` from
-the header's Agents menu → Reviewer (local dashboard only), committed to the
-base branch or opened as a PR as the sentinel's rules are; the skip lists, the
-docs pattern and the panel stay hand-edited.
+Every key above is a rule the dashboard edits (`project-config
+--set-reviewer`), from the header's Agents menu → Reviewer (local dashboard
+only), committed to the base branch or opened as a PR as the sentinel's rules
+are. A save writes the whole block, so a key it leaves out falls back to its
+default; a `docsPattern` that does not compile is refused. The panel stays
+hand-edited.
 
 Every comment is an ordinary review thread, so a merge rule that waits for
 resolved threads (Mergify's, on loggd) waits for these too.

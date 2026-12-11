@@ -1635,7 +1635,7 @@ export function proposeReviewer(deps: AgentsDeps, rules: unknown): Promise<Propo
     edit: (ref) => deps.agents.editReviewer(typed, ref),
     changes: (base) => reviewerChanges(base.reviewer, typed),
     prBody: (baseBranch) =>
-      "Changes only the `reviewer` rules in `.ralph/config.json`; its skip lists and docs pattern are kept.\n\n" +
+      "Changes only the `reviewer` rules in `.ralph/config.json`.\n\n" +
       `The reviewer's gate reads them on its next poll once this merges into \`${baseBranch}\`.`,
   });
 }

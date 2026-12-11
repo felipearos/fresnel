@@ -746,10 +746,16 @@ export function narrowSentinelRules(block: unknown): SentinelRulesView | null {
   return rules;
 }
 
+/** A JSON list of strings only: one stray item and the list is not read. */
+const isStringList = (field: unknown): field is string[] => Array.isArray(field) && field.every((item) => typeof item === "string");
+
 /**
- * Copy the four rule keys out of a raw `reviewer` block, each only when it
- * has the right JSON type, as `narrowSentinelRules` does. The skip lists and
- * docs pattern are not rules the form edits, so they are left behind.
+ * Copy the rule keys out of a raw `reviewer` block, each only when it has
+ * the right JSON type, as `narrowSentinelRules` does. The skip lists and docs
+ * pattern are rules too: a save writes every key, so one left behind here
+ * would be overwritten with its default by a save that never touched it. A
+ * list is copied only when every item is a string; whether the pattern
+ * compiles is `project-config`'s to say.
  */
 export function narrowReviewerRules(block: unknown): ReviewerRulesView | null {
   if (!isRecord(block)) return null;
@@ -759,6 +765,9 @@ export function narrowReviewerRules(block: unknown): ReviewerRulesView | null {
   // Zero is a valid settle window: review a head as soon as it is seen.
   if (typeof block.settleMinutes === "number" && Number.isInteger(block.settleMinutes) && block.settleMinutes >= 0) rules.settleMinutes = block.settleMinutes;
   if (isCount(block.maxPerDay)) rules.maxPerDay = block.maxPerDay;
+  if (isStringList(block.skipAuthors)) rules.skipAuthors = [...block.skipAuthors];
+  if (isStringList(block.skipBranchPrefixes)) rules.skipBranchPrefixes = [...block.skipBranchPrefixes];
+  if (typeof block.docsPattern === "string") rules.docsPattern = block.docsPattern;
   return rules;
 }
 

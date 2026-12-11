@@ -4040,13 +4040,22 @@ export type ProposeSentinelResult = RulesSaveResult;
  * A reviewer's rules as the settings form edits them (loggd#3618): a
  * hand-kept copy of `loop/project-config.ts`'s `REVIEWER_MODES`,
  * `REVIEWER_RULE_KEYS` and the rule part of `REVIEWER_DEFAULTS`
- * (`contract-parity.test.ts` fences them). The skip lists and docs pattern
- * stay hand-edited; the panel of reviewers lives in `models.json`.
+ * (`contract-parity.test.ts` fences them): every key of the block, the skip
+ * lists and docs pattern included. The panel of reviewers lives in
+ * `models.json`.
  */
 export const REVIEWER_MODES = ["observe", "comment"] as const;
 export type ReviewerMode = (typeof REVIEWER_MODES)[number];
 
-export const REVIEWER_RULE_KEYS = ["enabled", "mode", "settleMinutes", "maxPerDay"] as const;
+export const REVIEWER_RULE_KEYS = [
+  "enabled",
+  "mode",
+  "settleMinutes",
+  "maxPerDay",
+  "skipAuthors",
+  "skipBranchPrefixes",
+  "docsPattern",
+] as const;
 
 /** A reviewer's rules, every key spelled. */
 export interface ReviewerRules {
@@ -4055,13 +4064,24 @@ export interface ReviewerRules {
   mode: ReviewerMode;
   settleMinutes: number;
   maxPerDay: number;
+  /** Authors whose pull requests it never reviews (bots whose bumps would only spend the panel). */
+  skipAuthors: string[];
+  /** Head branch prefixes it never reviews. */
+  skipBranchPrefixes: string[];
+  /** A regular expression over a changed path: a diff of nothing but matching paths is skipped. */
+  docsPattern: string;
 }
 
+// The lists are typed `string[]`, not left to `as const`'s readonly tuples,
+// so the defaults still satisfy `ReviewerRules` and spread into one.
 export const REVIEWER_RULE_DEFAULTS = {
   enabled: true,
   mode: "observe",
   settleMinutes: 5,
   maxPerDay: 40,
+  skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"] as string[],
+  skipBranchPrefixes: ["renovate/", "dependabot/"] as string[],
+  docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
 } as const satisfies ReviewerRules;
 
 /** The rules as the base branch's `reviewer` block spells them: a key it leaves out is absent. */
@@ -4070,6 +4090,9 @@ export interface ReviewerRulesView {
   mode?: ReviewerMode;
   settleMinutes?: number;
   maxPerDay?: number;
+  skipAuthors?: string[];
+  skipBranchPrefixes?: string[];
+  docsPattern?: string;
 }
 
 /** `GET /api/agents/reviewer`'s answer. */

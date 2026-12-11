@@ -6,6 +6,9 @@
  * against a real bare `origin`; these pin what that cannot stage cheaply —
  * a push refused for each reason, and the fallback's own failures.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -23,7 +26,8 @@ import {
   type AgentsDeps,
   type RulesPrCache,
 } from "./agents";
-import { parseAgentConfig, pushRefusal } from "./agents-adapter";
+import { narrowReviewerRules, parseAgentConfig, pushRefusal } from "./agents-adapter";
+import { editReviewer } from "../loop/project-config";
 import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, VERIFIER_RULE_DEFAULTS, type RosterPrView } from "./contracts";
 
 describe("what a rules save changes", () => {
@@ -40,6 +44,12 @@ describe("what a rules save changes", () => {
       { key: "mode", from: "observe", to: "comment" },
     ]);
     expect(reviewerChanges(null, { ...REVIEWER_RULE_DEFAULTS })).toEqual([]);
+  });
+
+  it("compares the reviewer's skip lists by value", () => {
+    const after = { ...REVIEWER_RULE_DEFAULTS, skipAuthors: ["acme-bot"] };
+    expect(reviewerChanges({ skipAuthors: ["acme-bot"] }, after)).toEqual([]);
+    expect(reviewerChanges(null, after)).toEqual([{ key: "skipAuthors", from: REVIEWER_RULE_DEFAULTS.skipAuthors, to: ["acme-bot"] }]);
   });
 
   it("names a nested verifier rule by its path and compares lists by value", () => {
@@ -214,7 +224,21 @@ describe("a reviewer rules save", () => {
     const { deps, bodies } = rulesDeps({ configChanges: "pr" });
     const result = await proposeReviewer(deps, { ...REVIEWER_RULE_DEFAULTS, mode: "comment" });
     expect(result).toMatchObject({ outcome: "proposed", pr: { branch: expect.stringMatching(/^ralph-roster\/reviewer-rules-/) } });
-    expect(bodies[0]).toContain("skip lists and docs pattern are kept");
+    expect(bodies[0]).toContain("Changes only the `reviewer` rules in `.ralph/config.json`.");
+    expect(bodies[0]).not.toContain("kept");
+  });
+
+  it("keeps a project's own skip list and docs pattern through a save that changes only the mode", () => {
+    // The dashboard's whole path: the base block read through the adapter,
+    // the defaults filled under it, one rule changed, and the harness's edit.
+    const block = { maxPerDay: 20, skipAuthors: ["acme-bot"], docsPattern: "^notes/" };
+    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "fixtures", "loggd", ".ralph", "config.json"), "utf8"));
+    const config = { ...fixture, loops: [...fixture.loops, { name: "revi", role: "reviewer" }], reviewer: block };
+    const view = narrowReviewerRules(config.reviewer);
+    const rules = { ...REVIEWER_RULE_DEFAULTS, ...view, mode: "comment" as const };
+    expect(reviewerChanges(view, rules)).toEqual([{ key: "mode", from: "observe", to: "comment" }]);
+    const edited = JSON.parse(editReviewer(`${JSON.stringify(config, null, 2)}\n`, rules)).reviewer;
+    expect(edited).toMatchObject({ ...block, mode: "comment" });
   });
 });
 
