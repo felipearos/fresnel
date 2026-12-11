@@ -22,7 +22,7 @@ import {
   withLeaseStoreLockWaiting,
   writeLeaseStore,
 } from "../claims/claim-lease";
-import { formatDuration } from "../frontier/frontier-gate";
+import { formatDuration } from "../loop/gate-runner";
 import type { UnattendedLoop } from "../loop/loop-state";
 
 /* --------------------------------------------------------------------------

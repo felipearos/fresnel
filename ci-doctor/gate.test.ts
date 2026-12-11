@@ -38,7 +38,7 @@ import {
 import { jittered, throttleWaitSeconds } from "./wait-policy";
 import { finishGate, outcomeFileText, outcomeLine, runGate, runnerWaitingLine, type GateWorld } from "../loop/gate-runner";
 import type { RetryResult } from "./retry";
-import { supervisorGone, supervisorPidFrom } from "../frontier/frontier-gate";
+import { supervisorGone, supervisorPidFrom } from "../loop/gate-runner";
 import { emptyStore, failureSignature, type BuildRecord, type Case, type CiHealthStore, type Evidence } from "./store";
 import { checkIncidents, classify, mergeCases } from "./classify";
 
@@ -526,8 +526,8 @@ describe("small pieces", () => {
 
   // The doctor's gate is started by the same `run_intake_gate` pipeline as the
   // coder's, so its parent is an intermediate bash that outlives a killed
-  // supervisor. Imported from `../frontier-gate` so a future split of the two
-  // gates keeps them on one definition of liveness.
+  // supervisor. Imported from the gate runner so every gate keeps
+  // one definition of liveness (#326).
   it("asks the supervisor's pid, not its own parent, whether the supervisor is gone", async () => {
     expect(supervisorPidFrom({ RALPH_SUPERVISOR_PID: "4321" }, 99)).toBe(4321);
     expect(supervisorGone(process.pid)).toBe(false);

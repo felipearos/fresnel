@@ -68,6 +68,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
+import { controlSliceSeconds } from "../loop/gate-runner";
 import { parseCheck } from "../ci/pr-wait";
 import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
@@ -77,21 +78,19 @@ export const HOST_LEASE_VERSION = 1 as const;
 export const HELD_CONTROL_LINE = "host-lease: control command waiting — handing back to the supervisor";
 export const HELD_CONTROL_EXIT = 3;
 
-/**
+/*
  * The supervisor's control poll interval (`RALPH_CONTROL_POLL_SECONDS`), the
- * slice every wait looks at the inbox on; 15 s by default, as
- * `frontier/frontier-gate.ts` reads it. Parsed again here rather than imported from
- * there: this file runs around every model turn, and importing the gate would
- * drag the whole frontier graph in for three lines.
+ * slice every wait looks at the inbox on, is the gate runner's
+ * `controlSliceSeconds` (15 s by default). It is imported from the runner, not
+ * copied: the runner reaches only `node:fs` and the control inbox, both
+ * already loaded here, so it adds nothing to a file that runs around every
+ * model turn (#326).
  *
  * `turn-begin` caps it at 15 s where the other waits honour it as configured,
  * because this one slice is also how often the hold re-locks the shared lease
  * store. A host that raised the interval would get a coarser hand-back than it
  * has today, and an absurd value would park the loop past the hold itself.
  */
-function controlSliceSeconds(raw: string | undefined): number {
-  return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : 15;
-}
 
 export const REQUEST_RELATIVE_PATH = ".ralph/logs/host-lease-request.json";
 
