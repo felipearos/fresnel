@@ -26,8 +26,8 @@ const DECISIONS = DEMO_DECISIONS as Readonly<Record<string, unknown>>;
 /** The refused rows, each with the reason the mapping gives it. */
 const REFUSED: [string, string][] = Object.entries(DECISIONS).flatMap(([key, decision]) => (isRefusal(decision) ? [[key, decision.refuse] as [string, string]] : []));
 
-/** The rows the mapping leaves to the router's answers. */
-const ANSWERED: string[] = Object.keys(DECISIONS).filter((key) => DECISIONS[key] === FALL_THROUGH);
+/** The rows the demo answers: a handler's, or still the router's own. */
+const ANSWERED: string[] = Object.keys(DECISIONS).filter((key) => DECISIONS[key] === FALL_THROUGH || typeof DECISIONS[key] === "function");
 
 /** The query an answered read needs: the agent, folder or chat page it is about, as the shell always names one. */
 const READ_QUERY: Record<string, string> = {
@@ -64,11 +64,12 @@ describe("the demo covers the route table", () => {
     }
   });
 
-  it("holds only decisions the router acts on: a refusal or still answered by the router", () => {
-    // The router answers FALL_THROUGH and refuses the rest, so a handler would
-    // be refused with the fallback reason until its dispatch is wired.
-    const other = Object.keys(DECISIONS).filter((key) => DECISIONS[key] !== FALL_THROUGH && !isRefusal(DECISIONS[key]));
-    expect(other, "a handler decision needs the demo router to dispatch it first").toEqual([]);
+  it("holds only decisions the router acts on: a handler, a refusal or still answered by the router", () => {
+    // The router dispatches a handler, refuses a refusal and answers FALL_THROUGH itself; anything else would be refused with the fallback reason.
+    const other = Object.keys(DECISIONS).filter(
+      (key) => DECISIONS[key] !== FALL_THROUGH && !isRefusal(DECISIONS[key]) && typeof DECISIONS[key] !== "function",
+    );
+    expect(other, "every decision is a handler, a refusal or FALL_THROUGH").toEqual([]);
   });
 
   it("gives every refused row its own reason, a sentence the visitor reads", () => {

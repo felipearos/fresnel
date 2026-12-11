@@ -4,10 +4,14 @@
  * Each is fixed facts laid out beside the clock by its own module
  * (`models-pages.ts`, `settings-pages.ts`, `evals-pages.ts`,
  * `intake-pages.ts`, `doctor.ts`), and this is the one place that turns a
- * request into a call to one of them: the query each route reads, checked as
- * the live route checks it, and the status the live route answers when it is
- * wrong. The lineup editor and a loop's chat are the router's own (`lineup.ts`,
- * `chat.ts`): they take writes, and these pages do not.
+ * request into a call to one of them: one handler per route-table row, typed
+ * by that row (`DemoHandlers`, from `decisions.ts`), so a page that drifts from
+ * the live route's contract fails to compile. Each checks the query its route
+ * reads as the live route checks it, and answers the status the live route
+ * answers when it is wrong. `DEMO_DECISIONS` in `decisions.ts` names each
+ * handler as its row's decision, and the router dispatches it. The lineup
+ * editor and a loop's chat are the router's own (`lineup.ts`, `chat.ts`): they
+ * take writes, and these pages do not.
  *
  * Reads only, with one POST that reads: `POST /api/doctor` answers a
  * diagnosis, which live is a POST only because it is recorded. Every write on
@@ -15,17 +19,17 @@
  * `NotInDemo`.
  *
  * Browser-safe: it imports the page modules and the request helpers, nothing
- * of Node or Bun.
+ * of Node or Bun. It imports `decisions.ts` for types only, since that module
+ * imports this one.
  */
-import { ControlRouteError, invalid, json, LOOP_NAME_SHAPE, readBody } from "../command-requests";
+import { ControlRouteError, invalid, LOOP_NAME_SHAPE, readBody } from "../command-requests";
 import { DOCTOR_ACTIONS } from "../contracts";
 import { PROJECTIONS } from "../route-table";
+import type { DemoHandlers } from "./decisions";
 import { demoDoctor } from "./doctor";
 import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalSet, demoEvalSetCase, demoEvalSuggestions } from "./evals-pages";
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
-import type { DemoPageContext } from "./page-context";
-import { DOCTOR_REPAIR_REFUSED } from "./decisions";
 import {
   demoAddProgress,
   demoAgentGuide,
@@ -41,129 +45,96 @@ import {
   demoWorktreesCheck,
 } from "./settings-pages";
 
-export interface DemoPageRequest {
-  /** `"<METHOD> <path>"`, the row's key. */
-  key: string;
-  request: Request;
-  /** The context at the instant asked for. */
-  contextAt: (nowMs: number) => DemoPageContext;
-  now: () => number;
-  /** Every demo project's id, for the views that span the account; asked for only by the row that needs it. */
-  projectIds: () => readonly string[];
-}
-
-const refused = (status: number, error: string, message: string): Response => json({ error, message }, status);
+/** A doctor repair or Fix all: the one write on the pages this module answers. */
+export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugins, and the demo only diagnoses them.";
 
 /** A case id as the live `GET /api/evals/set/case` takes one. */
 const CASE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The page row's answer, or null for a row this module does not serve. */
-export async function answerPage(input: DemoPageRequest): Promise<Response | null> {
-  try {
-    return await answer(input);
-  } catch (error) {
-    if (error instanceof ControlRouteError) return refused(error.status, error.name, error.message);
-    throw error;
-  }
-}
 
-async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequest): Promise<Response | null> {
-  const search = new URL(request.url).searchParams;
-  const context = contextAt(now());
-  switch (key) {
-    case "GET /api/usage":
-      return json(demoUsage(context, projectIds()));
-    case "GET /api/jav":
-      return json(demoJav(context));
-    case "GET /api/settings":
-      return json(demoSettings(context));
-    case "GET /api/settings/prompts":
-      return json(demoSettingsPrompts(context));
-    case "GET /api/settings/suggestions":
-      return json(demoSettingsSuggestions(context));
-    case "GET /api/settings/gates/run":
-      return json(demoGateRun(context));
-    case "GET /api/settings/worktrees/check": {
-      const folder = search.get("folder");
-      if (folder === null || folder === "") throw invalid("'folder' is required: the folder to check");
-      return json(demoWorktreesCheck(context, folder));
+/** The page rows' handlers. */
+export const DEMO_PAGE_READS = {
+  "GET /api/usage": ({ context }) => ({ body: demoUsage(context.page(), context.projectIds()) }),
+  "GET /api/jav": ({ context }) => ({ body: demoJav(context.page()) }),
+  "GET /api/settings": ({ context }) => ({ body: demoSettings(context.page()) }),
+  "GET /api/settings/prompts": ({ context }) => ({ body: demoSettingsPrompts(context.page()) }),
+  "GET /api/settings/suggestions": ({ context }) => ({ body: demoSettingsSuggestions(context.page()) }),
+  "GET /api/settings/gates/run": ({ context }) => ({ body: demoGateRun(context.page()) }),
+  "GET /api/settings/worktrees/check": ({ context, search }) => {
+    const folder = search.get("folder");
+    if (folder === null || folder === "") throw invalid("'folder' is required: the folder to check");
+    return { body: demoWorktreesCheck(context.page(), folder) };
+  },
+  "GET /api/labels": ({ context }) => ({ body: demoLabels(context.page()) }),
+  "GET /api/agents/guide": ({ context }) => ({ body: demoAgentGuide(context.page()) }),
+  "GET /api/agents/progress": ({ context, search }) => {
+    const name = search.get("name");
+    if (name === null || name === "") throw invalid("'name' is required: name the agent");
+    if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
+    return { body: demoAddProgress(context.page(), name) };
+  },
+  "GET /api/agents/verifier": ({ context, search }) => {
+    const view = demoVerifier(context.page());
+    // `?pending=skip` is the menu's cheap read: it leaves the PR lookup out.
+    return { body: search.get("pending") === "skip" ? { ...view, pending: null } : view };
+  },
+  "GET /api/agents/sentinel": ({ context, search }) => {
+    const view = demoSentinel(context.page());
+    return { body: search.get("pending") === "skip" ? { ...view, pending: null } : view };
+  },
+  "GET /api/agents/reviewer": ({ context, search }) => {
+    const view = demoReviewer(context.page());
+    return { body: search.get("pending") === "skip" ? { ...view, pending: null } : view };
+  },
+  "GET /api/claude-accounts": ({ context }) => ({ body: demoClaudeAccounts(context.page()) }),
+  "GET /api/evals": ({ context }) => ({ body: demoEvals(context.page()) }),
+  "GET /api/evals/patches": ({ context }) => ({ body: demoEvalPatches(context.page()) }),
+  "GET /api/evals/patch": ({ context, search }) => {
+    // As the live route: each of the three names is one path segment, or the request is malformed.
+    for (const name of ["run", "case", "arm"]) {
+      const value = search.get(name);
+      if (value === null || value === "" || value.includes("/")) throw invalid(`'${name}' is required: one path segment`);
     }
-    case "GET /api/labels":
-      return json(demoLabels(context));
-    case "GET /api/agents/guide":
-      return json(demoAgentGuide(context));
-    case "GET /api/agents/progress": {
-      const name = search.get("name");
-      if (name === null || name === "") throw invalid("'name' is required: name the agent");
-      if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
-      return json(demoAddProgress(context, name));
+    // The relayed route's own projection over the patches view: a diff as text, or its 404.
+    const projected = PROJECTIONS["eval-patch"](demoEvalPatches(context.page()), { loop: "", search });
+    if (!projected.found) return { status: 404, error: projected.why ?? "no such patch" };
+    // A row that answers text: a projection with no content type is still JSON, spelled as `json()` spells it.
+    if (projected.contentType === undefined) {
+      return {
+        body: JSON.stringify(projected.body, null, 2),
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      };
     }
-    case "GET /api/agents/verifier": {
-      const view = demoVerifier(context);
-      // `?pending=skip` is the menu's cheap read: it leaves the PR lookup out.
-      return json(search.get("pending") === "skip" ? { ...view, pending: null } : view);
+    return { body: String(projected.body), headers: { "content-type": projected.contentType, "cache-control": "no-store" } };
+  },
+  "GET /api/evals/set": ({ context }) => ({ body: demoEvalSet(context.page()) }),
+  "GET /api/evals/set/case": ({ context, search }) => {
+    const caseId = search.get("id");
+    if (caseId === null || !CASE_ID.test(caseId)) throw invalid("'id' is required: a case id in lowercase kebab-case");
+    const detail = demoEvalSetCase(context.page(), caseId);
+    // A refusal carries only `error`; the live 404 also says which case, so it is thrown with its message.
+    if (detail === null) throw new ControlRouteError(404, "NoCase", `no case '${caseId}' in the test set`);
+    return { body: detail };
+  },
+  "GET /api/evals/suggestions": ({ context }) => ({ body: demoEvalSuggestions(context.page()) }),
+  "GET /api/evals/inbox": ({ context }) => ({ body: demoEvalInbox(context.page()) }),
+  "GET /api/evals/proposals": ({ context }) => ({ body: demoEvalProposals(context.page()) }),
+  "GET /api/intake": ({ context }) => ({ body: demoIntake(context.page()) }),
+  "GET /api/intake/metrics": ({ context }) => ({ body: demoIntakeMetrics(context.page()) }),
+  "GET /api/intake/session": ({ context }) => ({ body: demoIntakeSession(context.page()) }),
+  "POST /api/doctor": async ({ context }) => {
+    const body = await readBody(context.request);
+    const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+    const loop = fields.loop;
+    if (typeof loop !== "string" || loop === "") throw invalid("'loop' is required: name the loop whose plugins to diagnose");
+    const action = fields.action ?? "diagnose";
+    if (typeof action !== "string" || !(DOCTOR_ACTIONS as readonly string[]).includes(action)) {
+      throw invalid(`unknown doctor action '${String(action)}'; expected one of ${DOCTOR_ACTIONS.join(", ")}`);
     }
-    case "GET /api/agents/sentinel": {
-      const view = demoSentinel(context);
-      return json(search.get("pending") === "skip" ? { ...view, pending: null } : view);
-    }
-    case "GET /api/agents/reviewer": {
-      const view = demoReviewer(context);
-      return json(search.get("pending") === "skip" ? { ...view, pending: null } : view);
-    }
-    case "GET /api/claude-accounts":
-      return json(demoClaudeAccounts(context));
-    case "GET /api/evals":
-      return json(demoEvals(context));
-    case "GET /api/evals/patches":
-      return json(demoEvalPatches(context));
-    case "GET /api/evals/patch": {
-      // As the live route: each of the three names is one path segment, or the request is malformed.
-      for (const name of ["run", "case", "arm"]) {
-        const value = search.get(name);
-        if (value === null || value === "" || value.includes("/")) throw invalid(`'${name}' is required: one path segment`);
-      }
-      // The relayed route's own projection over the patches view: a diff as text, or its 404.
-      const projected = PROJECTIONS["eval-patch"](demoEvalPatches(context), { loop: "", search });
-      if (!projected.found) return json({ error: projected.why ?? "no such patch" }, 404);
-      if (projected.contentType === undefined) return json(projected.body);
-      return new Response(String(projected.body), { headers: { "content-type": projected.contentType, "cache-control": "no-store" } });
-    }
-    case "GET /api/evals/set":
-      return json(demoEvalSet(context));
-    case "GET /api/evals/set/case": {
-      const caseId = search.get("id");
-      if (caseId === null || !CASE_ID.test(caseId)) throw invalid("'id' is required: a case id in lowercase kebab-case");
-      const detail = demoEvalSetCase(context, caseId);
-      return detail === null ? refused(404, "NoCase", `no case '${caseId}' in the test set`) : json(detail);
-    }
-    case "GET /api/evals/suggestions":
-      return json(demoEvalSuggestions(context));
-    case "GET /api/evals/inbox":
-      return json(demoEvalInbox(context));
-    case "GET /api/evals/proposals":
-      return json(demoEvalProposals(context));
-    case "GET /api/intake":
-      return json(demoIntake(context));
-    case "GET /api/intake/metrics":
-      return json(demoIntakeMetrics(context));
-    case "GET /api/intake/session":
-      return json(demoIntakeSession(context));
-    case "POST /api/doctor": {
-      const body = await readBody(request);
-      const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-      const loop = fields.loop;
-      if (typeof loop !== "string" || loop === "") throw invalid("'loop' is required: name the loop whose plugins to diagnose");
-      const action = fields.action ?? "diagnose";
-      if (typeof action !== "string" || !(DOCTOR_ACTIONS as readonly string[]).includes(action)) {
-        throw invalid(`unknown doctor action '${String(action)}'; expected one of ${DOCTOR_ACTIONS.join(", ")}`);
-      }
-      // A repair or Fix all would have to change the project: refused, as every write on these pages is.
-      if (action !== "diagnose") return json({ error: "NotInDemo", message: DOCTOR_REPAIR_REFUSED }, 501);
-      if (!context.roster.some((entry) => entry.name === loop)) return json({ error: `no loop '${loop}'` }, 404);
-      return json(demoDoctor(context, loop));
-    }
-  }
-  // Not a page row: the router answers or refuses it.
-  return null;
-}
+    // A repair or Fix all would have to change the project: refused, as every write on these pages is.
+    if (action !== "diagnose") throw new ControlRouteError(501, "NotInDemo", DOCTOR_REPAIR_REFUSED);
+    const page = context.page();
+    if (!page.roster.some((entry) => entry.name === loop)) return { status: 404, error: `no loop '${loop}'` };
+    return { body: demoDoctor(page, loop) };
+  },
+} satisfies DemoHandlers;
