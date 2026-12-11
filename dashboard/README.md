@@ -2816,19 +2816,29 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   of the built-in rule, on every read after the first), `afterSave` (on a
   landed save, against the newest read rather than the one at Send, in
   place of waiting for the next read), and `keepsOutcome` (the notice stays
-  through edits, a reset and a cancelled send until `dismiss()`). The
+  through edits, a reset and a cancelled send until `dismiss()`). A form may
+  also bring a `kept` draft (#333): asked once, by the seeding read, and used
+  in place of the read's form only when the form it was edited over equals
+  that read's; otherwise it is dropped. `save()` resolves to whether the save
+  landed. The
   always-follow field is optional. The session is given the send (the command
   module's, which never throws), the refresh and the clock, so it is pure and
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
   reviewer (#328), sentinel and verifier (#329) rules forms, the host time
   zone form (#331) and the difficulty routing form (#330, `javFields`) run on
-  it, each through its form model's `*Fields`; the other forms follow under
-  #327. The sentinel and verifier sheets show the connect panel instead of the
-  form when the project has no rules block, and report no unsaved changes
-  while they do. A form with no always-follow field (the time zone, and the
-  routing, whose switch is saved with the draft) omits `follows`, so an edited
-  draft keeps every field through a read.
+  it, each through its form model's `*Fields`, and so does the lineup editor
+  (#333), whose `kept` draft comes from `ui/lineup-drafts.ts` (edits kept
+  across visits to the sheet), whose `rebase` (`ui/lineup-form-model.ts`)
+  takes a newer read's value for every top-level block the draft did not
+  edit, so a save never undoes another writer's change to a block it did not
+  touch, and whose preview reads its answer through the session's
+  `settleAnswer` only; the other forms follow under #327. The sentinel and
+  verifier sheets show the connect panel instead of the form when the project
+  has no rules block, and report no unsaved changes while they do. A form with
+  no always-follow field (the time zone, and the routing, whose switch is
+  saved with the draft) omits `follows`, so an edited draft keeps every field
+  through a read.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not. The project settings

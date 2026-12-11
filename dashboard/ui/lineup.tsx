@@ -18,7 +18,7 @@
  * `default`, complete, before a stage in it is changed, so a partial block
  * can never be written.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, CircleCheck, Loader2, Plus, RefreshCw, RotateCcw, RotateCw, TriangleAlert, X } from "lucide-react";
 
 import {
@@ -28,6 +28,7 @@ import {
   type LineupIssue,
   type LineupPreview,
   type LineupRead,
+  type LineupSave,
   type RunnerCatalogView,
   type RuntimeSchema,
   type Shadow,
@@ -52,9 +53,12 @@ import { changedCount, changedFields, effortName, harnessVersion, stageGroups, t
 import { groupModels, modelName } from "./model-groups";
 import { isRemote } from "./api";
 import { CommandNotice, LocalOnlyNote, send, useCommand, useCommandAvailability } from "./command";
-import { noticeText, type CommandError } from "./command-model";
+import { noticeText } from "./command-model";
+import { useFormDraft } from "./form-draft";
+import { settleAnswer, type FormFields } from "./form-draft-session";
 import { useLineup, useLineupCatalog, useTimeFormat } from "./use-reads";
 import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
+import { rebaseLineupDraft } from "./lineup-form-model";
 import { LineupLoading } from "./split-loading";
 import { ReviewersSection } from "./lineup-reviewers";
 import { changedPanels, isReviewersProblem, withReviewers, type ReviewerEntry } from "./lineup-reviewers-model";
@@ -347,12 +351,52 @@ function fallbackChoicesFor(
 
 /* -------------------------------------------------------------- component */
 
-type SaveState =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  /** `orchestrator`: the save changed a stage that only applies from the loop's next start. */
-  | { kind: "saved"; at: Date; count: number; orchestrator: boolean }
-  | { kind: "failed"; error: CommandError };
+/** What `/api/lineup/save` is sent. */
+interface LineupBody {
+  loop: string;
+  role?: string;
+  config: JsonObject;
+}
+
+/** A resolver answer the editor can read: an object with a boolean `valid`. */
+const resolverAnswer = <T,>(value: unknown): T | null =>
+  isObject(value) && typeof value.valid === "boolean" ? (value as unknown as T) : null;
+
+/**
+ * The lineup's fields for the form draft session (#333). `who` is read at
+ * call time: the session is built once per mount, and a changed loop or role
+ * prop must still reach the body and the kept-draft key.
+ */
+function lineupFields(who: { current: { loop: string; role?: string } }): FormFields<LineupRead, JsonObject, LineupBody, LineupSave> {
+  return {
+    fromView: (view) => clone(view.config),
+    changedCount: (a, b) => (JSON.stringify(a) === JSON.stringify(b) ? 0 : 1),
+    // Validity comes from the preview: Save is disabled while it says the draft is invalid.
+    problems: () => [],
+    body: (form) => ({ loop: who.current.loop, role: who.current.role, config: form }),
+    notSaved: () => ({ tone: "bad", text: "Not saved: the lineup could not be sent." }),
+    answer: (value) => resolverAnswer<LineupSave>(value),
+    settle: (answer) => ({
+      landed: answer.valid,
+      notice: answer.valid
+        ? { tone: "good", text: "Saved." }
+        : { tone: "bad", text: answer.problems.length > 0 ? answer.problems.join("\n") : "The resolver refused this lineup." },
+    }),
+    // A newer read of the file (another writer's save, the re-read after any save) reaches every block the draft did not edit.
+    rebase: (draft, from, to) => rebaseLineupDraft(draft, from.config, to.config),
+    // A draft kept from an earlier visit to the sheet, over the file it was edited from.
+    kept: () => {
+      const kept = lineupDraft(lineupDraftKey(who.current.loop));
+      if (kept === undefined) return null;
+      try {
+        const from: unknown = JSON.parse(kept.base);
+        return isObject(from) ? { draft: clone(kept.config), from } : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
 
 /** The DOM id of a stage's row, so the save bar's problem link can scroll to it. */
 const rowId = (stage: string) => `lineup-stage-${stage.replace(/\./g, "-")}`;
@@ -391,31 +435,26 @@ export function LineupEditor({
   const read = lineup.read.state === "loading" ? null : lineup.read.data;
   // Only a read that never landed replaces the editor: a failed re-read after a save keeps the form.
   const loadError = lineup.read.state === "error" && lineup.read.data === null ? lineup.read.message : null;
-  const [draft, setDraft] = useState<JsonObject | null>(null);
   const [preview, setPreview] = useState<LineupPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
   // Discard asks first, as the dashboard's other destructive buttons do: the first click arms it.
   const [discardArmed, setDiscardArmed] = useState(false);
   const previewRoute = useCommandAvailability("/api/lineup/preview");
   const saving = useCommand("/api/lineup/save");
   const draftKey = lineupDraftKey(loop);
-
-  // Seeded per snapshot, not per render: an operator's edits survive until a
-  // new read lands (the first one, or the re-read after a save). A draft kept
-  // from an earlier visit to this sheet is picked up again, but only over the
-  // file it was made from.
-  useEffect(() => {
-    if (!read) return;
-    const kept = lineupDraft(draftKey);
-    if (kept !== undefined && kept.base === JSON.stringify(read.config)) {
-      setDraft(clone(kept.config));
-    } else {
-      keepLineupDraft(draftKey, null);
-      setDraft(clone(read.config));
-    }
-    setPreview(null);
-  }, [read, draftKey]);
+  const who = useRef({ loop, role });
+  who.current = { loop, role };
+  // The form draft session (#333) seeds the draft from the first read (or a
+  // kept draft over that same file), keeps edits through later reads, and
+  // settles a save into the one outcome the bar shows.
+  const [fields] = useState(() => lineupFields(who));
+  const { state, session } = useFormDraft(fields, lineup.read, saving, lineup.reload);
+  const draft = state.draft;
+  const busy = state.busy === "save";
+  // What the last save sent, for its "Saved N changes" line; read only while its outcome stands.
+  const [lastSave, setLastSave] = useState<{ count: number; orchestrator: boolean; landed: boolean } | null>(null);
+  // Each preview request's number: an answer that is not the newest one's is dropped.
+  const previewSeq = useRef(0);
 
   // Asking the harnesses is local only; the remote page shows the lineup as read.
   const catalogState: "loading" | "ready" | "failed" = isRemote()
@@ -440,13 +479,12 @@ export function LineupEditor({
     else setFresh(true);
   };
 
-  const dirty = useMemo(
-    () => read !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(read.config),
-    [read, draft],
-  );
+  const dirty = state.dirty > 0;
 
   // Every edit is judged by the resolver before a save is offered.
   useEffect(() => {
+    // Any answer still on its way is for an older draft now.
+    const request = ++previewSeq.current;
     // The resolver runs on the machine only: where the route is not offered the
     // page cannot judge an edit, or save one.
     if (!read || !draft || !dirty || previewRoute.disabled) {
@@ -454,21 +492,31 @@ export function LineupEditor({
       setPreviewing(false);
       return;
     }
-    // One controller per preview: an edit that supersedes it aborts it, so a
-    // stale answer can never land over a newer draft's.
+    // One controller per preview: an edit that supersedes it aborts it.
     const controller = new AbortController();
     setPreviewing(true);
     const timer = setTimeout(async () => {
       const result = await send<LineupPreview>("/api/lineup/preview", { loop, role, config: draft }, { signal: controller.signal });
-      if (controller.signal.aborted || (!result.ok && result.error.kind === "Aborted")) return;
-      if (result.ok && result.value !== null) {
-        setPreview(result.value);
-      } else {
-        const problems = result.ok
-          ? ["the resolver answered nothing"]
-          : result.error.problems !== undefined && result.error.problems.length > 0
-            ? result.error.problems
-            : [result.error.message === "" ? noticeText(result.error) : result.error.message];
+      if (request !== previewSeq.current) return;
+      // A preview is not a save: the session's settle step only reads the answer.
+      const answered: { preview: LineupPreview | null } = { preview: null };
+      const settled = settleAnswer(
+        result,
+        "previewed",
+        (value) => resolverAnswer<LineupPreview>(value),
+        (answer) => {
+          answered.preview = answer;
+          return { landed: true, notice: { tone: "good", text: "Previewed." } };
+        },
+        Date.now(),
+      );
+      // A cancelled preview shows nothing.
+      if (settled.outcome === null) return;
+      if (settled.outcome.kind === "notice" && answered.preview !== null) {
+        setPreview(answered.preview);
+      } else if (settled.outcome.kind === "refused") {
+        const { error } = settled.outcome;
+        const problems = error.problems !== undefined && error.problems.length > 0 ? error.problems : [noticeText(error)];
         // A refusal the route could not tie to a stage is shown whole, under the table.
         const issues = problems.map(unplacedIssue);
         setPreview({ root: read.root, project: read.project, loop, valid: false, problems, issues, resolved: null, schema: read.schema, shadows: [] });
@@ -479,7 +527,7 @@ export function LineupEditor({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [draft, dirty, loop, read, previewRoute.disabled]);
+  }, [draft, dirty, loop, role, read, previewRoute.disabled]);
 
   // Counted per cell, the way the table marks them, so the bar, the blue cells
   // and the Models button's badge agree.
@@ -521,8 +569,8 @@ export function LineupEditor({
   }, [read, draft, dirty, changeCount, draftKey]);
 
   const change = (stage: string, edit: StageChange) => {
+    const draft = session.snapshot().draft;
     if (!read || !draft) return;
-    setSave({ kind: "idle" });
     setDiscardArmed(false);
     // Seeded only from the resolver's own default, never from an environment
     // one-off, which belongs to this run and not in the file.
@@ -537,13 +585,13 @@ export function LineupEditor({
       const saved = stageValues(read.config, loop, name, read.resolved.stages[name], read.schema);
       return changedCount(stageChanges(next, saved, loop, name, live[name], read.schema)) === 0;
     });
-    setDraft(unchanged ? clone(read.config) : next);
+    session.edit(unchanged ? clone(read.config) : next);
   };
 
   /** Set or remove (`null`) one block's `reviewers` panel. */
   const changeReviewers = (blockKey: string, entries: ReviewerEntry[] | null) => {
+    const draft = session.snapshot().draft;
     if (!read || !draft) return;
-    setSave({ kind: "idle" });
     setDiscardArmed(false);
     let next = withReviewers(draft, blockKey, entries, read.schema.stages);
     // Removing the panel of a loop whose block only the panel's add created
@@ -560,37 +608,33 @@ export function LineupEditor({
         delete next[loop];
       }
     }
-    setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
+    session.edit(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
   };
 
   /** Drop this loop's own block, so it runs the project's shared lineup again once saved. */
   const backToShared = () => {
+    const draft = session.snapshot().draft;
     if (!read || !draft) return;
-    setSave({ kind: "idle" });
     setDiscardArmed(false);
     const next = clone(draft);
     delete next[loop];
-    setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
+    session.edit(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
   };
 
   /** `restart`: ask to restart the loop once the save lands ("Save & restart"). */
   const commit = async (restart = false) => {
-    if (!draft || !read) return;
-    setSave({ kind: "saving" });
+    if (!draft || !read || busy) return;
     setDiscardArmed(false);
     const orchestrator = orchestratorChanged;
     const count = changeCount;
     const submitted = JSON.stringify(draft);
-    const result = await saving.send({ loop, role, config: draft });
-    if (!result.ok) {
-      setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "failed", error: result.error });
-      return;
-    }
+    setLastSave(null);
+    const landed = await session.save();
+    setLastSave({ count, orchestrator, landed });
+    if (!landed) return;
     // Only the draft this save sent is now on disk: an edit made while it was
     // in flight (and kept by closing the sheet) is newer, and stays.
     if (JSON.stringify(lineupDraft(draftKey)?.config) === submitted) keepLineupDraft(draftKey, null);
-    setSave({ kind: "saved", at: new Date(), count, orchestrator });
-    lineup.reload();
     if (orchestrator) onOrchestratorSaved?.();
     if (orchestrator && restart) onRestart?.();
   };
@@ -602,10 +646,17 @@ export function LineupEditor({
       return;
     }
     setDiscardArmed(false);
+    session.reset();
     keepLineupDraft(draftKey, null);
-    setDraft(clone(read.config));
-    setSave({ kind: "idle" });
   };
+
+  // The last save's answer: a landed one is the "Saved" line, any other the "Not saved" panel.
+  const outcome = state.outcome;
+  // The tone says whether the answer landed; `lastSave`, set once the save resolves, carries the count and the orchestrator flag.
+  const saved = outcome !== null && outcome.kind === "notice" && outcome.notice.tone === "good" && lastSave !== null && lastSave.landed
+    ? { at: new Date(outcome.at), count: lastSave.count, orchestrator: lastSave.orchestrator }
+    : null;
+  const failed = outcome !== null && (outcome.kind === "refused" || outcome.notice.tone === "bad") ? outcome : null;
 
   if (loadError) {
     return (
@@ -780,10 +831,10 @@ export function LineupEditor({
           </BadPanel>
         )}
 
-        {save.kind === "failed" && (
+        {failed !== null && (
           <BadPanel title="Not saved">
             <div className="whitespace-pre-wrap">
-              <CommandNotice error={save.error} />
+              {failed.kind === "refused" ? <CommandNotice error={failed.error} /> : failed.notice.text}
             </div>
           </BadPanel>
         )}
@@ -825,19 +876,19 @@ export function LineupEditor({
                     </span>
                   )}
                 </>
-              ) : save.kind === "saved" ? (
+              ) : saved !== null ? (
                 <span className="inline-flex items-center gap-1.5 text-status-good">
                   <CircleCheck aria-hidden className="size-3.5" />
-                  Saved {save.count === 1 ? "1 change" : `${save.count} changes`} at{" "}
-                  {tf.time(save.at)}
+                  Saved {saved.count === 1 ? "1 change" : `${saved.count} changes`} at{" "}
+                  {tf.time(saved.at)}
                 </span>
               ) : (
                 <span className="text-muted-foreground">No unsaved changes</span>
               )}
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {!dirty && save.kind === "saved"
-                ? save.orchestrator
+              {!dirty && saved !== null
+                ? saved.orchestrator
                   ? onRestart
                     ? "The orchestrator change needs a restart to apply."
                     : "The orchestrator picks it up when the loop next starts."
@@ -852,7 +903,7 @@ export function LineupEditor({
             <LocalOnlyNote route="/api/lineup/save" className="mt-0.5 block" />
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            {!dirty && save.kind === "saved" && save.orchestrator && onRestart ? (
+            {!dirty && saved !== null && saved.orchestrator && onRestart ? (
               <Button size="sm" onClick={onRestart}>
                 <RotateCw />
                 Restart loop
@@ -871,42 +922,42 @@ export function LineupEditor({
               </>
             ) : (
               <>
-                <Button size="sm" variant="ghost" disabled={!dirty || save.kind === "saving"} onClick={reset}>
+                <Button size="sm" variant="ghost" disabled={!dirty || busy} onClick={reset}>
                   <RotateCcw />
                   Discard
                 </Button>
                 {/* An orchestrator change only applies from the next start: offer both. */}
                 {dirty && orchestratorChanged && onRestart ? (
                   <>
-                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || save.kind === "saving" || saving.disabled}>
+                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || busy || saving.disabled}>
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
+                        disabled={!valid || previewing || busy || saving.disabled}
                         onClick={() => void commit()}
                       >
                         Save for next start
                       </Button>
                     </DisabledTip>
-                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || save.kind === "saving" || saving.disabled}>
+                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || busy || saving.disabled}>
                       <Button
                         size="sm"
-                        disabled={!valid || previewing || save.kind === "saving" || saving.disabled}
+                        disabled={!valid || previewing || busy || saving.disabled}
                         onClick={() => void commit(true)}
                       >
                         <RotateCw />
-                        {save.kind === "saving" ? "Saving…" : "Save & restart now"}
+                        {busy ? "Saving…" : "Save & restart now"}
                       </Button>
                     </DisabledTip>
                   </>
                 ) : (
-                  <DisabledTip why={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)} disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}>
+                  <DisabledTip why={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)} disabled={!dirty || !valid || previewing || busy || saving.disabled}>
                     <Button
                       size="sm"
-                      disabled={!dirty || !valid || previewing || save.kind === "saving" || saving.disabled}
+                      disabled={!dirty || !valid || previewing || busy || saving.disabled}
                       onClick={() => void commit()}
                     >
-                      {save.kind === "saving" ? "Saving…" : "Save lineup"}
+                      {busy ? "Saving…" : "Save lineup"}
                     </Button>
                   </DisabledTip>
                 )}

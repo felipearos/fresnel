@@ -49,6 +49,14 @@ export interface FormFields<View, Form, Body, Answer> {
   afterSave?(current: Form, submitted: Form, latest: View): Form;
   /** The notice stays until dismissed: an edit, a reset or a cancelled send leaves it. */
   keepsOutcome?: boolean;
+  /**
+   * A draft kept from an earlier visit to the form, asked once when the first
+   * read seeds the draft: `draft` is used in place of the read's form only when
+   * `from` (the form of the read it was edited over) equals that read's form
+   * (`changedCount(from, fromView(view)) === 0`); otherwise it is dropped and the
+   * draft is seeded from the read. Null/omitted = no kept draft.
+   */
+  kept?(): { draft: Form; from: Form } | null;
 }
 
 export type Outcome =
@@ -89,7 +97,8 @@ export interface FormDraftSession<View, Form, Body, Answer> {
   readFailed(): void;
   edit(form: Form): void;
   reset(): void;
-  save(): Promise<void>;
+  /** True only when the save landed (the settle said so); every early return and unlanded send is false. */
+  save(): Promise<boolean>;
   sendOther(verb: string, body: Body, settle?: (answer: Answer) => { landed: boolean; notice: SaveNotice }): Promise<void>;
   /** Show a notice for a send refused before sending (e.g. the switch's "Not switched: …"). */
   refused(verb: string, notice: SaveNotice): void;
@@ -207,7 +216,11 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       const justSaved = followDraft !== null && draft !== null && fields.changedCount(draft, followDraft) === 0;
       const sameRead = base !== null && fields.changedCount(next, base) === 0;
       const follow = draft === null || justSaved || (!sameRead && base !== null && fields.changedCount(draft, base) === 0);
-      if (follow || draft === null) draft = next;
+      // A kept draft comes back only over the file it was edited from: over any
+      // other read its edits would silently undo changes made since (#333).
+      const keptDraft = draft === null && fields.kept !== undefined ? fields.kept() : null;
+      if (keptDraft !== null && fields.changedCount(keptDraft.from, next) === 0) draft = keptDraft.draft;
+      else if (follow || draft === null) draft = next;
       else if (fields.follows !== undefined) {
         const kept: Form = { ...draft };
         kept[fields.follows] = next[fields.follows];
@@ -236,12 +249,12 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       changed();
     },
     async save() {
-      if (busy !== null || draft === null || view === null) return;
+      if (busy !== null || draft === null || view === null) return false;
       const body = fields.problems(draft, view).length > 0 ? null : fields.body(draft, view);
       if (body === null) {
         outcome = { kind: "notice", verb: "saved", notice: fields.notSaved(draft, view), at: deps.now() };
         changed();
-        return;
+        return false;
       }
       const submitted = draft;
       const landed = await send("saved", "save", body, fields.settle);
@@ -254,6 +267,7 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       changed();
       // Whatever the answer, the read may be stale: a refused or cancelled save can still have landed upstream.
       deps.refresh();
+      return landed;
     },
     async sendOther(verb, body, settle) {
       if (busy !== null) return;
