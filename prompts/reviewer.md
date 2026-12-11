@@ -13,8 +13,8 @@ it over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_PR` and
 `$RALPH_INTAKE_CASE` in a sentence, for example
 `reviewer pr #3620 @ 4f1c… — Fix the export dialog`. A supervisor started
 before the fields existed hands over only that sentence; `reviewer/review.ts`
-reads the variables first and the sentence when they are absent, so you pass
-it neither.
+reads the variables first and the sentence when they are absent, so you never
+pass it the pull request or the head yourself.
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under

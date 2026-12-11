@@ -5,7 +5,9 @@
  * session, a session that ended without a draft, and the post itself —
  * observe mode writes nothing to GitHub or the tracker, comment mode posts
  * one body-only COMMENT review (no thread for a merge to wait on), files each
- * fresh P1 as one ticket, and never a finding twice (#347).
+ * fresh P1 as one ticket, and never a finding twice (#347). The gate CLI
+ * suite runs the real gate once against a fake `gh` and reads its outcome
+ * file (#317).
  */
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -505,7 +507,7 @@ describe("the gate CLI (#317)", () => {
     let err = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
-    const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
     return { code, out, err };
   }
 
@@ -516,6 +518,8 @@ describe("the gate CLI (#317)", () => {
     const run = await once(root, {
       PATH: `${fakeGhBin()}:${process.env.PATH ?? ""}`,
       HOME: process.env.HOME ?? root,
+      // The suite's scratch config home, so the gate never reads the operator's ~/.config/ralph.
+      ...(process.env.XDG_CONFIG_HOME === undefined ? {} : { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME }),
       RALPH_PROJECT: root,
       RALPH_LOOP_NAME: "revi",
       RALPH_RUN_ID: "run-cli",
