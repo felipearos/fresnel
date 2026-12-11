@@ -7,16 +7,19 @@
  * `clerk/gate-poll.test.ts`'s, against a fake Slack in-process: no process
  * here ever reaches Slack.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { hasPendingCommand, readInbox, writeInboxCommand } from "../loop/control-inbox";
+import { hasPendingCommand, readInbox } from "../loop/control-inbox";
 import { commandFromInbox } from "../loop/controls";
+import { finishGate, runGate, type GateWorld } from "../loop/gate-runner";
+import { CLERK_DEFAULTS } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { CONTROL_PENDING_LINE, verdictLine, waitingLine } from "./gate";
+import { APP_LABELS, SITE } from "./fakes";
+import { CONTROL_PENDING_LINE, clerkGate, verdictLine, waitingLine, type PollDeps } from "./gate";
 
 subprocessSuite("runs clerk/gate.ts through bun");
 
@@ -35,6 +38,9 @@ function intakeProject(): string {
   cpSync(FIXTURE, join(root, ".ralph"), { recursive: true });
   return root;
 }
+
+/** The remedy line a refusal for a missing Slack token prints. */
+const REMEDY = /^clerk-gate: stopping the loop — the gate was handed no RALPH_CLERK_SLACK_TOKEN; store the clerk's Slack bot token/;
 
 const gateEnv = (project: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
@@ -121,59 +127,109 @@ describe("the gate as a process", () => {
     expect(run.stderr).toContain("no 'clerk' block");
   });
 
-  it("stops when its supervisor is gone, rather than polling for nobody", () => {
-    const dead = spawnSync("true");
+  it("ends a refusal whose stop was queued on the control hand-back, with no waiting line", () => {
     const project = intakeProject();
+    const outcomeFile = join(project, "gate-outcome");
     const run = spawnSync(BUN, [GATE, "3600"], {
       cwd: project,
       encoding: "utf8",
-      env: gateEnv(project, { RALPH_SUPERVISOR_PID: String(dead.pid), RALPH_CONTROL_POLL_SECONDS: "1" }),
+      env: gateEnv(project, {
+        RALPH_CLERK_SLACK_TOKEN: "",
+        RALPH_SUPERVISOR_PID: String(process.pid),
+        RALPH_CONTROL_POLL_SECONDS: "1",
+        RALPH_GATE_OUTCOME_FILE: outcomeFile,
+      }),
+      // A safety net only: the refusal answers on the first poll, with no wait.
       timeout: 20_000,
     });
     expect(run.status).toBe(0);
     const lines = run.stdout.trim().split("\n");
-    expect(lines[0]).toMatch(/^clerk-gate: .* — waiting 3600s \(poll 1, idle 0s\)$/);
-    expect(lines.at(-1)).toBe(`clerk-gate: supervisor ${dead.pid} is gone — stopping.`);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(REMEDY);
+    expect(lines[1]).toBe(CONTROL_PENDING_LINE);
+    expect(run.stdout).not.toContain("— waiting");
+    const inbox = readInbox(project);
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0]!.kind === "command" && inbox[0]!.value).toMatchObject({ command: "stop", loop: "clara", stop: "blocked", via: "clerk-gate" });
+    expect(readFileSync(outcomeFile, "utf8").split("\n")).toContain("outcome=control");
+  });
+});
+
+describe("a refusal on the gate runner, in process", () => {
+  const NOT_QUEUED = "clerk-gate: the stop could not be written to the inbox — failing so the supervisor stops";
+  /** Deps with no Slack token: the poll refuses before it reads the store or anything else. */
+  function refusedDeps(queued: boolean): PollDeps {
+    const dir = mkdtempSync(join(tmpdir(), "ralph-clerk-refusal-"));
+    roots.push(dir);
+    return {
+      rules: { ...CLERK_DEFAULTS, appLabels: APP_LABELS, channel: "C0TESTCHAN1", canvas: null, shadowCanvas: null, operator: null, jira: { site: SITE, project: "OA" } },
+      now: () => Date.parse("2026-10-20T10:00:00Z"),
+      slack: null,
+      jira: null,
+      storePath: join(dir, "clara.json"),
+      readPlan: () => undefined,
+      secret: "",
+      alert: () => {},
+      journal: () => {},
+      intervalSeconds: 300,
+      notify: () => {},
+      stop: () => queued,
+    };
+  }
+
+  /** A world with nothing waiting and a supervisor alive, collecting what the gate prints. */
+  function world(): { world: GateWorld; out: string[]; err: string[] } {
+    const out: string[] = [];
+    const err: string[] = [];
+    return {
+      out,
+      err,
+      world: {
+        now: () => new Date("2026-10-20T10:00:00Z"),
+        nap: async () => {},
+        controlPending: () => false,
+        supervisorGone: () => false,
+        env: {},
+        ppid: 1,
+        out: (line) => out.push(line),
+        err: (line) => err.push(line),
+      },
+    };
+  }
+
+  async function run(queued: boolean, argv: string[]) {
+    const w = world();
+    const gate = clerkGate(refusedDeps(queued));
+    const outcome = await runGate(gate, argv, w.world);
+    const code = finishGate(gate.name, outcome, w.world);
+    return { outcome, code, out: w.out, err: w.err };
+  }
+
+  it("exits broken when the stop could not be queued, rather than handing back to an empty checkpoint", async () => {
+    const r = await run(false, ["300"]);
+    expect(r.code).toBe(2);
+    expect(r.out).toHaveLength(1);
+    expect(r.out[0]).toMatch(REMEDY);
+    expect(r.err).toEqual([NOT_QUEUED]);
+    expect([...r.out, ...r.err].some((line) => line.includes("control command waiting"))).toBe(false);
   });
 
-  it("hands back to the supervisor when an operator command is waiting", async () => {
-    const project = intakeProject();
-    const child = spawn(BUN, [GATE, "3600"], {
-      cwd: project,
-      env: gateEnv(project, { RALPH_SUPERVISOR_PID: String(process.pid), RALPH_CONTROL_POLL_SECONDS: "1" }),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    child.stdout.setEncoding("utf8");
-    const waiting = new Promise<void>((resolve) => {
-      child.stdout.on("data", (chunk: string) => {
-        out += chunk;
-        if (out.includes("waiting 3600s")) resolve();
-      });
-    });
-    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
-    try {
-      // Raced against the exit, so a gate that dies before it waits fails here
-      // rather than at the suite's timeout.
-      await Promise.race([
-        waiting,
-        exited.then((code) => {
-          throw new Error(`the gate exited ${code} before it waited: ${out}`);
-        }),
-      ]);
-      writeInboxCommand(project, {
-        version: 1,
-        id: "stop-clara-1",
-        command: "stop",
-        loop: "clara",
-        why: "operator",
-        stop: "blocked",
-        issuedAt: new Date().toISOString(),
-      });
-      expect(await exited).toBe(0);
-    } finally {
-      child.kill("SIGKILL");
+  it("hands back to the control checkpoint when the stop was queued", async () => {
+    const r = await run(true, ["300"]);
+    expect(r.outcome).toEqual({ kind: "control" });
+    expect(r.code).toBe(0);
+    expect(r.out[0]).toMatch(REMEDY);
+    expect(r.out.at(-1)).toBe(CONTROL_PENDING_LINE);
+    expect(r.err).toEqual([]);
+  });
+
+  it("is broken in a single ask, queued or not: the remedy first, and nothing to do last", async () => {
+    for (const queued of [true, false]) {
+      const r = await run(queued, ["300", "--once"]);
+      expect(r.code, String(queued)).toBe(2);
+      expect(r.out[0]).toMatch(REMEDY);
+      expect(r.err).toHaveLength(1);
+      expect(r.err[0]).toMatch(/^clerk-gate: nothing to do — the gate was handed no RALPH_CLERK_SLACK_TOKEN/);
     }
-    expect(out.trim().split("\n").at(-1)).toBe(CONTROL_PENDING_LINE);
   });
 });

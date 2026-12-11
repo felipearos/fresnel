@@ -14,7 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { CLERK_DEFAULTS, type ClerkRules } from "../loop/project-config";
 import { BOT, INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack, type FakeSlack, APP_LABELS } from "./fakes";
-import { backoffSeconds, noCache, poll, runOnce, type Cached, type Denial, type PollDeps } from "./gate";
+import { backoffSeconds, clerkGate, noCache, poll, runOnce, type Cached, type Denial, type PollDeps } from "./gate";
 import { jiraClient } from "./jira";
 import { msTs, slackClient, tsMs } from "./slack";
 import { WATCH_DAYS } from "./threads";
@@ -92,6 +92,14 @@ describe("handing over settled reports", () => {
     const batch = batchOf(r)!;
     expect(batch.reports).toHaveLength(1);
     expect(batch.reports[0]).toMatchObject({ author: "U0ANA", messages: [{ text: "No puedo exportar el reporte de checklists", reply: false }] });
+  });
+
+  it("describes a settled batch to the supervisor as fields: a report batch", async () => {
+    const r = await rig();
+    r.slack.post({ ts: after(T0, 1), user: "U0ANA", text: "No puedo exportar el reporte de checklists" });
+    const answer = await clerkGate(r.deps(12)).poll({ once: true, poll: 1, intervalSeconds: 300 });
+    expect(answer).toMatchObject({ kind: "work", fields: { intake: { kind: "report-batch" } } });
+    expect(answer.kind === "work" && answer.case).toMatch(/^1 settled report in C0TESTCHAN1 \(batch-/);
   });
 
   it("does nothing for a report still being written", async () => {
