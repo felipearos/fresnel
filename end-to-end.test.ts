@@ -3638,8 +3638,9 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
 
 /**
  * #316: a gate on the real runner (`loop/gate-runner.ts`), asked by the real
- * supervisor, reports its outcome through the outcome file, and each half of
- * the pair still works with a partner from before the file existed. The gate
+ * supervisor, reports its outcome through the outcome file, which since #325
+ * is the only verdict the supervisor reads: a gate that writes none is a
+ * broken gate, not a line to parse. The gate
  * is a stand-in script, built on the runner exactly as the reviewer's gate is,
  * so its poll can answer work without a network; the fixture's fake `bun`
  * runs it for real in place of the coder's gate (`FAKE_GATE_SCRIPT`).
@@ -3737,28 +3738,40 @@ describe("a gate on the runner, read by the supervisor through its outcome file"
     expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
   });
 
-  it("completes an iteration when a gate writes nothing under a supervisor that asks", () => {
+  it("completes an iteration on the fake gate's default answer, which is an outcome file as well as a line", () => {
     const work = scratchWorktree();
     const run = runSupervisor(work, ["1"], { RALPH_WAIT_FOR_WORK: "1" });
     expect(run.status, run.stdout + run.stderr).toBe(0);
     expect(run.argv).toContain("gate outcome-file=set");
-    expect(supervisorLog(work, run.supervisorLogs)).toContain("gate outcome: read from the gate's last line");
+    expect(supervisorLog(work, run.supervisorLogs)).toContain("gate outcome: read from the outcome file (work)");
     expect(run.argv).toContain("claude case=frontier ticket #1");
     expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
   });
 
-  it("completes an iteration when a gate on the runner serves a supervisor that does not ask", () => {
+  // #325: the supervisor no longer reads a gate's lines. A gate that prints
+  // only lines (here a real gate on the runner, kept from writing its file as
+  // a supervisor from before #316 would have it) reaches no verdict: the loop
+  // retries, then stops with the broken-gate record, and spends no session.
+  it("retries, then stops as a broken gate, when a gate prints only lines", () => {
     const work = scratchWorktree();
     const run = runSupervisor(work, ["1"], {
       RALPH_WAIT_FOR_WORK: "1",
+      RALPH_GATE_RETRY_MAX: "2",
+      RALPH_GATE_RETRY_SECONDS: "1",
+      RALPH_GATE_RETRY_MAX_SECONDS: "1",
       FAKE_GATE_SCRIPT: runnerGate(),
       FAKE_GATE_SCRIPT_NO_OUTCOME: "1",
     });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
-    // No path, no file: the case is read off the gate's last line, as before #316.
-    expect(supervisorLog(work, run.supervisorLogs)).toContain("gate outcome: read from the gate's last line");
-    expect(run.argv).toContain(`claude case=${CASE}`);
-    expect(run.argv.filter((line) => line.startsWith("claude intake-env="))).toEqual([]);
-    expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(1);
+    expect(run.status, run.stdout + run.stderr).toBe(1);
+    const log = supervisorLog(work, run.supervisorLogs);
+    // The line still reaches the operator, and is not acted on.
+    expect(log).toContain(`e2e-gate: work available — ${CASE}`);
+    expect(log).toContain("gate outcome: no usable outcome file");
+    expect(run.stdout).toContain("did not reach a verdict (status 0)");
+    expect(run.stdout).toContain("the intake gate failed to start; stopping.");
+    const events = run.argv.filter((line) => line.includes("loop-state.ts record"));
+    expect(events.filter((line) => line.includes("--event gate-retry"))).toHaveLength(1);
+    expect(events.filter((line) => line.includes("--event gate-broken"))).toHaveLength(1);
+    expect(run.argv.filter((line) => line.startsWith("claude run-id="))).toHaveLength(0);
   });
 });
