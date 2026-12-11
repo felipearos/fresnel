@@ -89,13 +89,15 @@ const ALLOWED: Record<string, string[]> = {
   // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, a leaf it imports for its types only (pinned below).
   "route-table.ts": ["../lineup/contracts", "./command-requests", "./contracts", "./overview"],
   // The local route world (#350) and its feature groups: decisions over the
-  // route table only; a group that answers its rows (#351, #354) holds the one
-  // adapter or read it calls, and the world names each adapter's type to hand it on.
+  // route table only; a group that answers its rows (#351, #354, #306) holds the
+  // one adapter, read or sequence it calls, and the world names each adapter's type to hand it on.
   "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
   "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./lifecycle-group", "./route-table"],
-  "automations-group.ts": ["./route-table"],
+  // The automations rows (#306): body validation over the adapter's read and
+  // four writes; `./command-requests` for the body reader and its refusal.
+  "automations-group.ts": ["./automations-adapter", "./command-requests", "./contracts", "./local-world", "./route-table"],
   "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
   "claude-accounts-group.ts": ["./claude-accounts-adapter", "./command-requests", "./contracts", "./local-world", "./route-table"],
   "connectors-group.ts": ["./command-requests", "./connectors-adapter", "./contracts", "./local-world", "./route-table"],
@@ -119,7 +121,9 @@ const ALLOWED: Record<string, string[]> = {
   // Stop now, nothing more; `./local-world` for its context type alone.
   "lifecycle-group.ts": ["./command-requests", "./contracts", "./control-group", "./interrupt", "./lifecycle", "./local-world", "./route-table"],
   "lineup-group.ts": ["./local-world", "./route-table"],
-  "onboarding-group.ts": ["./route-table"],
+  // Onboarding's rows (#306): the setup and add-project sequences in
+  // `./onboarding`, nothing more; `./command-requests` for the readiness gate's `json`.
+  "onboarding-group.ts": ["./command-requests", "./contracts", "./local-world", "./onboarding", "./route-table"],
   "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
   "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
   "remote-only-group.ts": ["./route-table"],
@@ -185,7 +189,6 @@ const ALLOWED: Record<string, string[]> = {
     "./agents",
     "./aggregate",
     "./automations-adapter",
-    "./automations-routes",
     "./build",
     "./chat",
     "./chat-group",
@@ -206,7 +209,7 @@ const ALLOWED: Record<string, string[]> = {
     "./lifecycle-group",
     "./local-world",
     "./onboarding",
-    "./onboarding-routes",
+    "./onboarding-group",
     "./project-sleep-adapter",
     "./claude-accounts-adapter",
     "./connectors-adapter",
@@ -364,7 +367,6 @@ const ALLOWED: Record<string, string[]> = {
   // and five writes, and its route validates a body and calls one. The CLI
   // owns the store and the timer; the page never writes either itself.
   "automations-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "automations-routes.ts": ["./automations-adapter", "./command-requests", "./contracts"],
   // The project's Connectors (#159): reaches `connectors/connectors.ts` by CLI
   // only, one read, and the host connector store (#160) through
   // `connectors/store.ts`'s test, save and remove, the token on stdin; its
@@ -410,7 +412,6 @@ const ALLOWED: Record<string, string[]> = {
   "onboarding.ts": ["node:fs", "node:os", "node:path", "./adapter", "./checkout-scan", "./contracts", "./onboarding-adapter", "./projects"],
   // The add dialog's "Found on this machine" scan: directory reads only, no process.
   "checkout-scan.ts": ["node:fs", "node:fs/promises", "node:path"],
-  "onboarding-routes.ts": ["./command-requests", "./contracts", "./onboarding"],
   // Agents: the one module that names worktree add/remove, the roster commit
   // and `gh pr`, the sequence over it, and the routes. None imports a ralph
   // module; the roster rules are reached through `project-config` by CLI.
@@ -1911,7 +1912,7 @@ describe("onboarding writes only onto what it creates", () => {
 
   it("runs no subprocess outside the executor it is handed", () => {
     expect(source("onboarding.ts")).not.toMatch(/child_process|execFile|spawn|process\.kill/);
-    expect(source("onboarding-routes.ts")).not.toMatch(/child_process|execFile|spawn|node:fs/);
+    expect(source("onboarding-group.ts")).not.toMatch(/child_process|execFile|spawn|node:fs/);
   });
 });
 
@@ -2288,8 +2289,9 @@ describe("only adapters call an Executor (#640)", () => {
       "chat-group.ts",
       "doctor-group.ts",
       "settings-group.ts",
+      "onboarding-group.ts",
+      "automations-group.ts",
       "agents-roster-group.ts",
-      "onboarding-routes.ts",
     ]) {
       expect(modules, name).toContain(name);
       expect(others, name).toContain(name);

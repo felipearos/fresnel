@@ -1,16 +1,17 @@
 // @vitest-environment node
 /**
- * Automations over HTTP and the adapter under them, over a fake executor: the
- * argv and stdin each route hands `automations.ts`, how its answers and
- * refusals come back, and the bodies the routes refuse before any CLI runs.
- * Nothing is spawned.
+ * Automations' registry rows (`automations-group.ts`) and the adapter under
+ * them, sent through the composed local handler (`createHandler`) over a fake
+ * executor: the argv and stdin each row hands `automations.ts`, how its
+ * answers and refusals come back, and the bodies the rows refuse before any
+ * CLI runs. Nothing is spawned.
  */
 import { describe, expect, it } from "vitest";
 
 import type { AutomationSpecView } from "./contracts";
 import { createAutomationsAdapter } from "./automations-adapter";
-import { handleAutomationsRoute, parseAutomationSpec } from "./automations-routes";
 import type { ExecResult, Invocation } from "./executor";
+import { createHandler } from "./server";
 
 const SPEC: AutomationSpecView = {
   id: null,
@@ -36,12 +37,9 @@ function harness(answer: (invocation: Invocation) => ExecResult) {
       return answer(invocation);
     },
   });
+  const handler = createHandler({ projects: () => [], shell: "<html></html>", automations: adapter });
   const send = (method: string, path: string, body?: unknown) =>
-    handleAutomationsRoute(
-      new Request(`http://127.0.0.1${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
-      path,
-      adapter,
-    );
+    handler(new Request(`http://127.0.0.1${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
   return { calls, send };
 }
 
@@ -53,7 +51,7 @@ describe("GET /api/automations", () => {
       ok({ automations: [AUTOMATION, { no: "id" }], runs: [], timer: { active: true, lastTickAt: null, installCommand: "bun automations.ts install-timer" } }),
     );
     const response = await send("GET", "/api/automations");
-    const body = await response!.json();
+    const body = await response.json();
     expect(calls[0]).toMatchObject({ command: "bun", args: ["/harness/automations/automations.ts", "list", "--json"], cwd: "/harness" });
     expect(body.automations.map((entry: { id: string }) => entry.id)).toEqual(["nightly-loop-stop"]);
     expect(body.timer.active).toBe(true);
@@ -63,8 +61,8 @@ describe("GET /api/automations", () => {
   it("answers a CLI that failed as a view with its first stderr line, never a 500", async () => {
     const { send } = harness(() => ({ status: 1, stdout: "", stderr: "config unreadable\nstack…" }));
     const response = await send("GET", "/api/automations");
-    expect(response!.status).toBe(200);
-    expect(await response!.json()).toMatchObject({ automations: [], runs: [], problem: "config unreadable" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ automations: [], runs: [], problem: "config unreadable" });
   });
 });
 
@@ -72,8 +70,8 @@ describe("the writes", () => {
   it("hands a save's spec to the CLI on stdin, never argv", async () => {
     const { calls, send } = harness(() => ok({ automation: AUTOMATION }));
     const response = await send("POST", "/api/automations", SPEC);
-    expect(response!.status).toBe(200);
-    expect((await response!.json()).automation.id).toBe("nightly-loop-stop");
+    expect(response.status).toBe(200);
+    expect((await response.json()).automation.id).toBe("nightly-loop-stop");
     expect(calls[0]!.args).toEqual(["/harness/automations/automations.ts", "save", "--json"]);
     expect(JSON.parse(calls[0]!.input!)).toEqual(SPEC);
   });
@@ -81,15 +79,15 @@ describe("the writes", () => {
   it("answers the CLI's refusal as a 422 with its sentence", async () => {
     const { send } = harness(() => ({ status: 2, stdout: "", stderr: "'0 25 * * *': hour 25 is out of range\n" }));
     const response = await send("POST", "/api/automations", SPEC);
-    expect(response!.status).toBe(422);
-    expect(await response!.json()).toEqual({ error: "AutomationRefused", message: "'0 25 * * *': hour 25 is out of range" });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "AutomationRefused", message: "'0 25 * * *': hour 25 is out of range" });
   });
 
   it("answers a fault on the host as a 502, not as the operator's mistake", async () => {
     const { send } = harness(() => ({ status: 1, stdout: "", stderr: "automations: ENOSPC: no space left on device\n" }));
     const response = await send("POST", "/api/automations", SPEC);
-    expect(response!.status).toBe(502);
-    expect((await response!.json()).error).toBe("AutomationFailed");
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toBe("AutomationFailed");
   });
 
   it.each([
@@ -100,35 +98,38 @@ describe("the writes", () => {
   ])("%s %o runs %o", async (path, body, argv, answer) => {
     const { calls, send } = harness(() => ok(answer));
     const response = await send("POST", path, body);
-    expect(response!.status).toBe(200);
+    expect(response.status).toBe(200);
     expect(calls[0]!.args).toEqual(["/harness/automations/automations.ts", ...argv]);
   });
 
   it("refuses a bad id before any CLI runs", async () => {
     const { calls, send } = harness(() => ok({}));
     for (const id of ["../x", "--all", "", "A B"]) {
-      expect((await send("POST", "/api/automations/run", { id }))!.status).toBe(400);
+      expect((await send("POST", "/api/automations/run", { id })).status).toBe(400);
     }
     expect(calls).toEqual([]);
   });
 
-  it("answers 405 to another method, and null to another path", async () => {
+  it("answers 405 to another method, and 404 to another path", async () => {
     const { send } = harness(() => ok({}));
     const wrong = await send("GET", "/api/automations/run");
-    expect(wrong!.status).toBe(405);
-    expect(wrong!.headers.get("allow")).toBe("POST");
-    expect(await send("GET", "/api/automationsx")).toBeNull();
+    expect(wrong.status).toBe(405);
+    expect(wrong.headers.get("allow")).toBe("POST");
+    expect((await send("GET", "/api/automationsx")).status).toBe(404);
   });
 });
 
-describe("parseAutomationSpec", () => {
-  it("takes a prompt spec, a blank base as the default branch and a blank precheck as none", () => {
-    const spec = parseAutomationSpec({
+describe("POST /api/automations narrows its body to a spec", () => {
+  it("takes a prompt spec, a blank base as the default branch and a blank precheck as none", async () => {
+    const { calls, send } = harness(() => ok({ automation: AUTOMATION }));
+    const response = await send("POST", "/api/automations", {
       ...SPEC,
       project: null,
       action: { kind: "prompt", prompt: " /improve ", runner: "codex", base: "  ", keepWorkspace: true },
       precheck: { command: " ", timeoutSeconds: 60 },
     });
+    expect(response.status).toBe(200);
+    const spec = JSON.parse(calls[0]!.input!) as AutomationSpecView;
     expect(spec.action).toEqual({ kind: "prompt", prompt: "/improve", runner: "codex", base: null, keepWorkspace: true });
     expect(spec.precheck).toBeNull();
     expect(spec.project).toBeNull();
@@ -144,7 +145,9 @@ describe("parseAutomationSpec", () => {
     ["a grace over a week", { ...SPEC, graceMinutes: 10_081 }],
     ["a precheck timeout over the cap", { ...SPEC, precheck: { command: "true", timeoutSeconds: 601 } }],
     ["no enabled", { ...SPEC, enabled: undefined }],
-  ])("refuses %s", (_why, body) => {
-    expect(() => parseAutomationSpec(body)).toThrow();
+  ])("refuses %s", async (_why, body) => {
+    const { calls, send } = harness(() => ok({ automation: AUTOMATION }));
+    expect((await send("POST", "/api/automations", body)).status).toBe(400);
+    expect(calls).toEqual([]);
   });
 });

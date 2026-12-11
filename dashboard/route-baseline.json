@@ -2415,7 +2415,7 @@
     },
     "DELETE": {
       "status": 405,
-      "allow": "GET",
+      "allow": "GET, POST",
       "contentType": "text/plain;charset=UTF-8",
       "refusal": null
     }
@@ -2435,7 +2435,7 @@
     },
     "DELETE": {
       "status": 405,
-      "allow": "GET",
+      "allow": "GET, POST",
       "contentType": "text/plain;charset=UTF-8",
       "refusal": null
     }

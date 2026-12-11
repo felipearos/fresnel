@@ -52,7 +52,7 @@ alerts the operator has seen, and nothing about the loop. The project registry
 (`projects.ts`) writes only `projects.json`, outside every checkout, and the
 host settings (`host-settings.ts`, behind `host-settings-group.ts`) only
 `host-settings.json` beside it, by temp file and rename. Onboarding
-(`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-routes.ts`, in the
+(`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-group.ts`, in the
 lifecycle shape) clones a new project and opens its setup PR. The agent
 paths (`agents-adapter.ts`, `agents.ts`, `agents-roster-group.ts`) add and
 delete an agent's worktree and open the roster PR that follows, and unregister
@@ -3388,9 +3388,14 @@ The roster is the project's `loops` in its `.ralph/config.json`, read through
   and creates the setup PR.
 - `onboarding.ts` — the sequences over the adapter's operations (the adapter
   owns the executor, behind `guarded()`): add local, add from GitHub, derive status, pre-fill, validate, submit.
-- `onboarding-routes.ts` — their HTTP routes, and the gate that refuses a
-  start on a project that is not ready. `GET /api/setup` is not an observation
-  read: for a project that is not ready it fetches and asks `gh`.
+- `onboarding-group.ts` — their rows as registry handlers (#306): adding a
+  project, the folder picker, the repository list and the sources at the top
+  level, and a project's setup read, submit, defaults, validation and its
+  Tracker and Secrets connectors; an `OnboardingError` is answered as its
+  refusal, with its `path` or `problems` beside the message. It also holds the
+  gate that refuses a start on a project that is not ready. `GET /api/setup`
+  is not an observation read: for a project that is not ready it fetches and
+  asks `gh`.
 
 `onboarding-http.test.ts` drives every add path, refusal and status transition
 through the real handler with real git against a scratch bare origin and a
@@ -3534,9 +3539,10 @@ Every row is still on the chain except the PR tab's two reads, the Evals
 tab's reads and writes, the control command (`control-group.ts`, #356), the
 lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
 the project's reads (#354), the records and the projects' two top-level reads
-(#355), the host settings, the intake reads and the lineup's rows (#352), the
-chat's eight rows, the agents roster's rows and the Settings rows. The evals
-feature group, `evals-group.ts` (#368),
+(#355), the host settings, the intake reads and the lineup's rows (#352),
+every onboarding row (`onboarding-group.ts`, #306), the five automations rows
+(`automations-group.ts`, #306), the chat's eight rows, the agents roster's
+rows and the Settings rows. The evals feature group, `evals-group.ts` (#368),
 answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
 `/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
@@ -3574,7 +3580,7 @@ not set up is explained (`ProjectNotReady`) by the registry step itself,
 before the error reaches the handler's own catch. Three more groups are functions
 of a dependency the server holds (#352). `host-settings-group.ts` reads and
 writes the host's settings, given `hostSettingsEnv`. `createHandler`
-dispatches the top-level rows from a world built from the server's own
+dispatches those two rows from a world built from the server's own
 dependencies alone, before it reads the project registry, so an unreadable
 or malformed `projects.json` takes down only the project-scoped rows.
 `intake-group.ts` answers the intake page's tickets, metrics and `local`
@@ -3598,15 +3604,19 @@ a path a handler decides, so a path still on the chain never sees the
 dispatcher's 405 or a decoding error; everything else falls back to the
 existing `handle*Route` chain. The readiness gate runs before the registry
 on every row the route table marks `needsReadyProject` (#357), a new agent's
-Start among them. `createHandler`
-asks a world with the global scope for the top-level rows twice: first the
-host world above (host settings, before the registry is read), then, once
-the project list is read, `POST /api/projects/remove`, only when both
-`agents` and `registry` are given. A handler receives the request through the local world's context
+Start among them. The top-level handler (`createHandler`) asks a world with
+the `global` scope the same way (`answerFromRegistry`), twice: first the host
+world above, which answers the host settings alone, before the registry is
+read; then, once the project list is read, the project list and health,
+project removal (only when both `agents` and `registry` are given), adding a
+project, the folder picker, the repository list, the sources and the
+automations. A failure in one of their handlers is answered as the server's
+failure response. A handler receives the request through the local world's context
 (`{ request }`), for its body and its abort signal, and answers its row's
 body type, a raw `Response` handed back as it is, or a refusal
-(`{ status, error, message? }`) sent as a JSON `{ error }`, or
-`{ error, message }` when it carries a message. A write's answer is indented, as the chain's `json()`
+(`{ status, error, message?, extra? }`) sent as a JSON `{ error }`, or
+`{ error, message }` when it carries a message, with any `extra` fields after
+them. A write's answer is indented, as the chain's `json()`
 writes it, since the relay hands the remote page the local command's answer
 byte for byte. A read keeps the form it had on the chain: the project's
 reads moved in #354 are indented as `json()` wrote them, refusals included,
@@ -3615,8 +3625,9 @@ stays compact (#67); every other read is compact. `server.ts` names the
 indented reads in `READABLE_READS`. A group whose own dependency is
 missing decides one of two ways: the chat group (no `chats` given to
 `createHandler`), the seven small features' groups (no adapter for the
-project), the host settings' group (no `hostSettingsEnv`) and the intake
-group (no intake adapter) decide `NOT_SERVED`, and a path whose every row is not
+project), the host settings' group (no `hostSettingsEnv`), the intake group
+(no intake adapter), the onboarding group (no `onboarding`) and the automations
+group (no `automations`) decide `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
 group (no `pulls` for the project), the evals group (no `evals`), the
 control group (no controls), the roster group and the Settings group (no
@@ -3627,8 +3638,11 @@ and its `@ts-expect-error` shows the real mapping fails to compile with a
 row missing; `pull-detail-group.test.ts` asks the composed `createHandler`
 for both PR reads, `evals.test.ts` for the eval
 reads, `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
-chat through it, `agents-roster-group.test.ts` the roster and
-`lineup-group.test.ts` the lineup's hand-off.
+chat through it, `agents-roster-group.test.ts` the roster,
+`lineup-group.test.ts` the lineup's hand-off, and
+`onboarding-http.test.ts`, `project-routes.test.ts`,
+`folder-picker.test.ts`, `tracker-connect.test.ts` and
+`automations-group.test.ts` drive onboarding and the automations through it.
 
 The remote dashboard's hosted function (`remote/handler.ts`) is a registry
 adapter too (#300). Its world decides every row from the row's policy: a
