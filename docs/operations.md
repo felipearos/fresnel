@@ -4589,6 +4589,12 @@ missing on this host says nothing about a holder on another one, so a reader
 of those leases still honours their expiry. A role that registers no store,
 which is every coder and triager, reads no file and takes no lock.
 
+The heartbeat's pulse breaks a `next-tasks-claim.lock` whose holder pid is
+dead, or that is empty (or unreadable) and older than two minutes, and says so
+in the watcher's log; it never breaks one a live process holds, whatever its
+age (#283). Operator commands and recovery still never break the lock, so for
+them the guidance below stands.
+
 If recovery reports a stale `next-tasks-claim.lock`, verify no writer owns it
 before clearing it, then reissue the command. Never break a lock to beat a live owner.
 
