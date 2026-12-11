@@ -788,6 +788,36 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
 
     const work: Verdict = { work: true, why: caseText(pr, kase.reason), pr: pr.number, reason: kase.reason };
     if (kase.resumed) {
+      // A restarted medic resumes its adoption by the `-wip` label alone, but
+      // the lease it took names the dead run and lapses, leaving a label with
+      // no lease (#289, the medic's #275): take it again under this run. A
+      // handback is about to give the PR back, and an operator PR has no lease.
+      if (deps.dryRun !== true && kase.owner !== null && !kase.handback && deps.adoption !== undefined && identity !== null) {
+        const ticket = ticketOf(pr.headRefName, kase.owner);
+        const lease = ticket === null ? undefined : leases?.leases[String(ticket)];
+        const ours = lease !== undefined && lease.run === identity.run && lease.loop === identity.loop;
+        if (ticket !== null && !ours) {
+          const { leasePath, worktree, pidAlive } = deps.adoption;
+          const taken = takeAdoptedLease(leasePath, {
+            issue: ticket,
+            identity,
+            worktree,
+            branch: pr.headRefName,
+            nowMs: now,
+            ...(pidAlive ? { pidAlive } : {}),
+            resume: true,
+          });
+          // Another loop's live lease: that loop is on the ticket, so the
+          // medic must not work it too. This loop's previous run's lease is
+          // taken over by the resume, and any other refusal is the store's,
+          // which does not stop a resume (house rule 1).
+          if (!taken.ok && taken.heldBy !== undefined && taken.heldBy !== identity.loop) {
+            notes.push(`#${pr.number} ${taken.why} — not resumed`);
+            continue;
+          }
+          if (!taken.ok) notes.push(`#${pr.number} resumed without its lease: ${taken.why}`);
+        }
+      }
       // A claim whose read-back failed holds the lease but wrote no record:
       // write it now, so the closed-PR release above can find it.
       if (deps.dryRun !== true && kase.owner !== null && held?.pr !== pr.number) {
