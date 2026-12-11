@@ -221,6 +221,8 @@ describe("the local intake route", () => {
     expect(await (await ask(handler, "/intake/metrics")).json()).toMatchObject({ available: true });
     expect(await (await ask(handler, "/intake/session")).json()).toEqual({ access: "local" });
     expect((await ask(handler, "/intake", "POST")).status).toBe(405);
+    // The remote dashboard's sign-in is not served here: its row falls through to the 405.
+    expect((await ask(handler, "/intake/login", "POST")).status).toBe(405);
   });
 
   it("answers the generic 404 on every intake path of a project without an intake page", async () => {

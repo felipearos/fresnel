@@ -273,7 +273,7 @@ describe("the local world", () => {
     }
   });
 
-    it("makes the PR rows and the eval rows handlers once their adapters are given, and nothing else", () => {
+  it("makes the PR rows and the eval rows handlers once their adapters are given, and nothing else", () => {
     const served = localWorld({ pullDetail: pulls, evals });
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
