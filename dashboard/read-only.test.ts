@@ -93,7 +93,7 @@ const ALLOWED: Record<string, string[]> = {
   "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-group", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-group", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   "automations-group.ts": ["./route-table"],
-  "chat-group.ts": ["./chat", "./chat-routes", "./command-requests", "./control-routes", "./route-table"],
+  "chat-group.ts": ["./chat", "./chat-routes", "./command-requests", "./control-group", "./route-table"],
   "claude-accounts-group.ts": ["./route-table"],
   "connectors-group.ts": ["./route-table"],
   // The control command's registry handler (#356): request validation over
