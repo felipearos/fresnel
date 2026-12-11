@@ -911,6 +911,8 @@ describe("the contract guard", () => {
       signal: "SIGTERM",
       self: true,
     });
+    expect(record({ signal: "SIGTERM", self: true, hostStopping: false })).toMatchObject({ hostStopping: false });
+    expect(record({ signal: "SIGTERM", self: true, hostStopping: "stopping" })).not.toHaveProperty("hostStopping");
     expect(record({ self: false })).toMatchObject({ self: false });
     expect(record({ self: false })).not.toHaveProperty("signal");
     for (const bad of [{ signal: "", self: "yes" }, { signal: 15, self: 1 }, { signal: null, self: null }]) {

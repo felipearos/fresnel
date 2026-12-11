@@ -2029,8 +2029,14 @@ describe("a loop ended by a signal stays stopped, and one killed outright is res
   // operator's `kill` are SIGTERM; oomd, the kernel's OOM killer and a power
   // cut leave what SIGKILL leaves. On 2026-10-28 the first kind came back at
   // boot like the second.
-  const trapped = (label: string): string[] => [
+  // `systemState` is what a fake `systemctl is-system-running` prints, first on
+  // PATH, so the suite does not depend on this host's systemd (#284).
+  const trapped = (label: string, systemState = "running"): string[] => [
     `export RALPH_HOME=${JSON.stringify(REPO_ROOT)} RALPH_RUN_ID=ralph-run-${label}`,
+    'mkdir -p .ralph/fake-systemd',
+    `printf '#!/bin/sh\\necho %s\\n' ${JSON.stringify(systemState)} > .ralph/fake-systemd/systemctl`,
+    "chmod +x .ralph/fake-systemd/systemctl",
+    'export PATH="$PWD/.ralph/fake-systemd:$PATH"',
     'now="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"',
     `printf '{"version":1,"run":"%s","owner":{"loop":"ralph","pid":%s,"host":"test"},"worktree":"%s","branch":"ralph/420-retry","stage":"iteration","iteration":{"index":1,"max":50},"heartbeat":"%s","lastEvent":null,"stopReason":null}' "$RALPH_RUN_ID" "$$" "$PWD" "$now" > .ralph/logs/state.json`,
     '. "$RALPH_HOME/loop/signal-stop.sh"',
@@ -2059,7 +2065,12 @@ describe("a loop ended by a signal stays stopped, and one killed outright is res
     expect(await until(gone(killedPid))).toBe(true);
 
     const state = JSON.parse(readFileSync(termed.statePath, "utf8")) as { stopReason: { kind: string; why: string } | null };
-    expect(state.stopReason).toMatchObject({ kind: "interrupted", why: "stopped by SIGTERM (a shutdown, a reboot or a kill)" });
+    // systemd said `running`: a kill, not a shutdown.
+    expect(state.stopReason).toMatchObject({
+      kind: "interrupted",
+      why: "stopped by SIGTERM (a shutdown, a reboot or a kill)",
+      hostStopping: false,
+    });
     const control = parseControlState(readFileSync(join(termed.worktree, CONTROL_STATE_RELATIVE_PATH), "utf8"));
     // Confirmed, so Resume work takes it like a Stop now.
     expect(control?.stop).toMatchObject({ kind: "interrupted", confirmation: "confirmed" });
@@ -2069,6 +2080,12 @@ describe("a loop ended by a signal stays stopped, and one killed outright is res
     expect(termed.raised("loop-restarted")).toEqual([]);
     expect(termed.pidOf()).toBe(termedPid);
 
+    // The host rebooted after the kill: a kill still, so it stays down (#284).
+    const stoppedAt = Date.parse(String((state.stopReason as { at?: string } | null)?.at));
+    const rebooted = await termed.pass(() => new Date(), () => stoppedAt + 60_000);
+    expect(rebooted.attempts, JSON.stringify(rebooted)).toEqual([]);
+    expect(termed.raised("loop-restarted")).toEqual([]);
+
     const back = await killed.pass(() => new Date());
     expect(back.attempts[0], JSON.stringify(back)).toMatchObject({ outcome: "restarted", run: "ralph-run-killed" });
     const live = killed.pidOf();
@@ -2077,14 +2094,14 @@ describe("a loop ended by a signal stays stopped, and one killed outright is res
   }, 120_000);
 
   it("restarts the SIGTERMed one at the next boot: the shutdown stopped it, nobody chose to (#6)", async () => {
-    const termed = retryFixture(trapped("shutdown"));
+    const termed = retryFixture(trapped("shutdown", "stopping"));
     const termedPid = termed.start();
     expect(await until(() => termed.runOf() === "ralph-run-shutdown")).toBe(true);
     process.kill(termedPid, "SIGTERM");
     expect(await until(gone(termedPid))).toBe(true);
 
     const state = JSON.parse(readFileSync(termed.statePath, "utf8")) as { stopReason: Record<string, unknown> | null };
-    expect(state.stopReason).toMatchObject({ kind: "interrupted", signal: "SIGTERM", self: true });
+    expect(state.stopReason).toMatchObject({ kind: "interrupted", signal: "SIGTERM", self: true, hostStopping: true });
     const stoppedAt = Date.parse(String(state.stopReason?.at));
 
     // The same host, before any reboot: a kill after the boot stays stopped.

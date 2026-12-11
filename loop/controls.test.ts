@@ -1987,6 +1987,48 @@ describe("recording a stop an operator carried out with a signal", () => {
     expect(readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8")).toBe(before);
   });
 
+  it("records whether the host was shutting down when the trap asked systemd (#284)", () => {
+    // A shutdown and an operator's kill are the same SIGTERM; systemd's word
+    // is what tells the reconciler which one to restart after the boot.
+    const args = (extra: string[]) => [
+      "interrupted", "--self", String(2 ** 22), "--signal", "SIGTERM", ...extra, "--key", "signal-1", "--why", "stopped by SIGTERM",
+    ];
+    for (const [word, recorded] of [["yes", true], ["no", false]] as const) {
+      const f = fixture(`interrupted-host-stopping-${word}`);
+      f.loopState({});
+      expect(f.run(args(["--host-stopping", word])).status).toBe(0);
+      const loop = JSON.parse(readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8"));
+      expect(loop.stopReason).toMatchObject({ kind: "interrupted", signal: "SIGTERM", self: true, hostStopping: recorded });
+    }
+    // Unclassified: systemd could not be asked, so nothing is claimed either way.
+    const f = fixture("interrupted-host-stopping-absent");
+    f.loopState({});
+    expect(f.run(args([])).status).toBe(0);
+    const loop = JSON.parse(readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8"));
+    expect(loop.stopReason).not.toHaveProperty("hostStopping");
+  });
+
+  it("refuses --host-stopping without --self, and records nothing", () => {
+    // An operator's record claiming a shutdown would be restarted after a reboot.
+    const f = fixture("interrupted-host-stopping-without-self");
+    f.loopState({});
+    const before = readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8");
+    const ran = f.run(["interrupted", "--host-stopping", "yes", "--key", "now-1", "--why", "stopped now"]);
+    expect(ran.status).not.toBe(0);
+    expect(ran.stderr).toContain("--host-stopping needs --self");
+    expect(readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8")).toBe(before);
+  });
+
+  it("refuses a --host-stopping that is neither yes nor no, and records nothing", () => {
+    const f = fixture("interrupted-host-stopping-bad");
+    f.loopState({});
+    const before = readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8");
+    const ran = f.run(["interrupted", "--self", String(2 ** 22), "--host-stopping", "maybe", "--key", "signal-1", "--why", "stopped by SIGTERM"]);
+    expect(ran.status).not.toBe(0);
+    expect(ran.stderr).toContain("--host-stopping takes yes or no");
+    expect(readFileSync(join(f.root, STATE_RELATIVE_PATH), "utf8")).toBe(before);
+  });
+
   it("is never a kind an inbox stop can ask for", () => {
     // Only a signal the dashboard verified and sent may be recorded as one.
     expect(commandFromInbox({ stem: "s", value: { command: "stop", stop: "interrupted" } })?.stopKind).toBe("blocked");

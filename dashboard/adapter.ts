@@ -470,6 +470,7 @@ function loopState(contract: string, path: string, value: unknown): LoopStateVie
             // falls back to keeping the loop stopped (house rule 1).
             ...(typeof stop.signal === "string" && stop.signal !== "" ? { signal: stop.signal } : {}),
             ...(typeof stop.self === "boolean" ? { self: stop.self } : {}),
+            ...(typeof stop.hostStopping === "boolean" ? { hostStopping: stop.hostStopping } : {}),
           };
         })();
   return {

@@ -85,7 +85,8 @@
  *   ralph/controls.ts poll [--supervised] [--only <command,…>] [--json]
  *                          [--phase <next> [--after <finished>] | --in-iteration]
  *   ralph/controls.ts status [--json | --line]
- *   ralph/controls.ts interrupted --key <id> --why <reason> [--self <pid> [--signal <name>]]
+ *   ralph/controls.ts interrupted --key <id> --why <reason>
+ *                                 [--self <pid> [--signal <name>] [--host-stopping <yes|no>]]
  *
  * `--supervised` is the supervisor saying "I am about to act on the answer",
  * and it is what separates a `confirmed` stop from a `pending` one — see
@@ -148,6 +149,13 @@
  * the loop state's `stopReason` records it with `self: true` — an operator's
  * Stop now writes `self: false` and no signal — so the dashboard's reconciler
  * can tell a loop a host shutdown stopped from one an operator stopped (#6).
+ *
+ * `--host-stopping <yes|no>` (only with `--self`) is what systemd said when the
+ * trap asked: `yes` while the host shuts down or reboots, `no` on a running
+ * host, where a SIGTERM is somebody's `kill`. The `stopReason` records it as
+ * `hostStopping`, so the reconciler need not guess the shutdown from the boot
+ * time (#284). The trap leaves it off when systemd could not be asked, and
+ * then nothing is recorded.
  *
  * A project put to sleep (`ralph/project-sleep.ts`) holds the loop too, with
  * the detail `sleep`, but only at a poll between iterations: one with
@@ -2060,6 +2068,16 @@ function runInterrupted(root: string, argv: string[]): number {
   // A signal is the trap's to name: an operator's record carrying one would
   // read like the trap's, and the reconciler restarts those after a reboot.
   if (signal !== null && self === null) throw new Error("interrupted --signal needs --self <pid>; nothing was recorded");
+  // Only the trap asks systemd; an operator's record claiming a shutdown would
+  // be restarted after the next reboot like the trap's.
+  const hostStoppingRaw = flagValue(argv, "host-stopping");
+  if (hostStoppingRaw !== null && self === null) {
+    throw new Error("interrupted --host-stopping needs --self <pid>; nothing was recorded");
+  }
+  if (hostStoppingRaw !== null && hostStoppingRaw !== "yes" && hostStoppingRaw !== "no") {
+    throw new Error(`interrupted --host-stopping takes yes or no, not ${JSON.stringify(hostStoppingRaw)}; nothing was recorded`);
+  }
+  const hostStopping = hostStoppingRaw === null ? null : hostStoppingRaw === "yes";
   if (self !== null) {
     if (String(loop.owner.pid) !== self) {
       throw new Error(`the loop state's owner is pid ${String(loop.owner.pid)}, not ${self}; nothing was recorded`);
@@ -2136,6 +2154,7 @@ function runInterrupted(root: string, argv: string[]): number {
             why: `${why}${queuedWhy}`,
             self: ownEnding,
             ...(signal !== null && ownEnding ? { signal } : {}),
+            ...(hostStopping !== null && ownEnding ? { hostStopping } : {}),
           },
         },
         { run: loop.run, loop: loop.owner.loop, pid: loop.owner.pid, host: loop.owner.host, worktree: loop.worktree },
