@@ -11,7 +11,7 @@
  * through here: the `Explainer` the caller hands in holds it.
  */
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -41,7 +41,7 @@ const LOOP_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 // A GitHub issue number or a Linear/Jira key (ABC-123).
 const TICKET = /^(?:\d{1,12}|[A-Z][A-Z0-9]{0,9}-\d{1,9})$/;
 
-type AuditOutcome = "plan" | "refused" | "rate-limited" | "timeout" | "error";
+type AuditOutcome = "plan" | "refused" | "rate-limited" | "timeout" | "error" | "abandoned";
 
 type AuditLine = {
   at: string;
@@ -104,12 +104,16 @@ function appendAudit(auditFile: string, line: AuditLine): void {
   }
 }
 
+export type Broker = { handle(raw: unknown, signal?: AbortSignal): Promise<ExplainResponse> };
+
 export function createBroker(deps: {
   explainer: Explainer;
   plansPerHour: number;
   auditFile: string;
+  /** The project's roster: a plan is charged to a real loop, or to `operator`. */
+  loops: string[];
   now?: () => number;
-}): { handle(raw: unknown): Promise<ExplainResponse> } {
+}): Broker {
   const now = deps.now ?? Date.now;
   // Plan start times per loop, oldest first, within the last hour.
   const plans = new Map<string, number[]>();
@@ -117,7 +121,7 @@ export function createBroker(deps: {
   // waits for the one before it.
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function run(raw: unknown, startedAt: number): Promise<ExplainResponse> {
+  async function run(raw: unknown, startedAt: number, signal: AbortSignal | undefined): Promise<ExplainResponse> {
     const finish = (response: ExplainResponse, outcome: AuditOutcome, fields: ReturnType<typeof auditFields>, reason?: string): ExplainResponse => {
       appendAudit(deps.auditFile, {
         at: new Date(now()).toISOString(),
@@ -141,9 +145,22 @@ export function createBroker(deps: {
       params: request.params,
     };
 
+    // The rate limit is per loop, so a made-up name must not open a fresh window.
+    if (request.loop !== "operator" && !deps.loops.includes(request.loop)) {
+      const reason = `loop '${request.loop}' is not on this project's roster`;
+      return finish({ ok: false, kind: "refused", message: reason }, "refused", fields, reason);
+    }
+
     const verdict = checkStatement(request.statement);
     if (!verdict.ok) {
       return finish({ ok: false, kind: "refused", message: verdict.reason }, "refused", fields, verdict.reason);
+    }
+
+    // A client that gave up while queued gets no plan run against production
+    // and is not charged one.
+    if (signal?.aborted) {
+      const message = "the client went away before its turn";
+      return finish({ ok: false, kind: "error", message }, "abandoned", fields, message);
     }
 
     const at = now();
@@ -167,9 +184,9 @@ export function createBroker(deps: {
   }
 
   return {
-    handle(raw: unknown): Promise<ExplainResponse> {
+    handle(raw: unknown, signal?: AbortSignal): Promise<ExplainResponse> {
       const startedAt = now();
-      const result = queue.then(() => run(raw, startedAt)).catch((error: unknown): ExplainResponse => {
+      const result = queue.then(() => run(raw, startedAt, signal)).catch((error: unknown): ExplainResponse => {
         const message = error instanceof Error ? error.message : String(error);
         try {
           appendAudit(deps.auditFile, { at: new Date().toISOString(), ...auditFields(raw), outcome: "error", reason: message, ms: 0 });
@@ -188,22 +205,41 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-export async function serveBroker(
-  socketPath: string,
-  broker: { handle(raw: unknown): Promise<ExplainResponse> },
-): Promise<{ close(): Promise<void> }> {
+// Whether something answers on the socket: any HTTP reply is a live broker.
+async function socketAnswers(socketPath: string): Promise<boolean> {
+  try {
+    await fetch("http://localhost/explain", { unix: socketPath, method: "POST", body: "{}", signal: AbortSignal.timeout(2000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function serveBroker(socketPath: string, broker: Broker): Promise<{ close(): Promise<void> }> {
   const dir = dirname(socketPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   if (existsSync(socketPath)) {
     // Only a leftover socket is ours to remove; anything else at the path is
-    // the operator's and stays.
+    // the operator's and stays, and a socket something still answers on is
+    // another broker's: unlinking it would orphan that broker silently.
     if (!lstatSync(socketPath).isSocket()) throw new Error(`${socketPath} exists and is not a socket`);
+    if (await socketAnswers(socketPath)) throw new Error(`another prod-explain broker is already serving ${socketPath}`);
     unlinkSync(socketPath);
   }
 
+  // Bun's server.stop() unlinks the path it bound, whatever socket is there by
+  // then. So bind a private path in the same directory and rename it into
+  // place: stop() then unlinks a path that is long gone, and close() removes
+  // the public one itself, only while it is still this server's.
+  const bindPath = join(dir, `.bind-${process.pid}.sock`);
+  try {
+    unlinkSync(bindPath);
+  } catch {
+    // None left over by an earlier run with this pid.
+  }
   const server = Bun.serve({
-    unix: socketPath,
+    unix: bindPath,
     async fetch(request) {
       const url = new URL(request.url);
       if (request.method !== "POST" || url.pathname !== "/explain") return json({ error: "not found" }, 404);
@@ -213,16 +249,20 @@ export async function serveBroker(
       } catch {
         return json({ ok: false, kind: "refused", message: "body is not JSON" } satisfies ExplainResponse, 400);
       }
-      return json(await broker.handle(body));
+      return json(await broker.handle(body, request.signal));
     },
   });
-  chmodSync(socketPath, 0o600);
+  chmodSync(bindPath, 0o600);
+  renameSync(bindPath, socketPath);
+  // The socket this server bound: close() removes only that one, never one a
+  // later broker bound at the same path.
+  const boundIno = statSync(socketPath).ino;
 
   return {
     async close(): Promise<void> {
       await server.stop(true);
       try {
-        unlinkSync(socketPath);
+        if (statSync(socketPath).ino === boundIno) unlinkSync(socketPath);
       } catch {
         // Already gone: nothing to clean.
       }
@@ -243,9 +283,21 @@ function safeProjectId(projectId: string): string {
   return `${clean.slice(0, 24)}-${hash}`;
 }
 
+/**
+ * Where the broker's socket may be, in the order both ends try them: under
+ * `XDG_RUNTIME_DIR` when it is set, then under the state dir. The broker binds
+ * the first; the client uses the first that exists, so a client whose shell
+ * lacks `XDG_RUNTIME_DIR` (or has it while the broker's did not) still finds it.
+ */
+export function brokerSocketCandidates(projectId: string, env: Record<string, string | undefined> = process.env): string[] {
+  const name = `prod-explain-${safeProjectId(projectId)}.sock`;
+  const paths = [join(stateHome(env), "ralph", "run", name)];
+  if (env.XDG_RUNTIME_DIR) paths.unshift(join(env.XDG_RUNTIME_DIR, "ralph", name));
+  return [...new Set(paths)];
+}
+
 export function brokerSocketPath(projectId: string, env: Record<string, string | undefined> = process.env): string {
-  const dir = env.XDG_RUNTIME_DIR ? join(env.XDG_RUNTIME_DIR, "ralph") : join(stateHome(env), "ralph", "run");
-  return join(dir, `prod-explain-${safeProjectId(projectId)}.sock`);
+  return brokerSocketCandidates(projectId, env)[0]!;
 }
 
 export function auditFilePath(projectId: string, env: Record<string, string | undefined> = process.env): string {

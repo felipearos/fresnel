@@ -4695,8 +4695,18 @@ cd ~/acme-web && bun ~/ralph/tools/prod-explain.ts serve
 It reads the secret once, in-process, through the project's own `secrets`
 source (`prodExplain.config` replacing the Doppler config when set), and
 keeps it only in memory: never in its environment, a file or a line it
-prints. It refuses to start when `RALPH_LOOP_NAME` is set (exit 2). SIGINT
-or SIGTERM closes the socket and the connection.
+prints. It refuses to start when `RALPH_LOOP_NAME` is set (exit 2). One
+broker serves a socket: a second `serve` finds the first answering there and
+exits 1 (`another prod-explain broker is already serving …`); only a dead
+socket left by a killed broker is replaced. SIGINT or SIGTERM closes the
+socket and the connection.
+
+Both ends name the project by the checkout's directory (`projectIdFor`), not
+`RALPH_PROJECT_ID`, so a dashboard-started loop finds the broker the
+operator's shell started. The broker binds
+`$XDG_RUNTIME_DIR/ralph/prod-explain-<project>.sock`, or
+`$XDG_STATE_HOME/ralph/run/…` without `XDG_RUNTIME_DIR`; the client tries
+both, in that order.
 
 **A loop runs the client:**
 
@@ -4705,13 +4715,15 @@ bun $RALPH_HOME/tools/prod-explain.ts --statement query.sql --params '[42, "acti
 echo 'SELECT ...' | bun $RALPH_HOME/tools/prod-explain.ts --statement - --params @params.json --ticket 346
 ```
 
-The loop is `RALPH_LOOP_NAME` (`operator` outside one); the ticket is
-`--ticket`, else the `<loop>/<n>-…` branch's number.
+The loop is `RALPH_LOOP_NAME` (`operator` outside one); the broker refuses a
+name that is neither on the project's `loops` nor `operator`, since the rate
+limit is per loop. The ticket is `--ticket`, else the `<loop>/<n>-…` branch's
+number.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | the plan on stdout |
-| 1 | the broker answered an error (scrubbed of the URL) |
+| 1 | the broker answered an error (see below for what it may say) |
 | 2 | usage error; `serve` inside a loop |
 | 3 | no `prodExplain` block in this project |
 | 4 | the broker is not running (the message names the `serve` command); for `serve`, the secret could not be read |
@@ -4729,6 +4741,12 @@ The loop is `RALPH_LOOP_NAME` (`operator` outside one); the ticket is
   the plan then runs in a `BEGIN READ ONLY` transaction, as the read-only
   role.
 - Plans only: the broker returns the `EXPLAIN` text, never a result row.
+  An error's text can quote a row value (`invalid input syntax for type
+  integer: "<an email>"`), so only a SQLSTATE class 42 message (syntax,
+  undefined table or column, privilege) or 25006 (read-only transaction)
+  passes, scrubbed of the URL, and never its detail, where or hint. Any other
+  is `Postgres error <code> (<class>); the message is withheld …`, and an
+  error with no SQLSTATE is `could not reach the database (<name>)`.
 - A 10s statement timeout, set on the connection and in the transaction.
 - `plansPerHour` per loop (default 30), one plan at a time over one
   connection.

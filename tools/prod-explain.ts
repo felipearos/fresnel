@@ -28,9 +28,9 @@ import { resolve } from "node:path";
 
 import { harnessPath, projectRoot } from "../loop/paths";
 import { loadProjectConfig, type ProjectConfig } from "../loop/project-config";
-import { currentProjectId } from "../loop/project-id";
+import { projectIdFor } from "../loop/project-id";
 import { secretSourceFor } from "../secrets/source";
-import { auditFilePath, brokerSocketPath, createBroker, serveBroker, type ExplainResponse } from "./prod-explain/broker";
+import { auditFilePath, brokerSocketCandidates, brokerSocketPath, createBroker, serveBroker, type ExplainResponse } from "./prod-explain/broker";
 import { postgresExplainer } from "./prod-explain/explainer";
 import { checkStatement } from "./prod-explain/statement";
 
@@ -86,13 +86,22 @@ function sourceName(config: ProjectConfig, root: string): string {
   return "the process environment";
 }
 
+/**
+ * The project id both ends key the socket and the audit on: the checkout's
+ * own, never `RALPH_PROJECT_ID`, which a dashboard-started loop carries and
+ * the operator's shell lacks, so the two would look for different sockets.
+ */
+function projectId(root: string): string {
+  return projectIdFor(root).id;
+}
+
 async function serve(root: string, config: ProjectConfig, env: Env, io: Io): Promise<number> {
   const block = config.prodExplain;
   if (block === null) {
     io.stderr(`${NOT_ENABLED}\n`);
     return EXIT_NOT_ENABLED;
   }
-  const id = currentProjectId(root, env);
+  const id = projectId(root);
   // The URL lives in this local and in the explainer's closure, nowhere else:
   // not in process.env, not in a file, not in any line printed.
   const read = await secretSourceFor(config.secrets.runner, sourceEnv(config, root, env)).read(block.secret);
@@ -104,7 +113,7 @@ async function serve(root: string, config: ProjectConfig, env: Env, io: Io): Pro
   const explainer = postgresExplainer(read.value);
   const auditFile = auditFilePath(id, env);
   const socketPath = brokerSocketPath(id, env);
-  const broker = createBroker({ explainer, plansPerHour: block.plansPerHour, auditFile });
+  const broker = createBroker({ explainer, plansPerHour: block.plansPerHour, auditFile, loops: config.loops });
   let server: { close(): Promise<void> };
   try {
     server = await serveBroker(socketPath, broker);
@@ -113,6 +122,11 @@ async function serve(root: string, config: ProjectConfig, env: Env, io: Io): Pro
     io.stderr(`prod-explain: could not listen on ${socketPath}: ${oneLine(error instanceof Error ? error.message : String(error))}\n`);
     return EXIT_ERROR;
   }
+  // A stray rejection (a driver callback, a late cancel) must not take the
+  // broker down overnight: say it once on stderr and keep serving.
+  process.on("unhandledRejection", (reason: unknown) => {
+    io.stderr(`prod-explain: unhandled rejection: ${oneLine(reason instanceof Error ? reason.message : String(reason))}\n`);
+  });
   io.stdout(`prod-explain: serving ${id} on ${socketPath}; audit at ${auditFile}\n`);
   await new Promise<void>((done) => {
     process.once("SIGINT", () => done());
@@ -200,16 +214,17 @@ async function client(argv: string[], root: string, config: ProjectConfig, env: 
     return EXIT_REFUSED;
   }
 
-  const id = currentProjectId(root, env);
-  const socketPath = brokerSocketPath(id, env);
+  const id = projectId(root);
+  const candidates = brokerSocketCandidates(id, env);
+  const socketPath = candidates.find((path) => existsSync(path));
   const notRunning = (): number => {
     io.stderr(
-      `prod-explain: the broker for ${id} is not running at ${socketPath}; ` +
+      `prod-explain: the broker for ${id} is not running at ${candidates[0]}; ` +
         `the operator starts it with: cd ${root} && bun ${harnessPath("tools", "prod-explain.ts")} serve\n`,
     );
     return EXIT_UNAVAILABLE;
   };
-  if (!existsSync(socketPath)) return notRunning();
+  if (socketPath === undefined) return notRunning();
 
   const body = JSON.stringify({
     loop: env.RALPH_LOOP_NAME?.trim() || "operator",
@@ -274,7 +289,6 @@ export async function main(argv: string[], env: Env = process.env, io: Io = defa
 if (import.meta.main) {
   main(process.argv.slice(2)).then(
     (code) => {
-      process.exitCode = code;
       // The serve mode's postgres pool or a lingering timer must not keep the process up.
       process.exit(code);
     },

@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { bunPath } from "../../dashboard/fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
-import { auditFilePath, brokerSocketPath, createBroker, type Explainer, type ExplainOutcome, type JsonScalar } from "./broker";
+import { auditFilePath, brokerSocketCandidates, brokerSocketPath, createBroker, type Explainer, type ExplainOutcome, type JsonScalar } from "./broker";
 import { explainSql, statementHash } from "./statement";
 
 subprocessSuite("binds a unix socket in a bun child to serve the broker");
@@ -52,7 +52,7 @@ function auditLines(file: string): Record<string, unknown>[] {
 function setup(options: { plansPerHour?: number; now?: () => number; outcome?: Parameters<typeof fakeExplainer>[0] } = {}) {
   const auditFile = join(tempDir(), "audit", "acme.jsonl");
   const fake = fakeExplainer(options.outcome);
-  const broker = createBroker({ explainer: fake.explainer, plansPerHour: options.plansPerHour ?? 10, auditFile, now: options.now });
+  const broker = createBroker({ explainer: fake.explainer, plansPerHour: options.plansPerHour ?? 10, auditFile, loops: ["rene", "tria"], now: options.now });
   return { broker, auditFile, calls: fake.calls };
 }
 
@@ -141,6 +141,44 @@ describe("createBroker", () => {
     expect(auditLines(auditFile).map((line) => line.outcome)).toEqual(["plan", "plan", "rate-limited", "plan", "plan"]);
   });
 
+  it("refuses a loop that is not on the roster, without a plan, and audits it", async () => {
+    const { broker, auditFile, calls } = setup({ plansPerHour: 1 });
+    const response = await broker.handle(request({ loop: "made-up" }));
+    expect(response).toEqual({ ok: false, kind: "refused", message: "loop 'made-up' is not on this project's roster" });
+    expect(calls).toHaveLength(0);
+    expect(auditLines(auditFile)).toEqual([
+      expect.objectContaining({ loop: "made-up", outcome: "refused", reason: "loop 'made-up' is not on this project's roster" }),
+    ]);
+    // The operator is always allowed, on its own window.
+    expect((await broker.handle(request({ loop: "operator" }))).ok).toBe(true);
+  });
+
+  it("does not run, or charge, a request whose client went away before its turn", async () => {
+    const releases: (() => void)[] = [];
+    const { broker, auditFile, calls } = setup({
+      plansPerHour: 2,
+      outcome: async () => {
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return { kind: "plan", text: "Result" };
+      },
+    });
+    const first = broker.handle(request());
+    const gone = new AbortController();
+    const second = broker.handle(request(), gone.signal);
+    await expect.poll(() => releases.length).toBe(1);
+    gone.abort();
+    releases[0]?.();
+    await expect(first).resolves.toEqual({ ok: true, plan: "Result" });
+    await expect(second).resolves.toEqual({ ok: false, kind: "error", message: "the client went away before its turn" });
+    expect(calls).toHaveLength(1);
+    expect(auditLines(auditFile).map((line) => line.outcome)).toEqual(["plan", "abandoned"]);
+    // The abandoned request spent none of the two plans this hour.
+    const third = broker.handle(request());
+    await expect.poll(() => releases.length).toBe(2);
+    releases[1]?.();
+    await expect(third).resolves.toEqual({ ok: true, plan: "Result" });
+  });
+
   it("answers timeout when the explainer times out", async () => {
     const { broker, auditFile } = setup({ outcome: () => ({ kind: "timeout" }) });
     await expect(broker.handle(request())).resolves.toMatchObject({ ok: false, kind: "timeout" });
@@ -162,7 +200,7 @@ describe("createBroker", () => {
     writeFileSync(join(dir, "file"), "");
     const fake = fakeExplainer();
     // The audit "directory" is a file, so every append fails.
-    const broker = createBroker({ explainer: fake.explainer, plansPerHour: 5, auditFile: join(dir, "file", "audit.jsonl") });
+    const broker = createBroker({ explainer: fake.explainer, plansPerHour: 5, auditFile: join(dir, "file", "audit.jsonl"), loops: ["rene"] });
     await expect(broker.handle(request())).resolves.toMatchObject({ ok: true });
   });
 
@@ -205,6 +243,15 @@ describe("paths", () => {
     expect(long).not.toBe(brokerSocketPath("a".repeat(201), { XDG_RUNTIME_DIR: "/run/user/1000" }));
   });
 
+  it("lists the runtime socket first and the state-dir socket second, deduped", () => {
+    expect(brokerSocketCandidates("acme", { XDG_RUNTIME_DIR: "/run/user/1000", XDG_STATE_HOME: "/s" })).toEqual([
+      "/run/user/1000/ralph/prod-explain-acme.sock",
+      "/s/ralph/run/prod-explain-acme.sock",
+    ]);
+    expect(brokerSocketCandidates("acme", { XDG_STATE_HOME: "/s" })).toEqual(["/s/ralph/run/prod-explain-acme.sock"]);
+    expect(brokerSocketPath("acme", { XDG_RUNTIME_DIR: "/r", XDG_STATE_HOME: "/s" })).toBe("/r/ralph/prod-explain-acme.sock");
+  });
+
   it("keeps the audit under the state dir", () => {
     expect(auditFilePath("acme", { XDG_STATE_HOME: "/s" })).toBe("/s/ralph/prod-explain/acme.jsonl");
     expect(auditFilePath("acme", { HOME: "/home/x" })).toBe("/home/x/.local/state/ralph/prod-explain/acme.jsonl");
@@ -228,6 +275,7 @@ const broker = createBroker({
   explainer: { explain: async (sql, params) => ({ kind: "plan", text: "plan for " + sql + " " + JSON.stringify(params) }) },
   plansPerHour: 5,
   auditFile: ${JSON.stringify(join(dir, "audit.jsonl"))},
+  loops: ["rene"],
 });
 const server = await serveBroker(socket, broker);
 const response = await fetch("http://localhost/explain", {
@@ -256,6 +304,61 @@ console.log(JSON.stringify({ body, missing: missing.status, mode, dirMode, exist
       missing: 404,
       mode: 0o600,
       dirMode: 0o700,
+      existsAfter: false,
+    });
+  });
+
+  it("refuses a socket another broker answers on, replaces a dead one, and unlinks only its own on close", async () => {
+    const dir = tempDir();
+    const socket = join(dir, "run", "b.sock");
+    const script = join(dir, "one.ts");
+    writeFileSync(
+      script,
+      `
+import { existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { createBroker, serveBroker } from ${JSON.stringify(join(__dirname, "broker.ts"))};
+const socket = ${JSON.stringify(socket)};
+const broker = createBroker({
+  explainer: { explain: async () => ({ kind: "plan", text: "plan" }) },
+  plansPerHour: 5,
+  auditFile: ${JSON.stringify(join(dir, "audit.jsonl"))},
+  loops: ["rene"],
+});
+const until = async (predicate) => { while (!predicate()) await Bun.sleep(20); };
+// A dead socket: a listener killed with SIGKILL leaves its file behind.
+mkdirSync(${JSON.stringify(join(dir, "run"))}, { recursive: true });
+const holder = Bun.spawn([process.execPath, "-e", "require('node:net').createServer().listen(" + JSON.stringify(socket) + ")"]);
+await until(() => existsSync(socket));
+holder.kill("SIGKILL");
+await holder.exited;
+const deadLeft = existsSync(socket);
+const first = await serveBroker(socket, broker);
+let second = "served";
+try {
+  await (await serveBroker(socket, broker)).close();
+} catch (error) {
+  second = error.message;
+}
+// Another broker takes the path over; the first's close must leave it be.
+unlinkSync(socket);
+const third = await serveBroker(socket, broker);
+await first.close();
+const keptOthers = existsSync(socket);
+await third.close();
+console.log(JSON.stringify({ deadLeft, second, keptOthers, existsAfter: existsSync(socket) }));
+`,
+    );
+    const output = await new Promise<string>((resolve, reject) => {
+      execFile(bunPath(), [script], { timeout: 25_000 }, (error, stdout, stderr) => {
+        if (error) reject(new Error(`${error.message}\n${stderr}`));
+        else resolve(stdout);
+      });
+    });
+    const result = JSON.parse(output.trim().split("\n").pop() ?? "{}") as Record<string, unknown>;
+    expect(result).toEqual({
+      deadLeft: true,
+      second: `another prod-explain broker is already serving ${socket}`,
+      keptOthers: true,
       existsAfter: false,
     });
   });

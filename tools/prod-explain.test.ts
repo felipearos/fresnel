@@ -6,18 +6,22 @@
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { bunPath } from "../dashboard/fixtures";
 import { createTestStore, type TestStore, type WireEndpoint } from "../dashboard/remote/test-store";
 import { fileScratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { auditFilePath, brokerSocketPath } from "./prod-explain/broker";
+import { auditFilePath, brokerSocketCandidates, brokerSocketPath } from "./prod-explain/broker";
 
 subprocessSuite("runs the prod-explain broker and client as bun processes");
 
 const CLI = join(__dirname, "prod-explain.ts");
-const PROJECT_ID = "acme-shop";
+// Both ends key the socket and the audit on the checkout's directory name,
+// never RALPH_PROJECT_ID: the client is given a different one to prove it.
+const PROJECT_ID = "enabled";
 const POSTGRES_URL = /postgres(?:ql)?:\/\//i;
 
 const BASE_CONFIG = {
@@ -40,13 +44,13 @@ let store: TestStore;
 let wire: WireEndpoint;
 let url: string;
 // The socket path is bounded (~104 bytes), so the runtime and state dirs sit
-// in a short directory under /tmp rather than the run's deeper temp root.
-const shortDir = mkdtempSync("/tmp/pe-");
+// in a short directory under the suite's temp root, as broker.test.ts does.
+const shortDir = mkdtempSync(join(tmpdir(), "pe-"));
 const runtimeDir = join(shortDir, "run");
 const stateDir = join(shortDir, "state");
 const scratch = fileScratchDir("prod-explain-cli-");
 const secretsFile = join(scratch, "prod.env");
-const enabledRepo = join(scratch, "enabled");
+const enabledRepo = join(scratch, PROJECT_ID);
 const disabledRepo = join(scratch, "disabled");
 const children: ChildProcess[] = [];
 
@@ -70,13 +74,13 @@ function childEnv(extra: Record<string, string>): Record<string, string> {
     if (value === undefined || key.startsWith("RALPH_") || POSTGRES_URL.test(value)) continue;
     env[key] = value;
   }
-  return { ...env, RALPH_PROJECT_ID: PROJECT_ID, XDG_RUNTIME_DIR: runtimeDir, XDG_STATE_HOME: stateDir, ...extra };
+  return { ...env, XDG_RUNTIME_DIR: runtimeDir, XDG_STATE_HOME: stateDir, ...extra };
 }
 
 type Run = { code: number | null; stdout: string; stderr: string };
 
-function start(args: string[], cwd: string, env: Record<string, string>): { child: ChildProcess; done: Promise<Run> } {
-  const child = spawn("bun", [CLI, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+function start(args: string[], cwd: string, env: Record<string, string>, script = CLI): { child: ChildProcess; done: Promise<Run> } {
+  const child = spawn(bunPath(), [script, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
   let stdout = "";
   let stderr = "";
@@ -151,7 +155,7 @@ describe("prod-explain", () => {
 
     const statementFile = join(enabledRepo, "plan.sql");
     writeFileSync(statementFile, "SELECT $1::int + 1");
-    const clientEnv = childEnv({ RALPH_LOOP_NAME: "rene" });
+    const clientEnv = childEnv({ RALPH_LOOP_NAME: "rene", RALPH_PROJECT_ID: "acme-registry-id" });
     const result = await run(["--statement", statementFile, "--params", "[41]", "--ticket", "346"], enabledRepo, clientEnv);
     expect(result.stderr).toBe("");
     expect(result.code).toBe(0);
@@ -174,6 +178,42 @@ describe("prod-explain", () => {
     expect(lines).toContainEqual(
       expect.objectContaining({ loop: "rene", ticket: "346", statementHash: expect.any(String), outcome: "plan" }),
     );
+  });
+
+  it("exits 7 when the broker answers timeout, finding it at the state-dir socket", async () => {
+    // The fake broker binds the fallback path, as one started without
+    // XDG_RUNTIME_DIR would; the client, which has it, still finds it.
+    const fallbackState = join(shortDir, "fallback");
+    const candidates = brokerSocketCandidates(PROJECT_ID, { XDG_RUNTIME_DIR: runtimeDir, XDG_STATE_HOME: fallbackState });
+    expect(candidates).toHaveLength(2);
+    const socket = candidates[1]!;
+    const script = join(shortDir, "fake-broker.ts");
+    writeFileSync(
+      script,
+      `
+import { createBroker, serveBroker } from ${JSON.stringify(join(__dirname, "prod-explain", "broker.ts"))};
+const broker = createBroker({
+  explainer: { explain: async () => ({ kind: "timeout" }) },
+  plansPerHour: 5,
+  auditFile: ${JSON.stringify(join(fallbackState, "audit.jsonl"))},
+  loops: ["rene"],
+});
+await serveBroker(${JSON.stringify(socket)}, broker);
+console.log("serving");
+await new Promise(() => {});
+`,
+    );
+    const fake = start([], shortDir, childEnv({}), script);
+    let exited: Run | null = null;
+    void fake.done.then((result) => (exited = result));
+    await waitFor(() => existsSync(socket) || exited !== null, "the fake broker's socket");
+    expect(exited).toBeNull();
+
+    const statementFile = join(enabledRepo, "plan.sql");
+    writeFileSync(statementFile, "SELECT 1");
+    const result = await run(["--statement", statementFile], enabledRepo, childEnv({ RALPH_LOOP_NAME: "rene", XDG_STATE_HOME: fallbackState }));
+    expect(result.code).toBe(7);
+    expect(result.stderr).toContain("timeout");
   });
 
   it("refuses a write locally, with no broker", async () => {
@@ -200,7 +240,7 @@ describe("prod-explain", () => {
     writeFileSync(statementFile, "SELECT 1");
     const result = await run(["--statement", statementFile], enabledRepo, childEnv({ RALPH_LOOP_NAME: "rene" }));
     expect(result.code).toBe(4);
-    expect(result.stderr).toContain("is not running");
+    expect(result.stderr).toContain(`is not running at ${brokerSocketPath(PROJECT_ID, { XDG_RUNTIME_DIR: runtimeDir })}`);
     expect(result.stderr).toMatch(/tools\/prod-explain\.ts serve/);
   });
 
