@@ -2815,6 +2815,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/sentinel-panel.tsx`, `ui/sentinel-model.ts` — the Sentinel panel on the
   agents page, over `GET /api/sentinel`: the issues grouped by state, what
   observe mode would have filed, and today's cap. Absent with no sentinel loop.
+- `ui/reviewer-panel.tsx`, `ui/reviewer-model.ts` — the Reviewer panel on the
+  agents page, over `GET /api/reviewer`: one row per pull request in the
+  reviewer's store (head, state, attempts, what was posted or, in observe
+  mode, would have been, and each reviewer's run), the mode, and today's
+  reviews against `maxPerDay`. Absent with no reviewer loop.
 - `ui/sentinel.tsx`, `ui/sentinel-form-model.ts` — the Sentinel sheet's rules
   form, over `/api/agents/sentinel`, local only. Its checks are a copy of
   `project-config`'s `sentinelProblems`, held to it by
