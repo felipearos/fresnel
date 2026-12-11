@@ -145,12 +145,16 @@ export const javFields: FormFields<JavView, JavConfigView, { config: JavConfigVi
   body: (form) => ({ config: form }),
   // Never reached (body is never null), but the session needs one.
   notSaved: () => ({ tone: "bad", text: "Not saved" }),
-  // An answer without a boolean `valid` is not one the sheet can read: the session refuses it as empty.
+  // An answer without a boolean `valid`, or a refusal naming no problem, is not
+  // one the sheet can read: the session refuses it as empty rather than drawing
+  // "Not saved" over an empty list.
   answer(value) {
     if (typeof value !== "object" || value === null) return null;
     const { valid, problems } = value as { valid?: unknown; problems?: unknown };
     if (typeof valid !== "boolean") return null;
-    return { valid, problems: Array.isArray(problems) ? problems.filter((p): p is string => typeof p === "string") : [] };
+    const listed = Array.isArray(problems) ? problems.filter((p): p is string => typeof p === "string") : [];
+    if (!valid && listed.length === 0) return null;
+    return { valid, problems: listed };
   },
   // A 2xx answering `valid: false` is a failed save, and lists its problems.
   settle: (answer) =>

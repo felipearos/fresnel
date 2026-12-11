@@ -2833,7 +2833,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   bar is a sensitivity preset (Balanced is the default), with the raw fields
   under Advanced.
 - `ui/rules-save-model.ts` — what the Sentinel and Verifier sheets say about
-  a save: the button and the note above it (Save rules, or Propose rules for a
+  a save (its `SaveNotice` is the form draft session's notice for every form
+  on it; `items` is the list only the routing sheet draws, a refused save's
+  problems): the button and the note above it (Save rules, or Propose rules for a
   `configChanges: "pr"` project), and the notice after it ("Saved to main
   (abc1234). The sentinel picks it up on its next poll.", the PR link, or why
   a direct commit became a PR). It also words the kill switch (#789), the

@@ -202,7 +202,8 @@ export function JavSettings({
 
   return (
     <div className="space-y-6">
-      {savedAt !== null && (
+      {/* Not over edits made while the save was in flight: loops will not use those. */}
+      {savedAt !== null && state.dirty === 0 && (
         <SaveBanner notice={{ tone: "good", text: `Saved at ${tf.timeSeconds(new Date(savedAt))}. Loops use it from their next ticket.` }} />
       )}
       {read.problems.length > 0 && state.dirty === 0 && !state.awaitingRead && (

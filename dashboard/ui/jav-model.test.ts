@@ -175,7 +175,9 @@ describe("javFields", () => {
   it("reads an answer only when `valid` is a boolean", () => {
     expect(javFields.answer({ valid: true, problems: [] })).toEqual({ valid: true, problems: [] });
     expect(javFields.answer({ valid: false, problems: ["bad label", 3, null] })).toEqual({ valid: false, problems: ["bad label"] });
-    expect(javFields.answer({ valid: false, problems: "bad label" })).toEqual({ valid: false, problems: [] });
+    expect(javFields.answer({ valid: false, problems: "bad label" })).toBeNull();
+    expect(javFields.answer({ valid: false })).toBeNull();
+    expect(javFields.answer({ valid: false, problems: [3] })).toBeNull();
     expect(javFields.answer({ valid: true })).toEqual({ valid: true, problems: [] });
     expect(javFields.answer({ problems: [] })).toBeNull();
     expect(javFields.answer({ valid: "true", problems: [] })).toBeNull();
