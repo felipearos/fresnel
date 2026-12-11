@@ -85,7 +85,7 @@ that commits `.ralph/` never commits a pending operator command.)
 | `prodExplain` | optional; `{ secret, config?, plansPerHour? }`. Turns on the host-side `prod-explain` broker (`tools/prod-explain.ts`, #346), which runs a production `EXPLAIN (ANALYZE, BUFFERS)` for a loop and hands back only the plan. `secret` names the read-only connection string (an uppercase name), read by the broker through the project's own `secrets` source; it must also be listed in `secrets.withhold`, so no loop is ever handed it. `config` is a Doppler config to read it from instead of `secrets.config` (production in `prd` while the loops run on `dev`), valid only with `secrets.runner` `doppler`. `plansPerHour` is the per-loop rate limit, an integer from 1 to 600 (default 30). Absent: the broker is off. Never exported to a loop |
 | `refuseFiles` | files whose presence refuses startup (they would shadow the env) |
 | `envCheck` | argv run inside the project, under the injected env, before every child; `[]` for none |
-| `requiredChecks`, `gates` | the project's merge checks and local gate commands |
+| `requiredChecks`, `gates` | the project's merge checks and local gate commands. The CI wait (`ci/pr-wait.ts`) reads `requiredChecks` from `.ralph/config.json` at `origin/<baseBranch>` on every wait, not from the list exported at startup, so a change to it no longer needs a loop restart (#372). `origin/<baseBranch>` is as fresh as the iteration's own fetch. A config there that cannot be read or parsed leaves the startup list in force, with one `pr-wait:` line on stderr saying why; a base list that differs from the startup one is used, with one line naming both; an explicit `--required` still wins |
 | `merge` | optional; `loop` (default) or `human`. With `human` the loop never merges: a green PR with no open thread is handed to a person (`tracker/tracker.ts handoff`: claim off, `ready-for-agent` off, `<loop>-done` on ticket and PR, the ticket moved to `tracker.states.review` when named), and the orchestrator is denied `gh pr merge`. A person takes `<loop>-done` off the PR to hand it back |
 | `mergeMethod` | optional; how a PR the loop merges lands (#51). `mergify`: the loop comments `@mergifyio queue` (`@mergifyio requeue` to re-queue) and the wait reads Mergify's `queued` label. `github-queue`: GitHub's native merge queue, entered with `gh pr merge <pr>` and read from the PR's `isInMergeQueue`. `direct`: no queue; the loop runs `gh pr merge <pr> --squash` once the required checks are green and the wait returns once it has merged. Absent: today's path, the enqueue and re-queue commands from the prompt fragment's `ENQUEUE`/`REQUEUE` sections and the wait on Mergify's label. A project that declares a method drops those two fragment sections, or the prompt carries the command twice. Exported as `RALPH_MERGE_METHOD` |
 | `hostLease` | optional; `{ "buildkite": { "org", "queues" } }`. The Buildkite organization and agent queue tags a host lease pauses while it drains and holds, so CI the loops did not start (a merge queue) cannot keep the host busy (#90; see the host lease under "Commands" below). Needs `RALPH_HOST_LEASE_BUILDKITE_TOKEN`; without the block or the token the lease drains on the checks |
@@ -143,9 +143,10 @@ config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
-its worktree, start it). The sentinel's and the verifier's rules are the
+its worktree, start it). The sentinel's and the verifier's rules are an
 exception: their gates read them from `origin/<baseBranch>` every poll (see
-those sections).
+those sections). So is `requiredChecks` for the CI wait, which reads it from
+`origin/<baseBranch>` on every wait (#372).
 
 Fragments are split into sections with `<!-- ralph:section NAME -->` markers;
 the harness templates place each section with a `{{PROJECT_PROMPT_NAME}}` /

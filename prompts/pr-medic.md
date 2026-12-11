@@ -749,7 +749,7 @@ it is.
      running. Do not rebase from here: leave the claim, journal it,
      `<ralph>DONE</ralph>`; the next iteration takes it from §1.
    - **missing-check** — a required check never reported while every check
-     that did has settled; the required list may be stale. Name the absent
+     that did has settled; the head may predate the base's checks. Name the absent
      check in the handoff note, leave the claim, journal, `<ralph>DONE</ralph>`.
    - **no-checks**, **timeout**, **unreadable**, **rounds-exhausted** — leave the
      claim, journal where it stands, `<ralph>DONE</ralph>`; the gate resumes the
