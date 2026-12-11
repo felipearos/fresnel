@@ -2531,9 +2531,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   is refused with `501 NotInDemo`, whose `message` is that row's own reason,
   the sentence the visitor reads. `demo/decisions.ts`'s `DEMO_DECISIONS`
   gives every route-table row one decision: a refusal with the visitor's
-  reason, or still answered by the router until a handler replaces it. A row
-  missing from it fails to compile, and the router reads it to answer or
-  refuse. `index.html` loads
+  reason, or still answered by the router until a handler replaces it (the
+  router dispatches no handler yet, and `parity.test.ts` fails on one until
+  it does). A row missing from it fails to compile, and the router reads it
+  to answer or refuse; `demo/refusals.ts` is the refused rows' reasons read
+  off it as a table keyed `"<METHOD> <path>"`. `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
   and says the stream is unavailable (the remote dashboard's answer), so the

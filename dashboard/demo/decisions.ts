@@ -8,6 +8,12 @@
  * the live route would have done that a simulation in a browser cannot, not
  * just that it is refused. `FALL_THROUGH` means the row is still answered by
  * `router.ts` and `pages.ts`; later tickets replace each with a handler.
+ * The router does not call a handler yet: it answers only `FALL_THROUGH` and
+ * refuses everything else, so the ticket that writes the first handler wires
+ * its dispatch in `router.ts` too (`parity.test.ts` fails on a handler until
+ * then). The demo keeps its own decision type rather than `RouteWorld`
+ * because a refusal here carries the visitor's reason, which `NOT_SERVED`
+ * has no room for.
  *
  * Browser-safe: it imports only the route table.
  */
