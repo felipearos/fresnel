@@ -2782,7 +2782,7 @@ A lease cleared as lapsed (a grant that ran out before its turn ended, or a
 wait that woke past its drain deadline) keeps the agents it paused in the
 store (`orphanFences`) for its own `release`, or its wait's exit, to resume
 (#285); a later lease that finds any of them still paused takes them over and
-resumes them when it ends, and a stopped supervisor's are left to time out.
+resumes them when it ends. A stopped supervisor's, and any past their pause's own timeout, are dropped and left to Buildkite.
 Each pause carries a Buildkite-side timeout of the drain plus the grant plus
 an hour, so a supervisor that dies mid-lease cannot leave CI paused for longer
 than that. If the pause does not take on every agent (no agent on the queues,

@@ -101,6 +101,7 @@ describe('the paused Buildkite agents', () => {
     });
     expect(result.outcome).toBe('refused');
     expect(result.detail).toMatch(/left the queue/);
+    expect(calls[0]).toBe('pause');
     expect(calls).toContain('resume a1');
     expect(readStore(path).orphanFences?.['testo-run']).toBeUndefined();
 
@@ -119,6 +120,22 @@ describe('the paused Buildkite agents', () => {
     const cleared = prune(store, T0, (p) => p.pid !== 1);
     expect(Object.keys(store.orphanFences ?? {})).toEqual(['live-run']);
     expect(cleared.join('\n')).toMatch(/gone \(gone-run\), whose supervisor is gone; their pause times out on its own/);
+  });
+
+  it('past their own pause timeout are dropped even while the supervisor lives', async () => {
+    const path = storePath();
+    const store = grantedStore(party('testo'), { agents: ['a1'], paused: ['a1'] });
+    store.holder!.fenceUntil = new Date(T0 + 60_000).toISOString();
+    prune(store, T0, () => true);
+    expect(store.orphanFences?.['testo-run']?.until).toBe(new Date(T0 + 60_000).toISOString());
+    // Buildkite resumed a1 on its own at `until`; a pause of it since then is somebody else's.
+    const cleared = prune(store, T0 + 60_000, () => true);
+    expect(store.orphanFences).toBeUndefined();
+    expect(cleared.join('\n')).toMatch(/past their pause's own timeout/);
+    writeFileSync(path, JSON.stringify(store));
+    const { resumed, resume } = recorder();
+    await releaseLease(path, party('testo'), T0 + 60_000, resume, () => {});
+    expect(resumed).toEqual([]);
   });
 
   it('a new holder still finds paused are taken over from the lapsed lease', async () => {
@@ -142,7 +159,8 @@ describe('the paused Buildkite agents', () => {
       ci: () => ({ busy: true, detail: 'pending' }), log: () => {},
     });
     expect(result.outcome).toBe('granted');
-    expect(readStore(path).holder?.fence?.paused.sort()).toEqual(['a1', 'a2']);
+    expect([...(readStore(path).holder?.fence?.paused ?? [])].sort()).toEqual(['a1', 'a2']);
+    expect(readStore(path).holder?.fenceUntil).toBeDefined();
     expect(readStore(path).orphanFences?.['testo-run']).toBeUndefined();
 
     // testo's late release must not unpause a1 under remo's lease.
@@ -152,7 +170,7 @@ describe('the paused Buildkite agents', () => {
     // remo's own release resumes both.
     const own = recorder();
     await releaseLease(path, party('remo'), now, own.resume, () => {});
-    expect(own.resumed.map((agents) => agents.sort())).toEqual([['a1', 'a2']]);
+    expect(own.resumed.map((agents) => [...agents].sort())).toEqual([['a1', 'a2']]);
   });
 
   it('are none to resume for a run that neither holds nor left any', async () => {

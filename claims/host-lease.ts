@@ -123,6 +123,12 @@ export interface Holder extends Waiter {
    * project has no fence or the pause did not take.
    */
   fence?: FenceHold;
+  /**
+   * When Buildkite's own timeout resumes those agents (#285). Past it the
+   * fence names agents this lease no longer holds paused: a later pause of
+   * them is somebody else's, never this lease's to resume.
+   */
+  fenceUntil?: string;
 }
 
 export interface Turn {
@@ -159,6 +165,8 @@ export interface OrphanFence {
   host: string;
   since: string;
   fence: FenceHold;
+  /** The holder's `fenceUntil`; absent on a holder recorded without one. */
+  until?: string;
 }
 
 export const emptyStore = (): HostLeaseStore => ({
@@ -290,9 +298,14 @@ export function prune(store: HostLeaseStore, now: number, alive: (party: { pid: 
   // Nobody is left to release a stopped supervisor's agents, and the store
   // must not grow for ever: Buildkite's pause timeout resumes them.
   for (const [run, orphan] of Object.entries(store.orphanFences ?? {})) {
-    if (alive(orphan)) continue;
+    // Past Buildkite's timeout its agents resumed on their own: one paused
+    // since then is somebody else's, and resuming it would break their hold.
+    const expired = orphan.until !== undefined && Date.parse(orphan.until) <= now;
+    if (alive(orphan) && !expired) continue;
     delete store.orphanFences![run];
-    cleared.push(`${orphan.fence.paused.length} paused Buildkite agent(s) of ${orphan.loop} (${run}), whose supervisor is gone; their pause times out on its own`);
+    cleared.push(expired
+      ? `the paused Buildkite agent(s) of ${orphan.loop} (${run}), past their pause's own timeout`
+      : `${orphan.fence.paused.length} paused Buildkite agent(s) of ${orphan.loop} (${run}), whose supervisor is gone; their pause times out on its own`);
   }
   const holder = store.holder;
   if (holder) {
@@ -308,7 +321,7 @@ export function prune(store: HostLeaseStore, now: number, alive: (party: { pid: 
         if (gone) {
           kept = `; its ${holder.fence.paused.length} paused Buildkite agent(s) time out on their own`;
         } else {
-          store.orphanFences = { ...store.orphanFences, [holder.run]: { loop: holder.loop, pid: holder.pid, host: holder.host, since: iso(now), fence: holder.fence } };
+          store.orphanFences = { ...store.orphanFences, [holder.run]: { loop: holder.loop, pid: holder.pid, host: holder.host, since: iso(now), fence: holder.fence, ...(holder.fenceUntil ? { until: holder.fenceUntil } : {}) } };
           kept = `; its ${holder.fence.paused.length} paused Buildkite agent(s) kept for its release to resume`;
         }
       }
@@ -684,10 +697,9 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
       }
       drainingSince ??= now;
       if (fenced === null && deps.fence) {
-        const hold = await deps.fence.pause(
-          `host lease: ${party.loop} for #${request.ticket}`,
-          pauseMinutes(policy.drainSeconds, policy.grantSeconds),
-        );
+        const minutes = pauseMinutes(policy.drainSeconds, policy.grantSeconds);
+        const pausedAt = deps.now();
+        const hold = await deps.fence.pause(`host lease: ${party.loop} for #${request.ticket}`, minutes);
         if (typeof hold === "string") {
           fenced = false;
           log(`could not pause the CI agents (${hold}); draining on the checks instead`);
@@ -708,6 +720,7 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
             }
             if (store.orphanFences && Object.keys(store.orphanFences).length === 0) delete store.orphanFences;
             store.holder.fence = hold;
+            store.holder.fenceUntil = iso(pausedAt + minutes * 60_000);
             return true;
           });
           log(`paused ${hold.paused.length} Buildkite agent(s)${hold.agents.length > hold.paused.length ? ` (${hold.agents.length - hold.paused.length} already paused)` : ""}; draining on their running jobs`);
