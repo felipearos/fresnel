@@ -9,10 +9,12 @@
  * `api/index.ts` hands it a postgres.js client logged in as `ralph_web`;
  * tests hand it the PGlite store acting as the same role.
  *
- * Which path does what is not written here: every request is looked up in
- * `../route-table.ts`, the one index of the remote dashboard's routes, and
- * answered as its row's kind says. A path with no row is a 404; a path whose
- * rows lack the request's method is a 405 naming the methods it has.
+ * Which path does what is not written here: this file is an adapter of the
+ * route registry in `../route-table.ts`. The registry's dispatcher matches a
+ * request to its row, refuses a wrong method (a 405 naming the methods the
+ * path has) and decodes the path's segments; this file's world decides each
+ * row from its policy, and the hosted-only rows from a mapping keyed by row.
+ * A path with no row is a 404.
  *
  * - **Snapshot** routes answer the stored `gzip(compact JSON)` as it is, with
  *   `content-encoding: gzip` and `x-ralph-snapshot-at` (the push time). Each
@@ -60,7 +62,22 @@ import {
 } from "../contracts";
 import { SCOPED_API_PATH } from "../routes";
 import { checkCommandBody, ControlRouteError, parseJsonBody } from "../command-requests";
-import { loopOf, matchRoute, PROJECTIONS, snapshotKeyOf, type Projection, type RouteMatch, type RouteRow } from "../route-table";
+import {
+  dispatchRoute,
+  NOT_SERVED,
+  PROJECTIONS,
+  ROUTE_TABLE,
+  routeIdOf,
+  snapshotKeyOf,
+  type Projection,
+  type RouteDispatch,
+  type RouteHandler,
+  type RouteId,
+  type RouteIdOfKind,
+  type RouteRequest,
+  type RouteRow,
+  type RouteWorld,
+} from "../route-table";
 import { clientOf, createIntakeGate, type IntakeGate } from "./intake-auth";
 
 /**
@@ -662,63 +679,59 @@ export function createRemoteHandler({
 
   /* ---------------------------------------------------------------- serve */
 
-  /** The route the hosted function alone serves, as its row's `serves` names it. */
-  const serveRemoteOnly = async (
-    request: Request,
-    project: string,
-    row: RouteRow & { kind: "remote-only" },
-    match: RouteMatch,
-  ): Promise<Response> => {
-    switch (row.serves) {
-      case "command-view":
-        return serveCommand(project, match.params.id ?? "");
-      case "bridge":
-        return json((await bridgeStatus(project)) satisfies BridgeStatusView);
-      case "versions":
-        return serveVersions(request, project, new URL(request.url).searchParams);
-      case "intake-metrics":
-        return serveIntakeMetrics(request, project);
-      case "intake-session": {
-        const access = !intake.configured ? "unconfigured" : (await intake.session(request)) ? "unlocked" : "locked";
-        return json({ access } satisfies IntakeSessionView);
-      }
-      case "intake-login":
-        return intakeLogin(request);
-      case "intake-logout":
-        if (!sameOrigin(request)) return failure(403, "CrossOrigin", "a logout must come from the dashboard's own page");
-        return json({ access: intake.configured ? "locked" : "unconfigured" } satisfies IntakeSessionView, 200, { "set-cookie": intake.logoutCookie });
-    }
+  /** The hosted-only rows, keyed by row: a new remote-only row without a handler here fails to compile. */
+  const remoteOnly: RemoteOnlyHandlers = {
+    "GET /api/bridge": async (_route, project) => json((await bridgeStatus(project)) satisfies BridgeStatusView),
+    "GET /api/versions": ({ context, search }, project) => serveVersions(context.request, project, search),
+    "GET /api/intake/metrics": ({ context }, project) => serveIntakeMetrics(context.request, project),
+    "GET /api/intake/session": async ({ context }) => {
+      const access = !intake.configured ? "unconfigured" : (await intake.session(context.request)) ? "unlocked" : "locked";
+      return json({ access } satisfies IntakeSessionView);
+    },
+    "POST /api/intake/login": ({ context }) => intakeLogin(context.request),
+    "POST /api/intake/logout": ({ context }) => {
+      if (!sameOrigin(context.request)) return failure(403, "CrossOrigin", "a logout must come from the dashboard's own page");
+      return json({ access: intake.configured ? "locked" : "unconfigured" } satisfies IntakeSessionView, 200, { "set-cookie": intake.logoutCookie });
+    },
+    "GET /api/commands/<id>": ({ params }, project) => serveCommand(project, params.id ?? ""),
   };
 
-  /** One row, answered as its kind says. */
-  const perform = async (request: Request, project: string, row: RouteRow, match: RouteMatch, search: URLSearchParams): Promise<Response> => {
+  /** One row, answered as its policy says. */
+  const answerOf = (row: RouteRow): RemoteAnswer => {
     switch (row.kind) {
       case "snapshot":
-        return serveSnapshot(project, snapshotKeyOf(row, match.params, search));
+        return ({ params, search }, project) => serveSnapshot(project, snapshotKeyOf(row, params, search));
       case "derived":
-        return serveDerived(project, row.source, PROJECTIONS[row.projection], { loop: loopOf(row, match.params, search), search });
+        return ({ loop, search }, project) => serveDerived(project, row.source, PROJECTIONS[row.projection], { loop, search });
       case "output":
-        return withheldOutput();
+        return () => withheldOutput();
       case "stream":
-        return unavailableStream();
+        return () => unavailableStream();
       case "command":
-        return relay(request, project, row.command);
+        return ({ context }, project) => relay(context.request, project, row.command);
       case "remote-only":
-        return serveRemoteOnly(request, project, row, match);
+        return remoteOnly[routeIdOf(row) as RouteIdOfKind<"remote-only">];
       case "local-only":
-        return localOnly(row.label);
+        return () => localOnly(row.label);
     }
   };
 
-  const dispatch = (request: Request, project: string, match: RouteMatch | null, search: URLSearchParams): Promise<Response> | Response => {
-    if (match === null) return notFound();
-    const row = match.rows.find((entry) => entry.method === request.method);
-    if (row === undefined) {
-      return new Response("method not allowed", { status: 405, headers: { allow: match.rows.map((entry) => entry.method).join(", ") } });
-    }
-    return perform(request, project, row, match, search);
+  // The project is resolved here, once, and only after a row and method
+  // matched: an unscoped path reads the project list only for a request a row answers.
+  const decide = (row: RouteRow): RouteHandler<RouteId, RemoteContext> => {
+    const answer = answerOf(row);
+    return async (route) => {
+      const project = await route.context.project();
+      if (project === null) return { raw: failure(404, "UnknownProject", "no project is registered") };
+      return { raw: await answer(route, project) };
+    };
   };
 
+  // The intake deployment decides its intake rows alone, so the dispatcher
+  // drops every other row before decoding a segment.
+  const world = Object.fromEntries(
+    ROUTE_TABLE.map((row) => [routeIdOf(row), surface === "intake" && !row.intake ? NOT_SERVED : decide(row)]),
+  ) as RouteWorld<RemoteContext>;
 
   /** The first registered project, which an unscoped `/api/…` path means, as locally. */
   const firstProject = async (): Promise<string | null> => {
@@ -726,6 +739,15 @@ export function createRemoteHandler({
     if (read instanceof Response) return null;
     return (read.parse() as ProjectsView).projects[0]?.id ?? null;
   };
+
+  const dispatch = (
+    request: Request,
+    unscopedPath: string,
+    scope: "global" | "project",
+    search: URLSearchParams,
+    project: () => Promise<string | null>,
+  ): Promise<RouteDispatch> =>
+    dispatchRoute(world, { method: request.method, unscopedPath, scope, search, context: { request, project } });
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -735,28 +757,60 @@ export function createRemoteHandler({
         // Scoped intake paths only: the project list itself is not this deployment's to show.
         const scoped = SCOPED_API_PATH.exec(pathname);
         if (scoped === null) return notFound();
-        return await dispatch(request, decodeURIComponent(scoped[1]!), matchRoute(`/api${scoped[2] ?? ""}`, "project", (entry) => entry.intake), searchParams);
+        const project = decodeURIComponent(scoped[1]!);
+        return responseOf(await dispatch(request, `/api${scoped[2] ?? ""}`, "project", searchParams, async () => project));
       }
-      const global = matchRoute(pathname, "global");
-      if (global !== null) return await dispatch(request, GLOBAL_SNAPSHOT_PROJECT, global, searchParams);
+      const global = await dispatch(request, pathname, "global", searchParams, async () => GLOBAL_SNAPSHOT_PROJECT);
+      if (global.kind !== "not-found") return responseOf(global);
 
       const scoped = SCOPED_API_PATH.exec(pathname);
       if (scoped !== null) {
         const project = decodeURIComponent(scoped[1]!);
-        return await dispatch(request, project, matchRoute(`/api${scoped[2] ?? ""}`, "project"), searchParams);
+        return responseOf(await dispatch(request, `/api${scoped[2] ?? ""}`, "project", searchParams, async () => project));
       }
       if (pathname.startsWith("/api/")) {
-        const routes = matchRoute(pathname, "project");
-        if (routes === null) return notFound();
-        const project = await firstProject();
-        if (project === null) return failure(404, "UnknownProject", "no project is registered");
-        return await dispatch(request, project, routes, searchParams);
+        const dispatched = await dispatch(request, pathname, "project", searchParams, firstProject);
+        // The project is checked before the method, as it always was: with none
+        // registered, a wrong method on a path a row serves is the unknown project too.
+        if (dispatched.kind === "answer" && (await firstProject()) === null) return failure(404, "UnknownProject", "no project is registered");
+        return responseOf(dispatched);
       }
       return notFound();
     } catch (error) {
       return failure(500, "error", error instanceof Error ? error.message : String(error));
     }
   };
+}
+
+/** What a remote row's handler is called with: the request, and the project the path names. */
+interface RemoteContext {
+  request: Request;
+  /** Resolved only by a handler, so an unmatched path never reads the project list. */
+  project: () => Promise<string | null>;
+}
+
+/** One row's answer, once its project resolved. */
+type RemoteAnswer = (route: RouteRequest<RemoteContext>, project: string) => Promise<Response> | Response;
+
+type RemoteOnlyHandlers = { readonly [Id in RouteIdOfKind<"remote-only">]: RemoteAnswer };
+
+/**
+ * A dispatch as a response. Every remote decision answers raw, so an
+ * `answer` is the dispatcher's own 405; the remote world never falls through,
+ * so a fall-through is a 404 only to stay total.
+ */
+function responseOf(dispatched: RouteDispatch): Response {
+  switch (dispatched.kind) {
+    case "raw":
+      return dispatched.response;
+    case "answer": {
+      const { status, headers, body } = dispatched;
+      return typeof body === "string" ? new Response(body, { status, headers }) : json(body, status, headers);
+    }
+    case "fall-through":
+    case "not-found":
+      return notFound();
+  }
 }
 
 /** `ralph.bridge` as `GET /api/bridge` reads it, with this project's hot-until and the database's clock. */
@@ -810,14 +864,22 @@ export function bridgeView(row: BridgeRow | null, appSchema: number): BridgeStat
  * banner reads an offline bridge, and every other route says why it is empty.
  */
 export function createUnconfiguredHandler(schema = SNAPSHOT_SCHEMA): (request: Request) => Promise<Response> {
+  // The banner's bridge read is the one row answered; every other row is not
+  // served, so the dispatcher drops it before decoding a segment.
+  const bridge: RouteHandler<"GET /api/bridge", undefined> = () => ({
+    raw: json({ ...bridgeView(null, schema), why: "this deployment has no store configured" } satisfies BridgeStatusView),
+  });
+  const world = {
+    ...Object.fromEntries(ROUTE_TABLE.map((row) => [routeIdOf(row), NOT_SERVED])),
+    "GET /api/bridge": bridge,
+  } as RouteWorld<undefined>;
   return async (request) => {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     const scoped = SCOPED_API_PATH.exec(pathname);
     const rest = scoped === null ? pathname : `/api${scoped[2] ?? ""}`;
-    const bridgeRow = matchRoute(rest, "project", (entry) => entry.kind === "remote-only" && entry.serves === "bridge")?.rows[0];
-    if (bridgeRow !== undefined && request.method === bridgeRow.method) {
-      return json({ ...bridgeView(null, schema), why: "this deployment has no store configured" } satisfies BridgeStatusView);
-    }
+    const dispatched = await dispatchRoute(world, { method: request.method, unscopedPath: rest, scope: "project", search: searchParams, context: undefined });
+    if (dispatched.kind === "raw") return dispatched.response;
+    // A missing route, and a wrong method on the bridge read, say why the deployment is empty.
     return failure(503, "StoreNotConfigured", "this deployment has no store configured (RALPH_WEB_DATABASE_URL)");
   };
 }
