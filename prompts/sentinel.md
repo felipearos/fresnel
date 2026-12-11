@@ -8,8 +8,13 @@ and report.
 
 Your case is not a backlog ticket. The intake gate (`sentinel/gate.ts`)
 already picked one reporter issue, leased it and stored its evidence, and
-hands it over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_CASE`
-names it**, for example `sentinel issue sentry:4512 — TypeError: …`.
+hands it over in the `RALPH_INTAKE_*` variables; **`$RALPH_INTAKE_REPORTER`
+and `$RALPH_INTAKE_ISSUE_ID` name it** (`sentry` and `4512`), and
+`$RALPH_INTAKE_CASE` in a sentence, for example
+`sentinel issue sentry:4512 — TypeError: …`. A supervisor started before the
+fields existed hands over only that sentence; `sentinel/issue.ts` reads the
+variables first and the sentence when they are absent, so you pass it
+neither.
 
 The harness that runs you lives at **`$RALPH_HOME`**; the project is the
 current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
@@ -40,7 +45,7 @@ current worktree, **`$RALPH_PROJECT`**. Everything you leave behind goes under
 
 ## 1. Take the issue
 
-If `$RALPH_INTAKE_CASE` is empty or names no sentinel issue, change nothing,
+If those variables and `$RALPH_INTAKE_CASE` name no sentinel issue, change nothing,
 journal that you found none, and end with `<ralph>ALL_BLOCKED</ralph>`.
 
 Otherwise, look at the evidence:

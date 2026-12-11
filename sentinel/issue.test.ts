@@ -139,6 +139,47 @@ describe("show", () => {
     expect(ran.stdout).toContain("sentry:123");
   });
 
+  // #319: ralph.sh exports the gate's intake fields as RALPH_INTAKE_<FIELD>.
+  it("reads the case from the intake variables alone", async () => {
+    const { deps } = await seed();
+    const ran = await run(["show"], { ...deps, env: { RALPH_INTAKE_REPORTER: "sentry", RALPH_INTAKE_ISSUE_ID: "123" } });
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stdout).toContain("sentry:123");
+  });
+
+  it("falls back to RALPH_INTAKE_CASE when the intake variables are absent", async () => {
+    const { deps, record } = await seed();
+    const ran = await run(["show"], { ...deps, env: { RALPH_INTAKE_CASE: caseText(record) } });
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stdout).toContain("sentry:123");
+  });
+
+  it.each([
+    ["a malformed reporter", { RALPH_INTAKE_REPORTER: "Sentry X", RALPH_INTAKE_ISSUE_ID: "999" }],
+    ["an id with a space", { RALPH_INTAKE_REPORTER: "sentry", RALPH_INTAKE_ISSUE_ID: "9 99" }],
+    ["only the reporter", { RALPH_INTAKE_REPORTER: "sentry" }],
+    ["only the id", { RALPH_INTAKE_ISSUE_ID: "999" }],
+  ])("falls back to RALPH_INTAKE_CASE given %s", async (_what, intake) => {
+    const { deps, record } = await seed();
+    const ran = await run(["show"], { ...deps, env: { ...intake, RALPH_INTAKE_CASE: caseText(record) } });
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stdout).toContain("sentry:123");
+  });
+
+  it("takes a case on the command line over the intake variables", async () => {
+    const { deps, record } = await seed();
+    const ran = await run(["show", caseText(record)], { ...deps, env: { RALPH_INTAKE_REPORTER: "sentry", RALPH_INTAKE_ISSUE_ID: "999" } });
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stdout).toContain("sentry:123");
+  });
+
+  it("names the intake variables when they are set but name no issue", async () => {
+    const { deps } = await seed();
+    const ran = await run(["show"], { ...deps, env: { RALPH_INTAKE_REPORTER: "Sentry X", RALPH_INTAKE_ISSUE_ID: "123" } });
+    expect(ran.code).toBe(USAGE_EXIT);
+    expect(ran.stderr).toContain("RALPH_INTAKE_REPORTER and RALPH_INTAKE_ISSUE_ID name no issue");
+  });
+
   it("refuses a case that is not a sentinel's", async () => {
     const { deps } = await seed();
     const ran = await run(["show"], { ...deps, env: { RALPH_INTAKE_CASE: "verifier check-in +6h of PR #12 (#34), deploy d1" } });

@@ -461,7 +461,7 @@ since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
 *hold released* (`<gate>: hold released — <reason>`). Both end the wait at
 once with exit 0, with no waiting line and no sleep.
 
-The reviewer's gate, the verifier's (#318) and the coder's gate run on it
+The reviewer's gate, the verifier's (#318), the sentinel's (#319) and the coder's gate run on it
 (#323), and the triager's gate reaches it through the coder's poll: it adds only its hand-off pass
 before each poll, and its wait lines keep the `frontier-gate` prefix. The
 coder's poll (`coderPoll` in `frontier/frontier-gate.ts`) carries what the
@@ -474,7 +474,7 @@ The other gates still carry their own copy of the wait and reach the moved
 helpers through `frontier/frontier-gate.ts` under their old names, until each
 moves. Every gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
-project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`,
+project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`,
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
@@ -2226,7 +2226,10 @@ no session is spawned.
 
 **The session.** One issue per session. The gate leases the issue, reads its
 evidence (the trace, tags and breadcrumbs of its latest event), stores it, and
-hands the case over in `RALPH_INTAKE_CASE`. The session prints the evidence
+hands the case over as intake fields: `RALPH_INTAKE_REPORTER` and
+`RALPH_INTAKE_ISSUE_ID` (#319), beside the sentence in `RALPH_INTAKE_CASE`,
+which is all a supervisor started before #319 hands over and which
+`sentinel/issue.ts` falls back to. The session prints the evidence
 with `bun "$RALPH_HOME/sentinel/issue.ts" show`, reads the code read-only, and
 records its ticket with
 `bun "$RALPH_HOME/sentinel/issue.ts" draft --title … --body-file …` (a title
@@ -4334,7 +4337,7 @@ a violation of its own `clean-detached` invariant, named in the gate's waiting
 line and repaired by the supervisor whenever an iteration next ends.
 Difficulty routing (Jav) narrows a coder's intake only. Whichever gate answers,
 the supervisor reads its `work available — <case>` line (or, from a gate on the runner, its outcome file: "The outcome file") the same way and hands
-the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over). The ci-doctor's prompt reads
+the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`, and a verifier's arrives as `RALPH_INTAKE_PR` and `RALPH_INTAKE_OFFSET_HOURS` too (`verifier/checkin.ts` reads those first and falls back to the case text, which is all a supervisor started before #318 hands over), and a sentinel's as `RALPH_INTAKE_REPORTER` and `RALPH_INTAKE_ISSUE_ID` (`sentinel/issue.ts`, the same fallback, #319). The ci-doctor's prompt reads
 it as the first thing it does (`prompts/ci-doctor.md` §0), because a red build
 is not a ticket number it could look up; a coder's prompt reads the backlog and
 ignores it.
