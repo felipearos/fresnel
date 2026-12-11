@@ -10,7 +10,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Globe } from "lucide-react";
 
-import type { HostSettingsRequest, HostSettingsView } from "../contracts";
+import type { HostSettingsView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,7 +19,8 @@ import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
 import { LocalOnlyNote, useCommand } from "./command";
 import { plainNotice } from "./command-model";
-import { browserTimeZone, isKnownTimeZone, sameZone, timeZoneOptions, zoneClock } from "./host-settings-model";
+import { useFormDraft } from "./form-draft";
+import { browserTimeZone, hostTimeZoneFields, isKnownTimeZone, sameZone, timeZoneOptions, wantedZone, zoneClock, type TimeZoneForm } from "./host-settings-model";
 import { Loading } from "./loading";
 import { TONE_TEXT } from "./shell-parts";
 import { useHostSettings, useTimeZone } from "./use-reads";
@@ -28,9 +29,6 @@ import { DisabledTip } from "./tip";
 const PATH = "/api/host-settings";
 /** How often the clocks tick: a minute-precision clock needs no faster, and 15s keeps it under a quarter-minute late. */
 const TICK_MS = 15_000;
-
-type Mode = "automatic" | "named";
-type Said = { ok: boolean; text: string } | null;
 
 /** The wall clock, re-read every tick; the interval is cleared on unmount. */
 function useNow(): Date {
@@ -76,41 +74,19 @@ function TimeZoneSection() {
   const now = useNow();
   const command = useCommand(PATH);
   const view: HostSettingsView | null = read.state === "loading" ? null : read.data;
-  const stored = view?.timeZone ?? null;
+  // The draft's life (seed, rebase, dirty count, save, settle) is the session's: a
+  // poll that brings the same zone back leaves what is being typed alone.
+  const { state, session } = useFormDraft(hostTimeZoneFields, read, command, refresh);
+  const { draft, outcome } = state;
 
-  // The draft is seeded from each new stored value: a poll that brings the
-  // same value back leaves what is being typed alone.
-  const [mode, setMode] = useState<Mode>("automatic");
-  const [typed, setTyped] = useState("");
-  const [said, setSaid] = useState<Said>(null);
-  const loaded = view !== null;
-  useEffect(() => {
-    if (!loaded) return;
-    setMode(stored === null ? "automatic" : "named");
-    setTyped(stored ?? "");
-  }, [loaded, stored]);
-
-  const pick = typed.trim();
+  const pick = draft?.typed.trim() ?? "";
   const pickKnown = isKnownTimeZone(pick);
-  const wanted: string | null = mode === "automatic" ? null : pick;
-  // Zones compare by identity, not spelling: engines disagree on aliases
-  // (`Asia/Kolkata` and `Asia/Calcutta`) and on case, so a zone another
-  // browser saved must not read here as a change still to save.
-  const changed = view !== null && !sameZone(wanted, stored);
-  // Only a zone this browser's Intl accepts is sent; the server checks it again.
-  const canSave = changed && !command.disabled && !command.pending && (mode === "automatic" || pickKnown);
-
-  const save = async () => {
-    setSaid(null);
-    const request: HostSettingsRequest = { timeZone: wanted };
-    const result = await command.send<HostSettingsView>(request);
-    if (!result.ok) {
-      if (result.error.kind !== "Aborted") setSaid({ ok: false, text: plainNotice(result.error) });
-      return;
-    }
-    refresh();
-    setSaid({ ok: true, text: "Saved" });
-  };
+  const wanted = draft === null ? null : wantedZone(draft);
+  // The session compares zones by identity, not spelling (`timeZoneChangedCount`),
+  // so a zone another browser saved under an alias is not a change still to save.
+  const changed = state.dirty > 0;
+  // Only a zone this browser's Intl accepts is sent (`timeZoneProblems`); the server checks it again.
+  const canSave = changed && state.problems.length === 0 && !command.disabled && state.busy === null;
 
   return (
     <FormSection
@@ -128,20 +104,17 @@ function TimeZoneSection() {
           <>
             <div className="flex flex-wrap items-center gap-2">
               {/* Until the read answers the mode is unknown: "Automatic" here would claim a setting nobody read. */}
-              {view === null ? (
+              {view === null || draft === null ? (
                 <Loading label="Loading the time zone…">
                   <Skeleton className="h-8 w-72 max-w-full" />
                 </Loading>
               ) : (
                 <Select
-                  value={mode}
-                  disabled={view === null || command.disabled}
-                  onValueChange={(next) => {
-                    setSaid(null);
-                    setMode(next as Mode);
-                  }}
+                  value={draft.mode}
+                  disabled={command.disabled}
+                  onValueChange={(next) => session.edit({ ...draft, mode: next as TimeZoneForm["mode"] })}
                 >
-                  <DisabledTip why={command.why} disabled={view === null || command.disabled} className="max-w-full">
+                  <DisabledTip why={command.why} disabled={command.disabled} className="max-w-full">
                     <SelectTrigger size="sm" className="w-72 max-w-full" aria-label="Time zone mode">
                       <SelectValue />
                     </SelectTrigger>
@@ -152,20 +125,17 @@ function TimeZoneSection() {
                   </SelectContent>
                 </Select>
               )}
-              {mode === "named" && (
+              {draft?.mode === "named" && (
                 <>
                   <Input
                     className="h-8 w-64 max-w-full"
                     list={listId}
-                    value={typed}
+                    value={draft.typed}
                     placeholder="Search a zone, e.g. America/Santiago"
                     aria-label="Time zone"
                     aria-invalid={pick !== "" && !pickKnown}
-                    disabled={view === null || command.disabled}
-                    onChange={(event) => {
-                      setSaid(null);
-                      setTyped(event.target.value);
-                    }}
+                    disabled={command.disabled}
+                    onChange={(event) => session.edit({ ...draft, typed: event.target.value })}
                   />
                   <datalist id={listId}>
                     {zones.map((zone) => (
@@ -175,18 +145,21 @@ function TimeZoneSection() {
                 </>
               )}
               <DisabledTip why={command.why} disabled={!canSave}>
-                <Button size="sm" disabled={!canSave} onClick={() => void save()}>
-                  {command.pending ? "Saving…" : "Save"}
+                <Button size="sm" disabled={!canSave} onClick={() => void session.save()}>
+                  {state.busy === "save" ? "Saving…" : "Save"}
                 </Button>
               </DisabledTip>
-              {said !== null && <span className={cn("text-xs", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</span>}
+              {outcome?.kind === "notice" && (
+                <span className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</span>
+              )}
+              {outcome?.kind === "refused" && <span className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</span>}
             </div>
-            {mode === "named" && pick !== "" && !pickKnown && <p className={cn("text-xs", TONE_TEXT.warn)}>Not a time zone this browser knows: pick one from the list.</p>}
+            {draft?.mode === "named" && pick !== "" && !pickKnown && <p className={cn("text-xs", TONE_TEXT.warn)}>Not a time zone this browser knows: pick one from the list.</p>}
             {/* The effective zone falls back to the browser's until the stored one is read, so its clock waits too. */}
             {view === null ? <Skeleton aria-hidden="true" className="h-3.5 w-56" /> : <ZoneClock zone={effective} now={now} label="Now:" />}
             {/* The pick not saved yet, so its clock can be checked before it applies to every page. */}
-            {changed && (mode === "automatic" ? browser !== effective : pickKnown && !sameZone(wanted, effective)) && (
-              <ZoneClock zone={mode === "automatic" ? browser : pick} now={now} label="After saving:" />
+            {changed && (draft?.mode === "automatic" ? browser !== effective : pickKnown && !sameZone(wanted, effective)) && (
+              <ZoneClock zone={draft?.mode === "automatic" ? browser : pick} now={now} label="After saving:" />
             )}
           </>
         )}
