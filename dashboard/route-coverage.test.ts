@@ -289,6 +289,16 @@ describe("every path the local server answers has a table row", () => {
     // would turn a stray request into the decoder's 500.
     expect((await answer("GET", `/api/p/${PROJECT}/commands/%E0`)).verdict).toBe("generic 404");
   });
+
+  it("answers a write with a malformed escape on a read's path with the read's 405, not the decoder's 500 (#354)", async () => {
+    for (const path of ["loops/%E0", "loops/%E0/control", "loops/%E0/output"]) {
+      for (const method of ["POST", "DELETE"] as const) {
+        const answered = await answer(method, `/api/p/${PROJECT}/${path}`);
+        expect(answered.status, `${method} ${path}`).toBe(405);
+        expect(answered.headers.get("allow"), `${method} ${path}`).toBe("GET");
+      }
+    }
+  });
 });
 
 describe("the host settings at the top level", () => {

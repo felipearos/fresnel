@@ -2240,6 +2240,24 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   through. It is also the home of `targetFor`, `ControlTarget` and
   `ControlsFactory`, which the lifecycle, doctor, chat and records routes
   resolve a loop through. No control logic and no CLI names.
+- `dashboard-group.ts` — the dashboard read and its projections in the route
+  registry (#354): `/api/dashboard`, and `/api/loops`, `/api/ownership`,
+  `/api/frontier` and `/api/loops/<loop>` projected from that same read; a
+  loop the panel projection does not find is the loop's 404.
+- `control-view-group.ts` — the loops' control views in the route registry
+  (#354): `/api/controls` from one runtime read, and
+  `/api/loops/<loop>/control`, a 404 for a name outside the roster.
+- `usage-group.ts` — `/api/usage` in the route registry (#354): the project's
+  own spend, with the account's plan and the machine's UsageBar reading
+  merged beside it when configured. Without `usage` the row is not served.
+- `stream-group.ts` — `/api/stream` in the route registry (#354): hands the
+  project hub's streamed response over as it is, or a 503
+  `StreamUnavailable` when the hub cannot be made. Without a stream the row
+  is not served.
+- `output-group.ts` — `/api/loops/<loop>/output` in the route registry
+  (#354): follows the loop's checkout's iteration log, or emits one `reset`
+  when no checkout is attributed to it. Without an output follower the row
+  is not served.
 - `chat.ts` — the unblocker chat's server half: `resolveSession` (pure over an
   injected IO: it reads a loop's own logs and nothing else) and
   `ChatSessions`, which runs the turns, pipes them through the live pane's
@@ -3473,23 +3491,36 @@ dashboard's contracts, parser leaf and overview projection it may reach.
 The local server is one world of that registry (#350). `local-world.ts`
 builds its `RouteWorld` from feature groups, one module per feature beside
 that feature's adapter or route module (`pull-detail-group.ts`,
-`jav-group.ts`, `server-group.ts` for the rows `server.ts` answers itself,
-`remote-only-group.ts`, …), so each later migration edits its own file. A
+`jav-group.ts`, `server-group.ts` for the one row `server.ts` still answers
+itself, `remote-only-group.ts`, …), so each later migration edits its own file. A
 group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the control
-command (`control-group.ts`, #356), seven small per-project features (#351)
-and the chat's eight rows. The seven are each a function of their one
-adapter: `ticket-detail-group.ts` (the ticket tab's read), `jav-group.ts`
-(the routing's read and save), `project-sleep-group.ts` (the project's sleep,
-read and set), `claude-accounts-group.ts` (the host's Claude accounts, read
-and changed), `connectors-group.ts` (the Connectors' read, test, save and
-remove), `learnings-file-group.ts` (filing a learning as a ticket) and
-`doctor-group.ts` (the plugin doctor, given the doctor factory and the
-dashboard read to resolve the loop). Each holds the request parser its
+command (`control-group.ts`, #356), seven small per-project features (#351),
+the project's reads (#354) and the chat's eight rows. The seven are each a
+function of their one adapter: `ticket-detail-group.ts` (the ticket tab's
+read), `jav-group.ts` (the routing's read and save), `project-sleep-group.ts`
+(the project's sleep, read and set), `claude-accounts-group.ts` (the host's
+Claude accounts, read and changed), `connectors-group.ts` (the Connectors'
+read, test, save and remove), `learnings-file-group.ts` (filing a learning as
+a ticket) and `doctor-group.ts` (the plugin doctor, given the doctor factory
+and the dashboard read to resolve the loop). Each holds the request parser its
 module had, and decides `NOT_SERVED` for its rows when its dependency is not
-configured, so they answer the generic 404. The chat
+configured, so they answer the generic 404. The project's reads are answered
+by five groups: `dashboard-group.ts` (`/api/dashboard` and the overview,
+ownership, frontier and loop panel projected from it), `control-view-group.ts`
+(`/api/controls` and `/api/loops/<loop>/control`), `usage-group.ts`
+(`/api/usage`), `stream-group.ts` (`/api/stream`) and `output-group.ts`
+(`/api/loops/<loop>/output`). `server-group.ts` keeps only
+`/api/projects/health` on the chain. A read group with no dependency (no
+`usage`, `stream` or `output` given) does not serve its rows, so they answer
+the generic 404; a non-GET on a read's path is still the 405. The kept
+runtime read (`kept`, `readFresh`, `read`, the `forget` on writes) stays in
+`createProjectHandler`, which hands `read` and `dashboard` to the groups, so
+no group keeps a snapshot of its own. A read that fails on a project that is
+not set up is explained (`ProjectNotReady`) by the registry step itself,
+before the error reaches the handler's own catch. The chat
 feature group, `chat-group.ts` (#365, #366), answers start, read, close,
 turn, events, mode, Stop & fix and the handback through handlers, and no
 chat row falls through. The handback ends in a start, so
@@ -3503,7 +3534,11 @@ abort signal, and answers its row's body type, a raw `Response` handed
 back as it is, or a refusal (`{ status, error, message? }`) sent as a
 JSON `{ error }`, or `{ error, message }` when it carries a message. A write's answer is indented, as the chain's `json()`
 writes it, since the relay hands the remote page the local command's answer
-byte for byte; a read's stays compact. A group whose own dependency is
+byte for byte. A read keeps the form it had on the chain: the project's
+reads moved in #354 are indented as `json()` wrote them, refusals included,
+except the overview (`/api/loops`), the page's most frequent read, which
+stays compact (#67); every other read is compact. `server.ts` names the
+indented reads in `READABLE_READS`. A group whose own dependency is
 missing decides one of two ways: the chat group (no `chats` given to
 `createHandler`) and the seven small features' groups (no adapter for the
 project) decide `NOT_SERVED`, and a path whose every row is not

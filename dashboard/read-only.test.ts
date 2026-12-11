@@ -89,9 +89,9 @@ const ALLOWED: Record<string, string[]> = {
   // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, a leaf it imports for its types only (pinned below).
   "route-table.ts": ["../lineup/contracts", "./command-requests", "./contracts", "./overview"],
   // The local route world (#350) and its feature groups: decisions over the
-  // route table only; a group that answers its rows (#351) holds the one
-  // adapter it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-adapter", "./ticket-detail-group", "./route-table"],
+  // route table only; a group that answers its rows (#351, #354) holds the one
+  // adapter or read it calls, and the world names each adapter's type to hand it on.
+  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   "automations-group.ts": ["./route-table"],
   "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
@@ -101,6 +101,13 @@ const ALLOWED: Record<string, string[]> = {
   // dispatch, nothing more; `./local-world` for its context type alone.
   "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./dispatch", "./local-world", "./route-table"],
   "doctor-group.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter", "./local-world", "./route-table"],
+  // The project's reads the chain answered inline (#354): each group reaches the
+  // one module whose function it calls, and `./local-world` for its context type.
+  "control-view-group.ts": ["./contracts", "./control-adapter", "./control-view", "./local-world", "./route-table"],
+  "dashboard-group.ts": ["./contracts", "./local-world", "./route-table"],
+  "output-group.ts": ["./contracts", "./iteration-output", "./local-world", "./route-table"],
+  "stream-group.ts": ["./local-world", "./route-table"],
+  "usage-group.ts": ["./contracts", "./local-world", "./route-table"],
   "evals-group.ts": ["./route-table"],
   "host-settings-group.ts": ["./route-table"],
   "intake-group.ts": ["./route-table"],
@@ -185,7 +192,6 @@ const ALLOWED: Record<string, string[]> = {
     "./contracts",
     "./control-adapter",
     "./control-group",
-    "./control-view",
     "./doctor-group",
     "./evals-adapter",
     "./evals-routes",
@@ -213,6 +219,7 @@ const ALLOWED: Record<string, string[]> = {
     "./routes",
     "./snapshot-stream",
     "./usage",
+    "./usage-group",
   ],
   // The server's composition (#624): the wiring `main()` hands its real
   // dependencies to. It imports the adapter factories `server.ts` did, and
