@@ -38,8 +38,9 @@ The operator's write paths are separate modules beside them. The loop controls
 are `control-adapter.ts` (the loop's local command inbox and the durable
 records), `dispatch.ts` (a pure, injectable layer that turns
 `pause`/`resume`/`stop`/`approve`/`deny`/`retry`/`abandon`/`release` into one
-command file in the loop's `.ralph/control/inbox/` and a recorded outcome), and `control-group.ts` (the HTTP write
-endpoint, a thin route registry handler over dispatch). Start and restart-to-apply are
+command file in the loop's `.ralph/control/inbox/` and a recorded outcome),
+and `control-group.ts` (the HTTP write endpoint, a thin route registry handler
+over dispatch). Start and restart-to-apply are
 `lifecycle-adapter.ts`, `lifecycle.ts` and `lifecycle-routes.ts` in the same
 shape. The **lineup editor** (`../lineup/`), mounted under `/api/lineup*`, edits
 `models.json` — which model runs which stage of a loop, on which harness —
@@ -3426,22 +3427,26 @@ group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the control
-command (`control-group.ts`, #356) and six of the chat's rows: the chat feature group, `chat-group.ts` (#365), answers start,
-read, close, turn, events and mode through handlers, while Stop & fix and
-the handback are still on the chain (`handleChatRoute`). `createProjectHandler`
-asks the registry first, but only on a path a handler decides, so a path
-still on the chain never sees the dispatcher's 405 or a decoding error;
-everything else falls back to the existing `handle*Route` chain. A handler
-receives the request through the local world's context (`{ request }`), for
-its body and its abort signal, and answers its row's body type or a refusal
-(`{ status, error, message? }`) sent as a JSON `{ error }`, or
-`{ error, message }` when it carries a message. A group whose own dependency
-is missing decides one of two ways: the chat group (no `chats` given to
+command (`control-group.ts`, #356) and six of the chat's rows: the chat
+feature group, `chat-group.ts` (#365), answers start, read, close, turn,
+events and mode through handlers, while Stop & fix and the handback are
+still on the chain (`handleChatRoute`). `createProjectHandler` asks the
+registry first, but only on a path a handler decides, so a path still on the
+chain never sees the dispatcher's 405 or a decoding error; everything else
+falls back to the existing `handle*Route` chain. A handler receives the
+request through the local world's context (`{ request }`), for its body and
+its abort signal, and answers its row's body type or a refusal (`{ status,
+error, message? }`) sent as a JSON `{ error }`, or `{ error, message }` when
+it carries a message. A write's answer is indented, as the chain's `json()`
+writes it, since the relay hands the remote page the local command's answer
+byte for byte; a read's stays compact. A group whose own dependency is
+missing decides one of two ways: the chat group (no `chats` given to
 `createHandler`) decides `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
 group (no `pulls` for the project) and the control group (no controls) fall
-through, as the chain skipped that route. `local-world.test.ts` pins that every row is decided by exactly one
-group, and its `@ts-expect-error` shows the real mapping fails to compile
-with a row missing; `pull-detail-group.test.ts` asks the composed
-`createHandler` for both PR reads, and `chat-group.test.ts` and
-`chat-create-routes.test.ts` drive the chat through it.
+through, as the chain skipped that route. `local-world.test.ts` pins that
+every row is decided by exactly one group, and its `@ts-expect-error` shows
+the real mapping fails to compile with a row missing;
+`pull-detail-group.test.ts` asks the composed `createHandler` for both PR
+reads, and `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
+chat through it.
