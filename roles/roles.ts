@@ -304,7 +304,10 @@ export interface RoleDescriptor {
    * Buildkite, not the backlog. The contract does not differ — exit 0 with a
    * `work available — …` line, block or wait otherwise, honour the control
    * inbox, never spawn on an unreadable probe — which is why the supervisor
-   * reads any of them the same way.
+   * reads any of them the same way. A gate on the gate runner
+   * (`loop/gate-runner.ts`) reports its outcome through the runner, which also
+   * writes it as fields to `RALPH_GATE_OUTCOME_FILE` when the supervisor names
+   * one (#316); the supervisor falls back to the last line when it finds none.
    */
   intakeGate: string;
   /**
