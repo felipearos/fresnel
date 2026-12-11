@@ -585,7 +585,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await close();
     await open();
     await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("1 unsaved change");
-    expect((await model.innerText()).trim()).toBe(chosen);
+    await expect.poll(async () => (await model.innerText()).trim(), { timeout: RENDER_TIMEOUT_MS }).toBe(chosen);
 
     // Saved, the bar says so.
     const save = sheet.getByRole("button", { name: "Save lineup" });
@@ -597,7 +597,7 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await close();
     await open();
     await expect.poll(() => bar.innerText(), { timeout: RENDER_TIMEOUT_MS }).toContain("No unsaved changes");
-    expect((await model.innerText()).trim()).toBe(chosen);
+    await expect.poll(async () => (await model.innerText()).trim(), { timeout: RENDER_TIMEOUT_MS }).toBe(chosen);
     problems.push(...(await sheetProblems(shared!, `/p/${SHOWCASE_ID}/ lineup editor of ${loop}, after the save`)));
     await close();
 

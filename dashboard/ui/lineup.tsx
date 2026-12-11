@@ -58,6 +58,7 @@ import { useFormDraft } from "./form-draft";
 import { settleAnswer, type FormFields } from "./form-draft-session";
 import { useLineup, useLineupCatalog, useTimeFormat } from "./use-reads";
 import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
+import { rebaseLineupDraft } from "./lineup-form-model";
 import { LineupLoading } from "./split-loading";
 import { ReviewersSection } from "./lineup-reviewers";
 import { changedPanels, isReviewersProblem, withReviewers, type ReviewerEntry } from "./lineup-reviewers-model";
@@ -381,6 +382,8 @@ function lineupFields(who: { current: { loop: string; role?: string } }): FormFi
         ? { tone: "good", text: "Saved." }
         : { tone: "bad", text: answer.problems.length > 0 ? answer.problems.join("\n") : "The resolver refused this lineup." },
     }),
+    // A newer read of the file (another writer's save, the re-read after any save) reaches every block the draft did not edit.
+    rebase: (draft, from, to) => rebaseLineupDraft(draft, from.config, to.config),
     // A draft kept from an earlier visit to the sheet, over the file it was edited from.
     kept: () => {
       const kept = lineupDraft(lineupDraftKey(who.current.loop));
@@ -649,7 +652,7 @@ export function LineupEditor({
 
   // The last save's answer: a landed one is the "Saved" line, any other the "Not saved" panel.
   const outcome = state.outcome;
-  // Judged by the notice's tone, not `lastSave`, which is set only once the save resolves.
+  // The tone says whether the answer landed; `lastSave`, set once the save resolves, carries the count and the orchestrator flag.
   const saved = outcome !== null && outcome.kind === "notice" && outcome.notice.tone === "good" && lastSave !== null && lastSave.landed
     ? { at: new Date(outcome.at), count: lastSave.count, orchestrator: lastSave.orchestrator }
     : null;
