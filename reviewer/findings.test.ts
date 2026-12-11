@@ -2,20 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   alreadyPosted,
-  commentBody,
-  commentableLines,
+  badgeOf,
   draftProblems,
   findingKey,
+  followUpTicket,
+  markerFor,
   markerOf,
   mergeFindings,
   normalizePath,
   parseReport,
-  placeFindings,
   readDraft,
-  reviewBody,
+  SUMMARY_MAX_CHARS,
+  summaryBody,
+  summaryEntries,
+  ticketToken,
   type RawFinding,
 } from "./findings";
-import { priorityOf, titleOf } from "../review/review-threads";
 import type { Finding } from "./store";
 
 const report = (findings: unknown, prose = "## Findings\n\nP1 src/a.ts:10 — it breaks.\n"): string =>
@@ -126,75 +128,104 @@ describe("mergeFindings", () => {
   });
 });
 
-describe("commentableLines", () => {
-  it("takes the added and context lines of every hunk, never a removed one", () => {
-    const patch = [
-      "@@ -10,4 +10,5 @@ function a() {",
-      " context 10",
-      "-removed",
-      "+added 11",
-      "+added 12",
-      " context 13",
-      "\\ No newline at end of file",
-      "@@ -40,2 +41,2 @@",
-      " context 41",
-      "+added 42",
-    ].join("\n");
-    expect([...commentableLines(patch)].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 41, 42]);
-  });
-});
-
-describe("placeFindings", () => {
-  const finding = (over: Partial<Finding>): Finding => ({ ...raw(), reviewers: ["claude"], ...over });
-  it("puts a finding on a diff line inline, and anything else in the body", () => {
-    const patches = new Map([["src/sync/queue.ts", "@@ -40,2 +40,3 @@\n a\n+b\n c"]]);
-    const { inline, outside } = placeFindings(
-      [finding({ line: 41 }), finding({ line: 99 }), finding({ line: null }), finding({ path: "src/untouched.ts" })],
-      patches,
-    );
-    expect(inline.map((entry) => entry.line)).toEqual([41]);
-    expect(outside).toHaveLength(3);
-  });
-});
-
-describe("comments", () => {
+describe("the summary review", () => {
   const finding: Finding = { ...raw(), severity: "P1", reviewers: ["claude", "opencode"] };
   const panel = [{ name: "claude", model: "claude-opus-5-5" }, { name: "opencode", model: "opencode-go/deepseek-v4.1-flash" }];
+  const runs = [
+    { name: "claude", model: "claude-opus-5-5", ok: true, why: null, findings: 2 },
+    { name: "opencode", model: "opencode-go/deepseek-v4.1-flash", ok: false, why: "usage limit until 2026-12-09T03:00:00Z", findings: 0 },
+  ];
+  const p3: Finding = { ...raw(), severity: "P3", path: "src/b.ts", line: null, title: "Name the constant", reviewers: ["claude"] };
 
-  it("opens with the badge and title, signs it with every reviewer and its model, and carries the marker", () => {
-    const body = commentBody(finding, panel);
-    expect(body.split("\n")[0]).toBe(`![P1 Badge](https://img.shields.io/badge/P1-red?style=flat) **${finding.title}**`);
-    // Read the way ralph reads Codex's threads: the same priority and headline.
-    expect(priorityOf(body)).toBe("P1");
-    expect(titleOf(body)).toBe(finding.title);
+  it("says it is advisory, who reviewed and who did not, and lists every finding with its badge, place, signers and marker", () => {
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding, p3], panel, tickets: new Map([[findingKey(finding), "#12"]]) });
+    expect(body).toContain("advisory and non-blocking: nothing here needs an answer, and no merge waits on it");
+    expect(body).toContain("Reviewed by claude (`claude-opus-5-5`). 2 findings.");
+    expect(body).toContain("Did not finish: opencode (`opencode-go/deepseek-v4.1-flash`): usage limit until 2026-12-09T03:00:00Z.");
+    expect(body).toContain(`${badgeOf("P1")} **${finding.title}**`);
+    expect(body).toContain("`src/sync/queue.ts:42` · follow-up ticket #12");
+    expect(body).toContain(finding.body);
     expect(body).toContain("Found by claude (`claude-opus-5-5`) · opencode (`opencode-go/deepseek-v4.1-flash`) — reviewers agree.");
-    expect(markerOf(body)).toBe(findingKey(finding));
+    // A finding with no line is placed by its file alone, and findings keep the draft's order (P1 first there).
+    expect(body).toContain("\n`src/b.ts`\n");
+    expect(body.indexOf(finding.title)).toBeLessThan(body.indexOf(p3.title));
+    expect(body.split("\n")).toContain(markerFor(findingKey(finding)));
+    expect(summaryEntries(body).map((entry) => markerOf(entry.body))).toEqual([findingKey(finding), findingKey(p3)]);
   });
 
-  it("knows a finding already posted, by its key or by our own comment near the same line saying the same thing", () => {
-    const ours = { path: finding.path, line: 40, body: commentBody({ ...finding, title: "Retry drops the idempotency key" }, panel) };
+  it("says why the P1s were not filed, when they were not", () => {
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding], panel, ticketsNote: "The P1 finding was not filed as a ticket: no tracker." });
+    expect(body).toContain("The P1 finding was not filed as a ticket: no tracker.");
+    expect(body).not.toContain("follow-up ticket");
+  });
+
+  it("knows a finding already posted: by key, in a summary review of ours, or on a legacy comment of ours near the same line", () => {
+    const legacy = (title: string): string => `${badgeOf("P1")} **${title}**\n\nbody\n${markerFor(findingKey({ path: finding.path, title }))}`;
+    const ours = { path: finding.path, line: 40, body: legacy("Retry drops the idempotency key") };
+    expect(markerOf(ours.body)).toBe(findingKey({ path: finding.path, title: "Retry drops the idempotency key" }));
     expect(alreadyPosted(finding, [ours], new Set())).toBe(true);
     expect(alreadyPosted(finding, [], new Set([findingKey(finding)]))).toBe(true);
+    const summary = summaryBody({ head: "a".repeat(40), runs, findings: [p3, finding], panel });
+    expect(alreadyPosted(finding, summaryEntries(summary), new Set())).toBe(true);
+    expect(alreadyPosted(finding, summaryEntries(summaryBody({ head: "a".repeat(40), runs, findings: [p3], panel })), new Set())).toBe(false);
     // A person's comment saying the same thing is not ours: it does not stop a post.
     expect(alreadyPosted(finding, [{ ...ours, body: `**P1** ${finding.title}` }], new Set())).toBe(false);
     expect(alreadyPosted(finding, [{ ...ours, line: 200 }], new Set())).toBe(false);
   });
 
-  it("summarises who reviewed, who did not finish, and the findings with no line in the diff", () => {
-    const body = reviewBody({
-      head: "a".repeat(40),
-      runs: [
-        { name: "claude", model: "claude-opus-5-5", ok: true, why: null, findings: 2 },
-        { name: "opencode", model: "opencode-go/deepseek-v4.1-flash", ok: false, why: "usage limit until 2026-12-09T03:00:00Z", findings: 0 },
-      ],
-      inline: 1,
-      outside: [{ ...finding, line: null, reviewers: ["claude"] }],
-      panel,
-    });
-    expect(body).toContain("advisory, never a required check");
-    expect(body).toContain("Reviewed by claude (`claude-opus-5-5`). 1 inline finding.");
-    expect(body).toContain("Did not finish: opencode (`opencode-go/deepseek-v4.1-flash`): usage limit until 2026-12-09T03:00:00Z.");
-    expect(body).toContain(`- **P1** \`src/sync/queue.ts\` ${finding.title}`);
+  it("reads each entry of a summary back with its place, title and marker, a follow-up ticket after the place included", () => {
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding, p3], panel, tickets: new Map([[findingKey(finding), "#12"]]) });
+    expect(summaryEntries(body)).toEqual([
+      { path: "src/sync/queue.ts", line: 42, body: `${badgeOf("P1")} **${finding.title}**\n${markerFor(findingKey(finding))}` },
+      { path: "src/b.ts", line: null, body: `${badgeOf("P3")} **${p3.title}**\n${markerFor(findingKey(p3))}` },
+    ]);
+    // A body that is not ours lists nothing.
+    expect(summaryEntries("LGTM\n\n`src/a.ts:3`")).toEqual([]);
+  });
+
+  it("knows a reworded finding near its old line in a summary review of ours", () => {
+    const posted: Finding = { ...finding, path: "src/q.ts", line: 42, title: "Retry drops the idempotency key" };
+    const reworded: Finding = { ...posted, line: 43, title: "Idempotency key dropped on retry" };
+    expect(findingKey(reworded)).not.toBe(findingKey(posted));
+    const summary = summaryBody({ head: "a".repeat(40), runs, findings: [posted], panel, tickets: new Map([[findingKey(posted), "#12"]]) });
+    expect(alreadyPosted(reworded, summaryEntries(summary), new Set())).toBe(true);
+    expect(alreadyPosted({ ...reworded, line: 90 }, summaryEntries(summary), new Set())).toBe(false);
+  });
+
+  it("stays under GitHub's body limit with many long findings, shrinking each scenario and keeping every marker", () => {
+    const many: Finding[] = Array.from({ length: 80 }, (_, index) => ({
+      ...finding,
+      line: index + 1,
+      title: `Finding number ${index} about subject${index}`,
+      body: "x".repeat(4000),
+    }));
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: many, panel });
+    expect(body.length).toBeLessThan(65_536);
+    expect(body.length).toBeLessThanOrEqual(SUMMARY_MAX_CHARS);
+    for (const entry of many) {
+      expect(body).toContain(markerFor(findingKey(entry)));
+      expect(body).toContain(`**${entry.title}**`);
+    }
+    expect(body).toContain("x…");
+    // A summary that fits is left whole.
+    expect(summaryBody({ head: "a".repeat(40), runs, findings: many.slice(0, 2), panel })).toContain("x".repeat(4000));
+  });
+});
+
+describe("a P1's follow-up ticket", () => {
+  it("names the pull request, the head, the finding and who found it, and ends with its one-word token", () => {
+    const finding: Finding = { ...raw(), severity: "P1", reviewers: ["claude"] };
+    const ticket = followUpTicket(finding, { repo: "example-org/acme-app", pr: 7, head: "a".repeat(40), panel: [{ name: "claude", model: "claude-opus-5-5" }] });
+    expect(ticket.token).toBe(ticketToken("example-org/acme-app", 7, findingKey(finding)));
+    expect(ticket.token).toBe(`ralphreviewerexampleorgacmeapppr7k${findingKey(finding)}end`);
+    expect(ticket.token).toMatch(/^[a-z0-9]+$/);
+    expect(ticket.title).toBe(`reviewer P1 on PR #7: ${finding.title}`);
+    expect(ticket.body).toContain("https://github.com/example-org/acme-app/pull/7");
+    expect(ticket.body).toContain("a".repeat(40));
+    expect(ticket.body).toContain("`src/sync/queue.ts:42`");
+    expect(ticket.body).toContain("Found by claude (`claude-opus-5-5`).");
+    expect(ticket.body.endsWith(`<!-- ${ticket.token} -->`)).toBe(true);
+    expect(followUpTicket({ ...finding, title: "x".repeat(300) }, { repo: "r/r", pr: 7, head: "a", panel: [] }).title.length).toBeLessThanOrEqual(120);
   });
 });
 

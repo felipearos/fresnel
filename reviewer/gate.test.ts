@@ -3,15 +3,17 @@
  * The reviewer's intake gate (loggd#3618), over an in-memory `gh`: which pull
  * requests it skips, the settle window and the day's cap, one head to one
  * session, a session that ended without a draft, and the post itself —
- * observe mode writes nothing to GitHub, comment mode posts one COMMENT
- * review and never a finding twice.
+ * observe mode writes nothing to GitHub or the tracker, comment mode posts
+ * one body-only COMMENT review (no thread for a merge to wait on), files each
+ * fresh P1 as one ticket, and never a finding twice (#347).
  */
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { REVIEWER_DEFAULTS, type ReviewerRules } from "../loop/project-config";
 import { scratchDir } from "../test-support/test-scratch";
-import { commentBody } from "./findings";
+import { createFakeTracker, type FakeTracker } from "../tracker/fake";
+import { badgeOf, findingKey, markerFor } from "./findings";
 import {
   caseText,
   DISABLED_WHY,
@@ -48,30 +50,46 @@ const pull = (over: Partial<ListedPull> = {}): ListedPull => ({
   ...over,
 });
 
-const PATCH = "@@ -40,2 +40,3 @@\n a\n+b\n c";
+interface GhState {
+  pulls: ListedPull[];
+  comments?: object[];
+  /** The bodies of the reviews on the pull request; a POST adds its own. */
+  reviews: string[];
+  failPost?: boolean;
+}
 
-/** A `gh` that answers from a table and records every call. */
-function fakeGh(state: { pulls: ListedPull[]; comments?: object[]; failPost?: boolean }) {
+/** A `gh` that answers from a table and records every call. It knows no `/files`: the gate must not need them. */
+function fakeGh(state: GhState) {
   const calls: { args: string[]; input?: string }[] = [];
   const gh: Gh = async (args, input) => {
     calls.push({ args, input });
     if (args[0] === "pr" && args[1] === "list") return JSON.stringify(state.pulls);
     if (args[0] === "api" && args.includes("-X")) {
       if (state.failPost) throw new Error("gh api failed: HTTP 422");
+      state.reviews.push((JSON.parse(input ?? "{}") as { body?: string }).body ?? "");
       return JSON.stringify({ id: 991 });
     }
     const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
-    if (path.endsWith("/files")) return `${JSON.stringify({ filename: "src/sync/queue.ts", patch: PATCH })}\n`;
     if (path.endsWith("/comments")) return (state.comments ?? []).map((comment) => JSON.stringify(comment)).join("\n");
+    if (path.endsWith("/reviews")) return state.reviews.map((body) => JSON.stringify({ body })).join("\n");
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
   return { gh, calls };
 }
 
-function harness(over: { rules?: Partial<ReviewerRules>; pulls?: ListedPull[]; comments?: object[]; failPost?: boolean } = {}) {
+function harness(
+  over: {
+    rules?: Partial<ReviewerRules>;
+    pulls?: ListedPull[];
+    comments?: object[];
+    failPost?: boolean;
+    tracker?: FakeTracker | null;
+  } = {},
+) {
   const storePath = join(scratchDir("reviewer-gate-"), "ralph", "reviewer-pulls.json");
-  const state = { pulls: over.pulls ?? [pull()], comments: over.comments, failPost: over.failPost };
+  const state: GhState = { pulls: over.pulls ?? [pull()], comments: over.comments, reviews: [], failPost: over.failPost };
   const { gh, calls } = fakeGh(state);
+  const tracker = over.tracker === undefined ? createFakeTracker() : over.tracker;
   const lines: string[] = [];
   let now = T0;
   const deps = (): PollDeps => ({
@@ -81,10 +99,11 @@ function harness(over: { rules?: Partial<ReviewerRules>; pulls?: ListedPull[]; c
     now: () => now,
     holder: { run: "rev-run-1", loop: "rev", pid: process.pid, host: "box" },
     gh,
+    filing: tracker === null ? { tracker: null, why: "the tracker is not connected" } : { tracker },
     log: (line) => lines.push(line),
   });
   return {
-    state, calls, lines, storePath,
+    state, calls, lines, storePath, tracker,
     setNow: (date: Date) => { now = date; },
     poll: () => poll(deps()),
     record: (number = 7) => readStore(storePath).pulls[String(number)],
@@ -111,6 +130,16 @@ const draftOf = (findings: Finding[], head = SHA): Draft => ({
     { name: "opencode", runner: "opencode", model: "opencode-go/deepseek-v4.1-flash", axes: ["correctness"], ok: true, why: null, findings: findings.length },
   ],
 });
+
+/** Hand the same head's draft back again, as a session that reviewed it twice would. */
+async function redrafted(h: ReturnType<typeof harness>, findings: Finding[], mode: "observe" | "comment" = "comment"): Promise<void> {
+  await withStore(h.storePath, (store) => {
+    store.pulls["7"]!.state = "reviewing";
+    recordDraft(store, "7", draftOf(findings), mode, at(9));
+  });
+}
+
+const posts = (h: ReturnType<typeof harness>) => h.calls.filter((call) => call.args.includes("-X"));
 
 /** Take the gate through a handover and hand back a final draft, as a session does. */
 async function reviewed(h: ReturnType<typeof harness>, findings: Finding[], mode: "observe" | "comment" = "observe"): Promise<void> {
@@ -226,44 +255,160 @@ describe("handover", () => {
 });
 
 describe("publishing", () => {
-  it("observe mode reads the pull request, says what it would post, and writes nothing to GitHub", async () => {
+  const three = (): Finding[] => [
+    finding({ severity: "P1", line: 12, title: "Charges the card twice", body: "A retried POST is a second payment." }),
+    finding(),
+    finding({ severity: "P3", path: "src/sync/log.ts", line: null, title: "Logs the token", reviewers: ["opencode"] }),
+  ];
+
+  it("observe mode reads the pull request, says what it would post and file, and writes nothing to GitHub or the tracker", async () => {
     const h = harness();
-    await reviewed(h, [finding(), finding({ line: 200, title: "Logs the token" })]);
+    await reviewed(h, three());
     await h.poll();
-    expect(h.calls.some((call) => call.args.includes("-X"))).toBe(false);
+    expect(posts(h)).toEqual([]);
+    expect(h.tracker!.issues.size).toBe(0);
+    expect(h.tracker!.writes).toEqual([]);
+    expect(h.calls.some((call) => call.args.some((arg) => arg.endsWith("/files")))).toBe(false);
     expect(h.record()).toMatchObject({ state: "observed", postedKeys: [] });
-    expect(h.lines).toContain(`#7 @ ${SHA.slice(0, 7)}: observe mode — would post 1 inline, 1 outside the diff`);
+    expect(h.lines).toContain(`#7 @ ${SHA.slice(0, 7)}: observe mode — would post one review of 3 findings and file 1 P1 ticket`);
   });
 
-  it("comment mode posts one COMMENT review on the head, inline where the diff allows, signed by the reviewers", async () => {
-    const h = harness({ rules: { mode: "comment" } });
-    await reviewed(h, [finding(), finding({ line: 200, title: "Logs the token" })], "comment");
+  it("observe mode never even searches the tracker", async () => {
+    const h = harness();
+    h.tracker!.failNext("findByBodyMarker", new Error("observe must not search"));
+    h.tracker!.failNext("ensureLabels", new Error("observe must not label"));
+    h.tracker!.failNext("create", new Error("observe must not file"));
+    await reviewed(h, three());
     await h.poll();
-    const post = h.calls.find((call) => call.args.includes("-X"))!;
+    expect(h.record()!.state).toBe("observed");
+  });
+
+  it("comment mode posts one body-only COMMENT review listing every finding, and files the P1 as one needs-triage ticket", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, three(), "comment");
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    const post = posts(h)[0]!;
     expect(post.args).toEqual(["api", "-X", "POST", "repos/example-org/acme-app/pulls/7/reviews", "--input", "-"]);
     const review = JSON.parse(post.input!);
     expect(review).toMatchObject({ commit_id: SHA, event: "COMMENT" });
-    expect(review.comments).toHaveLength(1);
-    expect(review.comments[0]).toMatchObject({ path: "src/sync/queue.ts", line: 41, side: "RIGHT" });
-    expect(review.comments[0].body).toContain("![P2 Badge](https://img.shields.io/badge/P2-orange?style=flat) **Retry builds a new idempotency key**");
-    expect(review.comments[0].body).toContain("reviewers agree");
-    expect(review.body).toContain("Logs the token");
-    expect(h.record()).toMatchObject({ state: "posted", posted: { reviewId: 991, inline: 1, outside: 1 } });
-    expect(h.record()!.postedKeys).toHaveLength(2);
+    // No inline comment, so no review thread a merge rule could wait on.
+    expect(review.comments ?? []).toEqual([]);
+    expect(review.body).toContain("non-blocking");
+    expect(review.body).toContain("`src/sync/queue.ts:12`");
+    expect(review.body).toContain("`src/sync/queue.ts:41`");
+    expect(review.body).toContain("`src/sync/log.ts`");
+    expect(review.body).toContain(`${badgeOf("P2")} **Retry builds a new idempotency key**`);
+    expect(review.body).toContain("reviewers agree");
+    for (const entry of three()) expect(review.body).toContain(markerFor(findingKey(entry)));
+
+    const tickets = [...h.tracker!.issues.values()];
+    expect(tickets).toHaveLength(1);
+    const [ticket] = tickets;
+    expect(ticket!.labels).toEqual(["needs-triage"]);
+    expect(ticket!.title).toBe("reviewer P1 on PR #7: Charges the card twice");
+    expect(ticket!.body).toContain("https://github.com/example-org/acme-app/pull/7");
+    expect(ticket!.body).toContain(SHA);
+    expect(ticket!.body).toContain(`ralphreviewerexampleorgacmeapppr7k${findingKey(three()[0]!)}end`);
+    expect(review.body).toContain(`follow-up ticket ${h.tracker!.ref(ticket!.number)}`);
+
+    expect(h.record()).toMatchObject({ state: "posted", posted: { reviewId: 991, inline: 0, outside: 3 } });
+    expect(h.record()!.postedKeys).toHaveLength(3);
+    expect(h.lines.at(-1)).toMatch(/posted review 991 — 3 findings; P1 tickets #\d+ \(1 filed, 0 adopted\)/);
   });
 
-  it("never posts a finding already on the pull request", async () => {
-    const panel = [{ name: "claude", model: "claude-opus-5-5" }];
+  it("files no second ticket and posts nothing new when the same head is drafted again", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, three(), "comment");
+    await h.poll();
+    // Forget the record's keys: only our summary review on the pull request says what was posted.
+    await withStore(h.storePath, (store) => { store.pulls["7"]!.postedKeys = []; });
+    await redrafted(h, three());
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.lines.at(-1)).toMatch(/nothing new to post \(3 findings, 3 already posted\)/);
+  });
+
+  it("files no second ticket and posts nothing when the next head rewords a posted P1 near its old line", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding({ severity: "P1", path: "src/q.ts", line: 42, title: "Retry drops the idempotency key" })], "comment");
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.issues.size).toBe(1);
+    // Forget the record's keys: only the summary on the pull request remembers it.
+    await withStore(h.storePath, (store) => { store.pulls["7"]!.postedKeys = []; });
+    await redrafted(h, [finding({ severity: "P1", path: "src/q.ts", line: 43, title: "Idempotency key dropped on retry" })]);
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.lines.at(-1)).toMatch(/nothing new to post \(1 finding, 1 already posted\)/);
+  });
+
+  it("files one ticket for two P1s of one key in one draft", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [
+      finding({ severity: "P1", line: 12, title: "Charges the card twice" }),
+      finding({ severity: "P1", line: 300, title: "Charges the card twice" }),
+    ], "comment");
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.writes.filter((write) => write.startsWith("create"))).toHaveLength(1);
+    expect(h.record()!.state).toBe("posted");
+  });
+
+  it("adopts the ticket a failed post already filed, rather than filing it twice", async () => {
+    const h = harness({ rules: { mode: "comment" }, failPost: true });
+    await reviewed(h, three(), "comment");
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.record()!.state).toBe("drafted");
+    h.state.failPost = false;
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.record()!.state).toBe("posted");
+    expect(h.lines.at(-1)).toMatch(/\(0 filed, 1 adopted\)/);
+  });
+
+  it("files nothing for P2 and P3 findings", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, three().slice(1), "comment");
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.writes).toEqual([]);
+  });
+
+  it("still posts the review with no tracker, and says the P1 was not filed and why", async () => {
+    const h = harness({ rules: { mode: "comment" }, tracker: null });
+    await reviewed(h, three(), "comment");
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(JSON.parse(posts(h)[0]!.input!).body).toContain("not filed as a ticket: the tracker is not connected");
+    expect(h.record()!.state).toBe("posted");
+    expect(h.lines.at(-1)).toMatch(/1 P1 ticket not filed: the tracker is not connected/);
+  });
+
+  it("posts no review when the ticket cannot be filed, and keeps the draft for the next poll", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    h.tracker!.failNext("create", new Error("tracker: HTTP 502"));
+    await reviewed(h, three(), "comment");
+    expect((await h.poll()).work).toBe(false);
+    expect(posts(h)).toEqual([]);
+    expect(h.record()).toMatchObject({ state: "drafted", postFailures: 1 });
+    expect(h.lines.at(-1)).toMatch(/could not publish the review of #7: tracker: HTTP 502/);
+  });
+
+  it("never posts a finding already on the pull request as a legacy inline comment", async () => {
+    const legacy = `${badgeOf("P2")} **Retry builds a new idempotency key**\n\nbody\n${markerFor(findingKey(finding()))}`;
     const h = harness({
       rules: { mode: "comment" },
-      comments: [{ path: "src/sync/queue.ts", line: 41, original_line: 41, body: commentBody(finding(), panel) }],
+      comments: [{ path: "src/sync/queue.ts", line: 41, original_line: 41, body: legacy }],
     });
     await reviewed(h, [finding()], "comment");
     await h.poll();
-    expect(h.calls.some((call) => call.args.includes("-X"))).toBe(false);
+    expect(posts(h)).toEqual([]);
     expect(h.record()!.state).toBe("posted");
-    // The comment on the pull request is the record; nothing new was posted.
-    expect(h.lines.at(-1)).toMatch(/nothing new to post \(1 finding, 0 inline, 0 outside the diff, 1 already posted\)/);
+    expect(h.lines.at(-1)).toMatch(/nothing new to post \(1 finding, 1 already posted\)/);
   });
 
   it("keeps a draft whose post failed for the next poll, and never lets it block a handover", async () => {

@@ -1,8 +1,8 @@
 /**
  * The reviewer's findings, as text in and text out (loggd#3618): reading one
  * reviewer's report, merging the findings two reviewers agree on, telling
- * which lines of a pull request GitHub will take an inline comment on, and
- * writing the comments.
+ * which were already posted, and writing the summary review and a P1's
+ * follow-up ticket (#347).
  *
  * Pure on purpose. Every reviewer is a different model on a different harness,
  * so the one thing that can be relied on is the text it returns; everything
@@ -210,80 +210,74 @@ export function markerOf(body: string): string | null {
   return MARKER.exec(body)?.[1] ?? null;
 }
 
-/** A review comment already on the pull request, as GitHub returns it. */
+/**
+ * A finding already on the pull request: a legacy inline review comment as
+ * GitHub returns it, or one entry of our summary review read back by
+ * {@link summaryEntries}.
+ */
 export interface ExistingComment {
   path: string;
   line: number | null;
   body: string;
 }
 
+const BADGE_LINE = /^!\[P[1-3] Badge\]\([^)]*\) \*\*/;
+
+/** A summary entry's place line: `` `path:line` `` or `` `path` ``, maybe followed by ` · follow-up ticket #12`. */
+const PLACE_LINE = /^`(.+?)(?::(\d+))?`(?: · .*)?$/;
+
 /**
- * Was this finding already posted? Its key on a comment of ours, or one of
- * our comments on the same file, near the same line, saying the same thing —
- * a reviewer rewording its title on the next head must not post it twice.
+ * Every finding a summary review of ours lists, read back as an existing
+ * comment: its place, and a body whose first line is the badge and bold title
+ * and which carries the entry's marker. So the near-line, same-subject rule
+ * that catches a reworded finding on a legacy inline comment catches it in a
+ * summary too, and a reworded P1 is neither posted nor filed twice. A body
+ * that is not ours reads as no entries.
+ */
+export function summaryEntries(body: string): ExistingComment[] {
+  const entries: ExistingComment[] = [];
+  let current: { title: string; path: string | null; line: number | null } | null = null;
+  for (const line of body.split("\n")) {
+    if (BADGE_LINE.test(line)) {
+      current = { title: line, path: null, line: null };
+      continue;
+    }
+    if (current === null) continue;
+    const place = current.path === null ? PLACE_LINE.exec(line.trim()) : null;
+    if (place !== null) {
+      current.path = place[1]!;
+      current.line = place[2] === undefined ? null : Number(place[2]);
+      continue;
+    }
+    if (markerOf(line) !== null) {
+      if (current.path !== null) entries.push({ path: current.path, line: current.line, body: `${current.title}\n${line.trim()}` });
+      current = null;
+    }
+  }
+  return entries;
+}
+
+/**
+ * Was this finding already posted? Its key in the record, or on one of our
+ * existing comments (legacy inline ones, and the entries of our summary
+ * reviews) — or one of those on the same file, near the same line, saying the
+ * same thing: a reviewer rewording its title on the next head must not post
+ * it twice.
  */
 export function alreadyPosted(finding: Finding, existing: readonly ExistingComment[], postedKeys: ReadonlySet<string>): boolean {
-  if (postedKeys.has(findingKey(finding))) return true;
+  const own = findingKey(finding);
+  if (postedKeys.has(own)) return true;
   const title = words(finding.title);
   return existing.some((comment) => {
     const key = markerOf(comment.body);
     if (key === null) return false;
-    if (key === findingKey(finding)) return true;
+    if (key === own) return true;
     if (normalizePath(comment.path) !== finding.path) return false;
     if (finding.line !== null && comment.line !== null && Math.abs(comment.line - finding.line) > NEAR_LINES) return false;
     // The badge image's words (P1, Badge, shields…) are not the subject's.
     const firstLine = (comment.body.split("\n")[0] ?? "").replace(/!\[[^\]]*\]\([^)]*\)/g, "");
     return overlap(title, words(firstLine)) >= 0.5;
   });
-}
-
-/**
- * The right-hand lines of a file's patch a review comment may sit on: the
- * added lines and the context lines around them. GitHub refuses an inline
- * comment anywhere else — and refuses the WHOLE review with it — so a finding
- * off these lines goes in the review's body instead.
- */
-export function commentableLines(patch: string): Set<number> {
-  const lines = new Set<number>();
-  let right = 0;
-  for (const line of patch.split("\n")) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      right = Number(hunk[1]);
-      continue;
-    }
-    if (right === 0) continue;
-    if (line.startsWith("-")) continue;
-    if (line.startsWith("\\")) continue;
-    // `+` added, ` ` context; both are on the right-hand side.
-    lines.add(right);
-    right += 1;
-  }
-  return lines;
-}
-
-/** Where each finding goes: inline on a line of the diff, or in the review's body. */
-export function placeFindings(
-  findings: readonly Finding[],
-  patches: ReadonlyMap<string, string>,
-): { inline: Finding[]; outside: Finding[] } {
-  const inline: Finding[] = [];
-  const outside: Finding[] = [];
-  const cache = new Map<string, Set<number>>();
-  for (const finding of findings) {
-    const patch = patches.get(finding.path);
-    if (patch === undefined || finding.line === null) {
-      outside.push(finding);
-      continue;
-    }
-    let lines = cache.get(finding.path);
-    if (lines === undefined) {
-      lines = commentableLines(patch);
-      cache.set(finding.path, lines);
-    }
-    (lines.has(finding.line) ? inline : outside).push(finding);
-  }
-  return { inline, outside };
 }
 
 /** A panel member as a comment signs it: `opencode (opencode-go/deepseek-v4.1-flash)`. */
@@ -304,29 +298,18 @@ const BADGE_COLOR: Readonly<Record<Finding["severity"], string>> = { P1: "red", 
 
 /**
  * A finding's priority badge, spelled as Codex's GitHub connector spells it
- * (`![P1 Badge](…shields.io/badge/P1-…)`), so whatever reads Codex's threads
+ * (`![P1 Badge](…shields.io/badge/P1-…)`), so whatever reads Codex's reviews
  * — `review/review-threads.ts`'s `priorityOf` and `titleOf`, a project's
  * skills — reads ours the same way (loggd#3618).
  */
 export const badgeOf = (severity: Finding["severity"]): string =>
   `![${severity} Badge](https://img.shields.io/badge/${severity}-${BADGE_COLOR[severity]}?style=flat)`;
 
-/**
- * One inline comment: the badge and the bold title first, so the thread list
- * reads as a list of findings; the reviewers that made it last; the marker
- * hidden.
- */
-export function commentBody(finding: Finding, panel: readonly Signer[]): string {
-  const agreed = finding.reviewers.length > 1 ? " — reviewers agree" : "";
-  return [
-    `${badgeOf(finding.severity)} **${finding.title.replace(/\*/g, "")}**`,
-    "",
-    finding.body,
-    "",
-    `<sub>Found by ${signature(finding, panel)}${agreed}. Advisory review by the ralph reviewer: reply or resolve this thread.</sub>`,
-    markerFor(findingKey(finding)),
-  ].join("\n").replace(/\n{3,}/g, "\n\n");
-}
+const placeOf = (finding: Pick<Finding, "path" | "line">): string =>
+  finding.line === null ? `\`${finding.path}\`` : `\`${finding.path}:${finding.line}\``;
+
+/** Longest summary review body: under GitHub's 65,536-character limit, with room to spare. */
+export const SUMMARY_MAX_CHARS = 60_000;
 
 /** How one reviewer's run reads in a review summary. */
 export interface RunLine {
@@ -338,34 +321,104 @@ export interface RunLine {
 }
 
 /**
- * The review's body: who reviewed, who could not, and the findings that have
- * no line in the diff to sit on. Short, because the findings are the review.
+ * The review's one body, every fresh finding in it (#347). A body-only
+ * COMMENT review opens no review thread, and a thread is what a merge rule
+ * waits on: the reviewer is advisory, so nothing it says may hold a green
+ * pull request. Each finding carries its badge, bold title, place, scenario,
+ * signers and its hidden marker on a line of its own, so the next head's poll
+ * reads it back and never posts it twice. `tickets` names the follow-up
+ * ticket a P1 was filed as, by finding key; `ticketsNote` says why the P1s
+ * were not filed, when they were not.
  */
-export function reviewBody(options: {
+export function summaryBody(options: {
   head: string;
   runs: readonly RunLine[];
-  inline: number;
-  outside: readonly Finding[];
+  findings: readonly Finding[];
   panel: readonly Signer[];
+  tickets?: ReadonlyMap<string, string>;
+  ticketsNote?: string | null;
 }): string {
   const ran = options.runs.filter((run) => run.ok);
   const failed = options.runs.filter((run) => !run.ok);
+  const count = options.findings.length;
   const lines = [
-    `**Ralph reviewer** on \`${options.head.slice(0, 7)}\` — advisory, never a required check.`,
+    `**Ralph reviewer** on \`${options.head.slice(0, 7)}\` — advisory and non-blocking: nothing here needs an answer, and no merge waits on it.`,
     "",
-    `Reviewed by ${ran.map((run) => `${run.name} (\`${run.model}\`)`).join(" · ") || "nobody"}. ${options.inline} inline finding${options.inline === 1 ? "" : "s"}.`,
+    `Reviewed by ${ran.map((run) => `${run.name} (\`${run.model}\`)`).join(" · ") || "nobody"}. ${count} finding${count === 1 ? "" : "s"}.`,
   ];
   if (failed.length > 0) {
     lines.push("", `Did not finish: ${failed.map((run) => `${run.name} (\`${run.model}\`): ${run.why ?? "failed"}`).join("; ")}.`);
   }
-  if (options.outside.length > 0) {
-    lines.push("", "Findings with no line in this diff:", "");
-    for (const finding of options.outside) {
-      const at = finding.line === null ? `\`${finding.path}\`` : `\`${finding.path}:${finding.line}\``;
-      lines.push(`- **${finding.severity}** ${at} ${finding.title} — ${signature(finding, options.panel)}`);
+  if (options.ticketsNote) lines.push("", options.ticketsNote);
+  const render = (scenario: (finding: Finding) => string): string => {
+    const out = [...lines];
+    for (const finding of options.findings) {
+      const key = findingKey(finding);
+      const ticket = options.tickets?.get(key);
+      const agreed = finding.reviewers.length > 1 ? " — reviewers agree" : "";
+      out.push(
+        "",
+        "---",
+        "",
+        `${badgeOf(finding.severity)} **${finding.title.replace(/\*/g, "")}**`,
+        "",
+        `${placeOf(finding)}${ticket === undefined ? "" : ` · follow-up ticket ${ticket}`}`,
+        "",
+        scenario(finding),
+        "",
+        `<sub>Found by ${signature(finding, options.panel)}${agreed}.</sub>`,
+        markerFor(key),
+      );
     }
-  }
-  return lines.join("\n");
+    return out.join("\n").replace(/\n{3,}/g, "\n\n");
+  };
+  const full = render((finding) => finding.body);
+  if (full.length <= SUMMARY_MAX_CHARS) return full;
+  // GitHub refuses a review body past 65,536 characters, and a refused post
+  // is retried every poll. Shrink every scenario evenly rather than drop a
+  // finding: each keeps its badge, title, place and marker, which are what
+  // the next poll reads back.
+  // Measured with a one-character scenario: an empty one would collapse its
+  // blank lines and undercount what every entry costs around it.
+  const fixed = render(() => "x").length - options.findings.length;
+  const each = Math.min(BODY_MAX_CHARS, Math.floor(Math.max(0, SUMMARY_MAX_CHARS - fixed) / Math.max(1, options.findings.length)));
+  return render((finding) => (finding.body.length <= each ? finding.body : each < 2 ? "" : cut(finding.body, each)));
+}
+
+/**
+ * The search token a P1's follow-up ticket carries: one word of letters and
+ * digits, as `Tracker.findByBodyMarker` asks, so a retry after a failed post
+ * adopts the ticket it already filed instead of filing a second. The repo is
+ * in it, as in `verifier/report.ts`'s `fixMarker`: two repositories filing
+ * into one tracker each have a pull request #7.
+ */
+export const ticketToken = (repo: string, pr: number, key: string): string =>
+  `ralphreviewer${repo.toLowerCase().replace(/[^a-z0-9]/g, "")}pr${pr}k${key}end`;
+
+/** Longest follow-up ticket title. */
+const TICKET_TITLE_CHARS = 120;
+
+/** The follow-up ticket a P1 finding is filed as: the finding, where it was found, and the token at the end. */
+export function followUpTicket(
+  finding: Finding,
+  options: { repo: string; pr: number; head: string; panel: readonly Signer[] },
+): { title: string; body: string; token: string } {
+  const token = ticketToken(options.repo, options.pr, findingKey(finding));
+  const title = cut(oneLine(`reviewer P1 on PR #${options.pr}: ${finding.title}`), TICKET_TITLE_CHARS);
+  const body = [
+    `The ralph reviewer found a P1 on https://github.com/${options.repo}/pull/${options.pr} at head \`${options.head}\`.`,
+    "",
+    `**${finding.title.replace(/\*/g, "")}**`,
+    "",
+    placeOf(finding),
+    "",
+    finding.body,
+    "",
+    `Found by ${signature(finding, options.panel)}.`,
+    "",
+    `<!-- ${token} -->`,
+  ].join("\n").replace(/\n{3,}/g, "\n\n");
+  return { title, body, token };
 }
 
 /** Is `value` a finding list `review.ts draft` may record? Returns the problems, empty when it is. */

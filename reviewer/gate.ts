@@ -17,20 +17,22 @@
  *      (`reviewer/store.ts`), skipping drafts, Renovate and Dependabot bumps
  *      and docs-only diffs — none is worth the shared usage windows;
  *   2. publishes the reviews sessions drafted: in `comment` mode it posts
- *      each as one GitHub review of inline comments, every finding tagged
+ *      each as one body-only GitHub review listing every finding, tagged
  *      P1–P3 and signed by the reviewers that made it, skipping what an
- *      earlier head's review already posted; in `observe` mode it posts
- *      nothing and records what it would have posted;
+ *      earlier head's review already posted, and files each fresh P1 as one
+ *      follow-up ticket through the tracker first (#347); in `observe` mode
+ *      it posts and files nothing and records what it would have;
  *   3. hands over the head that has waited longest, once it has stopped
  *      moving for `settleMinutes`, under the day's cap of reviews.
  *
  * The gate is the only writer to GitHub, as the sentinel's is the only writer
  * of the tracker: the session runs the panel and drafts, and never posts. The
- * review is advisory — a COMMENT review, never a status and never REQUEST
- * CHANGES — so no failure here, and no reviewer that ran out of usage, can
- * hold a merge. The one thing it does that a merge waits on is open threads,
- * which is the point: Mergify's rule that every review thread is resolved is
- * how a P1 gets read.
+ * review is advisory and non-blocking (#347) — a COMMENT review with no
+ * inline comments, so it opens no review thread, never a status and never
+ * REQUEST CHANGES — so nothing it says, no failure here, and no reviewer that
+ * ran out of usage, can hold a merge: pull requests merge on green CI. A P1
+ * gets read because it is filed as a `needs-triage` ticket, not because a
+ * thread waits on an answer.
  *
  * `enabled: false` in the rules switches all of it off: each poll still
  * re-reads the rules from origin, and answers `disabled in config`.
@@ -45,13 +47,16 @@ import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer } fro
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
+import { currentProjectId } from "../loop/project-id";
 import { roleDescriptor } from "../roles/roles";
+import { createTracker } from "../tracker/index";
+import type { Tracker } from "../tracker/types";
 import {
   alreadyPosted,
-  commentBody,
   findingKey,
-  placeFindings,
-  reviewBody,
+  followUpTicket,
+  summaryBody,
+  summaryEntries,
   type ExistingComment,
   type Signer,
 } from "./findings";
@@ -91,6 +96,12 @@ export interface PollDeps {
   now: () => Date;
   holder: Holder;
   gh: Gh;
+  /**
+   * Where a fresh P1 is filed as a follow-up ticket in `comment` mode (#347).
+   * Null with the reason when no tracker could be built: the review is still
+   * posted, and the log line says the tickets were not filed.
+   */
+  filing?: { tracker: Tracker } | { tracker: null; why: string };
   /** Where the gate says what it posted or would have; stdout by default. */
   log?: (line: string) => void;
 }
@@ -263,18 +274,17 @@ async function handOver(deps: PollDeps): Promise<Verdict> {
   });
 }
 
-/** A pull request file as `gh api …/pulls/<n>/files` returns it. */
-interface ListedFile {
-  filename: string;
-  patch?: string | null;
-}
-
-/** A review comment as `gh api …/pulls/<n>/comments` returns it. */
+/** A legacy inline review comment as `gh api …/pulls/<n>/comments` returns it. */
 interface ListedComment {
   path: string;
   line: number | null;
   original_line: number | null;
   body: string;
+}
+
+/** A review as `gh api …/pulls/<n>/reviews --jq '.[] | {body}'` returns it. */
+interface ListedReview {
+  body: string | null;
 }
 
 const jsonLines = <T>(out: string): T[] =>
@@ -315,6 +325,28 @@ async function publishDrafts(deps: PollDeps): Promise<number> {
   return published;
 }
 
+/** The label a P1's follow-up ticket is filed under, so the triager reads it. */
+export const FOLLOW_UP_LABEL = "needs-triage";
+
+/**
+ * File one P1 as its follow-up ticket, the way `sentinel/file.ts` files a
+ * report: search for its token first and adopt a hit, so a retry after a
+ * failed post files nothing twice; refuse when the label cannot exist. A
+ * tracker error propagates, and the post that waits on it fails with it.
+ */
+async function fileFollowUp(tracker: Tracker, ticket: { title: string; body: string; token: string }): Promise<{ number: number; created: boolean }> {
+  const found = await tracker.findByBodyMarker(ticket.token);
+  if (found[0] !== undefined) return { number: found[0].number, created: false };
+  const { missing } = await tracker.ensureLabels([FOLLOW_UP_LABEL]);
+  if (missing.includes(FOLLOW_UP_LABEL)) {
+    throw new Error(`the tracker has no '${FOLLOW_UP_LABEL}' label and could not create it; refusing to file a P1 follow-up`);
+  }
+  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL] });
+  return { number: created.number, created: true };
+}
+
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 async function publishOne(
   deps: PollDeps,
   record: PullRecord,
@@ -322,44 +354,76 @@ async function publishOne(
   const draft = record.draft!;
   const at = deps.now().toISOString();
   const pulls = `repos/${deps.repo}/pulls/${record.number}`;
-  const files = jsonLines<ListedFile>(await deps.gh(["api", "--paginate", `${pulls}/files`, "--jq", ".[] | {filename, patch}"]));
+  // Older pull requests carry the inline comments an earlier reviewer posted;
+  // newer ones carry our summary reviews. Both say what was already posted.
   const comments = jsonLines<ListedComment>(
     await deps.gh(["api", "--paginate", `${pulls}/comments`, "--jq", ".[] | {path, line, original_line, body}"]),
   );
+  const reviews = jsonLines<ListedReview>(await deps.gh(["api", "--paginate", `${pulls}/reviews`, "--jq", ".[] | {body}"]));
   const existing: ExistingComment[] = comments.map((comment) => ({
     path: comment.path,
     line: comment.line ?? comment.original_line ?? null,
     body: comment.body ?? "",
   }));
+  // Our summary reviews, read back entry by entry, so a reworded finding is
+  // caught near its old line as on a legacy comment.
+  for (const review of reviews) existing.push(...summaryEntries(review.body ?? ""));
   const postedKeys = new Set(record.postedKeys);
   const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys));
-  const patches = new Map(files.map((file) => [file.filename, file.patch ?? ""]));
-  const { inline, outside } = placeFindings(fresh, patches);
+  const p1s = fresh.filter((finding) => finding.severity === "P1");
   const panel: Signer[] = draft.runs.map((run) => ({ name: run.name, model: run.model }));
   const keys = fresh.map((finding) => findingKey(finding));
   const repeated = draft.findings.length - fresh.length;
-  const counts = `${inline.length} inline, ${outside.length} outside the diff${repeated > 0 ? `, ${repeated} already posted` : ""}`;
+  const counts = `${plural(fresh.length, "finding")}${repeated > 0 ? `, ${repeated} already posted` : ""}`;
+  const where = `#${record.number} @ ${record.head.slice(0, 7)}`;
 
   if (fresh.length === 0) {
     return {
       posted: { at, head: record.head, reviewId: null, inline: 0, outside: 0 },
       keys,
-      line: `#${record.number} @ ${record.head.slice(0, 7)}: nothing new to post (${draft.findings.length} finding${draft.findings.length === 1 ? "" : "s"}, ${counts})`,
+      line: `${where}: nothing new to post (${plural(draft.findings.length, "finding")}, ${repeated} already posted)`,
     };
+  }
+  if (deps.rules.mode !== "comment") {
+    // Observe writes nothing anywhere: not the review, and not a ticket — not
+    // even the tracker search that would precede one.
+    return {
+      posted: { at, head: record.head, reviewId: null, inline: 0, outside: fresh.length },
+      keys: [],
+      line: `${where}: observe mode — would post one review of ${counts} and file ${plural(p1s.length, "P1 ticket")}`,
+    };
+  }
+
+  // The tickets first: the review names each one, and a tracker error fails
+  // the whole publish so the next poll retries it, the token keeping the
+  // retry from filing twice.
+  const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
+  const tickets = new Map<string, string>();
+  let filed = 0;
+  let ticketsNote: string | null = null;
+  let ticketsLine = "";
+  if (p1s.length > 0) {
+    if (filing.tracker === null) {
+      ticketsNote = `The P1 finding${p1s.length === 1 ? " was" : "s were"} not filed as a ticket: ${filing.why}.`;
+      ticketsLine = `; ${plural(p1s.length, "P1 ticket")} not filed: ${filing.why}`;
+    } else {
+      for (const finding of p1s) {
+        // Two P1s of one key (same file and title words, lines apart) are one
+        // ticket: its token is the key, so a second filing would only adopt it.
+        if (tickets.has(findingKey(finding))) continue;
+        const ticket = followUpTicket(finding, { repo: deps.repo, pr: record.number, head: record.head, panel });
+        const outcome = await fileFollowUp(filing.tracker, ticket);
+        if (outcome.created) filed += 1;
+        tickets.set(findingKey(finding), filing.tracker.ref(outcome.number));
+      }
+      ticketsLine = `; P1 tickets ${[...tickets.values()].join(", ")} (${filed} filed, ${tickets.size - filed} adopted)`;
+    }
   }
   const review = {
     commit_id: record.head,
     event: "COMMENT",
-    body: reviewBody({ head: record.head, runs: draft.runs, inline: inline.length, outside, panel }),
-    comments: inline.map((finding) => ({ path: finding.path, line: finding.line, side: "RIGHT", body: commentBody(finding, panel) })),
+    body: summaryBody({ head: record.head, runs: draft.runs, findings: fresh, panel, tickets, ticketsNote }),
   };
-  if (deps.rules.mode !== "comment") {
-    return {
-      posted: { at, head: record.head, reviewId: null, inline: inline.length, outside: outside.length },
-      keys: [],
-      line: `#${record.number} @ ${record.head.slice(0, 7)}: observe mode — would post ${counts}`,
-    };
-  }
   const out = await deps.gh(["api", "-X", "POST", `${pulls}/reviews`, "--input", "-"], JSON.stringify(review));
   let reviewId: number | null = null;
   try {
@@ -369,9 +433,10 @@ async function publishOne(
     // Posted; GitHub's answer just was not JSON. The id is for the record only.
   }
   return {
-    posted: { at, head: record.head, reviewId, inline: inline.length, outside: outside.length },
+    // The record's shape predates the summary review: no inline comment, every finding in the body.
+    posted: { at, head: record.head, reviewId, inline: 0, outside: fresh.length },
     keys,
-    line: `#${record.number} @ ${record.head.slice(0, 7)}: posted review ${reviewId ?? "?"} — ${counts}`,
+    line: `${where}: posted review ${reviewId ?? "?"} — ${counts}${ticketsLine}`,
   };
 }
 
@@ -408,7 +473,22 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
     now: () => new Date(),
     holder: { run: env.RALPH_RUN_ID || "manual", loop: env.RALPH_LOOP_NAME || "reviewer" },
     gh: boundedGh(root),
+    filing: filingOf(root, env, config),
   };
+}
+
+/**
+ * The tracker a P1 is filed in. An unconnected Linear or Jira is not a wire
+ * failure: the review still posts, and its log line says why no ticket was
+ * filed. GitHub's adapter gets the bounded `gh`, so a hung call fails rather
+ * than hangs.
+ */
+function filingOf(root: string, env: NodeJS.ProcessEnv, config: ProjectConfig): NonNullable<PollDeps["filing"]> {
+  try {
+    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedGh(root) } }) };
+  } catch (error) {
+    return { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };
+  }
 }
 
 async function main(): Promise<void> {
@@ -430,8 +510,25 @@ async function main(): Promise<void> {
     initial: { config: start.config, rules: deps.rules, source: start.source },
     minFetchIntervalMs: interval * 1000,
   });
-  const fresh = (): Promise<PollDeps> =>
-    withLiveRules(live, deps, (config) => wire(root, process.env, config), (line) => console.log(`${PREFIX}: ${line}`));
+  // The config the deps were last wired from: the tracker is rebuilt from it
+  // when it was unavailable, since the live rules rewire only on a change.
+  let wiredConfig = start.config;
+  const fresh = async (): Promise<PollDeps> => {
+    const next = await withLiveRules(
+      live,
+      deps,
+      (config) => {
+        wiredConfig = config;
+        return wire(root, process.env, config);
+      },
+      (line) => console.log(`${PREFIX}: ${line}`),
+    );
+    // A tracker that could not be built at start (a credential not yet on
+    // the host, a flaky first call) is tried again every poll, rather than
+    // leaving P1s unfiled until the rules happen to change.
+    if (next.filing?.tracker === null) return { ...next, filing: filingOf(root, process.env, wiredConfig) };
+    return next;
+  };
 
   // The wait, the control hand-back and every line `ralph.sh` matches are the
   // runner's (#315); the gate only answers one poll, on freshly read rules.
