@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { AddProjectResult, FolderPickResult, GithubReposView, ProjectSourcesView } from "../contracts";
 import { CommandNotice, send, useCommandAvailability } from "./command";
-import { EMPTY_ANSWER } from "./command-model";
+import { settleCommand } from "./form-draft-session";
 import {
   addRequest,
   cloneTarget,
@@ -437,15 +437,12 @@ export function AddProjectDialog({
     setPicking(true);
     setRefusal(null);
     setFieldError(null);
-    const answer = await send<FolderPickResult>("/api/projects/pick-folder");
+    const answer = settleCommand(await send<FolderPickResult>("/api/projects/pick-folder"));
     setPicking(false);
-    if (!answer.ok) {
-      // A pick refusal names no checkout to register.
+    if (answer.kind === "cancelled") return;
+    if (answer.kind === "refused") {
+      // A pick refusal (or an empty answer) names no checkout to register.
       setRefusal({ error: answer.error, registerLocal: null });
-      return;
-    }
-    if (answer.value === null) {
-      setRefusal(refusalView(EMPTY_ANSWER));
       return;
     }
     if (answer.value.path !== null) setPath(answer.value.path);
@@ -461,21 +458,18 @@ export function AddProjectDialog({
     setBusy(true);
     setFieldError(null);
     setParentError(null);
-    const answer = await send<AddProjectResult>("/api/projects", request.body);
+    const answer = settleCommand(await send<AddProjectResult>("/api/projects", request.body));
     setBusy(false);
-    if (!answer.ok) {
-      // A refusal about what was typed goes under the field; the rest, and
-      // the clone-target offer, in the alert.
+    if (answer.kind === "cancelled") return;
+    if (answer.kind === "refused") {
+      // A refusal about what was typed goes under the field; the rest (an
+      // empty answer included), and the clone-target offer, in the alert.
       const onField = fieldRefusal(answer.error);
       // A missing or relative folder on a clone is the Clone into field's, when it is shown.
       const aboutParent = as === "github" && parent !== null && /RelativePath|NoSuchDirectory/.test(answer.error.kind);
       if (onField !== null && aboutParent) setParentError(onField);
       else if (onField !== null) setFieldError(onField);
       else setRefusal(refusalView(answer.error));
-      return;
-    }
-    if (answer.value === null) {
-      setRefusal(refusalView(EMPTY_ANSWER));
       return;
     }
     const { project } = answer.value;
