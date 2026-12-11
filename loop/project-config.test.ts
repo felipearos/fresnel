@@ -848,7 +848,7 @@ describe("the exports ralph.sh evals", () => {
     writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify(LOGGD));
     const ok = spawnSync(bun, [cli, "--json"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
     expect(ok.status).toBe(0);
-    expect(JSON.parse(ok.stdout)).toEqual({ ...LOGGD, learnings: { file: "learnings/loggd.md" }, roster: LOGGD.loops.map((name) => ({ name, role: "coder" })), tracker: { kind: "github" }, merge: "loop", worktreeSetup: [] });
+    expect(JSON.parse(ok.stdout)).toEqual({ ...LOGGD, learnings: { file: "learnings/loggd.md" }, roster: LOGGD.loops.map((name) => ({ name, role: "coder" })), tracker: { kind: "github" }, merge: "loop", worktreeSetup: [], prodExplain: null });
 
     writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify({ ...LOGGD, loops: ["nova", "vera"] }));
     const own = spawnSync(bun, [cli, "--json"], { encoding: "utf8", env: { ...process.env, RALPH_PROJECT: root } });
@@ -2572,6 +2572,67 @@ describe("the screenshots block", () => {
       `'screenshots.login' must be 'supabase' or 'none'; got "magic"`,
       `'screenshots.locale' must be 'en' or 'es'; got "fr"`,
     ]);
+  });
+});
+
+describe("prodExplain", () => {
+  const WITHHELD = { ...LOGGD, secrets: { ...LOGGD.secrets, withhold: [...LOGGD.secrets.withhold, "AGENT_READONLY_DATABASE_URL"] } };
+  const BLOCK = { secret: "AGENT_READONLY_DATABASE_URL", config: "prd" };
+
+  it("is null when the block is absent", () => {
+    expect(parseProjectConfig(JSON.stringify(LOGGD)).prodExplain).toBeNull();
+  });
+
+  it("parses a valid block, with plansPerHour defaulting to 30", () => {
+    expect(validateProjectConfig({ ...WITHHELD, prodExplain: BLOCK })).toEqual([]);
+    expect(parseProjectConfig(JSON.stringify({ ...WITHHELD, prodExplain: BLOCK })).prodExplain).toEqual({
+      secret: "AGENT_READONLY_DATABASE_URL",
+      config: "prd",
+      plansPerHour: 30,
+    });
+    expect(
+      parseProjectConfig(JSON.stringify({ ...WITHHELD, prodExplain: { secret: "AGENT_READONLY_DATABASE_URL", plansPerHour: 600 } })).prodExplain,
+    ).toEqual({ secret: "AGENT_READONLY_DATABASE_URL", config: null, plansPerHour: 600 });
+  });
+
+  it("refuses a secret that is not withheld, so no loop is ever handed it", () => {
+    expect(validateProjectConfig({ ...LOGGD, prodExplain: BLOCK })).toEqual([
+      "prodExplain.secret 'AGENT_READONLY_DATABASE_URL' must be listed in secrets.withhold, so no loop is ever handed it",
+    ]);
+  });
+
+  it("refuses a secret name that is not one", () => {
+    expect(validateProjectConfig({ ...WITHHELD, prodExplain: { secret: "agent-url" } })).toEqual([
+      "'prodExplain.secret' must be a secret name (uppercase letters, digits and '_')",
+    ]);
+    expect(validateProjectConfig({ ...WITHHELD, prodExplain: {} })).toEqual([
+      "'prodExplain.secret' must be a secret name (uppercase letters, digits and '_')",
+    ]);
+  });
+
+  it("refuses a config when the secrets runner is not doppler, or a config that is not a name", () => {
+    const dotenv = { ...LOGGD, secrets: { runner: "dotenv", file: ".env.loop", withhold: ["AGENT_READONLY_DATABASE_URL"] } };
+    expect(validateProjectConfig({ ...dotenv, prodExplain: BLOCK })).toEqual([
+      "'prodExplain.config' is only valid when 'secrets.runner' is 'doppler'",
+    ]);
+    expect(validateProjectConfig({ ...dotenv, prodExplain: { secret: "AGENT_READONLY_DATABASE_URL" } })).toEqual([]);
+    expect(validateProjectConfig({ ...WITHHELD, prodExplain: { ...BLOCK, config: "p rd" } })).toEqual([
+      "'prodExplain.config' must be a Doppler config name (non-empty, no whitespace)",
+    ]);
+  });
+
+  it("refuses an unknown sub-key", () => {
+    expect(validateProjectConfig({ ...WITHHELD, prodExplain: { ...BLOCK, url: "postgres://x" } })).toEqual([
+      "unknown key 'prodExplain.url'",
+    ]);
+  });
+
+  it("refuses a plansPerHour outside 1..600 or not an integer", () => {
+    for (const plansPerHour of [0, 1.5, 601, "30"]) {
+      expect(validateProjectConfig({ ...WITHHELD, prodExplain: { ...BLOCK, plansPerHour } })).toEqual([
+        "'prodExplain.plansPerHour' must be an integer from 1 to 600",
+      ]);
+    }
   });
 });
 
