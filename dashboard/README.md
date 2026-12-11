@@ -3530,7 +3530,7 @@ answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
 the tab's thirteen writes (#369), each parsing its body with the parser its
 row's relay uses; without an adapter it decides `NOT_SERVED` for all
-twenty-one rows. The seven are each a
+twenty-one rows. The seven small features are each a
 function of their one adapter: `ticket-detail-group.ts` (the ticket tab's
 read), `jav-group.ts` (the routing's read and save), `project-sleep-group.ts`
 (the project's sleep, read and set), `claude-accounts-group.ts` (the host's

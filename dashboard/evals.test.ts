@@ -375,7 +375,6 @@ describe("the evals routes through createHandler", () => {
 });
 
 describe("the test set (#856)", () => {
-
   it("narrows the view field by field: undeclared fields and unknown graders dropped, reason and notes only with details", () => {
     const detailed = parseEvalSetOutput({ status: 0, stdout: setPrint(true), stderr: "" });
     expect(detailed).toEqual({
