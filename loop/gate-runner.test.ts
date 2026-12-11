@@ -389,11 +389,14 @@ describe("the outcome file (#316)", () => {
     expect(r.events).toEqual(["err:config unreadable"]);
   });
 
-  it("reports a failed write on one stderr line and still prints the last line with the same status", () => {
+  it("reports a failed write on one line before the last and still ends on the same line and status", () => {
     const r = recording({ RALPH_GATE_OUTCOME_FILE: PATH }, new Error("EACCES: permission denied\nstack"));
     expect(finishGate(NAME, { kind: "control" }, r.world)).toBe(0);
-    expect(r.err).toEqual([`reviewer-gate: could not write the outcome file ${PATH}: EACCES: permission denied`]);
-    expect(r.out).toEqual(["reviewer-gate: control command waiting — handing back to the supervisor"]);
+    expect(r.err).toEqual([]);
+    expect(r.out).toEqual([
+      `reviewer-gate: could not write the outcome file ${PATH}: EACCES: permission denied`,
+      "reviewer-gate: control command waiting — handing back to the supervisor",
+    ]);
   });
 
   it("passes the work's fields through on a single ask and on a blocking wait", async () => {

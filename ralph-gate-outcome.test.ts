@@ -88,18 +88,45 @@ describe('the gate outcome file', () => {
 
   it('re-reads the secrets and asks again on a secret-reread outcome while the line says work', () => {
     const work = scratchWorktree();
+    const started = Date.now();
+    // The line names neither a wait nor a poll, so only the fields can say
+    // to sleep 2s (the interval is 1s) and resume the wait at poll 3.
     const run = runSupervisor(work, ['1'], {
       ...GATED,
-      FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=secret-reread', 'wait=0', 'poll=3']),
+      FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=secret-reread', 'wait=2', 'poll=3']),
     });
     expect(run.status).toBe(0);
-    // The fake gate does not record RALPH_GATE_POLLS, so the hand-back shows
-    // as the second ask and the one session that followed it.
     expect(gateCalls(run.argv)).toHaveLength(2);
+    expect(run.argv.filter((line) => line.startsWith('gate polls='))).toEqual(['gate polls=unset', 'gate polls=3']);
+    expect((Date.now() - started) / 1000).toBeGreaterThanOrEqual(2);
     expect(turns(run)).toHaveLength(1);
     const log = supervisorLog(work, run);
     expect(log).toContain(FROM_FILE('secret-reread'));
     expect(log).toContain(FROM_LINE);
+  });
+
+  it('stops without a session when a single ask\'s file says nothing while the line says work', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], {
+      FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=nothing', 'reason=the frontier is empty']),
+    });
+    expect(run.status).toBe(0);
+    expect(gateCalls(run.argv)).toEqual(['ralph/frontier/frontier-gate.ts --once --claim']);
+    expect(run.stdout).toContain('nothing for an iteration to do');
+    expect(turns(run)).toHaveLength(0);
+    expect(supervisorLog(work, run)).toContain(FROM_FILE('nothing'));
+  });
+
+  it('spawns when a single ask\'s file says work while the line and status say nothing', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], {
+      FAKE_GATE_OUTPUT: 'frontier-gate: nothing to do — the frontier is empty',
+      FAKE_GATE_STATUS: '1',
+      FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=work', 'case=frontier ticket #4 — from the file', 'fields=no']),
+    });
+    expect(run.status).toBe(0);
+    expect(cases(run)).toEqual(['frontier ticket #4 — from the file']);
+    expect(supervisorLog(work, run)).toContain(FROM_FILE('work'));
   });
 
   it('spawns on a work outcome while the line reads like a control hand-back', () => {

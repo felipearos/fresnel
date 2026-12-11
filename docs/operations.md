@@ -465,7 +465,7 @@ path in **`RALPH_GATE_OUTCOME_FILE`** (`.ralph/logs/.gate-outcome-<pid>`).
 Given the path, the runner writes the outcome there, whole to a temporary file
 renamed into place, before it prints its last line; without it, it writes
 nothing and prints exactly what it printed before. A file that cannot be
-written costs one stderr line (`<gate>: could not write the outcome file …`),
+written costs one line just before the last (`<gate>: could not write the outcome file …`),
 and the lines and the exit status are unchanged. A broken gate writes no file.
 
 The file is plain text, one `key=value` per line, every value one line:

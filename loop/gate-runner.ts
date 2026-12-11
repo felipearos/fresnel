@@ -8,7 +8,8 @@
  * supervisor, and stop when either calls. This module owns that wait once. A
  * gate gives it a name (its line prefix), a default poll interval (its role
  * descriptor's `pollSeconds`) and a poll; the runner does the rest and prints
- * the lines `ralph.sh` matches, character for character.
+ * the lines `ralph.sh` matches, character for character, and, given
+ * `RALPH_GATE_OUTCOME_FILE`, writes the same outcome as fields (#316).
  *
  * The wait's helpers live here too. Gates not yet moved onto the runner still
  * reach them through `frontier/frontier-gate.ts`, which re-exports them under
@@ -427,7 +428,7 @@ export function outcomeFileText(name: string, outcome: GateOutcome): string | nu
 
 /**
  * Write the outcome file when `RALPH_GATE_OUTCOME_FILE` names one. A failed
- * write is one stderr line, never a throw (house rule 1): the last line and
+ * write is one line before the last, never a throw (house rule 1): the last line and
  * exit status still tell the supervisor what happened, as they did before.
  */
 function writeOutcome(name: string, outcome: GateOutcome, world: GateWorld): void {
@@ -438,7 +439,10 @@ function writeOutcome(name: string, outcome: GateOutcome, world: GateWorld): voi
   try {
     (world.writeOutcome ?? writeOutcomeFile)(path, text);
   } catch (error) {
-    world.err(`${name}: could not write the outcome file ${path}: ${firstLine(messageOf(error))}`);
+    // On stdout, not stderr: the supervisor merges the two into one pipe and
+    // takes the last line, and a stderr line flushed after the buffered
+    // stdout one would become that last line.
+    world.out(`${name}: could not write the outcome file ${path}: ${firstLine(messageOf(error))}`);
   }
 }
 

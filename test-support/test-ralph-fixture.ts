@@ -1116,6 +1116,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'if [ "${1##*/}" = frontier-gate.ts ] || [ "${1##*/}" = gate.ts ]; then',
     '  if [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then t=set; else t=unset; fi',
     `  printf 'gate outcome-file=%s\\n' "$t" >> ${JSON.stringify(argvFile)}`,
+    // And the poll count a resumed wait hands it (#759), so a test can see
+    // the count the supervisor took from a secret re-read's `poll` field.
+    `  printf 'gate polls=%s\\n' "\${RALPH_GATE_POLLS:-unset}" >> ${JSON.stringify(argvFile)}`,
     '  if [ -n "${FAKE_GATE_OUTCOME_SEQUENCE:-}" ]; then',
     `    outcome_calls=$(( $(cat ${JSON.stringify(join(root, 'gate-outcome.seq'))} 2>/dev/null || echo 0) + 1 ))`,
     `    printf '%s' "$outcome_calls" > ${JSON.stringify(join(root, 'gate-outcome.seq'))}`,

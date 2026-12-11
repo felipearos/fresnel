@@ -73,6 +73,20 @@ function readOutcomeFile(path: string): Record<string, string> {
   return fields;
 }
 
+/**
+ * Every file under <root> (its git directory aside) that reads as an outcome
+ * file, or as one half-written: what a gate given no path must never leave,
+ * wherever it might have put it. The gate runs with <root> as its cwd and its
+ * project, so a stray default path would land here.
+ */
+function outcomeFilesUnder(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => !path.slice(root.length).split("/").includes(".git"))
+    .filter((path) => path.includes(".tmp-") || readFileSync(path, "utf8").startsWith("version=1\n"));
+}
+
 export function gateContract(setup: GateContractSetup): void {
   /**
    * Built from nothing rather than from `process.env`, so a `RALPH_*`
@@ -127,8 +141,8 @@ export function gateContract(setup: GateContractSetup): void {
   });
 
   describe(`${setup.name}: the gate contract`, () => {
-    // One temp dir per case for the outcome file, so a case without the
-    // variable can assert the gate wrote nothing at all.
+    // One temp dir per case that names an outcome file, so the case can
+    // assert the file is the only thing left there: no `.tmp-` file.
     const dirs: string[] = [];
     afterAll(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
     const outcomeDir = (): string => {
@@ -139,32 +153,30 @@ export function gateContract(setup: GateContractSetup): void {
     const nothingPrefix = `${setup.name}: nothing to do — `;
 
     it("exits 1 on a single ask that finds nothing, and says so on its last line", async () => {
-      const dir = outcomeDir();
-      const result = await run(setup.project(), ["--once"]);
+      const root = setup.project();
+      const result = await run(root, ["--once"]);
       expect(result.code, result.err).toBe(1);
       expect(lastLine(result.out).startsWith(`${setup.name}: nothing to do — `), result.out).toBe(true);
-      expect(readdirSync(dir)).toEqual([]);
+      expect(outcomeFilesUnder(root)).toEqual([]);
     });
 
     it("stops, exit 0, when its supervisor is gone", async () => {
-      const dir = outcomeDir();
       const root = setup.project();
       const pid = await deadPid();
       const result = await run(root, ["300"], blockingEnv(pid));
       expect(result.code, result.err).toBe(0);
       expect(lastLine(result.out)).toBe(`${setup.name}: supervisor ${pid} is gone — stopping.`);
-      expect(readdirSync(dir)).toEqual([]);
+      expect(outcomeFilesUnder(root)).toEqual([]);
     });
 
     it("hands back, exit 0, when a command is waiting in the control inbox", async () => {
-      const dir = outcomeDir();
       const root = setup.project();
       const refused = writeInboxCommand(root, { id: "contract-stop", command: "stop", at: new Date().toISOString() });
       expect(refused).toBeNull();
       const result = await run(root, ["300"], blockingEnv(process.pid));
       expect(result.code, result.err).toBe(0);
       expect(lastLine(result.out)).toBe(`${setup.name}: control command waiting — handing back to the supervisor`);
-      expect(readdirSync(dir)).toEqual([]);
+      expect(outcomeFilesUnder(root)).toEqual([]);
     });
 
     it("writes the outcome file of a single ask that finds nothing, agreeing with its last line", async () => {
