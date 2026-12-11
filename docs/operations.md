@@ -431,7 +431,8 @@ coder alone; [GitHub side](#github-side) describes what each of them does.
 ### The gate runner
 
 An intake gate blocks between iterations until its role has work, and
-`ralph.sh` reads it only through its exit status and its last line. The wait
+`ralph.sh` reads it through its exit status and its last line, and, for a gate
+on the runner, its outcome file (below). The wait
 itself is one module, `loop/gate-runner.ts` (#315): a role's gate gives it the
 gate's name (the prefix of its lines), the role's default poll interval, and a
 poll that answers *work* (the case text), *idle* (a reason, and optionally its
@@ -455,6 +456,62 @@ own copy of the wait and reach the moved helpers through
 gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
 project (`reviewer/gate-contract.test.ts`).
+
+#### The outcome file
+
+A gate on the runner also reports its outcome as fields (#316). Before each
+ask, blocking or `--once`, the supervisor removes any earlier file and names a
+path in **`RALPH_GATE_OUTCOME_FILE`** (`.ralph/logs/.gate-outcome-<pid>`).
+Given the path, the runner writes the outcome there, whole to a temporary file
+renamed into place, before it prints its last line; without it, it writes
+nothing and prints exactly what it printed before. A file that cannot be
+written costs one line just before the last (`<gate>: could not write the outcome file …`),
+and the lines and the exit status are unchanged. A broken gate writes no file.
+
+The file is plain text, one `key=value` per line, every value one line:
+
+```
+version=1
+gate=<gate name>
+outcome=<work | nothing | control | supervisor-gone | secret-reread>
+case=<case text>                       work
+fields=<yes | no>                      work: is the work described by fields?
+ticket=<n>  claimed=yes  watch_pr=<n>  held=yes        work, fields=yes; each optional
+intake.<name>=<value>                  work, fields=yes; any number
+reason=<text>                          nothing (only from --once)
+pid=<n>                                supervisor-gone
+wait=<seconds>  poll=<n>               secret-reread
+end
+```
+
+(one field per line; the table above only groups them). The supervisor reads
+it with shell built-ins, and only when it is whole: the `version=1` line
+first, the `end` line last, an outcome it knows. Unknown keys are skipped.
+Anything else (no file, no end marker, an unknown version or outcome) and the
+whole file is ignored, and the supervisor reads the gate's last line exactly
+as it did before, so an older gate under a newer supervisor, or a newer gate
+under an older one, still works. The supervisor log says which it used:
+`gate outcome: read from the outcome file (<outcome>)` or
+`gate outcome: read from the gate's last line`.
+
+From a usable file the outcome decides what happens next, and the line is not
+consulted: `work` spawns, `control` goes back to the control checkpoint,
+`secret-reread` re-reads the secrets and sleeps the rest of `wait` (resuming
+the wait at poll `poll`), `nothing` is a single ask's empty verdict. The two
+hold lines (`hold budget spent`, `hold released`) come from no gate on the
+runner yet and are still read from the line only.
+
+Work with `fields=yes` is *described*: the supervisor takes the frontier
+ticket the claim-race check asks about from `ticket`, whether the gate already
+holds its claim from `claimed`, the pull request the backoff watches from
+`watch_pr` and nothing else, and whether a usage drain may take it from
+`held`; it does not parse the case text for any of them. Each
+`intake.<name>` field (a name of `[a-z][a-z0-9_]*`, never `case`) reaches the
+session as the **intake variable** `RALPH_INTAKE_<NAME>`, uppercased, and is
+unset before the next ask, so it never reaches the next gate or session; an
+intake field holding a PR number never makes the backoff watch it. Work with
+`fields=no` is read from its case text with the patterns the line always
+used. `RALPH_INTAKE_CASE` carries the case either way.
 
 ### The prompt a role renders
 
@@ -4165,7 +4222,7 @@ may never hand back `AWAIT_PR` opens no pull request, so its gate spends no
 a violation of its own `clean-detached` invariant, named in the gate's waiting
 line and repaired by the supervisor whenever an iteration next ends.
 Difficulty routing (Jav) narrows a coder's intake only. Whichever gate answers,
-the supervisor reads its `work available — <case>` line the same way and hands
+the supervisor reads its `work available — <case>` line (or, from a gate on the runner, its outcome file: "The outcome file") the same way and hands
 the case to the iteration as `RALPH_INTAKE_CASE`; a pr-medic's case is also split into `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`. The ci-doctor's prompt reads
 it as the first thing it does (`prompts/ci-doctor.md` §0), because a red build
 is not a ticket number it could look up; a coder's prompt reads the backlog and
