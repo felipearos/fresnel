@@ -16,7 +16,7 @@
  * parsers. It may import only `./contracts`, the parser leaf
  * `./command-requests`, the overview projection `./overview` (which itself
  * reaches only the contracts) and the lineup's contracts
- * `../lineup/contracts`, a type-only leaf: the Vercel function bundles it and so will
+ * `../lineup/contracts`, a leaf imported for its types only (`import type`, pinned by `read-only.test.ts`): the Vercel function bundles it and so will
  * the UI's browser bundle, so no `node:` module, no package and no CLI, filesystem or
  * process code may sit behind it. That is also why `/api/projects/health` is
  * spelled as a literal below instead of read from `routes.ts`; the test pins
@@ -358,7 +358,9 @@ const derived = <const P extends string, N extends ProjectionName>(
   path: P,
   source: SnapshotKey,
   projection: N,
-): Draft<`GET ${P}`, ProjectionBody[N]> => row({ method: "GET", path, scope }, { kind: "derived", source, projection });
+  extra: Partial<Pick<RouteRow, "collects">> = {},
+): Draft<`GET ${P}`, ProjectionBody[N]> =>
+  row({ method: "GET", path, scope }, { kind: "derived", source, projection }, extra);
 
 const command = <const P extends string>(path: P, kind: RelayedCommandKind): Draft<`POST ${P}`> =>
   row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] });
@@ -660,11 +662,7 @@ const ROWS = [
   // The bridge reads the whole view once, with no `selected`, and stores it as
   // `_/health`; the projection leaves the selected project out per request.
   answers<ProjectsHealthView>()(
-    row(
-      { method: "GET", path: "/api/projects/health", scope: "global" },
-      { kind: "derived", source: "_/health", projection: "health-without-selected" },
-      { collects: "_/health" },
-    ),
+    derived("global", "/api/projects/health", "_/health", "health-without-selected", { collects: "_/health" }),
   ),
   answers<RemoveProjectResult>()(localOnly("global", "POST", "/api/projects/remove")),
   // The folder dialog would open on the machine, not in front of whoever is remote.

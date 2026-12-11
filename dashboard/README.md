@@ -3401,7 +3401,8 @@ compile, and a derived row's projection is checked against its row's type
 their own: each is `ReadTarget<RouteResponse<"GET …">>` for the row of the URL
 it reads, so a row whose type drifts from what the page expects fails the
 page's typecheck. The registry takes the lineup's types from
-`lineup/contracts.ts`, a type-only leaf, the one import outside the
+`lineup/contracts.ts` (a leaf, imported for its types only so none of its
+runtime code reaches the bundles), the one import outside the
 dashboard's contracts, parser leaf and overview projection it may reach.
 
 The local server is one world of that registry (#350). `local-world.ts`
