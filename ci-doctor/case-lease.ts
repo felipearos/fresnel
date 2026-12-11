@@ -20,7 +20,7 @@
  */
 import { hostname } from "node:os";
 
-import { supervisorPidFrom } from "../frontier/frontier-gate";
+import { supervisorPidFrom } from "../loop/gate-runner";
 import { holderAlive } from "../roles/role-leases";
 import { CASE_LEASE_SECONDS, withStore, type Lease } from "./store";
 

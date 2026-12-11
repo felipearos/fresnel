@@ -87,29 +87,17 @@ export { closableParent, type OpenIssue } from "./next-tasks";
 
 // The blocking wait is the gate runner's (#315): this gate answers one poll
 // (`coderPoll`) and the runner waits, prints and hands back. Its helpers are
-// re-exported under their old names so the gates not yet moved keep compiling
-// unchanged.
+// not re-exported: every module takes them from the runner itself (#326).
 import {
   gateMain,
   outcomeLine,
+  parseInterval,
   realWorld,
   runnerWaitingLine,
   type GateDefinition,
   type PollAnswer,
   type PollContext,
   type WorkFields,
-} from "../loop/gate-runner";
-export {
-  SECRET_REREAD_PHRASE,
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  secretRereadPoll,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
 } from "../loop/gate-runner";
 import {
   DEFAULT_HOLD_BUDGET_HOURS,
@@ -652,21 +640,6 @@ export function holdingVerdict(verdict: Verdict, held: HeldVerdict): Verdict {
     work: false,
     why: `holding on an unchanged verdict (${describeSubject(held)}, held since ${held.first}): ${verdict.why}`,
   };
-}
-
-/**
- * The poll interval, or an error naming what was wrong with it. Rejecting a
- * bad value matters more here than it looks: `sleep` on a non-number fails
- * every cycle, and a gate that failed every cycle would poll the GitHub API in
- * a tight loop for as long as the supervisor lived.
- */
-export function parseInterval(raw: string | undefined): number {
-  if (raw === undefined || !/^\d+$/.test(raw) || Number(raw) < 1) {
-    throw new Error(
-      `frontier-gate: poll interval must be a whole number of seconds; received ${raw ?? "nothing"}`,
-    );
-  }
-  return Number(raw);
 }
 
 interface Ran {
@@ -1536,7 +1509,7 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   // Validated here, before the runner: its own reading falls back to the
   // default on a bad value, and a gate polling on an interval nobody asked for
   // must fail loudly instead (`main` prints it, exit 2).
-  const interval = once ? roleDescriptor(DEFAULT_ROLE).pollSeconds : parseInterval(argv[0]);
+  const interval = once ? roleDescriptor(DEFAULT_ROLE).pollSeconds : parseInterval(argv[0], GATE_NAME);
   const root = process.cwd();
   // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());

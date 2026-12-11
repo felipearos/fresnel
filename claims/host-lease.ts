@@ -68,30 +68,19 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
+import { controlSliceSeconds, outcomeLine } from "../loop/gate-runner";
 import { parseCheck } from "../ci/pr-wait";
 import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
 export const HOST_LEASE_VERSION = 1 as const;
 
-/** `turn-begin`'s line and exit code when it stops waiting because an operator command is in the inbox. */
-export const HELD_CONTROL_LINE = "host-lease: control command waiting — handing back to the supervisor";
-export const HELD_CONTROL_EXIT = 3;
-
 /**
- * The supervisor's control poll interval (`RALPH_CONTROL_POLL_SECONDS`), the
- * slice every wait looks at the inbox on; 15 s by default, as
- * `frontier/frontier-gate.ts` reads it. Parsed again here rather than imported from
- * there: this file runs around every model turn, and importing the gate would
- * drag the whole frontier graph in for three lines.
- *
- * `turn-begin` caps it at 15 s where the other waits honour it as configured,
- * because this one slice is also how often the hold re-locks the shared lease
- * store. A host that raised the interval would get a coarser hand-back than it
- * has today, and an absurd value would park the loop past the hold itself.
+ * `turn-begin`'s line and exit code when it stops waiting because an operator
+ * command is in the inbox. The line is the gate runner's control hand-back, so
+ * the two cannot drift (#326).
  */
-function controlSliceSeconds(raw: string | undefined): number {
-  return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : 15;
-}
+export const HELD_CONTROL_LINE = outcomeLine("host-lease", { kind: "control" });
+export const HELD_CONTROL_EXIT = 3;
 
 export const REQUEST_RELATIVE_PATH = ".ralph/logs/host-lease-request.json";
 
@@ -919,6 +908,13 @@ export async function main(argv: string[], env = process.env): Promise<number> {
     // supervisor wait it looks at the control inbox between slices and hands
     // an operator command back to the checkpoint rather than sleeping on it.
     const root = env.RALPH_PROJECT ?? process.cwd();
+    // The slice is the supervisor's control poll interval
+    // (`RALPH_CONTROL_POLL_SECONDS`), read by the gate runner's
+    // `controlSliceSeconds` (#326), but capped at 15 s where the other waits
+    // honour it as configured: this one slice is also how often the hold
+    // re-locks the shared lease store. A host that raised the interval would
+    // get a coarser hand-back than it has today, and an absurd value would
+    // park the loop past the hold itself.
     const slice = Math.min(15, controlSliceSeconds(env.RALPH_CONTROL_POLL_SECONDS));
     let said = false;
     for (;;) {

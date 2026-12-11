@@ -13,10 +13,9 @@
  * before #325, which matched them), and, given `RALPH_GATE_OUTCOME_FILE`,
  * writes the same outcome as fields (#316), which is all `ralph.sh` reads.
  *
- * The wait's helpers live here too. The coder's gate
- * (`frontier/frontier-gate.ts`) runs on the runner and still re-exports them
- * under their old names, which is how the gates not yet moved reach them.
- * This file must not import from `frontier/`: that would be a cycle.
+ * The wait's helpers live here too, and every module takes them from here:
+ * no gate re-exports them (#326). This file must not import from `frontier/`:
+ * that would be a cycle.
  */
 
 import { renameSync, rmSync, writeFileSync } from "node:fs";
@@ -323,6 +322,20 @@ export type GateOutcome =
 export function pollSeconds(arg: string | undefined, fallback: number): number {
   if (arg !== undefined && /^\d+$/.test(arg) && Number(arg) >= 1) return Number(arg);
   return fallback;
+}
+
+/**
+ * The poll interval, or an error naming what was wrong with it. Rejecting a
+ * bad value matters more here than it looks: `sleep` on a non-number fails
+ * every cycle, and a gate that failed every cycle would poll the GitHub API in
+ * a tight loop for as long as the supervisor lived. `name` is the gate's line
+ * prefix, so the message reads as the gate's own.
+ */
+export function parseInterval(raw: string | undefined, name = "gate"): number {
+  if (raw === undefined || !/^\d+$/.test(raw) || Number(raw) < 1) {
+    throw new Error(`${name}: poll interval must be a whole number of seconds; received ${raw ?? "nothing"}`);
+  }
+  return Number(raw);
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
