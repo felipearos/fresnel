@@ -2162,6 +2162,17 @@ await_pr() {
 BLOCKED_STREAK=0
 BLOCKED_STREAK_LIMIT=2
 
+# The hold record keeps one verdict per loop, and the gate naming another
+# ticket clears it, so two refuted tickets taking turns at the head of the
+# frontier would each be a fresh, uncounted hold: one session per change, for
+# ever (#290). GATE_HOLD_RUN counts the holds taken since work last flowed;
+# past GATE_HOLD_FREE of them a hold still takes (the gate holds on it) but
+# its refutation counts towards the streak, so alternating verdicts stop for
+# a human after GATE_HOLD_FREE + BLOCKED_STREAK_LIMIT sessions. In memory
+# like the streak: a restart starts both again.
+GATE_HOLD_RUN=0
+GATE_HOLD_FREE=2
+
 # The frontier ticket the gate named for this iteration, or empty when it
 # spawned for anything else (a PR to shepherd, a claim to resume, a spec to
 # close). Set after every gate answer.
@@ -2235,21 +2246,34 @@ wait_or_stop() {
   # A holding role records the verdict it just refuted, and its gate holds on
   # it rather than spawning on it again (#771). Only a fresh hold, or the first
   # re-hold of a verdict that came back after a release (on its original
-  # clock), skips the streak: every other outcome is today's disagreement,
-  # counted — so a ticket that flaps in and out of the frontier costs a
-  # bounded number of sessions and then stops for a human.
+  # clock), skips the streak, and only the first GATE_HOLD_FREE of those since
+  # work last flowed (#290): every other outcome is today's disagreement,
+  # counted — so a ticket that flaps in and out of the frontier, or two that
+  # take turns at its head, cost a bounded number of sessions and then stop
+  # for a human.
   if [ "${RALPH_ROLE_GATE_HOLDS:-0}" = 1 ] && [ -n "$INTAKE_CASE" ]; then
     local hold_status
     gate_verdict write --case "$INTAKE_CASE" >/dev/null
     hold_status=$?
     case "$hold_status" in
       0)
-        say "${LOOP_DISPLAY}: $2 — holding at the gate until its verdict changes (${INTAKE_CASE})."
-        # `gate-hold`, not `blocked-wait`: a hold inside its budget is a
-        # normal wait, and the panel reads it as `idle`.
-        record --event gate-hold --stage gate --detail "holding on: ${INTAKE_CASE}"
-        control_sleep "$RALPH_WAIT_FOR_WORK" || true
-        return 0
+        GATE_HOLD_RUN=$((GATE_HOLD_RUN + 1))
+        if [ "$GATE_HOLD_RUN" -le "$GATE_HOLD_FREE" ]; then
+          say "${LOOP_DISPLAY}: $2 — holding at the gate until its verdict changes (${INTAKE_CASE})."
+          # `gate-hold`, not `blocked-wait`: a hold inside its budget is a
+          # normal wait, and the panel reads it as `idle`.
+          record --event gate-hold --stage gate --detail "holding on: ${INTAKE_CASE}"
+          control_sleep "$RALPH_WAIT_FOR_WORK" || true
+          return 0
+        fi
+        # The hold took, so the gate still spawns nothing on this verdict;
+        # only the session it cost is counted (#290). The streak is raised to
+        # the holds past the free ones first: a RETRY_LATER between two
+        # refusals resets it, and must not reset this bound with it.
+        say "${LOOP_DISPLAY}: ${GATE_HOLD_RUN} refuted verdicts in a row with no work between, the last ${INTAKE_CASE}; holding on it, and the disagreement counts."
+        if [ "$BLOCKED_STREAK" -lt $((GATE_HOLD_RUN - GATE_HOLD_FREE - 1)) ]; then
+          BLOCKED_STREAK=$((GATE_HOLD_RUN - GATE_HOLD_FREE - 1))
+        fi
         ;;
       3)
         say "${LOOP_DISPLAY}: the gate offered the verdict it was holding on again (${INTAKE_CASE}); the disagreement counts."
@@ -3799,6 +3823,9 @@ while [ "$i" -lt "$MAX" ]; do
   # Before the missing-sigil check rather than after, because that check exits
   # and the reset would never run — and a death is not a disagreement.
   BLOCKED_STREAK=0
+  # A run of refuted verdicts ends here too (#290), and only here: a
+  # retry-later says nothing about the frontier.
+  GATE_HOLD_RUN=0
   # Work flowed, so whatever verdict the gate held on is stale (#771). Not at
   # the retry-later reset above: a usage or rate-limit wait says nothing about
   # the frontier.
