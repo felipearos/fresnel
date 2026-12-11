@@ -457,21 +457,24 @@ const queueOf = (store: ClerkStore): CodeContextQueue => (store.codeContext ??= 
 
 /**
  * Hand the oldest due case over, after a poll that handed no report batch.
- * Returns the verdict's `why`, or null with nothing handed. Never throws: a
- * case that cannot be prepared is a note and a retry on the backoff.
+ * Returns the verdict's `why` and the case's ticket key, both null with
+ * nothing handed: the key lets the gate describe the work as fields (#322)
+ * rather than leave it in the text. Never throws: a case that cannot be
+ * prepared is a note and a retry on the backoff.
  */
-export async function handCodeContext(io: CodeContextIo): Promise<{ why: string | null; notes: string[] }> {
+export async function handCodeContext(io: CodeContextIo): Promise<{ why: string | null; key: string | null; notes: string[] }> {
   const notes: string[] = [];
   try {
-    return { why: await handDue(io, notes), notes };
+    const handed = await handDue(io, notes);
+    return { why: handed?.why ?? null, key: handed?.key ?? null, notes };
   } catch (error) {
     // The store, or a defect: one poll's code context, never the poll.
     notes.push(`code context not handed over this poll: ${whyOf(error)}; tried again at the next poll`);
-    return { why: null, notes };
+    return { why: null, key: null, notes };
   }
 }
 
-async function handDue(io: CodeContextIo, notes: string[]): Promise<string | null> {
+async function handDue(io: CodeContextIo, notes: string[]): Promise<{ why: string; key: string } | null> {
   const { rules } = io;
   const nowMs = io.now();
   const at = new Date(nowMs).toISOString();
@@ -526,7 +529,7 @@ async function handDue(io: CodeContextIo, notes: string[]): Promise<string | nul
     delete one.nextAt;
     delete one.why;
     queue.handed = one.key;
-    return caseWhy(one.key, one.apps);
+    return { why: caseWhy(one.key, one.apps), key: one.key };
   });
 }
 

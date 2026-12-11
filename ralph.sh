@@ -541,8 +541,8 @@ if [ -n "$RALPH_CODE_CONTEXT_PROMPT" ]; then
   fi
 fi
 # The gate's code-context verdict, as `clerk/gate.ts` prints it after
-# `work available — `: `code context OAI-62 (pwa)`. A report batch's line never
-# starts this way, so matching the case text is all the switch needs.
+# `work available — `: `code context OAI-62 (pwa)`. Read only for a case that is
+# not described: a described one is chosen from its intake fields (#322).
 RALPH_CODE_CONTEXT_CASE='^code context ([A-Z][A-Z0-9]*-[0-9]+) \('
 # What the current iteration runs as. Set again at the top of every iteration;
 # defaulted here so the helpers that read them never meet an unset name.
@@ -3694,9 +3694,22 @@ while [ "$i" -lt "$MAX" ]; do
   ITERATION_ROLE_PROMPT="$RALPH_PROMPT"
   ITERATION_RECOVERY_PROMPT=""
   RALPH_CLAUDE_MODEL_ARGS=("${RALPH_CLAUDE_ROLE_ARGS[@]}")
-  if [ "$RALPH_LOOP_ROLE" = clerk ] && [[ "$INTAKE_CASE" =~ $RALPH_CODE_CONTEXT_CASE ]]; then
+  # A case described by fields is chosen from them (#322): the clerk's gate
+  # names a code-context case as intake.kind and intake.ticket_key. One that is
+  # not (no outcome file, or an older gate) is read from its case text.
+  code_context_key=""
+  if [ "$RALPH_LOOP_ROLE" = clerk ]; then
+    if [ -n "$GATE_DESCRIBED" ]; then
+      if [ "${RALPH_INTAKE_KIND:-}" = code-context ]; then
+        code_context_key="${RALPH_INTAKE_TICKET_KEY:-}"
+      fi
+    elif [[ "$INTAKE_CASE" =~ $RALPH_CODE_CONTEXT_CASE ]]; then
+      code_context_key="${BASH_REMATCH[1]}"
+    fi
+  fi
+  if [ -n "$code_context_key" ]; then
     if [ -n "$RALPH_CODE_CONTEXT_PROMPT" ]; then
-      ITERATION_KIND="code context ${BASH_REMATCH[1]}"
+      ITERATION_KIND="code context ${code_context_key}"
       ITERATION_MODEL="$RALPH_MODEL_CODE_CONTEXT"
       ITERATION_ROLE_PROMPT="$RALPH_CODE_CONTEXT_PROMPT"
       ITERATION_RECOVERY_PROMPT="Your previous Ralph turn ended without a control sigil. This is the only recovery turn. You read the code behind one filed ticket and write one result file; you never write to Jira or Slack, change no code and leave the worktree clean. If the result file is not written yet, write it now from what you have read, saying plainly what you could not verify. End with exactly one valid Ralph sigil on its own final line: <ralph>DONE</ralph> once the result file is written, or <ralph>ALL_BLOCKED</ralph> if no code-context case was waiting."

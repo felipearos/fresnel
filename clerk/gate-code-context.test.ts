@@ -21,7 +21,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { CLERK_DEFAULTS, type ClerkMode, type ClerkRules, type CodeContextRules } from "../loop/project-config";
 import { CASE_PATTERN, COMMENT_MIN, caseDirOf, showCase, type CaseJson, type Git } from "./code-context";
 import { INTAKE_WORKFLOW, SITE, after, fakeJira, fakeSlack, type FakeJira, type FakeSlack, APP_LABELS } from "./fakes";
-import { noCache, poll, verdictLine, type PollDeps, type Verdict } from "./gate";
+import { clerkGate, noCache, poll, verdictLine, type PollDeps, type Verdict } from "./gate";
 import { jiraClient } from "./jira";
 import { REQUIRED_SCOPES, slackClient, tsMs } from "./slack";
 import { readClerkStore, withClerkStore } from "./store";
@@ -59,6 +59,8 @@ interface Rig {
   gitFails: { on: string; why: string } | null;
   frames: string[];
   rules: ClerkRules;
+  /** The deps a poll at `minutes` runs with. */
+  depsAt(minutes: number, rules?: ClerkRules): PollDeps;
   pollAt(minutes: number, rules?: ClerkRules): Promise<Verdict>;
   store(): ReturnType<typeof readClerkStore>["store"];
   /** Hand the waiting batch over and file each report as a ticket of `app`. */
@@ -110,13 +112,13 @@ async function rig(mode: ClerkMode, options: { codeContext?: CodeContextRules | 
     gitFails: null,
     frames: [],
     rules,
-    async pollAt(minutes, overrides = rules) {
+    depsAt(minutes, overrides = rules) {
       const git: Git = (args) => {
         self.gitCalls.push([...args]);
         if (self.gitFails !== null && args.includes(self.gitFails.on)) return { ok: false, stdout: "", why: self.gitFails.why };
         return { ok: true, stdout: args.includes("rev-parse") ? SHA : "", why: "" };
       };
-      const deps: PollDeps = {
+      return {
         rules: overrides,
         now: () => at(minutes),
         slack: slackClient("xoxb-fake", slack.fetch, CHANNEL),
@@ -140,7 +142,9 @@ async function rig(mode: ClerkMode, options: { codeContext?: CodeContextRules | 
           },
         },
       };
-      return (await poll(deps, noCache())).verdict;
+    },
+    async pollAt(minutes, overrides = rules) {
+      return (await poll(self.depsAt(minutes, overrides), noCache())).verdict;
     },
     store: () => readClerkStore(storePath, CHANNEL).store,
     async fileAll(minutes, app = "pwa") {
@@ -214,6 +218,16 @@ describe("queueing and handing over a case", () => {
     // The session's one window onto it.
     expect(JSON.parse(showCase(r.root, r.storePath, CHANNEL)!)).toEqual(json);
     expect(r.store().codeContext).toMatchObject({ handed: key, cases: { [key]: { state: "handed", apps: ["pwa"] } } });
+  });
+
+  it("describes a handed case to the supervisor as fields, its case text unchanged", async () => {
+    const r = await rig("quiet");
+    r.slack.post({ ts: after(T0, 1), user: "U0ANA", text: "No puedo exportar el reporte" });
+    const key = keyOf(await r.fileAll(15));
+    expect(key).toMatch(/^OAI-\d+$/);
+    // The session wrote nothing, so the next poll hands the same case over again.
+    const answer = await clerkGate(r.depsAt(30)).poll({ once: true, poll: 1, intervalSeconds: 300 });
+    expect(answer).toMatchObject({ kind: "work", case: `code context ${key} (pwa)`, fields: { intake: { kind: "code-context", ticket_key: key } } });
   });
 
   it("reads both repos for a ticket of both apps, and queues nothing for one of neither", async () => {

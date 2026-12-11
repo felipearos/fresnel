@@ -201,13 +201,15 @@ export interface WorkFields {
 
 /**
  * What one poll answers: only what a gate on the runner needs today, so the
- * runner stays as small as its callers. Work, idle or broken; and, for a role
- * that holds a ticket (#771's hold record), the two hand-backs that end a
- * hold: its budget spent, or the hold released.
+ * runner stays as small as its callers. Work, idle or broken; a control
+ * hand-back the poll asks for itself (the clerk's gate sees a command its
+ * own way, #322); and, for a role that holds a ticket (#771's hold record),
+ * the two hand-backs that end a hold: its budget spent, or the hold released.
  *
- * `lines` (work and idle): what else this poll has to say on the supervisor
- * log, printed in order right after the poll answers and before anything
- * else the poll prints (the waiting line, or the final work / nothing line).
+ * `lines` (work, idle, control and broken): what else this poll has to say on
+ * the supervisor log, printed in order right after the poll answers and
+ * before anything else the poll prints (the waiting line, or the final line
+ * `finishGate` prints: work, nothing, the hand-back, or a broken reason).
  * The gate decides whether a line is worth printing (the ci-doctor drops a
  * repeated retry line, say); the runner prints whatever it is given (#320).
  */
@@ -215,7 +217,12 @@ export type PollAnswer =
   | { kind: "work"; case: string; fields?: WorkFields; lines?: string[] }
   // `waitSeconds`: this poll names its own wait (a throttled read, say).
   | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[] }
-  | { kind: "broken"; reason: string }
+  | { kind: "broken"; reason: string; lines?: string[] }
+  // Ends the run on the `control` outcome, as a command seen during the
+  // sleep does, so the supervisor reads one hand-back whoever saw it. Answer it
+  // in a blocking wait only: the supervisor's single ask reads exit 0 as work,
+  // so a poll told `once` answers broken instead (the clerk's refusal does).
+  | { kind: "control"; lines?: string[] }
   // `held`: the text between the dashes of the budget line, e.g.
   // `frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)`.
   | { kind: "hold-budget"; held: string }
@@ -338,9 +345,9 @@ function holdOutcome(answer: PollAnswer & { kind: "hold-budget" | "hold-released
     : { kind: "hold-released", reason: answer.reason, poll };
 }
 
-/** Print a work or idle answer's extra lines, in order. A poll that threw has none. */
+/** Print a work, idle, control or broken answer's extra lines, in order. A poll that threw has none. */
 function printLines(answer: PollAnswer, world: GateWorld): void {
-  if (answer.kind !== "work" && answer.kind !== "idle") return;
+  if (answer.kind === "hold-budget" || answer.kind === "hold-released") return;
   for (const line of answer.lines ?? []) world.out(line);
 }
 
@@ -350,12 +357,17 @@ const workOutcome = (answer: PollAnswer & { kind: "work" }): GateOutcome =>
     ? { kind: "work", case: answer.case }
     : { kind: "work", case: answer.case, fields: answer.fields };
 
+/** The outcome a control or broken answer ends on: like work, its lines are printed, not carried. */
+const endOutcome = (answer: PollAnswer & { kind: "control" | "broken" }): GateOutcome =>
+  answer.kind === "control" ? { kind: "control" } : { kind: "broken", reason: answer.reason };
+
 /**
- * Ask once (`--once`) or wait until there is work, a command, a secret
- * re-read, a hold hand-back or no supervisor. Never throws for a poll error
- * (house rule 1): a single ask reports it as broken, a blocking wait logs it
- * and polls again. A poll's `lines` are printed as soon as it answers, so
- * they come before the waiting line or the final line `finishGate` prints.
+ * Ask once (`--once`) or wait until there is work, a command (seen in the
+ * inbox, or asked for by the poll), a secret re-read, a hold hand-back or no
+ * supervisor. Never throws for a poll error (house rule 1): a single ask
+ * reports it as broken, a blocking wait logs it and polls again. A poll's
+ * `lines` are printed as soon as it answers, so they come before the waiting
+ * line or the final line `finishGate` prints.
  */
 export async function runGate(gate: GateDefinition, argv: string[], world: GateWorld): Promise<GateOutcome> {
   const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), gate.defaultPollSeconds);
@@ -371,7 +383,7 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
     if (answer.kind === "idle") return { kind: "nothing", reason: answer.reason };
     if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, 1);
     if (answer.kind === "work") return workOutcome(answer);
-    return answer;
+    return endOutcome(answer);
   }
 
   const { waitingSince, firstPoll } = gateResume(world.env, world.now());
@@ -390,7 +402,7 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
     // A hold hand-back ends the wait at once: no waiting line, no sleep.
     if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, count);
     if (answer.kind === "work") return workOutcome(answer);
-    if (answer.kind !== "idle") return answer;
+    if (answer.kind !== "idle") return endOutcome(answer);
     const wait = answer.waitSeconds ?? interval;
     world.out(runnerWaitingLine(gate.name, answer.reason, { poll: count, waitingSince, now: world.now(), waitSeconds: wait }));
     // No sleep before this hand-back: the supervisor re-reads its unread
