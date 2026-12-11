@@ -1093,6 +1093,25 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     '    exit 2',
     '  fi',
     'fi',
+    // Every coder or clerk gate call records whether the supervisor named an
+    // outcome file for it (#316): set or unset, never the path.
+    // FAKE_GATE_OUTCOME_SEQUENCE writes the n-th of its `|`-separated entries
+    // to that file on the gate's n-th call (`\n` separates its lines, counted
+    // in a file like FAKE_GATE_SEQUENCE); an empty or missing entry writes no
+    // file, as a broken gate writes none. It only writes the file: what the
+    // gate prints stays the other knobs'. Unset, no file is ever written.
+    'if [ "${1##*/}" = frontier-gate.ts ] || [ "${1##*/}" = gate.ts ]; then',
+    '  if [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then t=set; else t=unset; fi',
+    `  printf 'gate outcome-file=%s\\n' "$t" >> ${JSON.stringify(argvFile)}`,
+    '  if [ -n "${FAKE_GATE_OUTCOME_SEQUENCE:-}" ]; then',
+    `    outcome_calls=$(( $(cat ${JSON.stringify(join(root, 'gate-outcome.seq'))} 2>/dev/null || echo 0) + 1 ))`,
+    `    printf '%s' "$outcome_calls" > ${JSON.stringify(join(root, 'gate-outcome.seq'))}`,
+    '    outcome="$(printf \'%s\\n\' "$FAKE_GATE_OUTCOME_SEQUENCE" | awk -F"|" -v n="$outcome_calls" \'{print $n}\')"',
+    '    if [ -n "$outcome" ] && [ -n "${RALPH_GATE_OUTCOME_FILE:-}" ]; then',
+    '      printf \'%b\' "$outcome" > "$RALPH_GATE_OUTCOME_FILE"',
+    '    fi',
+    '  fi',
+    'fi',
     // FAKE_GATE_REMOVES=<path> deletes that file when the coder gate is asked:
     // a dotenv secrets file that goes away after the startup checks read it
     // and before the turn's own probe does (#49).
