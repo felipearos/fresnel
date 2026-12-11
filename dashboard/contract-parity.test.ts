@@ -75,6 +75,8 @@ import {
   SENTINEL_ISSUE_STATES as HARNESS_SENTINEL_ISSUE_STATES,
   SENTINEL_ISSUES_VIEW_VERSION as HARNESS_SENTINEL_ISSUES_VIEW_VERSION,
 } from "../sentinel/issues";
+import { PULL_STATES as HARNESS_PULL_STATES } from "../reviewer/store";
+import { REVIEWER_PULLS_VIEW_VERSION as HARNESS_REVIEWER_PULLS_VIEW_VERSION } from "../reviewer/pulls";
 import {
   CHAT_MODES as HARNESS_CHAT_MODES,
   HANDBACK_STEPS as HARNESS_HANDBACK_STEPS,
@@ -132,6 +134,8 @@ import {
   REVIEWER_RULE_KEYS as CONTRACT_REVIEWER_RULE_KEYS,
   REVIEWER_RULE_DEFAULTS as CONTRACT_REVIEWER_RULE_DEFAULTS,
   SENTINEL_ISSUE_STATES as CONTRACT_SENTINEL_ISSUE_STATES,
+  REVIEWER_PULL_STATES as CONTRACT_REVIEWER_PULL_STATES,
+  type ReviewerPullsView as ContractReviewerPullsView,
   type SentinelIssuesView as ContractSentinelIssuesView,
   type IntakeMetricsRow as ContractIntakeMetricsRow,
   type IntakeMetricsView as ContractIntakeMetrics,
@@ -509,6 +513,19 @@ describe("the dashboard's copy of the sentinel issues view", () => {
 
   it("expects the version the CLI prints", () => {
     const version: ContractSentinelIssuesView["version"] = HARNESS_SENTINEL_ISSUES_VIEW_VERSION;
+    expect(version).toBe(1);
+  });
+});
+
+describe("the dashboard's copy of the reviewer pulls view", () => {
+  it("knows exactly the pull states reviewer/store.ts keeps", () => {
+    // The adapter keeps a row in a state it does not know with its state
+    // null, so a state added there and not here would draw as unknown.
+    expect([...CONTRACT_REVIEWER_PULL_STATES]).toEqual([...HARNESS_PULL_STATES]);
+  });
+
+  it("expects the version the CLI prints", () => {
+    const version: ContractReviewerPullsView["version"] = HARNESS_REVIEWER_PULLS_VIEW_VERSION;
     expect(version).toBe(1);
   });
 });

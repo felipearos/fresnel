@@ -4090,6 +4090,86 @@ export interface ReviewerView {
 /** `POST /api/agents/reviewer`'s answer. */
 export type ProposeReviewerResult = RulesSaveResult;
 
+/*
+ * `bun reviewer/pulls.ts --json` (#293), mirrored by hand as the sentinel's
+ * issues view is: the dashboard never imports ralph TypeScript, so these
+ * types are the contract and `contract-parity.test.ts` fences the states
+ * against `reviewer/store.ts`'s `PULL_STATES`.
+ */
+
+/** Where one pull request stands in the reviewer's store. */
+export const REVIEWER_PULL_STATES = ["seen", "reviewing", "drafted", "posted", "observed", "skipped", "failed"] as const;
+export type ReviewerPullState = (typeof REVIEWER_PULL_STATES)[number];
+
+/** The review a pull request got, when one was posted or recorded. */
+export interface ReviewerPostedView {
+  at: string;
+  /** The head sha the review was posted against. */
+  head: string;
+  reviewId: number | null;
+  /** Findings posted inline, and those outside the diff. */
+  inline: number;
+  outside: number;
+}
+
+/** One reviewer's run on the draft: its outcome and finding count, never the findings' bodies. */
+export interface ReviewerRunView {
+  name: string;
+  runner: string;
+  model: string;
+  ok: boolean;
+  why: string | null;
+  findings: number;
+}
+
+/** One pull request the reviewer holds, as the CLI prints it. */
+export interface ReviewerPullRow {
+  number: number;
+  title: string;
+  author: string;
+  /** The full head sha; the panel shortens it. */
+  head: string;
+  /** Null for a state this dashboard has no contract for: the row stays rather than vanishing. */
+  state: ReviewerPullState | null;
+  /** Why it was skipped, when `state` is `skipped`. */
+  skipped: string | null;
+  attempts: number;
+  updatedAt: string;
+  mode: ReviewerMode | null;
+  posted: ReviewerPostedView | null;
+  /** The draft's reviewer runs; null when there is no draft. */
+  runs: ReviewerRunView[] | null;
+}
+
+/** The whole pull store as the CLI prints it, newest pull request first. */
+export interface ReviewerPullsView {
+  version: 1;
+  pulls: ReviewerPullRow[];
+  /** Today's (UTC) review ledger, which the panel compares with `maxPerDay`. */
+  today: { day: string; reviews: number };
+}
+
+/**
+ * The Reviewer panel's read, as `SentinelPanelView` is the Sentinel's: the
+ * checkout's config, not the base branch's, because the panel shows what the
+ * running reviewer does.
+ */
+export interface ReviewerPanelView {
+  /** The checkout's roster has a loop with the role `reviewer`. */
+  rostered: boolean;
+  /**
+   * The checkout's `reviewer` block with `REVIEWER_RULE_DEFAULTS` filled in.
+   * No key is required, so a rostered reviewer without a block carries the
+   * defaults it runs on; null when there is neither a block nor a reviewer,
+   * or when the config could not be read.
+   */
+  rules: ReviewerRules | null;
+  /** The pull store; null when no loop is a reviewer, or when the read failed. */
+  pulls: ReviewerPullsView | null;
+  /** Why `pulls` is null after a failed read; null otherwise. */
+  problem: string | null;
+}
+
 /**
  * The project settings the Settings page edits through a config PR (#691),
  * as `project-config --set-project` reads them on stdin. An absent key is

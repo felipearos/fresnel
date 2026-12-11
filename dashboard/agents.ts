@@ -65,6 +65,7 @@ import type {
   SentinelRulesView,
   SentinelView,
   ProposeReviewerResult,
+  ReviewerPanelView,
   ReviewerRules,
   ReviewerRulesView,
   ReviewerView,
@@ -1594,6 +1595,33 @@ export async function readReviewer(deps: AgentsDeps, options: RulesReadOptions =
       configChanges: base.value.configChanges,
     },
   };
+}
+
+/**
+ * The Reviewer panel's read (#293), as `sentinelPanel` is the Sentinel's: the
+ * checkout's config and the reviewer's pull store. Never throws; a failed
+ * read is `problem`, never an empty list. Without a reviewer in the roster
+ * the CLI is not run. No key is required, so a rostered reviewer without a
+ * block still carries the defaults it runs on, whose `maxPerDay` the panel
+ * compares today's reviews against.
+ */
+export async function reviewerPanel(deps: AgentsDeps): Promise<ReviewerPanelView> {
+  try {
+    const config = await readConfig(deps);
+    if (!config.ok) return { rostered: false, rules: null, pulls: null, problem: `cannot read the project config: ${config.why}` };
+    // An unreadable roster is not "no reviewer": say why, so the panel warns instead of vanishing.
+    if (config.value.roster === null) {
+      return { rostered: false, rules: null, pulls: null, problem: `cannot read the project's roster: ${config.value.rosterWhy ?? "no reason was reported"}` };
+    }
+    const rostered = config.value.roster.some((loop) => loop.role === "reviewer");
+    const block = config.value.reviewer;
+    const rules: ReviewerRules | null = block === null && !rostered ? null : { ...REVIEWER_RULE_DEFAULTS, ...block };
+    if (!rostered) return { rostered, rules, pulls: null, problem: null };
+    const pulls = await deps.agents.reviewerPulls();
+    return pulls.ok ? { rostered, rules, pulls: pulls.value, problem: null } : { rostered, rules, pulls: null, problem: pulls.why };
+  } catch (error) {
+    return { rostered: false, rules: null, pulls: null, problem: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** Save new reviewer rules, as `proposeSentinel`: a commit onto the base branch, or a PR (see `saveRules`). */
