@@ -123,6 +123,12 @@ export interface Holder extends Waiter {
    * project has no fence or the pause did not take.
    */
   fence?: FenceHold;
+  /**
+   * When Buildkite's own timeout resumes those agents (#285). Past it the
+   * fence names agents this lease no longer holds paused: a later pause of
+   * them is somebody else's, never this lease's to resume.
+   */
+  fenceUntil?: string;
 }
 
 export interface Turn {
@@ -143,6 +149,24 @@ export interface HostLeaseStore {
   /** The last grant per loop, for the cooldown. */
   loops: Record<string, { lastGrantAt: string }>;
   lastReleasedAt: string | null;
+  /**
+   * The Buildkite agents of leases cleared as lapsed, by run id (#285). The
+   * holder entry is the only record of what a lease paused, so a prune that
+   * dropped it with the holder left CI paused until Buildkite's own timeout.
+   * Kept here for that run's `release` (or its wait's exit) to resume.
+   * Optional: a store written before it reads as having none.
+   */
+  orphanFences?: Record<string, OrphanFence>;
+}
+
+export interface OrphanFence {
+  loop: string;
+  pid: number;
+  host: string;
+  since: string;
+  fence: FenceHold;
+  /** The holder's `fenceUntil`; absent on a holder recorded without one. */
+  until?: string;
 }
 
 export const emptyStore = (): HostLeaseStore => ({
@@ -271,14 +295,40 @@ export function prune(store: HostLeaseStore, now: number, alive: (party: { pid: 
   const before = store.queue.length;
   store.queue = store.queue.filter((waiter) => alive(waiter));
   if (store.queue.length !== before) cleared.push(`${before - store.queue.length} queued request(s) of a stopped supervisor`);
+  // Nobody is left to release a stopped supervisor's agents, and the store
+  // must not grow for ever: Buildkite's pause timeout resumes them.
+  for (const [run, orphan] of Object.entries(store.orphanFences ?? {})) {
+    // Past Buildkite's timeout its agents resumed on their own: one paused
+    // since then is somebody else's, and resuming it would break their hold.
+    const expired = orphan.until !== undefined && Date.parse(orphan.until) <= now;
+    if (alive(orphan) && !expired) continue;
+    delete store.orphanFences![run];
+    cleared.push(expired
+      ? `the paused Buildkite agent(s) of ${orphan.loop} (${run}), past their pause's own timeout`
+      : `${orphan.fence.paused.length} paused Buildkite agent(s) of ${orphan.loop} (${run}), whose supervisor is gone; their pause times out on its own`);
+  }
   const holder = store.holder;
   if (holder) {
-    if (!alive(holder) || holderLapsed(holder, now)) {
+    const gone = !alive(holder);
+    if (gone || holderLapsed(holder, now)) {
       store.holder = null;
       store.lastReleasedAt = iso(now);
-      cleared.push(`${holder.state} lease of ${holder.loop} for #${holder.ticket} (${!alive(holder) ? "supervisor gone" : "past its deadline"})`);
+      let kept = "";
+      // A live supervisor still ends its turn with `release`, or its wait
+      // with an exit that resumes: keep what it paused for that. A gone one
+      // never will, so its pause is left to time out.
+      if (holder.fence && holder.fence.paused.length > 0) {
+        if (gone) {
+          kept = `; its ${holder.fence.paused.length} paused Buildkite agent(s) time out on their own`;
+        } else {
+          store.orphanFences = { ...store.orphanFences, [holder.run]: { loop: holder.loop, pid: holder.pid, host: holder.host, since: iso(now), fence: holder.fence, ...(holder.fenceUntil ? { until: holder.fenceUntil } : {}) } };
+          kept = `; its ${holder.fence.paused.length} paused Buildkite agent(s) kept for its release to resume`;
+        }
+      }
+      cleared.push(`${holder.state} lease of ${holder.loop} for #${holder.ticket} (${gone ? "supervisor gone" : "past its deadline"})${kept}`);
     }
   }
+  if (store.orphanFences && Object.keys(store.orphanFences).length === 0) delete store.orphanFences;
   return cleared;
 }
 
@@ -599,9 +649,28 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
   let fenced: FenceHold | false | null = deps.fence ? null : false;
   const unfence = async (): Promise<void> => {
     if (!deps.fence || !fenced || fenced.paused.length === 0) return;
-    const problems = await deps.fence.resume(fenced.paused);
+    const hold = fenced;
+    // A prune may have moved this run's fence to the orphans: this exit
+    // resumes it, so the later `release` must not find it again. And an
+    // agent a newer holder took over is draining for that lease now, not
+    // this one's to resume.
+    let paused = hold.paused;
+    try {
+      paused = await withStore(path, (store) => {
+        if (store.orphanFences?.[party.run]) {
+          delete store.orphanFences[party.run];
+          if (Object.keys(store.orphanFences).length === 0) delete store.orphanFences;
+        }
+        const taken = store.holder && store.holder.run !== party.run ? store.holder.fence?.paused ?? [] : [];
+        return hold.paused.filter((agent) => !taken.includes(agent));
+      });
+    } catch (error) {
+      log(`could not read the lease store before resuming (${error instanceof Error ? error.message : String(error)}); resuming every agent this lease paused`);
+    }
+    if (paused.length === 0) return;
+    const problems = await deps.fence.resume(paused);
     problems.forEach((line) => log(`could not resume: ${line} (its pause times out on its own)`));
-    if (problems.length === 0) log(`resumed ${fenced.paused.length} Buildkite agent(s)`);
+    if (problems.length === 0) log(`resumed ${paused.length} Buildkite agent(s)`);
   };
   try {
     for (;;) {
@@ -612,7 +681,12 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
         return { holds, holder: store.holder, others: othersInTurn(store, party.run), place: store.queue.findIndex((w) => w.run === party.run) };
       });
       if (!view.holds) {
-        if (view.place < 0) return result("refused", "this request left the queue (released by its own supervisor, or cleared as stale)");
+        if (view.place < 0) {
+          // A wait that wakes past its own drain deadline finds its holder
+          // pruned: the agents it paused are still paused.
+          await unfence();
+          return result("refused", "this request left the queue (released by its own supervisor, or cleared as stale)");
+        }
         if ((now - queuedAt) / 1000 >= policy.queueSeconds) {
           await withStore(path, (store) => releaseRun(store, party.run, deps.now()));
           return result("queue-timeout", `waited ${policy.queueSeconds}s in the queue behind ${view.holder ? `${view.holder.loop} (#${view.holder.ticket})` : "the spacing between leases"}`);
@@ -623,10 +697,9 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
       }
       drainingSince ??= now;
       if (fenced === null && deps.fence) {
-        const hold = await deps.fence.pause(
-          `host lease: ${party.loop} for #${request.ticket}`,
-          pauseMinutes(policy.drainSeconds, policy.grantSeconds),
-        );
+        const minutes = pauseMinutes(policy.drainSeconds, policy.grantSeconds);
+        const pausedAt = deps.now();
+        const hold = await deps.fence.pause(`host lease: ${party.loop} for #${request.ticket}`, minutes);
         if (typeof hold === "string") {
           fenced = false;
           log(`could not pause the CI agents (${hold}); draining on the checks instead`);
@@ -634,7 +707,20 @@ export async function acquire(request: LeaseRequest | string, claimed: number | 
           fenced = hold;
           const kept = await withStore(path, (store) => {
             if (store.holder?.run !== party.run) return false;
+            // An agent a lapsed lease paused shows here as already paused, so
+            // this lease would never resume it, while that run's late
+            // `release` would unpause it under this drain. Take it over.
+            for (const [run, orphan] of Object.entries(store.orphanFences ?? {})) {
+              const adopted = orphan.fence.paused.filter((agent) => hold.agents.includes(agent) && !hold.paused.includes(agent));
+              if (adopted.length === 0) continue;
+              hold.paused.push(...adopted);
+              orphan.fence.paused = orphan.fence.paused.filter((agent) => !adopted.includes(agent));
+              if (orphan.fence.paused.length === 0) delete store.orphanFences![run];
+              log(`took over ${adopted.length} Buildkite agent(s) ${orphan.loop} left paused`);
+            }
+            if (store.orphanFences && Object.keys(store.orphanFences).length === 0) delete store.orphanFences;
             store.holder.fence = hold;
+            store.holder.fenceUntil = iso(pausedAt + minutes * 60_000);
             return true;
           });
           log(`paused ${hold.paused.length} Buildkite agent(s)${hold.agents.length > hold.paused.length ? ` (${hold.agents.length - hold.paused.length} already paused)` : ""}; draining on their running jobs`);
@@ -711,20 +797,48 @@ const flag = (argv: string[], name: string): string | undefined => {
   return at >= 0 ? argv[at + 1] : undefined;
 };
 
+/** Resumes Buildkite agents; returns one line per agent it could not reach. */
+export type ResumeAgents = (paused: string[]) => Promise<string[]>;
+
 /**
- * Resume the agents a released lease paused. Never fails `release`: an agent
- * this cannot reach resumes when its pause times out, and without the token
- * (a project that dropped the fence while a lease held) that is the only way.
+ * Release `party`'s lease and resume the agents it paused: from the holder
+ * entry while it still holds, else from the orphans a prune moved them to
+ * when its grant ran out before its turn ended (#285). Never throws, and so
+ * never fails `release`: an agent this cannot reach resumes when its pause
+ * times out, and without the token (`resume` null: a project that dropped
+ * the fence while a lease held) that is the only way.
  */
-async function resumeFence(hold: FenceHold | undefined, env: NodeJS.ProcessEnv, log: (line: string) => void): Promise<void> {
+export async function releaseLease(
+  path: string, party: Party, now: number, resume: ResumeAgents | null, log: (line: string) => void,
+): Promise<void> {
+  let released: { held: boolean; fence: FenceHold | undefined };
+  try {
+    released = await withStore(path, (store) => {
+      let fence = store.holder?.run === party.run ? store.holder.fence : undefined;
+      const orphan = store.orphanFences?.[party.run];
+      if (orphan) {
+        // Both at once only if a store was edited by hand; resume them all.
+        fence = fence
+          ? { agents: [...new Set([...fence.agents, ...orphan.fence.agents])], paused: [...new Set([...fence.paused, ...orphan.fence.paused])] }
+          : orphan.fence;
+        delete store.orphanFences![party.run];
+        if (Object.keys(store.orphanFences!).length === 0) delete store.orphanFences;
+      }
+      return { held: releaseRun(store, party.run, now), fence };
+    });
+  } catch (error) {
+    log(`could not release: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  if (released.held) log(`released by ${party.loop}`);
+  const hold = released.fence;
   if (!hold || hold.paused.length === 0) return;
-  const config = fenceConfigFrom(env);
-  if (!config) {
+  if (!resume) {
     log(`left ${hold.paused.length} Buildkite agent(s) paused: no RALPH_HOST_LEASE_BUILDKITE_TOKEN to resume them; their pause times out on its own`);
     return;
   }
   try {
-    const problems = await buildkiteFence(config).resume(hold.paused);
+    const problems = await resume(hold.paused);
     problems.forEach((line) => log(`could not resume: ${line} (its pause times out on its own)`));
     if (problems.length === 0) log(`resumed ${hold.paused.length} Buildkite agent(s)`);
   } catch (error) {
@@ -793,12 +907,8 @@ export async function main(argv: string[], env = process.env): Promise<number> {
   }
 
   if (command === "release") {
-    const released = await withStore(path, (store) => {
-      const fence = store.holder?.run === party.run ? store.holder.fence : undefined;
-      return { held: releaseRun(store, party.run, Date.now()), fence };
-    });
-    if (released.held) log(`released by ${party.loop}`);
-    await resumeFence(released.fence, env, log);
+    const config = fenceConfigFrom(env);
+    await releaseLease(path, party, Date.now(), config ? (paused) => buildkiteFence(config).resume(paused) : null, log);
     return 0;
   }
 
