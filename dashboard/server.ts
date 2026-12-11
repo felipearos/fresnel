@@ -940,8 +940,14 @@ export function createHandler({
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
   // The registry's top-level rows, built from the server's own dependencies
-  // alone: no project list reaches this world.
-  const hostWorld = localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv });
+  // alone: no project list reaches this world. The projects' two reads stay
+  // on the chain, for the projects group below (#355), which needs the list:
+  // left NOT_SERVED, this world would answer them 404.
+  const hostWorld: RouteWorld<LocalContext> = {
+    ...localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv }),
+    "GET /api/projects": FALL_THROUGH,
+    "GET /api/projects/health": FALL_THROUGH,
+  };
   const scopes =
     projects ??
     (() => {
