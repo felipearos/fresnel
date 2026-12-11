@@ -2785,7 +2785,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   because the UI's tsconfig carries no node types for the bridge module.
 - `ui/form-draft-session.ts`, `ui/form-draft.ts` — the life of a form's
   draft (#328). The session owns it whole: the seed from the first read, the
-  rebase rule (a new read replaces an untouched or just-saved draft, and an
+  rebase rule (a new read replaces an untouched or just-saved draft, even
+  after a failed re-read in between, and an
   edited draft keeps its edits and takes only the always-follow field, the
   kill switch), the dirty count, the problems, the save, the settle of its
   answer into the one notice or refusal the form shows, and the refresh of
