@@ -31,8 +31,9 @@
  * rescue bucket offers exactly those tickets and the take-one claims past
  * them, so reading one as "held" here would excuse every refuted rescue as a
  * race lost to that coder, and the gate would name it again forever (#276).
- * Reused rather than restated: a second definition of "claimed" is how this check and the
- * frontier would come to disagree about the very thing it exists to explain.
+ * Reused rather than restated: a second definition of "claimed" is how this
+ * check and the frontier would come to disagree about the very thing it
+ * exists to explain.
  * One claim it does not see: a live loop branch (#480), which only the
  * frontier's census reads. That gap is acceptable — the only branch it misses
  * is one that appeared between the gate's dry-run and the take-one, and the
@@ -118,8 +119,13 @@ export async function claimRace(ticket: number, loop: LoopName, io: RaceIo): Pro
     return pr.state === "OPEN";
   };
 
-  // The blocks this loop's own take-one claims past, from the frontier's one
-  // list, so the two never disagree about what is held.
+  // The blocks a rescue claims past, from the frontier's one list. The
+  // take-one excuses them only for a rescue-bucket pick; this check does not
+  // know the gate's bucket, so it excuses them for every triager pick. The
+  // gap is a coder claiming then blocking a non-rescue pick inside one triager
+  // session: that counts one disagreement rather than excusing it, which the
+  // hold's own budget bounds — far better than the endless re-naming of a
+  // refuted rescue this replaces.
   const rescuable = mayRescue(loop) ? rescuableBlocks() : [];
 
   let live: LiveIssue;

@@ -8,7 +8,7 @@
  * back `lost`: the supervisor neither stored the verdict nor counted the
  * disagreement, and the gate named the ticket again every 600 s forever.
  * These pin that `claimRace` uses the frontier's rescuable-block definition
- * for the triager and only for it.
+ * for a loop that takes from the triage bucket, and only for it.
  */
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
