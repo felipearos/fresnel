@@ -23,7 +23,6 @@ import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
 import * as lifecycleGroup from "./lifecycle-group";
 import * as onboardingRoutes from "./onboarding-routes";
-import * as recordsRoutes from "./records-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
 import * as routes from "./routes";
 import { createHandler, type ProjectScope } from "./server";
@@ -206,7 +205,6 @@ const MODULES = {
   intakeRoutes,
   lifecycleGroup,
   onboardingRoutes,
-  recordsRoutes,
   routes,
 };
 
@@ -217,9 +215,9 @@ const CANDIDATES: readonly string[] = [
     ),
     ...Object.keys(LINEUP_ROUTES),
     // Matched by the chat group's registry rows through the dispatcher, or by
-    // regex in their modules (records-routes.ts LOOP_RECORD_PATH, server.ts's
-    // table-read GETs) or by the registry's segments (lifecycle-group.ts's
-    // checkout row), so no string constant names them.
+    // regex in their modules (server.ts's table-read GETs) or by the
+    // registry's segments (lifecycle-group.ts's checkout row, the records
+    // group's rows), so no string constant names them.
     `/api/chat`,
     `/api/chat/${CHAT_ID}`,
     `/api/chat/${CHAT_ID}/turn`,
@@ -236,13 +234,15 @@ const CANDIDATES: readonly string[] = [
     // Answered by the route registry (pull-detail-group.ts,
     // control-group.ts, lifecycle-group.ts, ticket-detail-group.ts,
     // jav-group.ts, project-sleep-group.ts, claude-accounts-group.ts,
-    // connectors-group.ts, learnings-file-group.ts, doctor-group.ts), not a
-    // route module, so no module constant names them.
+    // connectors-group.ts, learnings-file-group.ts, doctor-group.ts,
+    // records-group.ts), not a route module, so no module constant names them.
     "/api/control",
     "/api/start",
     "/api/restart",
     "/api/stop-now",
     "/api/resume-work",
+    "/api/notifications",
+    "/api/notifications/read",
     "/api/pull",
     "/api/pull/diff",
     "/api/ticket",

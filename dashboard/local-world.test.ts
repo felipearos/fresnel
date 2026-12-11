@@ -25,9 +25,9 @@ import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
 import { outputGroup, type OutputGroupDeps } from "./output-group";
 import { projectSleepGroup } from "./project-sleep-group";
-import { recordsGroup } from "./records-group";
+import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
+import { recordsGroup, type RecordsGroupDeps } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
-import { serverGroup } from "./server-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import { ticketDetailGroup } from "./ticket-detail-group";
 import { usageGroup, type UsageGroupDeps } from "./usage-group";
@@ -99,8 +99,17 @@ const EVALS_ROWS: readonly RouteId[] = [
   "POST /api/evals/set/calibrate",
   "POST /api/evals/proposals/open-pr",
 ];
+/** The notification feed's and audit history's rows (#355), handlers once the records are given. */
+const RECORDS_ROWS: readonly RouteId[] = [
+  "GET /api/notifications",
+  "GET /api/loops/<loop>/notifications",
+  "GET /api/loops/<loop>/history",
+  "POST /api/notifications/read",
+];
+/** The registered projects' two top-level reads (#355), handlers once the registry's reads are given. */
+const PROJECTS_ROWS: readonly RouteId[] = ["GET /api/projects", "GET /api/projects/health"];
 /** What a world with none of their dependencies decides NOT_SERVED. */
-const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS];
+const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS, ...RECORDS_ROWS, ...PROJECTS_ROWS];
 /** A bare world's decision for a row: not served for a group missing its dependency, else on the chain. */
 const bareDecision = (id: RouteId) => (UNSERVED_BARE.includes(id) ? NOT_SERVED : FALL_THROUGH);
 /** The lifecycle rows, on the chain without a lifecycle factory; Stop now also needs an interrupt factory. */
@@ -183,16 +192,20 @@ const evals = {
   },
 } as unknown as EvalsAdapter;
 
-/** The groups that need no dependency; the PR, chat, control, lifecycle, eval-read, small features' and the reads' groups are functions of their deps. */
+// Never called: the fake only makes the records rows handlers.
+const records = {} as RecordsGroupDeps;
+
+// Never called: the fake only makes the projects' rows handlers.
+const projects = {} as ProjectsGroupDeps;
+
+/** The groups that need no dependency; the PR, chat, control, lifecycle, eval-read, records, projects, small features' and the reads' groups are functions of their deps. */
 const GROUPS: Record<string, object> = {
   intakeGroup,
   onboardingGroup,
   agentsGroup,
-  recordsGroup,
   lineupGroup,
   hostSettingsGroup,
   automationsGroup,
-  serverGroup,
   remoteOnlyGroup,
 };
 
@@ -263,7 +276,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
+      else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS, ...RECORDS_ROWS, ...PROJECTS_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
     const both = localWorld({ pullDetail: pulls, evals, chat });
     for (const id of [...PULL_ROWS, ...EVALS_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
@@ -278,6 +291,24 @@ describe("the local world", () => {
     }
   });
 
+  it("makes the records rows handlers once the records are given, and nothing else", () => {
+    const served = localWorld({ records });
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (RECORDS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(bareDecision(id));
+    }
+  });
+
+  it("makes the projects' two reads handlers once the registry's reads are given, and nothing else", () => {
+    const served = localWorld({ projects });
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (PROJECTS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(bareDecision(id));
+    }
+  });
+
   it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads' and the evals' rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) {
@@ -286,7 +317,7 @@ describe("the local world", () => {
       }
     }
     // With every dependency given, only the remote-only rows are not served.
-    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals }))) {
+    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals, records, projects }))) {
       if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
     }
   });
@@ -312,6 +343,8 @@ describe("the local world", () => {
       ...Object.keys(lifecycleGroup(lifecycle)),
       ...Object.keys(evalsGroup(evals)),
       ...Object.keys(agentsRosterGroup(undefined, undefined)),
+      ...Object.keys(recordsGroup(records)),
+      ...Object.keys(projectsGroup(projects)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());
