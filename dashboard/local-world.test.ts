@@ -110,13 +110,16 @@ const RECORDS_ROWS: readonly RouteId[] = [
 ];
 /** The registered projects' two top-level reads (#355), handlers once the registry's reads are given. */
 const PROJECTS_ROWS: readonly RouteId[] = ["GET /api/projects", "GET /api/projects/health"];
-/** The host settings', intake and lineup rows (#352): handlers once their dependency is given, not served without it. */
+/** The host settings' and intake rows (#352): handlers once their dependency is given, not served without it. */
 const HOST_ROWS: readonly RouteId[] = [
   "GET /api/host-settings",
   "POST /api/host-settings",
   "GET /api/intake",
   "GET /api/intake/metrics",
   "GET /api/intake/session",
+];
+/** The lineup's rows (#352): handed to the editor once it is given; without it they fall through, as the chain answered them. */
+const LINEUP_ROWS: readonly RouteId[] = [
   "GET /api/lineup",
   "GET /api/roots",
   "GET /api/lineup/catalog",
@@ -244,7 +247,7 @@ describe("the local world", () => {
     }
   });
 
-  it("bare, the chat's, the seven small features', the reads' and the host settings, intake and lineup rows are not served, and every other row falls through", () => {
+  it("bare, the chat's, the seven small features', the reads', the host settings' and the intake rows are not served, and every other row falls through", () => {
     const bare = localWorld({});
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
@@ -265,7 +268,7 @@ describe("the local world", () => {
     const served = localWorld(host);
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
-      if (HOST_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      if (HOST_ROWS.includes(id) || LINEUP_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe(bareDecision(id));
     }
   });
@@ -345,7 +348,7 @@ describe("the local world", () => {
     }
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads', the evals', the records', the projects', host settings, intake and lineup rows)", () => {
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads', the evals', the records', the projects', the host settings' and the intake rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);

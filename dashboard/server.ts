@@ -442,57 +442,6 @@ const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
  */
 const PROJECT_READS: ReadonlySet<RouteId> = new Set<RouteId>([...READABLE_READS, "GET /api/loops"]);
 
-/**
- * The route registry's answer for one request in a scope (#350), or `null`
- * when the chain should answer it: a row whose group falls through is still
- * served by the chain.
- */
-async function answerFromRegistry(world: RouteWorld<LocalContext>, scope: "global" | "project", request: Request, pathname: string, search: URLSearchParams): Promise<Response | null> {
-  const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
-  const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
-  // A path whose every row its group does not serve (the group's dependency is
-  // not configured) answers the generic 404, never the chain. A malformed
-  // segment is left to the chain, which answers it as it always has.
-  const servesNothing = (): boolean => {
-    try {
-      const rows = matchRoute(pathname, scope)?.rows ?? [];
-      return rows.length > 0 && rows.every(unserved);
-    } catch {
-      return false;
-    }
-  };
-  // Only a path a handler decides goes to the dispatcher: on a path still on
-  // the chain its 405, or a malformed segment's URIError, must never answer.
-  if (matchRoute(pathname, scope, handled) === null) return servesNothing() ? json({ error: "not found" }, 404) : null;
-  const dispatched = await dispatchRoute(world, {
-    method: request.method,
-    unscopedPath: pathname,
-    scope,
-    search,
-    context: { request },
-  });
-  if (dispatched.kind === "raw") return dispatched.response;
-  if (dispatched.kind !== "answer") return null;
-  return responseOf(dispatched, request.method);
-}
-
-/** A registry answer as the HTTP response the chain would have sent. */
-function responseOf({ status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>, method: string): Response {
-  // A 202 or 204 carries no body, and a stream is handed over as it is.
-  if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
-  if (typeof body === "string") return new Response(body, { status, headers });
-  // A write answers in the chain's readable format: the relay hands the
-  // remote page the local command's answer byte for byte, and its tests
-  // compare the two. Every read is compact, whatever its chain module wrote
-  // (the sleep, accounts, Connectors and Jav reads were indented there; the
-  // parsed answer is the same, #351).
-  const text = method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
-  return new Response(text, {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
-  });
-}
-
 type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usage" | "shell" | "assets" | "agents" | "registry" | "hosts"> & {
   adapter: RalphAdapter;
   /** The project, whose registry id is stamped on every lifecycle target. */
@@ -876,6 +825,10 @@ function createProjectHandler({
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
     });
   };
+  // Whether the table has a row for this method on a lineup path; a lineup
+  // path has no placeholder, so matching it decodes nothing and cannot throw.
+  const lineupRowFor = (method: string, pathname: string): boolean =>
+    matchRoute(pathname, "project")?.rows.some((entry) => entry.method === method) ?? false;
 
   // Whether the row this request reaches ends in a loop start. A malformed
   // segment is not gated: the chain answers it as it always has.
@@ -898,12 +851,13 @@ function createProjectHandler({
         const refused = await refuseUnlessReady(project, onboarding);
         if (refused !== null) return refused;
       }
+      // The whole `/api/lineup*` prefix is the editor's. A request the
+      // registry has no row for (an off-table sub-path, or a method its path
+      // does not serve) goes to the editor before the registry, so it answers
+      // its own 404 or 405 rather than the dispatcher's.
+      if (lineup !== undefined && isLineupPath(pathname) && !lineupRowFor(request.method, pathname)) return lineup(request);
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
-      // Today the whole `/api/lineup*` prefix is the editor's: an off-table
-      // sub-path has no table row, so no registry answer, and is still handed
-      // to the editor, which answers its own 404.
-      if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
       if (onboarding !== undefined && project !== undefined) {
         const routed = await handleSetupRoute(request, pathname, project, onboarding);
         if (routed !== null) return routed;
