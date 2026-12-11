@@ -13,8 +13,8 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { createIntakeAdapter, emptyIntake, emptyMetrics, INTAKE_CACHE_MS, narrowIntake, narrowMetrics, type IntakeAdapter } from "./intake-adapter";
-import { handleIntakeRoute } from "./intake-routes";
 import { createRecordingExecutor, type RecordingExecutor } from "./recording-executor";
+import { createHandler, type ProjectScope } from "./server";
 
 subprocessSuite("bun clerk-intake.ts");
 
@@ -204,14 +204,31 @@ describe("the local intake route", () => {
     tickets: async () => narrowIntake({ v: 1, available: false, reason: "x" }),
     metrics: async () => narrowMetrics({ v: 1, available: true }),
   };
-  const get = (path: string, method = "GET") => handleIntakeRoute(new Request(`http://127.0.0.1${path}`, { method }), path, fake);
+  const handlerFor = (intake: IntakeAdapter | undefined) => {
+    const scope: ProjectScope = {
+      project: { id: "acme", path: "/w/acme", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+      adapter: { read: async () => ({}) as never },
+      ...(intake === undefined ? {} : { intake }),
+    };
+    return createHandler({ projects: () => [scope], shell: "<html>shell</html>" });
+  };
+  const ask = (handler: (request: Request) => Promise<Response>, path: string, method = "GET") =>
+    handler(new Request(`http://127.0.0.1/api/p/acme${path}`, { method, headers: { "sec-fetch-site": "same-origin" } }));
 
   it("serves the tickets, the metrics and a local session by GET, and nothing else", async () => {
-    expect(await (await get("/api/intake"))!.json()).toMatchObject({ available: false, reason: "x" });
-    expect(await (await get("/api/intake/metrics"))!.json()).toMatchObject({ available: true });
-    expect(await (await get("/api/intake/session"))!.json()).toEqual({ access: "local" });
-    expect((await get("/api/intake", "POST"))!.status).toBe(405);
-    expect(await get("/api/intake/login", "POST")).toBeNull();
-    expect(await get("/api/jav")).toBeNull();
+    const handler = handlerFor(fake);
+    expect(await (await ask(handler, "/intake")).json()).toMatchObject({ available: false, reason: "x" });
+    expect(await (await ask(handler, "/intake/metrics")).json()).toMatchObject({ available: true });
+    expect(await (await ask(handler, "/intake/session")).json()).toEqual({ access: "local" });
+    expect((await ask(handler, "/intake", "POST")).status).toBe(405);
+  });
+
+  it("answers the generic 404 on every intake path of a project without an intake page", async () => {
+    const handler = handlerFor(undefined);
+    for (const path of ["/intake", "/intake/metrics", "/intake/session"]) {
+      const response = await ask(handler, path);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "not found" });
+    }
   });
 });

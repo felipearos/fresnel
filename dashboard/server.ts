@@ -100,12 +100,10 @@ import type { ConnectorsAdapter } from "./connectors-adapter";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
 import type { EvalsAdapter } from "./evals-adapter";
 import type { IntakeAdapter } from "./intake-adapter";
-import { handleIntakeRoute } from "./intake-routes";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import type { InterruptFactory, LifecycleFactory, LifecycleGroupDeps } from "./lifecycle-group";
 import type { Onboarding } from "./onboarding";
-import { handleHostSettingsRoute } from "./host-settings-routes";
 import { explainUnlessReady, handleProjectsRoute, handleSetupRoute, refuseUnlessReady } from "./onboarding-routes";
 import type { RecordsFactory } from "./records-group";
 import {
@@ -444,6 +442,57 @@ const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
  */
 const PROJECT_READS: ReadonlySet<RouteId> = new Set<RouteId>([...READABLE_READS, "GET /api/loops"]);
 
+/**
+ * The route registry's answer for one request in a scope (#350), or `null`
+ * when the chain should answer it: a row whose group falls through is still
+ * served by the chain.
+ */
+async function answerFromRegistry(world: RouteWorld<LocalContext>, scope: "global" | "project", request: Request, pathname: string, search: URLSearchParams): Promise<Response | null> {
+  const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
+  const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
+  // A path whose every row its group does not serve (the group's dependency is
+  // not configured) answers the generic 404, never the chain. A malformed
+  // segment is left to the chain, which answers it as it always has.
+  const servesNothing = (): boolean => {
+    try {
+      const rows = matchRoute(pathname, scope)?.rows ?? [];
+      return rows.length > 0 && rows.every(unserved);
+    } catch {
+      return false;
+    }
+  };
+  // Only a path a handler decides goes to the dispatcher: on a path still on
+  // the chain its 405, or a malformed segment's URIError, must never answer.
+  if (matchRoute(pathname, scope, handled) === null) return servesNothing() ? json({ error: "not found" }, 404) : null;
+  const dispatched = await dispatchRoute(world, {
+    method: request.method,
+    unscopedPath: pathname,
+    scope,
+    search,
+    context: { request },
+  });
+  if (dispatched.kind === "raw") return dispatched.response;
+  if (dispatched.kind !== "answer") return null;
+  return responseOf(dispatched, request.method);
+}
+
+/** A registry answer as the HTTP response the chain would have sent. */
+function responseOf({ status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>, method: string): Response {
+  // A 202 or 204 carries no body, and a stream is handed over as it is.
+  if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
+  if (typeof body === "string") return new Response(body, { status, headers });
+  // A write answers in the chain's readable format: the relay hands the
+  // remote page the local command's answer byte for byte, and its tests
+  // compare the two. Every read is compact, whatever its chain module wrote
+  // (the sleep, accounts, Connectors and Jav reads were indented there; the
+  // parsed answer is the same, #351).
+  const text = method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
+  return new Response(text, {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
 type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usage" | "shell" | "assets" | "agents" | "registry" | "hosts"> & {
   adapter: RalphAdapter;
   /** The project, whose registry id is stamped on every lifecycle target. */
@@ -753,6 +802,8 @@ function createProjectHandler({
           },
         }),
     ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
+    ...(intake === undefined ? {} : { intake }),
+    ...(lineup === undefined ? {} : { lineup }),
   });
   const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
@@ -838,7 +889,6 @@ function createProjectHandler({
 
   const handle = async (request: Request): Promise<Response> => {
     const { pathname, searchParams: search } = new URL(request.url);
-    if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
     try {
       // The readiness gate runs ahead of the registry and the chain: a row
       // marked `needsReadyProject` ends in a loop start (Unblock & resume
@@ -850,10 +900,10 @@ function createProjectHandler({
       }
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
-      if (intake !== undefined) {
-        const routed = await handleIntakeRoute(request, pathname, intake);
-        if (routed !== null) return routed;
-      }
+      // Today the whole `/api/lineup*` prefix is the editor's: an off-table
+      // sub-path has no table row, so no registry answer, and is still handed
+      // to the editor, which answers its own 404.
+      if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
       if (onboarding !== undefined && project !== undefined) {
         const routed = await handleSetupRoute(request, pathname, project, onboarding);
         if (routed !== null) return routed;
@@ -935,6 +985,9 @@ export function createHandler({
   hostSettingsEnv,
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
+  // The registry's top-level rows, built from the server's own dependencies
+  // alone: no project list reaches this world.
+  const hostWorld = localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv });
   const scopes =
     projects ??
     (() => {
@@ -1111,15 +1164,18 @@ export function createHandler({
     }
     const url = new URL(request.url);
     const { pathname } = url;
-    // The host's settings need no project: answered before the registry is
-    // read, so a malformed projects.json does not take them down with it.
-    if (hostSettingsEnv !== undefined) {
-      try {
-        const routed = await handleHostSettingsRoute(request, pathname, { env: hostSettingsEnv });
-        if (routed !== null) return routed;
-      } catch (error) {
-        return failure(error);
-      }
+    // The top-level rows the registry answers here are dispatched before the
+    // project registry is read. That is deliberate, and a property of this
+    // world rather than of statement order: `hostWorld` is built from the
+    // server's own dependencies alone, with no project list, so an unreadable
+    // or malformed projects.json takes down the project-scoped rows only,
+    // never the host settings. A top-level handler that needs the project
+    // list does not belong in this world.
+    try {
+      const routed = await answerFromRegistry(hostWorld, "global", request, pathname, url.searchParams);
+      if (routed !== null) return routed;
+    } catch (error) {
+      return failure(error);
     }
     let registered: readonly ProjectScope[];
     try {
