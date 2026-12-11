@@ -603,16 +603,16 @@ const ROWS = [
   // The operator's answer writes this host's `models.json`, like a save.
   answers<ModelUpdateResult>()(localOnly("project", "POST", "/api/lineup/updates/answer")),
   answers<JavSaveResult>()(localOnly("project", "POST", "/api/jav/save")),
-  // The project's sleep (project-sleep-routes.ts): read and set through the
+  // The project's sleep (project-sleep-group.ts): read and set through the
   // harness's CLI on this machine. Neither is collected nor relayed in this
   // first version, so the remote page offers no Sleep project.
   answers<ProjectSleepView>()(localOnly("project", "GET", "/api/sleep")),
   answers<ProjectSleepView>()(localOnly("project", "POST", "/api/sleep")),
-  // The host's Claude accounts (claude-accounts-routes.ts): the registry, the
+  // The host's Claude accounts (claude-accounts-group.ts): the registry, the
   // logins and the override live on this machine, so neither is relayed.
   answers<ClaudeAccountsView>()(localOnly("project", "GET", "/api/claude-accounts")),
   answers<ClaudeAccountsAnswer>()(localOnly("project", "POST", "/api/claude-accounts")),
-  // The project's Connectors (connectors-routes.ts, #159): read off this
+  // The project's Connectors (connectors-group.ts, #159): read off this
   // machine's credentials and sign-ins (gh, Doppler, the host's env files),
   // so it is neither in the snapshot nor relayed.
   answers<ConnectorsView>()(localOnly("project", "GET", "/api/connectors")),
@@ -625,7 +625,7 @@ const ROWS = [
   // A Connectors edit (#161) proposes the project's tracker or secrets manager
   // as a config PR with this machine's gh: the remote dashboard never relays it.
   answers<ProposeProjectResult>()(localOnly("project", "POST", "/api/settings/connector")),
-  // Filing a learning as a ticket (learnings-file-routes.ts) publishes from
+  // Filing a learning as a ticket (learnings-file-group.ts) publishes from
   // this machine's harness checkout and opens an issue with its `gh`: never
   // relayed, so the remote page offers no File ticket.
   answers<LearningFiledView>()(localOnly("project", "POST", "/api/learnings/file")),
@@ -638,7 +638,7 @@ const ROWS = [
   // patch is the project's code, so neither is collected nor relayed.
   answers<PullDetailView>()(localOnly("project", "GET", "/api/pull")),
   answers<PullDiffView>()(localOnly("project", "GET", "/api/pull/diff")),
-  // One ticket in full for its tab (ticket-detail-routes.ts), open or closed,
+  // One ticket in full for its tab (ticket-detail-group.ts), open or closed,
   // read through the project's tracker with this machine's credentials.
   answers<TicketDetailView>()(localOnly("project", "GET", "/api/ticket")),
   // The unblocker chat (chat-group.ts) runs claude sessions on the machine:

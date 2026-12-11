@@ -1691,7 +1691,7 @@ them, and refuses the writes.
   the backlog's newest PR for it, merged ones included, and any PR the
   tracker links), each opening as a PR tab. The census still supplies the
   open ticket's group, agent and why. The route is local-only, served by
-  `ticket-detail-routes.ts` over `ticket-detail-adapter.ts`, whose
+  `ticket-detail-group.ts` over `ticket-detail-adapter.ts`, whose
   `TICKET_DETAIL_SURFACE` is one read-only argv, `tracker/tracker.ts view
   --json` with the number appended, so it works on GitHub, Linear, Jira and
   local trackers alike.
@@ -3153,10 +3153,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Restart never resets, checks out, cleans or stashes. A dirty or mid-ticket
   checkout is reported in `checkout`, and it never sends a process signal.
 
-- `doctor-adapter.ts` and `doctor-routes.ts` — the Fix panel: one invocation of
+- `doctor-adapter.ts` and `doctor-group.ts` — the Fix panel: one invocation of
   the harness's `plugins/plugin-doctor.ts` for a loop's checkout, its answer narrowed
-  (an unreadable one is a `problem`, never a failed page), and the route that
-  validates the request and serializes it. The adapter owns its exec behind
+  (an unreadable one is a `problem`, never a failed page), and the registry
+  handler that validates the request and answers it (#351). The adapter owns its exec behind
   `guarded()` and exposes one `run`, so an executor that rejects is a failed
   view with a `problem`, not a 500. The plugin doctor holds each plugin's own
   verb allowlist; nothing on the page's side names one.
@@ -3466,7 +3466,17 @@ group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the control
-command (`control-group.ts`, #356) and the chat's eight rows: the chat
+command (`control-group.ts`, #356), seven small per-project features (#351)
+and the chat's eight rows. The seven are each a function of their one
+adapter: `ticket-detail-group.ts` (the ticket tab's read), `jav-group.ts`
+(the routing's read and save), `project-sleep-group.ts` (the project's sleep,
+read and set), `claude-accounts-group.ts` (the host's Claude accounts, read
+and changed), `connectors-group.ts` (the Connectors' read, test, save and
+remove), `learnings-file-group.ts` (filing a learning as a ticket) and
+`doctor-group.ts` (the plugin doctor, given the doctor factory and the
+dashboard read to resolve the loop). Each holds the request parser its
+module had, and decides `NOT_SERVED` for its rows when its dependency is not
+configured, so they answer the generic 404. The chat
 feature group, `chat-group.ts` (#365, #366), answers start, read, close,
 turn, events, mode, Stop & fix and the handback through handlers, and no
 chat row falls through. The handback ends in a start, so
