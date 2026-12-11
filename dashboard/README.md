@@ -55,7 +55,7 @@ host settings (`host-settings.ts`, behind `host-settings-routes.ts`) only
 (`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-routes.ts`, in the
 lifecycle shape) clones a new project and opens its setup PR. The agent
 paths (`agents-adapter.ts`, `agents.ts`, `agents-roster-group.ts`,
-`agents-routes.ts`) add and delete an agent's worktree and open the roster PR
+`settings-group.ts`) add and delete an agent's worktree and open the roster PR
 that follows, and unregister a project. They share the same extraction
 boundary: nothing
 above the adapters imports ralph TypeScript. The server binds `127.0.0.1`, is
@@ -3159,7 +3159,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Without the agents adapter every roster row falls through, as does a new
   agent's start without a lifecycle and the removal without a registry.
   `agents-roster-group.test.ts` asks the composed `createHandler` for them.
-- `agents-routes.ts` — the Settings routes: validate, call, serialize.
+- `settings-group.ts` — the Settings rows (`/api/settings*` and
+  `GET /api/reviewer`) as route registry handlers (#360): validate, call
+  `agents.ts`, `settings.ts`, the gate runner or the worktree cleanup, answer
+  the typed result; a `ControlRouteError` becomes a refusal. Without the
+  agents adapter every Settings row falls through, as do the gate rows
+  without a gate runner and the worktrees folder rows without a registry.
+  It also holds `AgentsFactory`, what `server.ts` is handed to build agent
+  dispatch per request. `gate-run-routes.test.ts` and
+  `settings-reads-routes.test.ts` ask the composed `createHandler` for them.
   `agents-http.test.ts` drives them and the roster rows over a real bare
   `origin` and a clone, with a `git` wrapper that records every argv and a
   fake `gh`.
@@ -3515,8 +3523,9 @@ dashboard's contracts, parser leaf and overview projection it may reach.
 The local server is one world of that registry (#350). `local-world.ts`
 builds its `RouteWorld` from feature groups, one module per feature beside
 that feature's adapter or route module (`pull-detail-group.ts`,
-`evals-group.ts`, `agents-roster-group.ts`, `jav-group.ts`, `projects-group.ts`,
-`remote-only-group.ts`, …), so each later migration edits its own file. A
+`evals-group.ts`, `agents-roster-group.ts`, `settings-group.ts`, `jav-group.ts`,
+`projects-group.ts`, `remote-only-group.ts`, …), so each later migration edits
+its own file. A
 group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
@@ -3524,7 +3533,8 @@ Every row is still on the chain except the PR tab's two reads, the Evals
 tab's reads and writes, the control command (`control-group.ts`, #356), the
 lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
 the project's reads (#354), the records and the projects' two top-level reads
-(#355), the chat's eight rows and the agents roster's rows. The evals feature group, `evals-group.ts` (#368),
+(#355), the chat's eight rows, the agents roster's rows and the Settings rows.
+The evals feature group, `evals-group.ts` (#368),
 answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
 `/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
@@ -3564,7 +3574,11 @@ feature group, `chat-group.ts` (#365, #366), answers start, read, close,
 turn, events, mode, Stop & fix and the handback through handlers, and no
 chat row falls through. The agents roster group, `agents-roster-group.ts`
 (#359), answers Add agent, Delete agent worktree, a new agent's Start and
-project removal. `createProjectHandler` asks the registry first, but only on
+project removal. The Settings group, `settings-group.ts` (#360), answers the
+Settings page's overview, prompts, suggestions, the Reviewer panel, gate
+runs, the worktrees folder and its check and cleanup, and the project and
+connector proposals; its reads are compact, as every registry read is outside
+`READABLE_READS`. `createProjectHandler` asks the registry first, but only on
 a path a handler decides, so a path still on the chain never sees the
 dispatcher's 405 or a decoding error; everything else falls back to the
 existing `handle*Route` chain. The readiness gate runs before the registry
@@ -3588,7 +3602,8 @@ missing decides one of two ways: the chat group (no `chats` given to
 project) decide `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
 group (no `pulls` for the project), the evals group (no `evals`), the
-control group (no controls) and the roster group (no `agents`) fall through,
+control group (no controls), the roster group and the Settings group (no
+`agents`) fall through,
 as the chain skipped those routes.
 `local-world.test.ts` pins that every row is decided by exactly one group,
 and its `@ts-expect-error` shows the real mapping fails to compile with a

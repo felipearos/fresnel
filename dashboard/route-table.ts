@@ -576,7 +576,7 @@ const ROWS = [
   answers<ReviewerView>()(localOnly("project", "GET", "/api/agents/reviewer")),
   answers<ProposeReviewerResult>()(localOnly("project", "POST", "/api/agents/reviewer")),
   // Running a gate executes its command on this host, in the project's
-  // checkout (agents-routes.ts SETTINGS_GATE_RUN_PATH), so neither starting
+  // checkout (settings-group.ts), so neither starting
   // a run nor reading it is relayed; only the gates list, inside the GET
   // /api/settings snapshot, is.
   answers<GateRunAnswer>()(localOnly("project", "GET", "/api/settings/gates/run")),
@@ -587,12 +587,12 @@ const ROWS = [
   // calls; only an operator who can edit (on this host) has a use for them.
   answers<SettingsSuggestionsView>()(localOnly("project", "GET", "/api/settings/suggestions")),
   // The worktrees folder writes this host's project registry, and a path only
-  // means something on this machine (agents-routes.ts SETTINGS_WORKTREES_PATH).
+  // means something on this machine (settings-group.ts).
   answers<SetWorktreesResult>()(localOnly("project", "POST", "/api/settings/worktrees")),
   // Checking a folder before the save judges a path on this machine, as the save does.
   answers<WorktreesFolderCheck>()(localOnly("project", "GET", "/api/settings/worktrees/check")),
   // Clean up worktrees removes git registrations on this host, for paths only
-  // this machine has (agents-routes.ts SETTINGS_WORKTREES_CLEANUP_PATH).
+  // this machine has (settings-group.ts).
   answers<CleanUpWorktreesResult>()(localOnly("project", "POST", "/api/settings/worktrees/cleanup")),
 
   answers<SetupValidation>()(localOnly("project", "POST", "/api/setup/validate")),
