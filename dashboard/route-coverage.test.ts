@@ -14,12 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import * as controlGroup from "./control-group";
 import * as lifecycleGroup from "./lifecycle-group";
-import * as onboardingRoutes from "./onboarding-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
 import * as routes from "./routes";
 import { createHandler, type ProjectScope } from "./server";
@@ -195,10 +193,8 @@ describe("every table row is answered by the local server", () => {
  * constant is a new candidate without anyone copying it here.
  */
 const MODULES = {
-  automationsRoutes,
   controlGroup,
   lifecycleGroup,
-  onboardingRoutes,
   routes,
 };
 
@@ -286,6 +282,23 @@ const CANDIDATES: readonly string[] = [
     "/api/intake",
     "/api/intake/metrics",
     "/api/intake/session",
+    // Answered by the route registry (onboarding-group.ts,
+    // automations-group.ts), not a route module, so no module constant names them.
+    "/api/projects",
+    "/api/projects/sources",
+    "/api/github/repos",
+    "/api/projects/pick-folder",
+    "/api/setup",
+    "/api/setup/defaults",
+    "/api/setup/validate",
+    "/api/setup/tracker/test",
+    "/api/setup/tracker/save",
+    "/api/setup/tracker/remove",
+    "/api/setup/secrets/test",
+    "/api/automations",
+    "/api/automations/remove",
+    "/api/automations/enabled",
+    "/api/automations/run",
   ]),
 ];
 

@@ -884,6 +884,11 @@ export interface RouteRefusal {
   error: string;
   /** Said beside `error` when the surface's refusals carry one, answered as `{ error, message }` (the chat's, and the control route's 4xx). */
   message?: string;
+  /**
+   * Fields said after `error` and `message`, answered as `{ error, message, ...extra }`: the onboarding
+   * refusals carry the clone target's `path` or a config's `problems` beside them. Absent, the body is unchanged.
+   */
+  extra?: Record<string, unknown>;
 }
 
 /**
@@ -972,7 +977,8 @@ export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispa
   const answer = await decision({ row: entry, params: match.params, loop, search: request.search, context: request.context });
   if ("raw" in answer) return { kind: "raw", response: answer.raw };
   if ("error" in answer) {
-    const body = answer.message === undefined ? { error: answer.error } : { error: answer.error, message: answer.message };
+    const said = answer.message === undefined ? { error: answer.error } : { error: answer.error, message: answer.message };
+    const body = answer.extra === undefined ? said : { ...said, ...answer.extra };
     return { kind: "answer", status: answer.status, headers: answer.headers ?? {}, body };
   }
   return { kind: "answer", status: answer.status ?? 200, headers: answer.headers ?? {}, body: answer.body };
