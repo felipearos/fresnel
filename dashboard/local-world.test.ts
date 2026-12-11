@@ -5,7 +5,7 @@ import type { EvalsAdapter } from "./evals-adapter";
 import { localWorld, type LocalWorldDeps } from "./local-world";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
-import { agentsGroup } from "./agents-group";
+import type { AgentsDeps } from "./agents";
 import { agentsRosterGroup } from "./agents-roster-group";
 import { automationsGroup } from "./automations-group";
 import { chatGroup, type ChatGroupDeps } from "./chat-group";
@@ -16,6 +16,7 @@ import { controlViewGroup, type ControlViewGroupDeps } from "./control-view-grou
 import { dashboardGroup, type DashboardGroupDeps } from "./dashboard-group";
 import { doctorGroup } from "./doctor-group";
 import { evalsGroup } from "./evals-group";
+import type { GateRunner } from "./gate-run";
 import { hostSettingsGroup } from "./host-settings-group";
 import { intakeGroup } from "./intake-group";
 import { javGroup } from "./jav-group";
@@ -28,6 +29,7 @@ import { projectSleepGroup } from "./project-sleep-group";
 import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
 import { recordsGroup, type RecordsGroupDeps } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
+import { settingsGroup } from "./settings-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import { ticketDetailGroup } from "./ticket-detail-group";
 import { usageGroup, type UsageGroupDeps } from "./usage-group";
@@ -202,7 +204,6 @@ const projects = {} as ProjectsGroupDeps;
 const GROUPS: Record<string, object> = {
   intakeGroup,
   onboardingGroup,
-  agentsGroup,
   lineupGroup,
   hostSettingsGroup,
   automationsGroup,
@@ -345,9 +346,30 @@ describe("the local world", () => {
       ...Object.keys(agentsRosterGroup(undefined, undefined)),
       ...Object.keys(recordsGroup(records)),
       ...Object.keys(projectsGroup(projects)),
+      ...Object.keys(settingsGroup(undefined)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());
+  });
+});
+
+describe("the Settings group (#360)", () => {
+  const agents = () => ({}) as AgentsDeps;
+  const GATE_ROWS = ["GET /api/settings/gates/run", "POST /api/settings/gates/run", "POST /api/settings/gates/stop"];
+  const FOLDER_ROWS = ["POST /api/settings/worktrees", "GET /api/settings/worktrees/check"];
+
+  it("falls every row through without the agents adapter", () => {
+    for (const decision of Object.values(settingsGroup(undefined))) expect(decision).toBe(FALL_THROUGH);
+  });
+
+  it("serves the gate rows only with a gate runner, and the worktrees folder rows only with a registry", () => {
+    const bare = settingsGroup({ agents });
+    for (const [id, decision] of Object.entries(bare)) {
+      if ([...GATE_ROWS, ...FOLDER_ROWS].includes(id)) expect(decision, id).toBe(FALL_THROUGH);
+      else expect(typeof decision, id).toBe("function");
+    }
+    const full = settingsGroup({ agents, gates: {} as GateRunner, registry: { setWorktrees: () => ({}), checkWorktrees: () => ({ problem: null, willCreate: false }) } });
+    for (const [id, decision] of Object.entries(full)) expect(typeof decision, id).toBe("function");
   });
 });
 

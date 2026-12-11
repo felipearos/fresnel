@@ -31,7 +31,10 @@
  *     worktree and a roster PR), Delete agent worktree, and a new agent's
  *     Start, which also gates `POST /api/start`; `GET /api/labels`, the
  *     labels the roster needs (read-only); and `POST
- *     /api/projects/remove`, which writes only the project registry.
+ *     /api/projects/remove`, which writes only the project registry;
+ *   - the Settings page under `/api/settings*` and `GET /api/reviewer` in
+ *     `settings-group.ts`: config PRs, gate runs, the worktrees folder and
+ *     its cleanup.
  *
  * `GET /api/loops/:name/output` is the one held-open response: the loop's
  * iteration log, redacted, as server-sent events (`iteration-output.ts`).
@@ -62,7 +65,7 @@
  */
 import { createRalphAdapter, RalphContractError, type RalphAdapter } from "./adapter";
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
-import { handleAgentRoute, type AgentsFactory } from "./agents-routes";
+import type { AgentsFactory } from "./settings-group";
 import { aggregateDashboard } from "./aggregate";
 import { buildShell, type Asset } from "./build";
 import { compressible, createAssetCompressionCache, leaveUncompressed, negotiate, withCompression, type AssetCompressionCache } from "./compression";
@@ -741,6 +744,13 @@ function createProjectHandler({
             ...(projectId === undefined ? {} : { project: projectId }),
             now: () => new Date(now().nowMs),
           },
+          settings: {
+            agents,
+            ...(projectId === undefined ? {} : { project: projectId }),
+            ...(project === undefined ? {} : { registered: { id: project.id, path: project.path, addedAt: project.addedAt } }),
+            ...(gates === undefined ? {} : { gates }),
+            ...(registry === undefined ? {} : { registry }),
+          },
         }),
     ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
   });
@@ -846,16 +856,6 @@ function createProjectHandler({
       }
       if (onboarding !== undefined && project !== undefined) {
         const routed = await handleSetupRoute(request, pathname, project, onboarding);
-        if (routed !== null) return routed;
-      }
-      if (agents !== undefined) {
-        const routed = await handleAgentRoute(request, pathname, {
-          agents,
-          ...(projectId === undefined ? {} : { project: projectId }),
-          ...(project === undefined ? {} : { registered: { id: project.id, path: project.path, addedAt: project.addedAt } }),
-          ...(gates === undefined ? {} : { gates }),
-          ...(registry === undefined ? {} : { registry }),
-        });
         if (routed !== null) return routed;
       }
       if (request.method !== "GET") {

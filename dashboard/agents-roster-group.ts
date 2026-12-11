@@ -12,7 +12,7 @@
  * Without the agents adapter every roster row falls through to the chain, as
  * does `POST /api/agents/start` without a lifecycle and the removal row
  * without a registry: the chain's tail then answers them as an unconfigured
- * server always has. The Settings rows stay in `agents-routes.ts`.
+ * server always has. The Settings rows are `settings-group.ts`'s.
  */
 import {
   LOOP_ROLES,

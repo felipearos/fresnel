@@ -91,10 +91,9 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354) holds the one
   // adapter or read it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-group", "./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
-  "agents-group.ts": ["./route-table"],
+  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
-  // agents adapter's dispatch, like `agents-routes.ts`, answered through the route table.
+  // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
   "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./lifecycle-group", "./route-table"],
   "automations-group.ts": ["./route-table"],
   "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
@@ -184,7 +183,6 @@ const ALLOWED: Record<string, string[]> = {
     "../loop/paths",
     "./adapter",
     "./agents",
-    "./agents-routes",
     "./aggregate",
     "./automations-adapter",
     "./automations-routes",
@@ -221,6 +219,7 @@ const ALLOWED: Record<string, string[]> = {
     "./reconcile",
     "./route-table",
     "./routes",
+    "./settings-group",
     "./snapshot-stream",
     "./usage",
     "./usage-group",
@@ -434,7 +433,9 @@ const ALLOWED: Record<string, string[]> = {
   "settings-suggestions.ts": ["node:fs", "node:path", "./agents", "./contracts"],
   // Clean up worktrees (#696): built over the agents adapter alone, like `settings.ts`.
   "worktree-cleanup.ts": ["./agents", "./agents-adapter", "./contracts"],
-  "agents-routes.ts": [
+  // The Settings rows (#360): decisions over the agents adapter's dispatch,
+  // answered through the route table, like `agents-roster-group.ts`.
+  "settings-group.ts": [
     "./command-requests",
     "./contracts",
     "./agents",
@@ -443,6 +444,7 @@ const ALLOWED: Record<string, string[]> = {
     "./settings-suggestions",
     "./gate-run",
     "./worktree-cleanup",
+    "./route-table",
   ],
   // The Settings page's Run (#690): it spawns the project's own gate command,
   // read from its config, and signals only the process group it spawned.
@@ -1186,7 +1188,7 @@ describe("the adapter's command surface is read-only", () => {
     expect(text.match(/rmSync\(/g)).toEqual(["rmSync(", "rmSync("]);
     expect(text).toContain("rmSync(dir, { recursive: true, force: true })");
     expect(text).toContain("rmSync(temp, { force: true })");
-    for (const file of ["agents.ts", "agents-routes.ts", "agents-roster-group.ts"]) {
+    for (const file of ["agents.ts", "settings-group.ts", "agents-roster-group.ts"]) {
       expect(source(file)).not.toMatch(/child_process|execFile|spawn|node:fs/);
     }
   });
@@ -2290,7 +2292,7 @@ describe("only adapters call an Executor (#640)", () => {
       "lifecycle-group.ts",
       "chat-group.ts",
       "doctor-group.ts",
-      "agents-routes.ts",
+      "settings-group.ts",
       "agents-roster-group.ts",
       "onboarding-routes.ts",
     ]) {
