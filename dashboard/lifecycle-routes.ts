@@ -8,7 +8,7 @@
  * shows as a warning before an operator confirms a restart.
  *
  * What lives here is the HTTP contract and nothing else, in the same shape as
- * `control-routes.ts`:
+ * `control-group.ts`:
  *
  *   - every request names its loop; a request that does not is a 400;
  *   - `restart` must carry `"confirm": true`. The server enforces it, so a
@@ -48,7 +48,7 @@ import type {
   StartResult,
   StopNowResult,
 } from "./contracts";
-import { targetFor, type ControlTarget } from "./control-routes";
+import { targetFor, type ControlTarget } from "./control-group";
 import { stopNow, type InterruptDeps } from "./interrupt";
 import { readCheckout, restartToApply, resumeWork, start, type LifecycleDeps } from "./lifecycle";
 

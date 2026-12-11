@@ -7,7 +7,7 @@
  * loopback only. The observation routes are `GET`; the write surfaces are
  * mounted handlers, each reached only when its factory is supplied:
  *
- *   - `POST /api/control` in `control-routes.ts`, a thin adapter over dispatch;
+ *   - `POST /api/control` in `control-group.ts`, a registry handler over dispatch;
  *   - `POST /api/start`, `POST /api/restart`, `POST /api/resume-work` and
  *     `POST /api/stop-now` in `lifecycle-routes.ts`, a thin adapter over
  *     lifecycle dispatch and Stop now (`interrupt.ts`);
@@ -87,7 +87,7 @@ import { createProcessExecutor, type ControlStatusRead } from "./control-adapter
 import type { ChatSessions } from "./chat";
 import { composeServer, processFactories } from "./compose";
 import { HANDBACK_PATH, handleChatRoute, type HandbackFactory } from "./chat-routes";
-import { handleControlRoute, type ControlsFactory } from "./control-routes";
+import type { ControlsFactory } from "./control-group";
 import { composeControlView, composeControlViews } from "./control-view";
 import { handleDoctorRoute, type DoctorFactory } from "./doctor-routes";
 import { createGateRunner, type GateRunner } from "./gate-run";
@@ -636,6 +636,7 @@ function createProjectHandler({
             now: () => new Date(now().nowMs),
           },
         }),
+    ...(controls === undefined ? {} : { control: { controls, dashboard, now: () => new Date(now().nowMs) } }),
   });
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
   const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
@@ -666,7 +667,11 @@ function createProjectHandler({
     // A 202 or 204 carries no body, and a stream is handed over as it is.
     if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
     if (typeof body === "string") return new Response(body, { status, headers });
-    return new Response(JSON.stringify(body), {
+    // A write answers in the chain's readable format: the relay hands the
+    // remote page the local command's answer byte for byte, and its tests
+    // compare the two. The reads keep the compact form they had on the chain.
+    const text = request.method === "GET" ? JSON.stringify(body) : JSON.stringify(body, null, 2);
+    return new Response(text, {
       status,
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
     });
@@ -708,14 +713,6 @@ function createProjectHandler({
       }
       if (evals !== undefined) {
         const routed = await handleEvalsRoute(request, pathname, evals);
-        if (routed !== null) return routed;
-      }
-      if (controls !== undefined) {
-        const routed = await handleControlRoute(request, pathname, {
-          controls,
-          dashboard,
-          now: () => new Date(now().nowMs),
-        });
         if (routed !== null) return routed;
       }
       if (onboarding !== undefined && project !== undefined) {

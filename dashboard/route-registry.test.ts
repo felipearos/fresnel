@@ -131,6 +131,19 @@ describe("dispatchRoute", () => {
       body: { error: "gh failed" },
     });
   });
+
+  it("answers a refusal that carries a message as `{ error, message }`", async () => {
+    const world: RouteWorld<{ who: string }> = {
+      ...worldOf(NOT_SERVED),
+      "POST /api/control": async () => ({ status: 404, error: "UnknownLoop", message: "no loop 'ghost' in the roster" }),
+    };
+    expect(await dispatchRoute(world, request("POST", "/api/control"))).toEqual({
+      kind: "answer",
+      status: 404,
+      headers: {},
+      body: { error: "UnknownLoop", message: "no loop 'ghost' in the roster" },
+    });
+  });
 });
 
 describe("RouteWorld at compile time", () => {

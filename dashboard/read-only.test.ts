@@ -93,10 +93,12 @@ const ALLOWED: Record<string, string[]> = {
   "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-group", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-group", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   "automations-group.ts": ["./route-table"],
-  "chat-group.ts": ["./chat", "./chat-routes", "./command-requests", "./control-routes", "./route-table"],
+  "chat-group.ts": ["./chat", "./chat-routes", "./command-requests", "./control-group", "./route-table"],
   "claude-accounts-group.ts": ["./route-table"],
   "connectors-group.ts": ["./route-table"],
-  "control-group.ts": ["./route-table"],
+  // The control command's registry handler (#356): request validation over
+  // dispatch, nothing more; `./local-world` for its context type alone.
+  "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./dispatch", "./local-world", "./route-table"],
   "doctor-group.ts": ["./route-table"],
   "evals-group.ts": ["./route-table"],
   "host-settings-group.ts": ["./route-table"],
@@ -181,7 +183,7 @@ const ALLOWED: Record<string, string[]> = {
     "./config",
     "./contracts",
     "./control-adapter",
-    "./control-routes",
+    "./control-group",
     "./control-view",
     "./doctor-routes",
     "./evals-adapter",
@@ -234,7 +236,7 @@ const ALLOWED: Record<string, string[]> = {
     "./config",
     "./connector-chat-adapter",
     "./control-adapter",
-    "./control-routes",
+    "./control-group",
     "./control-view",
     "./doctor-adapter",
     "./doctor-routes",
@@ -324,7 +326,7 @@ const ALLOWED: Record<string, string[]> = {
     "./chat-handback",
     "./chat-handback-adapter",
     "./chat-seed",
-    "./control-routes",
+    "./control-group",
   ],
   // Create with agent (#167): the seed is pure text and imports nothing; the
   // adapter makes the chat's harness clone and reads the lineup, through
@@ -347,12 +349,10 @@ const ALLOWED: Record<string, string[]> = {
   // The control view reads the record through the control adapter and builds
   // nothing itself: no subprocess, no filesystem, no ralph module.
   "control-view.ts": ["./aggregate", "./contracts", "./control-adapter"],
-  // The HTTP write route: request validation over dispatch, nothing more.
-  "control-routes.ts": ["./command-requests", "./contracts", "./control-adapter", "./dispatch"],
   // The plugin doctor: one harness script run for a loop's checkout, and its
   // route. Neither reaches a plugin but through that script.
   "doctor-adapter.ts": ["node:path", "./adapter", "./contracts", "./control-adapter"],
-  "doctor-routes.ts": ["./command-requests", "./contracts", "./control-routes", "./doctor-adapter"],
+  "doctor-routes.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter"],
   // Jav: reaches `models/jav.ts` by CLI only, and its route is a thin shell over that.
   "jav-adapter.ts": ["node:path", "./cli-read", "./contracts", "./executor"],
   "jav-routes.ts": ["./jav-adapter"],
@@ -394,7 +394,7 @@ const ALLOWED: Record<string, string[]> = {
   "evals-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "evals-routes.ts": ["./command-requests", "./contracts", "./evals-adapter"],
   // The start/restart routes: request validation over lifecycle dispatch.
-  "lifecycle-routes.ts": ["./command-requests", "./contracts", "./control-routes", "./interrupt", "./lifecycle"],
+  "lifecycle-routes.ts": ["./command-requests", "./contracts", "./control-group", "./interrupt", "./lifecycle"],
   // Stop now: the sequence over an injected adapter, and the one module that
   // may signal a process. Neither reaches a ralph module by import.
   "interrupt.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter", "./interrupt-adapter"],
@@ -406,7 +406,7 @@ const ALLOWED: Record<string, string[]> = {
   "alert-filter.ts": ["./contracts"],
   "records.ts": ["./alert-filter", "./contracts"],
   "records-adapter.ts": ["node:fs", "node:path", "./records"],
-  "records-routes.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-routes", "./records-adapter", "./records"],
+  "records-routes.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./records-adapter", "./records"],
   // The loop reconciler (#346): it restarts a loop whose supervisor died
   // without an ending, through the very modules the Start button uses —
   // `./agents`'s gate into `./lifecycle`'s start — and reads the bound back
@@ -1855,7 +1855,7 @@ describe("the control surface is the documented one", () => {
   });
 
   it("never signals a process", () => {
-    for (const file of ["control-adapter.ts", "executor.ts", "dispatch.ts", "control-routes.ts", "lifecycle-routes.ts", "doctor-adapter.ts", "doctor-routes.ts", "server.ts"]) {
+    for (const file of ["control-adapter.ts", "executor.ts", "dispatch.ts", "control-group.ts", "lifecycle-routes.ts", "doctor-adapter.ts", "doctor-routes.ts", "server.ts"]) {
       const text = source(file);
       for (const dangerous of ["process.kill", "SIGTERM", "SIGKILL", "SIGINT", "worker-stop", "pkill"]) {
         expect(text, file).not.toContain(dangerous);
@@ -1997,7 +1997,7 @@ describe("Stop & fix sends the ordinary soft stop and nothing else", () => {
 
 describe("the control route stays thin", () => {
   it("names no CLI, flag or environment variable, and sends only through dispatch", () => {
-    const text = source("control-routes.ts");
+    const text = source("control-group.ts");
     for (const literal of ["loop/controls.ts", "orchestration", "--payload", "--run", "RALPH_", "process.env"]) {
       expect(text).not.toContain(literal);
     }
@@ -2303,7 +2303,7 @@ describe("only adapters call an Executor (#640)", () => {
       "chat-handback.ts",
       "chat-fix.ts",
       "onboarding.ts",
-      "control-routes.ts",
+      "control-group.ts",
       "lifecycle-routes.ts",
       "chat-routes.ts",
       "chat-group.ts",

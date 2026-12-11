@@ -24,7 +24,7 @@ import {
   stopReasonOf,
   type ChatRouteOptions,
 } from "./chat-routes";
-import { targetFor } from "./control-routes";
+import { targetFor } from "./control-group";
 import { FALL_THROUGH, NOT_SERVED, type RouteRefusal, type RouteWorld } from "./route-table";
 
 /** What a chat handler is called with: the request, for its body and its abort signal. */
