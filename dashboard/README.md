@@ -2519,9 +2519,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   triager turns untriaged issues into ready tickets by itself. The choice
   between a live triage write and dropping that story is the operator's, and
   #150 (ready for a person) holds it.
-  The pages no simulation drives are
-  answered by `demo/pages.ts` from fixed facts beside the clock, built from
-  a `DemoPageContext` (`demo/page-context.ts`: the project's id, repository,
+  The world's reads (the dashboard and its derived views, the controls, a
+  loop's control, checkout, history and alerts, the roster, setup and
+  panels, projects and their health, Add project's sources, automations) are
+  handlers typed by their rows in `demo/world-reads.ts`; the lineup read and
+  the chat stay the router's own, since they share state with their writes.
+  The pages no simulation drives are answered by `demo/pages.ts`'s
+  `DEMO_PAGE_READS`, handlers typed by their rows, from fixed facts beside
+  the clock, built from a `DemoPageContext` (`demo/page-context.ts`: the
+  project's id, repository,
   tracker and roster, and the request's instant): usage, the model updates
   and Jav (`demo/models-pages.ts`); settings, the
   prompts, suggestions, the latest gate run, the worktrees-folder check,
@@ -2540,10 +2546,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   is refused with `501 NotInDemo`, whose `message` is that row's own reason,
   the sentence the visitor reads. `demo/decisions.ts`'s `DEMO_DECISIONS`
   gives every route-table row one decision: a refusal with the visitor's
-  reason, or still answered by the router until a handler replaces it (the
-  router dispatches no handler yet, and `parity.test.ts` fails on one until
-  it does). A row missing from it fails to compile, and the router reads it
-  to answer or refuse; `demo/refusals.ts` is the refused rows' reasons read
+  reason, a handler typed by the row (`demo/world-reads.ts` and
+  `demo/pages.ts`, each a map that `satisfies DemoHandlers`, called with a
+  `DemoContext` the router fills), or still answered by the router until a
+  handler replaces it (the writes, the lineup read and the chat). A row
+  missing from it fails to compile, and the router reads it to dispatch,
+  answer or refuse; `demo/refusals.ts` is the refused rows' reasons read
   off it as a table keyed `"<METHOD> <path>"`. `index.html` loads
   `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
   goes to one router, replaces `EventSource` with one that is closed at once
