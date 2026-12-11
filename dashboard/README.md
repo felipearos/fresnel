@@ -3440,10 +3440,13 @@ rows that answer no body), and `dispatchRoute`,
 which answers one request from a `RouteWorld` (a handler, `NOT_SERVED` or
 `FALL_THROUGH` for every identity): matching, segment decoding, loop
 resolution, the 405 with its `allow` header in table order, unserved rows
-dropped before any segment is decoded, and a fall-through the caller tells
-apart from an answer. Its `@ts-expect-error` lines are the compile-time
-fixture: a world missing a row, or a handler answering the wrong body, does
-not typecheck.
+dropped before any segment is decoded, a fall-through the caller tells
+apart from an answer, and a raw answer (`RouteRaw`, `{ raw: Response }`)
+handed back as it is, for a row whose answer is not a JSON body (a stream,
+a stored gzip snapshot). The brand also carries each row's policy kind, so
+`RouteIdOfKind<"remote-only">` is exactly the remote-only rows. Its
+`@ts-expect-error` lines are the compile-time fixture: a world missing a row,
+or a handler answering the wrong body, does not typecheck.
 
 A row's response type is the one statement of what a path answers (#299).
 Every row names it with `answers<T>()`, the type the local server serialises
@@ -3476,9 +3479,9 @@ first, but only on a path a handler decides, so a path still on the chain
 never sees the dispatcher's 405 or a decoding error; everything else falls
 back to the existing `handle*Route` chain. A handler receives the request
 through the local world's context (`{ request }`), for its body and its
-abort signal, and answers its row's body type or a refusal (`{ status,
-error, message? }`) sent as a JSON `{ error }`, or `{ error, message }` when
-it carries a message. A write's answer is indented, as the chain's `json()`
+abort signal, and answers its row's body type, a raw `Response` handed
+back as it is, or a refusal (`{ status, error, message? }`) sent as a
+JSON `{ error }`, or `{ error, message }` when it carries a message. A write's answer is indented, as the chain's `json()`
 writes it, since the relay hands the remote page the local command's answer
 byte for byte; a read's stays compact. A group whose own dependency is
 missing decides one of two ways: the chat group (no `chats` given to
@@ -3491,3 +3494,14 @@ the real mapping fails to compile with a row missing;
 `pull-detail-group.test.ts` asks the composed `createHandler` for both PR
 reads, and `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
 chat through it.
+
+The remote dashboard's hosted function (`remote/handler.ts`) is a registry
+adapter too (#300). Its world decides every row from the row's policy: a
+snapshot is read from the store, a derived row projected, a command relayed,
+a local-only row a 403, the output withheld and the stream unavailable. The
+hosted-only rows are answered from a mapping keyed by
+`RouteIdOfKind<"remote-only">`, so a new one without a handler fails to
+compile. The intake surface and the unconfigured
+function decide their few rows and `NOT_SERVED` for the rest, so the
+dispatcher drops the others before decoding. Their answers are raw
+(`{ raw: Response }`).

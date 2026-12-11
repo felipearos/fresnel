@@ -8,6 +8,7 @@ import {
   routeIdOf,
   type NotJson,
   type RouteId,
+  type RouteIdOfKind,
   type RouteResponse,
   type RouteWorld,
 } from "./route-table";
@@ -42,9 +43,39 @@ describe("route registry identities", () => {
     const stream: RouteResponse<"GET /api/stream"> = {} as NotJson;
     expect([known, unknown, named, command, overview, stream]).toHaveLength(6);
   });
+
+  it("types RouteIdOfKind as exactly the rows of that policy kind", () => {
+    // A Record literal must name every key and no other: a row added to or
+    // dropped from the kind is a compile error here.
+    const remoteOnly: Record<RouteIdOfKind<"remote-only">, true> = {
+      "GET /api/bridge": true,
+      "GET /api/versions": true,
+      "GET /api/intake/metrics": true,
+      "GET /api/intake/session": true,
+      "POST /api/intake/login": true,
+      "POST /api/intake/logout": true,
+      "GET /api/commands/<id>": true,
+    };
+    // @ts-expect-error -- the dashboard read is a snapshot row, not remote-only
+    const notRemoteOnly: RouteIdOfKind<"remote-only"> = "GET /api/dashboard";
+    expect(Object.keys(remoteOnly)).toHaveLength(7);
+    expect(notRemoteOnly).toBe("GET /api/dashboard");
+  });
 });
 
 describe("dispatchRoute", () => {
+  it("hands a handler's raw Response back as it is", async () => {
+    const response = new Response("raw body", { status: 203 });
+    const world: RouteWorld<{ who: string }> = {
+      ...worldOf(FALL_THROUGH),
+      "GET /api/stream": () => ({ raw: response }),
+    };
+    const result = await dispatchRoute(world, request("GET", "/api/stream"));
+    expect(result.kind).toBe("raw");
+    if (result.kind !== "raw") throw new Error("expected raw");
+    expect(result.response).toBe(response);
+  });
+
   it("decodes segments and resolves the loop from the path", async () => {
     const world: RouteWorld<{ who: string }> = {
       ...worldOf(FALL_THROUGH),
