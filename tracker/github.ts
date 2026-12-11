@@ -77,7 +77,7 @@ export function classifyDependencyFailure(
 }
 
 /** The open-issue census bound; also `gh issue list --limit` before it went to GraphQL. */
-const OPEN_ISSUE_CENSUS_LIMIT = 500;
+export const OPEN_ISSUE_CENSUS_LIMIT = 500;
 const GRAPHQL_PAGE = 100;
 /**
  * How much of each thread the census carries. The triager reads comments for
@@ -105,6 +105,10 @@ const COMMENT_TAIL = 20;
  * Ordered newest first, like `gh issue list`. A ticket with more blockers than
  * one page carries is left out of `natives`, and `readFrontierInputs` reads it
  * the old way rather than trusting a truncated list.
+ *
+ * `truncated` says the read stopped at `OPEN_ISSUE_CENSUS_LIMIT` with open
+ * issues still unread. Newest first means those are the OLDEST, and an old
+ * open blocker missing from the census would otherwise read as no blocker.
  */
 export const OPEN_ISSUES_QUERY = `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -137,9 +141,10 @@ interface GraphQlIssue {
 export async function readOpenIssuesWithBlockers(
   io: { gh(args: string[]): Promise<string> },
   repo?: string,
-): Promise<{ raw: GithubRawIssue[]; natives: Map<number, GithubBlocker[]> }> {
+): Promise<{ raw: GithubRawIssue[]; natives: Map<number, GithubBlocker[]>; truncated: boolean }> {
   const raw: GithubRawIssue[] = [];
   const natives = new Map<number, GithubBlocker[]>();
+  let truncated = false;
   // Without a repo, gh fills the placeholders from the checkout it runs in.
   const [owner, name] = repo === undefined ? ["{owner}", "{repo}"] : repo.split("/");
   let after: string | null = null;
@@ -158,7 +163,11 @@ export async function readOpenIssuesWithBlockers(
     const issues = page.data?.repository?.issues;
     if (issues === undefined) throw new Error("the open-issue census returned no issues connection");
     for (const node of issues.nodes) {
-      if (raw.length >= OPEN_ISSUE_CENSUS_LIMIT) break;
+      if (raw.length >= OPEN_ISSUE_CENSUS_LIMIT) {
+        // Nodes left on this page: the bound cut the census.
+        truncated = true;
+        break;
+      }
       raw.push({
         number: node.number,
         title: node.title,
@@ -178,10 +187,16 @@ export async function readOpenIssuesWithBlockers(
         );
       }
     }
+    // Exactly at the bound with another page waiting: cut, even though this
+    // page fit. Exactly at the bound with nothing more is a whole census.
+    if (raw.length >= OPEN_ISSUE_CENSUS_LIMIT && issues.pageInfo.hasNextPage) {
+      truncated = true;
+      break;
+    }
     if (!issues.pageInfo.hasNextPage || issues.pageInfo.endCursor === null) break;
     after = issues.pageInfo.endCursor;
   }
-  return { raw, natives };
+  return { raw, natives, truncated };
 }
 
 /** The closed-issue census bound: past it the oldest children fall out, and the frontier reports that. */
