@@ -598,8 +598,10 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
 
     async blocked(number, stuckLabel, claimLabel) {
       const labels = await labelsOf(number);
-      await removeLabels(number, [claimLabel], labels);
+      // Stuck label first, claim second (#279): writes are not retried, so a
+      // failed second write must leave the ticket fenced, never with neither.
       await addLabels(number, [stuckLabel]);
+      await removeLabels(number, [claimLabel], labels);
       return none;
     },
 

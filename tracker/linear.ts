@@ -425,15 +425,16 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
   };
 
   /**
-   * Removes the claim labels `drop` picks from those the issue carries, then
-   * adds `label`. `done` drops every `-wip`; handoff and blocked only the
-   * caller's own (#274).
+   * Adds `label`, then removes the claim labels `drop` picks from those the
+   * issue carries. `done` drops every `-wip`; handoff and blocked only the
+   * caller's own (#274). Add first (#279): writes are not retried, so a failed
+   * second write leaves both labels (still fenced), never neither.
    */
   const swapWip = async (number: number, label: string, drop: (carried: string[]) => string[]): Promise<void> => {
     const issue = await node(number);
     const removed = drop(issue.labels.nodes.map((carried) => carried.name));
+    await addLabels(number, [label], issue);
     await removeLabels(number, removed);
-    await addLabels(number, [label], { ...issue, labels: { nodes: issue.labels.nodes.filter((carried) => !removed.includes(carried.name)) } });
   };
 
   return {
