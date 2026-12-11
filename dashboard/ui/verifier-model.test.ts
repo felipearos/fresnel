@@ -11,8 +11,10 @@ import {
   saveNotice,
   switchRules,
   verifierChangedCount,
+  verifierFields,
   verifierPresetOf,
   verifierPresetSummary,
+  verifierSwitchSettle,
   VERIFIER_PRESETS,
   type VerifierForm,
 } from "./verifier-model";
@@ -181,5 +183,48 @@ describe("verifierChangedCount", () => {
     expect(verifierChangedCount(edit({ checkIns: "1,6,24", windowHours: "24.0" }), DEFAULT_FORM)).toBe(0);
     expect(verifierChangedCount(edit({ enabled: false }), DEFAULT_FORM)).toBe(0);
     expect(verifierChangedCount(applyVerifierPreset(edit({ mode: "act" }), "strict"), DEFAULT_FORM)).toBe(4);
+  });
+});
+
+// The fields the form draft session (#329) is handed; the session's own rules are `form-draft-session.test.ts`'s.
+describe("verifierFields", () => {
+  const view = { baseBranch: "main", rostered: true, configured: true, rules: { mode: "act" as const }, pending: null, configChanges: "commit" as const };
+
+  it("reads the view's rules into the session's form", () => {
+    expect(verifierFields.fromView(view)).toEqual(edit({ mode: "act" }));
+    expect(verifierFields.fromView({ ...view, rules: null })).toEqual(DEFAULT_FORM);
+  });
+
+  it("counts changed rules, never the switch, and follows the switch", () => {
+    expect(verifierFields.changedCount(edit({ enabled: false }), DEFAULT_FORM)).toBe(0);
+    expect(verifierFields.changedCount(edit({ mode: "act", windowHours: "6" }), DEFAULT_FORM)).toBe(2);
+    expect(verifierFields.follows).toBe("enabled");
+  });
+
+  it("builds no body for a form with problems, and says why in the sheet's words", () => {
+    expect(verifierFields.body(revert({ minEvents: "0" }))).toBeNull();
+    expect(verifierFields.body(DEFAULT_FORM)).toEqual({ rules: rulesFromForm(DEFAULT_FORM) });
+    expect(verifierFields.problems(edit({ mode: "loud" }))).toEqual(formProblems(edit({ mode: "loud" })));
+    expect(verifierFields.notSaved(edit({ mode: "loud" }))).toEqual({
+      tone: "bad",
+      text: "Not saved: 'verifier.mode' must be 'observe', 'report' or 'act'; got \"loud\"",
+    });
+  });
+
+  it("reads only an answer that carries an outcome", () => {
+    for (const value of [null, undefined, "", 0, {}, { outcome: undefined }, { why: "x" }]) expect(verifierFields.answer(value)).toBeNull();
+    const refused = { outcome: "refused", why: "no" };
+    expect(verifierFields.answer(refused)).toBe(refused);
+  });
+
+  it("lands every answer but a refusal, the switch in its own words", () => {
+    const committed = { outcome: "committed" as const, commit: { branch: "main", sha: "abcdef1234", subject: "s" } };
+    expect(verifierFields.settle({ outcome: "refused", why: "no" }).landed).toBe(false);
+    expect(verifierFields.settle(committed)).toEqual({ landed: true, notice: saveNotice(committed) });
+    expect(verifierSwitchSettle(false)({ outcome: "refused", why: "no" }).landed).toBe(false);
+    expect(verifierSwitchSettle(false)(committed)).toEqual({
+      landed: true,
+      notice: { tone: "good", text: "Switched off on main (abcdef1). The verifier stops on its next poll." },
+    });
   });
 });
