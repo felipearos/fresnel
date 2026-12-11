@@ -54,9 +54,10 @@ host settings (`host-settings.ts`, behind `host-settings-routes.ts`) only
 `host-settings.json` beside it, by temp file and rename. Onboarding
 (`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-routes.ts`, in the
 lifecycle shape) clones a new project and opens its setup PR. The agent
-paths (`agents-adapter.ts`, `agents.ts`, `agents-roster-group.ts`,
-`settings-group.ts`) add and delete an agent's worktree and open the roster PR
-that follows, and unregister a project. They share the same extraction
+paths (`agents-adapter.ts`, `agents.ts`, `agents-roster-group.ts`) add and
+delete an agent's worktree and open the roster PR that follows, and unregister
+a project; the Settings rows (`settings-group.ts`) propose config PRs, run the
+config's gates, and set and clean up the worktrees folder. They share the same extraction
 boundary: nothing
 above the adapters imports ralph TypeScript. The server binds `127.0.0.1`, is
 never deployed, and has no imports from `src/`. It answers only to loopback,
