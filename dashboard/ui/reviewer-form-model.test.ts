@@ -6,6 +6,8 @@ import {
   formFromView,
   formProblems,
   reviewerChangedCount,
+  reviewerFields,
+  reviewerSwitchSettle,
   rulesFromForm,
   saveNotice,
   switchRules,
@@ -41,5 +43,37 @@ describe("the reviewer form", () => {
   it("names the reviewer after a save", () => {
     const notice = saveNotice({ outcome: "committed", commit: { branch: "main", sha: "abcdef1234", subject: "s" } });
     expect(notice).toEqual({ tone: "good", text: "Saved to main (abcdef1). The reviewer picks it up on its next poll." });
+  });
+
+  it("reads the view's rules into the session's form", () => {
+    const view = { baseBranch: "main", rostered: true, configured: true, rules: { mode: "comment" as const }, pending: null, configChanges: "commit" as const };
+    expect(reviewerFields.fromView(view)).toEqual(edit({ mode: "comment" }));
+    expect(reviewerFields.fromView({ ...view, rules: null })).toEqual(DEFAULT_FORM);
+  });
+
+  it("builds no body for a form with problems, and says why in the sheet's words", () => {
+    expect(reviewerFields.body(edit({ maxPerDay: "0" }))).toBeNull();
+    expect(reviewerFields.body(DEFAULT_FORM)).toEqual({ rules: { enabled: true, mode: "observe", settleMinutes: 5, maxPerDay: 40 } });
+    expect(reviewerFields.notSaved(edit({ settleMinutes: "x" }))).toEqual({
+      tone: "bad",
+      text: "Not saved: 'reviewer.settleMinutes' must be a whole number of at least 0; got \"x\"",
+    });
+  });
+
+  it("reads only an answer that carries an outcome", () => {
+    for (const value of [null, undefined, "", 0, {}, { outcome: undefined }, { why: "x" }]) expect(reviewerFields.answer(value)).toBeNull();
+    const refused = { outcome: "refused", why: "no" };
+    expect(reviewerFields.answer(refused)).toBe(refused);
+  });
+
+  it("lands every answer but a refusal", () => {
+    const committed = { outcome: "committed" as const, commit: { branch: "main", sha: "abcdef1234", subject: "s" } };
+    expect(reviewerFields.settle({ outcome: "refused", why: "no" }).landed).toBe(false);
+    expect(reviewerFields.settle(committed)).toEqual({ landed: true, notice: saveNotice(committed) });
+    expect(reviewerSwitchSettle(false)({ outcome: "refused", why: "no" }).landed).toBe(false);
+    expect(reviewerSwitchSettle(false)(committed)).toEqual({
+      landed: true,
+      notice: { tone: "good", text: "Switched off on main (abcdef1). The reviewer stops on its next poll." },
+    });
   });
 });
