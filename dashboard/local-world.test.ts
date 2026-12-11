@@ -34,9 +34,9 @@ const CHAT_ROWS: readonly RouteId[] = [
   "POST /api/chat/<id>/turn",
   "GET /api/chat/<id>/events",
   "POST /api/chat/<id>/mode",
+  "POST /api/chat/<id>/stop-and-fix",
+  "POST /api/chat/<id>/handback",
 ];
-/** The chat's rows still on the chain, configured or not. */
-const CHAT_CHAIN_ROWS: readonly RouteId[] = ["POST /api/chat/<id>/stop-and-fix", "POST /api/chat/<id>/handback"];
 const CONTROL_ROWS: readonly RouteId[] = ["POST /api/control"];
 
 const pulls: PullDetailAdapter = {
@@ -87,13 +87,12 @@ describe("the local world", () => {
     }
   });
 
-  it("falls through on every row but the PR and chat rows; bare, the chat's six are not served and the PR rows fall through", () => {
+  it("falls through on every row but the PR and chat rows; bare, the chat's rows are not served and the PR rows fall through", () => {
     const bare = localWorld({});
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       expect(bare[id], id).toBe(CHAT_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
-    for (const id of CHAT_CHAIN_ROWS) expect(bare[id], id).toBe(FALL_THROUGH);
   });
 
   it("makes the PR rows handlers once an adapter is given, and nothing else", () => {
@@ -116,19 +115,18 @@ describe("the local world", () => {
     for (const id of [...PULL_ROWS, ...CHAT_ROWS, ...CONTROL_ROWS]) expect(typeof all[id], id).toBe("function");
   });
 
-  it("makes the chat's six rows handlers once the chat is given, and leaves Stop & fix and the handback on the chain", () => {
+  it("makes every chat row a handler once the chat is given, and leaves none on the chain", () => {
     const served = localWorld({ chat });
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe(FALL_THROUGH);
     }
-    for (const id of CHAT_CHAIN_ROWS) expect(served[id], id).toBe(FALL_THROUGH);
     const both = localWorld({ pullDetail: pulls, chat });
     for (const id of [...PULL_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (today: the chat's six)", () => {
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (today: the chat's rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls }), localWorld({ chat }), localWorld({ pullDetail: pulls, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
