@@ -28,6 +28,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/4288
 - **Seen again:** 2026-12-09
 - **Seen again:** 2026-12-10
+- **Seen again:** 2026-12-11
 
 ### Every PR build red on production-migrations while the prod DB is down (2026-11-23)
 <!-- learning: prod-db-down-migration-check-xx000 -->
