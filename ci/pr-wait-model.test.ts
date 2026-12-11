@@ -2,11 +2,12 @@
 /**
  * When `ci/pr-wait.ts` changes from waiting on CI to waiting on the merge: only
  * when the commit the session pushed is the one in the queue, never on a stale
- * read of the previous head (#291). The reader is injected.
+ * read of the previous head (#291), nor on a queue signal the previous head
+ * left on the pushed one (#423). The reader is injected.
  */
 import { describe, expect, it } from "vitest";
 
-import { wait, type Options, type PrSnapshot, type Read } from "./pr-wait";
+import { readSnapshot, wait, type Gh, type Options, type PrSnapshot, type Read } from "./pr-wait";
 
 const snapshot = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({
   state: "OPEN",
@@ -143,5 +144,52 @@ describe("a queue signal left over from the previous head (#423)", () => {
     expect(result.mode).toBe("merge");
     // Two unconfirmed reads judged as CI, then the merge poll that switched.
     expect(result.polls).toBe(3);
+  });
+
+  it("a pushed head already queued with green checks waits for the merge, not a green CI verdict", async () => {
+    const result = await wait(
+      options({ head: "new" }),
+      sequence([
+        snapshot({ head: "new", labels: ["queued"], checks: passed }),
+        snapshot({ head: "new", labels: ["queued"], checks: passed }),
+        snapshot({ head: "new", state: "MERGED", mergedAt: "2026-12-11T00:00:00Z" }),
+      ]),
+    );
+    expect(result.outcome).toBe("merged");
+    expect(result.mode).toBe("merge");
+  });
+
+  it("github-queue: an unread queue is not taken for a read that showed the pushed head out of the queue", async () => {
+    const result = await wait(
+      options({ head: "new", method: "github-queue" }),
+      sequence([
+        snapshot({ head: "new", inQueue: false, queueUnread: "merge queue read: HTTP 502", checks: pending }),
+        snapshot({ head: "new", inQueue: true, checks: pending }),
+        snapshot({ head: "new", inQueue: false, checks: passed }),
+      ]),
+    );
+    expect(result.outcome).toBe("green");
+    expect(result.mode).toBe("ci");
+  });
+
+  it("github-queue: a pending auto-merge request that survived the push does not switch the CI wait", async () => {
+    // The real reader over a fake gh: the queue says not in it, with auto-merge on.
+    const gh: Gh = (args) => {
+      const joined = args.join(" ");
+      if (joined.startsWith("api graphql")) {
+        const pull = { isInMergeQueue: false, autoMergeRequest: { enabledAt: "2026-12-11T00:00:00Z" } };
+        return { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: pull } } }), stderr: "" };
+      }
+      const check = { __typename: "CheckRun", name: "Vercel", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: null };
+      const view = { state: "OPEN", mergedAt: null, labels: [], headRefOid: "new", statusCheckRollup: [check] };
+      return { status: 0, stdout: JSON.stringify(view), stderr: "" };
+    };
+    const result = await wait(
+      options({ head: "new", method: "github-queue", required: ["Vercel"] }),
+      (pr, repo, _gh, method, mode) => readSnapshot(pr, repo, gh, method, mode),
+    );
+    // Its CI was judged, never the queue.
+    expect(result.outcome).toBe("green");
+    expect(result.mode).toBe("ci");
   });
 });
