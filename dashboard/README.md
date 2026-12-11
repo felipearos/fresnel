@@ -3255,3 +3255,15 @@ generated from the table, never typed by hand: regenerate it with
 plain run never rewrites it, and fails when it is missing. It is temporary
 scaffolding for the route registry migration (#296), deleted when that
 migration's contract step lands.
+
+`route-registry.test.ts` pins the route registry `route-table.ts` grows into
+(#349): each row's `"<METHOD> <path>"` identity (`RouteId`, a closed union),
+the body type a row answers with (`RouteResponse`; only the PR tab's two
+reads are named yet, every other row is `NotYetNamed`), and `dispatchRoute`,
+which answers one request from a `RouteWorld` (a handler, `NOT_SERVED` or
+`FALL_THROUGH` for every identity): matching, segment decoding, loop
+resolution, the 405 with its `allow` header in table order, unserved rows
+dropped before any segment is decoded, and a fall-through the caller tells
+apart from an answer. Its `@ts-expect-error` lines are the compile-time
+fixture: a world missing a row, or a handler answering the wrong body, does
+not typecheck.

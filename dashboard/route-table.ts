@@ -20,6 +20,13 @@
  * process code may sit behind it. That is also why `/api/projects/health` is
  * spelled as a literal below instead of read from `routes.ts`; the test pins
  * that the two agree.
+ *
+ * It is also the route registry (#349, parent #298): each row has a
+ * `"<METHOD> <path>"` identity (`RouteId`) and, in the types only, the body it
+ * answers with (`RouteResponse`). A surface describes itself as a `RouteWorld`
+ * — a handler, `NOT_SERVED` or `FALL_THROUGH` for every identity — and
+ * `dispatchRoute` answers a request from it. The handlers live with each
+ * surface, never here.
  */
 import {
   type Dashboard,
@@ -30,6 +37,8 @@ import {
   type NotificationsView,
   type Ownership,
   type ProjectsHealthView,
+  type PullDetailView,
+  type PullDiffView,
   type RelayedCommandKind,
   type SnapshotKey,
 } from "./contracts";
@@ -174,13 +183,31 @@ export type RouteRow = RouteAction & {
   collects: SnapshotKey | null;
 };
 
-type Base = Pick<RouteRow, "method" | "path" | "scope">;
+/* ---------------------------------------------------------------- registry */
 
-const row = (
-  base: Base,
+/*
+ * A row's identity and answer live only in the type system: a test compares
+ * rows by value, so the brand is an optional property keyed by a symbol that
+ * exists only as a declaration, and no row carries it at runtime.
+ */
+declare const ROUTE: unique symbol;
+declare const NOT_YET_NAMED: unique symbol;
+
+/** The answer of a row whose response type no ticket has named yet (a later ticket removes it). */
+export type NotYetNamed = typeof NOT_YET_NAMED;
+
+/** A row with its `"<METHOD> <path>"` identity and the type it answers with. */
+type Row<Id extends string, Response> = RouteRow & {
+  readonly [ROUTE]?: { readonly id: Id; readonly response: Response };
+};
+
+type Base<M extends RouteMethod, P extends string> = { method: M; path: P; scope: RouteScope };
+
+const row = <const M extends RouteMethod, const P extends string>(
+  base: Base<M, P>,
   action: RouteAction,
   extra: Partial<Pick<RouteRow, "intake" | "loopFrom" | "collects">> = {},
-): RouteRow => ({
+): Row<`${M} ${P}`, NotYetNamed> => ({
   ...base,
   ...action,
   intake: extra.intake ?? false,
@@ -190,27 +217,49 @@ const row = (
   collects: action.kind === "snapshot" ? action.key : (extra.collects ?? null),
 });
 
-const snapshot = (scope: RouteScope, path: string, key: SnapshotKey, loopFrom?: "path" | "query"): RouteRow =>
+const snapshot = <const P extends string>(
+  scope: RouteScope,
+  path: P,
+  key: SnapshotKey,
+  loopFrom?: "path" | "query",
+): Row<`GET ${P}`, NotYetNamed> =>
   row({ method: "GET", path, scope }, { kind: "snapshot", key }, loopFrom === undefined ? {} : { loopFrom });
 
-const derived = (scope: RouteScope, path: string, source: SnapshotKey, projection: ProjectionName): RouteRow =>
-  row({ method: "GET", path, scope }, { kind: "derived", source, projection });
+const derived = <const P extends string>(
+  scope: RouteScope,
+  path: P,
+  source: SnapshotKey,
+  projection: ProjectionName,
+): Row<`GET ${P}`, NotYetNamed> => row({ method: "GET", path, scope }, { kind: "derived", source, projection });
 
-const command = (path: string, kind: RelayedCommandKind): RouteRow =>
+const command = <const P extends string>(path: P, kind: RelayedCommandKind): Row<`POST ${P}`, NotYetNamed> =>
   row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] });
 
 /** The label is what the 403 names: the method and the unscoped path. */
-const localOnly = (scope: RouteScope, method: RouteMethod, path: string): RouteRow =>
-  row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
+const localOnly = <const M extends RouteMethod, const P extends string>(
+  scope: RouteScope,
+  method: M,
+  path: P,
+): Row<`${M} ${P}`, NotYetNamed> => row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
 
-const remoteOnly = (method: RouteMethod, path: string, serves: RemoteOnlyServes, intake = false): RouteRow =>
-  row({ method, path, scope: "project" }, { kind: "remote-only", serves }, { intake });
+const remoteOnly = <const M extends RouteMethod, const P extends string>(
+  method: M,
+  path: P,
+  serves: RemoteOnlyServes,
+  intake = false,
+): Row<`${M} ${P}`, NotYetNamed> => row({ method, path, scope: "project" }, { kind: "remote-only", serves }, { intake });
+
+/** Names the type a row answers with: the same row at runtime, a new brand in the types. */
+const answers =
+  <Response>() =>
+  <Id extends string>(entry: Row<Id, NotYetNamed>): Row<Id, Response> =>
+    entry as Row<Id, Response>;
 
 /**
  * Every route, one row per (method, path); GET before POST or DELETE, the
  * order of a 405's `allow`.
  */
-export const ROUTE_TABLE: readonly RouteRow[] = [
+const ROWS = [
   // The relayed commands.
   command("/api/control", "control"),
   command("/api/start", "start"),
@@ -448,8 +497,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // One PR in full and its patch, for the side panel's PR tab
   // (pull-detail-routes.ts): read with this machine's gh, on demand, and the
   // patch is the project's code, so neither is collected nor relayed.
-  localOnly("project", "GET", "/api/pull"),
-  localOnly("project", "GET", "/api/pull/diff"),
+  answers<PullDetailView>()(localOnly("project", "GET", "/api/pull")),
+  answers<PullDiffView>()(localOnly("project", "GET", "/api/pull/diff")),
   // One ticket in full for its tab (ticket-detail-routes.ts), open or closed,
   // read through the project's tracker with this machine's credentials.
   localOnly("project", "GET", "/api/ticket"),
@@ -494,7 +543,10 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   localOnly("global", "POST", "/api/automations/remove"),
   localOnly("global", "POST", "/api/automations/enabled"),
   localOnly("global", "POST", "/api/automations/run"),
-];
+] as const;
+
+/** The same rows, typed as every consumer reads them. */
+export const ROUTE_TABLE: readonly RouteRow[] = ROWS;
 
 /* ------------------------------------------------------------ bridge lists */
 
@@ -630,4 +682,97 @@ export function snapshotKeyOf(
   // A replacer function, so a `$&` or `$$` in a loop name lands in the key as it is.
   const loop = loopOf(row, params, search);
   return row.key.replace("<loop>", () => loop) as SnapshotKey;
+}
+
+/* ---------------------------------------------------------------- dispatch */
+
+type Brand = NonNullable<(typeof ROWS)[number][typeof ROUTE]>;
+
+/** Every row's `"<METHOD> <path>"`, in the table's spelling: a closed union. */
+export type RouteId = Brand["id"];
+
+/** The type the row `Id` answers with, or `NotYetNamed` while no ticket has named it. */
+export type RouteResponse<Id extends RouteId> = Extract<Brand, { id: Id }>["response"];
+
+/** A row's identity, as `RouteId` spells it. */
+export const routeIdOf = (entry: RouteRow): RouteId => `${entry.method} ${entry.path}` as RouteId;
+
+/** A world's decision for a row it does not serve: the path's other rows answer, or a 404. */
+export const NOT_SERVED = "not-served";
+/** A world's decision for a row still served by its existing handler chain (temporary). */
+export const FALL_THROUGH = "fall-through";
+
+/** What a handler answers: `status` defaults to 200, `headers` to none, and `body` is the row's type. */
+export interface RouteAnswer<Body> {
+  status?: number;
+  headers?: Record<string, string>;
+  body: Body;
+}
+
+/** What a handler is called with: the row, its decoded segments, its loop and query, and the world's context. */
+export interface RouteRequest<C> {
+  row: RouteRow;
+  params: RouteParams;
+  loop: string;
+  search: URLSearchParams;
+  context: C;
+}
+
+// A row nobody named yet accepts any body; a named row only its own type.
+type BodyOf<Id extends RouteId> = [RouteResponse<Id>] extends [NotYetNamed] ? unknown : RouteResponse<Id>;
+
+export type RouteHandler<Id extends RouteId, C> = (
+  request: RouteRequest<C>,
+) => RouteAnswer<BodyOf<Id>> | Promise<RouteAnswer<BodyOf<Id>>>;
+
+export type RouteDecision<Id extends RouteId, C> = RouteHandler<Id, C> | typeof NOT_SERVED | typeof FALL_THROUGH;
+
+/**
+ * One surface's answer to every row: a handler, `NOT_SERVED` or
+ * `FALL_THROUGH`. Every identity is a required key, so a row added to the
+ * table is a type error in each world until that world decides it.
+ */
+export type RouteWorld<C = unknown> = { readonly [Id in RouteId]: RouteDecision<Id, C> };
+
+export type RouteDispatch =
+  | { kind: "answer"; status: number; headers: Record<string, string>; body: unknown }
+  | { kind: "fall-through"; row: RouteRow; params: RouteParams; loop: string }
+  | { kind: "not-found" };
+
+export interface RouteDispatchRequest<C> {
+  method: string;
+  unscopedPath: string;
+  scope: "global" | "project";
+  search: URLSearchParams;
+  context: C;
+}
+
+/**
+ * Answers one request from a world. Rows the world does not serve are
+ * dropped before any segment is decoded, so a malformed escape on a path it
+ * does not serve is a `not-found`; on a path it serves the decoder's
+ * `URIError` propagates (as a rejection), as `matchRoute` throws it. A path
+ * served for other methods only answers the 405 the remote handler does.
+ */
+export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispatchRequest<C>): Promise<RouteDispatch> {
+  const decisionOf = (entry: RouteRow): RouteDecision<RouteId, C> =>
+    world[routeIdOf(entry)] as RouteDecision<RouteId, C>;
+  const match = matchRoute(request.unscopedPath, request.scope, (entry) => decisionOf(entry) !== NOT_SERVED);
+  if (match === null) return { kind: "not-found" };
+  const entry = match.rows.find((candidate) => candidate.method === request.method);
+  if (entry === undefined) {
+    return {
+      kind: "answer",
+      status: 405,
+      headers: { allow: match.rows.map((candidate) => candidate.method).join(", ") },
+      body: "method not allowed",
+    };
+  }
+  const loop = loopOf(entry, match.params, request.search);
+  const decision = decisionOf(entry);
+  // Unreachable: `keep` dropped every NOT_SERVED row above; kept so the call below sees a handler.
+  if (decision === NOT_SERVED) return { kind: "not-found" };
+  if (decision === FALL_THROUGH) return { kind: "fall-through", row: entry, params: match.params, loop };
+  const answer = await decision({ row: entry, params: match.params, loop, search: request.search, context: request.context });
+  return { kind: "answer", status: answer.status ?? 200, headers: answer.headers ?? {}, body: answer.body };
 }
