@@ -464,6 +464,10 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `printf 'claude clerk-tokens=%s%s\\n' "\${RALPH_CLERK_SLACK_TOKEN:-}" "\${RALPH_CLERK_JIRA_TOKEN:-}" >> ${JSON.stringify(argvFile)}`,
     // The pr-medic's hand-over, as fields of their own (felipearos/ralph#246).
     `printf 'claude intake-pr=%s\\nclaude intake-reason=%s\\n' "\${RALPH_INTAKE_PR-unset}" "\${RALPH_INTAKE_REASON-unset}" >> ${JSON.stringify(argvFile)}`,
+    // Every other intake field a described gate outcome exported (#316), one
+    // line each, sorted: so a test sees them reach this session and be gone
+    // from the next.
+    `env | grep '^RALPH_INTAKE_' | grep -vE '^RALPH_INTAKE_(CASE|PR|REASON)=' | sort | sed 's/^/claude intake-env=/' >> ${JSON.stringify(argvFile)}`,
     // The supervisor's two name lists, which `loop/preflight.ts` reads to tell an
     // armed credential from a withheld one. Names only; no value appears here.
     `printf 'claude secrets-available=%s\\nclaude secrets-withheld=%s\\n' "\${RALPH_ROLE_SECRETS_AVAILABLE:-}" "\${RALPH_ROLE_SECRETS_WITHHELD:-}" >> ${JSON.stringify(argvFile)}`,
