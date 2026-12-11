@@ -13,7 +13,9 @@
  * Two modes, named by the sigil:
  *
  *   ci     the head commit's required checks (`requiredChecks` in the project
- *          config, exported as RALPH_REQUIRED_CHECKS) until none is pending.
+ *          config, read at `origin/<RALPH_BASE_BRANCH>` on every wait, #372;
+ *          RALPH_REQUIRED_CHECKS, the list exported at loop startup, when that
+ *          read fails) until none is pending.
  *          Only the required ones: a merge queue posts check-runs of its own
  *          that stay pending by design, and waiting on those would wait out
  *          the deadline every time. With no list configured, every check
@@ -40,9 +42,9 @@
  *                  it is rebased.
  *   missing-check  a required check is absent from the head for
  *                  `--missing-polls` polls after every check that did report
- *                  has settled: CI ran, but not under that name — usually a
- *                  required list that went stale when the base branch renamed
- *                  its checks.
+ *                  has settled: CI ran, but not under that name — a head
+ *                  older than the base's rename of its checks, or a startup
+ *                  list the wait fell back to.
  *
  * Both are judged only after the checks: a green or red head is still that.
  * A conflict is judged before `no-checks`.
@@ -347,7 +349,8 @@ export function requiredFromBase(env: NodeJS.ProcessEnv, root: string): string[]
   try {
     fromBase = parseProjectConfig(readProjectConfigAt(root, ref)).requiredChecks;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    // One line: a strict-parse failure lists its problems on lines of their own.
+    const message = (error instanceof Error ? error.message : String(error)).replace(/\s*\n\s*/g, " ").trim();
     console.error(`pr-wait: cannot read requiredChecks at ${ref} (${message}); waiting on the loop's startup list`);
     return fromEnv;
   }
@@ -780,8 +783,8 @@ export async function wait(
           return result(
             "missing-check",
             `required check(s) ${absent.join(", ")} never reported on the head after ${missingPolls} polls, ` +
-              `while ${reported.join(", ")} did; the required list may be stale — compare it with the base ` +
-              "branch's .ralph/config.json requiredChecks",
+              `while ${reported.join(", ")} did; a head behind the base's requiredChecks needs a rebase, ` +
+              "and a `pr-wait:` line in the supervisor log says when the wait fell back to the startup list",
           );
         }
       }

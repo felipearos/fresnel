@@ -142,9 +142,10 @@ config PR a person merges.
 
 A loop reads the config once, at start: after the change merges, restart the
 project's loops (for a new base branch, stop each, check out the new base in
-its worktree, start it). The sentinel's and the verifier's rules are the
+its worktree, start it). The sentinel's and the verifier's rules are an
 exception: their gates read them from `origin/<baseBranch>` every poll (see
-those sections).
+those sections). So is `requiredChecks` for the CI wait, which reads it from
+`origin/<baseBranch>` on every wait (#372).
 
 Fragments are split into sections with `<!-- ralph:section NAME -->` markers;
 the harness templates place each section with a `{{PROJECT_PROMPT_NAME}}` /

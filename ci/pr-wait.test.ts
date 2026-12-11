@@ -8,8 +8,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { fixtureGitEnv } from "../test-support/test-git-env";
 import { fileScratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import {
@@ -778,9 +779,10 @@ describe("the required list from the base branch (#372)", () => {
     unknown
   >;
   const git = (...args: string[]): string =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
       cwd: root,
       encoding: "utf8",
+      env: fixtureGitEnv(),
       stdio: ["ignore", "pipe", "pipe"],
     });
   const configPath = join(root, ".ralph", "config.json");
@@ -794,11 +796,17 @@ describe("the required list from the base branch (#372)", () => {
     git("commit", "--allow-empty", "-q", "-m", branch);
     git("update-ref", `refs/remotes/origin/${branch}`, "HEAD");
   };
-  git("init", "-q");
-  commitAs("main", JSON.stringify({ ...fixture, requiredChecks: ["buildkite/software-factory"] }, null, 2));
-  commitAs("two", JSON.stringify({ ...fixture, requiredChecks: ["a", "b"] }, null, 2));
-  commitAs("bad", "{ \"nope\": ");
-  commitAs("none", null);
+  // In a hook, not at collection: a git failure here fails this block's
+  // tests, not every test in the file.
+  beforeAll(() => {
+    git("init", "-q");
+    commitAs("main", JSON.stringify({ ...fixture, requiredChecks: ["buildkite/software-factory"] }, null, 2));
+    commitAs("two", JSON.stringify({ ...fixture, requiredChecks: ["a", "b"] }, null, 2));
+    commitAs("bad", "{ \"nope\": ");
+    // Valid JSON the strict parse refuses: a key from a newer harness.
+    commitAs("newer", JSON.stringify({ ...fixture, aKeyFromANewerHarness: 1 }, null, 2));
+    commitAs("none", null);
+  });
 
   const stderr = () => vi.spyOn(console, "error").mockImplementation(() => {});
   afterEach(() => {
@@ -842,6 +850,15 @@ describe("the required list from the base branch (#372)", () => {
     expect(requiredFromBase({ RALPH_BASE_BRANCH: "bad", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
     expect(errors).toHaveBeenCalledTimes(1);
     expect(String(errors.mock.calls[0]![0])).toMatch(/^pr-wait:/);
+  });
+
+  it("keeps the startup list, on one line, when the base's config has a key this harness does not know", () => {
+    const errors = stderr();
+    expect(requiredFromBase({ RALPH_BASE_BRANCH: "newer", RALPH_REQUIRED_CHECKS: "test" }, root)).toEqual(["test"]);
+    expect(errors).toHaveBeenCalledTimes(1);
+    const line = String(errors.mock.calls[0]![0]);
+    expect(line).toMatch(/^pr-wait: .*aKeyFromANewerHarness/);
+    expect(line).not.toContain("\n");
   });
 
   it("lets --required win over the base's list", () => {
