@@ -24,10 +24,8 @@ import {
   parkedFrom,
   recurred,
   subjectOf,
-  jittered,
   noCache,
   testIdOf,
-  throttleWaitSeconds,
   weigh,
   type Cached,
   type ParkedTicket,
@@ -37,6 +35,7 @@ import {
   type RegistryIssue,
   type Verdict,
 } from "./gate";
+import { jittered, throttleWaitSeconds } from "./wait-policy";
 import { finishGate, outcomeFileText, outcomeLine, runGate, runnerWaitingLine, type GateWorld } from "../loop/gate-runner";
 import type { RetryResult } from "./retry";
 import { supervisorGone, supervisorPidFrom } from "../frontier/frontier-gate";

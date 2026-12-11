@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { parsePlanFences } from "../frontier/frontier-gate";
+import { parsePlanFences } from "../frontier/next-tasks";
 
 const ROOT = dirname(import.meta.dirname);
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");

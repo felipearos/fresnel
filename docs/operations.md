@@ -506,6 +506,19 @@ project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `se
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
+No role's gate imports another role's gate (#314; `loop/gate-imports.test.ts`
+fails if one does). Two exceptions stand for now: any gate may import the
+coder's gate (`frontier/frontier-gate.ts`) for the wait helpers, and the
+triager's gate wraps the coder's. What gates and other modules share lives in
+a module that is not a gate: `frontier/pull-requests.ts` (the provenance
+pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
+(where the plan lives; its fences are parsed in `frontier/next-tasks.ts`),
+`tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
+the reviewer's gates run), `ci-doctor/gh.ts` (the doctor's `gh` runner),
+`ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
+`ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
+way as the doctor's).
+
 #### The outcome file
 
 A gate on the runner also reports its outcome as fields (#316). Before each
@@ -1136,7 +1149,7 @@ first, then the lowest number, and none while the medic already holds one: it
 takes the ticket's claim lease (`<owner>/<n>-…` names the ticket) under its
 own run and the supervisor's pid, so the heartbeat renews exactly that lease,
 and refuses when the owner's lease is still live. The `-wip` on the PR is what
-keeps a returning owner off it (`frontier/frontier-gate.ts`'s `adoptedBy`), and one
+keeps a returning owner off it (`frontier/pull-requests.ts`'s `adoptedBy`), and one
 comment says who adopted it from whom, the owner's stop kind and how long it
 has been down. A failed or unparseable unattended read adopts nothing and
 hands nothing back. That includes a starting loop: while a live supervisor has

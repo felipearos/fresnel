@@ -64,9 +64,7 @@ import {
   type StoreIo,
 } from "./case-issue";
 
-import { tried, write } from "./gh";
-import type { Ran } from "./gate";
-import { ghRunner } from "./gate";
+import { ghRunner, tried, write, type Ran } from "./gh";
 import { readStore, storePathFromGit, withStore, type Case, type CiHealthStore, type Revert } from "./store";
 
 const PREFIX = "revert";

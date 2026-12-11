@@ -67,7 +67,6 @@ import { execFile, spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 import {
-  doneLabelFor,
   loopRoster,
   type LoopName,
   frontierTracker,
@@ -81,8 +80,9 @@ import { TrackerUnavailableError, type Tracker } from "../tracker/types";
 import { join } from "node:path";
 
 // Moved to the frontier tool (#810) so `--take-one` can claim a closable parent
-// itself; re-exported so every importer of the gate keeps compiling.
-export { closableParent, parsePlanFences, type OpenIssue, type PlanFences } from "./next-tasks";
+// itself; re-exported so every importer of the gate keeps compiling. The
+// plan fences are not: their importers read `next-tasks.ts` itself (#314).
+export { closableParent, type OpenIssue } from "./next-tasks";
 
 // The blocking wait is the gate runner's (#315): this gate answers one poll
 // (`coderPoll`) and the runner waits, prints and hands back. Its helpers are
@@ -123,24 +123,10 @@ import {
   type HeldVerdict,
 } from "../claims/gate-verdict-store";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
-import { loadProjectConfig } from "../loop/project-config";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
-
-/**
- * The marker `prompt.md` §5.3 writes into every pull request body this loop
- * opens. It is the only evidence a pull request belongs to one of the loops —
- * the `ralph/*`, `rafa/*`, `remo/*` and `rulo/*` branch prefixes are naming conventions parallel
- * agents share, and every pull request here is authored by the same human
- * account. The captured loop name is the durable owner: later iterations of
- * that same loop may resume the pull request, while the other loop continues
- * to its own claim or frontier instead of becoming a second shepherd.
- *
- * Ownership is loop-wide rather than run-specific. A supervisor restart mints
- * a new run id, but must still recover the pull request its worktree owns.
- */
-/** Built from the project's roster when first needed, like the claim labels. */
-export const provenance = (): RegExp => new RegExp(`🤖 (${loopRoster().join("|")}) loop`, "i");
+import { adoptedBy, provenance, shepherdable, type PullRequest } from "./pull-requests";
+import { planLocation } from "./plan";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -226,17 +212,6 @@ export function waitingOnOperatorNote(field: unknown): string {
   return ` — ${total} waiting on an operator (${counts.map(([reason, count]) => `${reason} ${count}`).join(", ")})`;
 }
 
-/** What `gh pr list` returns for the shepherd probe. */
-export interface PullRequest {
-  number: number;
-  isDraft: boolean;
-  body: string | null;
-  /** `[{ name, ... }]` from gh; absent from callers that predate #424. */
-  labels?: unknown;
-  /** Absent from callers that predate #424. */
-  headRefName?: string;
-}
-
 /** An open issue carrying this loop's `-wip` label — an unfinished claim. */
 export interface ClaimedIssue {
   number: number;
@@ -250,33 +225,6 @@ export interface LocalRecovery {
   dirty: boolean;
   /** A finalized squash-merged branch still has commits "ahead" of main. */
   finalizedMergedPullRequest?: boolean;
-}
-
-/**
- * The other roster loop whose `<name>-wip` label a pull request carries, or
- * `null`. An adopting loop (the medic, #424) labels the pull request it takes
- * over; the stamping loop must then leave it alone rather than become a second
- * shepherd. Matched against the roster, never a bare `*-wip`, so an unrelated
- * label cannot fence a loop off its own work. Read defensively and never
- * throws: this is on the supervisor's gate path, and an odd label shape means
- * "not adopted", which is the behaviour before the label existed.
- */
-export function adoptedBy(pr: PullRequest, loop: LoopName): string | null {
-  const labels = pr.labels;
-  if (!Array.isArray(labels)) return null;
-  let roster: readonly string[];
-  try {
-    roster = loopRoster();
-  } catch {
-    return null;
-  }
-  for (const label of labels) {
-    const name: unknown = label !== null && typeof label === "object" ? (label as { name?: unknown }).name : null;
-    if (typeof name !== "string" || !name.toLowerCase().endsWith("-wip")) continue;
-    const owner = name.slice(0, -"-wip".length).toLowerCase();
-    if (owner !== loop && roster.includes(owner)) return owner;
-  }
-  return null;
 }
 
 /**
@@ -374,46 +322,6 @@ export async function recoverableClaims(
     kept.push(claim);
   }
   return kept;
-}
-
-/**
- * Does a pull request carry `name` (case-insensitive)? Read as defensively as
- * `adoptedBy`: an absent, non-array or malformed `labels` means "not labelled"
- * and never throws, since this too sits on the supervisor's gate path.
- */
-function hasLabel(pr: PullRequest, name: string): boolean {
-  const labels = pr.labels;
-  if (!Array.isArray(labels)) return false;
-  return labels.some((label) => {
-    const value: unknown = label !== null && typeof label === "object" ? (label as { name?: unknown }).name : null;
-    return typeof value === "string" && value.toLowerCase() === name.toLowerCase();
-  });
-}
-
-/**
- * Is there a pull request an iteration would shepherd? A stamped *draft* is a
- * deliberate blocked handoff (`prompt.md` §1) — spawning an iteration for one
- * would produce an iteration that reads it, leaves it alone, and exits, which
- * is the exact spin the gate exists to prevent. An open PR carrying the loop's
- * `-done` label is the same: on a `merge: "human"` project it was handed to a
- * person to merge (`tracker.ts handoff`), and the loop has nothing left to do
- * on it until someone takes the label off to hand it back.
- *
- * Among several candidates, one labelled `migration-applied` comes first: the
- * operator applied its migration by hand and readied it (#432, #433), and
- * until it merges production is ahead of `main`, which reds every other pull
- * request — so it must not wait behind an ordinary one in `gh pr list` order.
- * Otherwise the first match, as before.
- */
-export function shepherdable(prs: PullRequest[], loop: LoopName): PullRequest | null {
-  const candidates = prs.filter((pr) => {
-    if (pr.isDraft) return false;
-    if (hasLabel(pr, doneLabelFor(loop))) return false;
-    if (adoptedBy(pr, loop) !== null) return false;
-    const owner = provenance().exec(pr.body ?? "")?.[1]?.toLowerCase();
-    return owner === loop;
-  });
-  return candidates.find((pr) => hasLabel(pr, "migration-applied")) ?? candidates[0] ?? null;
 }
 
 /**
@@ -965,27 +873,6 @@ async function claimFrontier(context: ClaimContext): Promise<Verdict> {
   return claimVerdict(frontierOutcome(ok, stdout), context);
 }
 
-/**
- * Where the plan lives: the project's `.ralph/config.json` (`baseBranch`,
- * `plan`), or the supervisor's exports of the same. A project with no readable
- * config degrades to `main` and `.ralph/plan.md` — the gate's contract is that
- * an unreadable plan fences nothing rather than stalling; the preflight is what
- * refuses an invalid config.
- */
-export function planLocation(
-  env: Record<string, string | undefined> = process.env,
-  root: string = process.cwd(),
-): { baseBranch: string; plan: string } {
-  const fromEnv = { baseBranch: env.RALPH_BASE_BRANCH?.trim(), plan: env.RALPH_PLAN?.trim() };
-  if (fromEnv.baseBranch && fromEnv.plan) return { baseBranch: fromEnv.baseBranch, plan: fromEnv.plan };
-  try {
-    const config = loadProjectConfig(root);
-    return { baseBranch: fromEnv.baseBranch || config.baseBranch, plan: fromEnv.plan || config.plan };
-  } catch {
-    return { baseBranch: fromEnv.baseBranch || "main", plan: fromEnv.plan || ".ralph/plan.md" };
-  }
-}
-
 /** `plan.md`'s fences; an unreadable plan fences nothing rather than stalling. */
 async function readPlanFences(): Promise<PlanFences> {
   // A Linear or Jira plan names its tickets `<KEY>-n`; building the tracker
@@ -1089,7 +976,7 @@ async function probeOpenClaims(loop: LoopName): Promise<ClaimedIssue[] | null> {
  * the same checkout stray while the invariant called it clean — the two
  * disagreeing forever, which is a `BLOCKED_STREAK_LIMIT` halt.
  *
- * Through `planLocation`, which is this file's resolver already: the
+ * Through `planLocation` (`frontier/plan.ts`), the resolver this file uses already: the
  * supervisor's exports, then the project's committed config, then `main`. The
  * config step is what the env alone cannot cover, and this gate is documented
  * as a hand-run (`docs/operations.md`, `docs/adding-an-agent.md`) with no supervisor exports

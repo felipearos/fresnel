@@ -55,10 +55,10 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { blockReasonOf, type BlockKind, type IssueComment } from "../claims/block-reason";
-import { provenance } from "../frontier/frontier-gate";
+import { provenance } from "../frontier/pull-requests";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 // `frontier/next-tasks` is already in this module's static graph — `provenance`
-// comes from `frontier/frontier-gate.ts`, which imports it — so there is no cycle to
+// comes from `frontier/pull-requests.ts`, which imports it — so there is no cycle to
 // dodge here and no reason to keep a second copy of the label.
 import { stuckLabelFor } from "../frontier/next-tasks";
 import { projectRoot } from "../loop/paths";
@@ -66,9 +66,8 @@ import { projectRoot } from "../loop/paths";
 // `flagValue` rather than a fourth copy of it: `case-issue.ts` already exports
 // the same six lines, and nothing in it imports this module.
 import { flagValue } from "./case-issue";
-import { throttled, write } from "./gh";
-import type { Gh } from "./gate";
-import { ghRunner, parkedCase } from "./gate";
+import { ghRunner, throttled, write, type Gh } from "./gh";
+import { parkedCase } from "./gate";
 import { storePathFromGit, withStore, type Case, type CiHealthStore } from "./store";
 
 /** How many times one ticket may ever be unparked, however many flakes it meets. */

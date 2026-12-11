@@ -55,7 +55,7 @@
 import { execFile } from "node:child_process";
 
 import { leasePathFromGit, leaseStatus, readLeaseStore, type ClaimLease } from "./claim-lease";
-import { provenance } from "../frontier/frontier-gate";
+import { provenance } from "../frontier/pull-requests";
 import {
   currentLoop,
   loopClaimObstruction,

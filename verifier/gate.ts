@@ -56,7 +56,7 @@ import {
   type TrackerConfig,
 } from "../loop/project-config";
 import { roleDescriptor } from "../roles/roles";
-import { CommandError } from "../tracker/command";
+import { boundedGh } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { credentialPath, parseEnvFile } from "../review/ui-shots";
 import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "./credentials";
@@ -555,21 +555,6 @@ export function ghIn(root: string, timeoutMs = 60_000): Gh {
     new Promise((resolve) => {
       execFile("gh", args, { cwd: root, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
         resolve({ ok: error === null, stdout: String(stdout), stderr: String(stderr || (error?.message ?? "")) });
-      });
-    });
-}
-
-/**
- * The tracker adapter's `gh`: bounded like {@link ghIn}, but rejecting on a
- * failure, as the adapter expects of its runner, with the stdout its
- * rate-limit classifier reads.
- */
-export function boundedGh(root: string, timeoutMs = 60_000): (args: string[]) => Promise<string> {
-  return (args) =>
-    new Promise((resolve, reject) => {
-      execFile("gh", args, { cwd: root, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) reject(new CommandError(`gh ${args.join(" ")} failed: ${String(stderr) || error.message}`, String(stdout)));
-        else resolve(String(stdout));
       });
     });
 }

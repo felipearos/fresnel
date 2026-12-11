@@ -19,9 +19,32 @@
  *   with `tried()` instead and decides for itself.
  */
 
+import { execFile } from "node:child_process";
+
 import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
 
-import type { Gh, Ran } from "./gate";
+/** One command's outcome. Failure is "could not tell", never an exception. */
+export interface Ran {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+export type Gh = (args: string[]) => Promise<Ran>;
+
+/**
+ * The real `gh`. The 32 MB buffer is not generosity: a registry search asks
+ * for fifty issue bodies at once.
+ *
+ * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
+ * imports it rather than keeping a third copy of these six lines.
+ */
+export const ghRunner: Gh = (args) =>
+  new Promise<Ran>((resolve) => {
+    execFile("gh", args, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+      resolve({ ok: error === null, stdout, stderr });
+    });
+  });
 
 /** Whatever is holding a `gh`: the modules pass their own io objects. */
 export type HasGh = { gh: Gh };
