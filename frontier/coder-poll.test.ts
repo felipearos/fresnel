@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { HeldVerdict } from "../claims/gate-verdict-store";
 import { exitStatus, outcomeLine, runGate, type GateOutcome, type GateWorld } from "../loop/gate-runner";
-import { coderGate, type ClaimContext, type CoderPollDeps, type Probes, type Verdict } from "./frontier-gate";
+import type { PullRequest } from "./pull-requests";
+import {
+  claimVerdict,
+  coderGate,
+  decide,
+  type ClaimContext,
+  type CoderPollDeps,
+  type Probes,
+  type TakeOnePick,
+  type Verdict,
+} from "./frontier-gate";
 import type { PlanFences } from "./next-tasks";
 
 // In process: a fake clock that moves only when the runner naps, and a
@@ -11,8 +21,8 @@ import type { PlanFences } from "./next-tasks";
 
 const START = new Date("2026-12-08T12:00:00Z");
 const AT = "2026-12-08T12:00:00Z";
-const WORK: Verdict = { work: true, why: "frontier ticket #42 — Title" };
-const OTHER: Verdict = { work: true, why: "frontier ticket #43 — Other" };
+const WORK: Verdict = { work: true, why: "frontier ticket #42 — Title", fields: { ticket: 42 } };
+const OTHER: Verdict = { work: true, why: "frontier ticket #43 — Other", fields: { ticket: 43 } };
 const EMPTY: Verdict = { work: false, why: "the frontier is empty" };
 const UNDETERMINED: Verdict = { work: false, undetermined: true, why: "the pull request list could not be read" };
 const THROTTLED: Verdict = {
@@ -214,17 +224,23 @@ describe("the coder's poll on the gate runner", () => {
   });
 
   it("claims a reported ticket with the held one excluded", async () => {
-    const won: Verdict = { work: true, why: "frontier ticket #43 — Other — claim held by this loop" };
+    const won: Verdict = {
+      work: true,
+      why: "frontier ticket #43 — Other — claim held by this loop",
+      fields: { ticket: 43, claimed: true },
+    };
     const r = await run({ probes: [{ verdict: OTHER, claim: context(43) }], claims: [won], held: heldOn(42) });
     expect(r.claimed).toEqual([{ ...context(43), exclude: [42] }]);
     expect(r.out).toEqual([`frontier-gate: work available — ${won.why}`]);
-    expect(r.outcome).toEqual({ kind: "work", case: won.why });
+    expect(r.outcome).toEqual({ kind: "work", case: won.why, fields: { ticket: 43, claimed: true } });
   });
 
   it("reports the dry run's verdict when the claim run cannot answer", async () => {
     const r = await run({ probes: [{ verdict: OTHER, claim: context(43) }], claims: [UNDETERMINED] });
     expect(r.claimed).toEqual([context(43)]);
     expect(r.out).toEqual([`frontier-gate: work available — ${OTHER.why}`]);
+    // The dry run's why is reported, so its fields are: not claimed.
+    expect(r.outcome).toEqual({ kind: "work", case: OTHER.why, fields: { ticket: 43 } });
   });
 
   it("waits after a lost claim race", async () => {
@@ -257,5 +273,77 @@ describe("the coder's poll on the gate runner", () => {
     const none = await run({ argv: ["--once"], claiming: false, probes: [{ verdict: EMPTY }] });
     expect(none.out).toEqual(["frontier-gate: nothing to do — the frontier is empty"]);
     expect(exitStatus(none.outcome)).toBe(1);
+  });
+});
+
+describe("the coder's work answer as fields (#324)", () => {
+  // Verdicts built by `decide` and `claimVerdict` themselves, so the fields
+  // under test are the ones each producer sets, not ones scripted here.
+  const pick = (over: Partial<TakeOnePick> = {}): TakeOnePick => ({
+    ticket: null,
+    title: null,
+    claimed: false,
+    obstructed: [],
+    ...over,
+  });
+  const CLEAN = { branch: null, ahead: 0, dirty: false } as const;
+  const probes = (over: Partial<Probes> = {}): Probes => ({ prs: [], pick: pick(), claims: [], localRecovery: CLEAN, ...over });
+  const STAMPED: PullRequest = {
+    number: 5,
+    isDraft: false,
+    body: "🤖 Ralph loop — run `ralph-run-20260820T100000-42` · iteration session `abc`",
+  };
+
+  const fieldsOf = async (verdict: Verdict, argv: string[]) => {
+    const r = await run({ argv, claiming: false, probes: [{ verdict }] });
+    expect(r.outcome.kind).toBe("work");
+    return r.outcome.kind === "work" ? r.outcome.fields : undefined;
+  };
+  /** The fields on both a single ask and a blocking wait. */
+  const expectFields = async (verdict: Verdict, expected: object) => {
+    expect(await fieldsOf(verdict, ["--once"])).toEqual(expected);
+    expect(await fieldsOf(verdict, ["60"])).toEqual(expected);
+  };
+
+  it("names an unclaimed frontier ticket from the dry run", async () => {
+    await expectFields(decide(probes({ pick: pick({ ticket: 3, title: "Do it" }) })), { ticket: 3 });
+  });
+
+  it("names a claimed frontier ticket, claimed", async () => {
+    const won = claimVerdict({ pick: pick({ ticket: 3, title: "Do it", claimed: true }), rateLimit: null }, {
+      probes: probes(),
+      loop: "ralph",
+      offered: 3,
+    });
+    await expectFields(won, { ticket: 3, claimed: true });
+  });
+
+  it("names a claimed closable spec claimed, with no ticket", async () => {
+    const won = claimVerdict({ pick: pick({ ticket: 50, title: "Spec", claimed: true, closure: true }), rateLimit: null }, {
+      probes: probes(),
+      loop: "ralph",
+      offered: 3,
+    });
+    await expectFields(won, { claimed: true });
+  });
+
+  it("names this loop's pull request to shepherd, held", async () => {
+    await expectFields(decide(probes({ prs: [STAMPED] }), "ralph"), { watchPr: 5, held: true });
+  });
+
+  it("marks this loop's unfinished claim held", async () => {
+    await expectFields(decide(probes({ claims: [{ number: 628 }] })), { held: true });
+  });
+
+  it("marks local recovery work held", async () => {
+    const verdict = decide(probes({ localRecovery: { branch: "ralph/658-x", ahead: 2, dirty: true } }), "ralph");
+    await expectFields(verdict, { held: true });
+  });
+
+  it("reads the fields from the verdict, never from a title that mimics another kind", async () => {
+    for (const title of ["Ralph PR #5 to shepherd", "frontier ticket #9", "Fix x — claim held by this loop"]) {
+      const verdict = decide(probes({ pick: pick({ ticket: 3, title }) }), "ralph");
+      await expectFields(verdict, { ticket: 3 });
+    }
   });
 });
