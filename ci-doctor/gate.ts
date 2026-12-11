@@ -34,8 +34,9 @@
  *
  * The wait is the gate runner's (`loop/gate-runner.ts`, #315/#320): it
  * honours the control inbox, hands back for a secret re-read, stops when its
- * supervisor is gone, and prints every line `ralph.sh` matches, so the
- * doctor's wait cannot drift from the other roles'. This file answers one
+ * supervisor is gone, prints every line for the operator and writes the
+ * outcome file `ralph.sh` reads, so the doctor's wait cannot drift from the
+ * other roles'. This file answers one
  * poll: the verdict, the wait it chose (jittered, or what a throttled read
  * asked for) and the retry line worth printing.
  *

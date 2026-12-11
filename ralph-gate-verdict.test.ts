@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart } from './test-support/test-ralph-fixture';
+import { scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -252,7 +252,8 @@ describe('the park sweep before the gate', () => {
 describe('backing off a target that is not moving', () => {
   const turns = (run: Run): string[] => run.argv.filter((l) => l.startsWith('claude run-id='));
   const records = (run: Run): string[] => run.argv.filter((line) => line.includes('loop-state.ts record'));
-  const SHEPHERD = 'frontier-gate: work available — Ralph PR #7 to shepherd';
+  // The PR to watch is the gate's `watch_pr` field (#325), as the coder's gate writes it.
+  const SHEPHERD = workAnswer('Ralph PR #7 to shepherd', { watchPr: 7, held: true });
   const PR_VIEW = JSON.stringify({
     state: 'OPEN',
     mergedAt: null,
@@ -459,7 +460,11 @@ describe('backing off a target that is not moving', () => {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
       FAKE_GATE_NTH: '2',
-      FAKE_GATE_NTH_OUTPUT: 'frontier-gate: secret re-read due — handing back to the supervisor — poll again in 0s',
+      FAKE_GATE_NTH_OUTPUT: gateAnswer('frontier-gate: secret re-read due — handing back to the supervisor — poll again in 0s', {
+        outcome: 'secret-reread',
+        wait: 0,
+        poll: 1,
+      }),
     });
     expect(run.status).toBe(0);
     expect(turns(run)).toHaveLength(2);

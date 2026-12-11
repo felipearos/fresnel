@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart } from './test-support/test-ralph-fixture';
+import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -398,11 +398,15 @@ describe('the plan usage stop', () => {
     expect(turns(run)).toHaveLength(1);
   });
 
+  /** Held work, as the coder's gate describes the PR it shepherds. */
+  const SHEPHERD_HELD = workAnswer('Ralph PR #7 to shepherd', { watchPr: 7, held: true });
+
   it('drains: announces the drain again when held work turns up after a quiet park', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       ...FAST,
       FAKE_USAGE_STOP: `${DRAIN}|${DRAIN}`,
-      FAKE_GATE_SEQUENCE: 'frontier-gate: work available — frontier ticket #1|frontier-gate: work available — Ralph PR #7 to shepherd',
+      // New work, then held work: the gate says which in its `held` field (#325).
+      FAKE_GATE_SEQUENCE: [workAnswer('frontier ticket #1', { ticket: 1 }), SHEPHERD_HELD].join('|'),
     });
     expect(run.status).toBe(0);
     expect(events(run)).toEqual(expect.arrayContaining(['usage-drain', 'usage-stop']));
@@ -415,7 +419,7 @@ describe('the plan usage stop', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       ...FAST,
       FAKE_USAGE_STOP: DRAIN,
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — Ralph PR #7 to shepherd',
+      FAKE_GATE_OUTPUT: SHEPHERD_HELD,
     });
     expect(run.status).toBe(0);
     expect(events(run)).toContain('usage-drain');

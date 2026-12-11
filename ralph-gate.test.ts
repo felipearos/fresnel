@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { scratchWorktree, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
+import { scratchWorktree, runSupervisor, gateCalls, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -27,7 +27,10 @@ describe('the gated supervisor', () => {
     const work = scratchWorktree();
     const run = runSupervisor(work, ['1'], {
       RALPH_WAIT_FOR_WORK: '1',
-      FAKE_GATE_OUTPUT: 'frontier-gate: the frontier is empty at 2026-08-20T11:15:00Z — waiting 1s (poll 4, idle 1h15m)',
+      // The waiting line, then the work it waited for: the line is what the
+      // log keeps, the outcome file what the supervisor acts on (#325).
+      FAKE_GATE_OUTPUT: 'frontier-gate: the frontier is empty at 2026-08-20T11:15:00Z — waiting 1s (poll 4, idle 1h15m)\\n'
+        + workAnswer('frontier ticket #1', { ticket: 1 }),
     });
     expect(run.supervisorLogs).toHaveLength(1);
     const log = readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8');
@@ -41,7 +44,7 @@ describe('the gated supervisor', () => {
   it('goes back to the checkpoint when the gate wakes for a control command', () => {
     const run = runSupervisor(scratchWorktree(), ['3'], {
       RALPH_WAIT_FOR_WORK: '300',
-      FAKE_GATE_FIRST_OUTPUT: 'frontier-gate: control command waiting — handing back to the supervisor',
+      FAKE_GATE_FIRST_OUTPUT: gateAnswer('frontier-gate: control command waiting — handing back to the supervisor', { outcome: 'control' }),
       FAKE_CONTROL_STOP_FROM: '2',
     });
 
@@ -134,7 +137,7 @@ describe('the gated supervisor', () => {
     // two of those halted an idle loop for a human. A lost race says nothing
     // about the gate being wrong, so it must never reach the halt. Since #5
     // this is only the gate's unreadable-probe fallback: the fake gate's
-    // default line carries no `claim held by this loop`, so the session is
+    // default answer is not `claimed`, so the session is
     // the one that claims, as it did before, and these race tests hold.
     const run = runSupervisor(scratchWorktree(), ['4'], {
       RALPH_WAIT_FOR_WORK: '1',
@@ -206,7 +209,8 @@ describe('the gated supervisor', () => {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
       FAKE_CLAIM_RACE: '0',
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — spec #5 has no open children left — closing it is the task',
+      // A closure parent names no ticket, so nothing can have raced for it.
+      FAKE_GATE_OUTPUT: workAnswer('spec #5 has no open children left — closing it is the task'),
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('disagree persistently');
@@ -221,7 +225,7 @@ describe('the gated supervisor', () => {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
       FAKE_CLAIM_RACE: '0',
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — frontier ticket #1 — Do it — claim held by this loop',
+      FAKE_GATE_OUTPUT: workAnswer('frontier ticket #1 — Do it — claim held by this loop', { ticket: 1, claimed: true }),
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('disagree persistently');
@@ -229,13 +233,13 @@ describe('the gated supervisor', () => {
   });
 
   it('still asks about a race when only the title mentions the held-claim marker (#5)', () => {
-    // The marker is the gate's suffix, never a substring of the title: a
-    // fallback verdict whose title quotes it must still be checked for a race.
+    // The claim is the gate's `claimed` field, never the case text (#325): an
+    // unclaimed verdict whose title quotes the marker must still be checked for a race.
     const run = runSupervisor(scratchWorktree(), ['3'], {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
       FAKE_CLAIM_RACE: '0',
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — frontier ticket #1 — Document the "claim held by this loop" marker',
+      FAKE_GATE_OUTPUT: workAnswer('frontier ticket #1 — Document the "claim held by this loop" marker', { ticket: 1 }),
     });
     expect(run.status).toBe(0);
     expect(run.argv.filter((l) => l.includes('claims/claim-race.ts'))).not.toHaveLength(0);
@@ -302,7 +306,7 @@ describe('the gated supervisor', () => {
       // the record, so what is left on disk is what the gate's answer did.
       FAKE_SIGIL_SEQUENCE: '<ralph>ALL_BLOCKED</ralph>|<ralph>NEEDS_TRIAGE</ralph>',
       FAKE_GATE_NTH: '2',
-      FAKE_GATE_NTH_OUTPUT: 'frontier-gate: work available — frontier ticket #2',
+      FAKE_GATE_NTH_OUTPUT: workAnswer('frontier ticket #2', { ticket: 2 }),
     });
     expect(run.status).toBe(1);
     expect(run.stdout).toContain('holding at the gate until its verdict changes (frontier ticket #1)');
@@ -347,8 +351,10 @@ describe('the gated supervisor', () => {
     seedHeld(work, { kind: 'frontier-ticket', ticket: 1, first, notified: false });
     const run = runSupervisor(work, ['1'], {
       RALPH_WAIT_FOR_WORK: '1',
-      FAKE_GATE_FIRST_OUTPUT:
+      FAKE_GATE_FIRST_OUTPUT: gateAnswer(
         `frontier-gate: hold budget spent — frontier ticket #1 held since ${first} (2d) — after poll 3`,
+        { outcome: 'hold-budget', reason: `frontier ticket #1 held since ${first} (2d)`, poll: 3 },
+      ),
       // The gate after the hand-back offers the held verdict again; the
       // iteration refuses it, which is the hold not taking — so the record
       // stays for this test to read.
@@ -382,7 +388,11 @@ describe('the gated supervisor', () => {
     const run = runSupervisor(work, ['1'], {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_GATE_SEES_HELD: '1',
-      FAKE_GATE_FIRST_OUTPUT: 'frontier-gate: hold released — the frontier is empty',
+      FAKE_GATE_FIRST_OUTPUT: gateAnswer('frontier-gate: hold released — the frontier is empty', {
+        outcome: 'hold-released',
+        reason: 'the frontier is empty',
+        poll: 0,
+      }),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -399,8 +409,12 @@ describe('the gated supervisor', () => {
     expect(afterGate(run.argv, 1)).not.toContain('ralph/claims/gate-verdict-store.ts clear');
   }, 30_000);
 
-  const RELEASED_1 = 'frontier-gate: hold released — every frontier candidate is held (#1)';
-  const OFFERS_1 = 'frontier-gate: work available — frontier ticket #1';
+  const RELEASED_1 = gateAnswer('frontier-gate: hold released — every frontier candidate is held (#1)', {
+    outcome: 'hold-released',
+    reason: 'every frontier candidate is held (#1)',
+    poll: 0,
+  });
+  const OFFERS_1 = workAnswer('frontier ticket #1', { ticket: 1 });
 
   it('re-holds a verdict that comes back after a flaky release on its original clock, without counting it', () => {
     const work = scratchWorktree();
@@ -454,7 +468,7 @@ describe('the gated supervisor', () => {
 
   it('stops for a human instead of spending a session each time the verdict changes back', () => {
     const work = scratchWorktree();
-    const OFFERS_2 = 'frontier-gate: work available — frontier ticket #2';
+    const OFFERS_2 = workAnswer('frontier ticket #2', { ticket: 2 });
     // Two refuted tickets taking turns at the head of the frontier (#290):
     // each change clears the other's record, so every refusal is a fresh hold.
     const run = runSupervisor(work, ['20'], {
@@ -477,7 +491,7 @@ describe('the gated supervisor', () => {
 
   it('starts the run of refuted verdicts again once work flows', () => {
     const work = scratchWorktree();
-    const OFFERS_2 = 'frontier-gate: work available — frontier ticket #2';
+    const OFFERS_2 = workAnswer('frontier ticket #2', { ticket: 2 });
     const run = runSupervisor(work, ['5'], {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_GATE_SEQUENCE: [OFFERS_1, OFFERS_2, OFFERS_1, OFFERS_2, OFFERS_1].join('|'),
@@ -496,8 +510,8 @@ describe('the gated supervisor', () => {
 
   it('keeps the bound when a retry-later iteration falls between the refusals', () => {
     const work = scratchWorktree();
-    const OFFERS_3 = 'frontier-gate: work available — frontier ticket #3';
-    const OFFERS_2 = 'frontier-gate: work available — frontier ticket #2';
+    const OFFERS_3 = workAnswer('frontier ticket #3', { ticket: 3 });
+    const OFFERS_2 = workAnswer('frontier ticket #2', { ticket: 2 });
     const run = runSupervisor(work, ['20'], {
       RALPH_WAIT_FOR_WORK: '1',
       RALPH_BACKOFF_BASE_SECONDS: '1',
@@ -528,10 +542,14 @@ describe('the gated supervisor', () => {
       REAL_CONTROLS: '1',
       RALPH_CONTROL_POLL_SECONDS: '1',
       FAKE_GATE_SEQUENCE: [
-        `frontier-gate: hold budget spent — frontier ticket #1 held since ${first} (10d) — after poll 3`,
+        gateAnswer(`frontier-gate: hold budget spent — frontier ticket #1 held since ${first} (10d) — after poll 3`, {
+          outcome: 'hold-budget',
+          reason: `frontier ticket #1 held since ${first} (10d)`,
+          poll: 3,
+        }),
         // The next gate run holds, then an operator's stop ends the run: the
         // only way out of a gate that keeps holding without a session.
-        `STOP:${holding}\\nfrontier-gate: control command waiting — handing back to the supervisor`,
+        `STOP:${gateAnswer(`${holding}\\nfrontier-gate: control command waiting — handing back to the supervisor`, { outcome: 'control' })}`,
       ].join('|'),
       FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
     });

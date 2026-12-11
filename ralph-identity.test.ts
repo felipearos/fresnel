@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { HARNESS, writeExecutable, FIXTURE_CONFIG, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
+import { HARNESS, writeExecutable, FIXTURE_CONFIG, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -120,10 +120,10 @@ describe('loop identity', () => {
 
     // The doctor's asks Buildkite rather than the backlog, so it is a different
     // command — and it names itself differently on the verdict line, which the
-    // supervisor must still read the case out of.
+    // supervisor never reads: the case comes from the outcome file (#325).
     const run = runSupervisor(doctor(), ['1'], {
       RALPH_LOOP_NAME: 'doco',
-      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — build 4821 on main is red (unit, 3 cases)',
+      FAKE_GATE_OUTPUT: workAnswer('build 4821 on main is red (unit, 3 cases)', {}, 'ci-doctor-gate'),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -131,10 +131,10 @@ describe('loop identity', () => {
     expect(gateCalls(run.argv)).toEqual([]);
     expect(caseOf(run)).toEqual(['build 4821 on main is red (unit, 3 cases)']);
 
-    // A coder's ticket case still falls out of its own gate's line, unchanged.
+    // A coder's ticket case comes from its own gate's outcome file the same way.
     const ticket = runSupervisor(doctor(), ['1'], {
       RALPH_LOOP_NAME: 'nova',
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — frontier ticket #612 — dup rows',
+      FAKE_GATE_OUTPUT: workAnswer('frontier ticket #612 — dup rows', { ticket: 612 }),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(caseOf(ticket)).toEqual(['frontier ticket #612 — dup rows']);
@@ -156,11 +156,15 @@ describe('loop identity', () => {
       return work;
     };
 
-    // The reason is everything after the branch, whatever it holds — a check
-    // name with a space or its own dash is still one reason.
+    // The gate names the PR and the reason in its fields (#325); the reason
+    // reaches the session whole, a check name with a space or a dash included.
     const run = runSupervisor(medic(), ['1'], {
       RALPH_LOOP_NAME: 'medi',
-      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — operator PR #2197 on felipearosr/thing — conflicting; red: buildkite/loggd, CI — e2e',
+      FAKE_GATE_OUTPUT: workAnswer(
+        'operator PR #2197 on felipearosr/thing — conflicting; red: buildkite/loggd, CI — e2e',
+        { watchPr: 2197, intake: { pr: '2197', reason: 'conflicting; red: buildkite/loggd, CI — e2e' } },
+        'pr-medic-gate',
+      ),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -173,7 +177,7 @@ describe('loop identity', () => {
     // Any other case leaves both empty — set, never stale or absent.
     const coder = runSupervisor(medic(), ['1'], {
       RALPH_LOOP_NAME: 'nova',
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — frontier ticket #612 — operator PR #1 on x — y',
+      FAKE_GATE_OUTPUT: workAnswer('frontier ticket #612 — operator PR #1 on x — y', { ticket: 612 }),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(field(coder, 'intake-pr')).toEqual(['']);
@@ -182,11 +186,8 @@ describe('loop identity', () => {
 
   /**
    * A pr-medic's gate on the gate runner (#321) describes its case as fields
-   * in the outcome file: one FAKE_GATE_OUTCOME_SEQUENCE entry, written with
-   * the fixture's `printf %b`, so `\n` is a newline.
+   * in the outcome file, which is all the supervisor reads (#325).
    */
-  const medicOutcome = (lines: string[]): string =>
-    ['version=1', 'gate=pr-medic-gate', 'outcome=work', ...lines, 'fields=yes', 'end', ''].join('\\n');
   const medicWithFields = () => {
     const work = scratchWorktree();
     writeFileSync(
@@ -207,13 +208,11 @@ describe('loop identity', () => {
     // the fields can have put the number and the reason there.
     const run = runSupervisor(medicWithFields(), ['1'], {
       RALPH_LOOP_NAME: 'medi',
-      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — operator pull request 2197 is red',
-      FAKE_GATE_OUTCOME_SEQUENCE: medicOutcome([
-        'case=operator pull request 2197 is red',
-        'watch_pr=2197',
-        'intake.pr=2197',
-        'intake.reason=conflicting; red: buildkite/loggd, CI — e2e: unit',
-      ]),
+      FAKE_GATE_OUTPUT: workAnswer(
+        'operator pull request 2197 is red',
+        { watchPr: 2197, intake: { pr: '2197', reason: 'conflicting; red: buildkite/loggd, CI — e2e: unit' } },
+        'pr-medic-gate',
+      ),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -225,13 +224,11 @@ describe('loop identity', () => {
   it("watches the PR a described pr-medic case names in watch_pr, not one in its case text", () => {
     const run = runSupervisor(medicWithFields(), ['1'], {
       RALPH_LOOP_NAME: 'medi',
-      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — operator PR #2197 on felipearosr/thing — conflicting',
-      FAKE_GATE_OUTCOME_SEQUENCE: medicOutcome([
-        'case=operator PR #2197 on felipearosr/thing — conflicting',
-        'watch_pr=3141',
-        'intake.pr=2197',
-        'intake.reason=conflicting',
-      ]),
+      FAKE_GATE_OUTPUT: workAnswer(
+        'operator PR #2197 on felipearosr/thing — conflicting',
+        { watchPr: 3141, intake: { pr: '2197', reason: 'conflicting' } },
+        'pr-medic-gate',
+      ),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -255,8 +252,7 @@ describe('loop identity', () => {
     const caseText = `reviewer pr #2197 @ ${head} — Fix the export dialog`;
     const run = runSupervisor(work, ['1'], {
       RALPH_LOOP_NAME: 'revi',
-      FAKE_GATE_OUTPUT: `reviewer-gate: work available — ${caseText}`,
-      FAKE_GATE_OUTCOME_SEQUENCE: ['version=1', 'gate=reviewer-gate', 'outcome=work', `case=${caseText}`, 'fields=yes', 'intake.pr=2197', `intake.head=${head}`, 'end', ''].join('\\n'),
+      FAKE_GATE_OUTPUT: workAnswer(caseText, { intake: { pr: '2197', head } }, 'reviewer-gate'),
       // RETRY_LATER settles the backoff whatever the case, so the settle line exists to read.
       FAKE_SIGIL: '<ralph>RETRY_LATER</ralph>',
     });
@@ -325,7 +321,7 @@ describe('loop identity', () => {
     // COMPLETE this would retire a loop whose subject is still red.
     const run = runSupervisor(withRole('ci-doctor', 'doco'), ['1'], {
       RALPH_LOOP_NAME: 'doco',
-      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — build 4821 on main is red',
+      FAKE_GATE_OUTPUT: workAnswer('build 4821 on main is red', {}, 'ci-doctor-gate'),
       FAKE_SIGIL_SEQUENCE: '<ralph>COMPLETE</ralph>|<ralph>COMPLETE</ralph>',
     });
     expect(run.status).toBe(1);
@@ -409,7 +405,7 @@ describe('loop identity', () => {
     const work = withMedic();
     const medic = runSupervisor(work, ['1'], {
       RALPH_LOOP_NAME: 'medi',
-      FAKE_GATE_OUTPUT: 'pr-medic-gate: work available — PR #2197 is red (buildkite/loggd)',
+      FAKE_GATE_OUTPUT: workAnswer('PR #2197 is red (buildkite/loggd)', { watchPr: 2197, intake: { pr: '2197', reason: 'red (buildkite/loggd)' } }, 'pr-medic-gate'),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(medic.status).toBe(0);
@@ -427,7 +423,7 @@ describe('loop identity', () => {
     const doctorWork = withMedic();
     const doctor = runSupervisor(doctorWork, ['1'], {
       RALPH_LOOP_NAME: 'doco',
-      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — build 4821 on main is red',
+      FAKE_GATE_OUTPUT: workAnswer('build 4821 on main is red', {}, 'ci-doctor-gate'),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(doctor.status).toBe(0);
@@ -437,8 +433,8 @@ describe('loop identity', () => {
     expect(sessionArgv(doctor)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
 
     for (const [loop, gate] of [
-      ['nova', 'frontier-gate: work available — frontier ticket #612 — dup rows'],
-      ['tria', 'triage-gate: work available — 3 issues to triage'],
+      ['nova', workAnswer('frontier ticket #612 — dup rows', { ticket: 612 })],
+      ['tria', workAnswer('3 issues to triage', {}, 'triage-gate')],
     ] as const) {
       // Its own scratch harness, so the path asserted below is this run's.
       const roleWork = withMedic();
@@ -451,6 +447,12 @@ describe('loop identity', () => {
       expect(sessionArgv(run)[0]?.match(/--settings/g) ?? []).toHaveLength(1);
     }
   });
+
+  const CLERK_BATCH = workAnswer(
+    '1 settled report in C0TESTCHAN1 (batch-1760961660.000100, attempt 1) — oldest https://example.slack.com/archives/C0TESTCHAN1/p1760961660000100',
+    { intake: { kind: 'report-batch' } },
+    'clerk-gate',
+  );
 
   it("runs a clerk's iteration on its batch under its own rails, holding no Slack or Jira credential", () => {
     // One clerk iteration through the supervisor (felipearos/ralph#318): the
@@ -471,7 +473,7 @@ describe('loop identity', () => {
       RALPH_LOOP_NAME: 'clara',
       RALPH_CLERK_SLACK_TOKEN: 'xoxb-clerk-test-0123456789',
       RALPH_CLERK_JIRA_TOKEN: 'clerk@example.com:jira-test-0123456789',
-      FAKE_GATE_OUTPUT: 'clerk-gate: work available — 1 settled report in C0TESTCHAN1 (batch-1760961660.000100, attempt 1) — oldest https://example.slack.com/archives/C0TESTCHAN1/p1760961660000100',
+      FAKE_GATE_OUTPUT: CLERK_BATCH,
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -510,7 +512,7 @@ describe('loop identity', () => {
       RALPH_LOOP_NAME: 'clara',
       FAKE_CLERK_SLACK: 'xoxb-clerk-scope-0123456789',
       FAKE_CLERK_JIRA: 'clerk@example.com:jira-scope-0123456789',
-      FAKE_GATE_OUTPUT: 'clerk-gate: work available — 1 settled report in C0TESTCHAN1 (batch-1760961660.000100, attempt 1) — oldest https://example.slack.com/archives/C0TESTCHAN1/p1760961660000100',
+      FAKE_GATE_OUTPUT: CLERK_BATCH,
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -546,7 +548,7 @@ describe('loop identity', () => {
       FAKE_PREFLIGHT_SEES_UNREAD: '1',
       FAKE_CLERK_SLACK: 'xoxb-clerk-scope-0123456789',
       FAKE_CLERK_JIRA: 'clerk@example.com:jira-scope-0123456789',
-      FAKE_GATE_OUTPUT: 'clerk-gate: work available — 1 settled report in C0TESTCHAN1 (batch-1760961660.000100, attempt 1) — oldest https://example.slack.com/archives/C0TESTCHAN1/p1760961660000100',
+      FAKE_GATE_OUTPUT: CLERK_BATCH,
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -573,7 +575,12 @@ describe('loop identity', () => {
     loops: ['nova', { name: 'senti', role: 'sentinel' }],
     sentinel: { reporter: { kind: 'sentry', org: 'acme', project: 'web', environment: 'production' } },
   };
-  const SENTINEL_REREAD_LINE = 'sentinel-gate: secret re-read due — handing back to the supervisor — poll again in 1s';
+  const SENTINEL_REREAD = gateAnswer('sentinel-gate: secret re-read due — handing back to the supervisor — poll again in 1s', {
+    outcome: 'secret-reread',
+    wait: 1,
+    poll: 1,
+  });
+  const SENTRY_WEB_1 = workAnswer('sentry issue WEB-1', { intake: { reporter: 'sentry', issue_id: 'WEB-1' } }, 'sentinel-gate');
   const SENTINEL_TOKEN = 'sntrys_sentinel-test-0123456789';
 
   it("re-reads a sentinel's token Doppler could not hand over, between gate polls", () => {
@@ -587,8 +594,8 @@ describe('loop identity', () => {
       RALPH_WAIT_FOR_WORK: '30',
       FAKE_DOPPLER_LOCKED_READS: '1',
       FAKE_SENTINEL_SENTRY: SENTINEL_TOKEN,
-      FAKE_GATE_FIRST_OUTPUT: SENTINEL_REREAD_LINE,
-      FAKE_GATE_OUTPUT: 'sentinel-gate: work available — sentry issue WEB-1',
+      FAKE_GATE_FIRST_OUTPUT: SENTINEL_REREAD,
+      FAKE_GATE_OUTPUT: SENTRY_WEB_1,
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -613,8 +620,8 @@ describe('loop identity', () => {
       RALPH_WAIT_FOR_WORK: '30',
       FAKE_SENTINEL_SENTRY: SENTINEL_TOKEN,
       FAKE_SENTINEL_CHECK_STATUS: '1',
-      FAKE_GATE_FIRST_OUTPUT: SENTINEL_REREAD_LINE,
-      FAKE_GATE_OUTPUT: 'sentinel-gate: work available — sentry issue WEB-1',
+      FAKE_GATE_FIRST_OUTPUT: SENTINEL_REREAD,
+      FAKE_GATE_OUTPUT: SENTRY_WEB_1,
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -649,7 +656,7 @@ describe('loop identity', () => {
       RALPH_WAIT_FOR_WORK: '30',
       // A closed local port: the check cannot reach PostHog, so it hands the key over unproved, never over the network.
       RALPH_SENTINEL_POSTHOG_API: 'http://127.0.0.1:9',
-      FAKE_GATE_OUTPUT: 'sentinel-gate: work available — posthog issue 01',
+      FAKE_GATE_OUTPUT: workAnswer('posthog issue 01', { intake: { reporter: 'posthog', issue_id: '01' } }, 'sentinel-gate'),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -677,7 +684,7 @@ describe('loop identity', () => {
       RALPH_LOOP_NAME: 'senti',
       RALPH_PROJECT_ID: 'acme-web',
       RALPH_WAIT_FOR_WORK: '30',
-      FAKE_GATE_OUTPUT: 'sentinel-gate: work available — sentry issue WEB-1',
+      FAKE_GATE_OUTPUT: SENTRY_WEB_1,
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -761,8 +768,8 @@ describe('loop identity', () => {
       FAKE_RETRY_SECRET: token,
       FAKE_DOPPLER_LOCKED_READS: '1',
       FAKE_DOPPLER_LOCKED_NAME: 'RALPH_BUILDKITE_RETRY_TOKEN',
-      FAKE_GATE_FIRST_OUTPUT: 'ci-doctor-gate: secret re-read due — handing back to the supervisor — poll again in 1s',
-      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — build 4821 on main is red (unit, 3 cases)',
+      FAKE_GATE_FIRST_OUTPUT: gateAnswer('ci-doctor-gate: secret re-read due — handing back to the supervisor — poll again in 1s', { outcome: 'secret-reread', wait: 1, poll: 1 }),
+      FAKE_GATE_OUTPUT: workAnswer('build 4821 on main is red (unit, 3 cases)', {}, 'ci-doctor-gate'),
       FAKE_SIGIL: '<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -825,8 +832,7 @@ describe('loop identity', () => {
     "export RALPH_MODEL_STAGE_VARS='RALPH_MODEL_ORCHESTRATOR RALPH_MODEL_CODE_CONTEXT'",
     "export RALPH_RUNNER_STAGE_VARS='RALPH_RUNNER_ORCHESTRATOR RALPH_RUNNER_CODE_CONTEXT'",
   ].join('\n');
-  const CLERK_BATCH = 'clerk-gate: work available — 1 settled report in C0TESTCHAN1 (batch-1760961660.000100, attempt 1) — oldest https://example.slack.com/archives/C0TESTCHAN1/p1760961660000100';
-  const CODE_CONTEXT_CASE = 'clerk-gate: work available — code context OAI-62 (pwa)';
+  const CODE_CONTEXT_CASE = workAnswer('code context OAI-62 (pwa)', { intake: { kind: 'code-context', ticket_key: 'OAI-62' } }, 'clerk-gate');
   const clerkWork = (template = true) => {
     const work = scratchWorktree();
     writeFileSync(
@@ -908,17 +914,14 @@ describe('loop identity', () => {
 
   /**
    * The clerk's gate on the gate runner (#322) describes its work as fields:
-   * `intake.kind` and, for a code-context case, `intake.ticket_key`. A described
-   * case is chosen from them, whatever its text says; one with no outcome file
-   * is still read from its text.
+   * `intake.kind` and, for a code-context case, `intake.ticket_key`. A case is
+   * chosen from them, whatever its text says; one with no outcome file is no
+   * verdict at all (#325), and runs no session.
    */
-  const clerkOutcome = (caseText: string, intake: string[]): string =>
-    ['version=1', 'gate=clerk-gate', 'outcome=work', `case=${caseText}`, ...intake, 'fields=yes', 'end', ''].join('\\n');
 
   it("chooses a described clerk case's code-context session from its fields, not its case text", () => {
     const run = runSupervisor(clerkWork(), ['1'], clerkEnv({
-      FAKE_GATE_OUTPUT: 'clerk-gate: work available — a case worded any way at all',
-      FAKE_GATE_OUTCOME_SEQUENCE: clerkOutcome('a case worded any way at all', ['intake.kind=code-context', 'intake.ticket_key=OAI-77']),
+      FAKE_GATE_OUTPUT: workAnswer('a case worded any way at all', { intake: { kind: 'code-context', ticket_key: 'OAI-77' } }, 'clerk-gate'),
     }));
     expect(run.status).toBe(0);
     expect(run.argv).toContain('gate outcome-file=set');
@@ -930,8 +933,7 @@ describe('loop identity', () => {
 
   it("runs a described report batch as a clerk iteration even when its case text reads like code context", () => {
     const run = runSupervisor(clerkWork(), ['1'], clerkEnv({
-      FAKE_GATE_OUTPUT: CODE_CONTEXT_CASE,
-      FAKE_GATE_OUTCOME_SEQUENCE: clerkOutcome('code context OAI-62 (pwa)', ['intake.kind=report-batch']),
+      FAKE_GATE_OUTPUT: workAnswer('code context OAI-62 (pwa)', { intake: { kind: 'report-batch' } }, 'clerk-gate'),
     }));
     expect(run.status).toBe(0);
     expect(sessionArgv(run)).toHaveLength(1);
@@ -940,18 +942,25 @@ describe('loop identity', () => {
     expect(run.stdout).not.toContain('is code context');
   });
 
-  it("chooses the code-context session from the case text when the gate wrote no outcome file", () => {
-    // No FAKE_GATE_OUTCOME_SEQUENCE: the fake gate leaves the outcome file unwritten.
-    const run = runSupervisor(clerkWork(), ['1'], clerkEnv({ FAKE_GATE_OUTPUT: CODE_CONTEXT_CASE }));
-    expect(run.status).toBe(0);
-    expect(sessionArgv(run)[0]).toContain('-p rendered:a stub code-context prompt');
-    expect(run.stdout).toContain('iteration 1 is code context OAI-62 — prompts/clerk-code-context.md on claude-opus-5-5 (effort high).');
+  it("never reads a code-context case out of the line when the gate wrote no outcome file (#325)", () => {
+    // A line with no outcome file, as a gate from before the runner printed
+    // it: no verdict, so the bounded retry and then a stop, never a session.
+    const run = runSupervisor(clerkWork(), ['1'], clerkEnv({
+      RALPH_GATE_RETRY_MAX: '2',
+      RALPH_GATE_RETRY_SECONDS: '1',
+      RALPH_GATE_RETRY_MAX_SECONDS: '1',
+      FAKE_GATE_OUTPUT: gateAnswer('clerk-gate: work available — code context OAI-62 (pwa)'),
+    }));
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('the intake gate did not reach a verdict (status 0) — retrying');
+    expect(run.stdout).toContain('the intake gate failed to start; stopping.');
+    expect(sessionArgv(run)).toHaveLength(0);
+    expect(run.stdout).not.toContain('is code context');
   });
 
   it("runs a described code-context case as a clerk iteration, with a warning, when code context is off", () => {
     const run = runSupervisor(clerkWork(false), ['1'], clerkEnv({
-      FAKE_GATE_OUTPUT: 'clerk-gate: work available — code context OAI-77 (pwa)',
-      FAKE_GATE_OUTCOME_SEQUENCE: clerkOutcome('code context OAI-77 (pwa)', ['intake.kind=code-context', 'intake.ticket_key=OAI-77']),
+      FAKE_GATE_OUTPUT: workAnswer('code context OAI-77 (pwa)', { intake: { kind: 'code-context', ticket_key: 'OAI-77' } }, 'clerk-gate'),
     }));
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('but code context is off for this run; running it as a clerk iteration.');
@@ -962,7 +971,7 @@ describe('loop identity', () => {
 
   it("never renders the code-context prompt, or switches on its case text, for a role that is not the clerk", () => {
     const work = clerkWork();
-    const run = runSupervisor(work, ['1'], { FAKE_GATE_OUTPUT: 'frontier-gate: work available — code context OAI-62 (pwa)' });
+    const run = runSupervisor(work, ['1'], { FAKE_GATE_OUTPUT: workAnswer('code context OAI-62 (pwa)') });
     expect(run.status).toBe(0);
     expect(run.argv.some((line) => line.includes('clerk-code-context.md'))).toBe(false);
     expect(sessionArgv(run)[0]).toContain('-p rendered:a stub prompt');
@@ -1042,13 +1051,13 @@ describe('loop identity', () => {
       expect(sessionArgv(run)).toHaveLength(1);
       return sessionArgv(run)[0] ?? '';
     };
-    const DOCO = 'ci-doctor-gate: work available — build 4821 on main is red';
+    const DOCO = workAnswer('build 4821 on main is red', {}, 'ci-doctor-gate');
 
     expect(session(undefined, 'doco', DOCO)).toContain(deny);
     expect(session('mergify', 'doco', DOCO)).toContain(deny);
     expect(session('github-queue', 'doco', DOCO)).not.toContain('--disallowedTools');
     expect(session('direct', 'doco', DOCO)).not.toContain('--disallowedTools');
-    expect(session(undefined, 'nova', 'frontier-gate: work available — frontier ticket #612 — dup rows')).not.toContain('--disallowedTools');
+    expect(session(undefined, 'nova', workAnswer('frontier ticket #612 — dup rows', { ticket: 612 }))).not.toContain('--disallowedTools');
   });
 
   /**
@@ -1058,7 +1067,7 @@ describe('loop identity', () => {
    */
   it("leaves a ci-doctor gh pr merge open when the fragment's ENQUEUE section is that command", () => {
     const deny = '--disallowedTools Bash(gh pr merge:*) Bash(gh pr merge *)';
-    const DOCO = 'ci-doctor-gate: work available — build 4821 on main is red';
+    const DOCO = workAnswer('build 4821 on main is red', {}, 'ci-doctor-gate');
     const withFragment = (fragment: string): string => {
       const work = withMedic();
       writeFileSync(join(work.root, '.ralph', 'prompt.md'), fragment);
@@ -1147,7 +1156,7 @@ describe('loop identity', () => {
   it('keeps the phase machinery for a role that has it', () => {
     const run = runSupervisor(withRole('ci-doctor', 'doco'), ['1'], {
       RALPH_LOOP_NAME: 'doco',
-      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — build 4821 on main is red',
+      FAKE_GATE_OUTPUT: workAnswer('build 4821 on main is red', {}, 'ci-doctor-gate'),
       FAKE_SIGIL_SEQUENCE: '<ralph>PHASE verify 7</ralph>|<ralph>DONE</ralph>',
     });
     expect(run.status).toBe(0);
@@ -1383,9 +1392,9 @@ describe('loop identity', () => {
   });
 
   it("checks the claim race against the ROLE's own pick, not a coder's", () => {
-    // A CHARACTERISATION test, not a change: `ralph.sh` parses the ticket off
-    // whichever gate's verdict line it got (`GATE_TICKET`), so this passes on
-    // `main` too and no production line in this branch touches it. Pinned
+    // A CHARACTERISATION test, not a change: `ralph.sh` takes the ticket from
+    // whichever gate's outcome file it got (its `ticket` field, #325), so this
+    // passes on `main` too and no production line in this branch touches it. Pinned
     // because #146 asks for the behaviour by name — a triager's gate probed
     // the triage bucket, so the ticket is a triage unit's, and a triager that
     // lost its unit to another loop must go back to the gate rather than count
@@ -1396,12 +1405,12 @@ describe('loop identity', () => {
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
       FAKE_CLAIM_RACE: '0',
-      FAKE_GATE_OUTPUT: 'frontier-gate: work available — frontier ticket #146 — Staff the tree',
+      FAKE_GATE_OUTPUT: workAnswer('frontier ticket #146 — Staff the tree', { ticket: 146 }),
     });
     expect(run.status).toBe(0);
     expect(run.argv.filter((l) => l.includes('claim-race.ts 146'))).not.toHaveLength(0);
     // Only the coder's gate knows `--claim` (#5); a triager's gets the argv it
-    // always got, and its line carries no held claim, so the race is asked.
+    // always got, and its answer carries no `claimed`, so the race is asked.
     const roleGate = run.argv.filter((l) => l.startsWith('ralph/triage/gate.ts'));
     expect(roleGate).not.toHaveLength(0);
     expect(roleGate.some((l) => l.includes('--claim'))).toBe(false);
@@ -1417,7 +1426,7 @@ describe('loop identity', () => {
       RALPH_LOOP_NAME: 'doco',
       RALPH_WAIT_FOR_WORK: '1',
       FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
-      FAKE_GATE_OUTPUT: 'ci-doctor-gate: work available — frontier ticket #1',
+      FAKE_GATE_OUTPUT: workAnswer('frontier ticket #1', {}, 'ci-doctor-gate'),
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('disagree persistently');

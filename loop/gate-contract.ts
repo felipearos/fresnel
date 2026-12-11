@@ -1,11 +1,13 @@
 /**
  * The behaviour every intake gate owes the supervisor (#315), as one suite
  * each gate's test file runs against its own scratch project, in the manner
- * of `tracker/contract.ts`. `ralph.sh` reads a gate through its exit status,
- * its last line and, when it names one in `RALPH_GATE_OUTCOME_FILE`, the
- * outcome file (#316), so that is all this asserts: a single ask that finds
- * nothing, a supervisor that is gone, a command waiting in the inbox, each
- * with and without the file.
+ * of `tracker/contract.ts`. `ralph.sh` reads a gate's verdict from its exit
+ * status and the outcome file it names in `RALPH_GATE_OUTCOME_FILE` (#316,
+ * #325); the gate's last line is for the operator, and for supervisors from
+ * before #325 that may still be running. So this asserts all three: a single
+ * ask that finds nothing, a supervisor that is gone, a command waiting in the
+ * inbox, each with and without the file — and that a gate given no outcome
+ * path writes nothing.
  *
  * It SPAWNS PROCESSES: every case runs the gate with `bun` as a child. The
  * calling test file must call `subprocessSuite(...)` from
