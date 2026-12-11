@@ -1,0 +1,356 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+
+import { EMPTY_ANSWER, type CommandError, type Result } from "./command-model";
+import { createFormDraftSession, settleAnswer, type FormFields } from "./form-draft-session";
+import type { SaveNotice } from "./rules-save-model";
+
+interface Form {
+  on: boolean;
+  a: string;
+  b: string;
+}
+type View = Form;
+type Body = { rules: { on: boolean; a: string; b: string } };
+type Answer = { outcome: "committed" | "refused" };
+
+// Like `reviewerChangedCount`: the kill switch is not an edit of the form.
+const changedCount = (x: Form, y: Form) => (x.a !== y.a ? 1 : 0) + (x.b !== y.b ? 1 : 0);
+
+const FIELDS: FormFields<View, Form, Body, Answer> = {
+  fromView: (view) => ({ ...view }),
+  changedCount,
+  problems: (form) => (form.a === "" ? ["a is empty"] : []),
+  body: (form) => (form.b === "nobody" ? null : { rules: { ...form } }),
+  notSaved: (form) => ({ tone: "bad", text: `Not saved: ${form.a === "" ? "a is empty" : "no body"}` }),
+  answer: (value) => {
+    const outcome = (value as { outcome?: unknown }).outcome;
+    return outcome === "committed" || outcome === "refused" ? { outcome } : null;
+  },
+  settle: (answer) =>
+    answer.outcome === "committed"
+      ? { landed: true, notice: { tone: "good", text: "Saved" } }
+      : { landed: false, notice: { tone: "bad", text: "Refused by the form" } },
+  follows: "on",
+};
+
+const ABORTED: CommandError = { kind: "Aborted", message: "", status: null };
+const DOWN: CommandError = { kind: "Unreachable", message: "server down", status: null };
+const COMMITTED: Result<unknown, CommandError> = { ok: true, value: { outcome: "committed" } };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+function harness() {
+  const sent: Body[] = [];
+  const pending: ReturnType<typeof deferred<Result<unknown, CommandError>>>[] = [];
+  let refreshed = 0;
+  let clock = 1000;
+  let notified = 0;
+  const session = createFormDraftSession(FIELDS, {
+    send: (body) => {
+      sent.push(body);
+      const next = deferred<Result<unknown, CommandError>>();
+      pending.push(next);
+      return next.promise;
+    },
+    refresh: () => {
+      refreshed += 1;
+    },
+    now: () => clock,
+  });
+  session.subscribe(() => {
+    notified += 1;
+  });
+  return {
+    session,
+    sent,
+    /** Answer the oldest send still in flight. */
+    answer: (result: Result<unknown, CommandError>) => pending.shift()!.resolve(result),
+    refreshed: () => refreshed,
+    notified: () => notified,
+    tick: (ms: number) => {
+      clock += ms;
+    },
+  };
+}
+
+const VIEW: View = { on: true, a: "one", b: "two" };
+
+/** Save the current draft and answer it with `result`. */
+async function saveWith(h: ReturnType<typeof harness>, result: Result<unknown, CommandError>) {
+  const saving = h.session.save();
+  h.answer(result);
+  await saving;
+}
+
+describe("seeding and rebasing", () => {
+  it("is empty and clean before the first read", () => {
+    const h = harness();
+    expect(h.session.snapshot()).toEqual({ draft: null, base: null, dirty: 0, problems: [], busy: null, outcome: null, awaitingRead: false });
+  });
+
+  it("seeds the draft from the first read", () => {
+    const h = harness();
+    h.session.read(VIEW);
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual(VIEW);
+    expect(snap.base).toEqual(VIEW);
+    expect(snap.dirty).toBe(0);
+  });
+
+  it("follows a new read while the draft equals the previous read", () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.read({ on: true, a: "new", b: "two" });
+    expect(h.session.snapshot().draft).toEqual({ on: true, a: "new", b: "two" });
+    expect(h.session.snapshot().dirty).toBe(0);
+  });
+
+  it("keeps an edited draft over a new read, taking only the always-follow field", () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    h.session.read({ on: false, a: "one", b: "theirs" });
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual({ on: false, a: "mine", b: "two" });
+    expect(snap.base).toEqual({ on: false, a: "one", b: "theirs" });
+    expect(snap.dirty).toBe(2);
+  });
+
+  it("takes the read after a landed save when the draft equals what was sent", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    await saveWith(h, COMMITTED);
+    // The read normalises what was saved; the draft takes it rather than keeping the sent copy.
+    h.session.read({ on: true, a: "mine", b: "normalised" });
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual({ on: true, a: "mine", b: "normalised" });
+    expect(snap.awaitingRead).toBe(false);
+    expect(snap.dirty).toBe(0);
+  });
+});
+
+describe("dirty around a save", () => {
+  it("counts before, holds during, and clears after a landed save until the read", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    expect(h.session.snapshot().dirty).toBe(1);
+
+    const saving = h.session.save();
+    expect(h.session.snapshot().busy).toBe("save");
+    expect(h.session.snapshot().dirty).toBe(1);
+
+    h.answer(COMMITTED);
+    await saving;
+    const after = h.session.snapshot();
+    expect(after.busy).toBeNull();
+    expect(after.awaitingRead).toBe(true);
+    expect(after.dirty).toBe(0);
+    expect(after.outcome).toEqual({ kind: "notice", verb: "saved", notice: { tone: "good", text: "Saved" }, at: 1000 });
+    expect(h.sent).toEqual([{ rules: { on: true, a: "mine", b: "two" } }]);
+    expect(h.refreshed()).toBe(1);
+  });
+
+  it("keeps an edit made while a save is in flight, and counts it once the save lands", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    const saving = h.session.save();
+    h.session.edit({ on: true, a: "mine", b: "later" });
+    h.answer(COMMITTED);
+    await saving;
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual({ on: true, a: "mine", b: "later" });
+    expect(snap.dirty).toBe(2);
+    expect(snap.outcome?.kind).toBe("notice");
+
+    // The read of what was saved keeps the later edit, which is still unsaved.
+    h.session.read({ on: true, a: "mine", b: "two" });
+    expect(h.session.snapshot().draft).toEqual({ on: true, a: "mine", b: "later" });
+    expect(h.session.snapshot().dirty).toBe(1);
+  });
+
+  it("clears the outcome on an edit while no send is in flight", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "", b: "two" });
+    await h.session.save();
+    expect(h.session.snapshot().outcome?.kind).toBe("notice");
+    h.session.edit({ on: true, a: "fixed", b: "two" });
+    expect(h.session.snapshot().outcome).toBeNull();
+  });
+
+  it("ends the wait on a failed re-read and keeps the draft", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    await saveWith(h, COMMITTED);
+    expect(h.session.snapshot().awaitingRead).toBe(true);
+    h.session.readFailed();
+    const snap = h.session.snapshot();
+    expect(snap.awaitingRead).toBe(false);
+    expect(snap.draft).toEqual({ on: true, a: "mine", b: "two" });
+    expect(snap.base).toEqual(VIEW);
+    expect(snap.dirty).toBe(1);
+  });
+
+  it("does nothing harmful on a failed read before any read", () => {
+    const h = harness();
+    h.session.readFailed();
+    expect(h.session.snapshot()).toEqual({ draft: null, base: null, dirty: 0, problems: [], busy: null, outcome: null, awaitingRead: false });
+  });
+});
+
+describe("reset and refusals before sending", () => {
+  it("resets the draft to the read and clears the outcome", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "", b: "two" });
+    expect(h.session.snapshot().problems).toEqual(["a is empty"]);
+    await h.session.save();
+    h.session.reset();
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual(VIEW);
+    expect(snap.outcome).toBeNull();
+    expect(snap.problems).toEqual([]);
+    expect(snap.dirty).toBe(0);
+  });
+
+  it("refuses a save with problems or no body without sending or refreshing", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "", b: "two" });
+    await h.session.save();
+    expect(h.session.snapshot().outcome).toEqual({ kind: "notice", verb: "saved", notice: { tone: "bad", text: "Not saved: a is empty" }, at: 1000 });
+    h.session.edit({ on: true, a: "one", b: "nobody" });
+    h.tick(5);
+    await h.session.save();
+    expect(h.session.snapshot().outcome).toEqual({ kind: "notice", verb: "saved", notice: { tone: "bad", text: "Not saved: no body" }, at: 1005 });
+    expect(h.sent).toEqual([]);
+    expect(h.refreshed()).toBe(0);
+  });
+
+  it("does nothing on save before the first read", async () => {
+    const h = harness();
+    await h.session.save();
+    expect(h.sent).toEqual([]);
+    expect(h.session.snapshot().outcome).toBeNull();
+  });
+
+  it("shows a notice refused before sending, sending and refreshing nothing", () => {
+    const h = harness();
+    h.session.read(VIEW);
+    const notice: SaveNotice = { tone: "bad", text: "Not switched: fix the rules first" };
+    h.session.refused("switched", notice);
+    expect(h.session.snapshot().outcome).toEqual({ kind: "notice", verb: "switched", notice, at: 1000 });
+    expect(h.sent).toEqual([]);
+    expect(h.refreshed()).toBe(0);
+  });
+});
+
+describe("every settle outcome of a sent save", () => {
+  const cases: { name: string; result: Result<unknown, CommandError>; outcome: unknown; landed: boolean }[] = [
+    { name: "cancelled", result: { ok: false, error: ABORTED }, outcome: null, landed: false },
+    { name: "refused", result: { ok: false, error: DOWN }, outcome: { kind: "refused", verb: "saved", error: DOWN, at: 1000 }, landed: false },
+    { name: "an empty answer", result: { ok: true, value: null }, outcome: { kind: "refused", verb: "saved", error: EMPTY_ANSWER, at: 1000 }, landed: false },
+    { name: "an unreadable answer", result: { ok: true, value: { nope: 1 } }, outcome: { kind: "refused", verb: "saved", error: EMPTY_ANSWER, at: 1000 }, landed: false },
+    { name: "accepted", result: COMMITTED, outcome: { kind: "notice", verb: "saved", notice: { tone: "good", text: "Saved" }, at: 1000 }, landed: true },
+    {
+      name: "rejected by the form",
+      result: { ok: true, value: { outcome: "refused" } },
+      outcome: { kind: "notice", verb: "saved", notice: { tone: "bad", text: "Refused by the form" }, at: 1000 },
+      landed: false,
+    },
+  ];
+
+  for (const c of cases) {
+    it(`settles ${c.name}, and refreshes`, async () => {
+      const h = harness();
+      h.session.read(VIEW);
+      h.session.edit({ on: true, a: "mine", b: "two" });
+      await saveWith(h, c.result);
+      const snap = h.session.snapshot();
+      expect(snap.outcome).toEqual(c.outcome);
+      expect(snap.awaitingRead).toBe(c.landed);
+      expect(snap.busy).toBeNull();
+      expect(h.refreshed()).toBe(1);
+    });
+
+    it(`settleAnswer: ${c.name}`, () => {
+      expect(settleAnswer(c.result, "saved", FIELDS.answer, FIELDS.settle, 1000)).toEqual({ outcome: c.outcome, landed: c.landed });
+    });
+  }
+});
+
+describe("the second body (the kill switch)", () => {
+  it("sends the given body, never the draft, keeps the draft and refreshes", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    const body: Body = { rules: { on: false, a: "one", b: "two" } };
+    const switched = (answer: Answer) => ({ landed: answer.outcome === "committed", notice: { tone: "good" as const, text: "Switched off" } });
+    const sending = h.session.sendOther("switched", body, switched);
+    expect(h.session.snapshot().busy).toBe("switched");
+    // A save while the switch is in flight waits its turn: nothing is sent.
+    await h.session.save();
+    expect(h.sent).toEqual([body]);
+    h.answer(COMMITTED);
+    await sending;
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual({ on: true, a: "mine", b: "two" });
+    expect(snap.awaitingRead).toBe(false);
+    expect(snap.dirty).toBe(1);
+    expect(snap.outcome).toEqual({ kind: "notice", verb: "switched", notice: { tone: "good", text: "Switched off" }, at: 1000 });
+    expect(h.refreshed()).toBe(1);
+
+    // The read of the switch keeps the edit and follows the switch.
+    h.session.read({ on: false, a: "one", b: "two" });
+    expect(h.session.snapshot().draft).toEqual({ on: false, a: "mine", b: "two" });
+  });
+
+  it("settles with the form's own settle when none is given, and refreshes on a refusal", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    const sending = h.session.sendOther("switched", { rules: { on: false, a: "one", b: "two" } });
+    h.answer({ ok: false, error: DOWN });
+    await sending;
+    expect(h.session.snapshot().outcome).toEqual({ kind: "refused", verb: "switched", error: DOWN, at: 1000 });
+    expect(h.refreshed()).toBe(1);
+  });
+});
+
+describe("the snapshot", () => {
+  it("keeps its identity until something changes, and notifies on each change", () => {
+    const h = harness();
+    const first = h.session.snapshot();
+    expect(h.session.snapshot()).toBe(first);
+    h.session.read(VIEW);
+    const second = h.session.snapshot();
+    expect(second).not.toBe(first);
+    expect(h.session.snapshot()).toBe(second);
+    expect(h.notified()).toBe(1);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    expect(h.session.snapshot()).not.toBe(second);
+    expect(h.notified()).toBe(2);
+  });
+
+  it("stops notifying once unsubscribed", () => {
+    const h = harness();
+    let calls = 0;
+    const stop = h.session.subscribe(() => {
+      calls += 1;
+    });
+    h.session.read(VIEW);
+    stop();
+    h.session.reset();
+    expect(calls).toBe(1);
+  });
+});
