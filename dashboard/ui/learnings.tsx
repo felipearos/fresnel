@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useCommand } from "./command";
 import { plainNotice } from "./command-model";
-import { settleWrite } from "./form-draft-session";
+import { readAnswer, settleWrite } from "./form-draft-session";
 import { Quiet } from "./label";
 import { Loading } from "./loading";
 import {
@@ -68,10 +68,6 @@ function Inline({ text }: { text: string }) {
 
 const LINK = "text-status-info underline-offset-2 hover:underline";
 
-/** A filing's answer: any object is a `LearningFiledView`; anything else is unreadable. */
-const readFiledAnswer = (value: unknown): LearningFiledView | null =>
-  typeof value === "object" && value ? (value as LearningFiledView) : null;
-
 /** One entry's File ticket: the route's state and the send, shared by the row's cell and the open entry's "File now". */
 function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void, refresh: () => void) {
   const command = useCommand(FILE_ROUTE);
@@ -79,7 +75,7 @@ function useFiling(item: LearningItem, onFiled: (outcome: FilingOutcome) => void
     const result = await command.send<LearningFiledView>({ slug: item.slug, scope: item.scope });
     // The shared settle step (#336): the learnings read is refreshed whatever the answer (a
     // refused filing may still have landed); a cancel shows nothing, an empty answer is a problem.
-    const settled = settleWrite(result, readFiledAnswer, refresh);
+    const settled = settleWrite(result, readAnswer<LearningFiledView>, refresh);
     if (settled === null) return;
     onFiled(settled.ok ? filingOutcome(settled.answer) : { kind: "problem", text: plainNotice(settled.error) });
   };

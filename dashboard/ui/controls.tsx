@@ -85,7 +85,7 @@ import { api } from "./api";
 // Aliased: this file already has its own `CommandNotice`, the answered-command panel.
 import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText } from "./command-model";
-import { settleResult } from "./form-draft-session";
+import { readAnswer, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
 import { LineupLoading } from "./split-loading";
 import { useTimeFormat } from "./use-reads";
@@ -108,11 +108,6 @@ import { DisabledTip, Tip } from "./tip";
 const LineupEditor = lazyNamed(() => import("./lineup"), "LineupEditor", <LineupLoading />);
 
 /* -------------------------------------------------------------- controls */
-
-/** Every control route answers a result object; anything else is no answer at all. */
-function readControlAnswer(value: unknown): Answer | null {
-  return typeof value === "object" && value !== null ? (value as Answer) : null;
-}
 
 const ACTION_LABEL: Record<Action, string> = {
   ...COMMAND_LABEL,
@@ -788,7 +783,7 @@ export function Controls({
         // The module follows a relay and reports it queued; it never throws.
         const result = await command.send<Answer>(payload, { onQueued: () => dispatch({ type: "queued" }) }, url);
         // The shared settle step tells a cancel, a refusal and an empty answer apart (#336).
-        const settled = settleResult(result, readControlAnswer);
+        const settled = settleResult(result, readAnswer<Answer>);
         if (settled === null) {
           // A cancelled send shows nothing, and a chain stops as on a failure.
           dispatch({ type: "cancelled" });

@@ -8,7 +8,7 @@
  */
 import { PROJECT_SLEEP_WHY_MAX, type ProjectSleepView } from "../contracts";
 import { noticeText, type CommandError, type Result } from "./command-model";
-import { settleResult } from "./form-draft-session";
+import { readAnswer, settleResult } from "./form-draft-session";
 import { browserTimeZone } from "./host-settings-model";
 import type { Read } from "./query-reads";
 import { formatRelative, formatWake, tomorrowAt, wakeIn, zonedTimeToInstant } from "./wake-time";
@@ -142,11 +142,6 @@ export function whyHint(why: string): string | null {
   return length > PROJECT_SLEEP_WHY_MAX ? `Keep the reason under ${PROJECT_SLEEP_WHY_MAX} characters (it is ${length}).` : null;
 }
 
-/** The toggle's answer as a `ProjectSleepView`, or null when it is not one the page can read. */
-function readProjectSleepView(value: unknown): ProjectSleepView | null {
-  return typeof value === "object" && value !== null ? (value as ProjectSleepView) : null;
-}
-
 /**
  * One toggle's answer: ok only when the CLI ran and the project is now in the
  * state asked for. A view carrying a `problem` is a 200 the page must still
@@ -163,7 +158,7 @@ export function settleToggle(
   wantedUntil: string | null = null,
 ): null | { ok: true } | { ok: false; message: string } {
   // Cancelled, refused and empty are told apart by the shared settle step (#336), not here.
-  const settled = settleResult(result, readProjectSleepView);
+  const settled = settleResult(result, readAnswer<ProjectSleepView>);
   if (settled === null) return null;
   if (!settled.ok) return { ok: false, message: noticeText(settled.error) };
   const view = settled.answer;

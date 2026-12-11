@@ -2,7 +2,8 @@
  * The life of a form's draft (#328), out of the views that each kept it by
  * hand: seeded from the first read, rebased on each later read only where that
  * loses nothing, saved through the command module, and settled into the one
- * notice or refusal the form shows.
+ * notice or refusal the form shows. Its lower settle step (`settleResult`,
+ * `settleWrite`) is also the one every write with no draft goes through (#336).
  *
  * Pure and framework-free: the send, the re-read and the clock are handed in,
  * and a view subscribes to the snapshot (shaped for `useSyncExternalStore`).
@@ -105,6 +106,14 @@ export interface FormDraftSession<View, Form, Body, Answer> {
   /** Clear the outcome (the operator closed the notice). */
   dismiss(): void;
 }
+
+/**
+ * The reader most writes hand the settle step: their routes answer an object,
+ * so an object is the answer and anything else is unreadable (the step then
+ * says so in the command module's words). A view whose answer needs a field
+ * checks it on top of this.
+ */
+export const readAnswer = <T>(value: unknown): T | null => (typeof value === "object" && value !== null ? (value as T) : null);
 
 /** A write's result as one of three things: nothing to show (cancelled), a refusal, or an answer. */
 export type Settled<Answer> = null | { ok: false; error: CommandError } | { ok: true; answer: Answer };

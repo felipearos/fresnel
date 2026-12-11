@@ -79,7 +79,7 @@ import { AgentGuide } from "./agent-guide";
 import { CommandNotice, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
 import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
 import { requestFor } from "./control-model";
-import { settleResult, settleWrite, type Settled } from "./form-draft-session";
+import { readAnswer, settleResult, settleWrite, type Settled } from "./form-draft-session";
 import { InAppLink } from "./in-app-link";
 import { pagePath } from "./project-model";
 import { RELAY_QUEUED } from "./remote-model";
@@ -163,13 +163,6 @@ export function Answer({ notice }: { notice: Said }) {
     </div>
   );
 }
-
-/**
- * The settle step's reader for a write's answer: the server answers every
- * route here with an object, so an object is the answer and anything else is
- * unreadable (the step then says so in the command module's words).
- */
-export const readAnswer = <T,>(value: unknown): T | null => (typeof value === "object" && value ? (value as T) : null);
 
 /**
  * What a settled write shows (#336): a cancel nothing, a refusal or an empty

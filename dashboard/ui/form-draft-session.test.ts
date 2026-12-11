@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EMPTY_ANSWER, type CommandError, type Result } from "./command-model";
-import { createFormDraftSession, settleAnswer, settleResult, settleWrite, type FormFields, type Settled } from "./form-draft-session";
+import { createFormDraftSession, readAnswer, settleAnswer, settleResult, settleWrite, type FormFields, type Settled } from "./form-draft-session";
 import type { SaveNotice } from "./rules-save-model";
 
 interface Form {
@@ -749,4 +749,16 @@ describe("the settle step of a write with no draft", () => {
       expect(settleWrite(c.result, c.reader ?? FIELDS.answer, refresh)).toEqual(c.settled);
     });
   }
+});
+
+describe("readAnswer (#336)", () => {
+  it("reads any object as the answer and anything else as unreadable", () => {
+    expect(readAnswer<{ run: null }>({ run: null })).toEqual({ run: null });
+    expect(readAnswer<unknown[]>([])).toEqual([]);
+    for (const value of [null, undefined, "ok", 0, true]) expect(readAnswer(value)).toBeNull();
+  });
+
+  it("turns a 2xx that is not an object into the empty-answer failure", () => {
+    expect(settleResult({ ok: true, value: "ok" }, readAnswer)).toEqual({ ok: false, error: EMPTY_ANSWER });
+  });
 });

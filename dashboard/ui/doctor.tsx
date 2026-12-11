@@ -24,7 +24,7 @@ import {
 } from "./doctor-model";
 import { CommandNotice, send, useCommandAvailability } from "./command";
 import type { CommandError } from "./command-model";
-import { settleResult } from "./form-draft-session";
+import { readAnswer, settleResult } from "./form-draft-session";
 import { Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -47,10 +47,6 @@ interface Request {
   repair?: string;
   confirm?: boolean;
 }
-
-/** The doctor's answer: any object is a `DoctorView`; anything else is unreadable. */
-const readDoctorAnswer = (value: unknown): DoctorView | null =>
-  typeof value === "object" && value ? (value as DoctorView) : null;
 
 /**
  * Fix: one panel per enabled plugin that has a doctor, naming which of its
@@ -87,7 +83,9 @@ export function PluginDoctor({ loop, plugins }: { loop: string; plugins: readonl
         // A server without the doctor mounted (the preview's) has no panel to show.
         if (!result.ok && request.action === "diagnose" && (result.error.status === 404 || result.error.status === 405)) return null;
         // The shared settle step (#336): a cancel shows nothing, an empty answer is an error, never a quiet panel.
-        const settled = settleResult(result, readDoctorAnswer);
+        // No re-read to start: the doctor's answer is its read (each diagnosis is recorded), and a refused
+        // repair keeps the last diagnosis on screen until the operator asks again.
+        const settled = settleResult(result, readAnswer<DoctorView>);
         if (settled === null) return null;
         if (!settled.ok) {
           setError(settled.error);

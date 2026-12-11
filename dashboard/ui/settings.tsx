@@ -81,7 +81,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { Answer, Confirming, readAnswer, RemoveProject, saidOf, type Said } from "./agents";
+import { Answer, Confirming, RemoveProject, saidOf, type Said } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { isRemote } from "./api";
@@ -89,7 +89,7 @@ import { CommandNotice, useCommand, useCommandAvailability } from "./command";
 import { noticeText, type CommandError, type CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
 import { useFormDraft } from "./form-draft";
-import { settleResult, settleWrite } from "./form-draft-session";
+import { readAnswer, settleResult, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { reportSectionChanges } from "./settings-changes";
 import { projectSection, type ProjectSectionId } from "./settings-sections";
@@ -516,8 +516,8 @@ function RestartLoops({ project, loops, reload }: { project: string; loops: stri
       setBusy(loop);
       const result = await restart.send<unknown>({ loop, why: "restarted from Settings to apply a merged settings PR", confirm: true });
       const settled = settleResult(result, readAnswer<RestartResult>);
-      // A cancelled send is the operator giving up: no line, and no further restarts.
-      if (settled === null) break;
+      // A cancelled send shows nothing; the loops after it are still asked.
+      if (settled === null) continue;
       const line: ReturnType<typeof restartLine> = settled.ok ? restartLine(settled.answer) : { loop, tone: "bad", text: noticeText(settled.error) };
       setLines((current) => [...current, line]);
     }
