@@ -768,6 +768,16 @@ describe("the gate on the runner (#320)", () => {
 
   const UNREAD = { RALPH_SECRET_REREAD: "1", RALPH_ROLE_SECRETS_GATE: "GH_TOKEN", RALPH_ROLE_SECRETS_UNREAD: "GH_TOKEN" };
 
+  it("waits out a throwing poll on the configured, jittered interval, not argv's", async () => {
+    const f = fakeWorld(UNREAD);
+    const outcome = await runGate(ciDoctorGate({ poll: scripted([]).poll, configured: 60, random: () => 0 }), ["300"], f.world);
+    finishGate("ci-doctor-gate", outcome, f.world);
+    expect(f.out).toEqual([
+      "ci-doctor-gate: the poll failed: script exhausted at 2026-12-08T12:00:00Z — waiting 48s (poll 1, idle 0s)",
+      "ci-doctor-gate: secret re-read due — handing back to the supervisor — poll again in 48s — after poll 1",
+    ]);
+  });
+
   it("waits out a throttled poll by what GitHub asked for, in the waiting line and the hand-back", async () => {
     const f = fakeWorld(UNREAD);
     const s = scripted([idlePoll({ why: "GitHub rate-limited the doctor's read (GitHub asked for 90s)", rateLimited: true, retryAfterSeconds: 90 })]);

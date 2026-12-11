@@ -1240,7 +1240,21 @@ export function ciDoctorGate(options: CiDoctorGateOptions): GateDefinition {
     name: PREFIX,
     defaultPollSeconds: options.configured ?? DEFAULT_POLL_SECONDS,
     poll: async (context: PollContext): Promise<PollAnswer> => {
-      const polled = await options.poll(cached);
+      // The config's interval wins over argv's: `ralph.sh` always passes one.
+      const interval = options.configured ?? context.intervalSeconds;
+      let polled: Polled;
+      try {
+        polled = await options.poll(cached);
+      } catch (error) {
+        // A single ask reports it broken (exit 2), as it always has.
+        if (context.once) throw error;
+        // In a wait the runner would log this too, but wait its argv interval:
+        // without the configured interval and the jitter that keeps doctors
+        // off each other's beat. So the doctor names the wait it always does.
+        const message = error instanceof Error ? error.message : String(error);
+        const first = message.split("\n").find((text) => text.trim() !== "")?.trim() ?? "";
+        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(interval, random) };
+      }
       cached = polled.cached;
       const line = polled.retried === null ? null : retryLine(polled.retried);
       const lines: string[] = [];
@@ -1258,8 +1272,6 @@ export function ciDoctorGate(options: CiDoctorGateOptions): GateDefinition {
       }
       const { verdict } = polled;
       if (verdict.work) return { kind: "work", case: verdict.why, fields: verdict.fields ?? {}, lines };
-      // The config's interval wins over argv's: `ralph.sh` always passes one.
-      const interval = options.configured ?? context.intervalSeconds;
       const waitSeconds =
         verdict.rateLimited === true
           ? throttleWaitSeconds(verdict.retryAfterSeconds ?? null)

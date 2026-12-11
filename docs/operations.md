@@ -477,7 +477,8 @@ The ci-doctor's poll keeps what the runner knows nothing about by closing
 over it: the read cache one poll hands the next (so its GitHub reads stay in
 their budget), and the last retry line, printed only when it changes (always
 on a single ask). It names its own wait: what a throttled read asked for, else
-a jittered interval. Its interval is the project's `ciDoctor.pollSeconds` when
+a jittered interval, and a poll that throws is an idle poll on that same
+jittered wait (a single ask still exits 2). Its interval is the project's `ciDoctor.pollSeconds` when
 set, which wins over the argv interval `ralph.sh` passes, else that argv
 interval, else the role descriptor's; an unreadable config falls back and the
 gate goes on.
