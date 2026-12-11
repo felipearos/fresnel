@@ -49,7 +49,7 @@ import type {
   VerifierView,
   StartResult,
 } from "./contracts";
-import { coderRoster, type LoopRole } from "./contracts";
+import { coderRoster, REVIEWER_RULE_DEFAULTS, type LoopRole } from "./contracts";
 import { addNotice } from "./ui/agents-model";
 import { createProcessExecutor, createRalphControlAdapter } from "./control-adapter";
 import { createRalphLifecycleAdapter } from "./lifecycle-adapter";
@@ -2487,22 +2487,24 @@ describe("the reviewer rules", () => {
   const reviewerMachine = (extra: Record<string, unknown> = {}): Machine =>
     machine(["ralph", { name: "revi", role: "reviewer" }], { reviewer: { maxPerDay: 20, skipAuthors: ["renovate[bot]"] }, ...extra });
 
-  it("reads the rules the base branch's reviewer block spells, without its skip lists", async () => {
+  it("reads the rules the base branch's reviewer block spells, its skip lists among them (#293)", async () => {
     const response = await get(reviewerMachine(), "/api/p/proj/agents/reviewer");
     expect(response.status).toBe(200);
     expect((await response.json()) as ReviewerView).toEqual({
       baseBranch: "main",
       rostered: true,
       configured: true,
-      rules: { maxPerDay: 20 },
+      rules: { maxPerDay: 20, skipAuthors: ["renovate[bot]"] },
       pending: null,
       configChanges: "commit",
     });
   });
 
-  it("commits new rules onto the base branch, keeping the skip lists", async () => {
+  it("commits new rules onto the base branch, the skip list the sheet sends back kept", async () => {
     const m = reviewerMachine();
-    const result = (await (await post(m, "/api/p/proj/agents/reviewer", { rules: { mode: "comment", maxPerDay: 20 } })).json()) as ProposeReviewerResult;
+    // The sheet sends every rule, starting from the block's own: a save drops what it omits.
+    const rules = { mode: "comment", maxPerDay: 20, skipAuthors: ["renovate[bot]"] };
+    const result = (await (await post(m, "/api/p/proj/agents/reviewer", { rules })).json()) as ProposeReviewerResult;
     const subject = "ralph: reviewer rules — mode observe → comment";
     expect(result).toEqual({ outcome: "committed", commit: { branch: "main", sha: expect.stringMatching(/^[0-9a-f]{40}$/), subject } });
     expect((configAt(m, "refs/heads/main") as Record<string, unknown>).reviewer).toEqual({ skipAuthors: ["renovate[bot]"], mode: "comment", maxPerDay: 20 });
@@ -2559,7 +2561,7 @@ describe("the reviewer panel", () => {
     const view = (await response.json()) as ReviewerPanelView;
     expect(view).toEqual({
       rostered: true,
-      rules: { enabled: true, mode: "observe", settleMinutes: 5, maxPerDay: 20 },
+      rules: { ...REVIEWER_RULE_DEFAULTS, maxPerDay: 20 },
       pulls: {
         version: 1,
         pulls: [
