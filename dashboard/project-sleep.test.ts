@@ -16,7 +16,7 @@ import {
   PROJECT_SLEEP_SURFACE,
   type ProjectSleepAdapter,
 } from "./project-sleep-adapter";
-import { parseProjectSleepRequest } from "./project-sleep-routes";
+import { parseProjectSleepRequest } from "./project-sleep-group";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
 

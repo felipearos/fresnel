@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createLearningsFileAdapter, parseLearningsFileOutput } from "./learnings-file-adapter";
-import { handleLearningsFileRoute, LEARNINGS_FILE_PATH, parseLearningsFileRequest } from "./learnings-file-routes";
+import { parseLearningsFileRequest } from "./learnings-file-group";
 import { createRecordingExecutor } from "./recording-executor";
+import { createHandler, type ProjectScope } from "./server";
 
 const HARNESS = "/opt/ralph";
 const ROOT = "/home/dev/loggd";
@@ -52,14 +53,26 @@ describe("the learnings-file route", () => {
 
   it("answers POST only, and a bad body as a 400 before the CLI runs", async () => {
     let ran = 0;
-    const adapter = { file: async (slug: string) => ((ran += 1), { slug, url: URL, problem: null }) };
-    const at = `http://local${LEARNINGS_FILE_PATH}`;
-    expect((await handleLearningsFileRoute(new Request(at), LEARNINGS_FILE_PATH, adapter))?.status).toBe(405);
-    const bad = new Request(at, { method: "POST", body: JSON.stringify({ slug: "Bad Slug", scope: "project" }) });
-    expect((await handleLearningsFileRoute(bad, LEARNINGS_FILE_PATH, adapter))?.status).toBe(400);
+    const learningsFile = { file: async (slug: string) => ((ran += 1), { slug, url: URL, problem: null }) };
+    const scope: ProjectScope = {
+      project: { id: "loggd", path: ROOT, addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+      adapter: {
+        read: async () => {
+          throw new Error("not in this test");
+        },
+      },
+      learningsFile,
+    };
+    const handler = createHandler({ projects: () => [scope], shell: "<html>shell</html>" });
+    const at = "http://127.0.0.1/api/p/loggd/learnings/file";
+    const headers = { "sec-fetch-site": "same-origin", "content-type": "application/json" };
+    expect((await handler(new Request(at, { headers }))).status).toBe(405);
+    const bad = new Request(at, { method: "POST", headers, body: JSON.stringify({ slug: "Bad Slug", scope: "project" }) });
+    expect((await handler(bad)).status).toBe(400);
     expect(ran).toBe(0);
-    const good = new Request(at, { method: "POST", body: JSON.stringify({ slug: "ssh-key", scope: "project" }) });
-    expect(await (await handleLearningsFileRoute(good, LEARNINGS_FILE_PATH, adapter))?.json()).toEqual({ slug: "ssh-key", url: URL, problem: null });
-    expect(await handleLearningsFileRoute(good, "/api/sleep", adapter)).toBeNull();
+    const good = new Request(at, { method: "POST", headers, body: JSON.stringify({ slug: "ssh-key", scope: "project" }) });
+    const answer = await handler(good);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ slug: "ssh-key", url: URL, problem: null });
   });
 });

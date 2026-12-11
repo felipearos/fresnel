@@ -27,7 +27,7 @@ import type { Executor } from "./executor";
 import type { ControlsFactory } from "./control-group";
 import { readControlStatus } from "./control-view";
 import { createDoctorAdapter } from "./doctor-adapter";
-import type { DoctorFactory } from "./doctor-routes";
+import type { DoctorFactory } from "./doctor-group";
 import { cachedRead, HEALTH_TTL_MS, liveHealth } from "./health";
 import { createIntakeAdapter } from "./intake-adapter";
 import { createPullDetailAdapter } from "./pull-detail-adapter";
