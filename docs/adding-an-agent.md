@@ -635,7 +635,7 @@ a work answer spends one of the issue's two session attempts (docs/operations.md
 sentinel"), so run it at most once by hand.
 
 A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's, the
-verifier's, the sentinel's, the ci-doctor's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
+verifier's, the sentinel's, the ci-doctor's, the pr-medic's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
 runner") ends the way every other gate on it
 does: `--once` exits 0 on `work available — …`,
 1 on `nothing to do — …`, and 2 with the reason on stderr when the gate is
