@@ -281,6 +281,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
   // The sentinel's own rails, for its gate's re-read tests (#759); `sentinel/`
   // is already there for its issue store.
   cpSync(join(HARNESS, 'sentinel', 'orchestrator-settings.json'), join(home, 'sentinel', 'orchestrator-settings.json'));
+  // The ci-doctor's own rails (#277): without them every doctor start refuses.
+  mkdirSync(join(home, 'ci-doctor'), { recursive: true });
+  cpSync(join(HARNESS, 'ci-doctor', 'orchestrator-settings.json'), join(home, 'ci-doctor', 'orchestrator-settings.json'));
   writeFileSync(join(root, '.env.test'), 'DATABASE_URL=postgresql://postgres@127.0.0.1:54322/postgres\n');
   const argvFile = join(root, 'argv.log');
   writeFileSync(argvFile, '');

@@ -623,8 +623,8 @@ describe("a role's stage set", () => {
 describe("a role's orchestrator rails", () => {
   const HOME = dirname(__dirname);
 
-  it("are declared by the pr-medic, the clerk, the verifier, the sentinel and the reviewer alone, so every other role's session is unchanged", () => {
-    expect(ROLES.filter((role) => roleDescriptor(role).orchestratorSettings !== null)).toEqual(["pr-medic", "clerk", "verifier", "sentinel", "reviewer"]);
+  it("are declared by the ci-doctor, the pr-medic, the clerk, the verifier, the sentinel and the reviewer alone, so every other role's session is unchanged", () => {
+    expect(ROLES.filter((role) => roleDescriptor(role).orchestratorSettings !== null)).toEqual(["ci-doctor", "pr-medic", "clerk", "verifier", "sentinel", "reviewer"]);
   });
 
   it("deny the sentinel's session edits, the network, tracker writes, edits to its store and any code write, on top of the harness rails", () => {
@@ -724,7 +724,7 @@ describe("a role's orchestrator rails", () => {
     );
   });
 
-  it("deny the pr-medic's session a raw `git push`, in both spellings, and nothing beyond the harness rails", () => {
+  it("deny the pr-medic's session a raw `git push` and every route to merging, approving or closing a PR, and nothing beyond the harness rails", () => {
     const path = roleDescriptor("pr-medic").orchestratorSettings as string;
     expect(existsSync(join(HOME, path))).toBe(true);
     const settings = JSON.parse(readFileSync(join(HOME, path), "utf8")) as Record<string, unknown> & {
@@ -747,7 +747,48 @@ describe("a role's orchestrator rails", () => {
     // either one. The sort keeps it exact — same multiset, nothing extra.
     const sorted = (rules: string[]): string[] => [...rules].sort();
     expect(sorted(settings.permissions.deny)).toEqual(
-      sorted(["Bash(git push *)", "Bash(git push:*)", ...harness.permissions.deny]),
+      sorted([
+        "Bash(git push *)", "Bash(git push:*)",
+        // Merging, approving, closing and enqueueing a PR (#277): its prompt
+        // forbids each, and says the ban is enforced in code.
+        "Bash(gh pr merge *)", "Bash(gh pr merge:*)",
+        "Bash(gh pr close *)", "Bash(gh pr close:*)",
+        "Bash(gh pr review *--approve*)", "Bash(gh pr review * -a)", "Bash(gh pr review * -a *)",
+        "Bash(gh pr review -a)", "Bash(gh pr review -a *)",
+        "Bash(*@mergifyio queue*)", "Bash(*@mergifyio requeue*)",
+        "Bash(gh api *pulls/*/merge)", "Bash(gh api *pulls/*/merge *)", "Bash(gh api *event=APPROVE*)",
+        "Bash(gh api *mergePullRequest*)", "Bash(gh api *enablePullRequestAutoMerge*)",
+        "Bash(gh api *enqueuePullRequest*)",
+        ...harness.permissions.deny,
+      ]),
+    );
+  });
+
+  it("deny the ci-doctor's session approving, closing and an admin merge, and nothing else beyond the harness rails", () => {
+    // It enqueues its own fix with the queue command, so that stays open, and
+    // plain `gh pr merge` is ralph.sh's to deny: under `github-queue` it IS
+    // the queue command (#277).
+    const path = roleDescriptor("ci-doctor").orchestratorSettings as string;
+    expect(existsSync(join(HOME, path))).toBe(true);
+    const settings = JSON.parse(readFileSync(join(HOME, path), "utf8")) as Record<string, unknown> & {
+      permissions: Record<string, unknown> & { deny: string[] };
+    };
+    expect(Object.keys(settings).filter((key) => key !== "$comment")).toEqual(["permissions"]);
+    expect(Object.keys(settings.permissions)).toEqual(["deny"]);
+    const harness = JSON.parse(readFileSync(join(HOME, "runners/claude-orchestrator-settings.json"), "utf8")) as {
+      permissions: { deny: string[] };
+    };
+    const sorted = (rules: string[]): string[] => [...rules].sort();
+    expect(sorted(settings.permissions.deny)).toEqual(
+      sorted([
+        "Bash(gh pr close *)", "Bash(gh pr close:*)",
+        "Bash(gh pr review *--approve*)", "Bash(gh pr review * -a)", "Bash(gh pr review * -a *)",
+        "Bash(gh pr review -a)", "Bash(gh pr review -a *)",
+        "Bash(gh pr merge *--admin*)",
+        "Bash(gh api *pulls/*/merge)", "Bash(gh api *pulls/*/merge *)", "Bash(gh api *event=APPROVE*)",
+        "Bash(gh api *mergePullRequest*)",
+        ...harness.permissions.deny,
+      ]),
     );
   });
 

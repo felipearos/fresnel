@@ -59,6 +59,6 @@ of these, and say which in the comment:
 - a design decision that neither the ticket's parent spec nor the operations
   manual (`docs/operations.md`) settles.
 
-A change to a permission rail (`claude-executor-settings.json`,
-`pr-medic/orchestrator-settings.json`) is ordinary work, provided the ticket
+A change to a permission rail (`claude-executor-settings.json`, a role's
+`orchestrator-settings.json`) is ordinary work, provided the ticket
 says the coder runs `claude-executor-rails-probe.sh` after it.
