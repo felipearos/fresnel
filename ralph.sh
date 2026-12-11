@@ -2237,8 +2237,13 @@ wait_or_stop() {
           return 0
         fi
         # The hold took, so the gate still spawns nothing on this verdict;
-        # only the session it cost is counted (#290).
+        # only the session it cost is counted (#290). The streak is raised to
+        # the holds past the free ones first: a RETRY_LATER between two
+        # refusals resets it, and must not reset this bound with it.
         say "${LOOP_DISPLAY}: ${GATE_HOLD_RUN} refuted verdicts in a row with no work between, the last ${INTAKE_CASE}; holding on it, and the disagreement counts."
+        if [ "$BLOCKED_STREAK" -lt $((GATE_HOLD_RUN - GATE_HOLD_FREE - 1)) ]; then
+          BLOCKED_STREAK=$((GATE_HOLD_RUN - GATE_HOLD_FREE - 1))
+        fi
         ;;
       3)
         say "${LOOP_DISPLAY}: the gate offered the verdict it was holding on again (${INTAKE_CASE}); the disagreement counts."
