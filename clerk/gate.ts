@@ -3,11 +3,12 @@
  * The clerk's intake gate: block until the Slack channel holds a settled
  * report nobody has filed yet, then hand it over (felipearos/ralph#315).
  *
- * Same contract as `frontier/frontier-gate.ts`, `ci-doctor/gate.ts` and
+ * Same contract as the coder's gate, `ci-doctor/gate.ts` and
  * `pr-medic/gate.ts`, and for their reason: a model turn spent learning that
  * the channel is quiet is a turn the gate could have answered with no model at
  * all. So the gate asks, and the supervisor spawns an iteration only on its
- * `work available — …` line. It honours the control inbox, stops when its
+ * `work available — …` line. The wait itself is the gate runner's
+ * (`loop/gate-runner.ts`, #322): it honours the control inbox, stops when its
  * supervisor is gone, and an unreadable probe is "nothing to do this poll",
  * never a spawn and never a throw out of the poll.
  *
@@ -49,24 +50,15 @@
  *
  * Usage:
  *   clerk/gate.ts <poll-seconds>     wait until a report is settled, then exit 0
- *   clerk/gate.ts --once             one poll; 0 work, 1 none
+ *   clerk/gate.ts --once             one poll; 0 work, 1 none, 2 a denial
  */
 import { spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
-} from "../frontier/frontier-gate";
-import { hasPendingControl, writeInboxCommand } from "../loop/control-inbox";
+import { writeInboxCommand } from "../loop/control-inbox";
+import { finishGate, gateMain, outcomeLine, realWorld, runGate, runnerWaitingLine, type GateDefinition, type GateWorld, type PollAnswer, type PollContext } from "../loop/gate-runner";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { clerkCodeContext, clerkJira, clerkRules, holdsOaMove, loadProjectConfig, writesJira, type ClerkMode, type ClerkRules } from "../loop/project-config";
 import { push, type NotificationKind } from "../loop/push-notification";
@@ -103,6 +95,8 @@ export interface Verdict {
   stop?: { why: string; remedy: string; queued: boolean };
   /** What else the poll did that the supervisor log should keep: a canvas rebuilt, recreated, or not rebuilt and why. */
   notes?: string[];
+  /** The ticket key of the code-context case this poll handed over, when it handed one (#322). */
+  codeContextKey?: string;
 }
 
 export interface Denial {
@@ -335,7 +329,8 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     if (codeContext !== null && !polled.verdict.work && polled.verdict.stop === undefined && polled.verdict.waitSeconds === undefined) {
       const handed = await handCodeContext(codeContext);
       const notes = [...(polled.verdict.notes ?? []), ...handed.notes];
-      polled = { ...polled, verdict: { ...polled.verdict, ...(handed.why === null ? {} : { work: true, why: handed.why }), ...(notes.length === 0 ? {} : { notes }) } };
+      const work = handed.why === null || handed.key === null ? {} : { work: true, why: handed.why, codeContextKey: handed.key };
+      polled = { ...polled, verdict: { ...polled.verdict, ...work, ...(notes.length === 0 ? {} : { notes }) } };
     }
     return polled;
   } catch (error) {
@@ -1442,39 +1437,96 @@ export const verdictLine = (verdict: Verdict): string =>
   `${PREFIX}: ${verdict.work ? "work available" : "nothing to do"} — ${verdict.why}`;
 
 /** Matched by `ralph.sh`, which goes back to its control checkpoint instead of spawning. */
-export const CONTROL_PENDING_LINE = `${PREFIX}: control command waiting — handing back to the supervisor`;
+export const CONTROL_PENDING_LINE = outcomeLine(PREFIX, { kind: "control" });
 
 /** The poll's notes, each a line of its own in the supervisor log. */
 export const noteLines = (verdict: Verdict): string[] => (verdict.notes ?? []).map((note) => `${PREFIX}: ${note}`);
 
 export const remedyLine = (stop: { why: string; remedy: string }): string => `${PREFIX}: stopping the loop — ${stop.why}; ${stop.remedy}`;
 
+/** The waiting line after an idle poll, spelled by the gate runner. */
 export function waitingLine(
   verdict: Verdict,
   state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number },
 ): string {
-  const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
-  const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
-  return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
+  return runnerWaitingLine(PREFIX, verdict.why, state);
 }
 
 /** From the role descriptor, as every role's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("clerk").pollSeconds;
 
-export function pollSeconds(argv: string | undefined): number {
-  if (argv !== undefined && /^\d+$/.test(argv) && Number(argv) >= 1) return Number(argv);
-  return DEFAULT_POLL_SECONDS;
+/** The verdict's answer to the gate runner, its notes as lines. */
+function answerOf(verdict: Verdict, context: PollContext): PollAnswer {
+  const notes = noteLines(verdict);
+  if (verdict.work) {
+    const intake: Record<string, string> = verdict.codeContextKey === undefined
+      ? { kind: "report-batch" }
+      : { kind: "code-context", ticket_key: verdict.codeContextKey };
+    return { kind: "work", case: verdict.why, fields: { intake }, lines: notes };
+  }
+  const stop = verdict.stop;
+  if (stop !== undefined) {
+    // A refusal in a single ask is not "nothing to do": exit 1 would be
+    // recorded as a drained frontier and a completed run. Broken (exit 2) is
+    // the gate failing to reach a verdict, which the supervisor retries and
+    // then stops on as `gate-broken`, whether or not the stop was queued.
+    if (context.once) return { kind: "broken", reason: verdictLine(verdict), lines: [remedyLine(stop), ...notes] };
+    // The stop command is in the inbox; the checkpoint the supervisor goes
+    // back to applies it.
+    if (stop.queued) return { kind: "control", lines: [...notes, remedyLine(stop)] };
+    // The inbox could not be written, so handing back to the checkpoint
+    // would find nothing to apply and re-gate straight into the same
+    // denial, with no wait between. A non-verdict exit instead: the
+    // supervisor retries a few times and stops as `gate-broken`.
+    return {
+      kind: "broken",
+      reason: `${PREFIX}: the stop could not be written to the inbox — failing so the supervisor stops`,
+      lines: [...notes, remedyLine(stop)],
+    };
+  }
+  // The poll names its own wait after a 429 or a backoff.
+  return { kind: "idle", reason: verdict.why, lines: notes, ...(verdict.waitSeconds === undefined ? {} : { waitSeconds: verdict.waitSeconds }) };
 }
 
-/** `--once`: one poll, as lines and an exit code — 0 work, 1 none, 2 a denial. */
+/**
+ * The clerk's gate on the gate runner (#322). The transient backoff is kept
+ * between polls of one run, and doubles from the runner's interval (argv,
+ * else the role default) rather than the one the deps were wired with.
+ */
+export function clerkGate(deps: PollDeps): GateDefinition {
+  let cached = noCache();
+  return {
+    name: PREFIX,
+    defaultPollSeconds: DEFAULT_POLL_SECONDS,
+    poll: async (context) => {
+      const polled = await poll({ ...deps, intervalSeconds: context.intervalSeconds }, cached);
+      cached = polled.cached;
+      return answerOf(polled.verdict, context);
+    },
+  };
+}
+
+/**
+ * `--once`: one poll, as lines and an exit code — 0 work, 1 none, 2 a denial.
+ * Run through the gate runner, in a world that collects stdout and stderr
+ * into one list, so the single ask has one source of truth.
+ */
 export async function runOnce(deps: PollDeps): Promise<{ lines: string[]; code: number }> {
-  const { verdict } = await poll(deps, noCache());
-  const lines = verdict.stop === undefined ? [] : [remedyLine(verdict.stop)];
-  lines.push(...noteLines(verdict), verdictLine(verdict));
-  // A denial is not "nothing to do": exit 1 would be recorded as a drained
-  // frontier and a completed run. Exit 2 is the gate failing to reach a
-  // verdict, which the supervisor retries and then stops on as `gate-broken`.
-  return { lines, code: verdict.work ? 0 : verdict.stop === undefined ? 1 : 2 };
+  const lines: string[] = [];
+  const world: GateWorld = {
+    now: () => new Date(deps.now()),
+    nap: async () => {},
+    controlPending: () => false,
+    supervisorGone: () => false,
+    // No outcome file: a single ask from a test or by hand writes none.
+    env: {},
+    ppid: process.ppid,
+    out: (line) => lines.push(line),
+    err: (line) => lines.push(line),
+  };
+  const gate = clerkGate(deps);
+  const code = finishGate(gate.name, await runGate(gate, [String(deps.intervalSeconds), "--once"], world), world);
+  return { lines, code };
 }
 
 /**
@@ -1516,7 +1568,7 @@ const KIND: Readonly<Record<string, NotificationKind>> = {
  * harness choosing where a team's reports are filed. A throw here is exit 2,
  * which the supervisor retries and then stops on with the reason logged.
  */
-function wire(root: string, env: NodeJS.ProcessEnv, intervalSeconds: number): PollDeps {
+function wire(root: string, env: NodeJS.ProcessEnv): PollDeps {
   const rules = clerkRules(loadProjectConfig(root));
   if (rules === null) throw new Error("clerk-gate: the project's .ralph/config.json has no 'clerk' block");
   const loop = env.RALPH_LOOP_NAME?.trim() || "clerk";
@@ -1536,7 +1588,8 @@ function wire(root: string, env: NodeJS.ProcessEnv, intervalSeconds: number): Po
     secret: token,
     alert: (alert) => push(root, { kind: "gate-failure", occurrence: alert.occurrence, subject: alert.subject, body: alert.body, priority: "high", ticket: null }),
     journal: (batch, entry) => publishJournal(root, batch, entry),
-    intervalSeconds,
+    // The runner's interval (argv, else this default) overrides it per poll.
+    intervalSeconds: DEFAULT_POLL_SECONDS,
     notify: (denial) =>
       push(root, {
         kind: KIND[denial.code] ?? "permission-denial",
@@ -1584,72 +1637,12 @@ async function main(): Promise<void> {
   // worktree root wherever this was invoked from.
   process.chdir(projectRoot());
   const root = process.cwd();
-  const argv = process.argv.slice(2);
-  const once = argv.includes("--once");
-  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")));
-  const deps = wire(root, process.env, interval);
+  const deps = wire(root, process.env);
   // Malformed, code context is off and the clerk runs as it did without it;
   // said once per gate run, so the operator learns why no comment appears.
   const codeContextProblem = clerkCodeContext(loadProjectConfig(root).clerk?.codeContext).problem;
   if (codeContextProblem !== null) console.log(`${PREFIX}: ${codeContextProblem}`);
-
-  if (once) {
-    const { lines, code } = await runOnce(deps);
-    for (const line of lines) console.log(line);
-    process.exitCode = code;
-    return;
-  }
-
-  const { waitingSince, firstPoll } = gateResume(process.env, new Date());
-  const supervisorPid = supervisorPidFrom(process.env, process.ppid);
-  const slice = controlSliceSeconds(process.env.RALPH_CONTROL_POLL_SECONDS);
-  let cached = noCache();
-
-  for (let count = firstPoll; ; count++) {
-    const polled = await poll(deps, cached);
-    cached = polled.cached;
-    const { verdict } = polled;
-    for (const line of noteLines(verdict)) console.log(line);
-    if (verdict.work) {
-      console.log(verdictLine(verdict));
-      return;
-    }
-    if (verdict.stop !== undefined) {
-      console.log(remedyLine(verdict.stop));
-      if (!verdict.stop.queued) {
-        // The inbox could not be written, so handing back to the checkpoint
-        // would find nothing to apply and re-gate straight into the same
-        // denial, with no wait between. A non-verdict exit instead: the
-        // supervisor retries a few times and stops as `gate-broken`.
-        console.log(`${PREFIX}: the stop could not be written to the inbox — failing so the supervisor stops`);
-        process.exitCode = 2;
-        return;
-      }
-      // The stop command is in the inbox; the checkpoint the supervisor goes
-      // back to applies it.
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-    const wait = verdict.waitSeconds ?? interval;
-    console.log(waitingLine(verdict, { poll: count, waitingSince, now: new Date(), waitSeconds: wait }));
-    // No sleep here: the supervisor re-reads its unread secrets (#759), then runs the gate again.
-    if (secretRereadDue(process.env, count)) {
-      console.log(secretRereadLine(PREFIX, wait, count));
-      return;
-    }
-    const woke = await sleepInSlices(wait, slice, () => {
-      if (supervisorGone(supervisorPid)) return "orphaned" as const;
-      return hasPendingControl(root) ? ("control" as const) : null;
-    });
-    if (woke === "orphaned") {
-      console.log(`${PREFIX}: supervisor ${supervisorPid} is gone — stopping.`);
-      return;
-    }
-    if (woke === "control") {
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-  }
+  await gateMain(clerkGate(deps), process.argv.slice(2), realWorld(root));
 }
 
 if (import.meta.main) {
