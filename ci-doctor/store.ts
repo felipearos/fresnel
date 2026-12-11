@@ -33,7 +33,7 @@
  *   - `backfill`: where a scan whose one builds call came back full resumes.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export const CI_HEALTH_VERSION = 1 as const;
@@ -608,8 +608,14 @@ function readCache(path: string): CiHealthStore | null {
 
 function writeAtomically(path: string, value: unknown): void {
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(temp, path);
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
+    renameSync(temp, path);
+  } catch (error) {
+    // A failed write must not leave its temp file in the shared directory.
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 /**

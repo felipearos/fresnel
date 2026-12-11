@@ -7,9 +7,9 @@
  * with it, or a second doctor is handed a case the first is still working.
  * Pure fs against one real store file through the real lock; no process.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { takeCaseLease, type Holder } from "./case-lease";
@@ -129,6 +129,7 @@ describe("a case lease", () => {
     mkdirSync(claimsPathOf(path), { recursive: true });
     await aHolds(path);
     expect(readStore(path).leases[KEY]?.loop).toBe(A.loop);
+    expect(readdirSync(dirname(path)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });
 
