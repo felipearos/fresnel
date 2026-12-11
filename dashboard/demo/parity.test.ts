@@ -7,7 +7,7 @@
  * own reason, and an answered read answers a JSON success.
  */
 import { describe, expect, it } from "vitest";
-import { FALL_THROUGH, ROUTE_TABLE, type RouteRow } from "../route-table";
+import { ROUTE_TABLE, type RouteRow } from "../route-table";
 import { DEMO_DECISIONS, isRefusal } from "./decisions";
 import { createDemoRouter } from "./router";
 
@@ -26,8 +26,8 @@ const DECISIONS = DEMO_DECISIONS as Readonly<Record<string, unknown>>;
 /** The refused rows, each with the reason the mapping gives it. */
 const REFUSED: [string, string][] = Object.entries(DECISIONS).flatMap(([key, decision]) => (isRefusal(decision) ? [[key, decision.refuse] as [string, string]] : []));
 
-/** The rows the demo answers: a handler's, or still the router's own. */
-const ANSWERED: string[] = Object.keys(DECISIONS).filter((key) => DECISIONS[key] === FALL_THROUGH || typeof DECISIONS[key] === "function");
+/** The rows the demo answers, each with its handler. */
+const ANSWERED: string[] = Object.keys(DECISIONS).filter((key) => typeof DECISIONS[key] === "function");
 
 /** The query an answered read needs: the agent, folder or chat page it is about, as the shell always names one. */
 const READ_QUERY: Record<string, string> = {
@@ -64,12 +64,10 @@ describe("the demo covers the route table", () => {
     }
   });
 
-  it("holds only decisions the router acts on: a handler, a refusal or still answered by the router", () => {
-    // The router dispatches a handler, refuses a refusal and answers FALL_THROUGH itself; anything else would be refused with the fallback reason.
-    const other = Object.keys(DECISIONS).filter(
-      (key) => DECISIONS[key] !== FALL_THROUGH && !isRefusal(DECISIONS[key]) && typeof DECISIONS[key] !== "function",
-    );
-    expect(other, "every decision is a handler, a refusal or FALL_THROUGH").toEqual([]);
+  it("holds only decisions the router acts on: a handler or a refusal", () => {
+    // The router dispatches a handler and refuses a refusal; anything else would be refused with the fallback reason (#311).
+    const other = Object.keys(DECISIONS).filter((key) => !isRefusal(DECISIONS[key]) && typeof DECISIONS[key] !== "function");
+    expect(other, "every decision is a handler or a refusal").toEqual([]);
   });
 
   it("gives every refused row its own reason, a sentence the visitor reads", () => {

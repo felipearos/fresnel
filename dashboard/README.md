@@ -2496,7 +2496,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `ci-health.ts` keeps the disk read and re-exports it),
   `notificationFeed` and `mergeFeeds` over each loop's raw feed,
   `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
-  answers it, built in the router since the live one needs a filesystem).
+  answers it, built in `demo/world-reads.ts` since the live one needs a filesystem).
   `demo/controls.ts` (`DEMO_CONTROL_WRITES`) answers the five loop-control routes (`/api/control`, `/api/start`,
   `/api/restart`, `/api/stop-now`, `/api/resume-work`) and
   `GET /api/loops/<loop>/checkout`: a control body is judged by the live

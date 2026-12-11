@@ -198,9 +198,13 @@ const lineupReadRow = (facts: DemoProjectFacts, edits: readonly DemoEdit[], sear
   };
 };
 
-/** What a write reads and judges: the body as the live server reads it, the view merged into the file as it stands. */
-async function lineupWriteOf(facts: DemoProjectFacts, log: DemoLog, request: Request, nowMs: number) {
-  const body = await lineupBody(request);
+/**
+ * What a write judges: the body as the live server reads it, the view merged
+ * into the file as it stands. Synchronous on purpose: a save calls it after
+ * its only await, so the reload, the judgement and the append run as one step
+ * and another save in the same tab can never land between them.
+ */
+function lineupWriteOf(facts: DemoProjectFacts, log: DemoLog, body: Record<string, unknown>, nowMs: number) {
   lineupRoot(body.root);
   const asked = lineupSelector(body.loop, "loop");
   const askedRole = lineupRole(body.role);
@@ -222,7 +226,7 @@ async function lineupWriteOf(facts: DemoProjectFacts, log: DemoLog, request: Req
  * nothing is kept.
  */
 async function lineupSaveRow(facts: DemoProjectFacts, log: DemoLog, request: Request, nowMs: number): Promise<LineupSave> {
-  const { project, loop, roles, view, file, problems, valid } = await lineupWriteOf(facts, log, request, nowMs);
+  const { project, loop, roles, view, file, problems, valid } = lineupWriteOf(facts, log, await lineupBody(request), nowMs);
   const saved: LineupSave = { root: DEMO_LINEUP_ROOT, project, loop, valid, problems };
   if (!valid) throw new LineupInvalid(saved);
   // A save replaces the project's newest saved view in its slot when the file
@@ -260,7 +264,7 @@ export const DEMO_LINEUP_ROUTES = {
   /** `POST /api/lineup/preview` (#105): judged as the live preview judges it; nothing is kept. */
   "POST /api/lineup/preview": ({ context }) =>
     answered(async (): Promise<LineupPreview> => {
-      const { project, loop, role, file, problems, resolved, valid } = await lineupWriteOf(context.project(), context.log, context.request, context.nowMs);
+      const { project, loop, role, file, problems, resolved, valid } = lineupWriteOf(context.project(), context.log, await lineupBody(context.request), context.nowMs);
       const schema = LINEUP_SCHEMAS[(resolved?.role as LoopRole | undefined) ?? role] ?? LINEUP_SCHEMAS.coder;
       return {
         root: DEMO_LINEUP_ROOT,

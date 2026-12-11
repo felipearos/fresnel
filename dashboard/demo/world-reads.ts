@@ -10,11 +10,11 @@
  * refusals, so a visitor sees what the real page would show. `DEMO_DECISIONS` in
  * `decisions.ts` names each as its row's decision, and the router dispatches
  * it with the context it fills (the facts, the pending agents, the served
- * feeds). The lineup read and the chat stay the router's own: they share
- * state with their writes.
+ * feeds). The lineup read and the chat are handlers beside their writes
+ * (`lineup-routes.ts`, `chat.ts`), since they share state with them.
  *
  * It also holds the pure helpers those reads are built from, which the
- * router's writes import where they need them (a worktree, a checkout, the
+ * write handlers (`controls.ts`, `edits.ts`) import where they need them (a worktree, a checkout, the
  * demo's home).
  *
  * Browser-safe: no Node or Bun module, directly or through what it imports.
