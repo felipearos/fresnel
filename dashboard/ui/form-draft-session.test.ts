@@ -425,3 +425,174 @@ describe("the snapshot", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("a form's own rules", () => {
+  // A form keyed on its view, like the settings form: each key takes the new
+  // view's value where the draft still held the old one.
+  interface KeyedView {
+    rev: number;
+    x: string;
+    y: string;
+  }
+  type KeyedForm = { x: string; y: string };
+  const merge = (mine: KeyedForm, original: KeyedForm, theirs: KeyedForm): KeyedForm => ({
+    x: mine.x === original.x ? theirs.x : mine.x,
+    y: mine.y === original.y ? theirs.y : mine.y,
+  });
+  const formOf = (view: KeyedView): KeyedForm => ({ x: view.x, y: view.y });
+
+  function keyedHarness(extra: Partial<FormFields<KeyedView, KeyedForm, Body, Answer>> = {}) {
+    const rebases: [KeyedForm, KeyedView, KeyedView][] = [];
+    const afterSaves: [KeyedForm, KeyedForm, KeyedView][] = [];
+    const seen: { problems: KeyedView[]; body: KeyedView[] } = { problems: [], body: [] };
+    const pending: ReturnType<typeof deferred<Result<unknown, CommandError>>>[] = [];
+    const sent: Body[] = [];
+    const fields: FormFields<KeyedView, KeyedForm, Body, Answer> = {
+      fromView: formOf,
+      changedCount: (a, b) => (a.x !== b.x ? 1 : 0) + (a.y !== b.y ? 1 : 0),
+      problems: (form, view: KeyedView) => {
+        seen.problems.push(view);
+        return form.x === "" ? ["x is empty"] : [];
+      },
+      body: (form, view: KeyedView) => {
+        seen.body.push(view);
+        return { rules: { on: view.rev > 0, a: form.x, b: form.y } };
+      },
+      notSaved: () => ({ tone: "bad", text: "Not saved" }),
+      answer: FIELDS.answer,
+      settle: FIELDS.settle,
+      rebase: (draft, from, to) => {
+        rebases.push([draft, from, to]);
+        return merge(draft, formOf(from), formOf(to));
+      },
+      afterSave: (current, submitted, latest) => {
+        afterSaves.push([current, submitted, latest]);
+        return merge(current, submitted, formOf(latest));
+      },
+      ...extra,
+    };
+    const session = createFormDraftSession(fields, {
+      send: (body) => {
+        sent.push(body);
+        const next = deferred<Result<unknown, CommandError>>();
+        pending.push(next);
+        return next.promise;
+      },
+      refresh: () => {},
+      now: () => 1000,
+    });
+    return { session, rebases, afterSaves, seen, sent, answer: (r: Result<unknown, CommandError>) => pending.shift()!.resolve(r) };
+  }
+
+  const V1: KeyedView = { rev: 1, x: "x1", y: "y1" };
+  const V2: KeyedView = { rev: 2, x: "x2", y: "y2" };
+  const V3: KeyedView = { rev: 3, x: "x3", y: "y3" };
+
+  it("seeds on the first read without rebasing, then rebases each later read from the previous view", () => {
+    const h = keyedHarness();
+    h.session.read(V1);
+    expect(h.rebases).toEqual([]);
+    expect(h.session.snapshot().draft).toEqual({ x: "x1", y: "y1" });
+    h.session.edit({ x: "mine", y: "y1" });
+    h.session.read(V2);
+    expect(h.rebases).toEqual([[{ x: "mine", y: "y1" }, V1, V2]]);
+    expect(h.session.snapshot().draft).toEqual({ x: "mine", y: "y2" });
+    h.session.read(V3);
+    expect(h.rebases[1]).toEqual([{ x: "mine", y: "y2" }, V2, V3]);
+    expect(h.session.snapshot().draft).toEqual({ x: "mine", y: "y3" });
+    expect(h.session.snapshot().base).toEqual({ x: "x3", y: "y3" });
+    expect(h.session.snapshot().dirty).toBe(1);
+  });
+
+  it("runs afterSave on a landed save against a read that landed in flight, with an edit typed in flight as current", async () => {
+    const h = keyedHarness();
+    h.session.read(V1);
+    h.session.edit({ x: "sent", y: "y1" });
+    const saving = h.session.save();
+    h.session.edit({ x: "sent", y: "later" });
+    h.session.read(V2);
+    h.answer(COMMITTED);
+    await saving;
+    expect(h.afterSaves).toEqual([[{ x: "sent", y: "later" }, { x: "sent", y: "y1" }, V2]]);
+    const snap = h.session.snapshot();
+    // The sent key goes back to the read; the in-flight edit stays.
+    expect(snap.draft).toEqual({ x: "x2", y: "later" });
+    expect(snap.awaitingRead).toBe(false);
+    expect(snap.dirty).toBe(1);
+  });
+
+  const unlanded: { name: string; result: Result<unknown, CommandError> }[] = [
+    { name: "refused", result: { ok: false, error: DOWN } },
+    { name: "cancelled", result: { ok: false, error: ABORTED } },
+    { name: "an empty answer", result: { ok: true, value: null } },
+    { name: "landed=false", result: { ok: true, value: { outcome: "refused" } } },
+  ];
+  for (const c of unlanded) {
+    it(`does not run afterSave when the save is ${c.name}, and keeps the draft as typed`, async () => {
+      const h = keyedHarness();
+      h.session.read(V1);
+      h.session.edit({ x: "mine", y: "y1" });
+      const saving = h.session.save();
+      h.answer(c.result);
+      await saving;
+      expect(h.afterSaves).toEqual([]);
+      expect(h.session.snapshot().draft).toEqual({ x: "mine", y: "y1" });
+      expect(h.session.snapshot().awaitingRead).toBe(false);
+    });
+  }
+
+  it("hands problems and body the newest view, and reports no problems before a read", async () => {
+    const h = keyedHarness();
+    expect(h.session.snapshot().problems).toEqual([]);
+    h.session.read(V1);
+    h.session.edit({ x: "mine", y: "y1" });
+    h.session.read(V2);
+    expect(h.seen.problems.at(-1)).toEqual(V2);
+    const saving = h.session.save();
+    expect(h.seen.body).toEqual([V2]);
+    expect(h.sent).toEqual([{ rules: { on: true, a: "mine", b: "y2" } }]);
+    h.answer(COMMITTED);
+    await saving;
+  });
+
+  it("keeps an edited draft as is on the built-in rule when the form names no follow field", () => {
+    const h = keyedHarness({ rebase: undefined });
+    h.session.read(V1);
+    h.session.edit({ x: "mine", y: "y1" });
+    h.session.read(V2);
+    expect(h.session.snapshot().draft).toEqual({ x: "mine", y: "y1" });
+    expect(h.session.snapshot().base).toEqual({ x: "x2", y: "y2" });
+  });
+
+  it("keepsOutcome: edit and reset keep the notice, a cancelled send keeps the previous one, dismiss clears it", async () => {
+    const h = keyedHarness({ keepsOutcome: true });
+    h.session.read(V1);
+    h.session.edit({ x: "mine", y: "y1" });
+    const saving = h.session.save();
+    h.answer(COMMITTED);
+    await saving;
+    const saved = h.session.snapshot().outcome;
+    expect(saved).toEqual({ kind: "notice", verb: "saved", notice: { tone: "good", text: "Saved" }, at: 1000 });
+    h.session.edit({ x: "again", y: "y1" });
+    expect(h.session.snapshot().outcome).toEqual(saved);
+    h.session.reset();
+    expect(h.session.snapshot().outcome).toEqual(saved);
+    h.session.edit({ x: "again", y: "y1" });
+    const cancelled = h.session.save();
+    h.answer({ ok: false, error: ABORTED });
+    await cancelled;
+    expect(h.session.snapshot().outcome).toEqual(saved);
+    h.session.dismiss();
+    expect(h.session.snapshot().outcome).toBeNull();
+  });
+
+  it("dismiss clears the outcome of any form", async () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "", b: "two" });
+    await h.session.save();
+    expect(h.session.snapshot().outcome).not.toBeNull();
+    h.session.dismiss();
+    expect(h.session.snapshot().outcome).toBeNull();
+  });
+});

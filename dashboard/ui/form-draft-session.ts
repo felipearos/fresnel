@@ -6,7 +6,9 @@
  *
  * Pure and framework-free: the send, the re-read and the clock are handed in,
  * and a view subscribes to the snapshot (shaped for `useSyncExternalStore`).
- * The seed-and-rebase rule is the one the reviewer's sheet held in an effect.
+ * The seed-and-rebase rule is the one the reviewer's sheet held in an effect;
+ * a form can bring its own rebase and after-save rules instead (the settings
+ * form merges per key against the view).
  */
 import { EMPTY_ANSWER, type CommandError, type Result } from "./command-model";
 import type { SaveNotice } from "./rules-save-model";
@@ -17,9 +19,13 @@ export interface FormFields<View, Form, Body, Answer> {
   fromView(view: View): Form;
   /** Fields that differ; 0 = "equals". */
   changedCount(a: Form, b: Form): number;
-  problems(form: Form): string[];
-  /** The request body; null = none can be built. */
-  body(form: Form): Body | null;
+  /**
+   * `view` is the newest read (the settings form checks the draft against it).
+   * The session always passes it; optional only so a form's own callers may omit it.
+   */
+  problems(form: Form, view?: View): string[];
+  /** The request body; null = none can be built. `view` as in `problems`. */
+  body(form: Form, view?: View): Body | null;
   /** The form's "Not saved: …" notice for a save refused before sending. */
   notSaved(form: Form): SaveNotice;
   /** The answer the form can read, or null when it lacks the field it needs. */
@@ -30,6 +36,19 @@ export interface FormFields<View, Form, Body, Answer> {
    * Omitted = an edited draft keeps every field through a new read.
    */
   follows?: keyof Form;
+  /**
+   * The form's own rebase of an existing draft onto a later read, in place of
+   * the built-in follow rule. Not called on the first read, which seeds.
+   */
+  rebase?(draft: Form, from: View, to: View): Form;
+  /**
+   * The form's own draft after a save landed: `current` is the draft now (edits
+   * typed during the flight included), `submitted` what was sent, `latest` the
+   * newest read. Its result is the draft, so no read is awaited.
+   */
+  afterSave?(current: Form, submitted: Form, latest: View): Form;
+  /** The notice stays until dismissed: an edit, a reset or a cancelled send leaves it. */
+  keepsOutcome?: boolean;
 }
 
 export type Outcome =
@@ -42,7 +61,7 @@ export interface DraftSnapshot<Form> {
   /** The form built from the newest read. */
   base: Form | null;
   dirty: number;
-  /** `fields.problems(draft)`, [] when there is no draft. */
+  /** `fields.problems(draft, view)`, [] when there is no draft or no read. */
   problems: string[];
   /** Which send is in flight: "save", or the verb of a second body (the reviewer's kill switch sends "switched"). */
   busy: null | "save" | string;
@@ -74,6 +93,8 @@ export interface FormDraftSession<View, Form, Body, Answer> {
   sendOther(verb: string, body: Body, settle?: (answer: Answer) => { landed: boolean; notice: SaveNotice }): Promise<void>;
   /** Show a notice for a send refused before sending (e.g. the switch's "Not switched: …"). */
   refused(verb: string, notice: SaveNotice): void;
+  /** Clear the outcome (the operator closed the notice). */
+  dismiss(): void;
 }
 
 /** The one settle step, exported so it is tested directly. */
@@ -102,6 +123,8 @@ export function createFormDraftSession<View, Form, Body, Answer>(
 ): FormDraftSession<View, Form, Body, Answer> {
   let draft: Form | null = null;
   let base: Form | null = null;
+  // The newest read: the form's own rules and its problems and body are keyed on it.
+  let view: View | null = null;
   // The draft a landed save sent: until the next read, a draft equal to it is saved, not dirty.
   let sentDraft: Form | null = null;
   // The same draft, kept through a failed re-read: the wait ends there (so the
@@ -123,7 +146,7 @@ export function createFormDraftSession<View, Form, Body, Answer>(
     draft,
     base,
     dirty: dirtyCount(),
-    problems: draft === null ? [] : fields.problems(draft),
+    problems: draft === null || view === null ? [] : fields.problems(draft, view),
     busy,
     outcome,
     awaitingRead: sentDraft !== null,
@@ -138,12 +161,14 @@ export function createFormDraftSession<View, Form, Body, Answer>(
   const send = async (verb: string, label: string, body: Body, settle: (a: Answer) => { landed: boolean; notice: SaveNotice }): Promise<boolean> => {
     busy = label;
     // A new send owes a new outcome: the last one must not sit beside "Saving…".
+    const previous = outcome;
     outcome = null;
     changed();
     const result = await deps.send(body);
     const settled = settleAnswer(result, verb, fields.answer, settle, deps.now());
     busy = null;
-    outcome = settled.outcome;
+    // Only a cancelled send settles to no outcome; a kept notice outlives it.
+    outcome = settled.outcome === null && fields.keepsOutcome === true ? previous : settled.outcome;
     return settled.landed;
   };
 
@@ -155,8 +180,18 @@ export function createFormDraftSession<View, Form, Body, Answer>(
         listeners.delete(listener);
       };
     },
-    read(view) {
-      const next = fields.fromView(view);
+    read(nextView) {
+      const next = fields.fromView(nextView);
+      const previous = view;
+      view = nextView;
+      if (draft !== null && previous !== null && fields.rebase !== undefined) {
+        draft = fields.rebase(draft, previous, nextView);
+        base = next;
+        sentDraft = null;
+        followDraft = null;
+        changed();
+        return;
+      }
       // The draft follows a new read only where that loses nothing: an untouched
       // draft, or one the read now holds because it was just saved. An edited
       // draft keeps its edits and only takes the always-follow field. A read
@@ -186,17 +221,17 @@ export function createFormDraftSession<View, Form, Body, Answer>(
     edit(form) {
       draft = form;
       // A send in flight still owes its outcome; an edit must not hide it.
-      if (busy === null) outcome = null;
+      if (busy === null && fields.keepsOutcome !== true) outcome = null;
       changed();
     },
     reset() {
       draft = base;
-      outcome = null;
+      if (fields.keepsOutcome !== true) outcome = null;
       changed();
     },
     async save() {
-      if (busy !== null || draft === null) return;
-      const body = fields.problems(draft).length > 0 ? null : fields.body(draft);
+      if (busy !== null || draft === null || view === null) return;
+      const body = fields.problems(draft, view).length > 0 ? null : fields.body(draft, view);
       if (body === null) {
         outcome = { kind: "notice", verb: "saved", notice: fields.notSaved(draft), at: deps.now() };
         changed();
@@ -204,7 +239,9 @@ export function createFormDraftSession<View, Form, Body, Answer>(
       }
       const submitted = draft;
       const landed = await send("saved", "save", body, fields.settle);
-      if (landed) {
+      // The form's own rule settles against the newest read (one may have landed in flight), not the view at Send.
+      if (landed && fields.afterSave !== undefined && draft !== null && view !== null) draft = fields.afterSave(draft, submitted, view);
+      else if (landed) {
         sentDraft = submitted;
         followDraft = submitted;
       }
@@ -220,6 +257,10 @@ export function createFormDraftSession<View, Form, Body, Answer>(
     },
     refused(verb, notice) {
       outcome = { kind: "notice", verb, notice, at: deps.now() };
+      changed();
+    },
+    dismiss() {
+      outcome = null;
       changed();
     },
   };
