@@ -10,6 +10,7 @@
  */
 import { jsonbTextBytes, RELAYED_COMMAND_BODY_MAX_BYTES, type ProjectEdit, type ProjectSettingsView, type ProposeProjectResult, type SetWorktreesResult } from "../contracts";
 import type { Tone } from "./agents-model";
+import type { FormFields } from "./form-draft-session";
 
 export interface ProjectForm {
   displayName: string;
@@ -590,20 +591,21 @@ export function settledSettingsDraft(current: SettingsDraft, submitted: Settings
   return mergeSettingsDrafts(current, submitted, settingsDraftFromView(view));
 }
 
+/* The per-key equality the merge and the change count share: a key is "the same" by these, or it is a change. */
+const sameText = (a: string, b: string): boolean => a === b;
+const sameLines = (a: string, b: string): boolean => sameList(gatesFormList(a), gatesFormList(b), sameText);
+const sameGates = (a: GatesForm["gates"], b: GatesForm["gates"]): boolean => sameList(a, b, (x, y) => x.name === y.name && x.command === y.command);
+const stepLimit = (text: string): number | string => setupTimeoutValue(text) ?? SETUP_DEFAULT_SECONDS;
+const sameSteps = (a: SetupForm["steps"], b: SetupForm["steps"]): boolean =>
+  sameList(
+    a,
+    b,
+    (x, y) => x.name === y.name && x.command === y.command && stepLimit(x.timeoutSeconds) === stepLimit(y.timeoutSeconds) && x.installsDependencies === y.installsDependencies,
+  );
+
 /** Three ways per key: `mine` where it differs from `base`, else `theirs`. */
 function mergeSettingsDrafts(draft: SettingsDraft, base: SettingsDraft, next: SettingsDraft): SettingsDraft {
   const pick = <T>(mine: T, theirs: T, original: T, same: (a: T, b: T) => boolean): T => (same(mine, original) ? theirs : mine);
-  const sameText = (a: string, b: string): boolean => a === b;
-  const sameLines = (a: string, b: string): boolean => sameList(gatesFormList(a), gatesFormList(b), sameText);
-  const sameGates = (a: GatesForm["gates"], b: GatesForm["gates"]): boolean =>
-    sameList(a, b, (x, y) => x.name === y.name && x.command === y.command);
-  const limit = (text: string): number | string => setupTimeoutValue(text) ?? SETUP_DEFAULT_SECONDS;
-  const sameSteps = (a: SetupForm["steps"], b: SetupForm["steps"]): boolean =>
-    sameList(
-      a,
-      b,
-      (x, y) => x.name === y.name && x.command === y.command && limit(x.timeoutSeconds) === limit(y.timeoutSeconds) && x.installsDependencies === y.installsDependencies,
-    );
   return {
     project: {
       displayName: pick(draft.project.displayName, next.project.displayName, base.project.displayName, sameText),
@@ -617,6 +619,42 @@ function mergeSettingsDrafts(draft: SettingsDraft, base: SettingsDraft, next: Se
     setup: { steps: pick(draft.setup.steps, next.setup.steps, base.setup.steps, sameSteps) },
   };
 }
+
+/** The keys that differ between two drafts, by the merge's own per-key equality; 0 = the same draft. */
+export function settingsDraftChangedCount(a: SettingsDraft, b: SettingsDraft): number {
+  const same = [
+    sameText(a.project.displayName, b.project.displayName),
+    sameText(a.project.baseBranch, b.project.baseBranch),
+    sameGates(a.gates.gates, b.gates.gates),
+    sameLines(a.gates.requiredChecks, b.gates.requiredChecks),
+    sameLines(a.gates.refuseFiles, b.gates.refuseFiles),
+    sameSteps(a.setup.steps, b.setup.steps),
+  ];
+  return same.filter((key) => !key).length;
+}
+
+/** The settings form's fields for the form draft session (#332): the merge per key is its rebase and its after-save rule. */
+export const settingsFields: FormFields<ProjectSettingsView, SettingsDraft, ProjectEdit, ProposeProjectResult> = {
+  fromView: settingsDraftFromView,
+  changedCount: settingsDraftChangedCount,
+  problems: (form, view) => (view === undefined ? [] : settingsEditProblems(form, view)),
+  body: (form, view) => (view === undefined || view.config === null ? null : settingsEditFromDraft(form, view)),
+  notSaved(form, view) {
+    // No config to propose against: the edit is not "nothing", the config is unreadable.
+    if (view !== undefined && view.config === null) return { tone: "bad", text: "Not proposed: the config could not be read" };
+    const problems = view === undefined ? [] : settingsEditProblems(form, view);
+    return { tone: "bad", text: `Not proposed: ${problems.length > 0 ? problems.join("; ") : "nothing has changed"}` };
+  },
+  // An answer without an outcome is not one the form can read: the session refuses it as empty.
+  answer: (value) =>
+    typeof value === "object" && value !== null && (value as { outcome?: unknown }).outcome !== undefined ? (value as ProposeProjectResult) : null,
+  // Proposed or reused: the PR holds what was sent, so the after-save rule takes those keys back to the view.
+  settle: (answer) => ({ landed: answer.outcome === "proposed" || answer.outcome === "reused", notice: projectSaveNotice(answer) }),
+  rebase: rebaseSettingsDraft,
+  afterSave: settledSettingsDraft,
+  // A proposal's answer stays until the operator dismisses it, not cleared by the next keystroke.
+  keepsOutcome: true,
+};
 
 /**
  * A typed gate or step name as the harness takes it: lowercase, words joined

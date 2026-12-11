@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { ProjectSettingsView } from "../contracts";
+import type { ProjectEdit, ProjectSettingsView } from "../contracts";
+import type { CommandError, Result } from "./command-model";
+import { createFormDraftSession } from "./form-draft-session";
 import {
   relayedEditTooLarge,
   fieldProblems,
@@ -18,6 +20,7 @@ import {
   settingsDraftFromView,
   settingsEditFromDraft,
   settingsEditProblems,
+  settingsFields,
   settingsSectionChanges,
   setupBudget,
   stepRowState,
@@ -472,5 +475,165 @@ describe("relayedEditTooLarge (9B)", () => {
     const edit = { requiredChecks: [...checks.slice(0, -1), `${checks.at(-1)}${"x".repeat(room - 1)}`] };
     expect(compact({ ...edit, ...stamp })).toBe(4095);
     expect(relayedEditTooLarge(edit)).toBe(true);
+  });
+});
+
+describe("the settings form on the form draft session", () => {
+  const PR = { number: 7, url: "https://github.com/example-org/acme/pull/7", title: "settings", state: "open" };
+  const proposed = (): Result<unknown, CommandError> => ({ ok: true, value: { outcome: "proposed", pr: PR, warnings: [] } });
+
+  function harness() {
+    const sent: ProjectEdit[] = [];
+    const pending: ((result: Result<unknown, CommandError>) => void)[] = [];
+    let refreshed = 0;
+    const session = createFormDraftSession(settingsFields, {
+      send: (body) => {
+        sent.push(body);
+        return new Promise((resolve) => pending.push(resolve));
+      },
+      refresh: () => {
+        refreshed += 1;
+      },
+      now: () => 1000,
+    });
+    return {
+      session,
+      sent,
+      /** Answer the oldest proposal still in flight. */
+      answer: (result: Result<unknown, CommandError>) => pending.shift()!(result),
+      refreshed: () => refreshed,
+    };
+  }
+
+  const editDraft = (session: ReturnType<typeof harness>["session"], change: (draft: SettingsDraft) => void) => {
+    const next = structuredClone(session.snapshot().draft!);
+    change(next);
+    session.edit(next);
+  };
+
+  it("keeps a key edited while a proposal is in flight, and takes the sent keys back to the view once it is proposed", async () => {
+    const h = harness();
+    const base = view();
+    h.session.read(base);
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const saving = h.session.save();
+    expect(h.sent).toEqual([{ displayName: "Acme web" }]);
+    editDraft(h.session, (d) => {
+      d.project.baseBranch = "develop";
+    });
+    h.answer(proposed());
+    await saving;
+    const after = h.session.snapshot();
+    expect(after.draft!.project).toEqual({ displayName: "Acme", baseBranch: "develop" });
+    expect(after.dirty).toBeGreaterThan(0);
+    expect(settingsEditFromDraft(after.draft!, base)).toEqual({ baseBranch: "develop" });
+    expect(after.outcome).toMatchObject({ kind: "notice", notice: { tone: "good", url: PR.url } });
+    expect(h.refreshed()).toBe(1);
+  });
+
+  it("leaves the draft as typed when the proposal is refused", async () => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const saving = h.session.save();
+    h.answer({ ok: false, error: { kind: "Unreachable", message: "server down", status: null } });
+    await saving;
+    const after = h.session.snapshot();
+    expect(after.draft!.project.displayName).toBe("Acme web");
+    expect(after.dirty).toBe(1);
+    expect(after.outcome).toMatchObject({ kind: "refused", error: { kind: "Unreachable" } });
+  });
+
+  it.each([
+    [{ outcome: "refused", why: "the base branch does not exist" }, "bad", "Not proposed: the base branch does not exist"],
+    [{ outcome: "pr-failed", why: "gh failed" }, "warn", "The settings branch may be pushed, but the PR was not opened: gh failed"],
+  ])("shows the notice of an answer that is not a PR (%o) and leaves the draft alone", async (value, tone, text) => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const saving = h.session.save();
+    h.answer({ ok: true, value });
+    await saving;
+    const after = h.session.snapshot();
+    expect(after.draft!.project.displayName).toBe("Acme web");
+    expect(after.dirty).toBe(1);
+    expect(after.outcome).toMatchObject({ kind: "notice", notice: { tone, text } });
+    // The notice stays through the next keystroke until it is dismissed.
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme webs";
+    });
+    expect(h.session.snapshot().outcome).not.toBeNull();
+    h.session.dismiss();
+    expect(h.session.snapshot().outcome).toBeNull();
+  });
+
+  it("refuses an answer without an outcome rather than reading it as proposed", async () => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const saving = h.session.save();
+    h.answer({ ok: true, value: {} });
+    await saving;
+    expect(h.session.snapshot().draft!.project.displayName).toBe("Acme web");
+    expect(h.session.snapshot().outcome).toMatchObject({ kind: "refused", error: { kind: "Malformed" } });
+  });
+
+  it("says nothing has changed for a save with nothing to propose, and sends nothing", async () => {
+    const h = harness();
+    h.session.read(view());
+    await h.session.save();
+    expect(h.sent).toEqual([]);
+    expect(h.session.snapshot().outcome).toMatchObject({ notice: { tone: "bad", text: "Not proposed: nothing has changed" } });
+  });
+
+  it("names an unreadable config rather than saying nothing has changed", async () => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    h.session.read({ ...view(), config: null });
+    await h.session.save();
+    expect(h.sent).toEqual([]);
+    expect(h.session.snapshot().outcome).toMatchObject({ notice: { tone: "bad", text: "Not proposed: the config could not be read" } });
+  });
+
+  it("resets the draft to the newest read", () => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const newer = view({ baseBranch: "develop" });
+    h.session.read(newer);
+    expect(h.session.snapshot().draft!.project).toEqual({ displayName: "Acme web", baseBranch: "develop" });
+    h.session.reset();
+    expect(h.session.snapshot().draft).toEqual(settingsDraftFromView(newer));
+    expect(h.session.snapshot().dirty).toBe(0);
+  });
+
+  it("settles a landed proposal against a read that landed while it was in flight", async () => {
+    const h = harness();
+    h.session.read(view());
+    editDraft(h.session, (d) => {
+      d.project.displayName = "Acme web";
+    });
+    const saving = h.session.save();
+    const after = view({ displayName: "Acme (merged)", baseBranch: "develop" });
+    h.session.read(after);
+    h.answer(proposed());
+    await saving;
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual(settingsDraftFromView(after));
+    expect(snap.dirty).toBe(0);
+    expect(settingsEditFromDraft(snap.draft!, after)).toBeNull();
   });
 });
