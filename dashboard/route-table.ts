@@ -14,8 +14,9 @@
  * It sits beside `routes.ts` rather than extending it because `routes.ts` must
  * keep zero imports, and a row here names contract types and the command
  * parsers. It may import only `./contracts`, the parser leaf
- * `./command-requests` and the overview projection `./overview` (which itself
- * reaches only the contracts): the Vercel function bundles it and so will
+ * `./command-requests`, the overview projection `./overview` (which itself
+ * reaches only the contracts) and the lineup's contracts
+ * `../lineup/contracts`, a leaf imported for its types only (`import type`, pinned by `read-only.test.ts`): the Vercel function bundles it and so will
  * the UI's browser bundle, so no `node:` module, no package and no CLI, filesystem or
  * process code may sit behind it. That is also why `/api/projects/health` is
  * spelled as a literal below instead of read from `routes.ts`; the test pins
@@ -23,27 +24,130 @@
  *
  * It is also the route registry (#349, parent #298): each row has a
  * `"<METHOD> <path>"` identity (`RouteId`) and, in the types only, the body it
- * answers with (`RouteResponse`). A surface describes itself as a `RouteWorld`
+ * answers with (`RouteResponse`), or `NotJson` for a stream, a diff or no body. A surface describes itself as a `RouteWorld`
  * — a handler, `NOT_SERVED` or `FALL_THROUGH` for every identity — and
  * `dispatchRoute` answers a request from it. The handlers live with each
  * surface, never here.
  */
 import {
+  type AddAgentResult,
+  type AddProgressView,
+  type AddProjectResult,
+  type AgentPreflightView,
+  type AgentsView,
+  type AutomationRunView,
+  type AutomationsView,
+  type AutomationView,
+  type BridgeStatusView,
+  type ChatEventsPage,
+  type ChatView,
+  type CheckoutReport,
+  type ClaudeAccountsAnswer,
+  type ClaudeAccountsView,
+  type CleanUpWorktreesResult,
+  type ConnectorRemoveResult,
+  type ConnectorSaveResult,
+  type ConnectorsView,
+  type ConnectorTestResult,
+  type ControlResult,
+  type ControlsView,
+  type ControlView,
+  type CreateCheckoutResult,
   type Dashboard,
   type DashboardLoop,
+  type DashboardOverview,
+  type DeleteAgentResult,
+  type DoctorView,
+  type EvalImproveResult,
+  type EvalInboxView,
+  type EvalInboxWriteResult,
+  type EvalOpenPrResult,
   type EvalPatchesView,
+  type EvalProposalsView,
+  type EvalSetCaseDetail,
+  type EvalSetView,
+  type EvalSetWriteResult,
+  type EvalStartResult,
+  type EvalStopResult,
+  type EvalSuggestionsView,
+  type EvalsView,
+  type FolderPickResult,
   type FrontierRead,
+  type GateRunAnswer,
+  type GateRunStopAnswer,
+  type GithubReposView,
+  type GuideView,
+  type HandbackResult,
+  type HistoryView,
+  type HostSettingsView,
+  type IntakeMetricsView,
+  type IntakeSessionView,
+  type IntakeView,
+  type JavSaveResult,
+  type JavView,
+  type LabelsView,
+  type LearningFiledView,
+  type MarkReadResult,
+  type MergeRosterPrResult,
   type NotificationFeed,
   type NotificationsView,
   type Ownership,
+  type ProjectPromptsView,
+  type ProjectSettingsView,
+  type ProjectSetupView,
   type ProjectsHealthView,
+  type ProjectSleepView,
+  type ProjectSourcesView,
+  type ProjectsView,
+  type ProjectUsageReport,
+  type ProposeProjectResult,
+  type ProposeReviewerResult,
+  type ProposeSentinelResult,
+  type ProposeVerifierResult,
   type PullDetailView,
   type PullDiffView,
   type RelayedCommandKind,
+  type RelayedCommandView,
+  type RemoveProjectResult,
+  type RerunSetupResult,
+  type RestartResult,
+  type ResumeWorkResult,
+  type RetryLabelsResult,
+  type RetryRosterPrResult,
+  type ReviewerPanelView,
+  type ReviewerView,
+  type SecretsConnectReport,
+  type SentinelPanelView,
+  type SentinelView,
+  type SettingsSuggestionsView,
+  type SetupDefaultsView,
+  type SetupSubmitResult,
+  type SetupValidation,
+  type SetWorktreesResult,
   type SnapshotKey,
+  type StartedChat,
+  type StartResult,
+  type StopAndFixAnswer,
+  type StopNowResult,
+  type TicketDetailView,
+  type TrackerConnectReport,
+  type TrackerRemoveResult,
+  type TrackerSaveResult,
+  type VerifierView,
+  type VersionsView,
+  type WorktreesFolderCheck,
 } from "./contracts";
 import { COMMAND_PARSERS } from "./command-requests";
 import { overviewOf } from "./overview";
+import type {
+  HarnessCatalogView,
+  LineupEdit,
+  LineupPreview,
+  LineupRead,
+  LineupSave,
+  ModelUpdateResult,
+  ModelUpdatesView,
+} from "../lineup/contracts";
 
 export type RouteScope = "global" | "project" | "loop";
 export type RouteMethod = "GET" | "POST" | "DELETE";
@@ -54,15 +158,17 @@ export type RouteMethod = "GET" | "POST" | "DELETE";
  * 404 of the panel and feed routes, unless it carries `why`: then that is the
  * 404's message. A `contentType` answers the body (a string) as that type
  * rather than as JSON — a relayed eval patch is a diff, not a document.
+ * `Body` is what the projection answers; the untyped default serves callers
+ * that hold any projection.
  */
-export type ProjectionResult =
-  | { found: true; body: unknown; contentType?: string }
+export type ProjectionResult<Body = unknown> =
+  | { found: true; body: Body; contentType?: string }
   | { found: false; why?: string };
 
-export type Projection = (
+export type Projection<Body = unknown> = (
   source: unknown,
   input: { loop: string; search: URLSearchParams },
-) => ProjectionResult;
+) => ProjectionResult<Body>;
 
 /* ------------------------------------------------------------- projections */
 
@@ -81,8 +187,8 @@ export const healthWithout = (health: ProjectsHealthView, selected: string | nul
   projects: health.projects.filter((entry) => entry.project !== selected),
 });
 
-const found = (body: unknown): { found: true; body: unknown } => ({ found: true, body });
-const maybe = (body: unknown): { found: true; body: unknown } | { found: false } =>
+const found = <Body>(body: Body): { found: true; body: Body } => ({ found: true, body });
+const maybe = <Body>(body: Body | undefined): { found: true; body: Body } | { found: false } =>
   body === undefined ? { found: false } : found(body);
 
 /**
@@ -90,7 +196,7 @@ const maybe = (body: unknown): { found: true; body: unknown } | { found: false }
  * The remote page has no other way to reach it, so each miss says why and
  * points at the local dashboard, which reads the patch off the host.
  */
-export const evalPatchOf = (view: EvalPatchesView, search: URLSearchParams): ProjectionResult => {
+export const evalPatchOf = (view: EvalPatchesView, search: URLSearchParams): ProjectionResult<string> => {
   if (!view.enabled) {
     // A failed read on the machine is not an opt-out: say which it was.
     if (view.problem !== null && view.problem !== undefined) {
@@ -125,8 +231,19 @@ export type ProjectionName =
   | "health-without-selected"
   | "eval-patch";
 
+/** What each projection answers: a derived row names the same type, or `NotJson` for a string. */
+export interface ProjectionBody {
+  overview: DashboardOverview;
+  ownership: Ownership;
+  frontier: FrontierRead | null;
+  "loop-panel": DashboardLoop;
+  "loop-feed": NotificationFeed;
+  "health-without-selected": ProjectsHealthView;
+  "eval-patch": string;
+}
+
 /** The named projections a derived row can carry, each wrapped for a uniform call. */
-export const PROJECTIONS: Record<ProjectionName, Projection> = {
+export const PROJECTIONS: { readonly [N in ProjectionName]: Projection<ProjectionBody[N]> } = {
   overview: (source) => found(overviewOf(source as Dashboard)),
   ownership: (source) => found(ownershipOf(source as Dashboard)),
   frontier: (source) => found(frontierOf(source as Dashboard)),
@@ -191,14 +308,24 @@ export type RouteRow = RouteAction & {
  * exists only as a declaration, and no row carries it at runtime.
  */
 declare const ROUTE: unique symbol;
-declare const NOT_YET_NAMED: unique symbol;
+declare const NOT_JSON: unique symbol;
 
-/** The answer of a row whose response type no ticket has named yet (a later ticket removes it). */
-export type NotYetNamed = typeof NOT_YET_NAMED;
+/** The answer of a row that does not answer JSON: an event stream, a diff, or no body at all. */
+export type NotJson = typeof NOT_JSON;
 
 /** A row with its `"<METHOD> <path>"` identity and the type it answers with. */
 type Row<Id extends string, Response> = RouteRow & {
   readonly [ROUTE]?: { readonly id: Id; readonly response: Response };
+};
+
+/**
+ * A row no `answers` has named yet: the helpers below return one, and its
+ * brand has no `response`, so it cannot stand in `ROWS` (see `Brand`). `Body`
+ * is what a derived row's projection answers; `never` elsewhere, which any
+ * named type accepts.
+ */
+type Draft<Id extends string, Body = never> = RouteRow & {
+  readonly [ROUTE]?: { readonly draft: Id; readonly body: Body };
 };
 
 type Base<M extends RouteMethod, P extends string> = { method: M; path: P; scope: RouteScope };
@@ -207,7 +334,7 @@ const row = <const M extends RouteMethod, const P extends string>(
   base: Base<M, P>,
   action: RouteAction,
   extra: Partial<Pick<RouteRow, "intake" | "loopFrom" | "collects">> = {},
-): Row<`${M} ${P}`, NotYetNamed> => ({
+): Draft<`${M} ${P}`> => ({
   ...base,
   ...action,
   intake: extra.intake ?? false,
@@ -222,17 +349,20 @@ const snapshot = <const P extends string>(
   path: P,
   key: SnapshotKey,
   loopFrom?: "path" | "query",
-): Row<`GET ${P}`, NotYetNamed> =>
+): Draft<`GET ${P}`> =>
   row({ method: "GET", path, scope }, { kind: "snapshot", key }, loopFrom === undefined ? {} : { loopFrom });
 
-const derived = <const P extends string>(
+/** Carries its projection's body, so `answers` refuses a row type the projection does not answer. */
+const derived = <const P extends string, N extends ProjectionName>(
   scope: RouteScope,
   path: P,
   source: SnapshotKey,
-  projection: ProjectionName,
-): Row<`GET ${P}`, NotYetNamed> => row({ method: "GET", path, scope }, { kind: "derived", source, projection });
+  projection: N,
+  extra: Partial<Pick<RouteRow, "collects">> = {},
+): Draft<`GET ${P}`, ProjectionBody[N]> =>
+  row({ method: "GET", path, scope }, { kind: "derived", source, projection }, extra);
 
-const command = <const P extends string>(path: P, kind: RelayedCommandKind): Row<`POST ${P}`, NotYetNamed> =>
+const command = <const P extends string>(path: P, kind: RelayedCommandKind): Draft<`POST ${P}`> =>
   row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] });
 
 /** The label is what the 403 names: the method and the unscoped path. */
@@ -240,19 +370,22 @@ const localOnly = <const M extends RouteMethod, const P extends string>(
   scope: RouteScope,
   method: M,
   path: P,
-): Row<`${M} ${P}`, NotYetNamed> => row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
+): Draft<`${M} ${P}`> => row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
 
 const remoteOnly = <const M extends RouteMethod, const P extends string>(
   method: M,
   path: P,
   serves: RemoteOnlyServes,
   intake = false,
-): Row<`${M} ${P}`, NotYetNamed> => row({ method, path, scope: "project" }, { kind: "remote-only", serves }, { intake });
+): Draft<`${M} ${P}`> => row({ method, path, scope: "project" }, { kind: "remote-only", serves }, { intake });
+
+/** What a projection must answer for a row named `Response`: a `NotJson` row's is a string (the diff). */
+type ProjectedAs<Response> = [Response] extends [NotJson] ? string : Response;
 
 /** Names the type a row answers with: the same row at runtime, a new brand in the types. */
 const answers =
   <Response>() =>
-  <Id extends string>(entry: Row<Id, NotYetNamed>): Row<Id, Response> =>
+  <Id extends string>(entry: Draft<Id, ProjectedAs<Response>>): Row<Id, Response> =>
     entry as Row<Id, Response>;
 
 /**
@@ -261,37 +394,37 @@ const answers =
  */
 const ROWS = [
   // The relayed commands.
-  command("/api/control", "control"),
-  command("/api/start", "start"),
-  command("/api/restart", "restart"),
-  command("/api/stop-now", "stop-now"),
-  command("/api/resume-work", "resume-work"),
-  command("/api/agents/start", "agent-start"),
-  command("/api/notifications/read", "mark-read"),
+  answers<ControlResult>()(command("/api/control", "control")),
+  answers<StartResult>()(command("/api/start", "start")),
+  answers<RestartResult>()(command("/api/restart", "restart")),
+  answers<StopNowResult>()(command("/api/stop-now", "stop-now")),
+  answers<ResumeWorkResult>()(command("/api/resume-work", "resume-work")),
+  answers<StartResult>()(command("/api/agents/start", "agent-start")),
+  answers<MarkReadResult>()(command("/api/notifications/read", "mark-read")),
   // An eval run (#801): started and stopped from either page, since a run
   // only ever replays work on this host and publishes nothing.
-  command("/api/evals/start", "eval-start"),
-  command("/api/evals/stop", "eval-stop"),
+  answers<EvalStartResult>()(command("/api/evals/start", "eval-start")),
+  answers<EvalStopResult>()(command("/api/evals/stop", "eval-stop")),
   // Curating the test set (#856): a command request, so the remote page
   // relays it like a run's start (#802); each writes one commit to the
   // committed case files on this host.
-  command("/api/evals/set/add", "eval-set-add"),
-  command("/api/evals/set/edit", "eval-set-edit"),
-  command("/api/evals/set/retire", "eval-set-retire"),
-  command("/api/evals/set/check", "eval-set-check"),
-  command("/api/evals/set/keep", "eval-set-keep"),
-  command("/api/evals/inbox/add", "eval-inbox-add"),
-  command("/api/evals/inbox/start", "eval-inbox-start"),
-  command("/api/evals/inbox/dismiss", "eval-inbox-dismiss"),
-  command("/api/evals/improve/propose", "eval-improve-propose"),
-  command("/api/evals/set/calibrate", "eval-set-calibrate"),
-  command("/api/evals/proposals/open-pr", "eval-proposal-open-pr"),
+  answers<EvalSetWriteResult>()(command("/api/evals/set/add", "eval-set-add")),
+  answers<EvalSetWriteResult>()(command("/api/evals/set/edit", "eval-set-edit")),
+  answers<EvalSetWriteResult>()(command("/api/evals/set/retire", "eval-set-retire")),
+  answers<EvalSetWriteResult>()(command("/api/evals/set/check", "eval-set-check")),
+  answers<EvalSetWriteResult>()(command("/api/evals/set/keep", "eval-set-keep")),
+  answers<EvalInboxWriteResult>()(command("/api/evals/inbox/add", "eval-inbox-add")),
+  answers<EvalInboxWriteResult>()(command("/api/evals/inbox/start", "eval-inbox-start")),
+  answers<EvalInboxWriteResult>()(command("/api/evals/inbox/dismiss", "eval-inbox-dismiss")),
+  answers<EvalImproveResult>()(command("/api/evals/improve/propose", "eval-improve-propose")),
+  answers<EvalSetWriteResult>()(command("/api/evals/set/calibrate", "eval-set-calibrate")),
+  answers<EvalOpenPrResult>()(command("/api/evals/proposals/open-pr", "eval-proposal-open-pr")),
   // A Settings proposal (9B): the one combined config edit, relayed so the
   // remote page can propose it. It only ever opens (or answers) a config PR
   // against the base branch, after the same shape check here and the same
   // `project-config` validation on the machine; nothing merges or writes the
   // checkout. Every other Settings action stays local-only below.
-  command("/api/settings/project", "settings-propose"),
+  answers<ProposeProjectResult>()(command("/api/settings/project", "settings-propose")),
 
   // The project's snapshots and their projections, in the order the bridge
   // reads and pushes them: the dashboard and the loops' controls first, so a
@@ -299,205 +432,207 @@ const ROWS = [
   // The full dashboard is `/api/dashboard`, the one read the bridge collects
   // as `dashboard`; `/api/loops` is its overview (#67), capped so the page's
   // most frequent read stays small, and projected from the same snapshot.
-  snapshot("project", "/api/dashboard", "dashboard"),
-  derived("project", "/api/loops", "dashboard", "overview"),
+  answers<Dashboard>()(snapshot("project", "/api/dashboard", "dashboard")),
+  answers<DashboardOverview>()(derived("project", "/api/loops", "dashboard", "overview")),
   // The page's change stream (#724): invalidations only, a version per read
   // key and never a body, so the page re-reads through the rows above and a
   // dropped stream costs nothing but its polling interval.
-  row({ method: "GET", path: "/api/stream", scope: "project" }, { kind: "stream" }),
-  derived("project", "/api/ownership", "dashboard", "ownership"),
-  derived("project", "/api/frontier", "dashboard", "frontier"),
-  snapshot("project", "/api/controls", "controls"),
+  answers<NotJson>()(row({ method: "GET", path: "/api/stream", scope: "project" }, { kind: "stream" })),
+  answers<Ownership>()(derived("project", "/api/ownership", "dashboard", "ownership")),
+  answers<FrontierRead | null>()(derived("project", "/api/frontier", "dashboard", "frontier")),
+  answers<ControlsView>()(snapshot("project", "/api/controls", "controls")),
 
   // The panel the dashboard read names, or the loop's 404, locally and remotely.
-  derived("loop", "/api/loops/<loop>", "dashboard", "loop-panel"),
-  snapshot("loop", "/api/loops/<loop>/control", "control/<loop>"),
-  snapshot("loop", "/api/loops/<loop>/checkout", "checkout/<loop>"),
-  snapshot("loop", "/api/loops/<loop>/history", "history/<loop>"),
+  answers<DashboardLoop>()(derived("loop", "/api/loops/<loop>", "dashboard", "loop-panel")),
+  answers<ControlView>()(snapshot("loop", "/api/loops/<loop>/control", "control/<loop>")),
+  answers<{ loop: string; checkout: CheckoutReport }>()(snapshot("loop", "/api/loops/<loop>/checkout", "checkout/<loop>")),
+  answers<HistoryView>()(snapshot("loop", "/api/loops/<loop>/history", "history/<loop>")),
   // As `records-routes.ts`: the merged view carries each loop's own feed.
-  derived("loop", "/api/loops/<loop>/notifications", "notifications", "loop-feed"),
-  row({ method: "GET", path: "/api/loops/<loop>/output", scope: "loop" }, { kind: "output" }),
+  answers<NotificationFeed>()(derived("loop", "/api/loops/<loop>/notifications", "notifications", "loop-feed")),
+  answers<NotJson>()(row({ method: "GET", path: "/api/loops/<loop>/output", scope: "loop" }, { kind: "output" })),
 
-  snapshot("project", "/api/notifications", "notifications"),
-  snapshot("project", "/api/usage", "usage"),
-  snapshot("project", "/api/setup", "setup"),
-  localOnly("project", "POST", "/api/setup"),
-  snapshot("project", "/api/agents", "agents"),
-  localOnly("project", "POST", "/api/agents"),
+  answers<NotificationsView>()(snapshot("project", "/api/notifications", "notifications")),
+  answers<ProjectUsageReport>()(snapshot("project", "/api/usage", "usage")),
+  answers<ProjectSetupView>()(snapshot("project", "/api/setup", "setup")),
+  answers<SetupSubmitResult>()(localOnly("project", "POST", "/api/setup")),
+  answers<AgentsView>()(snapshot("project", "/api/agents", "agents")),
+  answers<AddAgentResult>()(localOnly("project", "POST", "/api/agents")),
   // The one loop route whose loop is a query parameter, not a path segment.
-  snapshot("loop", "/api/lineup", "lineup/<loop>", "query"),
-  snapshot("project", "/api/roots", "roots"),
-  snapshot("project", "/api/jav", "jav"),
+  answers<LineupRead>()(snapshot("loop", "/api/lineup", "lineup/<loop>", "query")),
+  answers<{ roots: readonly string[] }>()(snapshot("project", "/api/roots", "roots")),
+  answers<JavView>()(snapshot("project", "/api/jav", "jav")),
   // The Settings overview is a read, so the bridge collects it and the remote
   // dashboard serves it (#689: reads may be relayed).
-  snapshot("project", "/api/settings", "settings"),
+  answers<ProjectSettingsView>()(snapshot("project", "/api/settings", "settings")),
   // The Settings Prompts section is a read as well, relayed under its own key
   // (#695): its renders cost a process per role, so they stay out of the
   // overview's body, and the remote page shows the same prompts the host does.
-  snapshot("project", "/api/settings/prompts", "prompts"),
+  answers<ProjectPromptsView>()(snapshot("project", "/api/settings/prompts", "prompts")),
   // The Sentinel panel is a read too, so it is relayed (#685): the view carries
   // the rules and the issue store's titles and counts, never a draft's body or
   // the reporter's evidence.
-  snapshot("project", "/api/sentinel", "sentinel"),
+  answers<SentinelPanelView>()(snapshot("project", "/api/sentinel", "sentinel")),
   // The Reviewer panel likewise (#293): the rules (the skip lists' bot and
   // author logins among them) and the pull store's numbers, titles, verdicts
   // and each reviewer's one-line reason, never a finding's or a review's body.
-  snapshot("project", "/api/reviewer", "reviewer"),
+  answers<ReviewerPanelView>()(snapshot("project", "/api/reviewer", "reviewer")),
   // The Evals tab (#801): a summary of every run — scores, verdicts, the
   // analyst's notes — and never a diff, so any project's may be relayed.
-  snapshot("project", "/api/evals", "evals"),
+  answers<EvalsView>()(snapshot("project", "/api/evals", "evals")),
   // The trials' patches (#825), collected by the bridge like any read: the
   // local route puts no patch text in it unless the project set
   // `relayEvalPatches`, and the collector's scrubber runs on every byte either way.
-  snapshot("project", "/api/evals/patches", "evals-patches"),
+  answers<EvalPatchesView>()(snapshot("project", "/api/evals/patches", "evals-patches")),
   // A trial's patch is the project's code: it reaches the remote page only
   // from the relayed snapshot of a project that opted in. The local server
   // serves this path itself (evals-routes.ts), before the table.
-  derived("project", "/api/evals/patch", "evals-patches", "eval-patch"),
+  answers<NotJson>()(derived("project", "/api/evals/patch", "evals-patches", "eval-patch")),
   // The Test set screen (#856): a summary of the committed cases. As #801's
   // remote rule, `evals-set.ts view` drops each case's reason and notes unless
   // the project set `relayEvalPatches`, and it never carries a reference
   // diff, held-out test paths, check text or a ticket body (#802).
-  snapshot("project", "/api/evals/set", "evals-set"),
+  answers<EvalSetView>()(snapshot("project", "/api/evals/set", "evals-set")),
   // The Suggestions screen (#858): merged PRs ranked by how the loop struggled
   // on them. Each row carries the PR's title, link and the struggle reasons
   // only, never a diff or a ticket body, so it is safe to relay.
-  snapshot("project", "/api/evals/suggestions", "evals-suggestions"),
+  answers<EvalSuggestionsView>()(snapshot("project", "/api/evals/suggestions", "evals-suggestions")),
   // The recommended-runs inbox (#872): each row carries the plan's source
   // kind and counts and the recommender's reason, never the plan, a diff or a
   // path, so every project's is relayed, opted into patches or not.
-  snapshot("project", "/api/evals/inbox", "evals-inbox"),
+  answers<EvalInboxView>()(snapshot("project", "/api/evals/inbox", "evals-inbox")),
   // The improver's proposals (#874): rows carry goal, kind, status, verdict
   // and reasons; the rationale and the analyst's improvements only when the
   // project set `relayEvalPatches`; never overlay content, a lineup or a diff.
-  snapshot("project", "/api/evals/proposals", "evals-proposals"),
-  remoteOnly("GET", "/api/bridge", "bridge"),
+  answers<EvalProposalsView>()(snapshot("project", "/api/evals/proposals", "evals-proposals")),
+  answers<BridgeStatusView>()(remoteOnly("GET", "/api/bridge", "bridge")),
   // The remote page's version-wait (#731): the hosted function holds the
   // request until one of the page's read keys changes version, so the page
   // waits for a push instead of polling every read every 5 s. It reads the
   // version columns alone, so a wait costs no snapshot egress.
-  remoteOnly("GET", "/api/versions", "versions"),
+  answers<VersionsView>()(remoteOnly("GET", "/api/versions", "versions")),
 
   // The intake page (felipearos/ralph#459): the tickets as a snapshot, the
   // metrics only to a session the metrics password opened. A project with no
   // clerk answers an unavailable view of a few hundred bytes, not an error.
-  row({ method: "GET", path: "/api/intake", scope: "project" }, { kind: "snapshot", key: "intake" }, { intake: true }),
+  answers<IntakeView>()(row({ method: "GET", path: "/api/intake", scope: "project" }, { kind: "snapshot", key: "intake" }, { intake: true })),
   // The bridge still collects the metrics: the hosted function serves that
   // stored key, but only behind the metrics password (remote/handler.ts).
-  row(
-    { method: "GET", path: "/api/intake/metrics", scope: "project" },
-    { kind: "remote-only", serves: "intake-metrics" },
-    { intake: true, collects: "intake-metrics" },
+  answers<IntakeMetricsView>()(
+    row(
+      { method: "GET", path: "/api/intake/metrics", scope: "project" },
+      { kind: "remote-only", serves: "intake-metrics" },
+      { intake: true, collects: "intake-metrics" },
+    ),
   ),
-  remoteOnly("GET", "/api/intake/session", "intake-session", true),
-  remoteOnly("POST", "/api/intake/login", "intake-login", true),
-  remoteOnly("POST", "/api/intake/logout", "intake-logout", true),
+  answers<IntakeSessionView>()(remoteOnly("GET", "/api/intake/session", "intake-session", true)),
+  answers<IntakeSessionView>()(remoteOnly("POST", "/api/intake/login", "intake-login", true)),
+  answers<IntakeSessionView>()(remoteOnly("POST", "/api/intake/logout", "intake-logout", true)),
 
-  localOnly("project", "GET", "/api/setup/defaults"),
-  localOnly("project", "GET", "/api/lineup/catalog"),
+  answers<SetupDefaultsView>()(localOnly("project", "GET", "/api/setup/defaults")),
+  answers<HarnessCatalogView>()(localOnly("project", "GET", "/api/lineup/catalog")),
   // One test-set case's tags, reason and notes for the edit form (#856): the
   // notes are graded-only and may not leave the host on a project whose
   // relayed set is a summary, so this read is never collected or relayed.
-  localOnly("project", "GET", "/api/evals/set/case"),
+  answers<EvalSetCaseDetail>()(localOnly("project", "GET", "/api/evals/set/case")),
   // Which agents run an older Claude model (#851): read off this host's
   // `models.json` and its installed Claude Code binary, so it is not relayed.
-  localOnly("project", "GET", "/api/lineup/updates"),
+  answers<ModelUpdatesView>()(localOnly("project", "GET", "/api/lineup/updates")),
   // The Add-agent guide is read off the harness checkout, and a pending
   // agent's preflight runs in its worktree: both exist only on the machine,
   // so neither is in the snapshot and neither is relayed. The readiness
   // items themselves ride on `/api/agents` above, which IS a snapshot.
-  localOnly("project", "GET", "/api/agents/guide"),
-  localOnly("project", "GET", "/api/agents/preflight"),
+  answers<GuideView>()(localOnly("project", "GET", "/api/agents/guide")),
+  answers<AgentPreflightView>()(localOnly("project", "GET", "/api/agents/preflight")),
   // Add agent's progress is the in-memory record of a POST this machine runs.
-  localOnly("project", "GET", "/api/agents/progress"),
+  answers<{ progress: AddProgressView | null }>()(localOnly("project", "GET", "/api/agents/progress")),
   // The verifier's rules are read off the machine's base branch and its POST
   // opens a PR there, so neither is in the snapshot nor relayed
   // (agents-routes.ts VERIFIER_PATH).
-  localOnly("project", "GET", "/api/agents/verifier"),
-  localOnly("project", "POST", "/api/agents/verifier"),
+  answers<VerifierView>()(localOnly("project", "GET", "/api/agents/verifier")),
+  answers<ProposeVerifierResult>()(localOnly("project", "POST", "/api/agents/verifier")),
   // The sentinel's rules form likewise: read off the machine's base branch,
   // and its POST opens a PR there (agents-routes.ts SENTINEL_PATH). Only the
   // panel's GET /api/sentinel is relayed.
-  localOnly("project", "GET", "/api/agents/sentinel"),
-  localOnly("project", "POST", "/api/agents/sentinel"),
-  localOnly("project", "GET", "/api/agents/reviewer"),
-  localOnly("project", "POST", "/api/agents/reviewer"),
+  answers<SentinelView>()(localOnly("project", "GET", "/api/agents/sentinel")),
+  answers<ProposeSentinelResult>()(localOnly("project", "POST", "/api/agents/sentinel")),
+  answers<ReviewerView>()(localOnly("project", "GET", "/api/agents/reviewer")),
+  answers<ProposeReviewerResult>()(localOnly("project", "POST", "/api/agents/reviewer")),
   // Running a gate executes its command on this host, in the project's
   // checkout (agents-routes.ts SETTINGS_GATE_RUN_PATH), so neither starting
   // a run nor reading it is relayed; only the gates list, inside the GET
   // /api/settings snapshot, is.
-  localOnly("project", "GET", "/api/settings/gates/run"),
-  localOnly("project", "POST", "/api/settings/gates/run"),
+  answers<GateRunAnswer>()(localOnly("project", "GET", "/api/settings/gates/run")),
+  answers<GateRunAnswer>()(localOnly("project", "POST", "/api/settings/gates/run")),
   // Stopping a run kills its process group on this host.
-  localOnly("project", "POST", "/api/settings/gates/stop"),
+  answers<GateRunStopAnswer>()(localOnly("project", "POST", "/api/settings/gates/stop")),
   // The suggestions are read off this host's checkout and cost a dozen gh
   // calls; only an operator who can edit (on this host) has a use for them.
-  localOnly("project", "GET", "/api/settings/suggestions"),
+  answers<SettingsSuggestionsView>()(localOnly("project", "GET", "/api/settings/suggestions")),
   // The worktrees folder writes this host's project registry, and a path only
   // means something on this machine (agents-routes.ts SETTINGS_WORKTREES_PATH).
-  localOnly("project", "POST", "/api/settings/worktrees"),
+  answers<SetWorktreesResult>()(localOnly("project", "POST", "/api/settings/worktrees")),
   // Checking a folder before the save judges a path on this machine, as the save does.
-  localOnly("project", "GET", "/api/settings/worktrees/check"),
+  answers<WorktreesFolderCheck>()(localOnly("project", "GET", "/api/settings/worktrees/check")),
   // Clean up worktrees removes git registrations on this host, for paths only
   // this machine has (agents-routes.ts SETTINGS_WORKTREES_CLEANUP_PATH).
-  localOnly("project", "POST", "/api/settings/worktrees/cleanup"),
+  answers<CleanUpWorktreesResult>()(localOnly("project", "POST", "/api/settings/worktrees/cleanup")),
 
-  localOnly("project", "POST", "/api/setup/validate"),
+  answers<SetupValidation>()(localOnly("project", "POST", "/api/setup/validate")),
   // The Tracker connector carries a Linear or Jira token: it stays on the
   // machine whose credential store it writes, and is never relayed.
-  localOnly("project", "POST", "/api/setup/tracker/test"),
-  localOnly("project", "POST", "/api/setup/tracker/save"),
-  localOnly("project", "POST", "/api/setup/tracker/remove"),
+  answers<TrackerConnectReport>()(localOnly("project", "POST", "/api/setup/tracker/test")),
+  answers<TrackerSaveResult>()(localOnly("project", "POST", "/api/setup/tracker/save")),
+  answers<TrackerRemoveResult>()(localOnly("project", "POST", "/api/setup/tracker/remove")),
   // The Secrets connector reads this host's Doppler sign-in.
-  localOnly("project", "POST", "/api/setup/secrets/test"),
-  localOnly("project", "POST", "/api/agents/delete"),
+  answers<SecretsConnectReport>()(localOnly("project", "POST", "/api/setup/secrets/test")),
+  answers<DeleteAgentResult>()(localOnly("project", "POST", "/api/agents/delete")),
   // Merging a roster PR, and retrying a new agent's labels or roster PR, run
   // gh with this machine's credentials, like Add agent itself.
-  localOnly("project", "POST", "/api/agents/merge"),
-  localOnly("project", "POST", "/api/agents/labels"),
-  localOnly("project", "POST", "/api/agents/roster-pr"),
+  answers<MergeRosterPrResult>()(localOnly("project", "POST", "/api/agents/merge")),
+  answers<RetryLabelsResult>()(localOnly("project", "POST", "/api/agents/labels")),
+  answers<RetryRosterPrResult>()(localOnly("project", "POST", "/api/agents/roster-pr")),
   // Create checkout makes a worktree, which stays local like Add agent.
-  localOnly("project", "POST", "/api/agents/checkout"),
+  answers<CreateCheckoutResult>()(localOnly("project", "POST", "/api/agents/checkout")),
   // Rerun setup runs the project's worktreeSetup commands on this host, in a
   // worktree only this machine has: never relayed.
-  localOnly("project", "POST", "/api/agents/setup"),
-  localOnly("project", "POST", "/api/doctor"),
-  localOnly("project", "POST", "/api/lineup/preview"),
-  localOnly("project", "POST", "/api/lineup/edit"),
-  localOnly("project", "POST", "/api/lineup/save"),
+  answers<RerunSetupResult>()(localOnly("project", "POST", "/api/agents/setup")),
+  answers<DoctorView>()(localOnly("project", "POST", "/api/doctor")),
+  answers<LineupPreview>()(localOnly("project", "POST", "/api/lineup/preview")),
+  answers<LineupEdit>()(localOnly("project", "POST", "/api/lineup/edit")),
+  answers<LineupSave>()(localOnly("project", "POST", "/api/lineup/save")),
   // The operator's answer writes this host's `models.json`, like a save.
-  localOnly("project", "POST", "/api/lineup/updates/answer"),
-  localOnly("project", "POST", "/api/jav/save"),
+  answers<ModelUpdateResult>()(localOnly("project", "POST", "/api/lineup/updates/answer")),
+  answers<JavSaveResult>()(localOnly("project", "POST", "/api/jav/save")),
   // The project's sleep (project-sleep-routes.ts): read and set through the
   // harness's CLI on this machine. Neither is collected nor relayed in this
   // first version, so the remote page offers no Sleep project.
-  localOnly("project", "GET", "/api/sleep"),
-  localOnly("project", "POST", "/api/sleep"),
+  answers<ProjectSleepView>()(localOnly("project", "GET", "/api/sleep")),
+  answers<ProjectSleepView>()(localOnly("project", "POST", "/api/sleep")),
   // The host's Claude accounts (claude-accounts-routes.ts): the registry, the
   // logins and the override live on this machine, so neither is relayed.
-  localOnly("project", "GET", "/api/claude-accounts"),
-  localOnly("project", "POST", "/api/claude-accounts"),
+  answers<ClaudeAccountsView>()(localOnly("project", "GET", "/api/claude-accounts")),
+  answers<ClaudeAccountsAnswer>()(localOnly("project", "POST", "/api/claude-accounts")),
   // The project's Connectors (connectors-routes.ts, #159): read off this
   // machine's credentials and sign-ins (gh, Doppler, the host's env files),
   // so it is neither in the snapshot nor relayed.
-  localOnly("project", "GET", "/api/connectors"),
+  answers<ConnectorsView>()(localOnly("project", "GET", "/api/connectors")),
   // A Connector's token (#160): tested against the vendor, then kept in this
   // machine's host connector store, so it is never relayed, like the
   // Tracker connector's.
-  localOnly("project", "POST", "/api/connectors/test"),
-  localOnly("project", "POST", "/api/connectors/save"),
-  localOnly("project", "POST", "/api/connectors/remove"),
+  answers<ConnectorTestResult>()(localOnly("project", "POST", "/api/connectors/test")),
+  answers<ConnectorSaveResult>()(localOnly("project", "POST", "/api/connectors/save")),
+  answers<ConnectorRemoveResult>()(localOnly("project", "POST", "/api/connectors/remove")),
   // A Connectors edit (#161) proposes the project's tracker or secrets manager
   // as a config PR with this machine's gh: the remote dashboard never relays it.
-  localOnly("project", "POST", "/api/settings/connector"),
+  answers<ProposeProjectResult>()(localOnly("project", "POST", "/api/settings/connector")),
   // Filing a learning as a ticket (learnings-file-routes.ts) publishes from
   // this machine's harness checkout and opens an issue with its `gh`: never
   // relayed, so the remote page offers no File ticket.
-  localOnly("project", "POST", "/api/learnings/file"),
+  answers<LearningFiledView>()(localOnly("project", "POST", "/api/learnings/file")),
 
   // Read off the machine's GitHub CLI (agents-routes.ts LABELS_PATH), so it is
   // neither in the snapshot nor relayed.
-  localOnly("project", "GET", "/api/labels"),
+  answers<LabelsView>()(localOnly("project", "GET", "/api/labels")),
   // One PR in full and its patch, for the side panel's PR tab
   // (pull-detail-group.ts): read with this machine's gh, on demand, and the
   // patch is the project's code, so neither is collected nor relayed.
@@ -505,48 +640,46 @@ const ROWS = [
   answers<PullDiffView>()(localOnly("project", "GET", "/api/pull/diff")),
   // One ticket in full for its tab (ticket-detail-routes.ts), open or closed,
   // read through the project's tracker with this machine's credentials.
-  localOnly("project", "GET", "/api/ticket"),
+  answers<TicketDetailView>()(localOnly("project", "GET", "/api/ticket")),
   // The unblocker chat (chat-routes.ts) runs claude sessions on the machine:
   // a session, its turns and its event stream exist only there, so none of
   // it is collected or relayed.
-  localOnly("project", "POST", "/api/chat"),
-  localOnly("project", "GET", "/api/chat/<id>"),
-  localOnly("project", "DELETE", "/api/chat/<id>"),
-  localOnly("project", "POST", "/api/chat/<id>/turn"),
-  localOnly("project", "GET", "/api/chat/<id>/events"),
-  localOnly("project", "POST", "/api/chat/<id>/mode"),
-  localOnly("project", "POST", "/api/chat/<id>/stop-and-fix"),
-  localOnly("project", "POST", "/api/chat/<id>/handback"),
+  answers<StartedChat>()(localOnly("project", "POST", "/api/chat")),
+  answers<ChatView>()(localOnly("project", "GET", "/api/chat/<id>")),
+  answers<NotJson>()(localOnly("project", "DELETE", "/api/chat/<id>")),
+  answers<NotJson>()(localOnly("project", "POST", "/api/chat/<id>/turn")),
+  answers<ChatEventsPage>()(localOnly("project", "GET", "/api/chat/<id>/events")),
+  answers<ChatView>()(localOnly("project", "POST", "/api/chat/<id>/mode")),
+  answers<StopAndFixAnswer>()(localOnly("project", "POST", "/api/chat/<id>/stop-and-fix")),
+  answers<{ draft: string } | HandbackResult>()(localOnly("project", "POST", "/api/chat/<id>/handback")),
 
-  remoteOnly("GET", "/api/commands/<id>", "command-view"),
+  answers<RelayedCommandView>()(remoteOnly("GET", "/api/commands/<id>", "command-view")),
 
   // The routes served only at the top level, beside the project list.
-  snapshot("global", "/api/projects", "_/projects"),
-  localOnly("global", "POST", "/api/projects"),
+  answers<ProjectsView>()(snapshot("global", "/api/projects", "_/projects")),
+  answers<AddProjectResult>()(localOnly("global", "POST", "/api/projects")),
   // The selected project is left out, as locally: the page polls its full snapshot.
   // The bridge reads the whole view once, with no `selected`, and stores it as
   // `_/health`; the projection leaves the selected project out per request.
-  row(
-    { method: "GET", path: "/api/projects/health", scope: "global" },
-    { kind: "derived", source: "_/health", projection: "health-without-selected" },
-    { collects: "_/health" },
+  answers<ProjectsHealthView>()(
+    derived("global", "/api/projects/health", "_/health", "health-without-selected", { collects: "_/health" }),
   ),
-  localOnly("global", "POST", "/api/projects/remove"),
+  answers<RemoveProjectResult>()(localOnly("global", "POST", "/api/projects/remove")),
   // The folder dialog would open on the machine, not in front of whoever is remote.
-  localOnly("global", "POST", "/api/projects/pick-folder"),
-  localOnly("global", "GET", "/api/github/repos"),
-  localOnly("global", "GET", "/api/projects/sources"),
+  answers<FolderPickResult>()(localOnly("global", "POST", "/api/projects/pick-folder")),
+  answers<GithubReposView>()(localOnly("global", "GET", "/api/github/repos")),
+  answers<ProjectSourcesView>()(localOnly("global", "GET", "/api/projects/sources")),
   // The machine's settings (host-settings-routes.ts): the read is relayed, so
   // the remote page shows times in the host's zone; the write is the machine's.
-  snapshot("global", "/api/host-settings", "_/host-settings"),
-  localOnly("global", "POST", "/api/host-settings"),
+  answers<HostSettingsView>()(snapshot("global", "/api/host-settings", "_/host-settings")),
+  answers<HostSettingsView>()(localOnly("global", "POST", "/api/host-settings")),
   // Automations are the machine's, not a project's: one may reach every
   // project. Local-only, since a run starts and stops loops and agents on it.
-  localOnly("global", "GET", "/api/automations"),
-  localOnly("global", "POST", "/api/automations"),
-  localOnly("global", "POST", "/api/automations/remove"),
-  localOnly("global", "POST", "/api/automations/enabled"),
-  localOnly("global", "POST", "/api/automations/run"),
+  answers<AutomationsView>()(localOnly("global", "GET", "/api/automations")),
+  answers<{ automation: AutomationView }>()(localOnly("global", "POST", "/api/automations")),
+  answers<{ removed: true }>()(localOnly("global", "POST", "/api/automations/remove")),
+  answers<{ automation: AutomationView }>()(localOnly("global", "POST", "/api/automations/enabled")),
+  answers<{ run: AutomationRunView }>()(localOnly("global", "POST", "/api/automations/run")),
 ] as const;
 
 /** The same rows, typed as every consumer reads them. */
@@ -690,12 +823,14 @@ export function snapshotKeyOf(
 
 /* ---------------------------------------------------------------- dispatch */
 
-type Brand = NonNullable<(typeof ROWS)[number][typeof ROUTE]>;
+/** A named row's brand; a draft's lacks `response`, so a row never passed through `answers` fails here. */
+type Named<B extends { readonly id: string; readonly response: unknown }> = B;
+type Brand = Named<NonNullable<(typeof ROWS)[number][typeof ROUTE]>>;
 
 /** Every row's `"<METHOD> <path>"`, in the table's spelling: a closed union. */
 export type RouteId = Brand["id"];
 
-/** The type the row `Id` answers with, or `NotYetNamed` while no ticket has named it. */
+/** The type the row `Id` answers with, or `NotJson` when it does not answer JSON. */
 export type RouteResponse<Id extends RouteId> = Extract<Brand, { id: Id }>["response"];
 
 /** A row's identity, as `RouteId` spells it. */
@@ -732,8 +867,10 @@ export interface RouteRequest<C> {
   context: C;
 }
 
-// A row nobody named yet accepts any body; a named row only its own type.
-type BodyOf<Id extends RouteId> = [RouteResponse<Id>] extends [NotYetNamed] ? unknown : RouteResponse<Id>;
+// A row that does not answer JSON answers a string, a stream or no body (a 204 or 202); every other row only its own type.
+type BodyOf<Id extends RouteId> = [RouteResponse<Id>] extends [NotJson]
+  ? string | ReadableStream<Uint8Array> | null
+  : RouteResponse<Id>;
 
 export type RouteHandler<Id extends RouteId, C> = (
   request: RouteRequest<C>,
