@@ -8,21 +8,68 @@
  * the live route would have done that a simulation in a browser cannot, not
  * just that it is refused. A handler answers its row, typed by it (the page
  * reads are `pages.ts`'s `DEMO_PAGE_READS`, the world's `world-reads.ts`'s
- * `DEMO_WORLD_READS`), and the router dispatches it. `FALL_THROUGH` means
- * the row is still answered by `router.ts`'s own code; later tickets replace
- * each with a handler. The demo keeps its own decision type rather than
+ * `DEMO_WORLD_READS`, the loop controls `controls.ts`'s
+ * `DEMO_CONTROL_WRITES`, the roster and onboarding edits `edits.ts`'s
+ * `DEMO_EDITS`, the lineup editor `lineup-routes.ts`'s `DEMO_LINEUP_ROUTES`,
+ * the chat `chat.ts`'s `DEMO_CHAT_ROUTES`), and the router dispatches it.
+ * There is no third decision: a row the router itself answered until #311
+ * has no "still answered by the router" to fall back on, so a row the table
+ * gains does not compile here until it has a handler or a refusal. The demo keeps its own decision type rather than
  * `RouteWorld` because a refusal here carries the visitor's reason, which
  * `NOT_SERVED` has no room for.
  *
- * Browser-safe: it imports the route table and the page and world handlers,
- * and only types from the router's side.
+ * Browser-safe: it imports the route table and the page, world, control,
+ * edit, lineup and chat handlers, and only types from the router's side.
  */
-import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
+import type { RouteHandler, RouteId, RouteRow } from "../route-table";
 import type { DemoPageContext } from "./page-context";
 import type { NotificationsView, PendingAgentView } from "../contracts";
 import { DEMO_PAGE_READS } from "./pages";
-import type { DemoProjectFacts } from "./world";
+import type { DemoCommand } from "./bad-day";
+import { DEMO_CHAT_ROUTES, type DemoChats } from "./chat";
+import { DEMO_CONTROL_WRITES } from "./controls";
+import { DEMO_EDITS } from "./edits";
+import { DEMO_LINEUP_ROUTES } from "./lineup-routes";
+import type { DemoEdit, DemoProjectFacts, DemoWorld } from "./world";
 import { DEMO_WORLD_READS } from "./world-reads";
+
+/**
+ * The router's simulated store, as the primitives a write needs: the store
+ * itself stays the router's, so a handler can only re-read it, read its logs
+ * and append to them, never swap the world under another write.
+ */
+export interface DemoLog {
+  /** Re-read the store: another tab may have written since the request began, and a write must land on its world. */
+  reload(nowMs: number): void;
+  /** The world's simulated ms at real ms `nowMs`, on the visitor's clock (paused, sped up, capped). */
+  simAt(nowMs: number): number;
+  /** Whether the world stands still (paused, or at the simulated cap): a Mark read then cannot date a stamp by the clock alone. */
+  standsStill(nowMs: number): boolean;
+  /** The world's seed, which the bad day's replay starts from. */
+  seed(): number;
+  /** The real ms the world began at, which names a fresh command key. */
+  origin(): number;
+  /** The operator's commands, oldest first: what the replay applies and a re-sent key is looked up in. */
+  commands(): readonly DemoCommand[];
+  /** Append one command and save the store, so it survives a reload. */
+  appendCommand(command: DemoCommand): void;
+  /** The operator's roster, onboarding and read-mark edits, oldest first. */
+  edits(): readonly DemoEdit[];
+  /** When the next edit is stamped: now, never before the newest edit, so the log stays in time order. */
+  editAt(nowMs: number): number;
+  /** Append one edit and save the store. */
+  appendEdit(edit: DemoEdit): void;
+  /** Replace the edit at `index` and save the store: a mark moved forward keeps its slot. */
+  replaceEdit(index: number, edit: DemoEdit): void;
+  /** The world at simulated ms `simMs`, with every command and edit the log holds: what a write is judged against. */
+  worldAt(simMs: number): DemoWorld;
+  /** One project's facts in `world` at real ms `nowMs`, CI health folded in; undefined for an id it does not hold. */
+  factsIn(world: DemoWorld, id: string, nowMs: number): DemoProjectFacts | undefined;
+  /** The simulated ms of the alert a page's Mark read stamp names, by the feed read the router served it in; null for a read it never served. */
+  servedMark(facts: DemoProjectFacts, loop: string, nowMs: number, throughMs: number): number | null;
+  /** The simulated ms a stamp names while the world stands still: the loop's oldest alert it can name, else the pause. */
+  pausedMark(facts: DemoProjectFacts, loop: string, elapsed: number, nowMs: number, throughMs: number): number;
+}
 
 /**
  * What a demo handler is called with, filled by the router. The accessors
@@ -44,6 +91,13 @@ export interface DemoContext {
   pending: () => PendingAgentView[];
   /** The project's merged alert feeds, remembered as served so a Mark read inverts its stamp by the read it came from. */
   feeds: () => NotificationsView;
+  /** The simulated store a write reads and appends to. */
+  log: DemoLog;
+  /**
+   * The router's chats, kept in memory and never in the store: a chat ends
+   * with the page, as a live one ends with a dashboard restart.
+   */
+  chat: DemoChats;
 }
 
 /** A row the demo refuses, with the visitor's reason. */
@@ -53,7 +107,7 @@ export interface DemoRefusal {
 
 export const refuse = (reason: string): DemoRefusal => ({ refuse: reason });
 
-export type DemoDecision<Id extends RouteId> = RouteHandler<Id, DemoContext> | DemoRefusal | typeof FALL_THROUGH;
+export type DemoDecision<Id extends RouteId> = RouteHandler<Id, DemoContext> | DemoRefusal;
 
 /** Some rows' handlers, each typed by its own row: a key that is no row, or a body of the wrong shape, fails to compile. */
 export type DemoHandlers = { readonly [Id in RouteId]?: RouteHandler<Id, DemoContext> };
@@ -99,23 +153,23 @@ export const DEMO_DECISIONS: DemoDecisions = {
   ),
   "GET /api/stream": refuse("The live event stream comes from running loops; the demo's pages refresh from its simulated clock instead."),
   "GET /api/notifications": DEMO_WORLD_READS["GET /api/notifications"],
-  "POST /api/notifications/read": FALL_THROUGH,
+  "POST /api/notifications/read": DEMO_CONTROL_WRITES["POST /api/notifications/read"],
 
   // The loop controls (#103), answered on the bad day.
-  "POST /api/control": FALL_THROUGH,
-  "POST /api/start": FALL_THROUGH,
-  "POST /api/restart": FALL_THROUGH,
-  "POST /api/stop-now": FALL_THROUGH,
-  "POST /api/resume-work": FALL_THROUGH,
+  "POST /api/control": DEMO_CONTROL_WRITES["POST /api/control"],
+  "POST /api/start": DEMO_CONTROL_WRITES["POST /api/start"],
+  "POST /api/restart": DEMO_CONTROL_WRITES["POST /api/restart"],
+  "POST /api/stop-now": DEMO_CONTROL_WRITES["POST /api/stop-now"],
+  "POST /api/resume-work": DEMO_CONTROL_WRITES["POST /api/resume-work"],
   "GET /api/sleep": DEMO_WORLD_READS["GET /api/sleep"],
   "POST /api/sleep": refuse("Putting a project to sleep goes through the harness on the machine, and the demo's loops follow its script."),
 
   // The roster: agents and their pages.
   "GET /api/agents": DEMO_WORLD_READS["GET /api/agents"],
-  "POST /api/agents": FALL_THROUGH,
-  "POST /api/agents/delete": FALL_THROUGH,
+  "POST /api/agents": DEMO_EDITS["POST /api/agents"],
+  "POST /api/agents/delete": DEMO_EDITS["POST /api/agents/delete"],
   "GET /api/agents/preflight": DEMO_WORLD_READS["GET /api/agents/preflight"],
-  "POST /api/agents/start": FALL_THROUGH,
+  "POST /api/agents/start": DEMO_CONTROL_WRITES["POST /api/agents/start"],
   "GET /api/agents/guide": DEMO_PAGE_READS["GET /api/agents/guide"],
   "GET /api/agents/progress": DEMO_PAGE_READS["GET /api/agents/progress"],
   "GET /api/agents/verifier": DEMO_PAGE_READS["GET /api/agents/verifier"],
@@ -136,21 +190,21 @@ export const DEMO_DECISIONS: DemoDecisions = {
 
   // Projects and onboarding (#104).
   "GET /api/projects": DEMO_WORLD_READS["GET /api/projects"],
-  "POST /api/projects": FALL_THROUGH,
+  "POST /api/projects": DEMO_EDITS["POST /api/projects"],
   "GET /api/projects/health": DEMO_WORLD_READS["GET /api/projects/health"],
   "POST /api/projects/remove": refuse("It would unregister a project from the machine; the demo's Reset clears the projects you added."),
-  "POST /api/projects/pick-folder": FALL_THROUGH,
+  "POST /api/projects/pick-folder": DEMO_EDITS["POST /api/projects/pick-folder"],
   "GET /api/projects/sources": DEMO_WORLD_READS["GET /api/projects/sources"],
   "GET /api/github/repos": DEMO_WORLD_READS["GET /api/github/repos"],
   "GET /api/roots": refuse("It lists the folders on the machine that hold project checkouts, and the demo has no machine behind it."),
   "GET /api/setup": DEMO_WORLD_READS["GET /api/setup"],
-  "POST /api/setup": FALL_THROUGH,
+  "POST /api/setup": DEMO_EDITS["POST /api/setup"],
   "GET /api/setup/defaults": DEMO_WORLD_READS["GET /api/setup/defaults"],
-  "POST /api/setup/validate": FALL_THROUGH,
-  "POST /api/setup/tracker/test": FALL_THROUGH,
-  "POST /api/setup/tracker/save": FALL_THROUGH,
-  "POST /api/setup/tracker/remove": FALL_THROUGH,
-  "POST /api/setup/secrets/test": FALL_THROUGH,
+  "POST /api/setup/validate": DEMO_EDITS["POST /api/setup/validate"],
+  "POST /api/setup/tracker/test": DEMO_EDITS["POST /api/setup/tracker/test"],
+  "POST /api/setup/tracker/save": DEMO_EDITS["POST /api/setup/tracker/save"],
+  "POST /api/setup/tracker/remove": DEMO_EDITS["POST /api/setup/tracker/remove"],
+  "POST /api/setup/secrets/test": DEMO_EDITS["POST /api/setup/secrets/test"],
 
   // Settings, gates and worktrees.
   "GET /api/settings": DEMO_PAGE_READS["GET /api/settings"],
@@ -169,9 +223,9 @@ export const DEMO_DECISIONS: DemoDecisions = {
 
   // Models: usage, the lineup, Jav and accounts.
   "GET /api/usage": DEMO_PAGE_READS["GET /api/usage"],
-  "GET /api/lineup": FALL_THROUGH,
-  "POST /api/lineup/preview": FALL_THROUGH,
-  "POST /api/lineup/save": FALL_THROUGH,
+  "GET /api/lineup": DEMO_LINEUP_ROUTES["GET /api/lineup"],
+  "POST /api/lineup/preview": DEMO_LINEUP_ROUTES["POST /api/lineup/preview"],
+  "POST /api/lineup/save": DEMO_LINEUP_ROUTES["POST /api/lineup/save"],
   "POST /api/lineup/edit": refuse("It would rewrite the machine's model lineup file by hand; the lineup editor's Save shows the same change."),
   "GET /api/lineup/catalog": DEMO_WORLD_READS["GET /api/lineup/catalog"],
   "GET /api/lineup/updates": DEMO_WORLD_READS["GET /api/lineup/updates"],
@@ -229,11 +283,11 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/ticket": refuse("A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated."),
 
   // The chat panel (#105): questions answered, steering refused.
-  "POST /api/chat": FALL_THROUGH,
-  "GET /api/chat/<id>": FALL_THROUGH,
-  "DELETE /api/chat/<id>": FALL_THROUGH,
-  "POST /api/chat/<id>/turn": FALL_THROUGH,
-  "GET /api/chat/<id>/events": FALL_THROUGH,
+  "POST /api/chat": DEMO_CHAT_ROUTES["POST /api/chat"],
+  "GET /api/chat/<id>": DEMO_CHAT_ROUTES["GET /api/chat/<id>"],
+  "DELETE /api/chat/<id>": DEMO_CHAT_ROUTES["DELETE /api/chat/<id>"],
+  "POST /api/chat/<id>/turn": DEMO_CHAT_ROUTES["POST /api/chat/<id>/turn"],
+  "GET /api/chat/<id>/events": DEMO_CHAT_ROUTES["GET /api/chat/<id>/events"],
   "POST /api/chat/<id>/mode": refuse(CHAT_STEER),
   "POST /api/chat/<id>/stop-and-fix": refuse(CHAT_STEER),
   "POST /api/chat/<id>/handback": refuse(CHAT_STEER),
