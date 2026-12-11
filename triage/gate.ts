@@ -244,7 +244,9 @@ export interface SplitSpecGateDeps {
 export function splitSpecsDue(path: string, now: () => number = Date.now, intervalMs = SPLIT_SPECS_INTERVAL_MS): boolean {
   try {
     const last = Date.parse(readFileSync(path, "utf8").trim());
-    return Number.isNaN(last) || now() - last >= intervalMs;
+    // A mark in the future (a clock that ran ahead) is malformed, not a
+    // reason to stop the pass until the clock catches up.
+    return Number.isNaN(last) || last > now() || now() - last >= intervalMs;
   } catch {
     return true;
   }

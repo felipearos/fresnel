@@ -324,4 +324,11 @@ describe("splitSpecsDue", () => {
     expect(splitSpecsDue(path, () => start + SPLIT_SPECS_INTERVAL_MS)).toBe(true);
     expect(splitSpecsDue(path, () => start + 60_000, 30_000)).toBe(true);
   });
+
+  it("is due when the mark lies in the future", () => {
+    const path = lastRun();
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    markSplitSpecsRun(path, () => start + 3_600_000);
+    expect(splitSpecsDue(path, () => start)).toBe(true);
+  });
 });

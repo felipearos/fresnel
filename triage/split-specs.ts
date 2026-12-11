@@ -63,6 +63,12 @@ export interface SplitSpecCandidate {
 export interface SplitSpecPlan {
   close: SplitSpecCandidate[];
   reopen: SplitSpecCandidate[];
+  /**
+   * Open specs still wearing `spec-drained`: a person's reopen, or one of this
+   * pass's reopens that failed before the label came off. The pass reads
+   * their comments to tell which.
+   */
+  drainedOpen: number[];
 }
 
 /** A label that means someone (a loop or a person) is on it, or it is parked. */
@@ -115,7 +121,12 @@ export function planSplitSpecs({ open, closed, drainedClosed }: SplitSpecInput):
     if (children.length > 0) reopen.push({ number, children });
   }
 
-  return { close: close.sort((a, b) => a.number - b.number), reopen };
+  const drainedOpen = open
+    .filter((issue) => issue.labels.includes(SPEC_DRAINED_LABEL))
+    .map((issue) => issue.number)
+    .sort((a, b) => a - b);
+
+  return { close: close.sort((a, b) => a.number - b.number), reopen, drainedOpen };
 }
 
 export interface SplitSpecDeps {
@@ -129,15 +140,15 @@ export interface SplitSpecDeps {
   closedIssues?: () => Promise<TrackerClosedIssue[]>;
 }
 
-/** Whether this pass's newest comment on `spec` is a close (not a reopen). */
-async function closeCommentStands(tracker: Tracker, spec: number): Promise<boolean> {
+/** This pass's newest comment on `spec`: a close, a reopen, or none. */
+async function newestMarker(tracker: Tracker, spec: number): Promise<"closed" | "reopened" | null> {
   const comments = await tracker.comments(spec);
   for (let i = comments.length - 1; i >= 0; i--) {
     const body = comments[i]?.body ?? "";
-    if (body.includes(CLOSED_MARKER)) return true;
-    if (body.includes(REOPENED_MARKER)) return false;
+    if (body.includes(CLOSED_MARKER)) return "closed";
+    if (body.includes(REOPENED_MARKER)) return "reopened";
   }
-  return false;
+  return null;
 }
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -152,7 +163,9 @@ export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDep
     const open = await tracker.openIssues();
     // The closed census: the one closed read, and the costly one.
     const closed = await (closedIssues ?? (() => tracker.closedIssues()))();
-    const drained = await tracker.withLabel(SPEC_DRAINED_LABEL, { state: "closed", limit: 100 });
+    // Not 100: a project drains dozens of specs a day, and one that falls off
+    // this list could never be reopened.
+    const drained = await tracker.withLabel(SPEC_DRAINED_LABEL, { state: "closed", limit: 1000 });
     plan = planSplitSpecs({ open, closed, drainedClosed: new Set(drained.map((issue) => issue.number)) });
   } catch (error) {
     log(`split-specs: pass skipped, tracker read failed: ${message(error)}`);
@@ -204,7 +217,7 @@ export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDep
       ].join("\n");
       // A close that failed after its comment landed must not comment again
       // on every pass: the newest marker says which of our comments is live.
-      if (!(await closeCommentStands(tracker, candidate.number))) await tracker.comment(candidate.number, body);
+      if ((await newestMarker(tracker, candidate.number)) !== "closed") await tracker.comment(candidate.number, body);
       await tracker.done(candidate.number, SPEC_DRAINED_LABEL);
       log(`split-specs: closed ${tracker.ref(candidate.number)} (children ${candidate.children.map((c) => tracker.ref(c)).join(", ")} all closed)`);
     } catch (error) {
@@ -213,6 +226,22 @@ export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDep
         return;
       }
       log(`split-specs: failed to close ${tracker.ref(candidate.number)}: ${message(error)}`);
+    }
+  }
+
+  // Finish a reopen of ours that stopped before the label came off; a
+  // person's reopen (the newest marker is still our close) is left as it is.
+  for (const number of plan.drainedOpen) {
+    try {
+      if ((await newestMarker(tracker, number)) !== "reopened") continue;
+      await tracker.removeLabels(number, [SPEC_DRAINED_LABEL]);
+      log(`split-specs: finished reopening ${tracker.ref(number)} (label removed)`);
+    } catch (error) {
+      if (error instanceof TrackerUnavailableError) {
+        log(`split-specs: pass ended, tracker unavailable: ${error.message}`);
+        return;
+      }
+      log(`split-specs: failed to finish reopening ${tracker.ref(number)}: ${message(error)}`);
     }
   }
 
@@ -231,16 +260,21 @@ export async function splitSpecPass({ tracker, log, closedIssues }: SplitSpecDep
         log(`split-specs: skipped reopening ${tracker.ref(candidate.number)}: no child is open any more`);
         continue;
       }
+      // The comment goes first: it is the record that this reopen is the
+      // pass's own, so a reopen that fails before the label comes off is
+      // finished by the next pass rather than read as a person's reopen.
+      if ((await newestMarker(tracker, candidate.number)) !== "reopened") {
+        const body = [
+          "A child this spec was split into is open again, so the spec reopens:",
+          "",
+          ...reopened.map((child) => `- ${tracker.ref(child)}`),
+          "",
+          REOPENED_MARKER,
+        ].join("\n");
+        await tracker.comment(candidate.number, body);
+      }
       await tracker.reopen(candidate.number);
       await tracker.removeLabels(candidate.number, [SPEC_DRAINED_LABEL]);
-      const body = [
-        "A child this spec was split into is open again, so the spec reopens:",
-        "",
-        ...reopened.map((child) => `- ${tracker.ref(child)}`),
-        "",
-        REOPENED_MARKER,
-      ].join("\n");
-      await tracker.comment(candidate.number, body);
       log(`split-specs: reopened ${tracker.ref(candidate.number)} (child ${reopened.map((c) => tracker.ref(c)).join(", ")} open again)`);
     } catch (error) {
       if (error instanceof TrackerUnavailableError) {

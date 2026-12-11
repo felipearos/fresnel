@@ -3336,7 +3336,8 @@ reads), a `-wip` or `-blocked` label or an assignee, one with an open child, one
 an open issue names under `## Parent`, and one with no recorded children (a
 hand-written spec) are never closed; spec and children are re-read right before
 the write. A `spec-drained` spec one of whose children reopens is reopened and
-loses the label; one a person reopens with the label still on is left open. The
+loses the label (its comment goes first, so a reopen cut short is finished on
+the next pass); one a person reopens with the label still on is left open. The
 pass runs before a poll, on every tracker, at most every 10 minutes (the last
 run is `ralph-split-specs-last-run` in git's common directory; delete it to run
 the pass on the next poll) and under a lock (`ralph-split-specs.lock`), and on

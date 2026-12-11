@@ -218,6 +218,38 @@ describe("splitSpecPass", () => {
     expect(lines.some((line) => line.startsWith("split-specs: reopened #10"))).toBe(true);
   });
 
+  it("finishes a reopen whose label removal failed, and leaves a person's reopen alone", async () => {
+    const tracker = createFakeTracker({
+      labels: ["spec", SPEC_DRAINED_LABEL],
+      issues: [
+        { number: 10, state: "closed", labels: ["spec", SPEC_DRAINED_LABEL] },
+        { number: 11, state: "closed", body: child(10) },
+        { number: 12, body: child(10) },
+        // Reopened by a person after this pass closed it: our close is the newest marker.
+        { number: 40, labels: ["spec", SPEC_DRAINED_LABEL] },
+        { number: 41, state: "closed", body: child(40) },
+      ],
+    });
+    await tracker.comment(40, "closes\n\n<!-- ralph:split-spec closed -->");
+    const removeLabels = tracker.removeLabels.bind(tracker);
+    tracker.removeLabels = async () => {
+      throw new Error("502");
+    };
+    await splitSpecPass({ tracker, log: () => {} });
+    expect((await tracker.issue(10)).state).toBe("open");
+    expect((await tracker.issue(10)).labels).toContain(SPEC_DRAINED_LABEL);
+
+    tracker.removeLabels = removeLabels;
+    await splitSpecPass({ tracker, log: () => {} });
+    const spec = await tracker.issue(10);
+    expect(spec.labels).not.toContain(SPEC_DRAINED_LABEL);
+    expect(spec.comments.filter((comment) => comment.body.includes("<!-- ralph:split-spec reopened -->"))).toHaveLength(1);
+
+    const person = await tracker.issue(40);
+    expect(person.state).toBe("open");
+    expect(person.labels).toContain(SPEC_DRAINED_LABEL);
+  });
+
   it("logs and resolves when a tracker read throws", async () => {
     const tracker = seeded();
     tracker.failNext("closedIssues", new Error("boom"));
