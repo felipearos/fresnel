@@ -1106,7 +1106,11 @@ adopted PR the operator closes is released by the gate on a re-read that shows
 it is not open — never on its absence from the capped list. An adoption
 whose owner the operator removed from the roster is released at the next poll
 that lists it — lease and `-wip`, both or neither, a half-done release
-finished by the poll after — and the PR is left to the operator (#288). The medic still
+finished by the poll after — and the PR is left to the operator (#288). A
+restarted medic resumes its adoption by the `-wip` alone, so it takes the
+ticket's lease again under its new run; it gives the resume up while another
+loop's live lease holds the ticket, and resumes as before when the lease store
+cannot be used (#289). The medic still
 merges nothing. `push.ts` lifts its glob and owner refusals only for an
 adopted push (owner unattended, `-wip` present), and refuses when the
 unattended set cannot be read.

@@ -105,7 +105,12 @@ export interface AdoptIdentity {
   pid: number;
 }
 
-export type AdoptResult = { ok: true } | { ok: false; why: string };
+/**
+ * `heldBy` names the loop whose live lease on the ticket refused the take: a
+ * resumed adoption yields to another loop's. Every other refusal is the
+ * store's, and a resume carries on without the lease (#289).
+ */
+export type AdoptResult = { ok: true } | { ok: false; why: string; heldBy?: string };
 
 export interface AdoptInput {
   issue: number;
@@ -135,11 +140,11 @@ export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
       const own = existing !== undefined && existing.run === identity.run && existing.loop === identity.loop;
       const clock = { nowMs, ...(pidAlive ? { pidAlive } : {}) };
       if (existing && !own && leaseBlocksClaim(existing, clock)) {
-        return { ok: false, why: `#${issue} is held by ${existing.loop} (${leaseStatus(existing, clock)})` };
+        return { ok: false, why: `#${issue} is held by ${existing.loop} (${leaseStatus(existing, clock)})`, heldBy: existing.loop };
       }
       const claimed = claimLease(store, { issue, run: identity.run, loop: identity.loop, pid: identity.pid, worktree, branch, nowMs });
       if (claimed.outcome === "held") {
-        return { ok: false, why: `#${issue} is held by ${claimed.lease.loop} (${claimed.status})` };
+        return { ok: false, why: `#${issue} is held by ${claimed.lease.loop} (${claimed.status})`, heldBy: claimed.lease.loop };
       }
       writeLeaseStore(path, store);
       return { ok: true };
