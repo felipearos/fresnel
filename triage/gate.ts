@@ -11,8 +11,10 @@
  * `--claim`, and then only to claim the one ticket it reports (#5); this file
  * remains the one place the triager's gate writes.
  *
- * With no `triage.jira` block, or on a GitHub tracker, this is the frontier
- * gate and nothing else.
+ * Before that, on every tracker, it closes a split spec whose children are
+ * all closed (`triage/split-specs.ts`, #348): at most every ten minutes and
+ * under its own lock. With no `triage.jira` block, or on a GitHub tracker,
+ * that is the only pass; the rest is the frontier gate.
  *
  * The pass never ends the gate and never spawns: a tracker that is not
  * connected skips it (the frontier probe reports the tracker itself), a
@@ -26,7 +28,7 @@
  *   ralph/triage/gate.ts <poll-seconds>   hand off, wait until there is work, then exit 0
  *   ralph/triage/gate.ts --once           hand off, then report the verdict; 0 work, 1 none
  */
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 
 import { commonStatePath } from "../claims/claim-lease";
 import { jiraClient, parseJiraToken, type JiraClient } from "../clerk/jira";
@@ -39,6 +41,7 @@ import { push, type NotificationKind } from "../loop/push-notification";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
 import { writeSpacingMs } from "./triage-apply";
 import { handOff, pendingHandoffs, type HandoffResult } from "./handoff";
+import { splitSpecPass } from "./split-specs";
 
 const PREFIX = "triage-gate";
 
@@ -209,6 +212,107 @@ export function acquireHandoffLock(path: string, now: () => number = Date.now, a
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** The split-spec pass's lock file in git's common directory (#348). */
+export const SPLIT_SPECS_LOCK = "ralph-split-specs.lock";
+/** When the split-spec pass last ran on this host, in git's common directory. */
+export const SPLIT_SPECS_LAST_RUN = "ralph-split-specs-last-run";
+/**
+ * At most one split-spec pass per this. Its open-issue read is not free, and
+ * the gate polls far more often; a spec closing ten minutes late costs nothing.
+ */
+export const SPLIT_SPECS_INTERVAL_MS = 10 * 60 * 1000;
+
+export interface SplitSpecGateDeps {
+  /** Whether the interval has passed since the last run. */
+  due: () => boolean;
+  /** Record that a pass ran now. */
+  markRun: () => void;
+  /** As `HandoffPassDeps.lock`: two triagers both closing one spec would comment twice. */
+  lock: () => (() => void) | null;
+  /** The pass itself (`splitSpecPass`). */
+  run: () => Promise<void>;
+  log: (line: string) => void;
+}
+
+/**
+ * Whether the split-spec pass is due, read from the last-run file at `path`.
+ * Best-effort: a missing, unreadable or malformed file means due, so a lost
+ * file costs one extra pass rather than a spec that never closes.
+ */
+export function splitSpecsDue(path: string, now: () => number = Date.now, intervalMs = SPLIT_SPECS_INTERVAL_MS): boolean {
+  try {
+    const last = Date.parse(readFileSync(path, "utf8").trim());
+    return Number.isNaN(last) || now() - last >= intervalMs;
+  } catch {
+    return true;
+  }
+}
+
+/** Record a split-spec pass at `now`; best-effort, since a lost mark only makes the next poll due. */
+export function markSplitSpecsRun(path: string, now: () => number = Date.now): void {
+  try {
+    writeFileSync(path, `${new Date(now()).toISOString()}\n`);
+  } catch {
+    // Due again on the next poll: one extra pass, never a stuck gate.
+  }
+}
+
+/**
+ * One split-spec pass if it is due and no other triager holds the lock. Never
+ * throws: it runs inside `beforePoll`, ahead of the handoff pass, and must end
+ * neither the gate nor that pass.
+ */
+export async function splitSpecGatePass(deps: SplitSpecGateDeps): Promise<void> {
+  try {
+    if (!deps.due()) return;
+    const release = deps.lock();
+    if (release === null) {
+      deps.log(`${PREFIX}: another triager's gate is closing split specs; skipping this pass`);
+      return;
+    }
+    try {
+      // Re-asked under the lock: the holder that just let go may have run it.
+      if (!deps.due()) return;
+      // Marked before the run, so a pass that fails waits the interval like
+      // one that succeeds instead of re-reading the census every poll.
+      deps.markRun();
+      await deps.run();
+    } finally {
+      release();
+    }
+  } catch (error) {
+    try {
+      deps.log(`${PREFIX}: split-spec pass failed: ${message(error)}`);
+    } catch {
+      // A log that cannot be written must not end the gate either.
+    }
+  }
+}
+
+/** The real I/O for the split-spec pass. The tracker is built inside `run`, so a not-due poll builds nothing. */
+function wireSplitSpecs(root: string, config: ProjectConfig, env: NodeJS.ProcessEnv): SplitSpecGateDeps {
+  const stateRoot = env.RALPH_STATE_ROOT ?? root;
+  const lastRun = commonStatePath(SPLIT_SPECS_LAST_RUN, stateRoot);
+  const log = (line: string): void => console.log(line);
+  return {
+    due: () => splitSpecsDue(lastRun),
+    markRun: () => markSplitSpecsRun(lastRun),
+    lock: () => acquireHandoffLock(commonStatePath(SPLIT_SPECS_LOCK, stateRoot)),
+    run: async () => {
+      let tracker: Tracker;
+      try {
+        tracker = createTracker(config, { projectId: currentProjectId(root) });
+      } catch (error) {
+        if (!(error instanceof TrackerUnavailableError)) throw error;
+        log(`${PREFIX}: the tracker is not connected, skipping the split-spec pass: ${error.message}`);
+        return;
+      }
+      await splitSpecPass({ tracker, log });
+    },
+    log,
+  };
+}
+
 const KIND: Readonly<Record<string, NotificationKind>> = {
   no_jira_credential: "credential-expiry",
   no_jira_token: "credential-expiry",
@@ -288,12 +392,13 @@ async function main(): Promise<void> {
   const root = projectRoot();
   const config = loadProjectConfig(root);
   const rules = triageRules(config).jira;
-  if (rules === null || config.tracker.kind === "github") {
-    await runFrontierGate(argv);
-    return;
-  }
   await runFrontierGate(argv, {
     beforePoll: async () => {
+      // Every tracker kind: a split spec left open blocks its dependants on
+      // GitHub as much as anywhere (#348). Never throws, so the handoff below
+      // runs whatever happened here.
+      await splitSpecGatePass(wireSplitSpecs(root, config, process.env));
+      if (rules === null || config.tracker.kind === "github") return;
       const deps = wire(root, config, rules, process.env);
       if (deps !== null) await handoffPass(deps);
     },

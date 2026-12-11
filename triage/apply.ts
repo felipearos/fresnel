@@ -21,6 +21,7 @@
  * testable without a network.
  */
 import { classifyRateLimit, type RateLimitSignal } from "../frontier/github-rate-limit";
+import { SPEC_LABEL } from "../frontier/next-tasks";
 import {
   UNBLOCK_MARKER_OP,
   blockedLoopOf,
@@ -193,14 +194,17 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
         report.created.set(op.ref, existing);
         return { op: op.op, result: "skipped", issue: existing, detail: "an issue with this op id exists" };
       }
-      const args = ["issue", "create", "--title", op.title, "--body", issueBodyWithOpMarker(op.body, op.opId)];
+      // The body posted and the body remembered must be one string, or a
+      // later set-section on the child edits a body GitHub never received.
+      const body = issueBodyWithOpMarker(op.body, op.opId, splitSpecOf(context.plan));
+      const args = ["issue", "create", "--title", op.title, "--body", body];
       for (const label of op.labels ?? []) args.push("--label", label);
       const result = await run(context, args);
       const number = issueNumberOf(result.stdout);
       if (number === null) throw new Error(`could not read the new issue number from ${result.stdout.trim()}`);
       report.created.set(op.ref, number);
       context.state.set(number, {
-        body: issueBodyWithOpMarker(op.body, op.opId),
+        body,
         labels: new Set(op.labels ?? []),
       });
       return { op: op.op, result: "applied", issue: number };
@@ -335,6 +339,17 @@ async function alreadyCommented(issue: number, opId: string, context: ApplyConte
     ".comments[].body",
   ]);
   return carriesOpMarker(read.stdout, opId);
+}
+
+/**
+ * The spec a split plan's children are split from: the issue its `spec`
+ * add-label demotes, else the unit. Undefined for any other outcome, so only
+ * a split child is stamped `Split from #N.` (#348).
+ */
+function splitSpecOf(plan: TriagePlan): number | undefined {
+  if (plan.outcome !== "split") return undefined;
+  const demoted = plan.ops.find((op) => op.op === "add-label" && op.label === SPEC_LABEL);
+  return demoted !== undefined && demoted.op === "add-label" ? demoted.issue : plan.unit;
 }
 
 async function alreadyCreated(opId: string, context: ApplyContext): Promise<number | null> {
