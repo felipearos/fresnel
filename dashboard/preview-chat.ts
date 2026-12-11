@@ -28,8 +28,7 @@ import type {
   StartedChat,
   StopAndFixAnswer,
 } from "./contracts";
-import { ROUTE_TABLE, routeIdOf } from "./route-table";
-import type { RouteAnswer, RouteHandler, RouteParams, RouteRefusal } from "./route-table";
+import type { RouteHandler, RouteParams, RouteRefusal } from "./route-table";
 
 export interface PreviewChatLoops {
   /** The loop's halt, or null when it is not on the roster. */
@@ -67,23 +66,8 @@ const THINK_MS = 400;
 const BOUNDARY_MS = 1500;
 const POLL_MS = 25_000;
 
-const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const refuse = (status: number, error: string, message: string): RouteRefusal => ({ status, error, message });
 
-/** A row handler's answer as the `Response` `handle` returns: JSON with no-store, or a 204/202 with no body. */
-const responseOf = (outcome: RouteAnswer<unknown> | RouteRefusal): Response => {
-  if (!("body" in outcome)) {
-    const { status, error, message, headers } = outcome;
-    const response = json(message === undefined ? { error } : { error, message }, status);
-    for (const [name, value] of Object.entries(headers ?? {})) response.headers.set(name, value);
-    return response;
-  }
-  const { status = 200, headers = {}, body } = outcome;
-  if (body === null || typeof body === "string" || body instanceof ReadableStream) return new Response(body, { status, headers });
-  const response = json(body, status);
-  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
-  return response;
-};
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const assistant = (text: string): string => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -384,42 +368,5 @@ export function createPreviewChat(loops: PreviewChatLoops) {
     },
   };
 
-  const answer = async <Id extends ChatRowId>(id: Id, request: Request, params: RouteParams): Promise<Response> => {
-    const row = ROUTE_TABLE.find((candidate) => routeIdOf(candidate) === id);
-    if (row === undefined) throw new Error(`preview chat: no route row ${id}`);
-    const search = new URL(request.url).searchParams;
-    const handler: RouteHandler<Id, PreviewChatContext> = rows[id];
-    return responseOf(await handler({ row, params, loop: "", search, context: { request } }));
-  };
-
-  const methodNotAllowed = (): Response => new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-
-  /** Answer a chat path, or null when the path is not one. */
-  async function handle(request: Request, pathname: string): Promise<Response | null> {
-    if (pathname === "/api/chat") {
-      if (request.method !== "POST") return methodNotAllowed();
-      return answer("POST /api/chat", request, {});
-    }
-    const match = /^\/api\/chat\/([^/]+)(\/turn|\/events|\/mode|\/stop-and-fix|\/handback)?$/.exec(pathname);
-    if (match === null) return null;
-    const params: RouteParams = { id: decodeURIComponent(match[1]!) };
-    const tail = match[2];
-    // An unknown chat is a 404 whatever the method, ahead of the 405 below,
-    // as it always was: the id is checked before the method.
-    if (chatOf(params) === undefined) return responseOf(unknownChat());
-
-    // Any method but DELETE reads the chat, and any reads its events: the
-    // registry would refuse the rest, but `handle` keeps answering as it did.
-    if (tail === undefined) return answer(request.method === "DELETE" ? "DELETE /api/chat/<id>" : "GET /api/chat/<id>", request, params);
-    if (tail === "/events") return answer("GET /api/chat/<id>/events", request, params);
-    if (request.method !== "POST") return methodNotAllowed();
-    if (tail === "/turn") return answer("POST /api/chat/<id>/turn", request, params);
-    if (tail === "/mode") return answer("POST /api/chat/<id>/mode", request, params);
-    if (tail === "/stop-and-fix") return answer("POST /api/chat/<id>/stop-and-fix", request, params);
-    return answer("POST /api/chat/<id>/handback", request, params);
-  }
-
-  // Still callable as `handle` itself, as `preview.ts` calls it, until the
-  // preview dispatches through the registry and reads `rows` instead.
-  return Object.assign(handle, { handle, rows });
+  return { rows };
 }
