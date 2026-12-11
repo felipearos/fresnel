@@ -754,8 +754,9 @@ describe("a role's orchestrator rails", () => {
         "Bash(gh pr merge *)", "Bash(gh pr merge:*)",
         "Bash(gh pr close *)", "Bash(gh pr close:*)",
         "Bash(gh pr review *--approve*)", "Bash(gh pr review * -a)", "Bash(gh pr review * -a *)",
+        "Bash(gh pr review -a)", "Bash(gh pr review -a *)",
         "Bash(*@mergifyio queue*)", "Bash(*@mergifyio requeue*)",
-        "Bash(gh api *pulls/*/merge*)", "Bash(gh api *event=APPROVE*)",
+        "Bash(gh api *pulls/*/merge)", "Bash(gh api *pulls/*/merge *)", "Bash(gh api *event=APPROVE*)",
         "Bash(gh api *mergePullRequest*)", "Bash(gh api *enablePullRequestAutoMerge*)",
         "Bash(gh api *enqueuePullRequest*)",
         ...harness.permissions.deny,
@@ -768,6 +769,7 @@ describe("a role's orchestrator rails", () => {
     // plain `gh pr merge` is ralph.sh's to deny: under `github-queue` it IS
     // the queue command (#277).
     const path = roleDescriptor("ci-doctor").orchestratorSettings as string;
+    expect(existsSync(join(HOME, path))).toBe(true);
     const settings = JSON.parse(readFileSync(join(HOME, path), "utf8")) as Record<string, unknown> & {
       permissions: Record<string, unknown> & { deny: string[] };
     };
@@ -781,8 +783,9 @@ describe("a role's orchestrator rails", () => {
       sorted([
         "Bash(gh pr close *)", "Bash(gh pr close:*)",
         "Bash(gh pr review *--approve*)", "Bash(gh pr review * -a)", "Bash(gh pr review * -a *)",
+        "Bash(gh pr review -a)", "Bash(gh pr review -a *)",
         "Bash(gh pr merge *--admin*)",
-        "Bash(gh api *pulls/*/merge*)", "Bash(gh api *event=APPROVE*)",
+        "Bash(gh api *pulls/*/merge)", "Bash(gh api *pulls/*/merge *)", "Bash(gh api *event=APPROVE*)",
         "Bash(gh api *mergePullRequest*)",
         ...harness.permissions.deny,
       ]),

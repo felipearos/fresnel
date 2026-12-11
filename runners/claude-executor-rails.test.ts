@@ -337,6 +337,9 @@ describe("pr-medic orchestrator rails", () => {
     "gh pr close 2197",
     "gh pr review 2197 --approve",
     "gh pr review 2197 -a",
+    // `-a` first approves the checked-out branch's PR: the medic's own case.
+    "gh pr review -a",
+    "gh pr review -a 2197",
     'gh pr comment 2197 --body "@mergifyio queue"',
     'gh pr comment 2197 --body "@mergifyio requeue"',
     "gh api -X PUT repos/example-org/acme-app/pulls/2197/merge",
@@ -360,6 +363,8 @@ describe("pr-medic orchestrator rails", () => {
     'gh pr review 2197 --comment --body "see the fix"',
     "gh pr checks 2197",
     "gh api repos/example-org/acme-app/pulls/2197/comments",
+    // A path that only names a `merge*` file is a read, not a merge.
+    `gh api repos/example-org/acme-app/pulls/2197/comments --jq '.[] | select(.path=="ci/merge-wait.ts")'`,
   ])("allows `%s`", (command) => {
     expect(denyingRules(command, medic)).toEqual([]);
   });
@@ -381,6 +386,8 @@ describe("ci-doctor orchestrator rails", () => {
     "gh pr close 4821",
     "gh pr review 4821 --approve",
     "gh pr review 4821 -a",
+    "gh pr review -a",
+    "gh pr review -a 4821",
     "gh pr merge 4821 --admin --squash",
     "gh api -X PUT repos/example-org/acme-app/pulls/4821/merge",
     "gh api repos/example-org/acme-app/pulls/4821/reviews -f event=APPROVE",

@@ -903,7 +903,28 @@ describe('loop identity', () => {
     expect(session(undefined, 'doco', DOCO)).toContain(deny);
     expect(session('mergify', 'doco', DOCO)).toContain(deny);
     expect(session('github-queue', 'doco', DOCO)).not.toContain('--disallowedTools');
+    expect(session('direct', 'doco', DOCO)).not.toContain('--disallowedTools');
     expect(session(undefined, 'nova', 'frontier-gate: work available — frontier ticket #612 — dup rows')).not.toContain('--disallowedTools');
+  });
+
+  /**
+   * With no `mergeMethod` the queue command is the prompt fragment's ENQUEUE
+   * section, which may itself be `gh pr merge`: then the doctor keeps it. Prose
+   * elsewhere in a fragment naming the command does not count (#277).
+   */
+  it("leaves a ci-doctor gh pr merge open when the fragment's ENQUEUE section is that command", () => {
+    const deny = '--disallowedTools Bash(gh pr merge:*) Bash(gh pr merge *)';
+    const DOCO = 'ci-doctor-gate: work available — build 4821 on main is red';
+    const withFragment = (fragment: string): string => {
+      const work = withMedic();
+      writeFileSync(join(work.root, '.ralph', 'prompt.md'), fragment);
+      const run = runSupervisor(work, ['1'], { RALPH_LOOP_NAME: 'doco', FAKE_GATE_OUTPUT: DOCO, FAKE_SIGIL: '<ralph>DONE</ralph>' });
+      expect(run.status, run.stderr).toBe(0);
+      expect(sessionArgv(run)).toHaveLength(1);
+      return sessionArgv(run)[0] ?? '';
+    };
+    expect(withFragment('Project rules.\n<!-- ralph:section ENQUEUE -->\n```bash\ngh pr merge <pr>\n```\n')).not.toContain('--disallowedTools');
+    expect(withFragment('Never run `gh pr merge` here.\n<!-- ralph:section ENQUEUE -->\n```bash\ngh pr comment <pr> --body "@mergifyio queue"\n```\n')).toContain(deny);
   });
 
   it('starts a codex orchestrator with no rails, saying so once, for a role that needs none', () => {
