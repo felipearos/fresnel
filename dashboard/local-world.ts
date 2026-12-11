@@ -6,7 +6,7 @@
  */
 import { agentsGroup } from "./agents-group";
 import { automationsGroup } from "./automations-group";
-import { chatGroup } from "./chat-group";
+import { chatGroup, type ChatContext, type ChatGroupDeps } from "./chat-group";
 import { claudeAccountsGroup } from "./claude-accounts-group";
 import { connectorsGroup } from "./connectors-group";
 import { controlGroup } from "./control-group";
@@ -31,9 +31,13 @@ import type { RouteWorld } from "./route-table";
 /** What the groups that hold handlers need, keyed by the group's name. */
 export interface LocalWorldDeps {
   pullDetail?: PullDetailAdapter;
+  chat?: ChatGroupDeps;
 }
 
-export function localWorld(deps: LocalWorldDeps): RouteWorld {
+/** What every local handler is called with: the HTTP request, for its body and its abort signal. */
+export type LocalContext = ChatContext;
+
+export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
   return {
     ...serverGroup,
     ...javGroup,
@@ -49,7 +53,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld {
     ...agentsGroup,
     ...lifecycleGroup,
     ...doctorGroup,
-    ...chatGroup,
+    ...chatGroup(deps.chat),
     ...recordsGroup,
     ...lineupGroup,
     ...hostSettingsGroup,
