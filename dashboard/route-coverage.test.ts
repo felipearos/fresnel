@@ -14,7 +14,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import * as agentsRoutes from "./agents-routes";
 import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
@@ -198,7 +197,6 @@ describe("every table row is answered by the local server", () => {
  * constant is a new candidate without anyone copying it here.
  */
 const MODULES = {
-  agentsRoutes,
   automationsRoutes,
   controlGroup,
   hostSettingsRoutes,
@@ -273,6 +271,19 @@ const CANDIDATES: readonly string[] = [
     "/api/agents/reviewer",
     "/api/labels",
     "/api/sentinel",
+    // Answered by the route registry (settings-group.ts), not a route
+    // module, so no module constant names them (#360).
+    "/api/settings",
+    "/api/settings/prompts",
+    "/api/reviewer",
+    "/api/settings/project",
+    "/api/settings/connector",
+    "/api/settings/gates/run",
+    "/api/settings/gates/stop",
+    "/api/settings/suggestions",
+    "/api/settings/worktrees",
+    "/api/settings/worktrees/check",
+    "/api/settings/worktrees/cleanup",
     "/api/projects/remove",
   ]),
 ];
