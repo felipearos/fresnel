@@ -8,7 +8,8 @@ import { apiPath } from "./project-model";
 import { send } from "./command";
 import { screenProject } from "./screen-project";
 import { DialogLoading, lazyDialog } from "./lazy";
-import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type CommandPath, type Result } from "./command-model";
+import { decodeAnswer, noticeText, type CommandError, type CommandPath, type Result } from "./command-model";
+import { settleCommand } from "./form-draft-session";
 import {
   beginConfirm,
   chatPaths,
@@ -110,14 +111,16 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     starting.current = true;
     dispatch({ type: "pending", pending: "start" });
     (async () => {
-      const answer = await send<StartedChat>("/api/chat", JSON.parse(body), { project: project.current });
+      const answer = settleCommand(await send<StartedChat>("/api/chat", JSON.parse(body), { project: project.current }));
       starting.current = false;
-      if (endOnUnmount && !mounted.current && answer.ok && answer.value !== null) {
+      if (endOnUnmount && !mounted.current && answer.kind === "answered") {
         void send<null>("/api/chat/<id>", undefined, { params: { id: answer.value.id }, project: project.current });
         return;
       }
-      if (!answer.ok) dispatch({ type: "refused", error: answer.error });
-      else if (answer.value === null) dispatch({ type: "refused", error: EMPTY_ANSWER });
+      // The start sends no abort signal, so a cancel here is the browser's own
+      // abort: shown as a refusal, which offers a new start, since clearing the
+      // wait alone would leave the sheet with no chat and nothing to retry.
+      if (answer.kind !== "answered") dispatch({ type: "refused", error: answer.error });
       else dispatch({ type: "started", chat: answer.value });
     })();
   }, [open, id, body, refused, endOnUnmount]);
@@ -132,15 +135,20 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     (async () => {
       while (!controller.signal.aborted) {
         try {
-          const answer = await readChat<ChatEventsPage>(project.current, chatPaths.events(id, after), controller.signal);
-          if (!answer.ok) {
+          const answer = settleCommand(await readChat<ChatEventsPage>(project.current, chatPaths.events(id, after), controller.signal));
+          // A cancelled read ends the stream only when this effect aborted it;
+          // one the browser aborted by itself reconnects, as any failed read does.
+          if (answer.kind === "cancelled") {
+            if (controller.signal.aborted) return;
+            throw new Error(noticeText(answer.error));
+          }
+          if (answer.kind === "refused") {
             if (answer.error.status === 404) {
               dispatch({ type: "connection", connection: "gone" });
               return;
             }
             throw new Error(noticeText(answer.error));
           }
-          if (answer.value === null) throw new Error(noticeText(EMPTY_ANSWER));
           dispatch({ type: "page", page: answer.value });
           after = answer.value.next;
           if (pageNeedsView(answer.value)) void refresh(id);
@@ -171,12 +179,19 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
   // render's state, and the reducer alone cannot stop the second request.
   const confirming = useRef(false);
 
-  /** One write to the chat, with its refusal shown in the server's words; null when it was refused. */
-  const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown): Promise<{ data: T | null } | null> => {
+  /**
+   * One write to the chat, with its refusal shown in the server's words; null
+   * when it was refused or cancelled (a cancel only clears the wait). A write
+   * whose route answers nothing (a turn's 202) asks with `empty`, so its empty
+   * answer is the write landing rather than a refusal.
+   */
+  const request = useCallback(async <T,>(pending: ChatPending, path: CommandPath, chat: string, body: unknown, empty = false): Promise<{ data: T | null } | null> => {
     dispatch({ type: "pending", pending });
-    const answer = await send<T>(path, body, { params: { id: chat }, project: project.current });
-    if (answer.ok) return { data: answer.value };
-    dispatch({ type: "refused", error: answer.error });
+    const result = await send<T>(path, body, { params: { id: chat }, project: project.current });
+    if (empty && result.ok && result.value === null) return { data: null };
+    const answer = settleCommand(result);
+    if (answer.kind === "answered") return { data: answer.value };
+    dispatch(answer.kind === "cancelled" ? { type: "settled" } : { type: "refused", error: answer.error });
     return null;
   }, []);
 
@@ -185,13 +200,13 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       if (id === null) return false;
       // The answer arrives on the stream, which is what holds the composer
       // while the agent is answering.
-      const sent = await request<null>("turn", "/api/chat/<id>/turn", id, { text });
+      const sent = await request<null>("turn", "/api/chat/<id>/turn", id, { text }, true);
       if (sent !== null) dispatch({ type: "sent" });
       return sent !== null;
     },
     mode: async (mode: ChatMode) => {
       if (id === null) return;
-      const answer = await request<ChatView>("mode", "/api/chat/<id>/mode", id, modeBody(mode));
+      const answer = await request<ChatView>("mode", "/api/chat/<id>/mode", id, modeBody(mode), true);
       if (answer === null) return;
       if (answer.data !== null) dispatch({ type: "view", view: answer.data });
       dispatch({ type: "settled" });
@@ -209,10 +224,8 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       dispatch({ type: "stop-wait", on: true });
       while (live()) {
         const answer = await request<StopAndFixAnswer>("stop", "/api/chat/<id>/stop-and-fix", id, { confirm: true });
-        if (answer === null || answer.data === null) {
-          if (answer !== null) dispatch({ type: "refused", error: EMPTY_ANSWER });
-          break;
-        }
+        // Refused, cancelled or empty: `request` has already said so.
+        if (answer === null || answer.data === null) break;
         dispatch({ type: "stop-answer", answer: answer.data });
         if (answer.data.outcome !== "pending") break;
         // Each request already waited out the server's window; a pause keeps
@@ -236,13 +249,11 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
     draft: async () => {
       if (id === null) return;
       dispatch({ type: "handback-open" });
-      const answer = await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id }, project: project.current });
-      if (answer.ok && answer.value !== null) {
-        dispatch({ type: "drafted", text: answer.value.draft, note: null });
-        return;
-      }
-      const error = answer.ok ? EMPTY_ANSWER : answer.error;
-      dispatch({ type: "drafted", text: "", note: `${noticeText(error)} — write the decision yourself` });
+      const answer = settleCommand(await send<{ draft: string }>("/api/chat/<id>/handback", { draft: true }, { params: { id }, project: project.current }));
+      if (answer.kind === "answered") dispatch({ type: "drafted", text: answer.value.draft, note: null });
+      // A cancelled draft opens the editor empty with no note: there is no failure to tell.
+      else if (answer.kind === "cancelled") dispatch({ type: "drafted", text: "", note: null });
+      else dispatch({ type: "drafted", text: "", note: `${noticeText(answer.error)} — write the decision yourself` });
     },
     /** Post the summary and resume: from the editor, or again (Retry) after a refused step. */
     confirm: async () => {
@@ -250,10 +261,11 @@ function useChat(start: ChatStart, open: boolean, endOnUnmount = false) {
       if (id === null || begun === null || confirming.current) return;
       confirming.current = true;
       dispatch({ type: "confirm-begin" });
-      const answer = await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id }, project: project.current });
-      if (!answer.ok) dispatch({ type: "confirm-failed", error: answer.error });
-      else if (answer.value === null) dispatch({ type: "confirm-failed", error: EMPTY_ANSWER });
-      else dispatch({ type: "handback-answer", result: answer.value });
+      const answer = settleCommand(await send<HandbackResult>("/api/chat/<id>/handback", { summary: begun.summary, confirm: true }, { params: { id }, project: project.current }));
+      if (answer.kind === "answered") dispatch({ type: "handback-answer", result: answer.value });
+      else if (answer.kind === "refused") dispatch({ type: "confirm-failed", error: answer.error });
+      // A cancelled post goes back to the editor with the summary and no refusal.
+      else dispatch({ type: "drafted", text: begun.summary, note: null });
       confirming.current = false;
       void refresh(id);
     },

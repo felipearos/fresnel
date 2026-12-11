@@ -42,8 +42,6 @@ import {
   GITHUB_ACTIONS_NO_WORKFLOW,
   SLACK_OFF_BODY,
   SLACK_ON_BODY,
-  slackDisconnectNotice,
-  discordDisconnectNotice,
   discordSettingsFree,
   discordProblems,
   discordRequest,
@@ -85,7 +83,10 @@ import {
   setupNotOpened,
   slotChips,
   heldByPendingPr,
+  chatDisconnectNotice,
   keptNotice,
+  removalAnswer,
+  trackerRemovalAnswer,
   switchedOff,
   testNotice,
   tokenRequest,
@@ -660,20 +661,20 @@ describe("Vercel, Buildkite, Slack and GitHub Actions (#162)", () => {
   });
 
   it("keeps Slack's settings when the PR switching it off was not opened or refused", () => {
-    expect(slackDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
-    expect(slackDisconnectNotice(null, null).text).toContain("stored settings are kept");
-    expect(slackDisconnectNotice(refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
-    expect(slackDisconnectNotice(refused, null).text).toContain("stored settings are kept");
-    expect(slackDisconnectNotice(failed, null)).toMatchObject({ tone: "warn", text: expect.stringContaining("stored settings are kept") });
+    expect(chatDisconnectNotice("Slack", null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
+    expect(chatDisconnectNotice("Slack", null, null, "Network down").text).toContain("stored settings are kept");
+    expect(chatDisconnectNotice("Slack", refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining(refused.why) });
+    expect(chatDisconnectNotice("Slack", refused, null).text).toContain("stored settings are kept");
+    expect(chatDisconnectNotice("Slack", failed, null)).toMatchObject({ tone: "warn", text: expect.stringContaining("stored settings are kept") });
   });
 
   it("keeps Slack's settings while the PR switching it off is open, linking it", () => {
-    expect(slackDisconnectNotice(proposed, null)).toEqual({
+    expect(chatDisconnectNotice("Slack", proposed, null)).toEqual({
       tone: "warn",
       text: "Opened the PR switching Slack off. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
       url: PR.url,
     });
-    expect(slackDisconnectNotice(reused, null)).toEqual({
+    expect(chatDisconnectNotice("Slack", reused, null)).toEqual({
       tone: "warn",
       text: "The PR switching Slack off is already open. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
       url: PR.url,
@@ -682,34 +683,34 @@ describe("Vercel, Buildkite, Slack and GitHub Actions (#162)", () => {
 
   it("shows the store's refusal to remove Slack while the checkout still lists it as a bad notice", () => {
     const message = "the project's checkout still lists slack in plugins: pull its base branch and restart the loops, then Disconnect again";
-    expect(slackDisconnectNotice(nothing, { ok: false, message })).toEqual({
+    expect(chatDisconnectNotice("Slack", nothing, { ok: false, message })).toEqual({
       tone: "bad",
       text: `Slack is already off in the project config. The stored settings were not removed: ${message}`,
     });
   });
 
   it("says what became of Slack's settings once the base branch has it off", () => {
-    expect(slackDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Slack is already off in the project config. Removed the stored settings." });
-    expect(slackDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Slack is already off in the project config. No settings were stored on this host." });
-    expect(slackDisconnectNotice(nothing, { ok: false, message: "store unreadable" })).toEqual({
+    expect(chatDisconnectNotice("Slack", nothing, { removed: true })).toEqual({ tone: "good", text: "Slack is already off in the project config. Removed the stored settings." });
+    expect(chatDisconnectNotice("Slack", nothing, { removed: false })).toEqual({ tone: "good", text: "Slack is already off in the project config. No settings were stored on this host." });
+    expect(chatDisconnectNotice("Slack", nothing, { ok: false, message: "store unreadable" })).toEqual({
       tone: "bad",
       text: "Slack is already off in the project config. The stored settings were not removed: store unreadable",
     });
-    expect(slackDisconnectNotice(nothing, null, "timed out")).toMatchObject({ tone: "bad", text: expect.stringContaining("timed out") });
+    expect(chatDisconnectNotice("Slack", nothing, null, "timed out")).toMatchObject({ tone: "bad", text: expect.stringContaining("timed out") });
   });
 
   it("says what a Discord disconnect came to in its own name, as Slack's does", () => {
     expect(discordSettingsFree(nothing)).toBe(true);
     for (const result of [proposed, reused, refused, failed, null]) expect(discordSettingsFree(result)).toBe(false);
-    expect(discordDisconnectNotice(proposed, null)).toEqual({
+    expect(chatDisconnectNotice("Discord", proposed, null)).toEqual({
       tone: "warn",
       text: "Opened the PR switching Discord off. The stored settings stay until it merges: then restart the loops and Disconnect again to remove them.",
       url: PR.url,
     });
-    expect(discordDisconnectNotice(refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining("The PR switching Discord off was refused") });
-    expect(discordDisconnectNotice(null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
-    expect(discordDisconnectNotice(nothing, { removed: true })).toEqual({ tone: "good", text: "Discord is already off in the project config. Removed the stored settings." });
-    expect(discordDisconnectNotice(nothing, { removed: false })).toEqual({ tone: "good", text: "Discord is already off in the project config. No settings were stored on this host." });
+    expect(chatDisconnectNotice("Discord", refused, null)).toMatchObject({ tone: "bad", text: expect.stringContaining("The PR switching Discord off was refused") });
+    expect(chatDisconnectNotice("Discord", null, null, "Network down")).toMatchObject({ tone: "bad", text: expect.stringContaining("Network down") });
+    expect(chatDisconnectNotice("Discord", nothing, { removed: true })).toEqual({ tone: "good", text: "Discord is already off in the project config. Removed the stored settings." });
+    expect(chatDisconnectNotice("Discord", nothing, { removed: false })).toEqual({ tone: "good", text: "Discord is already off in the project config. No settings were stored on this host." });
   });
 });
 
@@ -849,5 +850,24 @@ describe("setupNotOpened", () => {
 
   it("says only the PR when nothing was stored", () => {
     expect(setupNotOpened(why, false)).toEqual({ tone: "bad", text: "The setup PR was not opened: Malformed: the server answered with an empty body" });
+  });
+});
+
+describe("a disconnect's removal answer (#337)", () => {
+  it("reads either shape the removal routes answer", () => {
+    expect(removalAnswer({ removed: true })).toEqual({ removed: true });
+    expect(removalAnswer({ ok: false, message: "store unreadable" })).toEqual({ ok: false, message: "store unreadable" });
+    expect(trackerRemovalAnswer({ removed: false })).toEqual({ removed: false });
+  });
+
+  it("reads any other answer as none, so the settle step words it instead of a notice reading a missing field", () => {
+    for (const value of [{}, { removed: "yes" }, { message: 3 }, "ok", 1, null]) expect(removalAnswer(value)).toBeNull();
+    for (const value of [{}, { ok: false, message: "no" }, null]) expect(trackerRemovalAnswer(value)).toBeNull();
+  });
+
+  const nothing: ProposeProjectResult = { outcome: "refused", why: "nothing to change: the config already says so" };
+
+  it("ends a removal not sent with a full stop rather than a reason it does not have", () => {
+    expect(chatDisconnectNotice("Slack", nothing, null).text).toBe("Slack is already off in the project config. The stored settings were not removed.");
   });
 });

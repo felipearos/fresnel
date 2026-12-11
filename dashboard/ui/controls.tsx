@@ -84,8 +84,8 @@ import { expiry } from "./records";
 import { api } from "./api";
 // Aliased: this file already has its own `CommandNotice`, the answered-command panel.
 import { CommandNotice as CommandErrorNotice, useCommand } from "./command";
-import { decodeAnswer, EMPTY_ANSWER, noticeText } from "./command-model";
-import { readAnswer, settleResult } from "./form-draft-session";
+import { decodeAnswer, noticeText } from "./command-model";
+import { readAnswer, settleCommand, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
 import { LineupLoading } from "./split-loading";
 import { useTimeFormat } from "./use-reads";
@@ -474,9 +474,9 @@ export function CheckoutWarnings({ checkout }: { checkout: CheckoutReport }) {
 async function readCheckout(loop: string): Promise<CheckoutReport> {
   const response = await fetch(api(`/api/loops/${encodeURIComponent(loop)}/checkout`), { cache: "no-store" });
   // Decoded by the command module, so a refused read says what a refused command does.
-  const answer = await decodeAnswer<{ checkout: CheckoutReport }>(response);
-  if (!answer.ok) throw new Error(noticeText(answer.error));
-  if (answer.value === null) throw new Error(noticeText(EMPTY_ANSWER));
+  const answer = settleCommand(await decodeAnswer<{ checkout: CheckoutReport }>(response));
+  // Nothing aborts this read, so a cancel is just another failure here.
+  if (answer.kind !== "answered") throw new Error(noticeText(answer.error));
   return answer.value.checkout;
 }
 

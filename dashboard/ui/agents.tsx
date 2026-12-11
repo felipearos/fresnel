@@ -77,9 +77,9 @@ import type {
 import { api } from "./api";
 import { AgentGuide } from "./agent-guide";
 import { CommandNotice, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
-import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
+import { decodeAnswer, noticeText, type CommandError, type Result } from "./command-model";
 import { requestFor } from "./control-model";
-import { readAnswer, settleResult, settleWrite, type Settled } from "./form-draft-session";
+import { readAnswer, settleCommand, settleResult, settleWrite, type Settled } from "./form-draft-session";
 import { InAppLink } from "./in-app-link";
 import { pagePath } from "./project-model";
 import { RELAY_QUEUED } from "./remote-model";
@@ -383,10 +383,10 @@ function usePreflight(name: string): {
     try {
       const response = await fetch(api(`/api/agents/preflight?name=${encodeURIComponent(name)}`), { cache: "no-store" });
       // The command module's decoder, so a refusal reads as every notice does.
-      const answer = await decodeAnswer<AgentPreflightView>(response);
-      if (!answer.ok) setFailure(noticeText(answer.error));
-      else if (answer.value === null) setFailure(noticeText(EMPTY_ANSWER));
-      else setLine(preflightLine(answer.value));
+      const answer = settleCommand(await decodeAnswer<AgentPreflightView>(response));
+      // Nothing aborts this read, so a cancel never reaches here; it would show nothing.
+      if (answer.kind === "refused") setFailure(noticeText(answer.error));
+      else if (answer.kind === "answered") setLine(preflightLine(answer.value));
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error));
     } finally {
