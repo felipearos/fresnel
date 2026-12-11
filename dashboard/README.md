@@ -54,7 +54,7 @@ host settings (`host-settings.ts`, behind `host-settings-routes.ts`) only
 `host-settings.json` beside it, by temp file and rename. Onboarding
 (`onboarding-adapter.ts`, `onboarding.ts`, `onboarding-routes.ts`, in the
 lifecycle shape) clones a new project and opens its setup PR. The agent
-paths (`agents-adapter.ts`, `agents.ts`, `agents-routes.ts`) add and delete an
+paths (`agents-adapter.ts`, `agents.ts`, `agents-roster-group.ts`, `agents-routes.ts`) add and delete an
 agent's worktree and open the roster PR that follows, and unregister a project. They share the same extraction boundary: nothing
 above the adapters imports ralph TypeScript. The server binds `127.0.0.1`, is
 never deployed, and has no imports from `src/`. It answers only to loopback,
@@ -3150,9 +3150,17 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   project's checkout), spawned detached so a timeout kills the whole process
   group, with only the output's tail kept. The server holds one runner for
   every project, so a rebuilt project handler still refuses a second run.
-- `agents-routes.ts` — the routes: validate, call, serialize.
-  `agents-http.test.ts` drives them over a real bare `origin` and a clone,
-  with a `git` wrapper that records every argv and a fake `gh`.
+- `agents-roster-group.ts` — the roster rows (`/api/agents*`, `/api/labels`,
+  `/api/sentinel`) and `POST /api/projects/remove` as route registry
+  handlers (#359): validate, call `agents.ts`, answer its typed result. A
+  `ControlRouteError` becomes a refusal carrying its name and message.
+  Without the agents adapter every roster row falls through, as does a new
+  agent's start without a lifecycle and the removal without a registry.
+  `agents-roster-group.test.ts` asks the composed `createHandler` for them.
+- `agents-routes.ts` — the Settings routes: validate, call, serialize.
+  `agents-http.test.ts` drives them and the roster rows over a real bare
+  `origin` and a clone, with a `git` wrapper that records every argv and a
+  fake `gh`.
 
 ### Lifecycle dispatch: start and restart-to-apply
 
@@ -3504,15 +3512,17 @@ dashboard's contracts, parser leaf and overview projection it may reach.
 The local server is one world of that registry (#350). `local-world.ts`
 builds its `RouteWorld` from feature groups, one module per feature beside
 that feature's adapter or route module (`pull-detail-group.ts`,
-`evals-group.ts`, `jav-group.ts`, `server-group.ts` for the one row `server.ts` still answers
-itself, `remote-only-group.ts`, …), so each later migration edits its own file. A
+`evals-group.ts`, `agents-roster-group.ts`, `jav-group.ts`, `server-group.ts`
+for the one row `server.ts` still answers itself, `remote-only-group.ts`, …),
+so each later migration edits its own file. A
 group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the Evals
 tab's eight reads, the control command (`control-group.ts`, #356), the
 lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
-the project's reads (#354) and the chat's eight rows. The evals feature group, `evals-group.ts` (#368),
+the project's reads (#354), the chat's eight rows and the agents roster's
+rows. The evals feature group, `evals-group.ts` (#368),
 answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
 `/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, while
@@ -3541,14 +3551,21 @@ not set up is explained (`ProjectNotReady`) by the registry step itself,
 before the error reaches the handler's own catch. The chat
 feature group, `chat-group.ts` (#365, #366), answers start, read, close,
 turn, events, mode, Stop & fix and the handback through handlers, and no
-chat row falls through. `createProjectHandler` asks the registry
-first, but only on a path a handler decides, so a path still on the chain
-never sees the dispatcher's 405 or a decoding error; everything else falls
-back to the existing `handle*Route` chain. A handler receives the request
-through the local world's context (`{ request }`), for its body and its
-abort signal, and answers its row's body type, a raw `Response` handed
-back as it is, or a refusal (`{ status, error, message? }`) sent as a
-JSON `{ error }`, or `{ error, message }` when it carries a message. A write's answer is indented, as the chain's `json()`
+chat row falls through. The agents roster group, `agents-roster-group.ts`
+(#359), answers Add agent, Delete agent worktree, a new agent's Start and
+project removal. `createProjectHandler` asks the registry first, but only on
+a path a handler decides, so a path still on the chain never sees the
+dispatcher's 405 or a decoding error; everything else falls back to the
+existing `handle*Route` chain. The readiness gate runs before the registry
+on every row the route table marks `needsReadyProject` (#357), a new agent's
+Start among them. `createHandler`
+asks the same world, with the global scope, for the top-level rows: today
+only `POST /api/projects/remove`, and only when both `agents` and `registry`
+are given. A handler receives the request through the local world's context
+(`{ request }`), for its body and its abort signal, and answers its row's
+body type, a raw `Response` handed back as it is, or a refusal
+(`{ status, error, message? }`) sent as a JSON `{ error }`, or
+`{ error, message }` when it carries a message. A write's answer is indented, as the chain's `json()`
 writes it, since the relay hands the remote page the local command's answer
 byte for byte. A read keeps the form it had on the chain: the project's
 reads moved in #354 are indented as `json()` wrote them, refusals included,
@@ -3559,14 +3576,15 @@ missing decides one of two ways: the chat group (no `chats` given to
 `createHandler`) and the seven small features' groups (no adapter for the
 project) decide `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
-group (no `pulls` for the project), the evals group (no `evals`) and the
-control group (no controls) fall through, as the chain skipped that route.
+group (no `pulls` for the project), the evals group (no `evals`), the
+control group (no controls) and the roster group (no `agents`) fall through,
+as the chain skipped those routes.
 `local-world.test.ts` pins that every row is decided by exactly one group,
 and its `@ts-expect-error` shows the real mapping fails to compile with a
 row missing; `pull-detail-group.test.ts` asks the composed `createHandler`
 for both PR reads, `evals.test.ts` for the eval
-reads, and `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
-chat through it.
+reads, `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
+chat through it, and `agents-roster-group.test.ts` the roster.
 
 The remote dashboard's hosted function (`remote/handler.ts`) is a registry
 adapter too (#300). Its world decides every row from the row's policy: a

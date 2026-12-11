@@ -50,7 +50,7 @@ import {
   type ProjectRegistryWrite,
   type RulesReadOptions,
 } from "./agents";
-import type { LifecycleFactory } from "./lifecycle-routes";
+import type { LifecycleFactory } from "./lifecycle-group";
 import { FALL_THROUGH, type RouteRefusal, type RouteRequest, type RouteWorld } from "./route-table";
 
 /** What a roster handler reads off the request: its body, for the POSTs. */
