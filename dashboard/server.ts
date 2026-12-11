@@ -11,7 +11,7 @@
  *   - `POST /api/start`, `POST /api/restart`, `POST /api/resume-work` and
  *     `POST /api/stop-now` in `lifecycle-routes.ts`, a thin adapter over
  *     lifecycle dispatch and Stop now (`interrupt.ts`);
- *   - `POST /api/doctor` in `doctor-routes.ts`, which runs the harness's plugin
+ *   - `POST /api/doctor` in `doctor-group.ts`, which runs the harness's plugin
  *     doctor for a loop's checkout;
  *   - the lineup editor under `/api/lineup*`, which writes only the project's
  *     keys in `models.json`;
@@ -19,10 +19,10 @@
  *     read a loop's records and write only the feed's read mark;
  *   - Jav under `/api/jav*`, which writes only the project's block in the
  *     harness's `jav.json`;
- *   - the project's sleep at `/api/sleep` in `project-sleep-routes.ts`, which
+ *   - the project's sleep at `/api/sleep` in `project-sleep-group.ts`, which
  *     sets or clears its one marker through the harness's `loop/project-sleep.ts`;
  *   - filing one learning as a ticket at `/api/learnings/file` in
- *     `learnings-file-routes.ts`, through the harness's `findings.ts file`;
+ *     `learnings-file-group.ts`, through the harness's `findings.ts file`;
  *   - adding a project (`POST /api/projects`, `GET /api/github/repos`) and
  *     setting one up (`/api/p/:project/setup*`) in `onboarding-routes.ts`,
  *     which also refuses Start, Restart and Resume work on a project that is
@@ -89,29 +89,23 @@ import { composeServer, processFactories } from "./compose";
 import { HANDBACK_PATH, type HandbackFactory } from "./chat-group";
 import type { ControlsFactory } from "./control-group";
 import { composeControlView, composeControlViews } from "./control-view";
-import { handleDoctorRoute, type DoctorFactory } from "./doctor-routes";
+import type { DoctorFactory } from "./doctor-group";
 import { createGateRunner, type GateRunner } from "./gate-run";
 import { unknownHealth } from "./health";
 import { outputResponse, type Emit, type Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
-import { handleJavRoute } from "./jav-routes";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
 import { handleAutomationsRoute } from "./automations-routes";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
-import { handleClaudeAccountsRoute } from "./claude-accounts-routes";
 import type { ConnectorsAdapter } from "./connectors-adapter";
-import { handleConnectorsRoute } from "./connectors-routes";
-import { handleProjectSleepRoute } from "./project-sleep-routes";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
-import { handleLearningsFileRoute } from "./learnings-file-routes";
 import type { EvalsAdapter } from "./evals-adapter";
 import { handleEvalsRoute } from "./evals-routes";
 import type { IntakeAdapter } from "./intake-adapter";
 import { handleIntakeRoute } from "./intake-routes";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
-import { handleTicketDetailRoute } from "./ticket-detail-routes";
 import {
   handleLifecycleRoute,
   RESTART_PATH,
@@ -638,6 +632,13 @@ function createProjectHandler({
           },
         }),
     ...(controls === undefined ? {} : { control: { controls, dashboard, now: () => new Date(now().nowMs) } }),
+    ticketDetail: tickets,
+    jav,
+    projectSleep: sleep,
+    claudeAccounts,
+    connectors,
+    learningsFile,
+    doctor: doctor === undefined ? undefined : { doctor, dashboard },
   });
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
   const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
@@ -691,32 +692,8 @@ function createProjectHandler({
       }
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
-      if (jav !== undefined) {
-        const routed = await handleJavRoute(request, pathname, jav);
-        if (routed !== null) return routed;
-      }
       if (intake !== undefined) {
         const routed = await handleIntakeRoute(request, pathname, intake);
-        if (routed !== null) return routed;
-      }
-      if (tickets !== undefined) {
-        const routed = await handleTicketDetailRoute(request, pathname, tickets);
-        if (routed !== null) return routed;
-      }
-      if (sleep !== undefined) {
-        const routed = await handleProjectSleepRoute(request, pathname, sleep);
-        if (routed !== null) return routed;
-      }
-      if (claudeAccounts !== undefined) {
-        const routed = await handleClaudeAccountsRoute(request, pathname, claudeAccounts);
-        if (routed !== null) return routed;
-      }
-      if (connectors !== undefined) {
-        const routed = await handleConnectorsRoute(request, pathname, connectors);
-        if (routed !== null) return routed;
-      }
-      if (learningsFile !== undefined) {
-        const routed = await handleLearningsFileRoute(request, pathname, learningsFile);
         if (routed !== null) return routed;
       }
       if (evals !== undefined) {
@@ -757,10 +734,6 @@ function createProjectHandler({
           dashboard,
           now: () => new Date(now().nowMs),
         });
-        if (routed !== null) return routed;
-      }
-      if (doctor !== undefined) {
-        const routed = await handleDoctorRoute(request, pathname, { doctor, dashboard });
         if (routed !== null) return routed;
       }
       if (records !== undefined) {
