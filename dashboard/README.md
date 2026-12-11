@@ -2330,27 +2330,48 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   loops on its own port, rebuilding on `ui/` changes (`RALPH_PREVIEW_WATCH=0`
   turns that off, as `dashboard:dev` does); `/states` renders every
   loop-header state. It never touches a loop. Its loops are a canned
-  `RuntimeSnapshot`, rebuilt per read, and its loop reads (`/api/dashboard`, its
-  `/api/loops` overview, a loop's panel, `/api/ownership`,
-  `/api/frontier`) are answered by `composeServer(previewServerDeps())`:
-  the real handler and `aggregateDashboard`, with every other factory a stub that refuses and an
-  executor that refuses every call (#625). So the preview cannot draw a state
-  the aggregate would not derive. Its command routes stay in a front layer and
-  change the in-memory loops the next read derives from, and nudge the
-  router's change-stream hub, since no file moves: `/api/stream` is served
-  from the same composed snapshot, so Approve reaches the sidebar in about a
-  second. It serves two canned projects under the same `/p/:project/` and
+  `RuntimeSnapshot`, rebuilt per read. The preview is an adapter of the route
+  registry: every row has one decision in a mapping the compiler checks
+  complete (`preview-decisions.ts`), so a new row fails to compile until the
+  preview decides it (#302). A decision is one of three:
+  - **canned**: a handler over the in-memory world, typed by its row, so a
+    body of another shape fails to compile. The project list and health, the
+    host settings, setup, controls, usage, a loop's control, checkout and
+    output, the change stream, the lifecycle commands, the Settings proposal,
+    the doctor, and the chat rows from `preview-chat.ts` (canned turns in
+    memory; a summary containing `dirty` is refused at the worktree step).
+  - **composed**: forwarded to `composeServer(previewServerDeps())`, the real
+    handler and `aggregateDashboard` over the canned snapshot, with every
+    other factory a stub that refuses and an executor that refuses every call
+    (#625), so the preview cannot draw a state the aggregate would not derive.
+    The loop reads (`/api/dashboard`, its `/api/loops` overview, a loop's
+    panel, `/api/ownership`, `/api/frontier`), the records routes (a loop's
+    history and the notifications), project sleep over an in-memory sleep
+    per project, and filing a learning over a
+    canned filer that answers a made-up issue after about 600 ms, so the
+    pending state shows and nothing is filed.
+  - **not previewed**, with its reason: the fall-through
+    `{ error: "not found" }` 404.
+
+  The setup preview mode (`RALPH_PREVIEW_SETUP=1`), the lineup hand-off
+  (`isLineupPath`, answered unscoped by the lineup editor), the shell pages,
+  the build version route and the assets are answered before the registry.
+  The preview imports no route module. Its canned commands change the
+  in-memory loops the next read derives from, and nudge the router's
+  change-stream hub, since no file moves: `/api/stream` is served from the
+  same composed snapshot, so Approve reaches the sidebar in about a second.
+  It serves two canned projects under the same `/p/:project/` and
   `/api/p/:project/` paths the shell uses: `preview`, where `/` lands, and
   `widgets`, one running coder `wido`, so a project switch can be tried in a
-  browser (#728). `widgets` answers the loop reads, controls, sleep, setup and
-  the lifecycle commands from its own loop, and 404s usage, records, chat,
-  doctor and output, which stay `preview`'s. It answers the chat routes from `preview-chat.ts` (canned turns
-  in memory; a summary containing `dirty` is refused at the worktree step).
-  Its command routes parse bodies with the `command-requests.ts` parsers the
-  route table names, so a malformed body gets production's 400 and
+  browser (#728). Decisions are per row, not per project: each project
+  answers from its own world. Its command routes parse bodies with the
+  `command-requests.ts` parsers the route table names (the host settings'
+  among them), so a malformed body gets production's 400 and
   `ConfirmationRequired` answers. `preview.test.ts` drives its router
-  (`createPreviewRouter`) in-process and pins every GET row of the route table
-  as previewed or deliberately not; a new row fails it until someone decides.
+  (`createPreviewRouter`) in-process and walks the route table and the
+  router's `decisions`, with no hand lists: every row is decided, every
+  not-previewed row has a reason, every answered GET row answers JSON and
+  every not-previewed one the 404 or the lineup hand-off.
   `preview-compose.test.ts` composes the preview's deps in-process and pins
   that `/api/dashboard` is a well-formed `Dashboard` with every canned loop and
   derived state, that controls reach the next read, and that the reads never
@@ -2359,6 +2380,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   when there is none), including a 375 px viewport. `cold-load.e2e.test.ts`
   opens `/` against it with each read delayed and pins that a cold load reads
   each polled URL once before its poll (#68).
+- `preview-decisions.ts` — the shape of the preview's decisions: `COMPOSED`,
+  `notPreviewed(reason)`, the `PreviewDecisions` type that requires a key for
+  every `RouteId`, `decisionKind`, and `previewWorld`, which turns the
+  decisions into the `RouteWorld` the dispatcher reads (composed and
+  not-previewed rows both fall through to the preview). It imports only
+  `route-table.ts`.
 - `dev.ts` — `bun run dashboard:dev` serves `ui/` from source under Vite's
   dev server, with hot module replacement, so a UI edit shows up in place
   without a rebuild or a reload. React Fast Refresh keeps a component's state
