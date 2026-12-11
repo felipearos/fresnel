@@ -116,7 +116,7 @@ import {
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
 import { localWorld, type LocalContext } from "./local-world";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
-import { dispatchRoute, loopOf, matchRoute, NOT_SERVED, PROJECTIONS, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
+import { dispatchRoute, matchRoute, NOT_SERVED, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
