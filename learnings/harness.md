@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### A loop keeps waiting on an old required check until it restarts (2026-12-11)
+<!-- learning: stale-required-checks-until-restart -->
+- **Seen:** rita, PR #361, 2026-12-11. RALPH_REQUIRED_CHECKS was `test`, but the base's .ralph/config.json requires `buildkite/software-factory`. The CI wait timed out and then reported missing-check.
+- **Workaround:** write retry-blocker.json, end RETRY_LATER, and restart the loop so it rereads requiredChecks.
+- **Fix:** https://github.com/felipearos/fresnel/issues/372
+
 ### An intended screenshot change parks the ticket: the read token can't fetch artifacts (2026-10-08)
 <!-- learning: bk-read-token-no-artifacts -->
 - **Seen:** loggd #2013 / PR #2182, 2026-10-06. Build 3191 failed only `show detail at 1280px` (`e2e/poster-sizing.spec.ts:324`) on a deliberate desktop layout change. The fix is to commit the run's `-actual.png` as the new baseline, but `RALPH_BUILDKITE_READ_TOKEN` carries only `read_builds` and `read_build_logs`. The artifacts API answers "Your access token doesn't have the read_artifacts scope", so rulo blocked the ticket for a human.
