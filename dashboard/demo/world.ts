@@ -39,6 +39,8 @@ import {
   type ProjectView,
   type PullStatusView,
   type RuntimeLoop,
+  type ReviewerPullsView,
+  type ReviewerRules,
   type RuntimeSnapshot,
   type SentinelIssuesView,
   type SentinelRules,
@@ -138,6 +140,8 @@ export interface DemoProjectFacts {
   notifications: Record<string, string>;
   /** The sentinel's rules and issue store as its CLI prints them; null where no sentinel runs. */
   sentinel: { rules: SentinelRules; issues: SentinelIssuesView } | null;
+  /** The reviewer's rules (defaults filled in) and pull store as its CLI prints them; null where no reviewer runs. */
+  reviewer: { rules: ReviewerRules; pulls: ReviewerPullsView } | null;
   /** Each roster loop's raw operator history; absent where no command can reach the project (it reads as no records). */
   history?: Record<string, RawHistory>;
   /** Each roster loop's checkout; absent where the demo reports every checkout clean. */
@@ -589,7 +593,7 @@ function tinyFacts(world: DemoWorld, nowMs: number): DemoProjectFacts {
   const project: ProjectView = { id: PROJECT_ID, path: "/home/demo/tiny-cli", addedAt: stamp(0), source: "local" };
   const setup: ProjectSetupView = { project: PROJECT_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
-  return { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null };
+  return { project, snapshot, controls, setup, sleep, ciStore: null, notifications, sentinel: null, reviewer: null };
 }
 
 /**

@@ -173,6 +173,18 @@ describe("the showcase project", () => {
     expect(issues.today).toMatchObject({ filed: rules.maxPerDay, alerted: true });
   });
 
+  it("lists a reviewed pull request posted, observed, skipped and failed, under today's cap", () => {
+    const { pulls, rules } = facts.reviewer!;
+    const rows = pulls.pulls;
+    expect(rules.mode).toBe("observe");
+    expect(rows.some((row) => row.state === "posted" && row.posted !== null && row.posted.reviewId !== null && row.runs !== null && row.runs.every((run) => run.ok))).toBe(true);
+    expect(rows.some((row) => row.state === "observed" && row.posted !== null && row.posted.reviewId === null)).toBe(true);
+    expect(rows.some((row) => row.state === "skipped" && row.skipped !== null)).toBe(true);
+    expect(rows.some((row) => row.state === "failed" && (row.runs ?? []).some((run) => !run.ok && run.why !== null))).toBe(true);
+    expect(rows.some((row) => (row.state === "seen" || row.state === "reviewing") && row.runs === null)).toBe(true);
+    expect(pulls.today.reviews).toBeLessThan(rules.maxPerDay);
+  });
+
   it("raises every kind of alert the harness pages, delivered every way", () => {
     const feeds = SHOWCASE_ROSTER.map(({ name }) => notificationFeed(name, { feed: { state: "read", text: facts.notifications[name] ?? "" }, readMark: { state: "missing" } }));
     const merged = mergeFeeds(feeds, new Date(NOW).toISOString());

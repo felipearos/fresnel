@@ -103,6 +103,7 @@ import {
   type ProjectsView,
   type RestartResult,
   type ResumeWorkResult,
+  type ReviewerPanelView,
   type RosterPrView,
   type SecretsConnectReport,
   type SentinelPanelView,
@@ -209,6 +210,7 @@ export const DEMO_ANSWERED: readonly string[] = [
   "GET /api/projects",
   "GET /api/projects/health",
   "GET /api/sentinel",
+  "GET /api/reviewer",
   "GET /api/connectors",
   "GET /api/loops/<loop>/checkout",
   "POST /api/control",
@@ -989,6 +991,12 @@ function notificationsOf(facts: DemoProjectFacts, generatedAt: string, marks: Re
 function sentinelOf(facts: DemoProjectFacts): SentinelPanelView {
   if (facts.sentinel === null) return { rostered: false, rules: null, issues: null, problem: null };
   return { rostered: true, rules: facts.sentinel.rules, issues: facts.sentinel.issues, problem: null };
+}
+
+/** The Reviewer panel as the live `reviewerPanel` answers it: no reviewer in the roster reads as not rostered. */
+function reviewerOf(facts: DemoProjectFacts): ReviewerPanelView {
+  if (facts.reviewer === null) return { rostered: false, rules: null, pulls: null, problem: null };
+  return { rostered: true, rules: facts.reviewer.rules, pulls: facts.reviewer.pulls, problem: null };
 }
 
 /** What a page laid out beside the clock is built from: the project as its facts describe it, at this instant. */
@@ -1907,6 +1915,8 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         return json(facts.sleep satisfies ProjectSleepView);
       case "/api/sentinel":
         return json(sentinelOf(facts));
+      case "/api/reviewer":
+        return json(reviewerOf(facts));
       case "/api/connectors":
         return json(demoConnectors(pageContextOf(facts, nowMs)));
     }

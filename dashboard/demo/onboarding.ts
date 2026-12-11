@@ -119,5 +119,6 @@ export function needsSetupFacts(spec: CrewSpec, source: ProjectView["source"], a
     ciStore: null,
     notifications: {},
     sentinel: null,
+    reviewer: null,
   };
 }
