@@ -117,6 +117,20 @@ describe('the gate outcome file', () => {
     expect(supervisorLog(work, run)).toContain(FROM_FILE('nothing'));
   });
 
+  it('judges a single ask by its line when its file names a hold, which no single ask gives', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], {
+      FAKE_GATE_OUTPUT: 'frontier-gate: nothing to do — the frontier is empty',
+      FAKE_GATE_STATUS: '1',
+      FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=hold-released', 'reason=the frontier moved on', 'poll=1']),
+    });
+    expect(run.status).toBe(0);
+    expect(turns(run)).toHaveLength(0);
+    const log = supervisorLog(work, run);
+    expect(log).toContain(FROM_LINE);
+    expect(log).not.toContain(FROM_FILE('hold-released'));
+  });
+
   it('spawns when a single ask\'s file says work while the line and status say nothing', () => {
     const work = scratchWorktree();
     const run = runSupervisor(work, ['1'], {
@@ -310,6 +324,17 @@ describe('the lost claim race against a described case', () => {
     expect(run.argv.filter((line) => line.includes('backoff.ts fingerprint'))).toEqual([]);
   });
 
+  it('checks the described ticket when its title reads like another ticket or a held claim', () => {
+    for (const title of ['frontier ticket #9', 'Fix x — claim held by this loop']) {
+      const run = runSupervisor(scratchWorktree(), ['1'], {
+        ...RACE,
+        FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=work', `case=frontier ticket #3 — ${title}`, 'fields=yes', 'ticket=3']),
+      });
+      expect(run.status).toBe(0);
+      expect(raceAsks(run)).toEqual(['ralph/claims/claim-race.ts 3']);
+    }
+  });
+
   it('never asks about a ticket the fields say the gate claimed', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       ...RACE,
@@ -361,6 +386,17 @@ describe('a usage drain against a described case', () => {
     expect(run.status).toBe(0);
     expect(events(run)).toContain('usage-stop');
     // The one session is the one after the window reset, on the line's work.
+    expect(cases(run)).toEqual(['frontier ticket #1']);
+  });
+
+  it('parks on a described frontier ticket, which is not held', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      ...FAST,
+      FAKE_USAGE_STOP: DRAIN,
+      FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=work', 'case=frontier ticket #3 — x', 'fields=yes', 'ticket=3']),
+    });
+    expect(run.status).toBe(0);
+    expect(events(run)).toContain('usage-stop');
     expect(cases(run)).toEqual(['frontier ticket #1']);
   });
 

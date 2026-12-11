@@ -1422,9 +1422,11 @@ read_gate_outcome() { # <file>
 
 # Reads <file> after an ask, sets GATE_OUTCOME_USABLE (1 or empty), removes
 # the file, and says in the supervisor log which source the outcome came from.
-take_gate_outcome() { # <file>
+take_gate_outcome() { # <file> [once]
   GATE_OUTCOME_USABLE=""
-  if read_gate_outcome "$1"; then
+  # A single ask never holds, so a hold hand-back from one is a file that does
+  # not describe this ask: unusable, and logged as the line it falls back to.
+  if read_gate_outcome "$1" && ! { [ "${2:-}" = once ] && { [ "$GATE_OUTCOME" = hold-budget ] || [ "$GATE_OUTCOME" = hold-released ]; }; }; then
     GATE_OUTCOME_USABLE=1
     printf '%s\n' "gate outcome: read from the outcome file (${GATE_OUTCOME})" >> "$SUPERVISOR_LOG" 2>/dev/null || true
   else
@@ -3545,13 +3547,9 @@ while [ "$i" -lt "$MAX" ]; do
       GATE_ONCE_STATUS=$?
       printf '%s\n' "$GATE_ONCE" | tee -a "$SUPERVISOR_LOG"
       GATE_SAID="$(printf '%s\n' "$GATE_ONCE" | tail -n 1)"
-      take_gate_outcome "$GATE_OUTCOME_FILE"
-      # A single ask never holds, so a hold hand-back here is a file that does
-      # not describe this ask: judged as an unusable one, by the status and the
+      # `once`: a hold file is unusable here, judged by the status and the
       # line exactly as before — never as work to spawn on.
-      case "$GATE_OUTCOME" in
-        hold-budget|hold-released) GATE_OUTCOME_USABLE="" ;;
-      esac
+      take_gate_outcome "$GATE_OUTCOME_FILE" once
       # A verdict exit (0 or 1) with a usable outcome file is judged by the
       # file: `nothing` is the empty verdict, anything else is work to spawn
       # on. Any other exit never reached a verdict, whatever a file says.

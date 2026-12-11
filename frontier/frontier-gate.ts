@@ -506,8 +506,9 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     }
     const title = pick.title ?? "";
     let named = `frontier ticket #${pick.ticket} — ${title}`.trimEnd();
-    // A supervisor started before #324, and the gate verdict record, still
-    // read a work line ending in `CLAIM_HELD_NOTE` as already claimed. This
+    // `ralph.sh` without a usable outcome file, a supervisor started before
+    // #324, and the gate verdict record still read a work line ending in
+    // `CLAIM_HELD_NOTE` as already claimed. This
     // pick is NOT claimed, so a title that happens to end in those words is
     // quoted to break the suffix; every other title is left exactly as it was.
     if ((named + notes).endsWith(CLAIM_HELD_NOTE)) named = `frontier ticket #${pick.ticket} — "${title}"`;
@@ -798,8 +799,9 @@ async function probeFrontier(
  * the supervisor can tell a ticket this gate already holds from one the
  * session still has to claim. The supervisor now acts on the verdict's
  * fields (`claimed`, `ticket`; #324); this exact suffix is still read by
- * supervisors started before #324 (`GATE_CLAIMED`) and by the gate verdict
- * record (`claims/gate-verdict-store.ts`): change them together. Appended
+ * `ralph.sh` when the outcome file is not usable (`GATE_CLAIMED`), by
+ * supervisors started before #324, and by the gate verdict record
+ * (`claims/gate-verdict-store.ts`): change them together. Appended
  * after the title, so the verdict still matches `^frontier ticket #([0-9]+)`
  * — except on a claimed closure parent, worded `spec #N has no open children
  * left …` on purpose (see `claimVerdict`), marked claimed all the same.
@@ -851,7 +853,7 @@ export function claimVerdict(
     // `CLAIM_HELD_NOTE` describes: `claims/gate-verdict-store.ts`'s `verdictSubject`
     // reads this wording as a `closable-spec` subject, which the #771 hold
     // record keys on, and §1 treats it as maintenance. It still ends with the
-    // marker, which a supervisor started before #324 reads as claimed.
+    // marker, which a supervisor reading the line reads as claimed.
     // The plan-violation note rides along as `decide` carries it, ahead of the
     // marker so the line still ends with it.
     const violation = violationNote(context.probes.localRecovery, DEFAULT_ROLE);
