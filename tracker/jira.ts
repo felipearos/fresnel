@@ -269,9 +269,14 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
     }
   };
 
-  const swapWip = async (number: number, label: string): Promise<void> => {
+  /**
+   * Removes the claim labels `drop` picks from those the issue carries, then
+   * adds `label`. `done` drops every `-wip`; handoff and blocked only the
+   * caller's own (#274).
+   */
+  const swapWip = async (number: number, label: string, drop: (carried: string[]) => string[]): Promise<void> => {
     const carried = (await fieldsOf(number, ["labels"])).labels ?? [];
-    const wip = wipLabelsOn(carried);
+    const wip = drop(carried);
     await removeLabels(number, wip, carried);
     await addLabels(number, [label], carried.filter((name) => !wip.includes(name)));
   };
@@ -465,17 +470,17 @@ export function createJiraTracker(options: JiraTrackerOptions): Tracker {
     },
 
     async done(number, doneLabel) {
-      await swapWip(number, doneLabel);
+      await swapWip(number, doneLabel, wipLabelsOn);
       return move(number, states.done);
     },
 
-    async handoff(number, doneLabel) {
-      await swapWip(number, doneLabel);
+    async handoff(number, doneLabel, claimLabel) {
+      await swapWip(number, doneLabel, (carried) => carried.filter((name) => name === claimLabel));
       return states.review === undefined ? { movedTo: null, warning: null } : move(number, states.review);
     },
 
-    async blocked(number, stuckLabel) {
-      await swapWip(number, stuckLabel);
+    async blocked(number, stuckLabel, claimLabel) {
+      await swapWip(number, stuckLabel, (carried) => carried.filter((name) => name === claimLabel));
       return { movedTo: null, warning: null };
     },
 

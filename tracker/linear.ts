@@ -424,10 +424,16 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
     }
   };
 
-  const swapWip = async (number: number, label: string): Promise<void> => {
+  /**
+   * Removes the claim labels `drop` picks from those the issue carries, then
+   * adds `label`. `done` drops every `-wip`; handoff and blocked only the
+   * caller's own (#274).
+   */
+  const swapWip = async (number: number, label: string, drop: (carried: string[]) => string[]): Promise<void> => {
     const issue = await node(number);
-    await removeLabels(number, wipLabelsOn(issue.labels.nodes.map((carried) => carried.name)));
-    await addLabels(number, [label], { ...issue, labels: { nodes: issue.labels.nodes.filter((carried) => !carried.name.endsWith("-wip")) } });
+    const removed = drop(issue.labels.nodes.map((carried) => carried.name));
+    await removeLabels(number, removed);
+    await addLabels(number, [label], { ...issue, labels: { nodes: issue.labels.nodes.filter((carried) => !removed.includes(carried.name)) } });
   };
 
   return {
@@ -636,17 +642,17 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
     },
 
     async done(number, doneLabel) {
-      await swapWip(number, doneLabel);
+      await swapWip(number, doneLabel, wipLabelsOn);
       return move(number, states.done);
     },
 
-    async handoff(number, doneLabel) {
-      await swapWip(number, doneLabel);
+    async handoff(number, doneLabel, claimLabel) {
+      await swapWip(number, doneLabel, (carried) => carried.filter((name) => name === claimLabel));
       return states.review === undefined ? { movedTo: null, warning: null } : move(number, states.review);
     },
 
-    async blocked(number, stuckLabel) {
-      await swapWip(number, stuckLabel);
+    async blocked(number, stuckLabel, claimLabel) {
+      await swapWip(number, stuckLabel, (carried) => carried.filter((name) => name === claimLabel));
       return { movedTo: null, warning: null };
     },
 

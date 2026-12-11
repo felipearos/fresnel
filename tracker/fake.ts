@@ -371,19 +371,20 @@ export function createFakeTracker(options: FakeTrackerOptions = {}): FakeTracker
       return move(issue, states.done);
     },
 
-    async handoff(number, doneLabel) {
+    async handoff(number, doneLabel, claimLabel) {
       trip("handoff");
       const issue = get(number);
-      removeLabels(issue, wipLabelsOn(issue.labels));
+      // Only the caller's claim; another loop's -wip is its live claim (#274).
+      removeLabels(issue, [claimLabel]);
       addLabels(issue, [doneLabel]);
       writes.push(`handoff ${number} ${doneLabel}`);
       return keyed && states.review !== undefined ? move(issue, states.review) : { movedTo: null, warning: null };
     },
 
-    async blocked(number, stuckLabel) {
+    async blocked(number, stuckLabel, claimLabel) {
       trip("blocked");
       const issue = get(number);
-      removeLabels(issue, wipLabelsOn(issue.labels));
+      removeLabels(issue, [claimLabel]);
       addLabels(issue, [stuckLabel]);
       writes.push(`blocked ${number} ${stuckLabel}`);
       return { movedTo: null, warning: null };

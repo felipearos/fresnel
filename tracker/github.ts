@@ -588,16 +588,17 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       return none;
     },
 
-    async handoff(number, doneLabel) {
+    async handoff(number, doneLabel, claimLabel) {
       const labels = await labelsOf(number);
-      await removeLabels(number, wipLabelsOn(labels), labels);
+      // Only the caller's claim (#274); removeLabels skips it when absent, since gh 404s on that.
+      await removeLabels(number, [claimLabel], labels);
       await addLabels(number, [doneLabel]);
       return none;
     },
 
-    async blocked(number, stuckLabel) {
+    async blocked(number, stuckLabel, claimLabel) {
       const labels = await labelsOf(number);
-      await removeLabels(number, wipLabelsOn(labels), labels);
+      await removeLabels(number, [claimLabel], labels);
       await addLabels(number, [stuckLabel]);
       return none;
     },
