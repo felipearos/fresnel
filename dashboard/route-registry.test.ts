@@ -116,7 +116,18 @@ describe("RouteWorld at compile time", () => {
       ...worldOf(FALL_THROUGH),
       // @ts-expect-error -- GET /api/pull answers a PullDetailView
       "GET /api/pull": () => ({ body: { nope: 1 } }),
+      // @ts-expect-error -- GET /api/pull/diff answers a PullDiffView
+      "GET /api/pull/diff": () => ({ body: { nope: 1 } }),
     };
     expect([_dropped, incomplete, wrongBody]).toHaveLength(3);
+  });
+});
+
+describe("a world built at runtime", () => {
+  it("reads a row it lacks as not served, not as a crash", async () => {
+    const { "GET /api/pull": _dropped, ...rest } = worldOf(FALL_THROUGH);
+    const partial = rest as unknown as RouteWorld<{ who: string }>;
+    expect(await dispatchRoute(partial, request("GET", "/api/pull"))).toEqual({ kind: "not-found" });
+    expect(_dropped).toBe(FALL_THROUGH);
   });
 });

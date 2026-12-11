@@ -755,8 +755,11 @@ export interface RouteDispatchRequest<C> {
  * served for other methods only answers the 405 the remote handler does.
  */
 export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispatchRequest<C>): Promise<RouteDispatch> {
+  // A world built at runtime (`Object.fromEntries(...) as RouteWorld`) escapes
+  // the key check, so a row it lacks is read as not served: a 404, never a
+  // "decision is not a function" 500.
   const decisionOf = (entry: RouteRow): RouteDecision<RouteId, C> =>
-    world[routeIdOf(entry)] as RouteDecision<RouteId, C>;
+    (world[routeIdOf(entry)] as RouteDecision<RouteId, C> | undefined) ?? NOT_SERVED;
   const match = matchRoute(request.unscopedPath, request.scope, (entry) => decisionOf(entry) !== NOT_SERVED);
   if (match === null) return { kind: "not-found" };
   const entry = match.rows.find((candidate) => candidate.method === request.method);
