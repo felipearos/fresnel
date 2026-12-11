@@ -28,6 +28,7 @@ import type {
   StartedChat,
   StopAndFixAnswer,
 } from "./contracts";
+import type { RouteHandler, RouteParams, RouteRefusal } from "./route-table";
 
 export interface PreviewChatLoops {
   /** The loop's halt, or null when it is not on the roster. */
@@ -37,6 +38,20 @@ export interface PreviewChatLoops {
   /** The restart a handback ends with. */
   start: (loop: string) => void;
 }
+
+/** What the preview hands each chat row: the request, for its body and abort signal. */
+export type PreviewChatContext = { request: Request };
+
+/** The chat rows of the route registry, each answered by `rows` below. */
+export type ChatRowId =
+  | "POST /api/chat"
+  | "GET /api/chat/<id>"
+  | "DELETE /api/chat/<id>"
+  | "POST /api/chat/<id>/turn"
+  | "GET /api/chat/<id>/events"
+  | "POST /api/chat/<id>/mode"
+  | "POST /api/chat/<id>/stop-and-fix"
+  | "POST /api/chat/<id>/handback";
 
 interface FakeChat {
   view: Omit<ChatView, "events">;
@@ -51,8 +66,8 @@ const THINK_MS = 400;
 const BOUNDARY_MS = 1500;
 const POLL_MS = 25_000;
 
-const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store" } });
-const refuse = (status: number, error: string, message: string): Response => json({ error, message }, status);
+const refuse = (status: number, error: string, message: string): RouteRefusal => ({ status, error, message });
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const assistant = (text: string): string => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -185,7 +200,7 @@ export function createPreviewChat(loops: PreviewChatLoops) {
     }
   }
 
-  const busy = (chat: FakeChat): Response | null =>
+  const busy = (chat: FakeChat): RouteRefusal | null =>
     chat.view.status === "withheld"
       ? refuse(409, "ChatWithheld", "this chat's output was withheld; start a new one")
       : chat.view.status === "running"
@@ -194,7 +209,7 @@ export function createPreviewChat(loops: PreviewChatLoops) {
           ? refuse(409, "HandbackInFlight", "an unblock & resume is running")
           : null;
 
-  const fixRefusal = (chat: FakeChat): Response | null => {
+  const fixRefusal = (chat: FakeChat): RouteRefusal | null => {
     const loop = loops.find(chat.view.loop);
     if (loop?.supervisor === "dead") return null;
     return loop?.supervisor === "alive"
@@ -207,11 +222,13 @@ export function createPreviewChat(loops: PreviewChatLoops) {
     return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   };
 
-  /** Answer a chat path, or null when the path is not one. */
-  return async function handle(request: Request, pathname: string): Promise<Response | null> {
-    if (pathname === "/api/chat") {
-      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-      const fields = await body(request);
+  const unknownChat = (): RouteRefusal => refuse(404, "UnknownChat", "no such chat: it ended, or the dashboard restarted");
+  const chatOf = (params: RouteParams): FakeChat | undefined => (params.id === undefined ? undefined : chats.get(params.id));
+
+  /** One typed handler per chat row: the compiler holds each body to its row's type. */
+  const rows: { readonly [Id in ChatRowId]: RouteHandler<Id, PreviewChatContext> } = {
+    "POST /api/chat": async ({ context }) => {
+      const fields = await body(context.request);
       const name = typeof fields.loop === "string" ? fields.loop : "";
       const loop = loops.find(name);
       if (loop === null) return refuse(404, "UnknownLoop", `no loop '${name}' in the roster`);
@@ -259,26 +276,29 @@ export function createPreviewChat(loops: PreviewChatLoops) {
         waiters: [],
         turns: 0,
       });
-      return json(started, 201);
-    }
-    const match = /^\/api\/chat\/([^/]+)(\/turn|\/events|\/mode|\/stop-and-fix|\/handback)?$/.exec(pathname);
-    if (match === null) return null;
-    const chat = chats.get(decodeURIComponent(match[1]!));
-    if (chat === undefined) return refuse(404, "UnknownChat", "no such chat: it ended, or the dashboard restarted");
-    const tail = match[2];
+      return { status: 201, body: started };
+    },
 
-    if (tail === undefined) {
-      if (request.method === "DELETE") {
-        chats.delete(chat.view.id);
-        chat.view.status = "closed";
-        chat.waiters.splice(0).forEach((wake) => wake());
-        return new Response(null, { status: 204 });
-      }
-      return json(viewOf(chat));
-    }
-    if (tail === "/events") {
-      const after = Number(new URL(request.url).searchParams.get("after") ?? "0");
-      if (chat.events.some((event) => event.seq > after)) return json(page(chat, after));
+    "GET /api/chat/<id>": ({ params }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      return { body: viewOf(chat) };
+    },
+
+    "DELETE /api/chat/<id>": ({ params }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      chats.delete(chat.view.id);
+      chat.view.status = "closed";
+      chat.waiters.splice(0).forEach((wake) => wake());
+      return { status: 204, body: null };
+    },
+
+    "GET /api/chat/<id>/events": async ({ params, search, context }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      const after = Number(search.get("after") ?? "0");
+      if (chat.events.some((event) => event.seq > after)) return { body: page(chat, after) };
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, POLL_MS);
         const wake = (): void => {
@@ -286,51 +306,67 @@ export function createPreviewChat(loops: PreviewChatLoops) {
           resolve();
         };
         chat.waiters.push(wake);
-        request.signal.addEventListener("abort", wake, { once: true });
+        context.request.signal.addEventListener("abort", wake, { once: true });
       });
-      return json(page(chat, after));
-    }
-    if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-    const fields = await body(request);
+      return { body: page(chat, after) };
+    },
 
-    if (tail === "/turn") {
+    "POST /api/chat/<id>/turn": async ({ params, context }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      const fields = await body(context.request);
       const text = typeof fields.text === "string" ? fields.text.trim() : "";
       if (text === "") return refuse(400, "InvalidRequest", "'text' is required: there is nothing to say to the agent");
       const refused = busy(chat) ?? (chat.view.mode === "fix" ? fixRefusal(chat) : null);
       if (refused !== null) return refused;
       void turn(chat, text);
-      return new Response(null, { status: 202 });
-    }
-    if (tail === "/mode") {
+      return { status: 202, body: null };
+    },
+
+    "POST /api/chat/<id>/mode": async ({ params, context }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      const fields = await body(context.request);
       if (fields.mode === "ask") {
         setMode(chat, "ask", "the operator went back to Ask");
-        return json(viewOf(chat));
+        return { body: viewOf(chat) };
       }
       if (fields.mode !== "fix") return refuse(400, "InvalidRequest", "'mode' must be one of ask, fix");
       if (fields.confirm !== true) return refuse(400, "ConfirmationRequired", 'Fix runs the agent under the loop\'s executor rails: send it with "confirm": true');
       const refused = busy(chat) ?? fixRefusal(chat);
       if (refused !== null) return refused;
       setMode(chat, "fix", "the loop's supervisor is not running");
-      return json(viewOf(chat));
-    }
-    if (tail === "/stop-and-fix") {
+      return { body: viewOf(chat) };
+    },
+
+    "POST /api/chat/<id>/stop-and-fix": async ({ params, context }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      const fields = await body(context.request);
       if (fields.confirm !== true) return refuse(400, "ConfirmationRequired", 'stop & fix stops the loop: send it with "confirm": true');
-      return json(await stopAndFix(chat));
-    }
-    // `/handback`
-    const refused = busy(chat);
-    if (refused !== null) return refused;
-    if (fields.draft === true) {
-      handback(chat, "draft", "asked", "asked the agent for an operator-decision summary");
-      await sleep(THINK_MS);
-      emit(chat, "agent", assistant(DRAFT));
-      emit(chat, "turn-end", "");
-      handback(chat, "draft", "done", DRAFT);
-      return json({ draft: DRAFT });
-    }
-    const summary = typeof fields.summary === "string" ? fields.summary.trim() : "";
-    if (summary === "") return refuse(400, "InvalidRequest", "'summary' is required");
-    if (fields.confirm !== true) return refuse(400, "ConfirmationRequired", 'unblock & resume starts the loop: send it with "confirm": true');
-    return json(await confirm(chat, summary));
+      return { body: await stopAndFix(chat) };
+    },
+
+    "POST /api/chat/<id>/handback": async ({ params, context }) => {
+      const chat = chatOf(params);
+      if (chat === undefined) return unknownChat();
+      const fields = await body(context.request);
+      const refused = busy(chat);
+      if (refused !== null) return refused;
+      if (fields.draft === true) {
+        handback(chat, "draft", "asked", "asked the agent for an operator-decision summary");
+        await sleep(THINK_MS);
+        emit(chat, "agent", assistant(DRAFT));
+        emit(chat, "turn-end", "");
+        handback(chat, "draft", "done", DRAFT);
+        return { body: { draft: DRAFT } };
+      }
+      const summary = typeof fields.summary === "string" ? fields.summary.trim() : "";
+      if (summary === "") return refuse(400, "InvalidRequest", "'summary' is required");
+      if (fields.confirm !== true) return refuse(400, "ConfirmationRequired", 'unblock & resume starts the loop: send it with "confirm": true');
+      return { body: await confirm(chat, summary) };
+    },
   };
+
+  return { rows };
 }

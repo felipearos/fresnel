@@ -22,6 +22,7 @@ import {
   PHASES,
   type ConnectorConfigEdit,
   type EvalAxis,
+  type HostSettingsRequest,
   type Phase,
   type ProjectEdit,
   type RelayedCommandKind,
@@ -887,6 +888,19 @@ export function parseEvalProposalOpenPr(raw: unknown): { proposal: string } {
   if (proposal === null) throw invalid("'proposal' is required: the improver proposal's id");
   if (!EVAL_PROPOSAL_ID_SHAPE.test(proposal)) throw invalid(`'proposal' must be an improver proposal's id; got '${proposal}'`);
   return { proposal };
+}
+
+/**
+ * The host's settings write (`POST /api/host-settings`): the time zone, or
+ * null for Automatic. Kept here, not in its route module, so the design
+ * preview parses it as production does without importing a route.
+ */
+export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
+  if (!isObject(body)) throw invalid("the request body must be a JSON object");
+  if (!("timeZone" in body)) throw invalid("'timeZone' is required: an IANA zone, or null for Automatic");
+  const timeZone = body.timeZone;
+  if (timeZone !== null && typeof timeZone !== "string") throw invalid("'timeZone' must be a string or null");
+  return { timeZone };
 }
 
 /** Throw the 400 the local route would answer `body` with; return when it is well-formed. */

@@ -11,19 +11,10 @@
  * is a 500.
  */
 import type { Env, HostSettingsRequest, HostSettingsView } from "./contracts";
-import { ControlRouteError, invalid, json, readBody } from "./command-requests";
+import { ControlRouteError, invalid, json, parseHostSettingsRequest, readBody } from "./command-requests";
 import { HostSettingsError, readHostSettings, writeHostSettings } from "./host-settings";
 
 export const HOST_SETTINGS_PATH = "/api/host-settings";
-
-export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("the request body must be a JSON object");
-  const fields = body as Record<string, unknown>;
-  if (!("timeZone" in fields)) throw invalid("'timeZone' is required: an IANA zone, or null for Automatic");
-  const timeZone = fields.timeZone;
-  if (timeZone !== null && typeof timeZone !== "string") throw invalid("'timeZone' must be a string or null");
-  return { timeZone };
-}
 
 /** The response for the host-settings path, or null when the path is not its own. */
 export async function handleHostSettingsRoute(

@@ -4,8 +4,8 @@
  *
  * The preview is the shell over canned loops, and it drifts from production
  * the moment a route is added to one and not the other. These tests pin it to
- * `ROUTE_TABLE`: every GET row is either answered by the preview or listed as
- * deliberately left out, and the command routes judge malformed bodies with
+ * `ROUTE_TABLE`: every row has the preview's decision, each GET row answers
+ * as its decision says, and the command routes judge malformed bodies with
  * the same parsers production uses. Nothing here spawns or listens.
  */
 import { describe, expect, it } from "vitest";
@@ -13,7 +13,9 @@ import type { Shell } from "./build";
 import { COMMAND_PARSERS, ControlRouteError, parseJsonBody } from "./command-requests";
 import type { ControlsView, Dashboard, ProjectsHealthView, ProjectsView } from "./contracts";
 import { createPreviewRouter } from "./preview";
-import { ROUTE_TABLE, type RouteRow } from "./route-table";
+import { decisionKind, type NotPreviewed } from "./preview-decisions";
+import { ROUTE_TABLE, routeIdOf, type RouteId, type RouteRow } from "./route-table";
+import { isLineupPath } from "./server";
 
 const SHELL: Shell = {
   html: "<html><body>shell</body></html>",
@@ -46,103 +48,43 @@ const scopeOf = (path: string): RouteRow["scope"] => GET_ROWS.find((row) => row.
 
 const get = (path: string, init?: RequestInit): Promise<Response> => router(new Request(urlFor(path, scopeOf(path)), init));
 
-/** Paths the router hands to the lineup editor (`isLineupPath` in server.ts). */
-const LINEUP_ROWS = new Set(["/api/lineup", "/api/lineup/catalog", "/api/lineup/updates", "/api/roots"]);
+/** Each GET row with its decision, walked off the registry and the router: no row is listed here by hand. */
+const DECIDED = GET_ROWS.map((row) => ({ row, path: row.path, kind: decisionKind(router.decisions[routeIdOf(row)]) }));
 
-/** Every GET row the preview answers. */
-const PREVIEWED = [
-  "/api/loops",
-  "/api/dashboard",
-  "/api/ownership",
-  "/api/frontier",
-  "/api/controls",
-  "/api/loops/<loop>",
-  "/api/loops/<loop>/control",
-  "/api/loops/<loop>/checkout",
-  "/api/loops/<loop>/history",
-  "/api/loops/<loop>/notifications",
-  "/api/loops/<loop>/output",
-  // The change stream, over the same composed snapshot; the canned commands nudge it.
-  "/api/stream",
-  "/api/notifications",
-  "/api/usage",
-  "/api/setup",
-  "/api/lineup",
-  "/api/roots",
-  "/api/lineup/catalog",
-  // Read for real off the harness's models.json; its answer writes nothing in the preview.
-  "/api/lineup/updates",
-  // The chat module owns both; a real chat is created for the first, and the
-  // second is reached with an unknown id because a live chat's events long-poll.
-  "/api/chat/<id>",
-  "/api/chat/<id>/events",
-  "/api/projects",
-  "/api/projects/health",
-  // Held in memory, so the time-zone setting can be tried without writing the real config home.
-  "/api/host-settings",
-  // Held in memory, so the Sleep project toggle can be tried without a CLI.
-  "/api/sleep",
-];
+/** The concrete URL of a row; a placeholder other than `<loop>` is an id nothing in the preview holds. */
+const urlOfRow = (row: RouteRow): string => urlFor(row.path.replace("<id>", "nope"), row.scope);
 
-/** The GET rows the preview deliberately leaves to the real server or the hosted function. */
-const NOT_PREVIEWED: Record<string, string> = {
-  "/api/agents": "the agent roster is the real server's; the preview has no Add agent flow",
-  "/api/agents/guide": "part of the Add agent flow, local server only",
-  "/api/agents/preflight": "part of the Add agent flow, local server only",
-  "/api/agents/progress": "part of the Add agent flow, local server only",
-  "/api/agents/verifier": "the verifier role's config is read from a real checkout",
-  "/api/jav": "the jav editor reads a real project's config",
-  "/api/claude-accounts": "the host's Claude accounts are read off the real machine",
-  "/api/settings": "the Settings overview reads a real checkout's config and worktrees",
-  "/api/settings/prompts": "the Prompts section reads a real checkout's fragments and renders its prompts",
-  "/api/sentinel": "the Sentinel panel reads a real checkout's config and the sentinel's issue store",
-  "/api/reviewer": "the Reviewer panel reads a real checkout's config and the reviewer's pull store",
-  "/api/evals": "the Evals tab reads a real checkout's experiment logs",
-  "/api/evals/patch": "a trial's patch is read off the real host, or from a relayed snapshot on the hosted page",
-  "/api/evals/patches": "the relayed trials' patches are a real checkout's, read for the hosted page",
-  "/api/evals/set": "the Test set is a real checkout's committed case files",
-  "/api/evals/suggestions": "the suggestions are a real checkout's merged PRs, read through gh and the tracker",
-  "/api/evals/inbox": "the recommended-runs inbox is a real checkout's experiment logs",
-  "/api/evals/proposals": "the improver's proposals are a real checkout's experiment logs",
-  "/api/evals/set/case": "a case's notes are graded-only and read off the real host, local server only",
-  "/api/agents/sentinel": "the sentinel role's config is read from a real checkout",
-  "/api/agents/reviewer": "the reviewer role's config is read from a real checkout",
-  "/api/settings/gates/run": "a gate run executes on the real host, local server only",
-  "/api/settings/suggestions": "the suggestions read a real checkout's package.json and the repository's checks",
-  "/api/settings/worktrees/check": "a folder is judged against the real host's registry and disk",
-  "/api/bridge": "remote-only: the hosted function's bridge status",
-  "/api/versions": "remote-only: the hosted function's version-wait for the remote page",
-  "/api/intake": "the intake view is the hosted dashboard's",
-  "/api/intake/metrics": "remote-only: the hosted intake metrics",
-  "/api/intake/session": "remote-only: the hosted intake login session",
-  "/api/setup/defaults": "only under RALPH_PREVIEW_SETUP=1, when the project shows as not set up",
-  "/api/labels": "reads the tracker's real labels",
-  "/api/pull": "reads one real PR through gh",
-  "/api/pull/diff": "reads one real PR's patch through gh",
-  "/api/ticket": "reads one real ticket through the project's tracker",
-  "/api/connectors": "reads this host's real credentials and sign-ins",
-  "/api/commands/<id>": "remote-only: a relayed command's status lives on the hosted function",
-  "/api/github/repos": "lists real GitHub repositories through gh",
-  "/api/projects/sources": "scans the real host's folders for git checkouts",
-  "/api/automations": "the automations and their runs are the real host's, read through automations.ts",
-};
+/*
+ * The GET rows a plain read can pin: answered (canned or composed), and
+ * neither a stream (an `output` or `stream` row answers an event stream that
+ * runs until the client goes away) nor a row keyed by an `<id>` (a chat's,
+ * which needs a live chat the preview opened first). The cases below cover
+ * those one by one.
+ */
+const plain = DECIDED.filter(
+  ({ row, kind }) => kind !== "not-previewed" && row.kind !== "stream" && row.kind !== "output" && !row.path.includes("<id>"),
+).map(({ path }) => path);
+
+const notPreviewedRows = DECIDED.filter(({ kind }) => kind === "not-previewed");
+/** The not-previewed rows the router hands to the lineup editor before it dispatches. */
+const lineupRows = notPreviewedRows.filter(({ path }) => isLineupPath(path)).map(({ path }) => path);
+/** Every other not-previewed row: the fall-through 404. */
+const fallThroughRows = notPreviewedRows.filter(({ path }) => !isLineupPath(path)).map(({ row }) => row);
 
 describe("the preview covers the route table", () => {
-  it("lists every GET row exactly once, in PREVIEWED or NOT_PREVIEWED", () => {
-    const table = new Set(GET_ROWS.map((row) => row.path));
-    const listed = [...PREVIEWED, ...Object.keys(NOT_PREVIEWED)];
-    for (const path of table) {
-      expect(listed, `GET ${path} is in ROUTE_TABLE but in neither list: decide whether the preview serves it`).toContain(path);
-    }
-    for (const path of listed) {
-      expect(table.has(path), `${path} is listed but is not a GET row of ROUTE_TABLE: drop the stale entry`).toBe(true);
-    }
-    const overlap = PREVIEWED.filter((path) => path in NOT_PREVIEWED);
-    expect(overlap, "a row is both previewed and not previewed").toEqual([]);
-    expect(new Set(PREVIEWED).size, "PREVIEWED lists a row twice").toBe(PREVIEWED.length);
+  it("decides every row of the route table, and only those", () => {
+    const ids = new Set(ROUTE_TABLE.map(routeIdOf));
+    const decided = Object.keys(router.decisions);
+    for (const id of ids) expect(decided, `${id} is in ROUTE_TABLE but the preview has no decision for it`).toContain(id);
+    for (const id of decided) expect(ids.has(id as RouteId), `${id} is decided but is not a row of ROUTE_TABLE`).toBe(true);
   });
 
-  const plain = PREVIEWED.filter((path) => !LINEUP_ROWS.has(path) && !path.startsWith("/api/chat/") && !path.endsWith("/output") && path !== "/api/stream");
+  it("gives every not-previewed row a reason", () => {
+    for (const [id, decision] of Object.entries(router.decisions)) {
+      if (decisionKind(decision) !== "not-previewed") continue;
+      expect((decision as NotPreviewed).notPreviewed.trim(), `${id} is not previewed without a reason`).not.toBe("");
+    }
+  });
 
   it.each(plain)("answers GET %s", async (path) => {
     const response = await get(path);
@@ -150,7 +92,7 @@ describe("the preview covers the route table", () => {
     expect(await response.json()).not.toEqual({ error: "not found" });
   });
 
-  it.each([...LINEUP_ROWS])("hands GET %s to the lineup editor, unscoped", async (path) => {
+  it.each(lineupRows)("hands GET %s to the lineup editor, unscoped", async (path) => {
     const response = await get(path);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ fake: "lineup" });
@@ -258,8 +200,15 @@ describe("the preview covers the route table", () => {
     expect(await response.json()).toMatchObject({ error: "UnknownChat" });
   });
 
-  it.each(Object.keys(NOT_PREVIEWED))("leaves GET %s to the fall-through 404", async (path) => {
-    const response = await router(new Request(urlFor(path.replace("<id>", "nope"), scopeOf(path))));
+  it.each(fallThroughRows.map((row) => [row.path, row] as const))("leaves GET %s to the fall-through 404", async (_path, row) => {
+    const response = await router(new Request(urlOfRow(row)));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "not found" });
+  });
+
+  it("answers a malformed escape in a path segment with the 404, not a crashed request", async () => {
+    // The registry's decoder throws on it; the preview always answered the fall-through 404.
+    const response = await router(new Request(`${BASE}/api/p/preview/commands/%E0`));
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "not found" });
   });
@@ -275,6 +224,39 @@ describe("the preview covers the route table", () => {
     const response = await setup(new Request(urlFor("/api/setup/defaults", "project")));
     expect(response.status).toBe(200);
     expect(await response.json()).toHaveProperty("config");
+  });
+});
+
+describe("the preview's composed writes", () => {
+  const send = (path: string, body: unknown): Promise<Response> =>
+    router(new Request(`${BASE}/api/p/preview${path}`, { method: "POST", body: JSON.stringify(body) }));
+
+  it("round-trips the project's sleep through the composed server", async () => {
+    try {
+      const slept = await send("/sleep", { asleep: true, why: "trying the toggle" });
+      expect(slept.status).toBe(200);
+      expect(await slept.json()).toMatchObject({ asleep: true, why: "trying the toggle" });
+      const read = await router(new Request(`${BASE}/api/p/preview/sleep`));
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject({ asleep: true });
+    } finally {
+      // Other cases read the project awake, so the sleep does not outlive this one.
+      const woken = await send("/sleep", { asleep: false });
+      expect(woken.status).toBe(200);
+      expect(await woken.json()).toMatchObject({ asleep: false });
+    }
+  });
+
+  it("files a learning after a beat, answering a made-up issue", async () => {
+    const started = Date.now();
+    const response = await send("/learnings/file", { slug: "prod-ledger-ahead-of-main", scope: "project" });
+    // A floor: the canned filer waits so the pending state shows, and a loaded host only adds to it.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(500);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { slug: string; url: string | null; problem: string | null };
+    expect(body.slug).toBe("prod-ledger-ahead-of-main");
+    expect(body.url).toMatch(/\/issues\/\d+$/);
+    expect(body.problem).toBeNull();
   });
 });
 
