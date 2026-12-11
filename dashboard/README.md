@@ -24,7 +24,7 @@ status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts 
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
 …`, `project-config --json`, `usage/usage.py --json --no-record`, `timeline.ts
 --json`, `runners/runner-failure.ts status --json`, `frontier/next-tasks.ts --dry-run
---json`, `verifier/following.ts --json`, `sentinel/issues.ts --json`, and `git ls-tree` / `git cat-file
+--json`, `verifier/following.ts --json`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
 --batch` / `git show` / `git remote get-url origin` against the harness's
 `origin/main`. Jav reads `models/jav.ts --json`, and its page has one write, `jav.ts
 --save`, the only declared entry outside the read set; the intake page has two
