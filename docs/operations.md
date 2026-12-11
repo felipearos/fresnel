@@ -2452,6 +2452,17 @@ fence covers the iteration's own session; a delegated executor or an
 `loop/inspect.sh` stage runs with a cleared environment that carries no
 `RALPH_RUN_ID`, and is kept off the tracker by its rails instead.
 
+A claiming gate that finds this loop's own `<loop>-wip` on an open ticket (a
+restarted supervisor resuming its unfinished claim) re-leases it before
+reporting it: `frontier/next.ts --recover <n>` writes a lease for the new run
+under the claim lock, so the old run's lapsed lease does not read as an
+abandoned claim another loop may take (#275). When another loop already holds
+a live lease on the ticket, or it is closed or lost its label, the recovery
+refuses, the gate logs `frontier-gate: gave up claim #<n> — <why>` and goes on
+as if the label had not been there. A recovery run that fails or answers
+unreadably keeps the claim, as before. A gate run without `--claim` writes
+nothing and keeps every claim.
+
 `start.sh` is idempotent within a worktree and survives terminal closure. Its
 worktree-local lock (`.ralph/logs/supervisor.lock`), and a check that the pid in
 `.ralph/logs/supervisor.pid` is not a live supervisor of this worktree, prevent

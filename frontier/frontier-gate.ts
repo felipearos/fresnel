@@ -276,6 +276,72 @@ export function liveClaims(
 }
 
 /**
+ * What `next.ts --recover <n>` answered about one claim: re-leased, or given
+ * up with a reason. `null` is "could not tell" — the run failed or printed
+ * nothing readable.
+ */
+export type RecoverAnswer = { recovered: boolean; refusal: string | null } | null;
+export type RecoverClaim = (n: number) => Promise<RecoverAnswer>;
+
+/**
+ * The recover run's answer, from the last non-empty line of stdout (the
+ * launcher may write notes around it, as `parsePick` explains). Anything but
+ * a boolean `recovered` is unreadable.
+ */
+export function parseRecovery(stdout: string): RecoverAnswer {
+  const line = stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .at(-1);
+  if (line === undefined) return null;
+  try {
+    const parsed = JSON.parse(line) as { recovered?: unknown; refusal?: unknown } | null;
+    if (typeof parsed !== "object" || parsed === null || typeof parsed.recovered !== "boolean") return null;
+    return { recovered: parsed.recovered, refusal: typeof parsed.refusal === "string" ? parsed.refusal : null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * This loop's claims, each re-leased before the gate resumes it (#275). A
+ * restarted supervisor finds its claim by label alone, and no lease names the
+ * new run, so once the old run's lease lapses another loop reads the ticket as
+ * abandoned and builds it too. Only a definite refusal drops a claim: another
+ * loop holds it now, or it is closed or unlabelled, so resuming it would build
+ * somebody else's ticket. An unknown answer (null, or a throw) keeps the claim
+ * — the behaviour before #275 — since a gate that dropped claims it could not
+ * check would walk onto new work and strand its own (house rule 1). Without
+ * `recover` (a hand-run gate, which must never write) every claim is kept.
+ *
+ * One at a time: each run takes the claim lock, and parallel runs would only
+ * queue on it or come back busy.
+ */
+export async function recoverableClaims(
+  claims: ClaimedIssue[],
+  recover?: RecoverClaim,
+  log: (line: string) => void = (line) => console.error(line),
+): Promise<ClaimedIssue[]> {
+  if (recover === undefined) return claims;
+  const kept: ClaimedIssue[] = [];
+  for (const claim of claims) {
+    let answer: RecoverAnswer;
+    try {
+      answer = await recover(claim.number);
+    } catch {
+      answer = null;
+    }
+    if (answer !== null && !answer.recovered) {
+      log(`frontier-gate: gave up claim #${claim.number} — ${answer.refusal ?? "recovery refused"}`);
+      continue;
+    }
+    kept.push(claim);
+  }
+  return kept;
+}
+
+/**
  * Does a pull request carry `name` (case-insensitive)? Read as defensively as
  * `adoptedBy`: an absent, non-array or malformed `labels` means "not labelled"
  * and never throws, since this too sits on the supervisor's gate path.
@@ -666,6 +732,15 @@ function run(command: string, args: string[]): Promise<Ran> {
       resolve({ ok: error === null, stdout });
     });
   });
+}
+
+/**
+ * Re-lease claim `n` for this run under the claim lock (#275). A failed run is
+ * `null` whatever it printed: its answer, if any, cannot be trusted.
+ */
+async function recoverClaim(n: number): Promise<RecoverAnswer> {
+  const { ok, stdout } = await run("bun", [join(RALPH_HOME, "frontier", "next.ts"), "--recover", String(n)]);
+  return ok ? parseRecovery(stdout) : null;
 }
 
 /**
@@ -1179,7 +1254,10 @@ export async function probe(role: Role = intakeRole(currentLoopName())): Promise
  * verdict (and caveat) and leaves the claim to the session. A shepherd, an
  * own-claim, a local-recovery, a closure or a census verdict is never claimed.
  */
-async function probeForClaim(role: Role): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
+async function probeForClaim(
+  role: Role,
+  options: { recover?: RecoverClaim } = {},
+): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
   const plain = (verdict: Verdict) => ({ verdict, claim: null });
   const loop = currentLoopName();
   // Not asked at all for a role that opens no pull request: the API call would
@@ -1206,7 +1284,10 @@ async function probeForClaim(role: Role): Promise<{ verdict: Verdict; claim: Cla
   // `decide` handles it there.
   // Claims whose pull request another loop adopted (#424) are not this loop's
   // work: only live ones short-circuit, the rest fall through to the frontier.
-  const claims = liveClaims(await probeOpenClaims(loop), prs, loop) ?? null;
+  // A claiming gate re-leases each one first (#275); a refused one is dropped,
+  // and with none left the gate goes on as if the label had not been there.
+  const live = liveClaims(await probeOpenClaims(loop), prs, loop) ?? null;
+  const claims = live !== null && live.length > 0 ? await recoverableClaims(live, options.recover) : live;
   if (claims !== null && claims.length > 0) return plain(decide({ prs, pick: null, claims }, loop, role));
 
   // A power cut can leave the only copy of work in this checkout, before a
@@ -1510,10 +1591,12 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
 
   // Only the supervisor passes it: a hand-run gate is a check and must never claim.
   const claiming = argv.includes("--claim");
+  // Recovering an own claim writes a lease, so it rides on `--claim` too (#275).
+  const probeOptions = claiming ? { recover: recoverClaim } : {};
 
   if (argv.includes("--once")) {
     await beforePoll(hooks);
-    const probed = await probeForClaim(intakeRole(currentLoopName()));
+    const probed = await probeForClaim(intakeRole(currentLoopName()), probeOptions);
     let verdict = claiming && probed.claim !== null ? await claimFrontier(probed.claim) : probed.verdict;
     // A claim run that could not answer (the claim lock busy, a throttle, bad
     // output) is not "nothing to do": `--once`'s exit 1 stops an ungated run as
@@ -1545,7 +1628,7 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
     // any claim: a held subject must not be claimed, which is why the claim
     // waits for a "report" rather than riding on every poll.
     const held = readHeld(gateVerdictPath(process.env, root));
-    const { verdict: probed, claim } = await probeForClaim(role);
+    const { verdict: probed, claim } = await probeForClaim(role, probeOptions);
     const now = new Date();
     let decision = holdDecision(probed, held, now, holdBudget);
     let polled = probed;

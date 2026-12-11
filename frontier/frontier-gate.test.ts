@@ -51,6 +51,8 @@ import {
   parseInterval,
   parsePick,
   parsePlanFences,
+  parseRecovery,
+  recoverableClaims,
   secretRereadDue,
   secretRereadPoll,
   secretRereadLine,
@@ -272,6 +274,55 @@ describe('decide with an adopted claim (#424)', () => {
     expect(liveClaims(null, [adopted('ralph/628-x')], 'ralph')).toBeNull();
     expect(liveClaims(undefined, [adopted('ralph/628-x')], 'ralph')).toBeUndefined();
     expect(liveClaims([{ number: 628 }], null, 'ralph')).toEqual([{ number: 628 }]);
+  });
+});
+
+describe('recoverableClaims (#275)', () => {
+  const claims = [{ number: 11 }, { number: 12 }, { number: 13 }, { number: 14 }];
+
+  it('keeps every claim when no recover function is given', async () => {
+    expect(await recoverableClaims(claims)).toEqual(claims);
+  });
+
+  it('keeps recovered and unknown claims, drops refused ones, in order', async () => {
+    const lines: string[] = [];
+    const kept = await recoverableClaims(
+      claims,
+      async (n) => {
+        if (n === 11) return { recovered: true, refusal: null };
+        if (n === 12) return { recovered: false, refusal: 'ralph2 holds a live lease' };
+        if (n === 13) return null;
+        throw new Error('spawn failed');
+      },
+      (line) => lines.push(line),
+    );
+    expect(kept).toEqual([{ number: 11 }, { number: 13 }, { number: 14 }]);
+    expect(lines).toEqual(['frontier-gate: gave up claim #12 — ralph2 holds a live lease']);
+  });
+
+  it('drops every claim when every recovery is refused', async () => {
+    const kept = await recoverableClaims(claims, async () => ({ recovered: false, refusal: 'closed' }), () => {});
+    expect(kept).toEqual([]);
+  });
+});
+
+describe('parseRecovery', () => {
+  it('reads the last JSON line', () => {
+    expect(parseRecovery('note\n{"number":5,"label":"ralph-wip","recovered":true,"refusal":null}\n')).toEqual({
+      recovered: true,
+      refusal: null,
+    });
+    expect(parseRecovery('{"number":5,"label":"ralph-wip","recovered":false,"refusal":"gone"}')).toEqual({
+      recovered: false,
+      refusal: 'gone',
+    });
+  });
+
+  it('is null for empty, malformed or shapeless output', () => {
+    expect(parseRecovery('')).toBeNull();
+    expect(parseRecovery('not json')).toBeNull();
+    expect(parseRecovery('{"number":5}')).toBeNull();
+    expect(parseRecovery('null')).toBeNull();
   });
 });
 
@@ -1064,6 +1115,8 @@ writeFake('bun', [
   'printf \'%s\\n\' "bun $*" >> "$FAKE_ARGV_FILE"',
   // The park sweep (#775) answers for itself, so a test can fail it alone.
   'case "$*" in *"park-probe.ts sweep"*) printf \'%s\\n\' "park-probe: swept"; exit ${FAKE_SWEEP_STATUS:-0};; esac',
+  // `--recover` (#275) answers for itself: a claiming gate re-leases its own claim before resuming it.
+  'case "$*" in *"frontier/next.ts --recover"*) ok=\'{"recovered":true,"refusal":null}\'; printf \'%s\\n\' "${FAKE_RECOVER_JSON:-$ok}"; exit ${FAKE_RECOVER_STATUS:-0};; esac',
   // A frontier call without `--dry-run` is the gate's claim: it answers on its own when a test supplies one.
   'case "$*" in *"frontier/next.ts"*) case "$*" in *--dry-run*) ;; *) printf \'%s\\n\' "${FAKE_CLAIM_JSON:-$FAKE_FRONTIER_JSON}"; exit ${FAKE_CLAIM_STATUS:-0};; esac;; esac',
   'printf \'%s\\n\' "$FAKE_FRONTIER_JSON"',
@@ -1103,6 +1156,7 @@ afterAll(() => rmSync(fakeBinDir, { recursive: true, force: true }));
 interface GateRun {
   status: number;
   stdout: string;
+  stderr: string;
   argv: string[];
 }
 
@@ -1131,6 +1185,7 @@ const runGate = (args: string[], over: Record<string, string> = {}): GateRun => 
   return {
     status: result.status ?? -1,
     stdout: result.stdout,
+    stderr: result.stderr,
     argv: readFileSync(argvFile, 'utf8').split('\n').filter(Boolean),
   };
 };
@@ -1828,6 +1883,7 @@ describe('the gate as a process, claiming for the supervisor (--claim)', () => {
   const OFFERS_601 = JSON.stringify(pick({ ticket: 601, title: 'Do the thing' }));
   const frontierCalls = (run: GateRun): string[] => run.argv.filter((line) => line.includes('frontier/next.ts'));
   const claimCalls = (run: GateRun): string[] => frontierCalls(run).filter((line) => !line.includes('--dry-run'));
+  const recoverCalls = (run: GateRun): string[] => frontierCalls(run).filter((line) => line.includes('--recover'));
   const excludesOf = (line: string): string[] => line.match(/--exclude \d+/g) ?? [];
 
   it('a hand-run --once claims nothing, even with a ticket on the frontier', () => {
@@ -1955,7 +2011,34 @@ describe('the gate as a process, claiming for the supervisor (--claim)', () => {
     });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain("issue #601 carries this loop's unfinished claim");
-    expect(frontierCalls(run)).toEqual([]);
+    expect(frontierCalls(run).filter((line) => !line.includes('--recover'))).toEqual([]);
+    expect(recoverCalls(run)).toHaveLength(1);
+    expect(recoverCalls(run)[0]).toContain('--recover 601');
+  });
+
+  it('re-leases nothing and keeps the claim when the recovery cannot answer (#275)', () => {
+    const run = runGate(['--once', '--claim'], {
+      FAKE_CLAIMS_JSON: '[{"number":601}]',
+      FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 602, title: 'The next one' })),
+      FAKE_RECOVER_JSON: 'not json',
+      FAKE_RECOVER_STATUS: '1',
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("issue #601 carries this loop's unfinished claim");
+    expect(claimCalls(run).filter((line) => !line.includes('--recover'))).toEqual([]);
+  });
+
+  it('gives up a claim another loop now holds and goes on to the frontier (#275)', () => {
+    const run = runGate(['--once', '--claim'], {
+      FAKE_CLAIMS_JSON: '[{"number":601}]',
+      FAKE_FRONTIER_JSON: JSON.stringify(pick({ ticket: 602, title: 'The next one' })),
+      FAKE_CLAIM_JSON: JSON.stringify(pick({ ticket: 602, title: 'The next one', claimed: true })),
+      FAKE_RECOVER_JSON: JSON.stringify({ number: 601, label: 'ralph-wip', recovered: false, refusal: 'lease active for issue #601' }),
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain('issue #601');
+    expect(run.stdout).toContain('frontier ticket #602');
+    expect(run.stderr).toContain('gave up claim #601');
   });
 
   it('never claims a closure pick', () => {
