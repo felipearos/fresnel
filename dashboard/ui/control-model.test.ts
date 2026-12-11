@@ -331,6 +331,12 @@ describe("controlsReducer", () => {
     expect(run(sending, { type: "failed", error })).toMatchObject({ last: { failed: error }, pending: null, queued: false });
   });
 
+  it("ends a cancelled send with nothing shown, keeping the answer before it (#336)", () => {
+    const before = result("resume");
+    const sending = run(initialControls({ last: before, lastBody: { scope: "iteration" } }), { type: "send", action: "pause", body: { scope: "phase" } }, { type: "queued" });
+    expect(run(sending, { type: "cancelled" })).toMatchObject({ last: before, lastBody: { scope: "iteration" }, pending: null, queued: false });
+  });
+
   it("dismisses the last answer", () => {
     expect(run(initialControls({ last: result("pause") }), { type: "dismiss" }).last).toBeNull();
   });

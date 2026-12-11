@@ -238,6 +238,8 @@ export type ControlsEvent =
   | { type: "send"; action: Action; body: Record<string, unknown> }
   | { type: "answer"; answer: Answer }
   | { type: "failed"; error: CommandError }
+  // The operator cancelled the send: nothing to show, so the last answer stays (#336).
+  | { type: "cancelled" }
   | { type: "queued" }
   | { type: "checkout-read"; report: CheckoutReport }
   | { type: "checkout-failed"; message: string }
@@ -296,6 +298,10 @@ export function controlsReducer(state: ControlsState, event: ControlsEvent): Con
       return { ...state, last: event.answer, lastBody: state.pending?.body ?? null, pending: null, queued: false };
     case "failed":
       return { ...state, last: { failed: event.error }, lastBody: state.pending?.body ?? null, pending: null, queued: false };
+    case "cancelled":
+      // A cancel is the operator's own doing, not a failure: the send ends and
+      // what was on screen before it stays.
+      return { ...state, pending: null, queued: false };
     case "queued":
       return { ...state, queued: true };
     case "checkout-read":

@@ -77,8 +77,9 @@ import type {
 import { api } from "./api";
 import { AgentGuide } from "./agent-guide";
 import { CommandNotice, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
-import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError } from "./command-model";
+import { decodeAnswer, EMPTY_ANSWER, noticeText, type CommandError, type Result } from "./command-model";
 import { requestFor } from "./control-model";
+import { readAnswer, settleResult, settleWrite, type Settled } from "./form-draft-session";
 import { InAppLink } from "./in-app-link";
 import { pagePath } from "./project-model";
 import { RELAY_QUEUED } from "./remote-model";
@@ -163,8 +164,14 @@ export function Answer({ notice }: { notice: Said }) {
   );
 }
 
-/** A failure worth showing; a cancelled send was given up on and says nothing. */
-export const shown = (error: CommandError): Said | null => (error.kind === "Aborted" ? null : { failure: error });
+/**
+ * What a settled write shows (#336): a cancel nothing, a refusal or an empty
+ * answer the failure, drawn the same way, and an answer what `paint` makes of it.
+ */
+export function saidOf<T>(settled: Settled<T>, paint: (answer: T) => Said | null): Said | null {
+  if (settled === null) return null;
+  return settled.ok ? paint(settled.answer) : { failure: settled.error };
+}
 
 /** A two-step destructive button: the first click arms it, the second sends. */
 export function Confirming({
@@ -741,11 +748,11 @@ function AddAgentFlow({
     // The final read is the run's own: the polls still out are dropped.
     const answered = ++run.current;
     setBusy(false);
-    if (!result.ok || result.value === null || result.value.outcome === "refused") {
+    const settled = settleWrite(result, readAnswer<AddAgentResult>, onChanged);
+    if (settled === null || !settled.ok || settled.answer.outcome === "refused") {
       // Nothing was created: back to the form, with the reason.
       setProgress(null);
-      setNotice(!result.ok ? shown(result.error) : result.value === null ? null : addNotice(result.value));
-      onChanged();
+      setNotice(saidOf(settled, addNotice));
       return;
     }
     const final = await readProgress(name);
@@ -753,8 +760,7 @@ function AddAgentFlow({
     // An unreadable final record keeps the last one polled rather than losing the checklist.
     const steps = final?.steps ?? polled;
     setProgress(steps);
-    setSetup(result.value.setup);
-    onChanged();
+    setSetup(settled.answer.setup);
     // Every step done: straight on to the roster PR. A step that failed stays
     // up here, with its fix beside it.
     if (steps === null || !createNeedsHand(steps)) go("merge");
@@ -768,27 +774,33 @@ function AddAgentFlow({
     setBusy(true);
     setNotice(null);
     if (key === "setup") {
-      const result = await rerunning.send<RerunSetupResult>({ name });
-      if (!result.ok) setNotice(shown(result.error));
-      else if (result.value !== null) {
-        setSetup(result.value.setup);
-        if (result.value.outcome === "passed") fixed("setup", result.value.why);
-        else setNotice(rerunNotice(result.value));
-      }
+      const settled = settleResult(await rerunning.send<RerunSetupResult>({ name }), readAnswer<RerunSetupResult>);
+      setNotice(
+        saidOf(settled, (answer) => {
+          setSetup(answer.setup);
+          if (answer.outcome !== "passed") return rerunNotice(answer);
+          fixed("setup", answer.why);
+          return null;
+        }),
+      );
     } else if (key === "labels") {
-      const result = await relabelling.send<RetryLabelsResult>({ name });
-      if (!result.ok) setNotice(shown(result.error));
-      else if (result.value !== null) {
-        if (result.value.outcome === "created") fixed("labels", result.value.why);
-        else setNotice(retryLabelsNotice(result.value));
-      }
+      const settled = settleResult(await relabelling.send<RetryLabelsResult>({ name }), readAnswer<RetryLabelsResult>);
+      setNotice(
+        saidOf(settled, (answer) => {
+          if (answer.outcome !== "created") return retryLabelsNotice(answer);
+          fixed("labels", answer.why);
+          return null;
+        }),
+      );
     } else if (key === "pr") {
-      const result = await reopening.send<RetryRosterPrResult>({ name, role: retryRole });
-      if (!result.ok) setNotice(shown(result.error));
-      else if (result.value !== null) {
-        if (result.value.outcome === "opened") fixed("pr", result.value.pr?.url ?? result.value.why);
-        else setNotice(retryPrNotice(result.value));
-      }
+      const settled = settleResult(await reopening.send<RetryRosterPrResult>({ name, role: retryRole }), readAnswer<RetryRosterPrResult>);
+      setNotice(
+        saidOf(settled, (answer) => {
+          if (answer.outcome !== "opened") return retryPrNotice(answer);
+          fixed("pr", answer.pr?.url ?? answer.why);
+          return null;
+        }),
+      );
     }
     setBusy(false);
     onChanged();
@@ -799,9 +811,7 @@ function AddAgentFlow({
     setNotice(null);
     const result = await merging.send<MergeRosterPrResult>({ name, confirm: true });
     setBusy(false);
-    if (!result.ok) setNotice(shown(result.error));
-    else if (result.value !== null) setNotice(mergeNotice(result.value));
-    onChanged();
+    setNotice(saidOf(settleWrite(result, readAnswer<MergeRosterPrResult>, onChanged), mergeNotice));
   };
 
   const reopen = async () => {
@@ -809,9 +819,7 @@ function AddAgentFlow({
     setNotice(null);
     const result = await reopening.send<RetryRosterPrResult>({ name, role: retryRole });
     setBusy(false);
-    if (!result.ok) setNotice(shown(result.error));
-    else if (result.value !== null) setNotice(retryPrNotice(result.value));
-    onChanged();
+    setNotice(saidOf(settleWrite(result, readAnswer<RetryRosterPrResult>, onChanged), retryPrNotice));
   };
 
   const start = async () => {
@@ -820,16 +828,13 @@ function AddAgentFlow({
     // Relayed on the remote page: the module follows it, and `starting.queued` says so meanwhile.
     const result = await starting.send<StartResult>({ name });
     setBusy(false);
-    if (!result.ok) {
-      setNotice(shown(result.error));
-      return;
-    }
-    onChanged();
-    if (result.value?.outcome === "started") {
+    // The reads are refreshed whatever the answer: a refused start may still have changed what they show.
+    const settled = settleWrite(result, readAnswer<StartResult>, onChanged);
+    if (settled?.ok && settled.answer.outcome === "started") {
       onStarted(name);
       return;
     }
-    setNotice(result.value === null ? null : startNotice(result.value));
+    setNotice(saidOf(settled, startNotice));
   };
 
   const fixCommands: Partial<Record<AddStepKey, typeof rerunning>> = { setup: rerunning, labels: relabelling, pr: reopening };
@@ -1161,19 +1166,19 @@ function PendingAgentCard({
   // Create could not make every label: Start stays refused until a retry does.
   const labelsMissing = agent.readiness.some((item) => item.key === "labels" && item.state === "fail");
 
-  const run = async <T,>(send: () => Promise<{ ok: true; value: T | null } | { ok: false; error: CommandError }>, paint: (value: T) => Said | null) => {
+  const run = async <T,>(send: () => Promise<Result<unknown, CommandError>>, paint: (value: T) => Said | null): Promise<Settled<T>> => {
     setBusy(true);
     setNotice(null);
     const result = await send();
     setBusy(false);
-    setNotice(!result.ok ? shown(result.error) : result.value === null ? null : paint(result.value));
-    onChanged();
-    return result;
+    const settled = settleWrite(result, readAnswer<T>, onChanged);
+    setNotice(saidOf(settled, paint));
+    return settled;
   };
 
   const start = async () => {
-    const result = await run(() => starting.send<StartResult>({ name: agent.name }), startNotice);
-    if (result.ok && result.value?.outcome === "started") {
+    const settled = await run(() => starting.send<StartResult>({ name: agent.name }), startNotice);
+    if (settled?.ok && settled.answer.outcome === "started") {
       setNotice(null);
       onStarted(agent.name);
     }
@@ -1286,7 +1291,7 @@ function PendingAgentCard({
               onSelect={() =>
                 void run(
                   () => rerunning.send<RerunSetupResult>({ name: agent.name }),
-                  (value) => {
+                  (value: RerunSetupResult) => {
                     setSetup(value.setup);
                     return rerunNotice(value);
                   },
@@ -1515,13 +1520,10 @@ export function CreateAgentCheckout({ loop, onCreated }: { loop: string; onCreat
             setSetup(null);
             const result = await command.send<CreateCheckoutResult>({ name: loop });
             setBusy(false);
-            if (!result.ok) {
-              setNotice(shown(result.error));
-              return;
-            }
-            setNotice(result.value === null ? null : checkoutNotice(result.value));
-            setSetup(result.value?.setup ?? null);
-            onCreated();
+            // Refreshed whatever the answer: a checkout that failed part-way may still have made the worktree.
+            const settled = settleWrite(result, readAnswer<CreateCheckoutResult>, onCreated);
+            setNotice(saidOf(settled, checkoutNotice));
+            setSetup(settled?.ok ? settled.answer.setup : null);
           }}
         >
           <FolderPlus className="size-3.5" />
@@ -1560,12 +1562,14 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
     const [path, body] = requestFor(entry, "stop", { stopKind: "blocked", why: "stopped from the dashboard", confirm: true });
     const result = await stop.send<ControlResult>(body, {}, path);
     setBusy(false);
+    // An empty 2xx is no proof the stop was queued: it settles as a failure, never as "Stop sent".
     setNotice(
-      !result.ok
-        ? shown(result.error)
-        : { tone: "info", title: `Stop sent to ${loop}`, detail: "It stops at its next iteration boundary; these unlock once its supervisor exits." },
+      saidOf(settleWrite(result, readAnswer<ControlResult>, onDone), () => ({
+        tone: "info",
+        title: `Stop sent to ${loop}`,
+        detail: "It stops at its next iteration boundary; these unlock once its supervisor exits.",
+      })),
     );
-    onDone();
   };
 
   return (
@@ -1614,12 +1618,9 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
                 setNotice(null);
                 const result = await rerun.send<RerunSetupResult>({ name: loop });
                 setBusy(false);
-                if (!result.ok) setNotice(shown(result.error));
-                else if (result.value !== null) {
-                  setNotice(rerunNotice(result.value));
-                  setSetup(result.value.setup);
-                }
-                onDone();
+                const settled = settleWrite(result, readAnswer<RerunSetupResult>, onDone);
+                setNotice(saidOf(settled, rerunNotice));
+                if (settled?.ok) setSetup(settled.answer.setup);
               }}
             >
               <RotateCw className="size-3.5" />
@@ -1648,9 +1649,7 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
               setNotice(null);
               const result = await retire.send<DeleteAgentResult>({ name: loop, confirm: true });
               setBusy(false);
-              if (!result.ok) setNotice(shown(result.error));
-              else if (result.value !== null) setNotice(deleteNotice(result.value));
-              onDone();
+              setNotice(saidOf(settleWrite(result, readAnswer<DeleteAgentResult>, onDone), deleteNotice));
             }}
           />
         </span>
@@ -1682,16 +1681,10 @@ export function RemoveProject({ project }: { project: string }) {
           setBusy(true);
           const result = await command.send<RemoveProjectResult>({ project, confirm: true });
           setBusy(false);
-          if (!result.ok) {
-            setNotice(shown(result.error));
-            return;
-          }
-          if (result.value === null) {
-            setNotice(null);
-            return;
-          }
-          setNotice(removeNotice(result.value));
-          if (result.value.outcome === "removed") window.location.assign("/");
+          // No read to refresh here: on success the page leaves for the home page, which reads afresh.
+          const settled = settleResult(result, readAnswer<RemoveProjectResult>);
+          setNotice(saidOf(settled, removeNotice));
+          if (settled?.ok && settled.answer.outcome === "removed") window.location.assign("/");
         }}
       />
       <LocalOnlyNote route="/api/projects/remove" />
