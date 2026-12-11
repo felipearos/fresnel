@@ -34,6 +34,8 @@ export interface Census {
   natives: BlockerRef[][];
   closed: ClosedIssue[];
   openPrs: OpenPullRequest[];
+  /** The open-issue census stopped at its bound; absent reads as whole. */
+  openCensusCut?: boolean;
 }
 
 export type Simulation =
@@ -184,7 +186,8 @@ export function substituteOps(census: Census, ops: readonly ApplyOp[]): Census {
     if (!closesOnly(pr, removed)) return [pr];
     return (pr.references ?? []).length > 0 ? [{ ...pr, closingIssuesReferences: [] }] : [];
   });
-  return { raw, natives, closed, openPrs };
+  // The cut is a fact about the read, not about any op: carry it to the after-state.
+  return { raw, natives, closed, openPrs, ...(census.openCensusCut === undefined ? {} : { openCensusCut: census.openCensusCut }) };
 }
 
 /** A PR whose every closing reference just closed is no longer a claim on anything. */
@@ -196,7 +199,9 @@ const closesOnly = (pr: OpenPullRequest, removed: ReadonlySet<number>): boolean 
 export function frontierOf(census: Census): { frontier: Frontier } | { error: string } {
   try {
     const closedNumbers = new Set(census.closed.map((issue) => issue.number));
-    const tickets = buildTickets(census.raw, census.natives, closedNumbers, census.openPrs);
+    const tickets = buildTickets(census.raw, census.natives, closedNumbers, census.openPrs, new Map(), {
+      openCensusCut: census.openCensusCut === true,
+    });
     const closedChildParents = census.closed
       .map((issue) => parseParent(issue.body ?? ""))
       .filter((parent): parent is number => parent !== null);
