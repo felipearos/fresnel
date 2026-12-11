@@ -2332,9 +2332,11 @@ Rolling one out on loggd is in
 A `reviewer` loop (loggd#3618) reviews every open pull request's head with a
 **panel**: several reviewers, each a runner and a model, every one reading the
 same diff. Their findings are merged — two reviewers that agree make one
-comment signed by both — and posted as one `COMMENT` review with inline
-comments tagged `P1`–`P3`. It only advises: it never sets a check, never
-requests changes, and a reviewer that fails, times out or has spent its usage
+comment signed by both — and posted as one `COMMENT` review whose body lists
+every finding, tagged `P1`–`P3`. It is **non-blocking** (#347): it never sets a
+check, never requests changes, never opens a review thread, and no loop, `/ship`
+step or prompt waits for it or answers it, so pull requests merge on green CI.
+A reviewer that fails, times out or has spent its usage
 window is left out of that review while the others still post. A project adds
 one with `{ "name": "revi", "role": "reviewer" }` on the roster; the
 `reviewer` block in `.ralph/config.json` is optional.
@@ -2398,16 +2400,31 @@ leaves the automatic draft, which is posted as it is. A head whose panel
 failed entirely is retried once, then left.
 
 **Posting.** The gate is the only GitHub writer. On its next poll it reads the
-pull request's files and review comments, drops every finding already posted
-(by the hidden `<!-- ralph-reviewer:… -->` marker, or by our own comment near
-the same line on the same subject), places each remaining finding inline when
-its line is in the diff and in the review's body otherwise, and posts. A new
-push starts a new head; findings already posted on the pull request are never
-posted again.
+pull request's reviews and review comments, drops every finding already posted
+(by the hidden `<!-- ralph-reviewer:… -->` marker each finding carries in our
+earlier reviews, or, on an older pull request, by one of our inline comments
+near the same line on the same subject), and posts the rest as one body-only
+review: each finding with its `P1`–`P3` badge, `path:line`, scenario and the
+reviewers that made it. A body-only review opens no review thread, so a merge
+rule that waits on resolved threads (Mergify's, on loggd) is not held by it,
+while human and other bots' threads still gate. A new push starts a new head;
+findings already posted on the pull request are never posted again.
+
+**P1 follow-up tickets.** Before posting, the gate files each fresh `P1` as one
+ticket in the project's tracker (through the `Tracker` interface, so GitHub,
+Linear or Jira), labelled `needs-triage` so the triager routes it. The ticket
+links the pull request and the head sha, and the review names the ticket
+beside the finding. Its body carries a one-word token
+(`ralphreviewerpr<pr>k<finding key>end`) the gate searches for first, so a
+retry, a re-review of the same head or a later head with the same finding
+files nothing twice. `P2` and `P3` stay on the pull request only. A tracker
+error fails that publish and the next poll retries it; a tracker that cannot
+be built at all (an unconnected Linear or Jira) still lets the review post,
+and the review and the gate's log line say the P1 was not filed and why.
 
 **Modes.** `observe` (the default) does every read and records what it would
-have posted, in the store and the gate's log line, and writes nothing to
-GitHub. `comment` posts. Switch with a merged config change; the gate reads
+have posted and how many P1 tickets it would have filed, in the store and the
+gate's log line, and writes nothing to GitHub or the tracker. `comment` posts. Switch with a merged config change; the gate reads
 the rules from the base branch on each poll, so no restart is needed:
 
 ```json
@@ -2429,8 +2446,8 @@ the header's Agents menu → Reviewer (local dashboard only), committed to the
 base branch or opened as a PR as the sentinel's rules are; the skip lists, the
 docs pattern and the panel stay hand-edited.
 
-Every comment is an ordinary review thread, so a merge rule that waits for
-resolved threads (Mergify's, on loggd) waits for these too.
+Nothing the reviewer posts is a review thread, so nothing it says waits for
+an answer: a P1 is read through its ticket, not through a held merge.
 
 ### The ci-doctor's diff guard
 
