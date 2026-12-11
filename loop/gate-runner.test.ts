@@ -313,6 +313,45 @@ describe("a single ask (--once)", () => {
   });
 });
 
+describe("a poll's extra lines (#320)", () => {
+  const LINE = "reviewer-gate: retry busy — another doctor holds the retry";
+  const NOTE = "reviewer-gate: a second note";
+
+  it("prints them, in order, before the waiting line", async () => {
+    const f = fake([{ kind: "idle", reason: IDLE, lines: [LINE, NOTE] }, work]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      LINE,
+      NOTE,
+      "reviewer-gate: no pull request head is waiting for a review (0 open) at 2026-12-08T12:00:00Z — waiting 300s (poll 1, idle 0s)",
+      `reviewer-gate: work available — ${WORK}`,
+    ]);
+  });
+
+  it("prints them before the work line in a wait", async () => {
+    const f = fake([{ kind: "work", case: WORK, lines: [LINE] }]);
+    const outcome = await runGate(f.gate, [], f.world);
+    // Printed, not carried: the outcome is the work alone.
+    expect(outcome).toEqual({ kind: "work", case: WORK });
+    expect(finishGate(NAME, outcome, f.world)).toBe(0);
+    expect(f.out).toEqual([LINE, `reviewer-gate: work available — ${WORK}`]);
+  });
+
+  it("prints them before the work line on a single ask", async () => {
+    const f = fake([{ kind: "work", case: WORK, fields: { held: true }, lines: [LINE] }]);
+    const outcome = await runGate(f.gate, ["--once"], f.world);
+    expect(outcome).toEqual({ kind: "work", case: WORK, fields: { held: true } });
+    expect(finishGate(NAME, outcome, f.world)).toBe(0);
+    expect(f.out).toEqual([LINE, `reviewer-gate: work available — ${WORK}`]);
+  });
+
+  it("prints them before nothing to do on a single ask", async () => {
+    const f = fake([{ kind: "idle", reason: "CI is healthy", lines: [LINE] }]);
+    expect(await finish(f, ["--once"])).toBe(1);
+    expect(f.out).toEqual([LINE, "reviewer-gate: nothing to do — CI is healthy"]);
+  });
+});
+
 describe("interval", () => {
   it("reads the interval from argv", async () => {
     const f = fake([idle(), work]);

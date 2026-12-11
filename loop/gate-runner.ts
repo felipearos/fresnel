@@ -204,11 +204,17 @@ export interface WorkFields {
  * runner stays as small as its callers. Work, idle or broken; and, for a role
  * that holds a ticket (#771's hold record), the two hand-backs that end a
  * hold: its budget spent, or the hold released.
+ *
+ * `lines` (work and idle): what else this poll has to say on the supervisor
+ * log, printed in order right after the poll answers and before anything
+ * else the poll prints (the waiting line, or the final work / nothing line).
+ * The gate decides whether a line is worth printing (the ci-doctor drops a
+ * repeated retry line, say); the runner prints whatever it is given (#320).
  */
 export type PollAnswer =
-  | { kind: "work"; case: string; fields?: WorkFields }
+  | { kind: "work"; case: string; fields?: WorkFields; lines?: string[] }
   // `waitSeconds`: this poll names its own wait (a throttled read, say).
-  | { kind: "idle"; reason: string; waitSeconds?: number }
+  | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[] }
   | { kind: "broken"; reason: string }
   // `held`: the text between the dashes of the budget line, e.g.
   // `frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)`.
@@ -332,11 +338,24 @@ function holdOutcome(answer: PollAnswer & { kind: "hold-budget" | "hold-released
     : { kind: "hold-released", reason: answer.reason, poll };
 }
 
+/** Print a work or idle answer's extra lines, in order. A poll that threw has none. */
+function printLines(answer: PollAnswer, world: GateWorld): void {
+  if (answer.kind !== "work" && answer.kind !== "idle") return;
+  for (const line of answer.lines ?? []) world.out(line);
+}
+
+/** The outcome a work answer ends on: its lines are printed, not carried. */
+const workOutcome = (answer: PollAnswer & { kind: "work" }): GateOutcome =>
+  answer.fields === undefined
+    ? { kind: "work", case: answer.case }
+    : { kind: "work", case: answer.case, fields: answer.fields };
+
 /**
  * Ask once (`--once`) or wait until there is work, a command, a secret
  * re-read, a hold hand-back or no supervisor. Never throws for a poll error
  * (house rule 1): a single ask reports it as broken, a blocking wait logs it
- * and polls again.
+ * and polls again. A poll's `lines` are printed as soon as it answers, so
+ * they come before the waiting line or the final line `finishGate` prints.
  */
 export async function runGate(gate: GateDefinition, argv: string[], world: GateWorld): Promise<GateOutcome> {
   const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), gate.defaultPollSeconds);
@@ -348,8 +367,10 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
     } catch (error) {
       return { kind: "broken", reason: messageOf(error) };
     }
+    printLines(answer, world);
     if (answer.kind === "idle") return { kind: "nothing", reason: answer.reason };
     if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, 1);
+    if (answer.kind === "work") return workOutcome(answer);
     return answer;
   }
 
@@ -365,8 +386,10 @@ export async function runGate(gate: GateDefinition, argv: string[], world: GateW
       // A failed read is one bad poll, not the end of an overnight wait.
       answer = { kind: "idle", reason: `the poll failed: ${firstLine(messageOf(error))}` };
     }
+    printLines(answer, world);
     // A hold hand-back ends the wait at once: no waiting line, no sleep.
     if (answer.kind === "hold-budget" || answer.kind === "hold-released") return holdOutcome(answer, count);
+    if (answer.kind === "work") return workOutcome(answer);
     if (answer.kind !== "idle") return answer;
     const wait = answer.waitSeconds ?? interval;
     world.out(runnerWaitingLine(gate.name, answer.reason, { poll: count, waitingSince, now: world.now(), waitSeconds: wait }));

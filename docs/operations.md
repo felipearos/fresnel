@@ -438,7 +438,10 @@ on the runner, its outcome file (below). The wait
 itself is one module, `loop/gate-runner.ts` (#315): a role's gate gives it the
 gate's name (the prefix of its lines), the role's default poll interval, and a
 poll that answers *work* (the case text), *idle* (a reason, and optionally its
-own wait before the next poll) or *broken* (a reason); a holding role's poll
+own wait before the next poll) or *broken* (a reason); a work or idle answer
+may carry extra log lines, which the runner prints in order before that poll's
+waiting or final line (#320: whether a line is worth printing is the poll's
+call, not the runner's); a holding role's poll
 may also answer one of the two hold hand-backs (below). Each poll is told
 whether it is a single ask, its (resumed) poll number and the run's interval.
 The runner owns the
@@ -461,7 +464,7 @@ since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
 *hold released* (`<gate>: hold released — <reason>`). Both end the wait at
 once with exit 0, with no waiting line and no sleep.
 
-The reviewer's gate, the verifier's (#318), the sentinel's (#319) and the coder's gate run on it
+The reviewer's gate, the verifier's (#318), the sentinel's (#319), the ci-doctor's (#320) and the coder's gate run on it
 (#323), and the triager's gate reaches it through the coder's poll: it adds only its hand-off pass
 before each poll, and its wait lines keep the `frontier-gate` prefix. The
 coder's poll (`coderPoll` in `frontier/frontier-gate.ts`) carries what the
@@ -470,11 +473,20 @@ the supervisor asks) and the wrapping gate's step, each best-effort; the
 hold read before the probe; the claim, only under `--claim` and only on a
 reported ticket, fenced off the held subject; and the throttled wait, which
 grows with each consecutive throttled poll and is the wait the poll names.
+The ci-doctor's poll keeps what the runner knows nothing about by closing
+over it: the read cache one poll hands the next (so its GitHub reads stay in
+their budget), and the last retry line, printed only when it changes (always
+on a single ask). It names its own wait: what a throttled read asked for, else
+a jittered interval, and a poll that throws is an idle poll on that same
+jittered wait (a single ask still exits 2). Its interval is the project's `ciDoctor.pollSeconds` when
+set, which wins over the argv interval `ralph.sh` passes, else that argv
+interval, else the role descriptor's; an unreadable config falls back and the
+gate goes on.
 The other gates still carry their own copy of the wait and reach the moved
 helpers through `frontier/frontier-gate.ts` under their old names, until each
 moves. Every gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
-project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`,
+project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`, `ci-doctor/gate-contract.test.ts`,
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
@@ -4343,7 +4355,7 @@ is not a ticket number it could look up; a coder's prompt reads the backlog and
 ignores it.
 
 The ci-doctor's gate (`ci-doctor/gate.ts`) answers the same way, from a
-different question: it runs one Buildkite poll into the ci-health store
+different question, on the gate runner (#320; "The gate runner"): it runs one Buildkite poll into the ci-health store
 (`ci-doctor/scan.ts`) and hands over the first of six cases — its own open pull
 request, its own unfinished claim, a regression on `main` with no open
 `ci-health` issue, a coder ticket parked on a flake that has since been
@@ -4352,7 +4364,11 @@ confirmed or fixed, the confirmed flake with the highest 72-hour cost
 things deliberately start no iteration: an **infrastructure** case, which the
 doctor has no operator token to fix and which is pushed once per signature as a
 `ci-incident` and then sat out; a flake still short of confirming evidence; and
-a case another doctor already holds.
+a case another doctor already holds. Every case it hands over is described by
+fields in the outcome file: its own pull request names that PR as the one the
+backoff watches (`watch_pr`) and marks the work held (`held=yes`, which a
+usage drain takes), its own unfinished claim is marked held, and every other
+case carries neither, the answers `ralph.sh`'s case-text patterns gave.
 
 Two bounds make it safe to poll forever. A **case lease** in the store
 (`ci-doctor/case-lease.ts`, 120 s, renewed by the heartbeat) is what stops two
