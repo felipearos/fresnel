@@ -11,7 +11,9 @@ import {
   saveNotice,
   sentinelChangedCount,
   sentinelPresetOf,
+  sentinelFields,
   sentinelPresetSummary,
+  sentinelSwitchSettle,
   switchRules,
   type SentinelForm,
 } from "./sentinel-form-model";
@@ -143,5 +145,48 @@ describe("sentinelChangedCount", () => {
 describe("sentinelPresetSummary", () => {
   it("says either bar qualifies, as the gate reads them", () => {
     expect(sentinelPresetSummary({ minEvents: "10", minUsers: "1" })).toBe("10 events or 1 user");
+  });
+});
+
+// The fields the form draft session (#329) is handed; the session's own rules are `form-draft-session.test.ts`'s.
+describe("sentinelFields", () => {
+  const view = { baseBranch: "main", rostered: true, configured: true, rules: { mode: "file" as const }, pending: null, configChanges: "commit" as const };
+
+  it("reads the view's rules into the session's form", () => {
+    expect(sentinelFields.fromView(view)).toEqual(edit({ mode: "file" }));
+    expect(sentinelFields.fromView({ ...view, rules: null })).toEqual(DEFAULT_FORM);
+  });
+
+  it("counts changed rules, never the switch, and follows the switch", () => {
+    expect(sentinelFields.changedCount(edit({ enabled: false }), DEFAULT_FORM)).toBe(0);
+    expect(sentinelFields.changedCount(edit({ mode: "file", maxPerDay: "9" }), DEFAULT_FORM)).toBe(2);
+    expect(sentinelFields.follows).toBe("enabled");
+  });
+
+  it("builds no body for a form with problems, and says why in the sheet's words", () => {
+    expect(sentinelFields.body(edit({ maxPerDay: "0" }))).toBeNull();
+    expect(sentinelFields.body(DEFAULT_FORM)).toEqual({ rules: rulesFromForm(DEFAULT_FORM) });
+    expect(sentinelFields.problems(edit({ mode: "loud" }))).toEqual(formProblems(edit({ mode: "loud" })));
+    expect(sentinelFields.notSaved(edit({ mode: "loud" }))).toEqual({
+      tone: "bad",
+      text: "Not saved: 'sentinel.mode' must be 'observe' or 'file'; got \"loud\"",
+    });
+  });
+
+  it("reads only an answer that carries an outcome", () => {
+    for (const value of [null, undefined, "", 0, {}, { outcome: undefined }, { why: "x" }]) expect(sentinelFields.answer(value)).toBeNull();
+    const refused = { outcome: "refused", why: "no" };
+    expect(sentinelFields.answer(refused)).toBe(refused);
+  });
+
+  it("lands every answer but a refusal, the switch in its own words", () => {
+    const committed = { outcome: "committed" as const, commit: { branch: "main", sha: "abcdef1234", subject: "s" } };
+    expect(sentinelFields.settle({ outcome: "refused", why: "no" }).landed).toBe(false);
+    expect(sentinelFields.settle(committed)).toEqual({ landed: true, notice: saveNotice(committed) });
+    expect(sentinelSwitchSettle(false)({ outcome: "refused", why: "no" }).landed).toBe(false);
+    expect(sentinelSwitchSettle(false)(committed)).toEqual({
+      landed: true,
+      notice: { tone: "good", text: "Switched off on main (abcdef1). The sentinel stops on its next poll." },
+    });
   });
 });
