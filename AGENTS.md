@@ -56,8 +56,11 @@ folder by what it does; tests sit beside their sources.
   is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
   `controls.ts` / `control-inbox.ts` (the operator command inbox),
   `gate-runner.ts` (the one blocking wait an intake gate runs on: ask,
-  poll, waiting line, control and secret re-read hand-backs; #315) with
-  `gate-contract.ts`, the shared suite every gate on it passes,
+  poll, waiting line, control and secret re-read hand-backs, and the wait
+  helpers every module imports from it; #315, #326: a gate is a poll and its
+  wiring) with `gate-contract.ts`, the shared suite every gate on it passes,
+  and `gate-imports.test.ts`, which pins that no gate imports another (the
+  triager's wrapping the coder's is the one exception),
   `loop-state.ts`, `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
   Durable state the dashboard reads over a process boundary.
@@ -113,8 +116,10 @@ folder by what it does; tests sit beside their sources.
   project's children run under.
 - `ci-doctor/`, `pr-medic/`, `triage/`, `clerk/`, `verifier/`, `sentinel/`, `reviewer/` —
   each role's own gate, stores and rails. No role's gate imports another
-  role's gate but the coder's (`loop/gate-imports.test.ts` pins it, #314):
-  what two roles share sits in a module that is not a gate, such as
+  role's gate, but the triager's wrapping the coder's, and no other
+  source module imports the coder's gate (`loop/gate-imports.test.ts` pins it, #314,
+  #326): what two roles share sits in a module that is not a gate, such as
+  `loop/gate-runner.ts` (the wait helpers),
   `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
   and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
   pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
@@ -183,7 +188,9 @@ Five rules this harness will not bend. Each says where it applies and why it
 exists; the "Rules for changes" below are the day-to-day conventions.
 
 1. **No stuck loop.** *Where:* `ralph.sh`, every gate and wait (`*-gate.ts`,
-   `await-*.ts`, `claims/claim-lease.ts`, `claims/host-lease.ts`). A missing or malformed
+   `*/gate.ts`, `await-*.ts`, `claims/claim-lease.ts`, `claims/host-lease.ts`),
+   and above all `loop/gate-runner.ts`, the one home of a gate's wait: a new
+   gate is a poll and its wiring, never a wait of its own. A missing or malformed
    signal falls back to the existing behaviour; a wait degrades on error and
    never throws. *Why:* the loops run overnight with nobody watching, and a
    halted loop or a lost claim costs a whole night of the backlog.
