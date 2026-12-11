@@ -112,7 +112,7 @@ import { buildTrial, disposeTrial, runTrial, trialEnv, trialPreflight } from "./
 import { run as runCheckin } from "./verifier/checkin";
 import type { Fetch as VerifierFetch } from "./verifier/credentials";
 import { vercelLandedDeploy, type Gh as VerifierGh } from "./verifier/deploys";
-import { poll as verifierPoll, type PollDeps as VerifierPollDeps } from "./verifier/gate";
+import { answerOf as verifierAnswerOf, poll as verifierPoll, type PollDeps as VerifierPollDeps } from "./verifier/gate";
 import { readStore as readVerifierStore } from "./verifier/watches";
 import { NOW, hoursAgo, seedBreadcrumb, seedEvents, seedFrame, seedIssue, seedOf } from "./reporter/contract";
 import { createSentryReporter } from "./reporter/sentry";
@@ -2615,9 +2615,18 @@ describe("a verifier watch, from a merged PR to its verdict", () => {
       reporter: { tracker: null, why: "no tracker in this test" },
       repoSlug: "felipearos/loggd",
     };
-    /** The session: `decide` on the case the gate answered with, as ralph.sh hands it over in RALPH_INTAKE_CASE. */
-    const decide = (offset: number, extra: string[] = []) =>
-      runCheckin(["decide", ...extra], { storePath, rules, env: { RALPH_INTAKE_CASE: caseOf(offset) }, now: () => new Date(clock.now) });
+    /**
+     * The session: `decide` on the check-in the gate answered with, as ralph.sh
+     * hands it over: each intake field as RALPH_INTAKE_<FIELD> (#318). The case
+     * text it also exports is left out here, so the check-in can only come from
+     * the variables.
+     */
+    const decide = (offset: number, extra: string[] = []) => {
+      const answer = verifierAnswerOf({ work: true, why: caseOf(offset) });
+      const intake = answer.kind === "work" ? answer.fields?.intake ?? {} : {};
+      const env = Object.fromEntries(Object.entries(intake).map(([name, value]) => [`RALPH_INTAKE_${name.toUpperCase()}`, value]));
+      return runCheckin(["decide", ...extra], { storePath, rules, env, now: () => new Date(clock.now) });
+    };
     let files = 0;
     const acceptanceFile = (value: unknown): string[] => {
       files += 1;

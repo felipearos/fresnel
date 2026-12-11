@@ -2132,6 +2132,9 @@ describe("the verifier's prompt", () => {
     expect(out).toContain('**You write nothing to the tracker or GitHub yourself, in any mode:**');
     expect(out).toContain('In `report` mode (felipearos/ralph#567)');
     expect(out).toContain('never try to read Sentry yourself');
+    // The check-in arrives as intake variables, with the sentence as the old supervisor's fallback (#318).
+    expect(out).toContain('`$RALPH_INTAKE_PR` and `$RALPH_INTAKE_OFFSET_HOURS` name the check-in');
+    expect(out).toContain('`$RALPH_INTAKE_CASE` names it in a sentence');
     // Every ending it names is one of the role's sigils.
     for (const sigil of ['DONE', 'ALL_BLOCKED', 'RETRY_LATER', 'NEEDS_TRIAGE']) expect(out).toContain(`<ralph>${sigil}</ralph>`);
     expect(out).not.toMatch(/<ralph>(AWAIT_PR|PHASE|COMPLETE|AWAIT_HOST)/);

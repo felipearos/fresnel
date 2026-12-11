@@ -98,8 +98,10 @@ consequences worth knowing before you commit to one:
   clean and detached. `fixtures/clerk/.ralph/` is a complete example.
 - A **verifier** writes no code either. It follows each merged pull request
   into production and judges it against the ticket it closed; its gate
-  (`verifier/gate.ts`) finds the merges, waits for the deploy, reads Sentry and
-  traffic and makes every tracker write. It needs more setting up than any
+  (`verifier/gate.ts`, on the gate runner) finds the merges, waits for the
+  deploy, reads Sentry and traffic and makes every tracker write, and hands
+  each check-in to the session as `RALPH_INTAKE_PR` and
+  `RALPH_INTAKE_OFFSET_HOURS` beside `RALPH_INTAKE_CASE`. It needs more setting up than any
   other role — a config block, two read tokens, a test account and five labels —
   so it has its own list below. Its lineup names the orchestrator alone (step
   7), it takes no Jav route (step 8), and it leaves its worktree clean and
@@ -628,8 +630,8 @@ and the supervisor runs exactly that. A sentinel's `--once` is not a dry run:
 a work answer spends one of the issue's two session attempts (docs/operations.md, "The
 sentinel"), so run it at most once by hand.
 
-A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's, the coder's
-and, through the coder's poll, the triager's; docs/operations.md, "The gate
+A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's, the
+verifier's, the coder's and, through the coder's poll, the triager's; docs/operations.md, "The gate
 runner") ends the way every other gate on it
 does: `--once` exits 0 on `work available — …`,
 1 on `nothing to do — …`, and 2 with the reason on stderr when the gate is
