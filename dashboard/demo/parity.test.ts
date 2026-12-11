@@ -26,8 +26,8 @@ const DECISIONS = DEMO_DECISIONS as Readonly<Record<string, unknown>>;
 /** The refused rows, each with the reason the mapping gives it. */
 const REFUSED: [string, string][] = Object.entries(DECISIONS).flatMap(([key, decision]) => (isRefusal(decision) ? [[key, decision.refuse] as [string, string]] : []));
 
-/** The rows the mapping leaves to the router's answers. */
-const ANSWERED: string[] = Object.keys(DECISIONS).filter((key) => DECISIONS[key] === FALL_THROUGH);
+/** The rows the demo answers: a handler's, or still the router's own. */
+const ANSWERED: string[] = Object.keys(DECISIONS).filter((key) => DECISIONS[key] === FALL_THROUGH || typeof DECISIONS[key] === "function");
 
 /** The query an answered read needs: the agent, folder or chat page it is about, as the shell always names one. */
 const READ_QUERY: Record<string, string> = {

@@ -8,19 +8,19 @@
  * the live route would have done that a simulation in a browser cannot, not
  * just that it is refused. A handler answers its row, typed by it (the page
  * reads are `pages.ts`'s `DEMO_PAGE_READS`, the world's `world-reads.ts`'s
- * `DEMO_WORLD_READS`), and the router dispatches it.
- * `FALL_THROUGH` means the row is still answered by `router.ts`'s own code;
- * later tickets replace each with a handler. The demo keeps its own decision type rather than `RouteWorld`
- * because a refusal here carries the visitor's reason, which `NOT_SERVED`
- * has no room for.
+ * `DEMO_WORLD_READS`), and the router dispatches it. `FALL_THROUGH` means
+ * the row is still answered by `router.ts`'s own code; later tickets replace
+ * each with a handler. The demo keeps its own decision type rather than
+ * `RouteWorld` because a refusal here carries the visitor's reason, which
+ * `NOT_SERVED` has no room for.
  *
- * Browser-safe: it imports the route table and the page and world handlers, and only
- * types from the router's side.
+ * Browser-safe: it imports the route table and the page and world handlers,
+ * and only types from the router's side.
  */
 import { FALL_THROUGH, type RouteHandler, type RouteId, type RouteRow } from "../route-table";
 import type { DemoPageContext } from "./page-context";
 import type { NotificationsView, PendingAgentView } from "../contracts";
-import { DEMO_PAGE_READS, DOCTOR_REPAIR_REFUSED } from "./pages";
+import { DEMO_PAGE_READS } from "./pages";
 import type { DemoProjectFacts } from "./world";
 import { DEMO_WORLD_READS } from "./world-reads";
 
@@ -36,7 +36,7 @@ export interface DemoContext {
   project: () => DemoProjectFacts;
   /** Every demo project's id, for the views that span the account. */
   projectIds: () => readonly string[];
-  /** The page context of the project, at the clock read when asked, as the pages were answered before handlers. */
+  /** The project's page context at `nowMs`, so a page reads the same instant as every other view of the request. */
   page: () => DemoPageContext;
   /** Every project's facts at `nowMs`, for the views that list or span the projects (the rail, its health, Add project). */
   projects: () => DemoProjectFacts[];
@@ -54,6 +54,9 @@ export interface DemoRefusal {
 export const refuse = (reason: string): DemoRefusal => ({ refuse: reason });
 
 export type DemoDecision<Id extends RouteId> = RouteHandler<Id, DemoContext> | DemoRefusal | typeof FALL_THROUGH;
+
+/** Some rows' handlers, each typed by its own row: a key that is no row, or a body of the wrong shape, fails to compile. */
+export type DemoHandlers = { readonly [Id in RouteId]?: RouteHandler<Id, DemoContext> };
 
 /** Every row's decision: every identity is a required key, so leaving one out does not compile. */
 export type DemoDecisions = { readonly [Id in RouteId]: DemoDecision<Id> };
@@ -243,8 +246,6 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/automations/run": refuse("Running an automation would start or stop real loops and agents on the machine."),
 };
 
-/** A doctor repair's reason, kept in `pages.ts` (which answers it) and read here beside the refusals'. */
-export { DOCTOR_REPAIR_REFUSED };
 
 /** For a refused row with no reason of its own: the mapping is total at compile time, but a refusal never throws. */
 export const DEMO_REFUSED_FALLBACK = "The demo answers from a simulation, and this would act on a real machine.";

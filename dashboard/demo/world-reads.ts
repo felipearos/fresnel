@@ -6,8 +6,8 @@
  * their health, Add project's sources, automations). One handler per
  * route-table row, typed by that row (`RouteHandler<Id, DemoContext>`), as
  * `pages.ts`'s `DEMO_PAGE_READS`: a view that drifts from the live route's
- * contract fails to compile. Each answers what the router answered before it
- * was a handler: the same status, body and refusals. `DEMO_DECISIONS` in
+ * contract fails to compile. Each keeps the live route's status, body and
+ * refusals, so a visitor sees what the real page would show. `DEMO_DECISIONS` in
  * `decisions.ts` names each as its row's decision, and the router dispatches
  * it with the context it fills (the facts, the pending agents, the served
  * feeds). The lineup read and the chat stay the router's own: they share
@@ -45,7 +45,7 @@ import { demoConnectors } from "./connectors";
 import type { DemoContext } from "./decisions";
 import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import type { DemoPageContext } from "./page-context";
-import type { DemoHandlers } from "./pages";
+import type { DemoHandlers } from "./decisions";
 import type { DemoProjectFacts } from "./world";
 
 /** The demo host's home: where its projects sit and where a GitHub clone lands. */

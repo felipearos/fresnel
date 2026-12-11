@@ -1652,8 +1652,7 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
       nowMs,
       project,
       projectIds: () => projectIdsOf(worldAt(simAt(nowMs))),
-      // The clock read when asked, not the request's: as the pages read it before they were handlers.
-      page: () => pageContextOf(project(), now()),
+      page: () => pageContextOf(project(), nowMs),
       projects: () => factsAt(nowMs),
       pending: () => pendingOf(project().project.id, nowMs),
       // Through `servedFeeds`, so a Mark read finds the read its stamp came from.

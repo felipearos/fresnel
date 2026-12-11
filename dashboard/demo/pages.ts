@@ -5,7 +5,7 @@
  * (`models-pages.ts`, `settings-pages.ts`, `evals-pages.ts`,
  * `intake-pages.ts`, `doctor.ts`), and this is the one place that turns a
  * request into a call to one of them: one handler per route-table row, typed
- * by that row (`RouteHandler<Id, DemoContext>`), so a page that drifts from
+ * by that row (`DemoHandlers`, from `decisions.ts`), so a page that drifts from
  * the live route's contract fails to compile. Each checks the query its route
  * reads as the live route checks it, and answers the status the live route
  * answers when it is wrong. `DEMO_DECISIONS` in `decisions.ts` names each
@@ -24,8 +24,8 @@
  */
 import { ControlRouteError, invalid, LOOP_NAME_SHAPE, readBody } from "../command-requests";
 import { DOCTOR_ACTIONS } from "../contracts";
-import { PROJECTIONS, type RouteHandler, type RouteId } from "../route-table";
-import type { DemoContext } from "./decisions";
+import { PROJECTIONS } from "../route-table";
+import type { DemoHandlers } from "./decisions";
 import { demoDoctor } from "./doctor";
 import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalSet, demoEvalSetCase, demoEvalSuggestions } from "./evals-pages";
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
@@ -51,8 +51,6 @@ export const DOCTOR_REPAIR_REFUSED = "A repair would change the project's plugin
 /** A case id as the live `GET /api/evals/set/case` takes one. */
 const CASE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** Some rows' handlers, each typed by its own row: a key that is no row, or a body of the wrong shape, fails to compile. */
-export type DemoHandlers = { readonly [Id in RouteId]?: RouteHandler<Id, DemoContext> };
 
 /** The page rows' handlers. */
 export const DEMO_PAGE_READS = {

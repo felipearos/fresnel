@@ -2515,9 +2515,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   panels, projects and their health, Add project's sources, automations) are
   handlers typed by their rows in `demo/world-reads.ts`; the lineup read and
   the chat stay the router's own, since they share state with their writes.
-  The pages no simulation drives are
-  answered by `demo/pages.ts`'s `DEMO_PAGE_READS`, handlers typed by their rows, from fixed facts beside the clock, built from
-  a `DemoPageContext` (`demo/page-context.ts`: the project's id, repository,
+  The pages no simulation drives are answered by `demo/pages.ts`'s
+  `DEMO_PAGE_READS`, handlers typed by their rows, from fixed facts beside
+  the clock, built from a `DemoPageContext` (`demo/page-context.ts`: the
+  project's id, repository,
   tracker and roster, and the request's instant): usage, the model updates
   and Jav (`demo/models-pages.ts`); settings, the
   prompts, suggestions, the latest gate run, the worktrees-folder check,
