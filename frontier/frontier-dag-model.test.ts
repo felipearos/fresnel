@@ -35,4 +35,17 @@ describe("a prose blocker the open-issue census did not see", () => {
     expect(frontier.readyTasks.map((ticket) => ticket.number)).toContain(600);
     expect(tickets.get(600)!.openBlockers).toEqual([]);
   });
+
+  it("lets a newer unseen ref gate nothing, since it cannot be past the cut", () => {
+    const newer: RawIssue = { ...dependent, body: "## Blocked by\n\n- #700\n" };
+    const tickets = buildTickets([newer], [[]], new Set(), [], new Map(), { openCensusCut: true });
+    expect(tickets.get(600)!.openBlockers).toEqual([]);
+    expect(classify(tickets, [], {}).readyTasks.map((ticket) => ticket.number)).toContain(600);
+  });
+
+  it("lets an older ref that is an open PR gate nothing", () => {
+    const pr = { number: 3, closingIssuesReferences: [] };
+    const tickets = buildTickets([dependent], [[]], new Set(), [pr], new Map(), { openCensusCut: true });
+    expect(tickets.get(600)!.openBlockers).toEqual([]);
+  });
 });

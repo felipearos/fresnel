@@ -854,6 +854,16 @@ export function buildTickets(
 ): Map<number, Ticket> {
   const openNumbers = new Set(raw.map((i) => i.number));
   const tickets = new Map<number, Ticket>();
+  // When the open census was cut at its bound, an unseen prose ref may be an
+  // older open issue that fell past it, and gating on it is the safe
+  // direction: a held ticket costs a wait, an offered one a broken build. The
+  // census reads newest first, so only a ref OLDER than every issue it holds
+  // can be past the cut; a newer unseen ref, or an open PR's number, is still
+  // the typo or PR the three states below describe, and gates nothing.
+  const oldestSeen = raw.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...openNumbers);
+  const openPrNumbers = new Set(openPullRequests.map((pr) => pr.number));
+  const pastTheCut = (number: number): boolean =>
+    options.openCensusCut === true && number < oldestSeen && !openPrNumbers.has(number);
 
   // The lowest open PR number wins when two claim the same issue, so the
   // value is stable across calls rather than dependent on the order GitHub
@@ -880,16 +890,13 @@ export function buildTickets(
     // closure: a prose ref can point at a pull request, a deleted issue, or a
     // typo. Those gate nothing, but they are not progress either, and counting
     // them as progress would let a typo promote a tree that never started.
-    // Unless the open census was cut at its bound: then the unseen ref may be
-    // an older open issue that fell past it, and gating on it is the safe
-    // direction — a held ticket costs a wait, an offered one a broken build.
-    const unseen = options.openCensusCut === true ? "open" : "unknown";
     const states = new Map<number, "open" | "closed" | "unknown">();
     for (const blocker of native) states.set(blocker.number, blocker.state);
     for (const number of prose) {
       if (states.has(number)) continue;
       if (openNumbers.has(number)) states.set(number, "open");
-      else states.set(number, closedNumbers.has(number) ? "closed" : unseen);
+      else if (closedNumbers.has(number)) states.set(number, "closed");
+      else states.set(number, pastTheCut(number) ? "open" : "unknown");
     }
 
     const openBlockers: number[] = [];
@@ -4617,7 +4624,9 @@ export async function readKeyedFrontierInputs(
     closed,
     openPrs: linkKeyedPullRequests(heads, key, loopRoster()),
     natives: open.map((issue) => issue.blockers ?? []),
-    // The keyed tracker's census carries no bound of its own to report.
+    // The Tracker interface does not report a cut yet, though the Linear and
+    // Jira adapters bound their open census too; until it does, a keyed
+    // census reads as whole, which is the behaviour it always had.
     openCensusCut: false,
   };
 }

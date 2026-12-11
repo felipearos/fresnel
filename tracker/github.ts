@@ -187,13 +187,13 @@ export async function readOpenIssuesWithBlockers(
         );
       }
     }
-    if (!issues.pageInfo.hasNextPage || issues.pageInfo.endCursor === null) break;
     // Exactly at the bound with another page waiting: cut, even though this
     // page fit. Exactly at the bound with nothing more is a whole census.
-    if (raw.length >= OPEN_ISSUE_CENSUS_LIMIT) {
+    if (raw.length >= OPEN_ISSUE_CENSUS_LIMIT && issues.pageInfo.hasNextPage) {
       truncated = true;
       break;
     }
+    if (!issues.pageInfo.hasNextPage || issues.pageInfo.endCursor === null) break;
     after = issues.pageInfo.endCursor;
   }
   return { raw, natives, truncated };
