@@ -2804,13 +2804,14 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   module's, which never throws), the refresh and the clock, so it is pure and
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
-  reviewer (#328), sentinel and verifier (#329) rules forms and the host time
-  zone form (#331) run on it, each through its form model's `*Fields`; the
-  other forms follow under #327. The sentinel and verifier sheets show the
-  connect panel instead of the form when the project has no rules block, and
-  report no unsaved changes while they do. A form with no always-follow field
-  (the time zone) omits `follows`, so an edited draft keeps every field
-  through a read.
+  reviewer (#328), sentinel and verifier (#329) rules forms, the host time
+  zone form (#331) and the difficulty routing form (#330, `javFields`) run on
+  it, each through its form model's `*Fields`; the other forms follow under
+  #327. The sentinel and verifier sheets show the connect panel instead of the
+  form when the project has no rules block, and report no unsaved changes
+  while they do. A form with no always-follow field (the time zone, and the
+  routing, whose switch is saved with the draft) omits `follows`, so an edited
+  draft keeps every field through a read.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not. The project settings
