@@ -2796,6 +2796,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
   reviewer rules form runs on it (#328); the other forms follow under #327.
+  Moving a form onto it changes two things on purpose: an empty or unreadable
+  answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
+  reads refresh after every sent save, landed or not.
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`

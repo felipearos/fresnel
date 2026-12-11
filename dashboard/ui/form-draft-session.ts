@@ -41,7 +41,7 @@ export interface DraftSnapshot<Form> {
   dirty: number;
   /** `fields.problems(draft)`, [] when there is no draft. */
   problems: string[];
-  /** Which send is in flight: "save", or the verb of a second body (e.g. "switch"). */
+  /** Which send is in flight: "save", or the verb of a second body (the reviewer's kill switch sends "switched"). */
   busy: null | "save" | string;
   outcome: Outcome | null;
   /** A landed save is waiting for the next read. */
