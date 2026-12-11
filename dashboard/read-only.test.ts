@@ -93,7 +93,7 @@ const ALLOWED: Record<string, string[]> = {
   "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-group", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-group", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   "automations-group.ts": ["./route-table"],
-  "chat-group.ts": ["./chat", "./chat-routes", "./command-requests", "./control-group", "./route-table"],
+  "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
   "claude-accounts-group.ts": ["./route-table"],
   "connectors-group.ts": ["./route-table"],
   // The control command's registry handler (#356): request validation over
@@ -177,7 +177,7 @@ const ALLOWED: Record<string, string[]> = {
     "./automations-routes",
     "./build",
     "./chat",
-    "./chat-routes",
+    "./chat-group",
     "./compose",
     "./compression",
     "./config",
@@ -231,8 +231,8 @@ const ALLOWED: Record<string, string[]> = {
     "./agents-adapter",
     "./build",
     "./chat",
+    "./chat-group",
     "./chat-handback-adapter",
-    "./chat-routes",
     "./config",
     "./connector-chat-adapter",
     "./control-adapter",
@@ -317,17 +317,6 @@ const ALLOWED: Record<string, string[]> = {
   // pane's own redactor — which is why `./iteration-output` is here rather
   // than a second copy of the filter's argv. It reaches no ralph module.
   "chat.ts": ["node:child_process", "node:crypto", "node:fs", "node:path", "./chat-connector-seed", "./chat-seed", "./iteration-output"],
-  "chat-routes.ts": [
-    "./command-requests",
-    "./contracts",
-    "./chat",
-    "./chat-connector-seed",
-    "./chat-fix",
-    "./chat-handback",
-    "./chat-handback-adapter",
-    "./chat-seed",
-    "./control-group",
-  ],
   // Create with agent (#167): the seed is pure text and imports nothing; the
   // adapter makes the chat's harness clone and reads the lineup, through
   // the executor like every adapter (`CONNECTOR_CHAT_SURFACE`).
@@ -2305,7 +2294,6 @@ describe("only adapters call an Executor (#640)", () => {
       "onboarding.ts",
       "control-group.ts",
       "lifecycle-routes.ts",
-      "chat-routes.ts",
       "chat-group.ts",
       "doctor-routes.ts",
       "agents-routes.ts",

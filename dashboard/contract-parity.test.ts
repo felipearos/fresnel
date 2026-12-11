@@ -98,7 +98,7 @@ import {
   type StartedChat as HarnessStartedChat,
 } from "./chat";
 import type { HandbackResult as HarnessHandbackResult } from "./chat-handback";
-import type { StopAndFixAnswer as HarnessStopAndFixAnswer } from "./chat-routes";
+import type { StopAndFixAnswer as HarnessStopAndFixAnswer } from "./chat-group";
 
 import {
   STORE_RELATIVE_PATH as CONTRACT_STORE_PATH,

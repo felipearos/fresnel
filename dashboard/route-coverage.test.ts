@@ -17,7 +17,6 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import * as agentsRoutes from "./agents-routes";
 import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
-import * as chatRoutes from "./chat-routes";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import * as controlGroup from "./control-group";
 import * as doctorRoutes from "./doctor-routes";
@@ -208,7 +207,6 @@ describe("every table row is answered by the local server", () => {
 const MODULES = {
   agentsRoutes,
   automationsRoutes,
-  chatRoutes,
   controlGroup,
   doctorRoutes,
   hostSettingsRoutes,
@@ -230,9 +228,11 @@ const CANDIDATES: readonly string[] = [
       Object.values(module).filter((value): value is string => typeof value === "string" && value.startsWith("/api/")),
     ),
     ...Object.keys(LINEUP_ROUTES),
-    // Matched by regex in their modules (chat-routes.ts CHAT_ID_PATH,
-    // lifecycle-routes.ts CHECKOUT_PATH, records-routes.ts LOOP_RECORD_PATH,
-    // server.ts's table-read GETs), so no string constant names them.
+    // Matched by the chat group's registry rows through the dispatcher, or by
+    // regex in their modules (lifecycle-routes.ts CHECKOUT_PATH,
+    // records-routes.ts LOOP_RECORD_PATH, server.ts's table-read GETs), so no
+    // string constant names them.
+    `/api/chat`,
     `/api/chat/${CHAT_ID}`,
     `/api/chat/${CHAT_ID}/turn`,
     `/api/chat/${CHAT_ID}/events`,
