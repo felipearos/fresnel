@@ -436,7 +436,10 @@ on the runner, its outcome file (below). The wait
 itself is one module, `loop/gate-runner.ts` (#315): a role's gate gives it the
 gate's name (the prefix of its lines), the role's default poll interval, and a
 poll that answers *work* (the case text), *idle* (a reason, and optionally its
-own wait before the next poll) or *broken* (a reason). The runner owns the
+own wait before the next poll) or *broken* (a reason); a holding role's poll
+may also answer one of the two hold hand-backs (below). Each poll is told
+whether it is a single ask, its (resumed) poll number and the run's interval.
+The runner owns the
 rest: the single ask (`--once`: exit 0 with `<gate>: work available — …`,
 exit 1 with `<gate>: nothing to do — …`, exit 2 with the reason on stderr when
 broken), the blocking loop and its waiting line
@@ -450,12 +453,28 @@ only with `RALPH_SECRET_REREAD=1` and an unread secret the gate uses). A poll
 that throws during a blocking wait is one idle poll, logged as
 `the poll failed: …`, and the wait goes on.
 
-The reviewer's gate runs on it today; the other six gates still carry their
-own copy of the wait and reach the moved helpers through
-`frontier/frontier-gate.ts` under their old names, until each moves. Every
-gate on the runner passes the shared gate contract suite
+Two hand-backs exist only for a role that holds a refuted verdict (#771, the
+coder's): *hold budget spent* (`<gate>: hold budget spent — <subject> held
+since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
+*hold released* (`<gate>: hold released — <reason>`). Both end the wait at
+once with exit 0, with no waiting line and no sleep.
+
+The reviewer's gate and the coder's gate run on it (#323), and the triager's
+gate reaches it through the coder's poll: it adds only its hand-off pass
+before each poll, and its wait lines keep the `frontier-gate` prefix. The
+coder's poll (`coderPoll` in `frontier/frontier-gate.ts`) carries what the
+coder's gate does around a probe: the park sweep (blocking waits only, when
+the supervisor asks) and the wrapping gate's step, each best-effort; the
+hold read before the probe; the claim, only under `--claim` and only on a
+reported ticket, fenced off the held subject; and the throttled wait, which
+grows with each consecutive throttled poll and is the wait the poll names.
+The other gates still carry their own copy of the wait and reach the moved
+helpers through `frontier/frontier-gate.ts` under their old names, until each
+moves. Every gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
-project (`reviewer/gate-contract.test.ts`).
+project (`reviewer/gate-contract.test.ts`, `frontier/gate-contract.test.ts`,
+`triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
+from `test-support/fake-gate-bin.ts`).
 
 #### The outcome file
 
@@ -473,7 +492,7 @@ The file is plain text, one `key=value` per line, every value one line:
 ```
 version=1
 gate=<gate name>
-outcome=<work | nothing | control | supervisor-gone | secret-reread>
+outcome=<work | nothing | control | supervisor-gone | secret-reread | hold-budget | hold-released>
 case=<case text>                       work
 fields=<yes | no>                      work: is the work described by fields?
 ticket=<n>  claimed=yes  watch_pr=<n>  held=yes        work, fields=yes; each optional
@@ -481,6 +500,7 @@ intake.<name>=<value>                  work, fields=yes; any number
 reason=<text>                          nothing (only from --once)
 pid=<n>                                supervisor-gone
 wait=<seconds>  poll=<n>               secret-reread
+reason=<text>  poll=<n>                hold-budget (reason: the held subject), hold-released
 end
 ```
 
@@ -497,9 +517,10 @@ under an older one, still works. The supervisor log says which it used:
 From a usable file the outcome decides what happens next, and the line is not
 consulted: `work` spawns, `control` goes back to the control checkpoint,
 `secret-reread` re-reads the secrets and sleeps the rest of `wait` (resuming
-the wait at poll `poll`), `nothing` is a single ask's empty verdict. The two
-hold lines (`hold budget spent`, `hold released`) come from no gate on the
-runner yet and are still read from the line only.
+the wait at poll `poll`), `nothing` is a single ask's empty verdict. The
+supervisor does not take `hold-budget` or `hold-released` yet: it ignores such
+a file as an unknown outcome and reads the hold lines off the last line, as
+before.
 
 Work with `fields=yes` is *described*: the supervisor takes the frontier
 ticket the claim-race check asks about from `ticket`, whether the gate already
