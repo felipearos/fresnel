@@ -1,0 +1,269 @@
+import { describe, expect, it } from "vitest";
+import {
+  exitStatus,
+  finishGate,
+  outcomeLine,
+  pollSeconds,
+  runGate,
+  type GateDefinition,
+  type GateWorld,
+  type PollAnswer,
+} from "./gate-runner";
+
+// In process: a fake clock that moves only when the runner naps, so an
+// hours-long wait runs in microseconds and no test depends on the host's load.
+
+const START = new Date("2026-12-08T12:00:00Z");
+const NAME = "reviewer-gate";
+const WORK = `reviewer pr #7 @ ${"a".repeat(40)} — Title`;
+const IDLE = "no pull request head is waiting for a review (0 open)";
+
+type Step = PollAnswer | Error;
+
+interface Fake {
+  world: GateWorld;
+  out: string[];
+  err: string[];
+  naps: number[];
+  polls: () => number;
+}
+
+/**
+ * A world and a gate around a scripted poll. A script that runs out answers
+ * broken, which ends even a blocking run, so no test can loop forever.
+ */
+function fake(
+  script: Step[],
+  options: {
+    env?: NodeJS.ProcessEnv;
+    controlAfter?: number;
+    goneAfter?: number;
+  } = {},
+): Fake & { gate: GateDefinition } {
+  let clock = START.getTime();
+  let slept = 0;
+  let asked = 0;
+  const out: string[] = [];
+  const err: string[] = [];
+  const naps: number[] = [];
+  const world: GateWorld = {
+    now: () => new Date(clock),
+    nap: async (seconds) => {
+      naps.push(seconds);
+      clock += seconds * 1000;
+      slept += seconds;
+    },
+    controlPending: () => options.controlAfter !== undefined && slept >= options.controlAfter,
+    supervisorGone: () => options.goneAfter !== undefined && slept >= options.goneAfter,
+    env: options.env ?? {},
+    ppid: 1,
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  };
+  const gate: GateDefinition = {
+    name: NAME,
+    defaultPollSeconds: 300,
+    poll: async () => {
+      asked += 1;
+      const step = script[asked - 1];
+      if (step === undefined) {
+        // Out of script: end the run with a broken answer so the test fails
+        // on its expectations rather than looping forever.
+        return { kind: "broken", reason: "script exhausted" };
+      }
+      if (step instanceof Error) throw step;
+      return step;
+    },
+  };
+  return { world, gate, out, err, naps, polls: () => asked };
+}
+
+const idle = (reason = IDLE, waitSeconds?: number): PollAnswer =>
+  waitSeconds === undefined ? { kind: "idle", reason } : { kind: "idle", reason, waitSeconds };
+const work: PollAnswer = { kind: "work", case: WORK };
+
+async function finish(f: ReturnType<typeof fake>, argv: string[]): Promise<number> {
+  return finishGate(NAME, await runGate(f.gate, argv, f.world), f.world);
+}
+
+describe("blocking wait", () => {
+  it("reports work found on the first poll", async () => {
+    const f = fake([work]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([`reviewer-gate: work available — reviewer pr #7 @ ${"a".repeat(40)} — Title`]);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("waits out an idle poll, then reports work", async () => {
+    const f = fake([idle(), work]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      "reviewer-gate: no pull request head is waiting for a review (0 open) at 2026-12-08T12:00:00Z — waiting 300s (poll 1, idle 0s)",
+      `reviewer-gate: work available — ${WORK}`,
+    ]);
+    expect(f.naps.reduce((a, b) => a + b, 0)).toBe(300);
+    expect(f.naps.every((n) => n <= 15)).toBe(true);
+  });
+
+  it("hands back early when a control command arrives during the sleep", async () => {
+    const f = fake([idle()], { controlAfter: 30 });
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out.at(-1)).toBe("reviewer-gate: control command waiting — handing back to the supervisor");
+    // Stopped at the second 15s slice, not after the whole 300s interval.
+    expect(f.naps).toEqual([15, 15]);
+    expect(f.polls()).toBe(1);
+  });
+
+  it("uses the control slice from RALPH_CONTROL_POLL_SECONDS", async () => {
+    const f = fake([idle()], { controlAfter: 1, env: { RALPH_CONTROL_POLL_SECONDS: "5" } });
+    await finish(f, []);
+    expect(f.naps).toEqual([5]);
+  });
+
+  it("stops when the supervisor dies during the sleep", async () => {
+    const f = fake([idle()], { goneAfter: 45, env: { RALPH_SUPERVISOR_PID: "4242" } });
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out.at(-1)).toBe("reviewer-gate: supervisor 4242 is gone — stopping.");
+    expect(f.naps).toEqual([15, 15, 15]);
+  });
+
+  it("logs a poll that throws and waits on to the next poll", async () => {
+    const f = fake([new Error("\nboom\nstack line"), work]);
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      "reviewer-gate: the poll failed: boom at 2026-12-08T12:00:00Z — waiting 300s (poll 1, idle 0s)",
+      `reviewer-gate: work available — ${WORK}`,
+    ]);
+    expect(f.err).toEqual([]);
+  });
+
+  it("sleeps the wait a poll names for itself", async () => {
+    const f = fake([idle("throttled", 42), work]);
+    await finish(f, []);
+    expect(f.out[0]).toBe("reviewer-gate: throttled at 2026-12-08T12:00:00Z — waiting 42s (poll 1, idle 0s)");
+    expect(f.naps.reduce((a, b) => a + b, 0)).toBe(42);
+  });
+
+  it("shows the poll count and idle time growing across polls", async () => {
+    const f = fake([idle(), idle(), work]);
+    await finish(f, []);
+    expect(f.out[1]).toBe(`reviewer-gate: ${IDLE} at 2026-12-08T12:05:00Z — waiting 300s (poll 2, idle 5m)`);
+  });
+
+  it("ends broken when a poll answers broken", async () => {
+    const f = fake([idle(), { kind: "broken", reason: "config unreadable" }]);
+    expect(await finish(f, [])).toBe(2);
+    expect(f.err).toEqual(["config unreadable"]);
+  });
+});
+
+describe("secret re-read", () => {
+  const unread = { RALPH_SECRET_REREAD: "1", RALPH_ROLE_SECRETS_GATE: "TOK", RALPH_ROLE_SECRETS_UNREAD: "TOK" };
+
+  it("hands back after poll 1 without sleeping", async () => {
+    const f = fake([idle()], { env: unread });
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      `reviewer-gate: ${IDLE} at 2026-12-08T12:00:00Z — waiting 300s (poll 1, idle 0s)`,
+      "reviewer-gate: secret re-read due — handing back to the supervisor — poll again in 300s — after poll 1",
+    ]);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("resumes the count of a restarted wait: poll 3 sleeps, poll 4 hands back", async () => {
+    const since = String(START.getTime() / 1000 - 600);
+    const f = fake([idle(), idle()], {
+      env: { ...unread, RALPH_GATE_POLLS: "2", RALPH_GATE_WAITING_SINCE: since },
+    });
+    expect(await finish(f, [])).toBe(0);
+    expect(f.out).toEqual([
+      `reviewer-gate: ${IDLE} at 2026-12-08T12:00:00Z — waiting 300s (poll 3, idle 10m)`,
+      `reviewer-gate: ${IDLE} at 2026-12-08T12:05:00Z — waiting 300s (poll 4, idle 15m)`,
+      "reviewer-gate: secret re-read due — handing back to the supervisor — poll again in 300s — after poll 4",
+    ]);
+    expect(f.naps.reduce((a, b) => a + b, 0)).toBe(300);
+  });
+
+  it("never hands back without RALPH_SECRET_REREAD", async () => {
+    const f = fake([idle(), idle(), work], {
+      env: { RALPH_ROLE_SECRETS_GATE: "TOK", RALPH_ROLE_SECRETS_UNREAD: "TOK" },
+    });
+    await finish(f, []);
+    expect(f.out.at(-1)).toBe(`reviewer-gate: work available — ${WORK}`);
+    expect(f.out.some((line) => line.includes("secret re-read due"))).toBe(false);
+  });
+
+  it("never hands back for an unread secret the gate does not use", async () => {
+    const f = fake([idle(), idle(), work], {
+      env: { RALPH_SECRET_REREAD: "1", RALPH_ROLE_SECRETS_GATE: "TOK", RALPH_ROLE_SECRETS_UNREAD: "OTHER" },
+    });
+    await finish(f, []);
+    expect(f.out.at(-1)).toBe(`reviewer-gate: work available — ${WORK}`);
+    expect(f.out.some((line) => line.includes("secret re-read due"))).toBe(false);
+  });
+});
+
+describe("a single ask (--once)", () => {
+  it("reports work, exit 0", async () => {
+    const f = fake([work]);
+    expect(await finish(f, ["--once"])).toBe(0);
+    expect(f.out).toEqual([`reviewer-gate: work available — ${WORK}`]);
+  });
+
+  it("reports nothing to do, exit 1, with no waiting line or sleep", async () => {
+    const unread = { RALPH_SECRET_REREAD: "1", RALPH_ROLE_SECRETS_GATE: "TOK", RALPH_ROLE_SECRETS_UNREAD: "TOK" };
+    const f = fake([idle("disabled in config — not reviewing pull requests")], { env: unread });
+    expect(await finish(f, ["--once"])).toBe(1);
+    expect(f.out).toEqual(["reviewer-gate: nothing to do — disabled in config — not reviewing pull requests"]);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("reports broken on stderr, exit 2", async () => {
+    const f = fake([{ kind: "broken", reason: "no repo configured" }]);
+    expect(await finish(f, ["--once"])).toBe(2);
+    expect(f.err).toEqual(["no repo configured"]);
+    expect(f.out).toEqual([]);
+  });
+
+  it("reports a throwing poll as broken, exit 2", async () => {
+    const f = fake([new Error("gh pr list failed: HTTP 502")]);
+    expect(await finish(f, ["--once"])).toBe(2);
+    expect(f.err).toEqual(["gh pr list failed: HTTP 502"]);
+  });
+});
+
+describe("interval", () => {
+  it("reads the interval from argv", async () => {
+    const f = fake([idle(), work]);
+    await finish(f, ["--verbose", "60"]);
+    expect(f.out[0]).toContain("— waiting 60s (poll 1");
+    expect(f.naps.reduce((a, b) => a + b, 0)).toBe(60);
+  });
+
+  it("falls back to the default on a malformed or absent value", () => {
+    expect(pollSeconds("120", 300)).toBe(120);
+    expect(pollSeconds(undefined, 300)).toBe(300);
+    expect(pollSeconds("0", 300)).toBe(300);
+    expect(pollSeconds("5m", 300)).toBe(300);
+    expect(pollSeconds("-1", 300)).toBe(300);
+  });
+
+  it("uses the default for a malformed argv value", async () => {
+    const f = fake([idle(), work]);
+    await finish(f, ["soon"]);
+    expect(f.out[0]).toContain("— waiting 300s (poll 1");
+  });
+});
+
+describe("outcome lines and statuses", () => {
+  it("words every ending exactly", () => {
+    expect(outcomeLine(NAME, { kind: "control" })).toBe("reviewer-gate: control command waiting — handing back to the supervisor");
+    expect(outcomeLine(NAME, { kind: "orphaned", pid: 4242 })).toBe("reviewer-gate: supervisor 4242 is gone — stopping.");
+    expect(outcomeLine(NAME, { kind: "secret-reread", waitSeconds: 300, poll: 1 })).toBe(
+      "reviewer-gate: secret re-read due — handing back to the supervisor — poll again in 300s — after poll 1",
+    );
+    expect(exitStatus({ kind: "control" })).toBe(0);
+    expect(exitStatus({ kind: "orphaned", pid: 1 })).toBe(0);
+    expect(exitStatus({ kind: "secret-reread", waitSeconds: 1, poll: 1 })).toBe(0);
+  });
+});

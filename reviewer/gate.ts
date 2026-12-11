@@ -41,17 +41,7 @@
  */
 import { execFile } from "node:child_process";
 
-import {
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
-} from "../frontier/frontier-gate";
-import { hasPendingControl } from "../loop/control-inbox";
+import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
@@ -391,27 +381,11 @@ async function publishOne(
 
 const PREFIX = "reviewer-gate";
 
-export const verdictLine = (verdict: Verdict): string =>
-  `${PREFIX}: ${verdict.work ? "work available" : "nothing to do"} — ${verdict.why}`;
-
-/** Matched by `ralph.sh`, which goes back to its control checkpoint instead of spawning. */
-export const CONTROL_PENDING_LINE = `${PREFIX}: control command waiting — handing back to the supervisor`;
-
-export function waitingLine(
-  verdict: Verdict,
-  state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number },
-): string {
-  const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
-  const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
-  return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
-}
-
 export const DEFAULT_POLL_SECONDS = roleDescriptor("reviewer").pollSeconds;
 
-export function pollSeconds(argv: string | undefined): number {
-  if (argv !== undefined && /^\d+$/.test(argv) && Number(argv) >= 1) return Number(argv);
-  return DEFAULT_POLL_SECONDS;
-}
+/** A poll's verdict as the gate runner reads it: work hands the case over, anything else waits. */
+const answerOf = (verdict: Verdict): PollAnswer =>
+  verdict.work ? { kind: "work", case: verdict.why } : { kind: "idle", reason: verdict.why };
 
 /** A bounded `gh` that can take stdin: a hung call fails the poll rather than hanging it. */
 export function boundedGh(root: string, timeoutMs = 60_000): Gh {
@@ -443,7 +417,9 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const start = freshestConfig(root, "reviewer");
   let deps = wire(root, process.env, start.config);
-  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")));
+  // The runner reads the same interval for its wait; the live rules need it
+  // too, so a fetch of origin is never more frequent than a poll.
+  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")), DEFAULT_POLL_SECONDS);
   // Every poll reads the rules from origin first, so a merged switch to
   // `comment` (or `enabled: false`) applies on the next poll with no restart.
   const live = createLiveRules({
@@ -457,43 +433,20 @@ async function main(): Promise<void> {
   const fresh = (): Promise<PollDeps> =>
     withLiveRules(live, deps, (config) => wire(root, process.env, config), (line) => console.log(`${PREFIX}: ${line}`));
 
-  if (argv.includes("--once")) {
-    deps = await fresh();
-    const verdict = await poll(deps);
-    console.log(verdictLine(verdict));
-    process.exitCode = verdict.work ? 0 : 1;
-    return;
-  }
-
-  const { waitingSince, firstPoll } = gateResume(process.env, new Date());
-  const supervisorPid = supervisorPidFrom(process.env, process.ppid);
-  const slice = controlSliceSeconds(process.env.RALPH_CONTROL_POLL_SECONDS);
-
-  for (let count = firstPoll; ; count++) {
-    deps = await fresh();
-    const verdict = await poll(deps);
-    if (verdict.work) {
-      console.log(verdictLine(verdict));
-      return;
-    }
-    console.log(waitingLine(verdict, { poll: count, waitingSince, now: new Date(), waitSeconds: interval }));
-    if (secretRereadDue(process.env, count)) {
-      console.log(secretRereadLine(PREFIX, interval, count));
-      return;
-    }
-    const woke = await sleepInSlices(interval, slice, () => {
-      if (supervisorGone(supervisorPid)) return "orphaned" as const;
-      return hasPendingControl(root) ? ("control" as const) : null;
-    });
-    if (woke === "orphaned") {
-      console.log(`${PREFIX}: supervisor ${supervisorPid} is gone — stopping.`);
-      return;
-    }
-    if (woke === "control") {
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-  }
+  // The wait, the control hand-back and every line `ralph.sh` matches are the
+  // runner's (#315); the gate only answers one poll, on freshly read rules.
+  await gateMain(
+    {
+      name: PREFIX,
+      defaultPollSeconds: DEFAULT_POLL_SECONDS,
+      poll: async () => {
+        deps = await fresh();
+        return answerOf(await poll(deps));
+      },
+    },
+    argv,
+    realWorld(root),
+  );
 }
 
 if (import.meta.main) {

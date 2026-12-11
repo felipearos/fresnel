@@ -628,6 +628,14 @@ and the supervisor runs exactly that. A sentinel's `--once` is not a dry run:
 a work answer spends one of the issue's two session attempts (docs/operations.md, "The
 sentinel"), so run it at most once by hand.
 
+A gate on the gate runner (`loop/gate-runner.ts`; the reviewer's is the first,
+docs/operations.md, "The gate runner") ends the way every other gate on it
+does: `--once` exits 0 on `work available — …`,
+1 on `nothing to do — …`, and 2 with the reason on stderr when the gate is
+broken. A new role's gate is built on the runner: it supplies its name, its
+default poll interval and one poll, and its test file runs the shared gate
+contract suite (`loop/gate-contract.ts`) against it.
+
 You want `preflight: ready — N checks passed`. Warnings (e.g. `buildkite-logs`)
 don't stop the start. The gate prints either `work available — frontier
 ticket #…` or that there is nothing ready. Nothing ready is fine for a gated
