@@ -876,6 +876,60 @@ describe('loop identity', () => {
     expect(sessionArgv(run)[0]).not.toContain('claude-opus-5-5');
   });
 
+  /**
+   * The clerk's gate on the gate runner (#322) describes its work as fields:
+   * `intake.kind` and, for a code-context case, `intake.ticket_key`. A described
+   * case is chosen from them, whatever its text says; one with no outcome file
+   * is still read from its text.
+   */
+  const clerkOutcome = (caseText: string, intake: string[]): string =>
+    ['version=1', 'gate=clerk-gate', 'outcome=work', `case=${caseText}`, ...intake, 'fields=yes', 'end', ''].join('\\n');
+
+  it("chooses a described clerk case's code-context session from its fields, not its case text", () => {
+    const run = runSupervisor(clerkWork(), ['1'], clerkEnv({
+      FAKE_GATE_OUTPUT: 'clerk-gate: work available — a case worded any way at all',
+      FAKE_GATE_OUTCOME_SEQUENCE: clerkOutcome('a case worded any way at all', ['intake.kind=code-context', 'intake.ticket_key=OAI-77']),
+    }));
+    expect(run.status).toBe(0);
+    expect(run.argv).toContain('gate outcome-file=set');
+    expect(sessionArgv(run)).toHaveLength(1);
+    expect(sessionArgv(run)[0]).toContain('-p rendered:a stub code-context prompt');
+    expect(sessionArgv(run)[0]).toContain('--model claude-opus-5-5 --effort high');
+    expect(run.stdout).toContain('iteration 1 is code context OAI-77 — prompts/clerk-code-context.md on claude-opus-5-5 (effort high).');
+  });
+
+  it("runs a described report batch as a clerk iteration even when its case text reads like code context", () => {
+    const run = runSupervisor(clerkWork(), ['1'], clerkEnv({
+      FAKE_GATE_OUTPUT: CODE_CONTEXT_CASE,
+      FAKE_GATE_OUTCOME_SEQUENCE: clerkOutcome('code context OAI-62 (pwa)', ['intake.kind=report-batch']),
+    }));
+    expect(run.status).toBe(0);
+    expect(sessionArgv(run)).toHaveLength(1);
+    expect(sessionArgv(run)[0]).toContain('-p rendered:a stub clerk prompt');
+    expect(sessionArgv(run)[0]).not.toContain('claude-opus-5-5');
+    expect(run.stdout).not.toContain('is code context');
+  });
+
+  it("chooses the code-context session from the case text when the gate wrote no outcome file", () => {
+    // No FAKE_GATE_OUTCOME_SEQUENCE: the fake gate leaves the outcome file unwritten.
+    const run = runSupervisor(clerkWork(), ['1'], clerkEnv({ FAKE_GATE_OUTPUT: CODE_CONTEXT_CASE }));
+    expect(run.status).toBe(0);
+    expect(sessionArgv(run)[0]).toContain('-p rendered:a stub code-context prompt');
+    expect(run.stdout).toContain('iteration 1 is code context OAI-62 — prompts/clerk-code-context.md on claude-opus-5-5 (effort high).');
+  });
+
+  it("runs a described code-context case as a clerk iteration, with a warning, when code context is off", () => {
+    const run = runSupervisor(clerkWork(false), ['1'], clerkEnv({
+      FAKE_GATE_OUTPUT: 'clerk-gate: work available — code context OAI-77 (pwa)',
+      FAKE_GATE_OUTCOME_SEQUENCE: clerkOutcome('code context OAI-77 (pwa)', ['intake.kind=code-context', 'intake.ticket_key=OAI-77']),
+    }));
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('but code context is off for this run; running it as a clerk iteration.');
+    expect(sessionArgv(run)).toHaveLength(1);
+    expect(sessionArgv(run)[0]).toContain('-p rendered:a stub clerk prompt');
+    expect(sessionArgv(run)[0]).not.toContain('claude-opus-5-5');
+  });
+
   it("never renders the code-context prompt, or switches on its case text, for a role that is not the clerk", () => {
     const work = clerkWork();
     const run = runSupervisor(work, ['1'], { FAKE_GATE_OUTPUT: 'frontier-gate: work available — code context OAI-62 (pwa)' });
