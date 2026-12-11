@@ -3,11 +3,29 @@
  * which repository values were detected, the loop and check pickers, where a
  * validation problem belongs, and the pending card's steps.
  *
- * Pure, like `onboarding-model.ts` beside it: the form holds the state, the
+ * It also holds the form's fields for the form draft session (#334): the
+ * draft, the request body, how a submit's answer is read and settled, and the
+ * config check's answer read through the session's settle step.
+ *
+ * Pure, like `onboarding-model.ts` beside it: the session holds the state, the
  * server judges the config, and this only says how to show both.
  */
-import type { SetupDefaultsView, SetupPrView, SetupRecap } from "../contracts";
-import { listChips, mergesWithoutCi, requiredCheckNames, trackerHold, type SetupForm, type TrackerDraft } from "./onboarding-model";
+import type { SetupDefaultsView, SetupPrView, SetupRecap, SetupSubmitResult, SetupValidation } from "../contracts";
+import type { CommandError, Result } from "./command-model";
+import { settleAnswer, type FormFields, type Outcome } from "./form-draft-session";
+import {
+  configFromForm,
+  EMPTY_TRACKER,
+  formFromConfig,
+  listChips,
+  mergesWithoutCi,
+  requiredCheckNames,
+  trackerBlock,
+  trackerHold,
+  type SetupForm,
+  type TrackerDraft,
+} from "./onboarding-model";
+import type { SaveNotice } from "./rules-save-model";
 
 /** The form's sections, in the order the header's checklist lists them. */
 export type SectionId = "repository" | "loops" | "tracker" | "secrets";
@@ -197,6 +215,19 @@ export interface ChecklistInput {
   problems: readonly string[] | null;
 }
 
+/** Why the repository section cannot go on the PR yet (a blank field), or null. */
+function repositoryHold(form: SetupForm): string | null {
+  const blank = REPO_FIELDS.filter((field) => form[field.key].trim() === "");
+  return blank.length > 0 ? `fill in ${blank.map((field) => field.label.toLowerCase()).join(", ")}` : null;
+}
+
+/** Why the loops section cannot go on the PR yet, or null. */
+function loopsHold(form: SetupForm): string | null {
+  if (loopNames(form).length === 0) return "name a loop";
+  if (!mergesWithoutCi(form) && requiredCheckNames(form).length === 0) return "tick a check, or merge when the gates pass";
+  return null;
+}
+
 /** The header's checklist: one row per section, done or what is left. */
 export function sectionStatuses({ form, detected, tracker, trackerSaved, problems }: ChecklistInput): SectionStatus[] {
   const problemsIn = (id: SectionId): number => (problems ?? []).filter((problem) => problemSection(problem) === id).length;
@@ -207,24 +238,13 @@ export function sectionStatuses({ form, detected, tracker, trackerSaved, problem
     return { id, label: SECTION_LABELS[id], done: true, detail };
   };
 
-  const blank = REPO_FIELDS.filter((field) => form[field.key].trim() === "");
   const guessed = REPO_FIELDS.some((field) => field.key !== "displayName" && !detected[field.key]);
-  const repository = row(
-    "repository",
-    blank.length > 0 ? `fill in ${blank.map((field) => field.label.toLowerCase()).join(", ")}` : null,
-    guessed ? "check the guessed values" : "detected",
-  );
+  const repository = row("repository", repositoryHold(form), guessed ? "check the guessed values" : "detected");
 
   const loops = loopNames(form).length;
   const checks = requiredCheckNames(form).length;
-  const loopsHold =
-    loops === 0
-      ? "name a loop"
-      : !mergesWithoutCi(form) && checks === 0
-        ? "tick a check, or merge when the gates pass"
-        : null;
   const merging = mergesWithoutCi(form) ? "merges when the gates pass" : `waits for ${plural(checks, "check")}`;
-  const loopsRow = row("loops", loopsHold, `${plural(loops, "loop")} · ${merging}`);
+  const loopsRow = row("loops", loopsHold(form), `${plural(loops, "loop")} · ${merging}`);
 
   const trackerRow = row(
     "tracker",
@@ -245,6 +265,110 @@ export function sectionStatuses({ form, detected, tracker, trackerSaved, problem
   const secretsRow = row("secrets", secretsHold(form), secretsDetail);
 
   return [repository, loopsRow, trackerRow, secretsRow];
+}
+
+/* ------------------------------------------------------------ the form draft session */
+
+/**
+ * The session's form: the setup form plus where the tickets live, so the
+ * request body is built from the draft alone and a tracker choice survives a
+ * new defaults read. Whether the tracker's token was saved is not part of it:
+ * that is the view's, set by Connect.
+ */
+export type SetupDraft = SetupForm & { tracker: TrackerDraft };
+
+export interface SetupBody {
+  config: Record<string, unknown>;
+  acknowledgeNoRequiredChecks?: true;
+}
+
+/**
+ * The body `/api/setup` (or, as the validation candidate, `/api/setup/validate`)
+ * is sent. A tracker still being connected is left off the candidate: its
+ * blank team would only repeat what the checklist already says is left.
+ */
+export function setupBody(
+  draft: SetupDraft,
+  view: SetupDefaultsView,
+  { forValidation, trackerSaved = false }: { forValidation: boolean; trackerSaved?: boolean },
+): SetupBody {
+  // The tracker goes in as its own block, never as a form key.
+  const { tracker, ...form } = draft;
+  const waits = forValidation && trackerHold(tracker, trackerSaved) !== null;
+  return {
+    config: configFromForm(view.config, form, waits ? null : trackerBlock(tracker)),
+    ...(mergesWithoutCi(form) ? { acknowledgeNoRequiredChecks: true as const } : {}),
+  };
+}
+
+const sameValue = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** The form-only holds the checklist shows, in its order; not the tracker's, which needs `trackerSaved`. */
+function setupProblems(draft: SetupDraft): string[] {
+  return [repositoryHold(draft), loopsHold(draft), secretsHold(draft)].filter((hold): hold is string => hold !== null);
+}
+
+export const setupFields: FormFields<SetupDefaultsView, SetupDraft, SetupBody, SetupSubmitResult> = {
+  fromView: (view) => ({ ...formFromConfig(view.config, { checksRead: view.checksRead ?? true }), tracker: EMPTY_TRACKER }),
+  changedCount(a, b) {
+    const { tracker: trackerA, ...formA } = a;
+    const { tracker: trackerB, ...formB } = b;
+    const keys = new Set([...Object.keys(formA), ...Object.keys(formB)]) as Set<keyof SetupForm>;
+    let count = 0;
+    for (const key of keys) if (!sameValue(formA[key], formB[key])) count++;
+    return count + (sameValue(trackerA, trackerB) ? 0 : 1);
+  },
+  problems: setupProblems,
+  body: (draft, view) => (view === undefined ? null : setupBody(draft, view, { forValidation: false })),
+  notSaved: (draft): SaveNotice => ({ tone: "bad", text: "Setup PR not opened", items: setupProblems(draft) }),
+  // Only an answer naming the PR it opened is one: an empty or unreadable 2xx is a failure, never a landed submit.
+  answer(value) {
+    if (typeof value !== "object" || value === null) return null;
+    const { pr, branch } = value as { pr?: unknown; branch?: unknown };
+    if (typeof pr !== "object" || pr === null) return null;
+    const url = (pr as { url?: unknown }).url;
+    if (typeof url !== "string" || url === "" || typeof branch !== "string") return null;
+    return value as SetupSubmitResult;
+  },
+  settle: (answer) => ({ landed: true, notice: { tone: "good", text: "Setup PR opened", url: answer.pr.url } }),
+  // A landed submit keeps what the operator sent: the defaults read is the
+  // checkout's detection and never reflects the config the PR carries, so
+  // following the next read would put the detected values back in the form.
+  afterSave: (current) => current,
+};
+
+/** A validate answer the form can read: a boolean `valid` and a list of problems, each a string. */
+function readCheck(value: unknown): SetupValidation | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { valid, problems } = value as { valid?: unknown; problems?: unknown };
+  if (typeof valid !== "boolean" || !Array.isArray(problems)) return null;
+  if (!problems.every((problem) => typeof problem === "string")) return null;
+  return { valid, problems: problems as string[] };
+}
+
+/**
+ * The validation check's answer, through the session's settle step: it is not
+ * a save, so only whether it failed and the problems it named are kept. A
+ * cancelled check is a failed one too, so the form never sits "checking".
+ */
+export function settleCheck(result: Result<unknown, CommandError>, at: number): { failed: boolean; problems: string[] | null } {
+  // The settle step carries the problems on its notice; the check shows them where they belong, not as a notice.
+  const carry = (answer: SetupValidation) => ({ landed: true, notice: { tone: "good" as const, text: "Checked", items: answer.problems } });
+  const settled = settleAnswer(result, "checked", readCheck, carry, at);
+  const outcome = settled.outcome;
+  if (outcome === null || outcome.kind === "refused") return { failed: true, problems: null };
+  return { failed: false, problems: outcome.notice.items ?? [] };
+}
+
+/** Whether the session's save opened the setup PR. */
+export function submitLanded(outcome: Outcome | null): boolean {
+  return outcome !== null && outcome.kind === "notice" && outcome.verb === "saved" && outcome.notice.tone === "good";
+}
+
+/** The problems a refused submit named, shown where the check's go; null for any other refusal, which is the failure notice. */
+export function submitProblems(outcome: Outcome | null): string[] | null {
+  if (outcome === null || outcome.kind !== "refused") return null;
+  return outcome.error.problems ?? null;
 }
 
 /* ------------------------------------------------------------ the pending card */
