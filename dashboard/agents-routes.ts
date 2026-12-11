@@ -74,7 +74,7 @@
  *   - `POST /api/projects/remove` `{ project, confirm: true }` — unregister a
  *     project. Served at the top level, beside `GET /api/projects`.
  *
- * What lives here is the HTTP contract, in the shape of `lifecycle-routes.ts`:
+ * What lives here is the HTTP contract, in the shape of `lifecycle-group.ts`:
  * validate, call `agents.ts`, serialize. Whether an action went ahead or was
  * refused is agent dispatch's answer, returned as a 200 whose `outcome` says
  * so. No command, flag or path is named here.
@@ -155,7 +155,7 @@ import { projectSuggestions } from "./settings-suggestions";
 import { projectPrompts } from "./settings-prompts";
 import { cleanUpWorktrees } from "./worktree-cleanup";
 import type { GateRunner } from "./gate-run";
-import type { LifecycleFactory } from "./lifecycle-routes";
+import type { LifecycleFactory } from "./lifecycle-group";
 
 export const AGENTS_PATH = "/api/agents";
 /** The guide the Add-agent panel renders, as `docs/adding-an-agent.md`'s own bytes. */

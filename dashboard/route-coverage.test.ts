@@ -21,7 +21,7 @@ import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import * as controlGroup from "./control-group";
 import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
-import * as lifecycleRoutes from "./lifecycle-routes";
+import * as lifecycleGroup from "./lifecycle-group";
 import * as onboardingRoutes from "./onboarding-routes";
 import * as recordsRoutes from "./records-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
@@ -204,7 +204,7 @@ const MODULES = {
   controlGroup,
   hostSettingsRoutes,
   intakeRoutes,
-  lifecycleRoutes,
+  lifecycleGroup,
   onboardingRoutes,
   recordsRoutes,
   routes,
@@ -217,9 +217,9 @@ const CANDIDATES: readonly string[] = [
     ),
     ...Object.keys(LINEUP_ROUTES),
     // Matched by the chat group's registry rows through the dispatcher, or by
-    // regex in their modules (lifecycle-routes.ts CHECKOUT_PATH,
-    // records-routes.ts LOOP_RECORD_PATH, server.ts's table-read GETs), so no
-    // string constant names them.
+    // regex in their modules (records-routes.ts LOOP_RECORD_PATH, server.ts's
+    // table-read GETs) or by the registry's segments (lifecycle-group.ts's
+    // checkout row), so no string constant names them.
     `/api/chat`,
     `/api/chat/${CHAT_ID}`,
     `/api/chat/${CHAT_ID}/turn`,
@@ -234,11 +234,15 @@ const CANDIDATES: readonly string[] = [
     `/api/loops/${LOOP}/output`,
     "/api/stream",
     // Answered by the route registry (pull-detail-group.ts,
-    // control-group.ts, ticket-detail-group.ts, jav-group.ts,
-    // project-sleep-group.ts, claude-accounts-group.ts, connectors-group.ts,
-    // learnings-file-group.ts, doctor-group.ts), not a route module, so no
-    // module constant names them.
+    // control-group.ts, lifecycle-group.ts, ticket-detail-group.ts,
+    // jav-group.ts, project-sleep-group.ts, claude-accounts-group.ts,
+    // connectors-group.ts, learnings-file-group.ts, doctor-group.ts), not a
+    // route module, so no module constant names them.
     "/api/control",
+    "/api/start",
+    "/api/restart",
+    "/api/stop-now",
+    "/api/resume-work",
     "/api/pull",
     "/api/pull/diff",
     "/api/ticket",

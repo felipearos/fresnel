@@ -23,7 +23,7 @@ import type { JavAdapter } from "./jav-adapter";
 import { javGroup } from "./jav-group";
 import type { LearningsFileAdapter } from "./learnings-file-adapter";
 import { learningsFileGroup } from "./learnings-file-group";
-import { lifecycleGroup } from "./lifecycle-group";
+import { lifecycleGroup, type LifecycleGroupDeps } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
 import { outputGroup, type OutputGroupDeps } from "./output-group";
@@ -57,6 +57,7 @@ export interface LocalWorldDeps {
   usage?: UsageGroupDeps;
   stream?: StreamGroupDeps;
   output?: OutputGroupDeps;
+  lifecycle?: LifecycleGroupDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -81,7 +82,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...controlGroup(deps.control),
     ...onboardingGroup,
     ...agentsGroup,
-    ...lifecycleGroup,
+    ...lifecycleGroup(deps.lifecycle),
     ...doctorGroup(deps.doctor),
     ...chatGroup(deps.chat),
     ...recordsGroup,
