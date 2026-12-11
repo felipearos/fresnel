@@ -89,30 +89,31 @@ const ALLOWED: Record<string, string[]> = {
   // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, a leaf it imports for its types only (pinned below).
   "route-table.ts": ["../lineup/contracts", "./command-requests", "./contracts", "./overview"],
   // The local route world (#350) and its feature groups: decisions over the
-  // route table only; the PR tab's group holds the one adapter it calls.
-  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-group", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-group", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-group", "./route-table"],
+  // route table only; a group that answers its rows (#351) holds the one
+  // adapter it calls, and the world names each adapter's type to hand it on.
+  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-adapter", "./ticket-detail-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   "automations-group.ts": ["./route-table"],
   "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
-  "claude-accounts-group.ts": ["./route-table"],
-  "connectors-group.ts": ["./route-table"],
+  "claude-accounts-group.ts": ["./claude-accounts-adapter", "./command-requests", "./contracts", "./local-world", "./route-table"],
+  "connectors-group.ts": ["./command-requests", "./connectors-adapter", "./contracts", "./local-world", "./route-table"],
   // The control command's registry handler (#356): request validation over
   // dispatch, nothing more; `./local-world` for its context type alone.
   "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./dispatch", "./local-world", "./route-table"],
-  "doctor-group.ts": ["./route-table"],
+  "doctor-group.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter", "./local-world", "./route-table"],
   "evals-group.ts": ["./route-table"],
   "host-settings-group.ts": ["./route-table"],
   "intake-group.ts": ["./route-table"],
-  "jav-group.ts": ["./route-table"],
-  "learnings-file-group.ts": ["./route-table"],
+  "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],
+  "learnings-file-group.ts": ["./command-requests", "./learnings-file-adapter", "./local-world", "./route-table"],
   "lifecycle-group.ts": ["./route-table"],
   "lineup-group.ts": ["./route-table"],
   "onboarding-group.ts": ["./route-table"],
-  "project-sleep-group.ts": ["./route-table"],
+  "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
   "records-group.ts": ["./route-table"],
   "remote-only-group.ts": ["./route-table"],
   "server-group.ts": ["./route-table"],
-  "ticket-detail-group.ts": ["./route-table"],
+  "ticket-detail-group.ts": ["./local-world", "./route-table", "./ticket-detail-adapter"],
   "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
   // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
   "overview.ts": ["./contracts"],
@@ -185,7 +186,7 @@ const ALLOWED: Record<string, string[]> = {
     "./control-adapter",
     "./control-group",
     "./control-view",
-    "./doctor-routes",
+    "./doctor-group",
     "./evals-adapter",
     "./evals-routes",
     "./gate-run",
@@ -195,23 +196,17 @@ const ALLOWED: Record<string, string[]> = {
     "./intake-routes",
     "./iteration-output",
     "./jav-adapter",
-    "./jav-routes",
     "./learnings-file-adapter",
-    "./learnings-file-routes",
     "./lifecycle-routes",
     "./local-world",
     "./onboarding",
     "./onboarding-routes",
     "./project-sleep-adapter",
-    "./project-sleep-routes",
     "./claude-accounts-adapter",
-    "./claude-accounts-routes",
     "./connectors-adapter",
-    "./connectors-routes",
     "./projects",
     "./pull-detail-adapter",
     "./ticket-detail-adapter",
-    "./ticket-detail-routes",
     "./records-routes",
     "./reconcile",
     "./route-table",
@@ -239,7 +234,7 @@ const ALLOWED: Record<string, string[]> = {
     "./control-group",
     "./control-view",
     "./doctor-adapter",
-    "./doctor-routes",
+    "./doctor-group",
     "./evals-adapter",
     "./gate-run",
     "./executor",
@@ -338,13 +333,11 @@ const ALLOWED: Record<string, string[]> = {
   // The control view reads the record through the control adapter and builds
   // nothing itself: no subprocess, no filesystem, no ralph module.
   "control-view.ts": ["./aggregate", "./contracts", "./control-adapter"],
-  // The plugin doctor: one harness script run for a loop's checkout, and its
-  // route. Neither reaches a plugin but through that script.
+  // The plugin doctor: one harness script run for a loop's checkout; its
+  // group (`doctor-group.ts`) reaches a plugin only through that script.
   "doctor-adapter.ts": ["node:path", "./adapter", "./contracts", "./control-adapter"],
-  "doctor-routes.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter"],
-  // Jav: reaches `models/jav.ts` by CLI only, and its route is a thin shell over that.
+  // Jav: reaches `models/jav.ts` by CLI only, and its group is a thin shell over that.
   "jav-adapter.ts": ["node:path", "./cli-read", "./contracts", "./executor"],
-  "jav-routes.ts": ["./jav-adapter"],
   // The intake page (#459): reaches `clerk/clerk-intake.ts` by CLI only, two
   // read-only argv shapes, and its route is GET over that and nothing else.
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
@@ -354,17 +347,14 @@ const ALLOWED: Record<string, string[]> = {
   "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
   // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
   "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
-  "ticket-detail-routes.ts": ["./ticket-detail-adapter"],
   // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
-  // and its route validates a body and calls one of them. The route reads a
+  // and its group validates a body and calls one of them. The group reads a
   // wake time with the page's own pure grammar (`ui/wake-time.ts`), so the two
   // cannot disagree on what a wake time is.
   "project-sleep-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "project-sleep-routes.ts": ["./command-requests", "./contracts", "./project-sleep-adapter", "./ui/wake-time"],
   // The host's Claude accounts: reaches `runners/claude-account.ts` by CLI only, one
-  // read and five writes, and its route validates a body and calls one.
+  // read and five writes, and its group validates a body and calls one.
   "claude-accounts-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "claude-accounts-routes.ts": ["./claude-accounts-adapter", "./command-requests", "./contracts"],
   // The machine's automations: reaches `automations.ts` by CLI only, one read
   // and five writes, and its route validates a body and calls one. The CLI
   // owns the store and the timer; the page never writes either itself.
@@ -373,13 +363,11 @@ const ALLOWED: Record<string, string[]> = {
   // The project's Connectors (#159): reaches `connectors/connectors.ts` by CLI
   // only, one read, and the host connector store (#160) through
   // `connectors/store.ts`'s test, save and remove, the token on stdin; its
-  // route validates a body and calls one.
+  // group validates a body and calls one.
   "connectors-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "connectors-routes.ts": ["./command-requests", "./connectors-adapter", "./contracts"],
   // Filing one learning as a ticket: reaches `findings.ts file` by CLI only,
-  // which publishes through the journal lock; its route validates a slug.
+  // which publishes through the journal lock; its group validates a slug.
   "learnings-file-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "learnings-file-routes.ts": ["./command-requests", "./contracts", "./learnings-file-adapter"],
   "evals-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "evals-routes.ts": ["./command-requests", "./contracts", "./evals-adapter"],
   // The start/restart routes: request validation over lifecycle dispatch.
@@ -1844,7 +1832,7 @@ describe("the control surface is the documented one", () => {
   });
 
   it("never signals a process", () => {
-    for (const file of ["control-adapter.ts", "executor.ts", "dispatch.ts", "control-group.ts", "lifecycle-routes.ts", "doctor-adapter.ts", "doctor-routes.ts", "server.ts"]) {
+    for (const file of ["control-adapter.ts", "executor.ts", "dispatch.ts", "control-group.ts", "lifecycle-routes.ts", "doctor-adapter.ts", "doctor-group.ts", "server.ts"]) {
       const text = source(file);
       for (const dangerous of ["process.kill", "SIGTERM", "SIGKILL", "SIGINT", "worker-stop", "pkill"]) {
         expect(text, file).not.toContain(dangerous);
@@ -2295,7 +2283,7 @@ describe("only adapters call an Executor (#640)", () => {
       "control-group.ts",
       "lifecycle-routes.ts",
       "chat-group.ts",
-      "doctor-routes.ts",
+      "doctor-group.ts",
       "agents-routes.ts",
       "onboarding-routes.ts",
     ]) {

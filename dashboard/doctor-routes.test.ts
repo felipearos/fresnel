@@ -17,7 +17,7 @@ import { coderRoster } from "./contracts";
 import type { DoctorView, RuntimeSnapshot } from "./contracts";
 import { createProcessExecutor } from "./control-adapter";
 import { DOCTOR_SURFACE, createDoctorAdapter, parseDoctorOutput } from "./doctor-adapter";
-import type { DoctorFactory } from "./doctor-routes";
+import type { DoctorFactory } from "./doctor-group";
 import { createRecordingExecutor, type RecordedCall } from "./recording-executor";
 import { createHandler } from "./server";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -209,7 +209,7 @@ describe("reading the doctor's answer", () => {
 describe("the page's side of the doctor names no plugin backend", () => {
   it("runs one harness script and names no verb of any plugin", () => {
     expect(DOCTOR_SURFACE.script).toBe("plugins/plugin-doctor.ts");
-    for (const file of ["doctor-adapter.ts", "doctor-routes.ts", "ui/doctor.tsx", "ui/doctor-model.ts"]) {
+    for (const file of ["doctor-adapter.ts", "doctor-group.ts", "ui/doctor.tsx", "ui/doctor-model.ts"]) {
       const text = readFileSync(join(HERE, file), "utf8");
       // `plugins/plugin-doctor.ts` is the harness script itself; any other `plugins/x` is a plugin's own folder.
       expect(text, file).not.toMatch(/\borca\b|orchestration|RALPH_ORCA_|plugins\/(?!plugin-doctor\.ts)[a-z]/i);

@@ -9,8 +9,8 @@ import { subprocessSuite } from "../test-support/test-timeouts";
 import type { JavView } from "./contracts";
 import { strandedLabels } from "./ui/jav-model";
 import { createJavAdapter, JavError, narrowJavConfig, narrowJavView, type JavAdapter } from "./jav-adapter";
-import { handleJavRoute } from "./jav-routes";
 import { writeProjectConfig } from "./fixtures";
+import { createHandler, type ProjectScope } from "./server";
 import { createRecordingExecutor } from "./recording-executor";
 
 // The real-adapter cases below run `bun jav.ts`.
@@ -33,34 +33,62 @@ const fake = (overrides: Partial<JavAdapter> = {}): JavAdapter => ({
   ...overrides,
 });
 
-const request = (path: string, init?: RequestInit) => new Request(`http://127.0.0.1${path}`, init);
+const PROJECT = "loggd";
+
+/** The local dashboard with one project whose only reader is this Jav adapter. */
+const serve = (jav: JavAdapter) => {
+  const scope: ProjectScope = {
+    project: { id: PROJECT, path: "/nonexistent/jav/loggd", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+    adapter: {
+      read: async () => {
+        throw new Error("not in this test");
+      },
+    },
+    jav,
+  };
+  return createHandler({ projects: () => [scope], shell: "<html>shell</html>" });
+};
+
+/** `/api/x` asked as the project's `/api/p/<project>/x`, same-origin as the page asks it. */
+const request = (path: string, method = "GET", body?: string) =>
+  new Request(`http://127.0.0.1/api/p/${PROJECT}${path.slice("/api".length)}`, {
+    method,
+    headers: { "sec-fetch-site": "same-origin", ...(method === "GET" ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body }),
+  });
 
 describe("jav routes", () => {
-  it("serves the read on GET and leaves other paths alone", async () => {
-    const jav = fake();
-    const response = await handleJavRoute(request("/api/jav"), "/api/jav", jav);
-    expect(await response?.json()).toEqual(view);
-    expect(await handleJavRoute(request("/api/loops"), "/api/loops", jav)).toBeNull();
+  it("serves the read on GET", async () => {
+    const response = await serve(fake())(request("/api/jav"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(view);
   });
 
   it("saves the posted config, and answers 400 with every problem when refused", async () => {
     const save = vi.fn(async () => ({ valid: false, problems: ["a", "b"] }));
-    const response = await handleJavRoute(
-      request("/api/jav/save", { method: "POST", body: JSON.stringify({ config: { enabled: true } }) }),
-      "/api/jav/save",
-      fake({ save }),
-    );
+    const response = await serve(fake({ save }))(request("/api/jav/save", "POST", JSON.stringify({ config: { enabled: true } })));
     expect(save).toHaveBeenCalledWith({ enabled: true });
-    expect(response?.status).toBe(400);
-    expect(await response?.json()).toEqual({ error: "JavInvalid", message: "the routing was refused", valid: false, problems: ["a", "b"] });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "JavInvalid", message: "the routing was refused", valid: false, problems: ["a", "b"] });
   });
 
-  it("refuses the wrong method and a body without a config, never reaching the adapter", async () => {
+  it("answers a valid save with the save's result", async () => {
     const jav = fake();
-    expect((await handleJavRoute(request("/api/jav", { method: "POST" }), "/api/jav", jav))?.status).toBe(405);
-    expect((await handleJavRoute(request("/api/jav/save"), "/api/jav/save", jav))?.status).toBe(405);
-    const bad = await handleJavRoute(request("/api/jav/save", { method: "POST", body: "{}" }), "/api/jav/save", jav);
-    expect(bad?.status).toBe(400);
+    const response = await serve(jav)(request("/api/jav/save", "POST", JSON.stringify({ config: { enabled: true } })));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ valid: true, problems: [] });
+    expect(jav.save).toHaveBeenCalledWith({ enabled: true });
+  });
+
+  it("refuses the wrong method, a body without a config and one that is not JSON, never reaching the adapter", async () => {
+    const jav = fake();
+    const handler = serve(jav);
+    expect((await handler(request("/api/jav", "POST", "{}"))).status).toBe(405);
+    expect((await handler(request("/api/jav/save"))).status).toBe(405);
+    const bad = await handler(request("/api/jav/save", "POST", "{}"));
+    expect(bad.status).toBe(400);
+    const garbled = await handler(request("/api/jav/save", "POST", "{"));
+    expect(garbled.status).toBe(400);
     expect(jav.save).not.toHaveBeenCalled();
   });
 });

@@ -19,16 +19,10 @@ import * as automationsRoutes from "./automations-routes";
 import { ChatSessions } from "./chat";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
 import * as controlGroup from "./control-group";
-import * as doctorRoutes from "./doctor-routes";
 import * as hostSettingsRoutes from "./host-settings-routes";
 import * as intakeRoutes from "./intake-routes";
-import * as ticketDetailRoutes from "./ticket-detail-routes";
-import * as javRoutes from "./jav-routes";
 import * as lifecycleRoutes from "./lifecycle-routes";
 import * as onboardingRoutes from "./onboarding-routes";
-import * as projectSleepRoutes from "./project-sleep-routes";
-import * as claudeAccountsRoutes from "./claude-accounts-routes";
-import * as connectorsRoutes from "./connectors-routes";
 import * as recordsRoutes from "./records-routes";
 import { matchRoute, ROUTE_TABLE, type RouteMethod, type RouteRow } from "./route-table";
 import * as routes from "./routes";
@@ -208,16 +202,10 @@ const MODULES = {
   agentsRoutes,
   automationsRoutes,
   controlGroup,
-  doctorRoutes,
   hostSettingsRoutes,
   intakeRoutes,
-  ticketDetailRoutes,
-  javRoutes,
   lifecycleRoutes,
   onboardingRoutes,
-  projectSleepRoutes,
-  claudeAccountsRoutes,
-  connectorsRoutes,
   recordsRoutes,
   routes,
 };
@@ -246,10 +234,24 @@ const CANDIDATES: readonly string[] = [
     `/api/loops/${LOOP}/output`,
     "/api/stream",
     // Answered by the route registry (pull-detail-group.ts,
-    // control-group.ts), not a route module, so no module constant names them.
+    // control-group.ts, ticket-detail-group.ts, jav-group.ts,
+    // project-sleep-group.ts, claude-accounts-group.ts, connectors-group.ts,
+    // learnings-file-group.ts, doctor-group.ts), not a route module, so no
+    // module constant names them.
     "/api/control",
     "/api/pull",
     "/api/pull/diff",
+    "/api/ticket",
+    "/api/jav",
+    "/api/jav/save",
+    "/api/sleep",
+    "/api/claude-accounts",
+    "/api/connectors",
+    "/api/connectors/test",
+    "/api/connectors/save",
+    "/api/connectors/remove",
+    "/api/learnings/file",
+    "/api/doctor",
   ]),
 ];
 

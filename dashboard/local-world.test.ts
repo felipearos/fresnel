@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PullDetailView, PullDiffView } from "./contracts";
-import { localWorld } from "./local-world";
+import { localWorld, type LocalWorldDeps } from "./local-world";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
 import { agentsGroup } from "./agents-group";
@@ -38,6 +38,26 @@ const CHAT_ROWS: readonly RouteId[] = [
   "POST /api/chat/<id>/handback",
 ];
 const CONTROL_ROWS: readonly RouteId[] = ["POST /api/control"];
+/** The seven small per-project features' rows (#351): handlers once their adapter is given, not served without it. */
+const SMALL_ROWS: readonly RouteId[] = [
+  "GET /api/ticket",
+  "GET /api/jav",
+  "POST /api/jav/save",
+  "GET /api/sleep",
+  "POST /api/sleep",
+  "GET /api/claude-accounts",
+  "POST /api/claude-accounts",
+  "GET /api/connectors",
+  "POST /api/connectors/test",
+  "POST /api/connectors/save",
+  "POST /api/connectors/remove",
+  "POST /api/learnings/file",
+  "POST /api/doctor",
+];
+/** What a world with none of their dependencies decides NOT_SERVED. */
+const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS];
+/** A bare world's decision for a row: not served for a group missing its dependency, else on the chain. */
+const bareDecision = (id: RouteId) => (UNSERVED_BARE.includes(id) ? NOT_SERVED : FALL_THROUGH);
 
 const pulls: PullDetailAdapter = {
   view: async () => ({}) as PullDetailView,
@@ -57,20 +77,24 @@ const control: ControlGroupDeps = {
   },
 };
 
-/** Every static group; the PR, chat and control rows' groups are functions of their deps. */
+// Never called: the test only asks how each row is decided.
+const small = {
+  ticketDetail: {},
+  jav: {},
+  projectSleep: {},
+  claudeAccounts: {},
+  connectors: {},
+  learningsFile: {},
+  doctor: {},
+} as Required<Pick<LocalWorldDeps, "ticketDetail" | "jav" | "projectSleep" | "claudeAccounts" | "connectors" | "learningsFile" | "doctor">>;
+
+/** The groups that need no dependency; the PR, chat and control rows' groups are functions of their deps. */
 const GROUPS: Record<string, object> = {
-  javGroup,
   intakeGroup,
-  ticketDetailGroup,
-  projectSleepGroup,
-  claudeAccountsGroup,
-  connectorsGroup,
-  learningsFileGroup,
   evalsGroup,
   onboardingGroup,
   agentsGroup,
   lifecycleGroup,
-  doctorGroup,
   recordsGroup,
   lineupGroup,
   hostSettingsGroup,
@@ -87,11 +111,20 @@ describe("the local world", () => {
     }
   });
 
-  it("falls through on every row but the PR and chat rows; bare, the chat's rows are not served and the PR rows fall through", () => {
+  it("bare, the chat's and the seven small features' rows are not served, and every other row falls through", () => {
     const bare = localWorld({});
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
-      expect(bare[id], id).toBe(CHAT_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
+      expect(bare[id], id).toBe(bareDecision(id));
+    }
+  });
+
+  it("makes the seven small features' rows handlers once their adapters are given, and nothing else", () => {
+    const served = localWorld(small);
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (SMALL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(bareDecision(id));
     }
   });
 
@@ -100,7 +133,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (PULL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(CHAT_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
+      else expect(served[id], id).toBe(bareDecision(id));
     }
   });
 
@@ -109,7 +142,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CONTROL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(CHAT_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
+      else expect(served[id], id).toBe(bareDecision(id));
     }
     const all = localWorld({ pullDetail: pulls, chat, control });
     for (const id of [...PULL_ROWS, ...CHAT_ROWS, ...CONTROL_ROWS]) expect(typeof all[id], id).toBe("function");
@@ -120,20 +153,23 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe(FALL_THROUGH);
+      else expect(served[id], id).toBe(SMALL_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
     const both = localWorld({ pullDetail: pulls, chat });
     for (const id of [...PULL_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (today: the chat's rows)", () => {
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's and the seven small features' rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls }), localWorld({ chat }), localWorld({ pullDetail: pulls, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
-        if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || CHAT_ROWS.includes(id), id).toBe(true);
+        if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || UNSERVED_BARE.includes(id), id).toBe(true);
       }
     }
-    expect(Object.values(localWorld({ chat }))).not.toContain(NOT_SERVED);
+    // With every dependency given, only the remote-only rows are not served.
+    for (const [id, decision] of Object.entries(localWorld({ chat, ...small }))) {
+      if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
+    }
   });
 
   it("gives each row to one group", () => {
@@ -142,6 +178,13 @@ describe("the local world", () => {
       ...Object.keys(pullDetailGroup(pulls)),
       ...Object.keys(chatGroup(chat)),
       ...Object.keys(controlGroup(control)),
+      ...Object.keys(ticketDetailGroup(small.ticketDetail)),
+      ...Object.keys(javGroup(small.jav)),
+      ...Object.keys(projectSleepGroup(small.projectSleep)),
+      ...Object.keys(claudeAccountsGroup(small.claudeAccounts)),
+      ...Object.keys(connectorsGroup(small.connectors)),
+      ...Object.keys(learningsFileGroup(small.learningsFile)),
+      ...Object.keys(doctorGroup(small.doctor)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());

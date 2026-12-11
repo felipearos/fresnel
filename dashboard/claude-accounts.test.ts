@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { coderRoster, type ClaudeAccountsRequest, type RuntimeSnapshot } from "./contracts";
 import { claudeAccountsArgs, createClaudeAccountsAdapter, parseClaudeAccountsView } from "./claude-accounts-adapter";
-import { parseClaudeAccountsRequest } from "./claude-accounts-routes";
+import { parseClaudeAccountsRequest } from "./claude-accounts-group";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
 

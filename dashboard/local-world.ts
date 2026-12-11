@@ -1,30 +1,37 @@
 /**
  * The local server's route world (#350): every row of the route table, decided
- * by the feature group whose route module answers it today. Each group sits
- * beside its feature's adapter or route module; the return type is the
+ * by its feature group. Each group sits beside its feature's adapter or route
+ * module; a group that holds handlers is a function of its dependency, and
+ * answers NOT_SERVED rows when it is not configured. The return type is the
  * registry's `RouteWorld`, so a row no group decides is a compile error here.
  */
 import { agentsGroup } from "./agents-group";
 import { automationsGroup } from "./automations-group";
 import { chatGroup, type ChatContext, type ChatGroupDeps } from "./chat-group";
+import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { claudeAccountsGroup } from "./claude-accounts-group";
+import type { ConnectorsAdapter } from "./connectors-adapter";
 import { connectorsGroup } from "./connectors-group";
 import { controlGroup, type ControlGroupDeps } from "./control-group";
-import { doctorGroup } from "./doctor-group";
+import { doctorGroup, type DoctorGroupDeps } from "./doctor-group";
 import { evalsGroup } from "./evals-group";
 import { hostSettingsGroup } from "./host-settings-group";
 import { intakeGroup } from "./intake-group";
+import type { JavAdapter } from "./jav-adapter";
 import { javGroup } from "./jav-group";
+import type { LearningsFileAdapter } from "./learnings-file-adapter";
 import { learningsFileGroup } from "./learnings-file-group";
 import { lifecycleGroup } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
+import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { projectSleepGroup } from "./project-sleep-group";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
 import { recordsGroup } from "./records-group";
 import { remoteOnlyGroup } from "./remote-only-group";
 import { serverGroup } from "./server-group";
+import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { ticketDetailGroup } from "./ticket-detail-group";
 import type { RouteWorld } from "./route-table";
 
@@ -33,6 +40,13 @@ export interface LocalWorldDeps {
   pullDetail?: PullDetailAdapter;
   chat?: ChatGroupDeps;
   control?: ControlGroupDeps;
+  ticketDetail?: TicketDetailAdapter;
+  jav?: JavAdapter;
+  projectSleep?: ProjectSleepAdapter;
+  claudeAccounts?: ClaudeAccountsAdapter;
+  connectors?: ConnectorsAdapter;
+  learningsFile?: LearningsFileAdapter;
+  doctor?: DoctorGroupDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -41,19 +55,19 @@ export type LocalContext = ChatContext;
 export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
   return {
     ...serverGroup,
-    ...javGroup,
+    ...javGroup(deps.jav),
     ...intakeGroup,
-    ...ticketDetailGroup,
-    ...projectSleepGroup,
-    ...claudeAccountsGroup,
-    ...connectorsGroup,
-    ...learningsFileGroup,
+    ...ticketDetailGroup(deps.ticketDetail),
+    ...projectSleepGroup(deps.projectSleep),
+    ...claudeAccountsGroup(deps.claudeAccounts),
+    ...connectorsGroup(deps.connectors),
+    ...learningsFileGroup(deps.learningsFile),
     ...evalsGroup,
     ...controlGroup(deps.control),
     ...onboardingGroup,
     ...agentsGroup,
     ...lifecycleGroup,
-    ...doctorGroup,
+    ...doctorGroup(deps.doctor),
     ...chatGroup(deps.chat),
     ...recordsGroup,
     ...lineupGroup,
