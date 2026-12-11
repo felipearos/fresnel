@@ -85,7 +85,7 @@ export function ticketOf(pr: Pick<MergedPr, "body" | "closingIssues">, tracker: 
 
 /**
  * The roster loop a PR body is stamped for by the §5.3 provenance line, or
- * null for a human PR. `frontier/frontier-gate.ts` `provenance()` reads the roster of
+ * null for a human PR. `frontier/pull-requests.ts` `provenance()` reads the roster of
  * the checkout it runs in; the verifier is handed its project's roster, so it
  * builds the same pattern from that.
  */

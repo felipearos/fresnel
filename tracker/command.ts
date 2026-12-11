@@ -32,6 +32,8 @@ export async function run(bin: string, args: string[]): Promise<string> {
   });
 }
 
+const firstLine = (text: string): string => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
+
 /**
  * A bounded `gh` run in the project: a hung call fails the poll rather than
  * hanging it. It rejects on a failure, as the tracker adapter expects of its
@@ -43,7 +45,11 @@ export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], in
   return (args, input) =>
     new Promise((resolve, reject) => {
       const child = execFile("gh", args, { cwd: root, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error) reject(new CommandError(`gh ${args.join(" ")} failed: ${String(stderr) || error.message}`, String(stdout)));
+        // The reviewer's message shape, kept for all three gates: the first
+        // three args name the call without dragging in an issue body passed as
+        // `--body`, and gh's first non-blank stderr line is the reason a
+        // caller's own `firstLine` would otherwise lose behind that body.
+        if (error) reject(new CommandError(`gh ${args.slice(0, 3).join(" ")} failed: ${firstLine(String(stderr)) || error.message}`, String(stdout)));
         else resolve(String(stdout));
       });
       if (input !== undefined) child.stdin?.end(input);

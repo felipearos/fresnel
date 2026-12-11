@@ -1149,7 +1149,7 @@ first, then the lowest number, and none while the medic already holds one: it
 takes the ticket's claim lease (`<owner>/<n>-…` names the ticket) under its
 own run and the supervisor's pid, so the heartbeat renews exactly that lease,
 and refuses when the owner's lease is still live. The `-wip` on the PR is what
-keeps a returning owner off it (`frontier/frontier-gate.ts`'s `adoptedBy`), and one
+keeps a returning owner off it (`frontier/pull-requests.ts`'s `adoptedBy`), and one
 comment says who adopted it from whom, the owner's stop kind and how long it
 has been down. A failed or unparseable unattended read adopts nothing and
 hands nothing back. That includes a starting loop: while a live supervisor has

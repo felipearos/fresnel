@@ -35,9 +35,9 @@ function gateModules(): string[] {
 /** The relative modules a source imports, statically or dynamically, as repo paths. */
 function importedModules(from: string, source: string): string[] {
   const specifiers = [
-    ...source.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g),
-    ...source.matchAll(/\bimport\s*\(\s*"(\.{1,2}\/[^"]+)"\s*\)/g),
-    ...source.matchAll(/^\s*import\s+"(\.{1,2}\/[^"]+)"/gm),
+    ...source.matchAll(/\bfrom\s+["'](\.{1,2}\/[^"']+)["']/g),
+    ...source.matchAll(/\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g),
+    ...source.matchAll(/^\s*import\s+["'](\.{1,2}\/[^"']+)["']/gm),
   ].map((match) => match[1] ?? "");
   return specifiers.map((specifier) => {
     const path = relative(ROOT, resolve(ROOT, dirname(from), specifier));
@@ -84,7 +84,7 @@ describe("gate imports (#314)", () => {
       [CODER_GATE]: "",
       "ci-doctor/gate.ts": "",
       "verifier/gate.ts": "",
-      "sentinel/gate.ts": 'import { boundedGh } from "../verifier/gate";\nimport {\n  poll,\n} from "../ci-doctor/gate";\nimport { formatDuration } from "../frontier/frontier-gate";\n',
+      "sentinel/gate.ts": 'import { boundedGh } from "../verifier/gate";\nimport {\n  poll,\n} from \'../ci-doctor/gate\';\nimport { formatDuration } from "../frontier/frontier-gate";\n',
     };
     expect(violations(Object.keys(planted), (path) => planted[path] ?? "")).toEqual([
       "sentinel/gate.ts imports verifier/gate.ts",

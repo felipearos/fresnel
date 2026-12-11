@@ -80,7 +80,8 @@ import { TrackerUnavailableError, type Tracker } from "../tracker/types";
 import { join } from "node:path";
 
 // Moved to the frontier tool (#810) so `--take-one` can claim a closable parent
-// itself; re-exported so every importer of the gate keeps compiling.
+// itself; re-exported so every importer of the gate keeps compiling. The
+// plan fences are not: their importers read `next-tasks.ts` itself (#314).
 export { closableParent, type OpenIssue } from "./next-tasks";
 
 // The blocking wait is the gate runner's (#315): this gate answers one poll
@@ -975,7 +976,7 @@ async function probeOpenClaims(loop: LoopName): Promise<ClaimedIssue[] | null> {
  * the same checkout stray while the invariant called it clean — the two
  * disagreeing forever, which is a `BLOCKED_STREAK_LIMIT` halt.
  *
- * Through `planLocation`, which is this file's resolver already: the
+ * Through `planLocation` (`frontier/plan.ts`), the resolver this file uses already: the
  * supervisor's exports, then the project's committed config, then `main`. The
  * config step is what the env alone cannot cover, and this gate is documented
  * as a hand-run (`docs/operations.md`, `docs/adding-an-agent.md`) with no supervisor exports

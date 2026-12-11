@@ -941,7 +941,7 @@ const realRelease: CaseIssueIo["release"] = async (issue) => {
  * release wirings there would be three chances for the two callers to drift —
  * most dangerously on `realRelease`'s polled lock, whose single-attempt
  * version leaves a claim behind on a ticket about to be offered. (`revert.ts`
- * substitutes `gate.ts`'s `ghRunner` for the `gh` field, because it shares one
+ * substitutes `gh.ts`'s `ghRunner` for the `gh` field, because it shares one
  * runner with its own reads; the two are the same `execFile` call with the
  * same 32 MB buffer.)
  *
