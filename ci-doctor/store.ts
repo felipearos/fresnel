@@ -5,10 +5,24 @@
  * It lives in Git's common directory (`<git-common-dir>/ralph/ci-health.json`),
  * beside the claim and host lease stores, so every loop on the project reads
  * the same file, and it is locked with the same `withStore` pattern as
- * `claims/host-lease.ts`. It is a CACHE: deleted or unreadable, it starts empty and
- * the next scan rebuilds it from a full-window scan of Buildkite. Decisions
- * that must survive a lost store are written to GitHub by later stages, not
- * kept only here.
+ * `claims/host-lease.ts`.
+ *
+ * Most of it is a CACHE: `builds`, `failures`, `cases`, `cursor`, `jobsSeen`,
+ * `main`, `retries`, `reverts`, `metrics`, `backfill` and the rest are rebuilt
+ * by the next full-window scan of Buildkite, so deleted or unreadable they
+ * start empty. Decisions that must survive a lost store are written to GitHub
+ * by later stages, not kept only here.
+ *
+ * Two fields are CLAIMS, not cache: `leases` (the doctors' case leases,
+ * `ci-doctor/case-lease.ts`) and `medicAdoptions` (pr-medic). A scan cannot
+ * rebuild who is working a case, and an emptied lease would hand that case to
+ * a second doctor mid-diagnosis. So every write also copies them to a sibling
+ * claims file (`ci-health.claims.json`, `claimsPathOf`), and when the cache is
+ * missing, unparseable or of another version the claims come back from it.
+ * While the cache reads cleanly, ITS claims are the ones in force: a
+ * supervisor's heartbeat runs the code it started with for days, and one
+ * started before the claims file existed renews leases in the cache alone, so
+ * a claims file that always won would hand a renewed case to a second doctor.
  *
  * Shape (spec felipearos/ralph#132 §2, plus two fields the scan needs):
  *
@@ -19,7 +33,7 @@
  *   - `backfill`: where a scan whose one builds call came back full resumes.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export const CI_HEALTH_VERSION = 1 as const;
@@ -526,31 +540,98 @@ export function storePathFromGit(cwd = process.cwd()): string {
 }
 
 /**
- * The store, or an empty one when the file is missing, unparseable or of
- * another version. It is a cache: a bad file is rebuilt, never a reason to
- * stop a loop.
+ * Where the claims kept beside the cache at `path` live: `ci-health.json` →
+ * `ci-health.claims.json`. A sibling, so it shares the cache's directory and
+ * `withStore`'s lock without a path of its own to configure.
+ */
+export function claimsPathOf(path: string): string {
+  return path.endsWith(".json") ? `${path.slice(0, -".json".length)}.claims.json` : `${path}.claims.json`;
+}
+
+interface ClaimsFile {
+  version: 1;
+  leases: Record<string, Lease>;
+  medicAdoptions?: CiHealthStore["medicAdoptions"];
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The claims file, or null when it is missing, unparseable or of another shape. */
+function readClaims(path: string): ClaimsFile | null {
+  try {
+    const value = JSON.parse(readFileSync(claimsPathOf(path), "utf8")) as Partial<ClaimsFile> | null;
+    if (value?.version !== 1 || !isPlainObject(value.leases)) return null;
+    return value as ClaimsFile;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The store: the cache, or an empty one when its file is missing,
+ * unparseable or of another version — a bad cache is rebuilt by the next
+ * scan, never a reason to stop a loop. A cache that reads cleanly carries
+ * the claims in force; a lost one takes its claims (`leases`,
+ * `medicAdoptions`) back from the claims file, which is what keeps a case
+ * leased while the cache is rebuilt. A missing or corrupt claims file leaves
+ * them empty, as before it existed.
  */
 export function readStore(path: string): CiHealthStore {
+  const cache = readCache(path);
+  if (cache !== null) return cache;
+  const store = emptyStore();
+  const claims = readClaims(path);
+  if (claims) {
+    store.leases = claims.leases;
+    if (claims.medicAdoptions !== undefined) store.medicAdoptions = claims.medicAdoptions;
+  }
+  return store;
+}
+
+/** The cache as written, or null when it is missing, unparseable or of another version. */
+function readCache(path: string): CiHealthStore | null {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
   } catch {
-    return emptyStore();
+    return null;
   }
   try {
     const value = JSON.parse(raw) as Partial<CiHealthStore>;
-    if (value?.version !== CI_HEALTH_VERSION) return emptyStore();
+    if (value?.version !== CI_HEALTH_VERSION) return null;
     return { ...emptyStore(), ...value } as CiHealthStore;
   } catch {
-    return emptyStore();
+    return null;
   }
 }
 
+function writeAtomically(path: string, value: unknown): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
+    renameSync(temp, path);
+  } catch (error) {
+    // A failed write must not leave its temp file in the shared directory.
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * The cache first, then the claims copy. The cache is where a claim takes
+ * effect, so a failed cache write fails the change as it always has; the copy
+ * is a backup read only once the cache is lost, so a failure to write it is
+ * swallowed rather than reported as a take that did not happen when it did.
+ */
 function writeStore(path: string, store: CiHealthStore): void {
   mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
+  writeAtomically(path, store);
+  const claims: ClaimsFile = { version: 1, leases: store.leases };
+  if (store.medicAdoptions !== undefined) claims.medicAdoptions = store.medicAdoptions;
+  try {
+    writeAtomically(claimsPathOf(path), claims);
+  } catch {}
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));

@@ -4656,7 +4656,10 @@ the loop's own poll, with the Orca route off, under the worktree's
 `supervisor.lock` so it never runs beside a supervisor.
 
 A role may hold a lease outside that store — the ci-doctor's case lease, in
-`<git-common-dir>/ralph/ci-health.json`, which expires in 120s. A role
+`<git-common-dir>/ralph/ci-health.json`, which expires in 120s. Every write
+copies it to `ci-health.claims.json` beside it, and a deleted or unreadable
+`ci-health.json` takes its leases back from that copy, so a doctor working a
+case keeps it while the next scan rebuilds the rest of the cache. A role
 registers its store in `roles/role-leases.ts`, and the supervisor's heartbeat renews
 whatever the running loop's role declares on the same pulse that renews the
 claim, for as long as that run holds it. A holder the beat finds gone is
