@@ -170,6 +170,28 @@ describe("seeding and rebasing", () => {
   });
 });
 
+describe("fields without an always-follow field", () => {
+  it("keeps every edit of an edited draft over a new read, and lets an untouched one follow", () => {
+    const { follows: _follows, ...rest } = FIELDS;
+    const fields: FormFields<View, Form, Body, Answer> = rest;
+    const deps = { send: () => Promise.resolve(COMMITTED), refresh: () => {}, now: () => 0 };
+
+    const edited = createFormDraftSession(fields, deps);
+    edited.read(VIEW);
+    edited.edit({ on: false, a: "mine", b: "two" });
+    edited.read({ on: true, a: "one", b: "theirs" });
+    // `on` would follow the read with a `follows`; without one the draft keeps it too.
+    expect(edited.snapshot().draft).toEqual({ on: false, a: "mine", b: "two" });
+    expect(edited.snapshot().base).toEqual({ on: true, a: "one", b: "theirs" });
+
+    const untouched = createFormDraftSession(fields, deps);
+    untouched.read(VIEW);
+    untouched.read({ on: false, a: "new", b: "theirs" });
+    expect(untouched.snapshot().draft).toEqual({ on: false, a: "new", b: "theirs" });
+    expect(untouched.snapshot().dirty).toBe(0);
+  });
+});
+
 describe("dirty around a save", () => {
   it("counts before, holds during, and clears after a landed save until the read", async () => {
     const h = harness();

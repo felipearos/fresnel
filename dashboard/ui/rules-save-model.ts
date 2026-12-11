@@ -13,6 +13,8 @@ export interface SaveNotice {
   text: string;
   /** The PR to open, when the save opened one. */
   url?: string;
+  /** A list the notice shows under its text (the routing's refused save lists the answer's problems). */
+  items?: string[];
 }
 
 /** Whose rules: the sentence names the loop that reads them. */
