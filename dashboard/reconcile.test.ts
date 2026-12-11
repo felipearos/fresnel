@@ -62,7 +62,7 @@ afterAll(() => scratchRoots.splice(0).forEach((dir) => rmSync(dir, { recursive: 
 interface Script {
   liveness: Liveness;
   /** Null: mid-iteration. Undefined: no durable record at all. */
-  stop?: { kind: StopKind; why: string; signal?: string; self?: boolean } | null;
+  stop?: { kind: StopKind; why: string; signal?: string; self?: boolean; hostStopping?: boolean } | null;
   heartbeat?: string;
   recorded?: boolean;
   /** The start gate's answer: `false` makes `project-config` omit the loop from `loops`. */
@@ -882,16 +882,17 @@ describe("a loop the host shutdown stopped before this boot (#6)", () => {
     }
     return { lines, last: last! };
   };
-  const stop = (signal: string | undefined, self: boolean | undefined) => ({
+  const stop = (signal: string | undefined, self: boolean | undefined, hostStopping?: boolean) => ({
     kind: "interrupted" as StopKind,
     why: "signal received",
     ...(signal === undefined ? {} : { signal }),
     ...(self === undefined ? {} : { self }),
+    ...(hostStopping === undefined ? {} : { hostStopping }),
   });
   const plain = "the loop ended: interrupted — signal received";
 
   it("restarts a self-recorded SIGTERM stop from before the boot, and says why", async () => {
-    const h = harness("shutdown-restart", { liveness: "dead", stop: stop("SIGTERM", true), stopAt: BEFORE });
+    const h = harness("shutdown-restart", { liveness: "dead", stop: stop("SIGTERM", true, true), stopAt: BEFORE });
     const { lines, last } = await passes(h, 1);
     expect(startCalls(h)).toHaveLength(1);
     expect(last.attempts).toHaveLength(1);
@@ -906,6 +907,25 @@ describe("a loop the host shutdown stopped before this boot (#6)", () => {
     expect(startCalls(h)).toEqual([]);
     expect(last.skipped[0]?.why).toBe(plain);
     expect(lines).toEqual([`reconcile: software-factory/ralph is down and stays stopped: ${plain}`]);
+  });
+
+  it("keeps a manual kill stopped across a later reboot", async () => {
+    const h = harness("shutdown-kill", { liveness: "dead", stop: stop("SIGTERM", true, false), stopAt: BEFORE });
+    const { lines, last } = await passes(h, 1);
+    const why = `${plain}; it was killed on a running host, not stopped by a shutdown, so it stays stopped`;
+    expect(startCalls(h)).toEqual([]);
+    expect(last.attempts).toEqual([]);
+    expect(last.skipped[0]?.why).toBe(why);
+    expect(lines).toEqual([`reconcile: software-factory/ralph is down and stays stopped: ${why}`]);
+  });
+
+  it("keeps #6's boot-time rule for a SIGTERM whose record does not say whether the host was stopping", async () => {
+    // A supervisor started before #284 runs the old trap and records no
+    // reading; the first reboot after the change must not leave it down.
+    const h = harness("shutdown-unclassified", { liveness: "dead", stop: stop("SIGTERM", true), stopAt: BEFORE });
+    const { last } = await passes(h, 1);
+    expect(startCalls(h)).toHaveLength(1);
+    expect(last.attempts[0]).toMatchObject({ outcome: "restarted", loop: "ralph" });
   });
 
   it("leaves SIGINT and SIGHUP from before the boot stopped", async () => {
@@ -965,7 +985,14 @@ describe("a loop the host shutdown stopped before this boot (#6)", () => {
   it("keeps today's answers for a supervisor alive or unseen", () => {
     const report = {
       liveness: "alive" as Liveness,
-      stopReason: { kind: "interrupted" as StopKind, why: "signal received", at: BEFORE, signal: "SIGTERM", self: true },
+      stopReason: {
+        kind: "interrupted" as StopKind,
+        why: "signal received",
+        at: BEFORE,
+        signal: "SIGTERM",
+        self: true,
+        hostStopping: true,
+      },
       run: "r",
       loop: "ralph",
       pid: 77,
@@ -987,7 +1014,7 @@ describe("a loop the host shutdown stopped before this boot (#6)", () => {
   it("is still blocked by a pending stop on the control record", async () => {
     const h = harness("shutdown-pending", {
       liveness: "dead",
-      stop: stop("SIGTERM", true),
+      stop: stop("SIGTERM", true, true),
       stopAt: BEFORE,
       stop_record: { kind: "interrupted", confirmation: "pending" },
     });
