@@ -65,16 +65,33 @@ const BODY_CHARS = 2000;
 const firstLine = (text: string): string => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
 const lastLine = (text: string): string => text.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
 
-/** The case from the environment, or `--pr N --head SHA` for a hand run. */
-function theCase(args: string[]): { number: number; head: string } | null {
+// The shapes the gate's case line accepts (`CASE` in gate.ts), so either source names the same head.
+const INTAKE_PR = /^[1-9]\d*$/;
+const HEAD_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * The case this run is about. `--pr N --head SHA` on the command line always
+ * wins (a hand run); else the intake variables the supervisor exports from
+ * the gate's fields (`$RALPH_INTAKE_PR`, `$RALPH_INTAKE_HEAD`, #317), when both
+ * are well formed; else `$RALPH_INTAKE_CASE`. A missing or malformed variable
+ * falls back to the case text rather than failing: a supervisor started
+ * before the fields existed hands its session only the case text.
+ */
+export function theCase(args: string[], env: NodeJS.ProcessEnv = process.env): { number: number; head: string } | null {
   const pr = args.indexOf("--pr");
   const head = args.indexOf("--head");
   if (pr >= 0 && head >= 0) {
     const number = Number(args[pr + 1]);
     const sha = args[head + 1] ?? "";
-    return Number.isInteger(number) && number > 0 && /^[0-9a-f]{40}$/.test(sha) ? { number, head: sha } : null;
+    return Number.isInteger(number) && number > 0 && HEAD_SHA.test(sha) ? { number, head: sha } : null;
   }
-  return parseCase(process.env.RALPH_INTAKE_CASE ?? "");
+  const intakePr = env.RALPH_INTAKE_PR?.trim() ?? "";
+  const intakeHead = env.RALPH_INTAKE_HEAD?.trim() ?? "";
+  if (INTAKE_PR.test(intakePr) && HEAD_SHA.test(intakeHead)) {
+    const number = Number(intakePr);
+    if (Number.isSafeInteger(number)) return { number, head: intakeHead };
+  }
+  return parseCase(env.RALPH_INTAKE_CASE ?? "");
 }
 
 function panelFor(root: string): ResolvedReviewers {
@@ -373,7 +390,7 @@ function summary(draft: Draft, editable: string): string {
 async function run(args: string[]): Promise<number> {
   const found = theCase(args);
   if (found === null) {
-    console.error("review: no reviewer case — RALPH_INTAKE_CASE names none (or pass --pr N --head SHA).");
+    console.error("review: no reviewer case — neither RALPH_INTAKE_PR/_HEAD nor RALPH_INTAKE_CASE names one (or pass --pr N --head SHA).");
     return EXIT.nocase;
   }
   const root = projectRoot();
@@ -510,7 +527,7 @@ function alive(pid: number): boolean {
 async function draft(args: string[]): Promise<number> {
   const found = theCase(args);
   if (found === null) {
-    console.error("review: no reviewer case — RALPH_INTAKE_CASE names none (or pass --pr N --head SHA).");
+    console.error("review: no reviewer case — neither RALPH_INTAKE_PR/_HEAD nor RALPH_INTAKE_CASE names one (or pass --pr N --head SHA).");
     return EXIT.nocase;
   }
   const root = projectRoot();
@@ -564,7 +581,7 @@ async function draft(args: string[]): Promise<number> {
 function show(args: string[]): number {
   const found = theCase(args);
   if (found === null) {
-    console.log("No reviewer case: RALPH_INTAKE_CASE names none.");
+    console.log("No reviewer case: neither RALPH_INTAKE_PR/_HEAD nor RALPH_INTAKE_CASE names one.");
     return EXIT.nocase;
   }
   const root = projectRoot();

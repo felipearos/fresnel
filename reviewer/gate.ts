@@ -41,7 +41,7 @@
  *   reviewer/gate.ts <poll-seconds>  wait until a head is due, then exit 0
  *   reviewer/gate.ts --once          one poll; 0 work, 1 none
  */
-import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer } from "../loop/gate-runner";
+import { formatDuration, gateMain, pollSeconds, realWorld, type PollAnswer, type WorkFields } from "../loop/gate-runner";
 import { createLiveRules, freshestConfig, withLiveRules } from "../loop/live-rules";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
@@ -82,6 +82,12 @@ import {
 export interface Verdict {
   work: boolean;
   why: string;
+  /**
+   * On work, the pull request and the head the gate leased, for the outcome
+   * file (#317): the session reads them from the intake variables rather than
+   * parsing them back out of the case text.
+   */
+  fields?: { pr: number; head: string };
 }
 
 /** `gh`, with an optional stdin; rejects on a non-zero exit. */
@@ -267,7 +273,7 @@ async function handOver(deps: PollDeps): Promise<Verdict> {
     for (const [key, record] of settledDue) {
       if (!takeLease(store, key, deps.holder, nowMs)) continue;
       recordHandover(store, key, now);
-      return { work: true, why: caseText(record) };
+      return { work: true, why: caseText(record), fields: { pr: record.number, head: record.head } };
     }
     return { work: false, why: `every pull request due a review is held by another reviewer (${settledDue.length})` };
   });
@@ -447,9 +453,18 @@ const PREFIX = "reviewer-gate";
 
 export const DEFAULT_POLL_SECONDS = roleDescriptor("reviewer").pollSeconds;
 
-/** A poll's verdict as the gate runner reads it: work hands the case over, anything else waits. */
-const answerOf = (verdict: Verdict): PollAnswer =>
-  verdict.work ? { kind: "work", case: verdict.why } : { kind: "idle", reason: verdict.why };
+/**
+ * A poll's verdict as the gate runner reads it: work hands the case over with
+ * its pull request and head as intake fields (#317), anything else waits. No
+ * `watchPr`: the pull request is someone else's work under review, and the
+ * supervisor's backoff must not watch it as this loop's own.
+ */
+export function answerOf(verdict: Verdict): PollAnswer {
+  if (!verdict.work) return { kind: "idle", reason: verdict.why };
+  if (verdict.fields === undefined) return { kind: "work", case: verdict.why };
+  const fields: WorkFields = { intake: { pr: String(verdict.fields.pr), head: verdict.fields.head } };
+  return { kind: "work", case: verdict.why, fields };
+}
 
 export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: ProjectConfig = loadProjectConfig(root)): PollDeps {
   return {

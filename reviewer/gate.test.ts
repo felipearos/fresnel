@@ -7,14 +7,19 @@
  * one body-only COMMENT review (no thread for a merge to wait on), files each
  * fresh P1 as one ticket, and never a finding twice (#347).
  */
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { REVIEWER_DEFAULTS, type ReviewerRules } from "../loop/project-config";
 import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { badgeOf, findingKey, markerFor } from "./findings";
 import {
+  answerOf,
   caseText,
   DISABLED_WHY,
   parseCase,
@@ -25,6 +30,8 @@ import {
   type PollDeps,
 } from "./gate";
 import { readStore, recordDraft, withStore, type Draft, type Finding } from "./store";
+
+subprocessSuite("runs reviewer/gate.ts through bun, git and a fake gh");
 
 const SHA = "a".repeat(40);
 const SHA2 = "b".repeat(40);
@@ -161,6 +168,24 @@ describe("the case line", () => {
   });
 });
 
+describe("the poll's answer (#317)", () => {
+  const why = caseText({ number: 7, head: SHA, title: "Sync: retry" });
+
+  it("describes work by its pull request and head as intake fields, with no watched pull request", () => {
+    const answer = answerOf({ work: true, why, fields: { pr: 7, head: SHA } });
+    expect(answer).toEqual({ kind: "work", case: why, fields: { intake: { pr: "7", head: SHA } } });
+    expect(answer.kind === "work" && answer.fields).not.toHaveProperty("watchPr");
+  });
+
+  it("still hands over work that carries no fields, by its case line alone", () => {
+    expect(answerOf({ work: true, why })).toEqual({ kind: "work", case: why });
+  });
+
+  it("waits on anything else", () => {
+    expect(answerOf({ work: false, why: DISABLED_WHY })).toEqual({ kind: "idle", reason: DISABLED_WHY });
+  });
+});
+
 describe("skips", () => {
   it.each([
     ["a draft", pull({ isDraft: true })],
@@ -192,7 +217,11 @@ describe("handover", () => {
     expect(first.work).toBe(false);
     expect(first.why).toMatch(/#7 is settling/);
     h.setNow(at(6));
-    expect(await h.poll()).toEqual({ work: true, why: caseText({ number: 7, head: SHA, title: pull().title }) });
+    expect(await h.poll()).toEqual({
+      work: true,
+      why: caseText({ number: 7, head: SHA, title: pull().title }),
+      fields: { pr: 7, head: SHA },
+    });
     expect(h.record()).toMatchObject({ state: "reviewing", attempts: 1 });
   });
 
@@ -417,5 +446,92 @@ describe("publishing", () => {
     expect((await h.poll()).work).toBe(false);
     expect(h.record()).toMatchObject({ state: "drafted", postFailures: 1 });
     expect(h.lines.at(-1)).toMatch(/could not publish the review of #7: gh api failed: HTTP 422/);
+  });
+});
+
+describe("the gate CLI (#317)", () => {
+  const HOME = join(__dirname, "..");
+  const GATE = join(HOME, "reviewer", "gate.ts");
+  const BUN = spawnSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim() || process.execPath;
+  const FIXTURE = join(HOME, "fixtures", "loggd", ".ralph");
+  const HEAD = "d".repeat(40);
+  const TITLE = "Sync: retry with the same idempotency key";
+
+  const dirs: string[] = [];
+  afterAll(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+  const gitIn = (cwd: string, ...args: string[]): void => {
+    const out = spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
+    if (out.status !== 0) throw new Error(`git ${args.join(" ")}: ${out.stderr}`);
+  };
+
+  /**
+   * A temp git worktree carrying loggd's `.ralph/`, never this checkout's, with
+   * a reviewer rostered and no settle window, so the first poll hands over.
+   * Its config is pushed to a bare origin, since the gate reads its rules there.
+   */
+  function project(): string {
+    const root = mkdtempSync(join(tmpdir(), "ralph-reviewer-gate-"));
+    dirs.push(root, `${root}-origin.git`);
+    gitIn(tmpdir(), "init", "-q", "--bare", "-b", "main", `${root}-origin.git`);
+    gitIn(tmpdir(), "init", "-q", "-b", "main", root);
+    gitIn(root, "remote", "add", "origin", `${root}-origin.git`);
+    cpSync(FIXTURE, join(root, ".ralph"), { recursive: true });
+    const base = JSON.parse(readFileSync(join(FIXTURE, "config.json"), "utf8")) as Record<string, unknown>;
+    const loops = (base.loops as { role?: string }[]).filter((loop) => loop.role !== "reviewer");
+    const config = { ...base, loops: [...loops, { name: "revi", role: "reviewer" }], reviewer: { settleMinutes: 0 } };
+    writeFileSync(join(root, ".ralph", "config.json"), JSON.stringify(config));
+    gitIn(root, "add", "-A", ".ralph", ":!.ralph/logs");
+    gitIn(root, "commit", "-q", "--allow-empty", "-m", "rules");
+    gitIn(root, "push", "-q", "origin", "HEAD:main");
+    return root;
+  }
+
+  /** A fake `gh` that lists one open pull request and answers `[]` to anything else. */
+  function fakeGhBin(): string {
+    const dir = mkdtempSync(join(tmpdir(), "ralph-reviewer-gh-"));
+    dirs.push(dir);
+    const listed = JSON.stringify([pull({ number: 7, title: TITLE, headRefOid: HEAD })]);
+    writeFileSync(join(dir, "listed.json"), listed);
+    const gh = join(dir, "gh");
+    writeFileSync(gh, ["#!/bin/sh", `if [ "$1 $2" = "pr list" ]; then cat "${join(dir, "listed.json")}"; exit 0; fi`, "printf '%s\\n' '[]'", ""].join("\n"));
+    chmodSync(gh, 0o755);
+    return dir;
+  }
+
+  async function once(root: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string; err: string }> {
+    const child = spawn(BUN, [GATE, "--once"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
+    const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+    return { code, out, err };
+  }
+
+  it("writes the pull request and head as intake fields to the outcome file, with no watched pull request", async () => {
+    const root = project();
+    const outcome = join(root, "gate-outcome");
+    // Built from nothing rather than from `process.env`, so no host `RALPH_*` reaches the gate.
+    const run = await once(root, {
+      PATH: `${fakeGhBin()}:${process.env.PATH ?? ""}`,
+      HOME: process.env.HOME ?? root,
+      RALPH_PROJECT: root,
+      RALPH_LOOP_NAME: "revi",
+      RALPH_RUN_ID: "run-cli",
+      RALPH_GATE_OUTCOME_FILE: outcome,
+    });
+    expect(run.err).toBe("");
+    expect(run.code).toBe(0);
+    // The line the supervisor matches is the case text, as it was.
+    expect(run.out.trim().split("\n").at(-1)).toBe(`reviewer-gate: work available — ${caseText({ number: 7, head: HEAD, title: TITLE })}`);
+    const text = readFileSync(outcome, "utf8");
+    expect(text).toContain("outcome=work\n");
+    expect(text).toContain("fields=yes\n");
+    expect(text).toContain("intake.pr=7\n");
+    expect(text).toContain(`intake.head=${HEAD}\n`);
+    expect(text).not.toContain("watch_pr=");
+    expect(text).not.toContain("ticket=");
+    expect(text).not.toContain("claimed=");
   });
 });
