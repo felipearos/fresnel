@@ -133,7 +133,7 @@ import {
 } from "./reconcile";
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
 import { localWorld } from "./local-world";
-import { dispatchRoute, loopOf, matchRoute, PROJECTIONS, routeIdOf, type RouteRow } from "./route-table";
+import { dispatchRoute, loopOf, matchRoute, NOT_SERVED, PROJECTIONS, routeIdOf, type RouteRow } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -621,21 +621,50 @@ function createProjectHandler({
 
   // The route registry's answers for this project (#350); a row whose group
   // falls through is still served by the chain below.
-  const world = localWorld({ pullDetail: pulls });
+  // Fix runs under this project's id, as the lifecycle routes start a loop.
+  const fix = lifecycle === undefined ? undefined : projectId === undefined ? lifecycle : (target: Parameters<typeof lifecycle>[0]) => lifecycle({ ...target, project: projectId });
+  const world = localWorld({
+    pullDetail: pulls,
+    ...(chats === undefined
+      ? {}
+      : {
+          chat: {
+            chats,
+            dashboard,
+            ...(projectId === undefined ? {} : { project: projectId }),
+            ...(fix === undefined ? {} : { fix }),
+            now: () => new Date(now().nowMs),
+          },
+        }),
+  });
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
+  const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
+  // A path whose every row its group does not serve (the group's dependency is
+  // not configured) answers the generic 404, never the chain. A malformed
+  // segment is left to the chain, which answers it as it always has.
+  const servesNothing = (pathname: string): boolean => {
+    try {
+      const rows = matchRoute(pathname, "project")?.rows ?? [];
+      return rows.length > 0 && rows.every(unserved);
+    } catch {
+      return false;
+    }
+  };
   // Only a path a handler decides goes to the dispatcher: on a path still on
   // the chain its 405, or a malformed segment's URIError, must never answer.
   const fromRegistry = async (request: Request, pathname: string, search: URLSearchParams): Promise<Response | null> => {
-    if (matchRoute(pathname, "project", handled) === null) return null;
+    if (matchRoute(pathname, "project", handled) === null) return servesNothing(pathname) ? json({ error: "not found" }, 404) : null;
     const dispatched = await dispatchRoute(world, {
       method: request.method,
       unscopedPath: pathname,
       scope: "project",
       search,
-      context: undefined,
+      context: { request },
     });
     if (dispatched.kind !== "answer") return null;
     const { status, headers, body } = dispatched;
+    // A 202 or 204 carries no body, and a stream is handed over as it is.
+    if (body === null || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
     if (typeof body === "string") return new Response(body, { status, headers });
     return new Response(JSON.stringify(body), {
       status,
@@ -737,9 +766,7 @@ function createProjectHandler({
           ...(projectId === undefined ? {} : { project: projectId }),
           // Fix's supervisor check and Stop & fix's stop run against the same
           // adapters the lifecycle routes do; without them Fix stays locked.
-          ...(lifecycle === undefined
-            ? {}
-            : { fix: projectId === undefined ? lifecycle : (target) => lifecycle({ ...target, project: projectId }) }),
+          ...(fix === undefined ? {} : { fix }),
           ...(handback === undefined ? {} : { handback }),
           now: () => new Date(now().nowMs),
         });

@@ -12,6 +12,10 @@
  *   POST   /api/chat/:id/handback      `{ draft: true }` → `{ draft }`, the agent's decision summary;
  *                                       `{ summary, confirm: true }` → Unblock & resume (`chat-handback.ts`)
  *
+ * The first six are the route registry's handlers (`chat-group.ts`, #365),
+ * built from the parsers and checks exported here; `handleChatRoute` still
+ * answers the last two, Stop & fix and Unblock & resume, and nothing else.
+ *
  * The turn route answers 202 rather than the answer itself: a turn takes as
  * long as a model does, and a request held open for it would be
  * indistinguishable from a hung one. The operator's page reads `events`, which
@@ -42,7 +46,10 @@ import { targetFor } from "./control-routes";
 import { CONNECTOR_SLOTS, connectorAppName, isConnectorSlot, type ConnectorSlot } from "./chat-connector-seed";
 
 export const CHAT_PATH = "/api/chat";
-const CHAT_ID_PATH = /^\/api\/chat\/([^/]+)(\/turn|\/events|\/mode|\/stop-and-fix|\/handback)?$/;
+/** The two chat routes still on the chain; the rest are `chat-group.ts`'s handlers. */
+const CHAT_ID_PATH = /^\/api\/chat\/([^/]+)(\/stop-and-fix|\/handback)$/;
+/** Every chat path, the registry's and the chain's. */
+const ANY_CHAT_ID_PATH = /^\/api\/chat\/([^/]+)(\/turn|\/events|\/mode|\/stop-and-fix|\/handback)?$/;
 /** Unblock & resume starts a loop, so `server.ts` gates it on a ready project as it gates Start. */
 export const HANDBACK_PATH = /^\/api\/chat\/[^/]+\/handback$/;
 
@@ -88,7 +95,11 @@ export interface StopAndFixAnswer {
   stopping: boolean;
 }
 
-export const isChatPath = (pathname: string): boolean => pathname === CHAT_PATH || CHAT_ID_PATH.test(pathname);
+export const isChatPath = (pathname: string): boolean => pathname === CHAT_PATH || ANY_CHAT_ID_PATH.test(pathname);
+
+/** Mode, Stop & fix and Unblock & resume all act on a loop, which a Create with agent chat (#167) has none of. */
+export const createChatRefusal = (): ChatError =>
+  new ChatError(409, "CreateChat", "a Create with agent chat has no loop to switch, stop or hand back to; it runs under the orchestrator's rails throughout");
 
 /**
  * `{ create: { app, slot } }`: a Create with agent chat (#167), which names no
@@ -191,93 +202,33 @@ export function parseHandback(body: unknown): HandbackRequestBody {
 
 const methodNotAllowed = (allow: string): Response => new Response("method not allowed", { status: 405, headers: { allow } });
 
-/** Answer a chat route, or return null when the path is not one. */
+/** Answer Stop & fix or Unblock & resume, or return null when the path is neither. */
 export async function handleChatRoute(request: Request, pathname: string, options: ChatRouteOptions): Promise<Response | null> {
-  if (!isChatPath(pathname)) return null;
+  if (!CHAT_ID_PATH.test(pathname)) return null;
   try {
-    if (pathname === CHAT_PATH) {
-      if (request.method !== "POST") return methodNotAllowed("POST");
-      const body = await readBody(request);
-      const create = typeof body === "object" && body !== null && !Array.isArray(body) ? parseCreate(body as Record<string, unknown>) : null;
-      if (create !== null) return json(await options.chats.startCreate(create.app, create.slot, options.project ?? null), 201);
-      const { loop, target } = parseStart(body);
-      // The roster read is what refuses an unknown loop, and the same call
-      // gives the checkout the chat runs in: a loop with no checkout has no
-      // worktree to resume a session in, and is refused with that reason.
-      const resolved = await targetFor(options.dashboard, loop);
-      const dashboard = await options.dashboard();
-      const started = options.chats.start(
-        { name: resolved.loop, worktree: resolved.worktree, stopReason: stopReasonOf(dashboard, resolved.loop) },
-        target,
-        options.project ?? null,
-        evidenceOf(dashboard, resolved.loop, target),
-      );
-      return json(started, 201);
-    }
-
     const [, id, tail] = CHAT_ID_PATH.exec(pathname)!;
     const chat = decodeURIComponent(id!);
 
     const project = options.project ?? null;
 
-    if (tail === "/turn") {
-      if (request.method !== "POST") return methodNotAllowed("POST");
-      const text = parseTurn(await readBody(request));
-      // Asked again before EVERY Fix turn, not only at the switch: a loop
-      // started again after the switch is a running loop, and a Fix turn
-      // beside it is two writers in one worktree.
-      if (options.chats.view(chat, project).mode === "fix") await requireStopped(chat, options);
-      options.chats.send(chat, text, project);
-      return new Response(null, { status: 202 });
-    }
+    if (request.method !== "POST") return methodNotAllowed("POST");
 
-    // A Create with agent chat has no loop: its mode, stop and handback are
-    // refused here, before any of them looks a loop up on the roster.
-    if ((tail === "/mode" || tail === "/stop-and-fix" || tail === "/handback") && request.method === "POST") {
-      if (options.chats.view(chat, project).create !== null) {
-        throw new ChatError(409, "CreateChat", "a Create with agent chat has no loop to switch, stop or hand back to; it runs under the orchestrator's rails throughout");
-      }
-    }
-
-    if (tail === "/mode") {
-      if (request.method !== "POST") return methodNotAllowed("POST");
-      const mode = parseMode(await readBody(request));
-      if (mode === "ask") return json(options.chats.setMode(chat, "ask", "the operator went back to Ask", project));
-      await requireStopped(chat, options);
-      return json(options.chats.setMode(chat, "fix", "the loop's supervisor is not running", project));
-    }
+    // A Create with agent chat has no loop: its stop and handback are
+    // refused here, before either looks a loop up on the roster.
+    if (options.chats.view(chat, project).create !== null) throw createChatRefusal();
 
     if (tail === "/stop-and-fix") {
-      if (request.method !== "POST") return methodNotAllowed("POST");
       const { why } = parseStopAndFix(await readBody(request));
       return json((await stopAndFix(chat, why, options)) satisfies StopAndFixAnswer);
     }
 
-    if (tail === "/handback") {
-      if (request.method !== "POST") return methodNotAllowed("POST");
-      const asked = parseHandback(await readBody(request));
-      if (asked.kind === "draft") {
-        // The draft is a turn like any other, so a Fix chat's is gated like one.
-        if (options.chats.view(chat, project).mode === "fix") await requireStopped(chat, options);
-        return json({ draft: await options.chats.draft(chat, project) });
-      }
-      return json((await handBackChat(chat, asked.summary, options)) satisfies HandbackResult);
+    const asked = parseHandback(await readBody(request));
+    if (asked.kind === "draft") {
+      // The draft is a turn like any other, so a Fix chat's is gated like one.
+      if (options.chats.view(chat, project).mode === "fix") await requireStopped(chat, options);
+      return json({ draft: await options.chats.draft(chat, project) });
     }
-
-    if (tail === undefined && request.method === "DELETE") {
-      options.chats.close(chat, project);
-      return new Response(null, { status: 204 });
-    }
-
-    if (request.method !== "GET") return methodNotAllowed(tail === undefined ? "GET, DELETE" : "GET");
-
-    if (tail === "/events") {
-      const after = Number(new URL(request.url).searchParams.get("after") ?? "0");
-      if (!Number.isInteger(after) || after < 0) throw invalid("'after' must be a sequence number");
-      return json(await options.chats.waitSince(chat, after, options.pollMs ?? CHAT_POLL_MS, request.signal, project));
-    }
-
-    return json(options.chats.view(chat, project));
+    return json((await handBackChat(chat, asked.summary, options)) satisfies HandbackResult);
   } catch (error) {
     if (error instanceof ChatError || error instanceof ControlRouteError) {
       return json({ error: error.name, message: error.message }, error.status);
@@ -301,7 +252,7 @@ async function fixDepsFor(chat: string, options: ChatRouteOptions): Promise<Para
 }
 
 /** Refuse with 409 and the reason unless the loop's supervisor is gone. */
-async function requireStopped(chat: string, options: ChatRouteOptions): Promise<void> {
+export async function requireStopped(chat: string, options: ChatRouteOptions): Promise<void> {
   const gate = await fixGate(await fixDepsFor(chat, options));
   if (!gate.open) throw new ChatError(409, gate.liveness === "alive" ? "SupervisorAlive" : "SupervisorUnknown", gate.why);
 }
@@ -406,7 +357,7 @@ async function handBackChat(chat: string, summary: string, options: ChatRouteOpt
 }
 
 /** The loop's stop reason, which is what resolution reads for a halt and the seed quotes. */
-function stopReasonOf(dashboard: Dashboard, loop: string): { kind: string; why: string; at: string } | null {
+export function stopReasonOf(dashboard: Dashboard, loop: string): { kind: string; why: string; at: string } | null {
   const panel = dashboard.loops.find((entry) => entry.loop === loop);
   const stop = panel?.stopReason ?? null;
   return stop === null ? null : { kind: stop.kind, why: stop.why, at: stop.at };
