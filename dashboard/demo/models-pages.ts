@@ -3,8 +3,8 @@
  * costs and how its tickets are routed have something to show in the
  * browser-only demo. Fixed facts laid out beside the demo clock, never a
  * simulation: nothing here is read from a log or a harness, and every write
- * to `/api/jav*` is refused with `NotInDemo`. (The lineup editor is the
- * router's own, over `lineup.ts`.)
+ * to `/api/jav*` is refused with `NotInDemo`. (The lineup editor is
+ * `lineup-routes.ts`'s, over `lineup.ts`.)
  *
  * The showcase project carries every state each page can draw; every other
  * project gets a smaller, mostly healthy set picked by `variantOf`, so the

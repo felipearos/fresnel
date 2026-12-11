@@ -10,8 +10,8 @@
  * reads as the live route checks it, and answers the status the live route
  * answers when it is wrong. `DEMO_DECISIONS` in `decisions.ts` names each
  * handler as its row's decision, and the router dispatches it. The lineup
- * editor and a loop's chat are the router's own (`lineup.ts`, `chat.ts`): they
- * take writes, and these pages do not.
+ * editor and a loop's chat have their own handlers (`lineup-routes.ts`,
+ * `chat.ts`): they take writes, and these pages do not.
  *
  * Reads only, with one POST that reads: `POST /api/doctor` answers a
  * diagnosis, which live is a POST only because it is recorded. Every write on
