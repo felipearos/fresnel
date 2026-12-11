@@ -10,7 +10,8 @@
  * would. The pages no simulation drives (usage, the lineup, settings, evals,
  * intake, the plugin doctor) are fixed facts laid out beside the clock and
  * answered by `pages.ts`. What the demo does neither is refused plainly
- * with a 501 rather than faked: `DEMO_ANSWERED` is that decision as data, and
+ * with a 501 rather than faked: `DEMO_DECISIONS` in `decisions.ts` is that
+ * decision as data, one entry per row the compiler checks, and
  * `parity.test.ts` pins it against every row of the route table.
  *
  * The loop controls are answered (#103): `/api/control`, `/api/start`,
@@ -122,7 +123,7 @@ import type { ControlStatusRead, RecordedStop } from "../control-adapter";
 import { composeControlView, composeControlViews } from "../control-view";
 import { readProjectHealth, unknownHealth } from "../health";
 import { historyView, mergeFeeds, notificationFeed, type RawHistory } from "../records";
-import { loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
+import { FALL_THROUGH, loopOf, matchRoute, PROJECTIONS, type RouteMatch, type RouteRow } from "../route-table";
 import { SCOPED_API_PATH } from "../routes";
 import { demoAutomations } from "./automations";
 import type { HarnessCatalogView, JsonObject, LineupPreview, LineupRead, LineupSave, ModelUpdatesView, ResolvedLineup } from "../../lineup/contracts";
@@ -132,8 +133,8 @@ import { LINEUP_SCHEMAS } from "./lineup-rules";
 import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import { demoConnectors } from "./connectors";
 import type { DemoPageContext } from "./page-context";
-import { answerPage, DEMO_PAGE_ROWS } from "./pages";
-import { refusalReason } from "./refusals";
+import { answerPage } from "./pages";
+import { decisionOf, refusalReason } from "./decisions";
 import { answerOf, BAD_DAY_ID, replayBadDay, type DemoAction, type DemoCommand } from "./bad-day";
 import {
   advance,
@@ -182,69 +183,6 @@ export const DEMO_CLOCK_PATH = "/api/demo/clock";
 /** The slowest and fastest whole speeds the clock runs at, in simulated ms per real ms. */
 export const DEMO_MIN_SPEED = 1;
 export const DEMO_MAX_SPEED = 60;
-
-/**
- * The route-table rows the demo answers, as `"<METHOD> <path>"` in the table's
- * own spelling. Every other row is refused with `NotInDemo`.
- */
-export const DEMO_ANSWERED: readonly string[] = [
-  "GET /api/dashboard",
-  "GET /api/loops",
-  "GET /api/ownership",
-  "GET /api/frontier",
-  "GET /api/controls",
-  "GET /api/loops/<loop>",
-  "GET /api/loops/<loop>/control",
-  "GET /api/loops/<loop>/history",
-  "GET /api/loops/<loop>/notifications",
-  "GET /api/notifications",
-  "POST /api/notifications/read",
-  "GET /api/setup",
-  "GET /api/lineup",
-  "POST /api/lineup/preview",
-  "POST /api/lineup/save",
-  "GET /api/lineup/catalog",
-  "GET /api/lineup/updates",
-  "GET /api/sleep",
-  "GET /api/agents",
-  "GET /api/projects",
-  "GET /api/projects/health",
-  "GET /api/sentinel",
-  "GET /api/reviewer",
-  "GET /api/connectors",
-  "GET /api/loops/<loop>/checkout",
-  "POST /api/control",
-  "POST /api/start",
-  "POST /api/restart",
-  "POST /api/stop-now",
-  "POST /api/resume-work",
-  "GET /api/host-settings",
-  "POST /api/agents",
-  "POST /api/agents/delete",
-  "GET /api/agents/preflight",
-  "POST /api/agents/start",
-  "POST /api/projects",
-  "GET /api/projects/sources",
-  "GET /api/github/repos",
-  "POST /api/projects/pick-folder",
-  "GET /api/setup/defaults",
-  "POST /api/setup/validate",
-  "POST /api/setup/tracker/test",
-  "POST /api/setup/tracker/save",
-  "POST /api/setup/tracker/remove",
-  "POST /api/setup/secrets/test",
-  "POST /api/setup",
-  "GET /api/automations",
-  "POST /api/chat",
-  "GET /api/chat/<id>",
-  "DELETE /api/chat/<id>",
-  "POST /api/chat/<id>/turn",
-  "GET /api/chat/<id>/events",
-  // The pages laid out beside the clock (`pages.ts`): usage, Jav, settings, evals, intake, the plugin doctor.
-  ...DEMO_PAGE_ROWS,
-];
-
-const ANSWERED = new Set(DEMO_ANSWERED);
 
 /** Where the world began — its seed and the real ms it started at — and the operator's commands since. */
 interface Origin {
@@ -456,9 +394,9 @@ function routeOf(pathname: string, scope: "global" | "project"): RouteMatch | nu
   }
 }
 
-/** A row the demo refuses, with the reason the visitor reads (`refusals.ts`). */
+/** A row the demo refuses, with the reason the visitor reads (`decisions.ts`). */
 const notInDemo = (row: Pick<RouteRow, "method" | "path">): Response =>
-  json({ error: "NotInDemo", message: refusalReason(`${row.method} ${row.path}`) }, 501);
+  json({ error: "NotInDemo", message: refusalReason(row) }, 501);
 const notFound = (): Response => json({ error: "not found" }, 404);
 const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 404);
 
@@ -1958,7 +1896,9 @@ export function createDemoRouter(options: DemoRouterOptions): (request: Request)
         headers: { "content-type": "application/json; charset=utf-8", allow: match.rows.map((entry) => entry.method).join(", ") },
       });
     }
-    return ANSWERED.has(`${row.method} ${row.path}`) ? row : notInDemo(row);
+    // Only a row the mapping lets fall through reaches the handlers below; a
+    // refusal, or an entry missing at runtime, is the 501.
+    return decisionOf(row) === FALL_THROUGH ? row : notInDemo(row);
   };
 
   return async (request: Request): Promise<Response> => {

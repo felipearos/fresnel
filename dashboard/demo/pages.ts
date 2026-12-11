@@ -25,7 +25,7 @@ import { demoEvalInbox, demoEvalPatches, demoEvalProposals, demoEvals, demoEvalS
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
 import type { DemoPageContext } from "./page-context";
-import { DOCTOR_REPAIR_REFUSED, refusalReason } from "./refusals";
+import { DOCTOR_REPAIR_REFUSED } from "./decisions";
 import {
   demoAddProgress,
   demoAgentGuide,
@@ -40,38 +40,6 @@ import {
   demoVerifier,
   demoWorktreesCheck,
 } from "./settings-pages";
-
-/** The route-table rows this module answers, as `"<METHOD> <path>"` in the table's own spelling. */
-export const DEMO_PAGE_ROWS: readonly string[] = [
-  "GET /api/usage",
-  "GET /api/jav",
-  "GET /api/settings",
-  "GET /api/settings/prompts",
-  "GET /api/settings/suggestions",
-  "GET /api/settings/gates/run",
-  "GET /api/settings/worktrees/check",
-  "GET /api/labels",
-  "GET /api/agents/guide",
-  "GET /api/agents/progress",
-  "GET /api/agents/verifier",
-  "GET /api/agents/sentinel",
-  "GET /api/agents/reviewer",
-  "GET /api/claude-accounts",
-  "GET /api/evals",
-  "GET /api/evals/patches",
-  "GET /api/evals/patch",
-  "GET /api/evals/set",
-  "GET /api/evals/set/case",
-  "GET /api/evals/suggestions",
-  "GET /api/evals/inbox",
-  "GET /api/evals/proposals",
-  "GET /api/intake",
-  "GET /api/intake/metrics",
-  "GET /api/intake/session",
-  "POST /api/doctor",
-];
-
-const PAGE_ROWS = new Set(DEMO_PAGE_ROWS);
 
 export interface DemoPageRequest {
   /** `"<METHOD> <path>"`, the row's key. */
@@ -91,7 +59,6 @@ const CASE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The page row's answer, or null for a row this module does not serve. */
 export async function answerPage(input: DemoPageRequest): Promise<Response | null> {
-  if (!PAGE_ROWS.has(input.key)) return null;
   try {
     return await answer(input);
   } catch (error) {
@@ -100,7 +67,7 @@ export async function answerPage(input: DemoPageRequest): Promise<Response | nul
   }
 }
 
-async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequest): Promise<Response> {
+async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequest): Promise<Response | null> {
   const search = new URL(request.url).searchParams;
   const context = contextAt(now());
   switch (key) {
@@ -197,5 +164,6 @@ async function answer({ key, request, contextAt, now, projectIds }: DemoPageRequ
       return json(demoDoctor(context, loop));
     }
   }
-  return json({ error: "NotInDemo", message: refusalReason(key) }, 501);
+  // Not a page row: the router answers or refuses it.
+  return null;
 }
