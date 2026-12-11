@@ -1574,6 +1574,10 @@ describe('ending on a signal', () => {
   for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]] as const) {
     it(`answers ${signal} mid-turn: the model is told, the stop is recorded as interrupted, and it exits`, async () => {
       const work = scratchWorktree();
+      // The trap asks systemd whether the host is going down (#284); a fake on
+      // PATH answers `running`, as for a `kill`, so the record does not depend
+      // on this host's systemd.
+      writeExecutable(join(work.bin, 'systemctl'), ['#!/bin/sh', 'echo running']);
       // A delay no other process on the host is sleeping, so pgrep finds this turn alone.
       const delay = `29.${String(process.pid).padStart(7, '0')}${code}`;
       const child = spawn('bash', [join(work.home, 'ralph.sh'), '1'], {
@@ -1592,7 +1596,7 @@ describe('ending on a signal', () => {
         expect(await until(() => !pgrep(`sleep ${delay}`), 5_000)).toBe(true);
         const recorded = work.argv().filter((line) => line.startsWith('ralph/loop/controls.ts interrupted'));
         expect(recorded).toEqual([
-          `ralph/loop/controls.ts interrupted --self ${child.pid} --signal ${signal} --key signal-${work.argv().find((l) => l.startsWith('claude run-id='))?.replace('claude run-id=', '')} --why stopped by ${signal} (a shutdown, a reboot or a kill)`,
+          `ralph/loop/controls.ts interrupted --self ${child.pid} --signal ${signal} --host-stopping no --key signal-${work.argv().find((l) => l.startsWith('claude run-id='))?.replace('claude run-id=', '')} --why stopped by ${signal} (a shutdown, a reboot or a kill)`,
         ]);
         // The iteration never got to end: the stop is the trap's, not a sigil's.
         expect(work.argv().some((line) => line.includes('--event iteration-end'))).toBe(false);
