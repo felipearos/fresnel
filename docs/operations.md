@@ -438,10 +438,12 @@ on the runner, its outcome file (below). The wait
 itself is one module, `loop/gate-runner.ts` (#315): a role's gate gives it the
 gate's name (the prefix of its lines), the role's default poll interval, and a
 poll that answers *work* (the case text), *idle* (a reason, and optionally its
-own wait before the next poll) or *broken* (a reason); a work or idle answer
-may carry extra log lines, which the runner prints in order before that poll's
-waiting or final line (#320: whether a line is worth printing is the poll's
-call, not the runner's); a holding role's poll
+own wait before the next poll), *broken* (a reason) or *control* (the poll
+itself queued a command the supervisor must read, and the run ends on the
+control hand-back exactly as a command seen during the sleep ends it; #322);
+any of the four may carry extra log lines, which the runner prints in order
+before that poll's waiting or final line (#320: whether a line is worth
+printing is the poll's call, not the runner's); a holding role's poll
 may also answer one of the two hold hand-backs (below). Each poll is told
 whether it is a single ask, its (resumed) poll number and the run's interval.
 The runner owns the
@@ -464,7 +466,7 @@ since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
 *hold released* (`<gate>: hold released — <reason>`). Both end the wait at
 once with exit 0, with no waiting line and no sleep.
 
-The reviewer's gate, the verifier's (#318), the sentinel's (#319), the ci-doctor's (#320), the pr-medic's (#321) and the coder's gate run on it
+The reviewer's gate, the verifier's (#318), the sentinel's (#319), the ci-doctor's (#320), the pr-medic's (#321), the clerk's (#322) and the coder's gate run on it
 (#323), and the triager's gate reaches it through the coder's poll: it adds only its hand-off pass
 before each poll, and its wait lines keep the `frontier-gate` prefix. The
 coder's poll (`coderPoll` in `frontier/frontier-gate.ts`) carries what the
@@ -489,11 +491,18 @@ adds the resumed line (`pr-medic-gate: PR #<n> already carries <loop>-wip —
 resuming this loop's claim`) after the retry lines and before the work line. A
 single ask under `--dry-run` claims nothing and retries nothing: that is the
 gate's wiring, not the runner's.
-The other gates still carry their own copy of the wait and reach the moved
-helpers through `frontier/frontier-gate.ts` under their old names, until each
-moves. Every gate on the runner passes the shared gate contract suite
+The clerk's poll (#322) is one clerk poll: a settled report batch first, else
+one prepared code-context case, else idle on the clerk's own backoff. A
+refused poll (no Slack token, no Jira credential or intake board, a
+permission Slack denies: a denial the clerk cannot work past) prints its
+remedy line, queues a `stop` in the control inbox and answers *control*; when
+the stop could not be written it answers *broken*
+(`clerk-gate: the stop could not be written to the inbox — failing so the
+supervisor stops`), and a single ask of a refusal is broken either way, its
+`nothing to do` line on stderr. Every intake gate now runs on the runner; none
+carries its own copy of the wait. Every gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
-project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`, `ci-doctor/gate-contract.test.ts`, `pr-medic/gate-contract.test.ts` (a fake `gh` that lists no PR),
+project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`, `ci-doctor/gate-contract.test.ts`, `pr-medic/gate-contract.test.ts` (a fake `gh` that lists no PR), `clerk/gate-contract.test.ts` (the clerk fixture's `.ralph/`, a store no poll has started),
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
@@ -557,7 +566,12 @@ verifier's gate describes its check-in as `intake.pr` and `intake.offset_hours`
 the backoff watches nothing for that role. The pr-medic's gate describes its
 pull request as `intake.pr` and `intake.reason` (`RALPH_INTAKE_PR`,
 `RALPH_INTAKE_REASON`) and names the same PR in `watch_pr`, so the backoff
-watches it as before; it does not set `held`. Work with
+watches it as before; it does not set `held`. The clerk's gate describes
+what it hands over as `intake.kind`, `report-batch` or `code-context`, and a
+code-context case's `intake.ticket_key` (`RALPH_INTAKE_KIND`,
+`RALPH_INTAKE_TICKET_KEY`); the supervisor still picks a code-context
+iteration from the case text (`code context <KEY> (`), so the fields are the
+session's, not the switch's. Work with
 `fields=no` is read from its case text with the patterns the line always
 used. `RALPH_INTAKE_CASE` carries the case either way.
 
@@ -1666,7 +1680,11 @@ case — fetch the clone, check `ref` out detached under
 and branches are never touched), download the report's Slack files (with
 frames for a video when `ffmpeg` is installed), write
 `.ralph/logs/code-context/<KEY>/case.json`, and hand it over as
-`clerk-gate: work available — code context OAI-62 (pwa)`. The supervisor runs
+`clerk-gate: work available — code context OAI-62 (pwa)`, described in its
+outcome file as `intake.kind=code-context` and `intake.ticket_key=OAI-62` (a
+report batch is `intake.kind=report-batch`; #322). The supervisor picks the
+session from those fields, and from the case text only when the gate wrote no
+outcome file. It runs
 THAT iteration with [`prompts/clerk-code-context.md`](../prompts/clerk-code-context.md)
 on the lineup's `code-context` model, under the clerk's own rails
 (`clerk/orchestrator-settings.json`: no web tools, no `curl`/`wget`, no

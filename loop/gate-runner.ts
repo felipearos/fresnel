@@ -219,7 +219,9 @@ export type PollAnswer =
   | { kind: "idle"; reason: string; waitSeconds?: number; lines?: string[] }
   | { kind: "broken"; reason: string; lines?: string[] }
   // Ends the run on the `control` outcome, as a command seen during the
-  // sleep does, so the supervisor reads one hand-back whoever saw it.
+  // sleep does, so the supervisor reads one hand-back whoever saw it. Answer it
+  // in a blocking wait only: the supervisor's single ask reads exit 0 as work,
+  // so a poll told `once` answers broken instead (the clerk's refusal does).
   | { kind: "control"; lines?: string[] }
   // `held`: the text between the dashes of the budget line, e.g.
   // `frontier ticket #42 held since 2026-12-08T10:00:00Z (3h)`.
