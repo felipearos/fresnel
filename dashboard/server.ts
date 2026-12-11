@@ -663,6 +663,7 @@ function createProjectHandler({
       search,
       context: { request },
     });
+    if (dispatched.kind === "raw") return dispatched.response;
     if (dispatched.kind !== "answer") return null;
     const { status, headers, body } = dispatched;
     // A 202 or 204 carries no body, and a stream is handed over as it is.

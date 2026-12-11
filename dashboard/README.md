@@ -3411,8 +3411,11 @@ rows that answer no body), and `dispatchRoute`,
 which answers one request from a `RouteWorld` (a handler, `NOT_SERVED` or
 `FALL_THROUGH` for every identity): matching, segment decoding, loop
 resolution, the 405 with its `allow` header in table order, unserved rows
-dropped before any segment is decoded, and a fall-through the caller tells
-apart from an answer. Its `@ts-expect-error` lines are the compile-time
+dropped before any segment is decoded, a fall-through the caller tells
+apart from an answer, and a raw answer (`RouteRaw`, `{ raw: Response }`)
+handed back as it is, for a row whose answer is not a JSON body (a stream,
+a stored gzip snapshot). The brand also carries each row's policy kind, so
+`RouteIdOfKind<"remote-only">` is exactly the remote-only rows. Its `@ts-expect-error` lines are the compile-time
 fixture: a world missing a row, or a handler answering the wrong body, does
 not typecheck.
 

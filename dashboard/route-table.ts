@@ -313,28 +313,31 @@ declare const NOT_JSON: unique symbol;
 /** The answer of a row that does not answer JSON: an event stream, a diff, or no body at all. */
 export type NotJson = typeof NOT_JSON;
 
-/** A row with its `"<METHOD> <path>"` identity and the type it answers with. */
-type Row<Id extends string, Response> = RouteRow & {
-  readonly [ROUTE]?: { readonly id: Id; readonly response: Response };
+/**
+ * A row with its `"<METHOD> <path>"` identity, the type it answers with and
+ * its policy kind, so a world can be typed over the rows of one kind alone.
+ */
+type Row<Id extends string, Response, K extends RouteAction["kind"]> = RouteRow & {
+  readonly [ROUTE]?: { readonly id: Id; readonly response: Response; readonly kind: K };
 };
 
 /**
  * A row no `answers` has named yet: the helpers below return one, and its
  * brand has no `response`, so it cannot stand in `ROWS` (see `Brand`). `Body`
  * is what a derived row's projection answers; `never` elsewhere, which any
- * named type accepts.
+ * named type accepts. `K` is the row's policy kind, which `answers` keeps.
  */
-type Draft<Id extends string, Body = never> = RouteRow & {
-  readonly [ROUTE]?: { readonly draft: Id; readonly body: Body };
+type Draft<Id extends string, Body, K extends RouteAction["kind"]> = RouteRow & {
+  readonly [ROUTE]?: { readonly draft: Id; readonly body: Body; readonly kind: K };
 };
 
 type Base<M extends RouteMethod, P extends string> = { method: M; path: P; scope: RouteScope };
 
-const row = <const M extends RouteMethod, const P extends string>(
+const row = <const M extends RouteMethod, const P extends string, A extends RouteAction>(
   base: Base<M, P>,
-  action: RouteAction,
+  action: A,
   extra: Partial<Pick<RouteRow, "intake" | "loopFrom" | "collects">> = {},
-): Draft<`${M} ${P}`> => ({
+): Draft<`${M} ${P}`, never, A["kind"]> => ({
   ...base,
   ...action,
   intake: extra.intake ?? false,
@@ -349,7 +352,7 @@ const snapshot = <const P extends string>(
   path: P,
   key: SnapshotKey,
   loopFrom?: "path" | "query",
-): Draft<`GET ${P}`> =>
+): Draft<`GET ${P}`, never, "snapshot"> =>
   row({ method: "GET", path, scope }, { kind: "snapshot", key }, loopFrom === undefined ? {} : { loopFrom });
 
 /** Carries its projection's body, so `answers` refuses a row type the projection does not answer. */
@@ -359,10 +362,13 @@ const derived = <const P extends string, N extends ProjectionName>(
   source: SnapshotKey,
   projection: N,
   extra: Partial<Pick<RouteRow, "collects">> = {},
-): Draft<`GET ${P}`, ProjectionBody[N]> =>
+): Draft<`GET ${P}`, ProjectionBody[N], "derived"> =>
   row({ method: "GET", path, scope }, { kind: "derived", source, projection }, extra);
 
-const command = <const P extends string>(path: P, kind: RelayedCommandKind): Draft<`POST ${P}`> =>
+const command = <const P extends string>(
+  path: P,
+  kind: RelayedCommandKind,
+): Draft<`POST ${P}`, never, "command"> =>
   row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] });
 
 /** The label is what the 403 names: the method and the unscoped path. */
@@ -370,14 +376,16 @@ const localOnly = <const M extends RouteMethod, const P extends string>(
   scope: RouteScope,
   method: M,
   path: P,
-): Draft<`${M} ${P}`> => row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
+): Draft<`${M} ${P}`, never, "local-only"> =>
+  row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
 
 const remoteOnly = <const M extends RouteMethod, const P extends string>(
   method: M,
   path: P,
   serves: RemoteOnlyServes,
   intake = false,
-): Draft<`${M} ${P}`> => row({ method, path, scope: "project" }, { kind: "remote-only", serves }, { intake });
+): Draft<`${M} ${P}`, never, "remote-only"> =>
+  row({ method, path, scope: "project" }, { kind: "remote-only", serves }, { intake });
 
 /** What a projection must answer for a row named `Response`: a `NotJson` row's is a string (the diff). */
 type ProjectedAs<Response> = [Response] extends [NotJson] ? string : Response;
@@ -385,8 +393,8 @@ type ProjectedAs<Response> = [Response] extends [NotJson] ? string : Response;
 /** Names the type a row answers with: the same row at runtime, a new brand in the types. */
 const answers =
   <Response>() =>
-  <Id extends string>(entry: Draft<Id, ProjectedAs<Response>>): Row<Id, Response> =>
-    entry as Row<Id, Response>;
+  <Id extends string, K extends RouteAction["kind"]>(entry: Draft<Id, ProjectedAs<Response>, K>): Row<Id, Response, K> =>
+    entry as Row<Id, Response, K>;
 
 /**
  * Every route, one row per (method, path); GET before POST or DELETE, the
@@ -833,6 +841,13 @@ export type RouteId = Brand["id"];
 /** The type the row `Id` answers with, or `NotJson` when it does not answer JSON. */
 export type RouteResponse<Id extends RouteId> = Extract<Brand, { id: Id }>["response"];
 
+/**
+ * The identities of the rows of one policy kind (`RouteIdOfKind<"remote-only">`
+ * is every row only the hosted function answers), so a world that serves one
+ * kind alone can be typed over exactly those rows.
+ */
+export type RouteIdOfKind<K extends RouteAction["kind"]> = Extract<Brand, { kind: K }>["id"];
+
 /** A row's identity, as `RouteId` spells it. */
 export const routeIdOf = (entry: RouteRow): RouteId => `${entry.method} ${entry.path}` as RouteId;
 
@@ -860,6 +875,15 @@ export interface RouteRefusal {
   message?: string;
 }
 
+/**
+ * A handler's raw answer, for a row whose answer is not a JSON body (a stream,
+ * a stored gzip snapshot): handed back as it is, so its body is not checked
+ * against the row's type.
+ */
+export interface RouteRaw {
+  raw: Response;
+}
+
 /** What a handler is called with: the row, its decoded segments, its loop and query, and the world's context. */
 export interface RouteRequest<C> {
   row: RouteRow;
@@ -876,7 +900,11 @@ type BodyOf<Id extends RouteId> = [RouteResponse<Id>] extends [NotJson]
 
 export type RouteHandler<Id extends RouteId, C> = (
   request: RouteRequest<C>,
-) => RouteAnswer<BodyOf<Id>> | RouteRefusal | Promise<RouteAnswer<BodyOf<Id>> | RouteRefusal>;
+) =>
+  | RouteAnswer<BodyOf<Id>>
+  | RouteRefusal
+  | RouteRaw
+  | Promise<RouteAnswer<BodyOf<Id>> | RouteRefusal | RouteRaw>;
 
 export type RouteDecision<Id extends RouteId, C> = RouteHandler<Id, C> | typeof NOT_SERVED | typeof FALL_THROUGH;
 
@@ -889,6 +917,7 @@ export type RouteWorld<C = unknown> = { readonly [Id in RouteId]: RouteDecision<
 
 export type RouteDispatch =
   | { kind: "answer"; status: number; headers: Record<string, string>; body: unknown }
+  | { kind: "raw"; response: Response }
   | { kind: "fall-through"; row: RouteRow; params: RouteParams; loop: string }
   | { kind: "not-found" };
 
@@ -930,6 +959,7 @@ export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispa
   if (decision === NOT_SERVED) return { kind: "not-found" };
   if (decision === FALL_THROUGH) return { kind: "fall-through", row: entry, params: match.params, loop };
   const answer = await decision({ row: entry, params: match.params, loop, search: request.search, context: request.context });
+  if ("raw" in answer) return { kind: "raw", response: answer.raw };
   if ("error" in answer) {
     const body = answer.message === undefined ? { error: answer.error } : { error: answer.error, message: answer.message };
     return { kind: "answer", status: answer.status, headers: answer.headers ?? {}, body };
