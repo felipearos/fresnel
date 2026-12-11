@@ -2665,13 +2665,17 @@ run_intake_gate() { # <gate args...>
   local claim=()
   if [ "$INTAKE_GATE" = "frontier/frontier-gate.ts" ] && [ "${USAGE_DRAINING:-0}" != 1 ]; then
     claim=(--claim)
+  elif [ "$INTAKE_GATE" = "frontier/frontier-gate.ts" ]; then
+    # A drain claims nothing new, but the claim it resumes still needs this
+    # run's lease, or another loop reads the lapsed one as abandoned (#275).
+    claim=(--recover-own)
   fi
   (
     export_gate_secrets
     # The claim's speed event reads the iteration and session from the
     # environment, and these still name the iteration before this one: the
     # claim belongs to the session not yet started, so it carries neither.
-    [ -z "${claim[*]+set}" ] || unset RALPH_ITERATION RALPH_SESSION_ID
+    if [ "${claim[0]:-}" = --claim ]; then unset RALPH_ITERATION RALPH_SESSION_ID; fi
     exec bun "${RALPH_HOME}/${INTAKE_GATE}" "$@" ${claim[@]+"${claim[@]}"}
   )
 }
