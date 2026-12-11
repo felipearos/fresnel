@@ -421,6 +421,14 @@ export interface Hold {
    */
   phase?: Phase;
   after?: Phase;
+  /**
+   * The approval hold a pause was taken over: always `kind: "approval"`, and
+   * never itself carrying a question. Kept because a pause is "wait", not an
+   * answer: replacing the question with the pause lost it, refused the
+   * approve or deny that was its answer, and let a later `resume` walk the
+   * loop into the gated phase unapproved, since the gate asks once per pass.
+   */
+  question?: Hold;
 }
 
 /**
@@ -639,19 +647,27 @@ export function parseControlState(raw: string): ControlState | null {
           };
     }),
     hold: ((): Hold | null => {
-      const raw = value.hold;
-      if (typeof raw !== "object" || raw === null) return null;
-      const row = raw as Record<string, unknown>;
-      if (row.kind !== "pause" && row.kind !== "approval") return null;
-      return {
-        kind: row.kind,
-        why: text(row.why) ?? "held",
-        since: text(row.since) ?? "",
-        key: text(row.key),
-        gate: text(row.gate),
-        ...(isPhase(row.phase) ? { phase: row.phase } : {}),
-        ...(isPhase(row.after) ? { after: row.after } : {}),
+      const read = (raw: unknown): Hold | null => {
+        if (typeof raw !== "object" || raw === null) return null;
+        const row = raw as Record<string, unknown>;
+        if (row.kind !== "pause" && row.kind !== "approval") return null;
+        return {
+          kind: row.kind,
+          why: text(row.why) ?? "held",
+          since: text(row.since) ?? "",
+          key: text(row.key),
+          gate: text(row.gate),
+          ...(isPhase(row.phase) ? { phase: row.phase } : {}),
+          ...(isPhase(row.after) ? { after: row.after } : {}),
+        };
       };
+      const hold = read(value.hold);
+      if (hold === null) return null;
+      // One level only, and only an approval under a pause: anything else is
+      // no question, never a throw.
+      const question =
+        hold.kind === "pause" ? read((value.hold as Record<string, unknown>).question) : null;
+      return question?.kind === "approval" ? { ...hold, question } : hold;
     })(),
     stop: ((): StopRequest | null => {
       const raw = value.stop;
@@ -1014,26 +1030,44 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
   // of which finish in milliseconds. Left unrecorded so the next poll sees the
   // same command again — the one place a replay is what we want.
   const later = (said: string): Applied => ({ state, outcome: "deferred", why: said });
+  // The open question, whether it holds the loop itself or stands under a
+  // pause taken over it.
+  const question = openQuestion(state.hold);
   // An answer naming what it answers must match what is being asked.
   const answers = (): string | null =>
-    state.hold?.kind !== "approval"
+    question === null
       ? "nothing is waiting for approval"
-      : command.gate !== null && state.hold.gate !== null && command.gate !== state.hold.gate
-        ? `the approval waiting is ${state.hold.gate}, not ${command.gate}`
+      : command.gate !== null && question.gate !== null && command.gate !== question.gate
+        ? `the approval waiting is ${question.gate}, not ${command.gate}`
         : null;
+  // What an answered question leaves behind: a pause over it stays a pause.
+  const answered = (): Hold | null => (state.hold?.kind === "pause" ? withoutQuestion(state.hold) : null);
+  const waitingOn = (hold: Hold): string => hold.gate ?? "the question asked";
 
   switch (command.command) {
-    case "pause":
+    case "pause": {
+      // A pause over a question keeps it: pausing is not answering, and the
+      // gate will not ask again in this pass once the question is gone.
+      const pause: Hold = { kind: "pause", why, since: nowIso, key: command.key, gate: null };
       return ok(
-        {
-          ...state,
-          hold: { kind: "pause", why, since: nowIso, key: command.key, gate: null },
-        },
-        `paused — ${why}`,
+        { ...state, hold: question === null ? pause : { ...pause, question } },
+        `paused — ${why}${question === null ? "" : `; the question ${waitingOn(question)} still stands`}`,
       );
+    }
 
     case "resume":
       if (state.hold === null) return ok(state, "already running; nothing was holding it");
+      // Resume never answers a question, so a scheduled automation or an
+      // operator's resume cannot walk the loop past a gate unapproved.
+      if (state.hold.kind === "approval") {
+        return no(`waiting for approval of ${waitingOn(state.hold)} — answer it with approve or deny; resume does not`);
+      }
+      if (state.hold.question !== undefined) {
+        return ok(
+          { ...state, hold: state.hold.question },
+          `resumed; still waiting for approval of ${waitingOn(state.hold.question)} — ${why}`,
+        );
+      }
       return ok({ ...state, hold: null }, `resumed — ${why}`);
 
     case "request-approval":
@@ -1057,7 +1091,8 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
       // than quietly release an unrelated pause an operator still means.
       const refused = answers();
       if (refused !== null) return no(refused);
-      return ok({ ...state, hold: null }, `approved — ${why}`);
+      const left = answered();
+      return ok({ ...state, hold: left }, `approved${left === null ? "" : "; still paused"} — ${why}`);
     }
 
     case "deny": {
@@ -1066,7 +1101,9 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
       return ok(
         {
           ...state,
-          hold: null,
+          // A stop outranks a hold, so a pause left standing does not keep
+          // the denial from stopping the loop.
+          hold: answered(),
           stop: {
             kind: "blocked",
             why: `approval denied — ${why}`,
@@ -1099,7 +1136,7 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
       if (!state.gates.some((gate) => gate.phase === phase)) return ok(state, `no gate before ${phase} was armed`);
       // A question the gate already asked is left standing: disarming says
       // "stop asking", and the answer to the one waiting is still approve or deny.
-      const waiting = state.hold?.kind === "approval" && state.hold.gate === gateName(phase);
+      const waiting = question?.gate === gateName(phase);
       return ok(
         { ...state, gates: state.gates.filter((gate) => gate.phase !== phase) },
         `disarmed the gate before ${phase}${waiting ? "; the approval it is waiting on still needs an answer" : ""} — ${why}`,
@@ -1150,7 +1187,7 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
           // NOT clear a pause: those are different instructions from possibly
           // different people, and "try again" has never meant "and unpause".
           stop: null,
-          hold: state.hold?.kind === "approval" ? null : state.hold,
+          hold: state.hold?.kind === "approval" ? null : state.hold === null ? null : withoutQuestion(state.hold),
         },
         `retrying as ${link.attempt}${link.predecessor === null ? "" : ` after ${link.predecessor}`} — ${why}`,
       );
@@ -1636,6 +1673,20 @@ export function atBoundary(state: ControlState, boundary: PhaseBoundary): Contro
   return state;
 }
 
+/** The approval a hold is waiting on: the hold itself, or the question a pause was taken over. */
+function openQuestion(hold: Hold | null): Hold | null {
+  if (hold === null) return null;
+  if (hold.kind === "approval") return hold;
+  return hold.question ?? null;
+}
+
+/** A hold with no question kept under it. */
+function withoutQuestion(hold: Hold): Hold {
+  const rest = { ...hold };
+  delete rest.question;
+  return rest;
+}
+
 /** The gate name an armed gate's approval hold carries, which `approve` and `deny` may name. */
 export const gateName = (phase: Phase): string => `before-${phase}`;
 
@@ -1845,7 +1896,11 @@ export function lineFor(state: ControlState | null): string {
   }
   if (state.hold !== null) {
     const before = state.hold.phase === undefined ? "" : ` held before ${state.hold.phase},`;
-    return `Controls: ${state.hold.kind}${before} since ${state.hold.since} — ${state.hold.why}`;
+    const waits =
+      state.hold.question === undefined
+        ? ""
+        : `; the question ${state.hold.question.gate ?? "asked"} still waits for an answer`;
+    return `Controls: ${state.hold.kind}${before} since ${state.hold.since} — ${state.hold.why}${waits}`;
   }
   const parts: string[] = ["running"];
   if (state.retries.length > 0) {

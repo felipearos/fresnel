@@ -1619,6 +1619,96 @@ describe("a gate before a named phase", () => {
     expect(atPhase(f, "finish").status).toBe(0);
   });
 
+  it("leaves a question already asked standing when the loop is paused over it", () => {
+    const f = fixture("gate-pause-keeps");
+    f.loopState({});
+    f.drop("a-1", { command: "arm-gate", phase: "finish" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    expect(f.state()?.hold).toMatchObject({ kind: "approval", gate: "before-finish" });
+    f.drop("p-1", { command: "pause", why: "lunch" });
+    expect(f.run(["poll", "--supervised"]).status).toBe(10);
+    expect(f.state()?.hold).toMatchObject({ kind: "pause", question: { kind: "approval", gate: "before-finish" } });
+    expect(f.state()?.applied.at(-1)?.why).toContain("still stands");
+    expect(lineFor(f.state())).toContain("the question before-finish still waits for an answer");
+    // A record written this way reads back the same.
+    expect(parseControlState(JSON.stringify(f.state()))?.hold).toEqual(f.state()?.hold);
+
+    f.drop("r-1", { command: "resume" });
+    const resumed = atPhase(f, "finish");
+    expect(resumed.status, resumed.stdout).toBe(10);
+    expect(f.state()?.hold).toMatchObject({ kind: "approval", gate: "before-finish", phase: "finish", after: "review" });
+    expect(f.state()?.hold?.question).toBeUndefined();
+    expect(f.state()?.applied.find((row) => row.key === "r-1")?.why).toContain("still waiting for approval of before-finish");
+
+    f.drop("ok-1", { command: "approve" });
+    expect(atPhase(f, "finish").status).toBe(0);
+    expect(f.state()?.hold).toBeNull();
+  });
+
+  it("still takes a denial of the gate's question after a pause", () => {
+    const f = fixture("gate-pause-deny");
+    f.loopState({});
+    f.drop("a-1", { command: "arm-gate", phase: "finish" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    f.drop("p-1", { command: "pause" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    f.drop("no-1", { command: "deny", gate: "before-finish", why: "not this one" });
+    const stopped = atPhase(f, "finish");
+    expect(stopped.status, stopped.stdout).toBe(20);
+    expect(verdict(stopped)).toEqual(["stop", "blocked", "approval denied — not this one"]);
+    expect(f.state()?.hold).toMatchObject({ kind: "pause" });
+    expect(f.state()?.hold?.question).toBeUndefined();
+
+    // Approved while paused: still paused, and the gate is answered.
+    const g = fixture("gate-pause-approve");
+    g.loopState({});
+    g.drop("a-1", { command: "arm-gate", phase: "finish" });
+    expect(atPhase(g, "finish").status).toBe(10);
+    g.drop("p-1", { command: "pause" });
+    expect(atPhase(g, "finish").status).toBe(10);
+    g.drop("ok-1", { command: "approve" });
+    expect(atPhase(g, "finish").status).toBe(10);
+    expect(g.state()?.applied.find((row) => row.key === "ok-1")).toMatchObject({ outcome: "applied" });
+    expect(g.state()?.applied.find((row) => row.key === "ok-1")?.why).toContain("still paused");
+    expect(g.state()?.hold).toMatchObject({ kind: "pause" });
+    expect(g.state()?.hold?.question).toBeUndefined();
+    g.drop("r-1", { command: "resume" });
+    expect(atPhase(g, "finish").status).toBe(0);
+    expect(g.state()?.hold).toBeNull();
+  });
+
+  it("refuses a resume over an open question, which only approve or deny answers", () => {
+    const f = fixture("gate-resume-refused");
+    f.loopState({});
+    f.drop("a-1", { command: "arm-gate", phase: "finish" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    f.drop("r-1", { command: "resume" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    const refused = f.state()?.applied.find((row) => row.key === "r-1");
+    expect(refused).toMatchObject({ outcome: "refused" });
+    expect(refused?.why).toContain("approve or deny");
+    expect(f.state()?.hold).toMatchObject({ kind: "approval", gate: "before-finish" });
+  });
+
+  it("keeps the question under a second pause over a paused question", () => {
+    const f = fixture("gate-pause-twice");
+    f.loopState({});
+    f.drop("a-1", { command: "arm-gate", phase: "finish" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    f.drop("p-1", { command: "pause" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    f.drop("p-2", { command: "pause", why: "still out" });
+    expect(atPhase(f, "finish").status).toBe(10);
+    expect(f.state()?.hold).toMatchObject({
+      kind: "pause",
+      key: "p-2",
+      question: { kind: "approval", gate: "before-finish" },
+    });
+    // The record reader takes one level only, and a malformed question is none.
+    const odd = { ...f.state(), hold: { ...f.state()?.hold, question: { kind: "lunch" } } };
+    expect(parseControlState(JSON.stringify(odd))?.hold?.question).toBeUndefined();
+  });
+
   it("stays armed across a supervisor restart, and asks the new run again", () => {
     const f = fixture("gate-restart");
     f.loopState({});
