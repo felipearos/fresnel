@@ -11,27 +11,17 @@
  * shows the defaults it runs on. The skip lists and the docs pattern stay
  * hand-edited, and the panel of reviewers is `models.json`'s `reviewers`.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
-import { REVIEWER_RULE_DEFAULTS, type ProposeReviewerResult, type ReviewerMode } from "../contracts";
+import { REVIEWER_RULE_DEFAULTS, type ReviewerMode } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  fieldProblems,
-  formFromView,
-  formProblems,
-  reviewerChangedCount,
-  rulesFromForm,
-  saveNotice,
-  switchRules,
-  type ReviewerForm,
-  type SaveNotice,
-} from "./reviewer-form-model";
-import { agentSwitch, killSwitchCopy, rulesSaveCopy, switchNotice } from "./rules-save-model";
+import { fieldProblems, reviewerFields, reviewerSwitchSettle, switchRules, type ReviewerForm } from "./reviewer-form-model";
+import { agentSwitch, killSwitchCopy, rulesSaveCopy } from "./rules-save-model";
 import { DirtyNote, FixNote, KillSwitch, ModeCards, RulesLoading, SaveBanner, UnitField, UnitFieldLoading, type ModeOption } from "./rules-ui";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
-import type { CommandError } from "./command-model";
+import { useFormDraft } from "./form-draft";
 import { useReviewer, useRulesOnlyRefresh } from "./use-reads";
 import { DisabledTip } from "./tip";
 
@@ -56,38 +46,23 @@ const SETTLE = {
 
 const ROUTE = "/api/agents/reviewer";
 
-type Result = { kind: "none" } | { kind: "notice"; notice: SaveNotice } | { kind: "refused"; verb: string; error: CommandError };
-
 export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: number) => void } = {}) {
   const reviewer = useReviewer();
   const refreshCard = useRulesOnlyRefresh("reviewer");
   const read = reviewer.read.state === "loading" ? null : reviewer.read.data;
   const loadError = reviewer.read.state === "error" && reviewer.read.data === null ? reviewer.read.message : null;
-  const [draft, setDraft] = useState<ReviewerForm | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const [result, setResult] = useState<Result>({ kind: "none" });
   const proposing = useCommand(ROUTE);
-
-  // The draft follows a new read only where that loses nothing, as the sentinel's sheet does.
-  const lastBase = useRef<ReviewerForm | null>(null);
-  const sentDraft = useRef<ReviewerForm | null>(null);
-  useEffect(() => {
-    if (!read) return;
-    const next = formFromView(read.rules);
-    const before = lastBase.current;
-    const saved = sentDraft.current;
-    setDraft((prev) =>
-      prev === null || (before !== null && reviewerChangedCount(prev, before) === 0) || (saved !== null && reviewerChangedCount(prev, saved) === 0)
-        ? next
-        : { ...prev, enabled: next.enabled },
-    );
-    lastBase.current = next;
-    sentDraft.current = null;
-  }, [read]);
-
-  const base = read ? formFromView(read.rules) : null;
-  const dirty = draft && base ? reviewerChangedCount(draft, base) : 0;
+  // A save can change both the sheet's read and the agent card's rules-only read.
+  const reread = () => {
+    reviewer.reload();
+    refreshCard();
+  };
+  // The draft's life (seed, rebase, dirty count, save, settle) is the session's.
+  const { state, session } = useFormDraft(reviewerFields, reviewer.read, proposing, reread);
+  const { draft, base, dirty, outcome } = state;
+  const saving = state.busy === "save";
+  const switching = state.busy === "switched";
+  const busy = state.busy !== null;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   if (loadError) {
@@ -116,68 +91,26 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
   const problemCount = Object.keys(problems).length;
   const copy = rulesSaveCopy(read.configChanges, read.baseBranch, "reviewer");
   const power = agentSwitch(read.rules, "reviewer", read.configChanges, read.baseBranch);
-  const edit = (next: ReviewerForm) => {
-    setDraft(next);
-    if (!saving && !switching) setResult({ kind: "none" });
-  };
-  const reread = () => {
-    reviewer.reload();
-    refreshCard();
-  };
-
-  const save = async (rules: unknown, verb: "saved" | "switched", notice: (body: ProposeReviewerResult) => SaveNotice): Promise<boolean> => {
-    const sent = await proposing.send<Partial<ProposeReviewerResult>>({ rules });
-    if (!sent.ok) {
-      setResult(sent.error.kind === "Aborted" ? { kind: "none" } : { kind: "refused", verb, error: sent.error });
-      return false;
-    }
-    const body = sent.value;
-    if (body === null || body.outcome === undefined) {
-      setResult({ kind: "notice", notice: { tone: "bad", text: `Not ${verb}: the save answered nothing` } });
-      return false;
-    }
-    setResult({ kind: "notice", notice: notice(body as ProposeReviewerResult) });
-    return body.outcome !== "refused";
-  };
-
-  const commit = async () => {
-    const rules = rulesFromForm(draft);
-    if (rules === null) {
-      setResult({ kind: "notice", notice: { tone: "bad", text: `Not saved: ${formProblems(draft).join("; ")}` } });
-      return;
-    }
-    const submitted = draft;
-    setSaving(true);
-    const landed = await save(rules, "saved", saveNotice);
-    setSaving(false);
-    if (landed) {
-      sentDraft.current = submitted;
-      reread();
-    }
-  };
+  const edit = (next: ReviewerForm) => session.edit(next);
 
   const flip = async (enabled: boolean) => {
     const rules = switchRules(read.rules, enabled);
     if (rules === null) {
-      setResult({ kind: "notice", notice: { tone: "bad", text: `Not switched: the reviewer rules on ${read.baseBranch} would be refused; fix them first` } });
+      session.refused("switched", { tone: "bad", text: `Not switched: the reviewer rules on ${read.baseBranch} would be refused; fix them first` });
       return;
     }
-    setSwitching(true);
-    const landed = await save(rules, "switched", (body) => switchNotice(body, "reviewer", enabled));
-    setSwitching(false);
-    if (landed) reread();
+    await session.sendOther("switched", { rules }, reviewerSwitchSettle(enabled));
   };
 
-  const busy = saving || switching;
   return (
     <div className="space-y-6">
-      {result.kind === "notice" && <SaveBanner notice={result.notice} />}
-      {result.kind === "refused" && (
+      {outcome?.kind === "notice" && <SaveBanner notice={outcome.notice} />}
+      {outcome?.kind === "refused" && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
-          <AlertTitle>Not {result.verb}</AlertTitle>
+          <AlertTitle>Not {outcome.verb}</AlertTitle>
           <AlertDescription>
-            <CommandNotice error={result.error} />
+            <CommandNotice error={outcome.error} />
           </AlertDescription>
         </Alert>
       )}
@@ -238,7 +171,7 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
         <DisabledTip why={proposing.why} disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled}>
-          <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} onClick={commit}>
+          <Button size="sm" disabled={dirty === 0 || problemCount > 0 || busy || proposing.disabled} onClick={() => void session.save()}>
             {saving ? copy.busy : copy.button}
           </Button>
         </DisabledTip>
@@ -247,10 +180,7 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
           size="sm"
           variant="ghost"
           disabled={dirty === 0 || busy}
-          onClick={() => {
-            setDraft(base);
-            setResult({ kind: "none" });
-          }}
+          onClick={() => session.reset()}
         >
           <RotateCcw />
           Reset

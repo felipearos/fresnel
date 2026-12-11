@@ -8,8 +8,9 @@
  * route then refuses (or says it differently) is two rules.
  * `reviewer-form-parity.test.ts` runs both over the same cases.
  */
-import { REVIEWER_MODES, REVIEWER_RULE_DEFAULTS, type ProposeReviewerResult, type ReviewerRules, type ReviewerRulesView } from "../contracts";
-import { changedFields, rulesSaveNotice, type SaveNotice } from "./rules-save-model";
+import { REVIEWER_MODES, REVIEWER_RULE_DEFAULTS, type ProposeReviewerResult, type ReviewerRules, type ReviewerRulesView, type ReviewerView } from "../contracts";
+import type { FormFields } from "./form-draft-session";
+import { changedFields, rulesSaveNotice, switchNotice, type SaveNotice } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
 
@@ -90,3 +91,30 @@ export function reviewerChangedCount(form: ReviewerForm, base: ReviewerForm): nu
   const { enabled: _b, ...b } = formValues(base);
   return changedFields(a, b, Object.keys(a) as (keyof typeof a)[]).length;
 }
+
+/** Whether a save landed: anything but a refusal reached the base branch or a PR. */
+const settled = (notice: (body: ProposeReviewerResult) => SaveNotice) => (body: ProposeReviewerResult) => ({
+  landed: body.outcome !== "refused",
+  notice: notice(body),
+});
+
+/** The reviewer rules form's fields for the form draft session (#328). */
+export const reviewerFields: FormFields<ReviewerView, ReviewerForm, { rules: ReviewerRules }, ProposeReviewerResult> = {
+  fromView: (view) => formFromView(view.rules),
+  changedCount: reviewerChangedCount,
+  problems: formProblems,
+  body(form) {
+    const rules = rulesFromForm(form);
+    return rules === null ? null : { rules };
+  },
+  notSaved: (form) => ({ tone: "bad", text: `Not saved: ${formProblems(form).join("; ")}` }),
+  // An answer without an outcome is not one the sheet can read: the session refuses it as empty.
+  answer: (value) =>
+    typeof value === "object" && value !== null && (value as { outcome?: unknown }).outcome !== undefined ? (value as ProposeReviewerResult) : null,
+  settle: settled(saveNotice),
+  // The kill switch saves on its own, so a new read's On/Off wins even over an edited draft.
+  follows: "enabled",
+};
+
+/** The switch's settle: a rules save's landing rule, in the switch's words. */
+export const reviewerSwitchSettle = (enabled: boolean) => settled((body) => switchNotice(body, "reviewer", enabled));
