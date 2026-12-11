@@ -250,6 +250,7 @@ const FULL = [
   "/api/p/fixture/jav",
   "/api/p/fixture/settings",
   "/api/p/fixture/settings/prompts",
+  "/api/p/fixture/reviewer",
   "/api/p/fixture/sentinel",
   "/api/p/fixture/evals",
   "/api/p/fixture/evals/patches",
@@ -440,6 +441,7 @@ describe("snapshots", () => {
         "fixture notifications",
         "fixture prompts",
         "fixture roots",
+        "fixture reviewer",
         "fixture sentinel",
         "fixture settings",
         "fixture setup",
@@ -905,7 +907,8 @@ describe("hooks for the relay", () => {
 describe("knobs", () => {
   it("classes keys as the spec's cadence table does", () => {
     expect(["dashboard", "controls", "control/ralph"].map(cadenceClassOf)).toEqual(["live", "live", "live"]);
-    expect(["usage", "notifications", "sentinel", "evals", "evals-patches", "history/ralph"].map(cadenceClassOf)).toEqual([
+    expect(["usage", "notifications", "sentinel", "reviewer", "evals", "evals-patches", "history/ralph"].map(cadenceClassOf)).toEqual([
+      "feed",
       "feed",
       "feed",
       "feed",

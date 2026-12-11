@@ -4870,6 +4870,7 @@ export type SnapshotKey =
   | "jav"
   | "settings"
   | "sentinel"
+  | "reviewer"
   | "evals"
   | "evals-patches"
   | "evals-set"

@@ -900,6 +900,26 @@
       "refusal": null
     }
   },
+  "GET /api/reviewer": {
+    "GET": {
+      "status": 200,
+      "allow": null,
+      "contentType": "application/json; charset=utf-8",
+      "refusal": null
+    },
+    "POST": {
+      "status": 405,
+      "allow": "GET",
+      "contentType": "text/plain;charset=UTF-8",
+      "refusal": null
+    },
+    "DELETE": {
+      "status": 405,
+      "allow": "GET",
+      "contentType": "text/plain;charset=UTF-8",
+      "refusal": null
+    }
+  },
   "GET /api/evals": {
     "GET": {
       "status": 500,

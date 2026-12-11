@@ -22,6 +22,7 @@ import {
   projectsRead,
   type ReadTarget,
   sentinelRead,
+  reviewerRead,
   usageRead,
 } from "./reads";
 
@@ -1270,6 +1271,7 @@ describe("the polled reads on the Query layer (#733)", () => {
     ["bridgeStatusRead (remote)", bridgeStatusRead("alpha", true)],
     ["usageRead", usageRead("alpha")],
     ["sentinelRead", sentinelRead("alpha")],
+    ["reviewerRead", reviewerRead("alpha")],
     ["notificationsRead", notificationsRead("alpha")],
     ["loopNotificationsRead", loopNotificationsRead("alpha", "rafa")],
     ["loopHistoryRead", loopHistoryRead("alpha", "rafa")],

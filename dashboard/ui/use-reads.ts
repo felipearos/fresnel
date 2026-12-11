@@ -52,6 +52,7 @@ import type {
   ProjectsView,
   ProjectUsageReport,
   SentinelPanelView,
+  ReviewerPanelView,
   SentinelView,
   ReviewerView,
   VerifierView,
@@ -122,6 +123,7 @@ import {
   hostSettingsRead,
   type ReadTarget,
   sentinelRead,
+  reviewerRead,
   evalsRead,
   evalSetCaseRead,
   evalSetRead,
@@ -524,6 +526,8 @@ export const useBridgeStatus = (project: string): Polled<BridgeStatusView> => us
 export const useUsage = (): Polled<ProjectUsageReport> => usePolled(usageRead(shellProject()));
 /** The Sentinel panel's snapshot (#685); relayed, so the remote page polls it too. */
 export const useSentinelPanel = (): Polled<SentinelPanelView> => usePolled(sentinelRead(shellProject()));
+/** The Reviewer panel's snapshot (#293); relayed, so the remote page polls it too. */
+export const useReviewerPanel = (): Polled<ReviewerPanelView> => usePolled(reviewerRead(shellProject()));
 /** The Evals tab's runs (#801); relayed, so the remote page polls it too. */
 export const useEvals = (): Polled<EvalsView> => usePolled(evalsRead(shellProject()));
 /** The Evals tab's Test set (#856); relayed, so the remote page polls it too. */
