@@ -441,6 +441,26 @@ describe('a usage drain against a described case', () => {
     expect(cases(run)).toEqual(['frontier ticket #3 — x']);
   });
 
+  // A refused file's fields die with it: a single ask that exits 1 beside a
+  // file of an unknown outcome is "nothing", and its `held` must not keep the
+  // drain spawning, nor its `watch_pr` reach the backoff.
+  it('parks on "nothing" whatever a refused file beside it says is held', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      ...FAST,
+      FAKE_USAGE_STOP: DRAIN,
+      FAKE_GATE_STATUS: '1',
+      FAKE_GATE_OUTPUT: gateAnswer('frontier-gate: nothing to do — the frontier is empty', {
+        outcome: 'maybe',
+        case: 'Ralph PR #7 to shepherd',
+        held: true,
+        watchPr: 7,
+      }),
+    });
+    expect(events(run)).toContain('usage-stop');
+    expect(turns(run)).toHaveLength(0);
+    expect(run.argv.filter((line) => line.includes('backoff.ts fingerprint'))).toEqual([]);
+  });
+
   it('parks on work not held whose case reads like a held pull request', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       ...FAST,

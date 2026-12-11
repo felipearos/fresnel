@@ -1333,28 +1333,33 @@ usage_drain_announce() {
 # only when it is whole: no file, an unknown version, an unknown outcome or a
 # missing `end` (a torn write, a gate killed mid-write, an older gate that
 # writes none) is a gate that did not reach a verdict, which takes the bounded
-# retry and then the broken-gate stop (`gate_retry`) — house rule 1: a
-# malformed signal never spawns a session on a guess, and never hangs.
+# retry and then the broken-gate stop (`gate_retry`), the same bounded path a
+# gate that failed to run takes. A session is never spawned on a guess at
+# what a line meant (#325); the retry is what lets a transient fault clear.
 # Built-ins only: no process per line, nothing that can fail to spawn.
 GATE_OUTCOME_FILE=".ralph/logs/.gate-outcome-$$"
-# Names exported from a described case's intake fields, unset before the next
+# Names exported from a work case's intake fields, unset before the next
 # ask so one iteration's fields never reach the next gate or session.
 GATE_INTAKE_EXPORTED=()
 
 # 0 and the GATE_OUTCOME* globals set when <file> is a usable outcome file;
 # 1, with them cleared, otherwise. Never fails the supervisor.
-read_gate_outcome() { # <file>
-  local file="$1" line key value first=1 ended=0
+clear_gate_outcome() {
   GATE_OUTCOME="" GATE_OUTCOME_CASE="" GATE_OUTCOME_TICKET=""
   GATE_OUTCOME_CLAIMED="" GATE_OUTCOME_WATCH_PR="" GATE_OUTCOME_HELD="" GATE_OUTCOME_REASON=""
   GATE_OUTCOME_PID="" GATE_OUTCOME_WAIT="" GATE_OUTCOME_POLL=""
   GATE_OUTCOME_INTAKE_NAMES=() GATE_OUTCOME_INTAKE_VALUES=()
+}
+
+read_gate_outcome() { # <file>
+  local file="$1" line key value first=1 ended=0
+  clear_gate_outcome
   [ -f "$file" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     if [ "$first" = 1 ]; then
       first=0
       # Any other version is a format this supervisor does not know.
-      [ "$line" = "version=1" ] || { GATE_OUTCOME=""; return 1; }
+      [ "$line" = "version=1" ] || { clear_gate_outcome; return 1; }
       continue
     fi
     # `end` is the last line: anything after it is not a file the gate
@@ -1397,7 +1402,9 @@ read_gate_outcome() { # <file>
       work|nothing|control|supervisor-gone|secret-reread|hold-budget|hold-released) return 0 ;;
     esac
   fi
-  GATE_OUTCOME="" GATE_OUTCOME_INTAKE_NAMES=() GATE_OUTCOME_INTAKE_VALUES=()
+  # Every field, not only the outcome: the work path reads them unguarded,
+  # so a refused file's `held` or `watch_pr` must not outlive it.
+  clear_gate_outcome
   return 1
 }
 
@@ -1411,6 +1418,7 @@ take_gate_outcome() { # <file> [once]
     GATE_OUTCOME_USABLE=1
     printf '%s\n' "gate outcome: read from the outcome file (${GATE_OUTCOME})" >> "$SUPERVISOR_LOG" 2>/dev/null || true
   else
+    clear_gate_outcome
     printf '%s\n' "gate outcome: no usable outcome file" >> "$SUPERVISOR_LOG" 2>/dev/null || true
   fi
   rm -f "$1"
