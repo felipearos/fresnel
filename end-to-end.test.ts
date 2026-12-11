@@ -3418,6 +3418,16 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     expectNoLeaks(fx, trial, started, before.source, runId);
   }, 240_000);
 
+  /** Every supervisor log of a trial's run, read before the trial is disposed. */
+  const trialSupervisorLog = (work: string): string => {
+    const logs = join(work, ".ralph", "logs");
+    if (!existsSync(logs)) return "";
+    return readdirSync(logs)
+      .filter((name) => name.startsWith("supervisor-") && name.endsWith(".log"))
+      .map((name) => readFileSync(join(logs, name), "utf8"))
+      .join("\n");
+  };
+
   /**
    * #771: a gated coder whose iteration refuted the gate's ticket holds at the
    * gate on that verdict instead of halting on a disagreement, and spawns on
@@ -3518,6 +3528,12 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
         const calls = frontierLines();
         expect(calls.length).toBeGreaterThanOrEqual(4);
         expect(calls.filter((line) => !line.startsWith("--take-one --dry-run"))).toEqual(["--take-one => #7", "--take-one --exclude 7 => #8"]);
+        // The supervisor took the gate's work from its outcome file (#324). The
+        // change to #8 is reported as work, not as a released hold: a release
+        // is the held subject going away with nothing in its place.
+        const log = trialSupervisorLog(trial.work);
+        expect(log, log).toContain("gate outcome: read from the outcome file (work)");
+        expect(log).not.toContain("gate outcome: read from the outcome file (hold-released)");
         runId = /run (\S+-run-\S+) —/.exec(said())?.[1] ?? null;
       } finally {
         if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
@@ -3604,6 +3620,9 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
         expect(intakeCase).toContain("claim held by this loop");
         expect(said()).not.toContain("claim-race");
         expect(said()).not.toMatch(/lost the claim race|claim race lost/i);
+        // The supervisor took the claimed work from the gate's outcome file (#324).
+        const log = trialSupervisorLog(trial.work);
+        expect(log, log).toContain("gate outcome: read from the outcome file (work)");
         runId = /run (\S+-run-\S+) —/.exec(said())?.[1] ?? null;
       } finally {
         if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {

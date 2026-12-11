@@ -560,16 +560,23 @@ under an older one, still works. The supervisor log says which it used:
 From a usable file the outcome decides what happens next, and the line is not
 consulted: `work` spawns, `control` goes back to the control checkpoint,
 `secret-reread` re-reads the secrets and sleeps the rest of `wait` (resuming
-the wait at poll `poll`), `nothing` is a single ask's empty verdict. The
-supervisor does not take `hold-budget` or `hold-released` yet: it ignores such
-a file as an unknown outcome and reads the hold lines off the last line, as
-before.
+the wait at poll `poll`), `nothing` is a single ask's empty verdict.
+`hold-budget` tells the operator once (the `gate-hold-exhausted` push), marks
+the verdict record notified and keeps waiting without a session, resuming the
+wait at poll `poll`; `hold-released` marks the record released, says why from
+`reason`, and asks again (#324). A single `--once` ask never holds, so a
+`--once` file naming either is ignored as unusable there.
 
 Work with `fields=yes` is *described*: the supervisor takes the frontier
 ticket the claim-race check asks about from `ticket`, whether the gate already
 holds its claim from `claimed`, the pull request the backoff watches from
 `watch_pr` and nothing else, and whether a usage drain may take it from
-`held`; it does not parse the case text for any of them. Each
+`held`; it does not parse the case text for any of them. The coder's gate,
+and the triager's through it, describes its work since #324: a frontier
+ticket as `ticket`, plus `claimed=yes` when its claim run took it; a claimed
+closable spec as `claimed=yes` only; its own PR as `watch_pr` and `held=yes`;
+its own unfinished claim and a local recovery as `held=yes`. The fields come
+from what the poll decided, never from the case text, which is unchanged. Each
 `intake.<name>` field (a name of `[a-z][a-z0-9_]*`, never `case`) reaches the
 session as the **intake variable** `RALPH_INTAKE_<NAME>`, uppercased, and is
 unset before the next ask, so it never reaches the next gate or session; an
@@ -2701,7 +2708,9 @@ a coder the supervisor's gate is what runs it (#5): `ralph.sh` calls
 `frontier/frontier-gate.ts --claim`, whose polls stay `--dry-run` and which claims a
 frontier ticket with a real `--take-one`, under the run's lease, only at the
 moment it reports it. Its line then ends `claim held by this loop`, and the
-session resumes that claim instead of claiming. A lost race is a no-work poll,
+session resumes that claim instead of claiming; the supervisor learns it from
+the outcome file's `claimed=yes` (#324), and from that suffix only when the
+file is not usable. A lost race is a no-work poll,
 so no session is spent on it. A hand-run `frontier/frontier-gate.ts --once` passes no
 `--claim` and claims nothing; neither does a usage drain. When the gate could
 not read the open PRs or the loop's claim list it does not claim either, and

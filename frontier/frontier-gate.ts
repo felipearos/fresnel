@@ -96,6 +96,7 @@ import {
   type GateDefinition,
   type PollAnswer,
   type PollContext,
+  type WorkFields,
 } from "../loop/gate-runner";
 export {
   SECRET_REREAD_PHRASE,
@@ -145,9 +146,14 @@ const dim = (s: string): string => `\x1b[2m${s}\x1b[0m`;
 /** The line prefix `ralph.sh` matches this gate's lines on. */
 const GATE_NAME = "frontier-gate";
 
-/** One reason the gate would spawn, or the reason it would not. */
+/**
+ * One reason the gate would spawn, or the reason it would not. A work verdict
+ * carries its fields, set where the verdict is built (#324): the supervisor
+ * acts on them, never on the wording of `why`, so a title cannot pass for a
+ * claim or a pull request.
+ */
 export type Verdict =
-  | { work: true; why: string }
+  | { work: true; why: string; fields: WorkFields }
   | { work: false; why: string }
   | {
       work: false;
@@ -333,7 +339,8 @@ export async function recoverableClaims(
 function shepherdVerdict(prs: PullRequest[] | null, loop: LoopName): Verdict | null {
   const pr = prs === null ? null : shepherdable(prs, loop);
   const display = `${loop[0]!.toUpperCase()}${loop.slice(1)}`;
-  return pr === null ? null : { work: true, why: `${display} PR #${pr.number} to shepherd` };
+  if (pr === null) return null;
+  return { work: true, why: `${display} PR #${pr.number} to shepherd`, fields: { watchPr: pr.number, held: true } };
 }
 
 /** What the probes came back with. `null` is always "could not read". */
@@ -448,6 +455,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     return {
       work: true,
       why: `issue #${claim.number} carries this loop's unfinished claim — an iteration resumes it under §1 priority 1${violation}`,
+      fields: { held: true },
     };
   }
 
@@ -458,6 +466,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     return {
       work: true,
       why: `local recovery work on ${branch} — inspect it before the frontier`,
+      fields: { held: true },
     };
   }
 
@@ -491,16 +500,19 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
       return {
         work: true,
         why: `spec #${pick.ticket} has no open children left — closing it is the task${notes}`,
+        // A spec to close: no ticket to race for, not claimed, not held.
+        fields: {},
       };
     }
     const title = pick.title ?? "";
     let named = `frontier ticket #${pick.ticket} — ${title}`.trimEnd();
-    // `ralph.sh` reads a work line ending in `CLAIM_HELD_NOTE` as already
-    // claimed and skips its race check. This pick is NOT claimed, so a title
-    // that happens to end in those words is quoted to break the suffix; every
-    // other title is left exactly as it was.
+    // `ralph.sh` without a usable outcome file, a supervisor started before
+    // #324, and the gate verdict record still read a work line ending in
+    // `CLAIM_HELD_NOTE` as already claimed. This
+    // pick is NOT claimed, so a title that happens to end in those words is
+    // quoted to break the suffix; every other title is left exactly as it was.
     if ((named + notes).endsWith(CLAIM_HELD_NOTE)) named = `frontier ticket #${pick.ticket} — "${title}"`;
-    return { work: true, why: named + notes };
+    return { work: true, why: named + notes, fields: { ticket: pick.ticket } };
   }
 
   // The census fallback: a frontier that predates #810 never offers a closure
@@ -512,6 +524,7 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     return {
       work: true,
       why: `spec #${closable} has no open children left — closing it is the task${notes}`,
+      fields: {},
     };
   }
 
@@ -784,11 +797,14 @@ async function probeFrontier(
 /**
  * The marker a won claim adds to the "frontier ticket #N — title" verdict, so
  * the supervisor can tell a ticket this gate already holds from one the
- * session still has to claim. `ralph.sh` matches this exact text as the
- * suffix of the work line (`GATE_CLAIMED`): change both together. Appended after the title, so the verdict still
- * matches `^frontier ticket #([0-9]+)`, which `ralph.sh` parses — except on a
- * claimed closure parent, worded `spec #N has no open children left …` on
- * purpose (see `claimVerdict`), which `ralph.sh` marks claimed all the same.
+ * session still has to claim. The supervisor now acts on the verdict's
+ * fields (`claimed`, `ticket`; #324); this exact suffix is still read by
+ * `ralph.sh` when the outcome file is not usable (`GATE_CLAIMED`), by
+ * supervisors started before #324, and by the gate verdict record
+ * (`claims/gate-verdict-store.ts`): change them together. Appended
+ * after the title, so the verdict still matches `^frontier ticket #([0-9]+)`
+ * — except on a claimed closure parent, worded `spec #N has no open children
+ * left …` on purpose (see `claimVerdict`), marked claimed all the same.
  */
 export const CLAIM_HELD_NOTE = " — claim held by this loop";
 
@@ -830,13 +846,14 @@ export function claimVerdict(
   if (pick !== null && pick.claimed === true && pick.ticket !== null) {
     // The real take-one can hand out a drained closure parent (#810) when the
     // offered ticket went to a sibling. It is held all the same, but it is
-    // maintenance, not a frontier ticket: worded as `decide` words one, so
-    // `ralph.sh` does not read it as a ticket the session must work.
+    // maintenance, not a frontier ticket: worded as `decide` words one, and
+    // its fields name no ticket, so the supervisor does not take it for a
+    // ticket the session must work.
     // The deliberate exception to the `^frontier ticket #` shape
     // `CLAIM_HELD_NOTE` describes: `claims/gate-verdict-store.ts`'s `verdictSubject`
     // reads this wording as a `closable-spec` subject, which the #771 hold
     // record keys on, and §1 treats it as maintenance. It still ends with the
-    // marker, and `ralph.sh` sets `GATE_CLAIMED` on the marker alone for it.
+    // marker, which a supervisor reading the line reads as claimed.
     // The plan-violation note rides along as `decide` carries it, ahead of the
     // marker so the line still ends with it.
     const violation = violationNote(context.probes.localRecovery, DEFAULT_ROLE);
@@ -844,15 +861,16 @@ export function claimVerdict(
       return {
         work: true,
         why: `spec #${pick.ticket} has no open children left — closing it is the task${violation}${CLAIM_HELD_NOTE}`,
+        fields: { claimed: true },
       };
     }
     const named = `frontier ticket #${pick.ticket} — ${pick.title ?? ""}`.trimEnd();
-    return { work: true, why: named + violation + CLAIM_HELD_NOTE };
+    return { work: true, why: named + violation + CLAIM_HELD_NOTE, fields: { ticket: pick.ticket, claimed: true } };
   }
   const race = `claim race lost for #${context.offered}`;
   if (pick === null) {
     const verdict = decide({ ...context.probes, pick: null, frontierRateLimit: rateLimit }, context.loop, DEFAULT_ROLE);
-    return { ...verdict, work: false, why: `${verdict.why} (claim run for #${context.offered})` };
+    return notWork(verdict, `${verdict.why} (claim run for #${context.offered})`);
   }
   // Ticket and closure normalised away, so `decide` gives its own empty or
   // all-held verdict rather than reporting the unclaimed ticket as work.
@@ -861,7 +879,15 @@ export function claimVerdict(
     context.loop,
     DEFAULT_ROLE,
   );
-  return { ...verdict, work: false, why: `${race} — ${verdict.why}` } as Verdict;
+  return notWork(verdict, `${race} — ${verdict.why}`);
+}
+
+/**
+ * `verdict` as a no-work answer worded `why`. A work verdict drops its fields
+ * with its `work`: a lost claim names no ticket, claim or pull request.
+ */
+function notWork(verdict: Verdict, why: string): Verdict {
+  return verdict.work ? { work: false, why } : { ...verdict, why };
 }
 
 /**
@@ -1357,8 +1383,9 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     // completed. Fall back to the dry run's verdict and let the session claim,
     // as it did before #5. Only a lost race is a definite no.
     if (!verdict.work && "undetermined" in verdict && verdict.undetermined) verdict = probed.verdict;
-    // No fields: the case text stays the only description of the work.
-    return verdict.work ? { kind: "work", case: verdict.why } : { kind: "idle", reason: verdict.why };
+    return verdict.work
+      ? { kind: "work", case: verdict.why, fields: verdict.fields }
+      : { kind: "idle", reason: verdict.why };
   };
 
   const blocking = async (context: PollContext): Promise<PollAnswer> => {
@@ -1410,7 +1437,10 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
         else decision = "wait";
       }
     }
-    if (decision === "report") return { kind: "work", case: polled.why };
+    // The fields of the verdict whose `why` is reported: the claim's, or the
+    // dry run's when the claim was skipped or could not answer. "report" is
+    // only ever reached with a work verdict in `polled` (see above).
+    if (decision === "report" && polled.work) return { kind: "work", case: polled.why, fields: polled.fields };
     if (decision === "budget" && held !== null) return { kind: "hold-budget", held: heldText(held, now) };
     if (decision === "release") return { kind: "hold-released", reason: probed.why };
     // A hold is a no-work poll in every other respect: same wait, same wakes.
