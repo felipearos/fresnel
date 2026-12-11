@@ -256,6 +256,24 @@ const CANDIDATES: readonly string[] = [
     "/api/connectors/remove",
     "/api/learnings/file",
     "/api/doctor",
+    // Answered by the route registry (agents-roster-group.ts), not a route
+    // module, so no module constant names them (#359).
+    "/api/agents",
+    "/api/agents/delete",
+    "/api/agents/guide",
+    "/api/agents/preflight",
+    "/api/agents/progress",
+    "/api/agents/merge",
+    "/api/agents/labels",
+    "/api/agents/roster-pr",
+    "/api/agents/checkout",
+    "/api/agents/setup",
+    "/api/agents/verifier",
+    "/api/agents/sentinel",
+    "/api/agents/reviewer",
+    "/api/labels",
+    "/api/sentinel",
+    "/api/projects/remove",
   ]),
 ];
 

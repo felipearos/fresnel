@@ -1,58 +1,13 @@
 /**
- * Agents and project removal over HTTP: thin routes over agent dispatch.
+ * The Settings page over HTTP: thin routes over agent dispatch, still on the
+ * server's handler chain.
  *
- *   - `GET /api/agents` — the project's agents its roster does not list yet,
- *     each `pending-merge` or `ready`, with its roster PR and its readiness
- *     items. Read-only.
- *   - `GET /api/agents/guide` — `docs/adding-an-agent.md` and the project's values
- *     for its examples, which the Add-agent panel renders. Read-only.
- *   - `GET /api/agents/preflight?name=<name>` — one pending agent's preflight
- *     verdict, as a readiness item. Read-only, and off the agents poll.
- *   - `GET /api/agents/progress?name=<name>` — the latest Add agent run for
- *     that name, step by step, polled by the dialog while the `POST` runs.
- *   - `POST /api/agents` `{ name }` — Add agent.
- *   - `POST /api/agents/merge` `{ name, confirm: true }` — squash-merge a new
- *     agent's open roster PR. GitHub's rules decide whether it goes.
- *   - `POST /api/agents/labels` `{ name }` — create a new agent's missing
- *     labels again.
- *   - `POST /api/agents/roster-pr` `{ name, role }` — open a new agent's
- *     roster PR again, after Add agent could not.
- *   - `POST /api/agents/delete` `{ name, confirm: true, deleteLabels? }` —
- *     Delete agent worktree; for a new agent, also close its roster PR and,
- *     with `deleteLabels`, delete its own labels. The confirmation is the server's to enforce, as for restart.
- *   - `POST /api/agents/checkout` `{ name }` — Create checkout: the worktree
- *     for a loop the base branch's roster already lists. No confirmation: it
- *     creates, and removes nothing.
- *   - `POST /api/agents/start` `{ name }` — Start a new agent the roster does
- *     not list yet, through the same gate and `start.sh` as `POST /api/start`.
- *   - `GET /api/agents/verifier` — the verifier's rules as the base branch's
- *     config spells them, whether a roster loop is a verifier, and the open
- *     rules PR, if any (cached for a minute; `?pending=skip` skips the
- *     lookup and answers `pending: null`). Read-only.
- *   - `POST /api/agents/verifier` `{ rules }` — propose new verifier rules as
- *     a PR changing only the `verifier` block's rules; `{ connect, loop }`
- *     sets up a missing block (and its roster entry), always as a PR.
- *   - `GET /api/agents/sentinel` — the sentinel's rules as the base branch's
- *     config spells them, whether a roster loop is a sentinel, and the open
- *     rules PR, if any (cached and skippable as for the verifier). Read-only.
- *   - `POST /api/agents/sentinel` `{ rules }` — propose new sentinel rules as
- *     a PR changing only the `sentinel` block's rules.
- *   - `GET /api/agents/reviewer` — the reviewer's rules (loggd#3618) as the
- *     base branch's config spells them, read as the sentinel's are.
- *   - `POST /api/agents/reviewer` `{ rules }` — save new reviewer rules,
- *     changing only the `reviewer` block's rules.
- *   - `GET /api/labels` — every label the roster's loops need, which loops
- *     need each and whether the repository has it, then the repository's
- *     other labels. Read-only.
  *   - `GET /api/settings` — the Settings overview: the project's checkout,
  *     worktrees and config, as `settings.ts` reads them. Read-only.
  *   - `GET /api/settings/prompts` — the Settings Prompts section: the prompt
  *     fragments the config names and each roster role's rendered prompt, as
  *     `settings-prompts.ts` reads them. Read-only, and its own body because
  *     each render runs a process.
- *   - `GET /api/sentinel` — the Sentinel panel: the checkout's sentinel rules
- *     and its issue store, as `agents.ts` `sentinelPanel` reads them.
- *     Read-only.
  *   - `GET /api/reviewer` — the Reviewer panel: the checkout's reviewer rules
  *     and its pull store, as `agents.ts` `reviewerPanel` reads them.
  *     Read-only.
@@ -71,122 +26,42 @@
  *     Clean up worktrees: remove git's registration of each listed stale
  *     worktree, one path at a time, as `worktree-cleanup.ts` judges them.
  *     Local-only: it changes this host's git.
- *   - `POST /api/projects/remove` `{ project, confirm: true }` — unregister a
- *     project. Served at the top level, beside `GET /api/projects`.
+ *   - `POST /api/settings/project` and `POST /api/settings/connector` — propose
+ *     the project's settings or a connector as a config PR. Local-only.
+ *   - `POST /api/settings/worktrees` `{ folder }` — set or clear the folder new
+ *     agent worktrees go in, in this host's project registry. Local-only.
+ *
+ * The Agents roster (`/api/agents*`, `GET /api/labels`, `GET /api/sentinel`)
+ * and `POST /api/projects/remove` are registry decisions in
+ * `agents-roster-group.ts`.
  *
  * What lives here is the HTTP contract, in the shape of `lifecycle-group.ts`:
  * validate, call `agents.ts`, serialize. Whether an action went ahead or was
  * refused is agent dispatch's answer, returned as a 200 whose `outcome` says
  * so. No command, flag or path is named here.
  */
-import { LOOP_ROLES } from "./contracts";
 import type {
-  AddAgentResult,
-  AddProgressView,
-  MergeRosterPrResult,
-  RetryLabelsResult,
-  RetryRosterPrResult,
-  AgentPreflightView,
-  AgentsView,
   CleanUpWorktreesResult,
-  GuideView,
-  CreateCheckoutResult,
-  DeleteAgentResult,
   GateRunAnswer,
   GateRunStopAnswer,
-  LabelsView,
-  LoopRole,
   ProjectPromptsView,
   ProjectSettingsView,
   ProposeProjectResult,
-  ProposeSentinelResult,
-  ProposeReviewerResult,
-  ReviewerView,
-  RulesSaveResult,
-  ProposeVerifierResult,
-  RemoveProjectResult,
-  SentinelPanelView,
   ReviewerPanelView,
-  SentinelView,
-  RerunSetupResult,
   SetWorktreesResult,
   SettingsSuggestionsView,
-  VerifierView,
   WorktreesFolderCheck,
-  StartResult,
 } from "./contracts";
-import { ControlRouteError, LOOP_NAME_SHAPE, invalid, json, optionalText, parseAgentName, parseConnectorEdit, parseProjectEdit, readBody } from "./command-requests";
+import { ControlRouteError, invalid, json, optionalText, parseConnectorEdit, parseProjectEdit, readBody } from "./command-requests";
 // The edit's keys moved beside its parser when the remote page began relaying it (9B); re-exported for the parity test.
 export { PROJECT_EDIT_KEYS } from "./command-requests";
-import {
-  addAgent,
-  addProgress,
-  agentGuide,
-  agentPreflight,
-  createCheckout,
-  deleteAgent,
-  listPendingAgents,
-  locatePendingAgent,
-  mergeRosterPr,
-  retryAgentLabels,
-  retryRosterPr,
-  listProjectLabels,
-  proposeConnector,
-  proposeProject,
-  proposeSentinel,
-  proposeReviewer,
-  readReviewer,
-  proposeVerifier,
-  readSentinel,
-  readVerifier,
-  removeProject,
-  sentinelPanel,
-  reviewerPanel,
-  connectAgent,
-  disconnectSentinel,
-  rerunWorktreeSetup,
-  startAgent,
-  type AgentsDeps,
-  type RulesReadOptions,
-  type ProjectRegistryWrite,
-} from "./agents";
+import { proposeConnector, proposeProject, reviewerPanel, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
 import { forgetSettingsPrs, projectSettings } from "./settings";
 import { projectSuggestions } from "./settings-suggestions";
 import { projectPrompts } from "./settings-prompts";
 import { cleanUpWorktrees } from "./worktree-cleanup";
 import type { GateRunner } from "./gate-run";
-import type { LifecycleFactory } from "./lifecycle-group";
 
-export const AGENTS_PATH = "/api/agents";
-/** The guide the Add-agent panel renders, as `docs/adding-an-agent.md`'s own bytes. */
-export const AGENTS_GUIDE_PATH = "/api/agents/guide";
-/**
- * One pending agent's preflight verdict. Its own route, and asked for rather
- * than polled: `GET /api/agents` is re-read every five seconds, and preflight
- * makes three network calls per agent.
- */
-export const AGENT_PREFLIGHT_PATH = "/api/agents/preflight";
-export const DELETE_AGENT_PATH = "/api/agents/delete";
-/** Add agent's progress while it runs; off the agents poll, read only while a `POST /api/agents` is out. */
-export const AGENT_PROGRESS_PATH = "/api/agents/progress";
-/** Squash-merge a new agent's roster PR from its card. */
-export const MERGE_ROSTER_PR_PATH = "/api/agents/merge";
-/** Create a new agent's missing labels again. */
-export const RETRY_LABELS_PATH = "/api/agents/labels";
-/** Open a new agent's roster PR again. */
-export const RETRY_ROSTER_PR_PATH = "/api/agents/roster-pr";
-export const CREATE_CHECKOUT_PATH = "/api/agents/checkout";
-/** Re-run the project's `worktreeSetup` steps in a loop's existing worktree (#694). */
-export const RERUN_SETUP_PATH = "/api/agents/setup";
-export const START_AGENT_PATH = "/api/agents/start";
-/** The verifier's rules: GET reads them off the base branch, POST proposes new ones as a PR. */
-export const VERIFIER_PATH = "/api/agents/verifier";
-/** The sentinel's rules: GET reads them off the base branch, POST proposes new ones as a PR. */
-export const SENTINEL_PATH = "/api/agents/sentinel";
-/** The reviewer's rules: GET reads them off the base branch, POST saves new ones. */
-export const REVIEWER_PATH = "/api/agents/reviewer";
-export const LABELS_PATH = "/api/labels";
-export const REMOVE_PROJECT_PATH = "/api/projects/remove";
 /** The Settings overview of the project: a read, so the bridge may relay it. */
 export const SETTINGS_PATH = "/api/settings";
 /**
@@ -196,8 +71,6 @@ export const SETTINGS_PATH = "/api/settings";
  * The bridge still collects it at the config cadence, as it does the overview.
  */
 export const SETTINGS_PROMPTS_PATH = "/api/settings/prompts";
-/** The Sentinel panel: a read of the checkout's rules and issue store, so the bridge may relay it. */
-export const SENTINEL_PANEL_PATH = "/api/sentinel";
 /** The Reviewer panel (#293): a read of the checkout's rules and pull store, so the bridge may relay it. */
 export const REVIEWER_PANEL_PATH = "/api/reviewer";
 /**
@@ -245,9 +118,7 @@ export type AgentsFactory = () => AgentsDeps;
 
 export interface AgentRouteOptions {
   agents: AgentsFactory;
-  /** Absent, `POST /api/agents/start` is not served. */
-  lifecycle?: LifecycleFactory;
-  /** The project's registry id, handed on to a started loop. */
+  /** The project's registry id, read when no registry entry was handed over. */
   project?: string;
   /**
    * The project's registry entry, which the Settings overview shows as its
@@ -264,44 +135,19 @@ export interface AgentRouteOptions {
   gates?: GateRunner;
   /** The registry the worktrees folder is written to. Absent, `POST /api/settings/worktrees` is not served. */
   registry?: Pick<ProjectRegistryWrite, "setWorktrees" | "checkWorktrees">;
-  now?: () => Date;
 }
 
 /** The agent routes that only read, and so answer GET and nothing else. */
 const READ_ONLY: readonly string[] = [
-  AGENTS_GUIDE_PATH,
-  AGENT_PREFLIGHT_PATH,
-  AGENT_PROGRESS_PATH,
-  LABELS_PATH,
   SETTINGS_PATH,
   SETTINGS_PROMPTS_PATH,
-  SENTINEL_PANEL_PATH,
   REVIEWER_PANEL_PATH,
   SETTINGS_SUGGESTIONS_PATH,
   SETTINGS_WORKTREES_CHECK_PATH,
 ];
 
-/** `?pending=skip` skips the rules-PR lookup; any other value, or none, reads it. */
-const rulesReadOptions = (request: Request): RulesReadOptions =>
-  new URL(request.url).searchParams.get("pending") === "skip" ? { pending: "skip" } : {};
-
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-/**
- * The role a new agent is to hold. Absent is `coder`, so a request made before
- * roles existed still means what it meant then; anything outside the roster's
- * vocabulary is refused here rather than reaching `project-config` as an argv
- * word.
- */
-const requireRole = (raw: Record<string, unknown>): LoopRole => {
-  const role = optionalText(raw, "role");
-  if (role === null) return "coder";
-  if (!(LOOP_ROLES as readonly string[]).includes(role)) {
-    throw invalid(`'role' must be one of ${LOOP_ROLES.join(", ")}; got '${role}'`);
-  }
-  return role as LoopRole;
-};
 
 /** The shape of a worktrees folder edit: a string sets it, null clears it. Whether the folder will do is the registry's to say. */
 const requireWorktreesFolder = (raw: unknown): string | null => {
@@ -320,14 +166,6 @@ const requireCleanupPaths = (raw: Record<string, unknown>): string[] => {
   return paths as string[];
 };
 
-/** The `?name=` of a read about one agent, in the shape a loop name takes. */
-const nameParam = (request: Request): string => {
-  const name = new URL(request.url).searchParams.get("name");
-  if (name === null || name === "") throw invalid("'name' is required: name the agent");
-  if (!LOOP_NAME_SHAPE.test(name)) throw invalid(`'name' must be one lowercase word (a-z, then a-z or 0-9); got '${name}'`);
-  return name;
-};
-
 const confirmed = (body: Record<string, unknown>, what: string): void => {
   if (body.confirm !== true) throw new ControlRouteError(400, "ConfirmationRequired", `${what}: send it with "confirm": true`);
 };
@@ -344,23 +182,8 @@ export async function handleAgentRoute(
   options: AgentRouteOptions,
 ): Promise<Response | null> {
   const paths = [
-    AGENTS_PATH,
-    AGENTS_GUIDE_PATH,
-    AGENT_PREFLIGHT_PATH,
-    AGENT_PROGRESS_PATH,
-    LABELS_PATH,
-    DELETE_AGENT_PATH,
-    MERGE_ROSTER_PR_PATH,
-    RETRY_LABELS_PATH,
-    RETRY_ROSTER_PR_PATH,
-    CREATE_CHECKOUT_PATH,
-    RERUN_SETUP_PATH,
-    VERIFIER_PATH,
-    SENTINEL_PATH,
-    REVIEWER_PATH,
     SETTINGS_PATH,
     SETTINGS_PROMPTS_PATH,
-    SENTINEL_PANEL_PATH,
     REVIEWER_PANEL_PATH,
     SETTINGS_PROJECT_PATH,
     SETTINGS_CONNECTOR_PATH,
@@ -368,21 +191,16 @@ export async function handleAgentRoute(
     SETTINGS_SUGGESTIONS_PATH,
     ...(options.gates === undefined ? [] : [SETTINGS_GATE_RUN_PATH, SETTINGS_GATE_STOP_PATH]),
     ...(options.registry === undefined ? [] : [SETTINGS_WORKTREES_PATH, SETTINGS_WORKTREES_CHECK_PATH]),
-    ...(options.lifecycle === undefined ? [] : [START_AGENT_PATH]),
   ];
   if (!paths.includes(pathname)) return null;
   // The reads are GET only: none has a write path, so a POST to any
   // is refused here rather than falling through to a shape that has one.
-  const allowed = READ_ONLY.includes(pathname) ? ["GET"] : [AGENTS_PATH, VERIFIER_PATH, SENTINEL_PATH, REVIEWER_PATH, SETTINGS_GATE_RUN_PATH].includes(pathname) ? ["GET", "POST"] : ["POST"];
+  const allowed = READ_ONLY.includes(pathname) ? ["GET"] : pathname === SETTINGS_GATE_RUN_PATH ? ["GET", "POST"] : ["POST"];
   if (!allowed.includes(request.method)) {
     return new Response("method not allowed", { status: 405, headers: { allow: allowed.join(", ") } });
   }
   try {
     const deps = options.agents();
-    if (pathname === AGENTS_PATH && request.method === "GET") {
-      return json((await listPendingAgents(deps)) satisfies AgentsView);
-    }
-    if (pathname === AGENTS_GUIDE_PATH) return json((await agentGuide(deps)) satisfies GuideView);
     if (pathname === SETTINGS_PATH) {
       const registered = options.registered ?? { id: options.project ?? deps.agents.project, path: deps.agents.root, addedAt: null };
       return json((await projectSettings(deps, registered)) satisfies ProjectSettingsView);
@@ -454,70 +272,8 @@ export async function handleAgentRoute(
       if (!started.started) throw new ControlRouteError(409, "GateRunInFlight", started.reason);
       return json({ run: started.view } satisfies GateRunAnswer);
     }
-    if (pathname === AGENT_PREFLIGHT_PATH) {
-      // The agent must be one this project has a pending card for: preflight
-      // runs in its worktree, and the worktree is the route's to find, never
-      // the request's to name.
-      const name = nameParam(request);
-      const agent = await locatePendingAgent(deps, name);
-      if (!agent.ok) {
-        throw new ControlRouteError(404, "UnknownAgent", `${agent.why}; a roster loop's preflight runs from its own page`);
-      }
-      return json((await agentPreflight(deps, agent.value)) satisfies AgentPreflightView);
-    }
-    if (pathname === AGENT_PROGRESS_PATH) {
-      const name = nameParam(request);
-      return json({ progress: addProgress(deps, name) } satisfies { progress: AddProgressView | null });
-    }
-    if (pathname === LABELS_PATH) return json((await listProjectLabels(deps)) satisfies LabelsView);
-    if (pathname === VERIFIER_PATH && request.method === "GET") {
-      const verifier = await readVerifier(deps, rulesReadOptions(request));
-      if (!verifier.ok) throw new ControlRouteError(502, "VerifierUnreadable", verifier.why);
-      return json(verifier.value satisfies VerifierView);
-    }
-    if (pathname === SENTINEL_PANEL_PATH) return json((await sentinelPanel(deps)) satisfies SentinelPanelView);
     if (pathname === REVIEWER_PANEL_PATH) return json((await reviewerPanel(deps)) satisfies ReviewerPanelView);
-    if (pathname === SENTINEL_PATH && request.method === "GET") {
-      const sentinel = await readSentinel(deps, rulesReadOptions(request));
-      if (!sentinel.ok) throw new ControlRouteError(502, "SentinelUnreadable", sentinel.why);
-      return json(sentinel.value satisfies SentinelView);
-    }
-    if (pathname === REVIEWER_PATH && request.method === "GET") {
-      const reviewer = await readReviewer(deps, rulesReadOptions(request));
-      if (!reviewer.ok) throw new ControlRouteError(502, "ReviewerUnreadable", reviewer.why);
-      return json(reviewer.value satisfies ReviewerView);
-    }
     const raw = await readBody(request);
-    if (pathname === AGENTS_PATH) {
-      const { body, name } = parseAgentName(raw);
-      return json((await addAgent(deps, { name, role: requireRole(body) })) satisfies AddAgentResult);
-    }
-    if (pathname === VERIFIER_PATH || pathname === SENTINEL_PATH) {
-      const kind = pathname === VERIFIER_PATH ? "verifier" : "sentinel";
-      // `{ connect, loop }` sets up a block the base branch lacks, always as a PR;
-      // `{ rules }` saves the rules of one it has.
-      if (isObject(raw) && raw.connect !== undefined) {
-        if (!isObject(raw.connect)) throw invalid(`'connect' must be a JSON object: where the ${kind} looks`);
-        if (typeof raw.loop !== "string" || !LOOP_NAME_SHAPE.test(raw.loop.trim())) throw invalid(`'loop' is required: the ${kind} loop's name`);
-        return json((await connectAgent(deps, kind, raw.connect, raw.loop.trim())) satisfies RulesSaveResult);
-      }
-      // `{ disconnect: true }` switches the sentinel off (`enabled: false`), also as a PR.
-      if (kind === "sentinel" && isObject(raw) && raw.disconnect !== undefined) {
-        if (raw.disconnect !== true) throw invalid("'disconnect' must be true: it switches the sentinel off");
-        return json((await disconnectSentinel(deps)) satisfies RulesSaveResult);
-      }
-      // Only the shape: which keys and values are rules is `project-config`'s
-      // answer, returned as a refusal in its own words.
-      if (!isObject(raw) || !isObject(raw.rules)) throw invalid(`'rules' is required: a JSON object of ${kind} rules`);
-      const saved: ProposeVerifierResult | ProposeSentinelResult =
-        kind === "verifier" ? await proposeVerifier(deps, raw.rules) : await proposeSentinel(deps, raw.rules);
-      return json(saved);
-    }
-    if (pathname === REVIEWER_PATH) {
-      // Only the shape, as for the sentinel: `project-config` judges the rules.
-      if (!isObject(raw) || !isObject(raw.rules)) throw invalid("'rules' is required: a JSON object of reviewer rules");
-      return json((await proposeReviewer(deps, raw.rules)) satisfies ProposeReviewerResult);
-    }
     if (pathname === SETTINGS_PROJECT_PATH) {
       const result = await proposeProject(deps, parseProjectEdit(raw));
       // The strip lists settings PRs from a minute-long cache; the PR this
@@ -564,77 +320,8 @@ export async function handleAgentRoute(
       confirmed(raw, "cleaning up worktrees removes git's registration of each stale worktree listed");
       return json((await cleanUpWorktrees(deps, { paths: requireCleanupPaths(raw) })) satisfies CleanUpWorktreesResult);
     }
-    if (pathname === CREATE_CHECKOUT_PATH) {
-      const { name } = parseAgentName(raw);
-      return json((await createCheckout(deps, { name })) satisfies CreateCheckoutResult);
-    }
-    if (pathname === RERUN_SETUP_PATH) {
-      const { name } = parseAgentName(raw);
-      return json((await rerunWorktreeSetup(deps, { name })) satisfies RerunSetupResult);
-    }
-    if (pathname === DELETE_AGENT_PATH) {
-      const { body, name } = parseAgentName(raw);
-      confirmed(body, "deleting an agent's worktree removes its checkout and opens a PR taking it out of the roster");
-      if ("deleteLabels" in body && typeof body.deleteLabels !== "boolean") throw invalid("'deleteLabels' must be true or false");
-      return json((await deleteAgent(deps, { name, deleteLabels: body.deleteLabels === true })) satisfies DeleteAgentResult);
-    }
-    if (pathname === MERGE_ROSTER_PR_PATH) {
-      const { body, name } = parseAgentName(raw);
-      confirmed(body, "merging a roster PR changes the base branch");
-      return json((await mergeRosterPr(deps, { name })) satisfies MergeRosterPrResult);
-    }
-    if (pathname === RETRY_LABELS_PATH) {
-      const { name } = parseAgentName(raw);
-      return json((await retryAgentLabels(deps, { name })) satisfies RetryLabelsResult);
-    }
-    if (pathname === RETRY_ROSTER_PR_PATH) {
-      const { body, name } = parseAgentName(raw);
-      if (optionalText(body, "role") === null) throw invalid("'role' is required: the role the roster PR adds it as");
-      return json((await retryRosterPr(deps, { name, role: requireRole(body) })) satisfies RetryRosterPrResult);
-    }
-    const { name } = parseAgentName(raw);
-    const lifecycle = options.lifecycle!;
-    const result = await startAgent(
-      deps,
-      (worktree) => ({
-        ...lifecycle({ loop: name, worktree, supervisor: "unknown", ...(options.project === undefined ? {} : { project: options.project }) }),
-        loop: name,
-        ...(options.now === undefined ? {} : { now: options.now }),
-      }),
-      name,
-    );
-    if (result === null) throw new ControlRouteError(404, "UnknownAgent", `no new agent '${name}'; a roster loop starts through /api/start`);
-    return json(result satisfies StartResult);
-  } catch (error) {
-    if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
-    throw error;
-  }
-}
-
-export interface ProjectRemovalOptions {
-  /** The registered project ids. */
-  projects: () => Promise<readonly string[]>;
-  registry: ProjectRegistryWrite;
-  /** What agent dispatch runs against for the project `id`. */
-  agents: (id: string) => AgentsDeps;
-}
-
-/** Answer `POST /api/projects/remove`, or return null when the path is not it. */
-export async function handleProjectRemoval(
-  request: Request,
-  pathname: string,
-  options: ProjectRemovalOptions,
-): Promise<Response | null> {
-  if (pathname !== REMOVE_PROJECT_PATH) return null;
-  if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
-  try {
-    const raw = await readBody(request);
-    if (!isObject(raw)) throw invalid("the request body must be a JSON object");
-    const id = optionalText(raw, "project");
-    if (id === null) throw invalid("'project' is required: name the project to remove");
-    confirmed(raw, "removing a project unregisters it from the dashboard");
-    if (!(await options.projects()).includes(id)) throw new ControlRouteError(404, "UnknownProject", `no project '${id}'`);
-    return json((await removeProject(options.agents(id), options.registry)) satisfies RemoveProjectResult);
+    // Not reached: `paths` above lists only the rows answered here.
+    return null;
   } catch (error) {
     if (error instanceof ControlRouteError) return json({ error: error.name, message: error.message }, error.status);
     throw error;
