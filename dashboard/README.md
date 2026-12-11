@@ -2795,7 +2795,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   module's, which never throws), the refresh and the clock, so it is pure and
   node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
   the command hook and the read hooks and holds no rule of its own. Today the
-  reviewer rules form runs on it (#328); the other forms follow under #327.
+  reviewer (#328), sentinel and verifier (#329) rules forms run on it, each
+  through its form model's `*Fields`; the other forms follow under #327. The
+  sentinel and verifier sheets show the connect panel instead of the form when
+  the project has no rules block, and report no unsaved changes while they do.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not.
