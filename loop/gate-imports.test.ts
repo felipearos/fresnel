@@ -38,7 +38,7 @@ function importedModules(from: string, source: string): string[] {
     ...source.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g),
     ...source.matchAll(/\bimport\s*\(\s*"(\.{1,2}\/[^"]+)"\s*\)/g),
     ...source.matchAll(/^\s*import\s+"(\.{1,2}\/[^"]+)"/gm),
-  ].map((match) => match[1]);
+  ].map((match) => match[1] ?? "");
   return specifiers.map((specifier) => {
     const path = relative(ROOT, resolve(ROOT, dirname(from), specifier));
     return path.endsWith(".ts") ? path : `${path}.ts`;
@@ -86,7 +86,7 @@ describe("gate imports (#314)", () => {
       "verifier/gate.ts": "",
       "sentinel/gate.ts": 'import { boundedGh } from "../verifier/gate";\nimport {\n  poll,\n} from "../ci-doctor/gate";\nimport { formatDuration } from "../frontier/frontier-gate";\n',
     };
-    expect(violations(Object.keys(planted), (path) => planted[path])).toEqual([
+    expect(violations(Object.keys(planted), (path) => planted[path] ?? "")).toEqual([
       "sentinel/gate.ts imports verifier/gate.ts",
       "sentinel/gate.ts imports ci-doctor/gate.ts",
     ]);
@@ -95,9 +95,9 @@ describe("gate imports (#314)", () => {
   it("the coder's gate no longer hands out the provenance pattern, the plan helpers or the shepherdable pull request", () => {
     // No pass-through: a non-gate module reaching for these must take them from their own homes.
     const source = readFileSync(join(ROOT, CODER_GATE), "utf8");
-    const exported = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|interface|type|class)\s+(\w+)/gm)].map((match) => match[1]);
+    const exported = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|interface|type|class)\s+(\w+)/gm)].map((match) => match[1] ?? "");
     const reexported = [...source.matchAll(/^export\s*(?:type\s*)?\{([^}]*)\}/gm)].flatMap((match) =>
-      match[1].split(",").map((name) => name.replace(/\btype\b/, "").trim().split(/\s+as\s+/).pop() ?? ""),
+      (match[1] ?? "").split(",").map((name) => name.replace(/\btype\b/, "").trim().split(/\s+as\s+/).pop() ?? ""),
     );
     for (const name of ["provenance", "shepherdable", "adoptedBy", "PullRequest", "planLocation", "parsePlanFences", "PlanFences"]) {
       expect([...exported, ...reexported]).not.toContain(name);
