@@ -8,7 +8,7 @@
  * FAKE_GATE_OUTPUT and friends say and writes what FAKE_GATE_OUTCOME_SEQUENCE
  * says, so every case here makes the two disagree and checks which one won.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { scratchWorktree, type Run, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
@@ -190,6 +190,95 @@ describe('the gate outcome file', () => {
   });
 });
 
+// The hold hand-backs (#771), from the fields since #324 and off the line when
+// no file is written. Each run seeds the coder's verdict record, as
+// ralph-gate.test.ts does, and the gate after the hand-back answers work.
+describe('the hold hand-backs', () => {
+  const FIRST = '2026-11-01T00:00:00.000Z';
+  const recordPath = (work: ReturnType<typeof scratchWorktree>) => join(work.root, '.ralph', 'logs', 'gate-verdict.json');
+  const seedHeld = (work: ReturnType<typeof scratchWorktree>) =>
+    writeFileSync(
+      recordPath(work),
+      JSON.stringify({ version: 1, kind: 'frontier-ticket', ticket: 1, first: FIRST, notified: false }),
+    );
+  const heldRecord = (work: ReturnType<typeof scratchWorktree>) =>
+    existsSync(recordPath(work)) ? (JSON.parse(readFileSync(recordPath(work), 'utf8')) as Record<string, unknown>) : null;
+  /** The argv lines from the first coder gate call up to the second. */
+  const firstRound = (run: Run): string[] => {
+    const at = run.argv.map((l, i) => (l.includes('frontier/frontier-gate.ts') ? i : -1)).filter((i) => i >= 0);
+    return run.argv.slice(at[0], at[1] ?? run.argv.length);
+  };
+  const pushes = (run: Run): string[] =>
+    run.argv.filter((l) => l.includes('push-notification.ts push --kind gate-hold-exhausted'));
+
+  const spent: [string, Record<string, string>, string][] = [
+    [
+      'from the fields while the line says work',
+      { FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=hold-budget', 'reason=frontier ticket #1', 'poll=4']) },
+      FROM_FILE('hold-budget'),
+    ],
+    [
+      'from the line when no file is written',
+      { FAKE_GATE_FIRST_OUTPUT: 'frontier-gate: hold budget spent — frontier ticket #1 — after poll 4' },
+      FROM_LINE,
+    ],
+  ];
+  for (const [what, env, source] of spent) {
+    it(`tells the operator once and keeps waiting when the hold budget is spent, ${what}`, () => {
+      const work = scratchWorktree();
+      seedHeld(work);
+      const run = runSupervisor(work, ['1'], {
+        ...GATED,
+        ...env,
+        // The iteration after the re-gate refuses #1, so the record stays.
+        FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>',
+      });
+      expect(run.status).toBe(0);
+      expect(pushes(run)).toHaveLength(1);
+      expect(pushes(run)[0]).toContain(`--occurrence gate-hold-exhausted:frontier-ticket:1:${FIRST}`);
+      expect(heldRecord(work)).toMatchObject({ ticket: 1, first: FIRST, notified: true });
+      expect(firstRound(run).filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
+      expect(turns(run)).toHaveLength(1);
+      expect(run.argv.filter((line) => line.startsWith('gate polls='))).toEqual(['gate polls=unset', 'gate polls=4']);
+      expect(run.stdout).toContain('the operator is notified, and the loop keeps holding');
+      expect(supervisorLog(work, run)).toContain(source);
+    });
+  }
+
+  const released: [string, Record<string, string>, string][] = [
+    [
+      'from the fields while the line says work',
+      { FAKE_GATE_OUTCOME_SEQUENCE: outcome(['outcome=hold-released', 'reason=the frontier moved on']) },
+      FROM_FILE('hold-released'),
+    ],
+    [
+      'from the line when no file is written',
+      { FAKE_GATE_FIRST_OUTPUT: 'frontier-gate: hold released — the frontier moved on' },
+      FROM_LINE,
+    ],
+  ];
+  for (const [what, env, source] of released) {
+    it(`marks the record released and asks again when the hold is released, ${what}`, () => {
+      const work = scratchWorktree();
+      seedHeld(work);
+      const run = runSupervisor(work, ['1'], {
+        ...GATED,
+        ...env,
+        FAKE_GATE_SEES_HELD: '1',
+        FAKE_SIGIL: '<ralph>DONE</ralph>',
+      });
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("the gate's hold is released — the frontier moved on.");
+      const asked = run.argv.filter((l) => l.startsWith('gate held='));
+      expect(asked[0]).not.toContain('"released":true');
+      expect(asked[1]).toContain('"released":true');
+      expect(firstRound(run).filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
+      expect(firstRound(run)).toContain('ralph/claims/gate-verdict-store.ts release');
+      expect(supervisorLog(work, run)).toContain(source);
+    });
+  }
+});
+
 describe('the lost claim race against a described case', () => {
   const RACE = { ...GATED, FAKE_SIGIL: '<ralph>ALL_BLOCKED</ralph>', FAKE_CLAIM_RACE: '0' };
   const raceAsks = (run: Run): string[] => run.argv.filter((line) => line.startsWith('ralph/claims/claim-race.ts'));
@@ -201,6 +290,24 @@ describe('the lost claim race against a described case', () => {
     });
     expect(run.status).toBe(0);
     expect(raceAsks(run)).toEqual(['ralph/claims/claim-race.ts 9']);
+  });
+
+  // The coder's gate describes its work since #324: a frontier ticket whose
+  // title reads like a PR to shepherd is the ticket, and no PR is watched.
+  it('checks the described ticket and watches no PR when its title reads like a shepherd case', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      ...RACE,
+      FAKE_GATE_OUTCOME_SEQUENCE: outcome([
+        'outcome=work',
+        'case=frontier ticket #9 — Ralph PR #5 to shepherd',
+        'fields=yes',
+        'ticket=9',
+      ]),
+    });
+    expect(run.status).toBe(0);
+    expect(cases(run)).toEqual(['frontier ticket #9 — Ralph PR #5 to shepherd']);
+    expect(raceAsks(run)).toEqual(['ralph/claims/claim-race.ts 9']);
+    expect(run.argv.filter((line) => line.includes('backoff.ts fingerprint'))).toEqual([]);
   });
 
   it('never asks about a ticket the fields say the gate claimed', () => {

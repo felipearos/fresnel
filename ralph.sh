@@ -1413,7 +1413,7 @@ read_gate_outcome() { # <file>
   done < "$file"
   if [ "$ended" = 1 ]; then
     case "$GATE_OUTCOME" in
-      work|nothing|control|supervisor-gone|secret-reread) return 0 ;;
+      work|nothing|control|supervisor-gone|secret-reread|hold-budget|hold-released) return 0 ;;
     esac
   fi
   GATE_OUTCOME="" GATE_OUTCOME_INTAKE_NAMES=() GATE_OUTCOME_INTAKE_VALUES=()
@@ -3392,12 +3392,15 @@ while [ "$i" -lt "$MAX" ]; do
       # fields when it is usable — then the line is not consulted at all, so a
       # line that happens to read like another kind cannot outvote them — and
       # otherwise from the line patterns, exactly as before #316. The hold
-      # lines come from no gate on the runner, so only the line yields them.
+      # hand-backs (#771) are fields too since #324: `hold-budget` is the
+      # spent budget, `hold-released` the released hold.
       gate_kind=""
       if [ -n "$GATE_OUTCOME_USABLE" ]; then
         case "$GATE_OUTCOME" in
           control) gate_kind=control ;;
           secret-reread) gate_kind=secret-reread ;;
+          hold-budget) gate_kind=hold-spent ;;
+          hold-released) gate_kind=hold-released ;;
         esac
       elif printf '%s\n' "$GATE_SAID" | grep -qE '^[A-Za-z0-9_.-]+: control command waiting'; then
         gate_kind=control
@@ -3462,7 +3465,16 @@ while [ "$i" -lt "$MAX" ]; do
       # as the lines above.
       elif [ "$gate_kind" = hold-spent ]; then
         hold_line="$(gate_verdict describe)"
-        [ -n "$hold_line" ] || hold_line="${GATE_SAID#*: }"
+        # Without a record to describe, the gate's own words: from the fields
+        # when the file is read (the same text its last line carries), else
+        # from the line.
+        if [ -z "$hold_line" ]; then
+          if [ -n "$GATE_OUTCOME_USABLE" ]; then
+            hold_line="hold budget spent — ${GATE_OUTCOME_REASON} — after poll ${GATE_OUTCOME_POLL}"
+          else
+            hold_line="${GATE_SAID#*: }"
+          fi
+        fi
         read -r hold_kind hold_ticket hold_first _ <<< "$(gate_verdict read)"
         bun "${RALPH_HOME}/loop/push-notification.ts" push --kind gate-hold-exhausted \
           --occurrence "gate-hold-exhausted:${hold_kind}:${hold_ticket}:${hold_first}" \
@@ -3480,7 +3492,14 @@ while [ "$i" -lt "$MAX" ]; do
         record --event gate-hold-exhausted --stage gate --detail "$hold_line"
         # The wait goes on, as after a secret re-read.
         export RALPH_GATE_WAITING_SINCE="${RALPH_GATE_WAITING_SINCE:-$GATE_STARTED}"
-        hold_polls="$(printf '%s\n' "$GATE_SAID" | sed -nE 's/.* after poll ([0-9]+).*/\1/p')"
+        # The poll it handed back after, from the file's `poll` field when the
+        # file is read (not a number: counted like a line without it).
+        if [ -n "$GATE_OUTCOME_USABLE" ]; then
+          hold_polls=""
+          [[ "$GATE_OUTCOME_POLL" =~ ^[0-9]+$ ]] && hold_polls="$GATE_OUTCOME_POLL"
+        else
+          hold_polls="$(printf '%s\n' "$GATE_SAID" | sed -nE 's/.* after poll ([0-9]+).*/\1/p')"
+        fi
         export RALPH_GATE_POLLS="${hold_polls:-$(( ${RALPH_GATE_POLLS:-0} + 1 ))}"
         unset hold_line hold_kind hold_ticket hold_first hold_polls
         GATE_REGATE=1
@@ -3492,13 +3511,20 @@ while [ "$i" -lt "$MAX" ]; do
       # the hold's budget clock or reset the disagreement streak when the same
       # verdict comes back.
       elif [ "$gate_kind" = hold-released ]; then
-        if gate_verdict release >/dev/null; then
-          say "${LOOP_DISPLAY}: the gate's hold is released — ${GATE_SAID#*hold released — }."
+        # Why it was released: the file's `reason` field when the file is
+        # read, else the rest of the line.
+        if [ -n "$GATE_OUTCOME_USABLE" ]; then
+          hold_reason="$GATE_OUTCOME_REASON"
         else
-          say "${LOOP_DISPLAY}: the gate's hold is released — ${GATE_SAID#*hold released — } — but the record could not be marked released; waiting one interval."
+          hold_reason="${GATE_SAID#*hold released — }"
+        fi
+        if gate_verdict release >/dev/null; then
+          say "${LOOP_DISPLAY}: the gate's hold is released — ${hold_reason}."
+        else
+          say "${LOOP_DISPLAY}: the gate's hold is released — ${hold_reason} — but the record could not be marked released; waiting one interval."
           control_sleep "$RALPH_WAIT_FOR_WORK" || true
         fi
-        unset RALPH_GATE_WAITING_SINCE RALPH_GATE_POLLS
+        unset hold_reason RALPH_GATE_WAITING_SINCE RALPH_GATE_POLLS
         GATE_REGATE=1
         GATE_SKIP_BACKOFF=1
       else
@@ -3520,6 +3546,12 @@ while [ "$i" -lt "$MAX" ]; do
       printf '%s\n' "$GATE_ONCE" | tee -a "$SUPERVISOR_LOG"
       GATE_SAID="$(printf '%s\n' "$GATE_ONCE" | tail -n 1)"
       take_gate_outcome "$GATE_OUTCOME_FILE"
+      # A single ask never holds, so a hold hand-back here is a file that does
+      # not describe this ask: judged as an unusable one, by the status and the
+      # line exactly as before — never as work to spawn on.
+      case "$GATE_OUTCOME" in
+        hold-budget|hold-released) GATE_OUTCOME_USABLE="" ;;
+      esac
       # A verdict exit (0 or 1) with a usable outcome file is judged by the
       # file: `nothing` is the empty verdict, anything else is work to spawn
       # on. Any other exit never reached a verdict, whatever a file says.
