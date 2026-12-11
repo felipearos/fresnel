@@ -3521,14 +3521,16 @@ group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the Evals
-tab's eight reads, the control command (`control-group.ts`, #356), the
+tab's reads and writes, the control command (`control-group.ts`, #356), the
 lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
 the project's reads (#354), the chat's eight rows and the agents roster's
 rows. The evals feature group, `evals-group.ts` (#368),
 answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
-`/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, while
-`evals-routes.ts` answers the tab's writes. The seven are each a
+`/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
+the tab's thirteen writes (#369), each parsing its body with the parser its
+row's relay uses; without an adapter it decides `NOT_SERVED` for all
+twenty-one rows. The seven are each a
 function of their one adapter: `ticket-detail-group.ts` (the ticket tab's
 read), `jav-group.ts` (the routing's read and save), `project-sleep-group.ts`
 (the project's sleep, read and set), `claude-accounts-group.ts` (the host's

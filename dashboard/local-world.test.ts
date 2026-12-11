@@ -75,8 +75,32 @@ const READ_ROWS: readonly RouteId[] = [
   "GET /api/stream",
   "GET /api/loops/<loop>/output",
 ];
+/** The Evals tab's eight reads and thirteen writes (#368, #369), not served without an adapter. */
+const EVALS_ROWS: readonly RouteId[] = [
+  "GET /api/evals",
+  "GET /api/evals/patches",
+  "GET /api/evals/patch",
+  "GET /api/evals/set",
+  "GET /api/evals/set/case",
+  "GET /api/evals/suggestions",
+  "GET /api/evals/inbox",
+  "GET /api/evals/proposals",
+  "POST /api/evals/start",
+  "POST /api/evals/stop",
+  "POST /api/evals/set/add",
+  "POST /api/evals/set/edit",
+  "POST /api/evals/set/retire",
+  "POST /api/evals/set/check",
+  "POST /api/evals/set/keep",
+  "POST /api/evals/inbox/add",
+  "POST /api/evals/inbox/start",
+  "POST /api/evals/inbox/dismiss",
+  "POST /api/evals/improve/propose",
+  "POST /api/evals/set/calibrate",
+  "POST /api/evals/proposals/open-pr",
+];
 /** What a world with none of their dependencies decides NOT_SERVED. */
-const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS];
+const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS];
 /** A bare world's decision for a row: not served for a group missing its dependency, else on the chain. */
 const bareDecision = (id: RouteId) => (UNSERVED_BARE.includes(id) ? NOT_SERVED : FALL_THROUGH);
 /** The lifecycle rows, on the chain without a lifecycle factory; Stop now also needs an interrupt factory. */
@@ -86,16 +110,6 @@ const LIFECYCLE_ROWS: readonly RouteId[] = [
   "POST /api/stop-now",
   "POST /api/resume-work",
   "GET /api/loops/<loop>/checkout",
-];
-const EVALS_READ_ROWS: readonly RouteId[] = [
-  "GET /api/evals",
-  "GET /api/evals/patches",
-  "GET /api/evals/patch",
-  "GET /api/evals/set",
-  "GET /api/evals/set/case",
-  "GET /api/evals/suggestions",
-  "GET /api/evals/inbox",
-  "GET /api/evals/proposals",
 ];
 
 const pulls: PullDetailAdapter = {
@@ -154,8 +168,9 @@ const { interrupt: _interrupt, ...lifecycleWithoutInterrupt } = lifecycle;
 const RUNS = { runs: [] } as unknown as EvalsView;
 const CASE = { id: "fix-login" } as unknown as EvalSetCaseDetail;
 
-/** The reads the evals group calls; a write here would mean a POST row stopped falling through. */
+/** The adapter calls the evals group's tests make: the reads, and the one write they post. */
 const evals = {
+  stop: async (run: string) => ({ ok: true, run }),
   runs: async () => RUNS,
   patches: async (): Promise<EvalPatchesView> => {
     throw new ControlRouteError(409, "EvalsBusy", "the harness is busy");
@@ -206,11 +221,11 @@ describe("the local world", () => {
     }
   });
 
-  it("makes the PR rows and the eval reads handlers once their adapters are given, and nothing else", () => {
+  it("makes the PR rows and the eval rows handlers once their adapters are given, and nothing else", () => {
     const served = localWorld({ pullDetail: pulls, evals });
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
-      if (PULL_ROWS.includes(id) || EVALS_READ_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      if (PULL_ROWS.includes(id) || EVALS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe(bareDecision(id));
     }
   });
@@ -248,10 +263,10 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
+      else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
     const both = localWorld({ pullDetail: pulls, evals, chat });
-    for (const id of [...PULL_ROWS, ...EVALS_READ_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
+    for (const id of [...PULL_ROWS, ...EVALS_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
   });
 
   it("makes every read row a handler once its read is given, and nothing else", () => {
@@ -263,7 +278,7 @@ describe("the local world", () => {
     }
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features' and the reads' rows)", () => {
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads' and the evals' rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
@@ -303,7 +318,7 @@ describe("the local world", () => {
   });
 });
 
-describe("the evals group's reads", () => {
+describe("the evals group", () => {
   const world = localWorld({ evals });
   const get = (path: string, search = "") =>
     dispatchRoute(world, { method: "GET", unscopedPath: path, scope: "project", search: new URLSearchParams(search), context: { request: new Request("http://127.0.0.1/") } });
@@ -364,15 +379,19 @@ describe("the evals group's reads", () => {
     await expect(get("/api/evals/set")).rejects.toThrow("disk on fire");
   });
 
-  it("leaves every write on the chain", async () => {
-    const dispatched = await dispatchRoute(world, {
-      method: "POST",
-      unscopedPath: "/api/evals/start",
-      scope: "project",
-      search: new URLSearchParams(),
-      context: { request: new Request("http://127.0.0.1/", { method: "POST" }) },
-    });
-    expect(dispatched.kind).toBe("fall-through");
+  it("answers a write with the adapter's result, and a body out of shape as its refusal", async () => {
+    const post = (path: string, body: string) =>
+      dispatchRoute(world, {
+        method: "POST",
+        unscopedPath: path,
+        scope: "project",
+        search: new URLSearchParams(),
+        context: { request: new Request("http://127.0.0.1/", { method: "POST", body }) },
+      });
+    expect(await post("/api/evals/stop", JSON.stringify({ run: "eval-9" }))).toEqual({ kind: "answer", status: 200, headers: {}, body: { ok: true, run: "eval-9" } });
+    const refused = await post("/api/evals/stop", JSON.stringify({ run: "../x" }));
+    expect(refused).toMatchObject({ kind: "answer", status: 400, body: { error: "ControlRequestError" } });
+    expect(await post("/api/evals/start", "{not json")).toMatchObject({ kind: "answer", status: 400, body: { error: "ControlRequestError" } });
   });
 });
 
