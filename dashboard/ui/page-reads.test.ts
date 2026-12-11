@@ -23,6 +23,7 @@ import {
   projectsRead,
   promptsRead,
   sentinelRead,
+  reviewerRead,
   settingsRead,
   usageRead,
 } from "./reads";
@@ -35,7 +36,7 @@ const CHROME_REMOTE = ["/api/p/acme-widgets/loops", "/api/p/acme-widgets/setup",
 // Each project screen's body reads, on top of the chrome (literal URLs, so a renamed route shows here);
 // a third entry is what the remote page reads instead.
 const BODY: [Screen, string[], string[]?][] = [
-  [{ page: "agents" }, ["/api/p/acme-widgets/agents", "/api/p/acme-widgets/sentinel"]],
+  [{ page: "agents" }, ["/api/p/acme-widgets/agents", "/api/p/acme-widgets/sentinel", "/api/p/acme-widgets/reviewer"]],
   [
     { page: "loop", name: "rafa" },
     ["/api/p/acme-widgets/usage", "/api/p/acme-widgets/loops/rafa/notifications", "/api/p/acme-widgets/loops/rafa/history", "/api/p/acme-widgets/loops/rafa"],
@@ -98,6 +99,7 @@ describe("pageReads", () => {
         promptsRead(P),
         agentsRead(P),
         sentinelRead(P),
+        reviewerRead(P),
         usageRead(P),
         loopNotificationsRead(P, "rafa"),
         loopHistoryRead(P, "rafa"),

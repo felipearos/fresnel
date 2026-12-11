@@ -1318,6 +1318,7 @@ export function crewFacts(spec: CrewSpec, seed: number, elapsed: number, nowMs: 
     ...(spec.doctor === null ? {} : { ciWaits: ciWaitsOf(sim, elapsed) }),
     notifications,
     sentinel,
+    reviewer: null,
   };
 }
 

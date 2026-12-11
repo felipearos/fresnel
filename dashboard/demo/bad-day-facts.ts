@@ -190,7 +190,7 @@ export function badDayFacts(seed: number, elapsed: number, commands: readonly De
   const setup: ProjectSetupView = { project: BAD_DAY_ID, status: "ready", baseBranch: BASE_BRANCH, pr: null };
   const sleep: ProjectSleepView = { asleep: false, since: null, why: null, by: null, until: null, problem: null };
   return {
-    facts: { project, snapshot, controls, setup, sleep, ciStore: ciStoreOf(until, stamp, nowMs), notifications, sentinel: null },
+    facts: { project, snapshot, controls, setup, sleep, ciStore: ciStoreOf(until, stamp, nowMs), notifications, sentinel: null, reviewer: null },
     history,
     checkouts,
     answers: replay.answers,

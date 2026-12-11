@@ -11,6 +11,7 @@ export const agentsGroup = {
   "GET /api/settings": FALL_THROUGH,
   "GET /api/settings/prompts": FALL_THROUGH,
   "GET /api/sentinel": FALL_THROUGH,
+  "GET /api/reviewer": FALL_THROUGH,
   "GET /api/agents/guide": FALL_THROUGH,
   "GET /api/agents/preflight": FALL_THROUGH,
   "GET /api/agents/progress": FALL_THROUGH,

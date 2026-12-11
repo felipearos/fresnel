@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import { addAgent } from "./agents";
 import { createAgentsAdapter, insideFolder, narrowReviewerRules, narrowSentinelRules } from "./agents-adapter";
-import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, type SentinelIssueRow } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, type ReviewerPullRow, type SentinelIssueRow } from "./contracts";
 import type { ExecResult, Invocation } from "./control-adapter";
 import { createRecordingExecutor, type Answer } from "./recording-executor";
 
@@ -244,6 +244,75 @@ describe("the sentinel's reads and its rules edit", () => {
   });
 });
 
+describe("the reviewer's pull store read", () => {
+  const reviewerAdapter = (answer: Answer) => {
+    const recorder = createRecordingExecutor().on(() => true, answer);
+    const agents = createAgentsAdapter({
+      cliDir: "/nonexistent/cli",
+      root: ROOT,
+      project: "proj",
+      workspaces: "/nonexistent/ws",
+      bunPath: "bun",
+      env: {},
+      exec: recorder.exec,
+    });
+    return { agents, recorder };
+  };
+  const ROW: ReviewerPullRow = {
+    number: 42,
+    title: "checkout: retry the card charge",
+    author: "octo",
+    head: "0123456789abcdef0123456789abcdef01234567",
+    state: "posted",
+    skipped: null,
+    attempts: 1,
+    updatedAt: "2026-11-04T09:00:00.000Z",
+    mode: "comment",
+    posted: { at: "2026-11-04T09:00:00.000Z", head: "0123456789abcdef0123456789abcdef01234567", reviewId: 7, inline: 2, outside: 1 },
+    runs: [{ name: "panel-a", runner: "claude", model: "m", ok: true, why: null, findings: 3 }],
+  };
+  const DRAFTLESS: ReviewerPullRow = { ...ROW, number: 41, state: "seen", attempts: 0, mode: null, posted: null, runs: null };
+  const VIEW = { version: 1, pulls: [ROW, DRAFTLESS], today: { day: "2026-11-04", reviews: 1 } };
+
+  it("reads the pull store with reviewer/pulls.ts --json against the config's checkout", async () => {
+    const { agents, recorder } = reviewerAdapter(ok(JSON.stringify(VIEW)));
+    expect(await agents.reviewerPulls()).toEqual({ ok: true, value: VIEW });
+    const [call] = recorder.calls.map((entry) => entry.invocation);
+    expect(call).toMatchObject({ command: "bun", args: ["/nonexistent/cli/reviewer/pulls.ts", "--json"], cwd: ROOT });
+    expect(call?.env.RALPH_PROJECT).toBe(ROOT);
+  });
+
+  it("keeps a row whose state or mode this dashboard does not know, reading it as null", async () => {
+    const drifted = { ...VIEW, pulls: [{ ...ROW, state: "queued", mode: "act" }, DRAFTLESS] };
+    const { agents } = reviewerAdapter(ok(JSON.stringify(drifted)));
+    expect(await agents.reviewerPulls()).toEqual({ ok: true, value: { ...VIEW, pulls: [{ ...ROW, state: null, mode: null }, DRAFTLESS] } });
+  });
+
+  it("drops a row that is no pull request, keeping the rest", async () => {
+    const drifted = { ...VIEW, pulls: ["nope", { ...ROW, number: "42" }, ROW, DRAFTLESS] };
+    const { agents } = reviewerAdapter(ok(JSON.stringify(drifted)));
+    expect(await agents.reviewerPulls()).toEqual({ ok: true, value: VIEW });
+  });
+
+  it("fails the read on a version or top level it was not written against", async () => {
+    for (const printed of [JSON.stringify({ ...VIEW, version: 2 }), JSON.stringify([]), "not json", JSON.stringify({ version: 1, pulls: [] })]) {
+      const read = await reviewerAdapter(ok(printed)).agents.reviewerPulls();
+      expect(read.ok).toBe(false);
+    }
+    const read = await reviewerAdapter(ok(JSON.stringify({ ...VIEW, version: 2 }))).agents.reviewerPulls();
+    if (!read.ok) expect(read.why).toContain("version 2");
+  });
+
+  it("carries the CLI's reason when the store is unreadable, and a kill as never exited", async () => {
+    const unreadable = reviewerAdapter({ status: 1, stdout: "", stderr: "reviewer-pulls: the pull store at /x is unreadable (bad JSON)\n" });
+    expect(await unreadable.agents.reviewerPulls()).toEqual({ ok: false, why: "the pull store at /x is unreadable (bad JSON)" });
+    expect(await reviewerAdapter(NEVER_EXITED).agents.reviewerPulls()).toEqual({
+      ok: false,
+      why: "reviewer/pulls.ts did not exit (killed, timed out or never started)",
+    });
+  });
+});
+
 describe("narrowSentinelRules", () => {
   it("copies each rule key only when its JSON type is right, leaving reporter and language behind", () => {
     expect(narrowSentinelRules(undefined)).toBeNull();
@@ -298,13 +367,23 @@ describe("the reviewer's rules edit", () => {
 });
 
 describe("narrowReviewerRules", () => {
-  it("copies each rule key only when its JSON type is right, leaving the skip lists behind", () => {
+  it("copies each rule key only when its JSON type is right, the skip lists and docs pattern included", () => {
     expect(narrowReviewerRules(undefined)).toBeNull();
     expect(narrowReviewerRules([])).toBeNull();
     expect(
-      narrowReviewerRules({ skipAuthors: ["renovate[bot]"], docsPattern: "x", enabled: false, mode: "comment", settleMinutes: 0, maxPerDay: "40" }),
-    ).toEqual({ enabled: false, mode: "comment", settleMinutes: 0 });
+      narrowReviewerRules({
+        skipAuthors: ["renovate[bot]"],
+        skipBranchPrefixes: [],
+        docsPattern: "x",
+        enabled: false,
+        mode: "comment",
+        settleMinutes: 0,
+        maxPerDay: "40",
+      }),
+    ).toEqual({ skipAuthors: ["renovate[bot]"], skipBranchPrefixes: [], docsPattern: "x", enabled: false, mode: "comment", settleMinutes: 0 });
     expect(narrowReviewerRules({ mode: "file", settleMinutes: -1 })).toEqual({});
+    // A list with one stray item, or a list where a pattern belongs, is left out whole.
+    expect(narrowReviewerRules({ skipAuthors: ["acme-bot", 7], skipBranchPrefixes: "acme/", docsPattern: ["^docs/"] })).toEqual({});
   });
 });
 

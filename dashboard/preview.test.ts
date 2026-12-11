@@ -96,6 +96,7 @@ const NOT_PREVIEWED: Record<string, string> = {
   "/api/settings": "the Settings overview reads a real checkout's config and worktrees",
   "/api/settings/prompts": "the Prompts section reads a real checkout's fragments and renders its prompts",
   "/api/sentinel": "the Sentinel panel reads a real checkout's config and the sentinel's issue store",
+  "/api/reviewer": "the Reviewer panel reads a real checkout's config and the reviewer's pull store",
   "/api/evals": "the Evals tab reads a real checkout's experiment logs",
   "/api/evals/patch": "a trial's patch is read off the real host, or from a relayed snapshot on the hosted page",
   "/api/evals/patches": "the relayed trials' patches are a real checkout's, read for the hosted page",

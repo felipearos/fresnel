@@ -35,6 +35,9 @@ import {
   type Phase,
   type PullRowView,
   type PullStatusView,
+  type ReviewerPullRow,
+  type ReviewerRules,
+  type ReviewerRunView,
   type RosterLoop,
   type RuntimeLoop,
   type RuntimeSnapshot,
@@ -52,6 +55,7 @@ import { SHOWCASE_PLUGINS } from "./doctor";
 import { SHOWCASE_ID } from "./page-context";
 import { HOST, HOUR, LEASE_MS, MINUTE, NAME_EPOCH_MS, PHASE_LABELS, journalName, type DemoAlert } from "./sim";
 import type { DemoProjectFacts } from "./world";
+import { SHOWCASE_REVIEWER_RULES } from "./settings-pages";
 
 const DAY = 24 * HOUR;
 const BASE = "main";
@@ -228,6 +232,7 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
     ciWaits: CI_WAITS,
     notifications,
     sentinel: sentinelOf(nowMs, ago),
+    reviewer: reviewerOf(nowMs, ago),
     history,
     checkouts,
   };
@@ -1125,6 +1130,48 @@ function sentinelOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
     row(9115, "Timeout calling the geocoder", "drafted", 71, 30, 2_500, 2_400, { mode: "observe" }),
   ];
   return { rules, issues: { version: 1, issues, today: { day: new Date(nowMs).toISOString().slice(0, 10), filed: 50, alerted: true } } }; // time-format: utc-day key — the sentinel store's day
+}
+
+/* -------------------------------------------------------------- reviewer */
+
+function reviewerOf(nowMs: number, ago: (ms: number) => string): NonNullable<DemoProjectFacts["reviewer"]> {
+  // The rules the showcase's Reviewer sheet shows, so the two agree.
+  const { skipAuthors, skipBranchPrefixes, ...rest } = SHOWCASE_REVIEWER_RULES;
+  const rules: ReviewerRules = { ...rest, skipAuthors: [...skipAuthors], skipBranchPrefixes: [...skipBranchPrefixes] };
+  const run = (name: string, runner: string, model: string, findings: number, over: Partial<ReviewerRunView> = {}): ReviewerRunView => ({ name, runner, model, ok: true, why: null, findings, ...over });
+  const panel = (claude: number, codex: number): ReviewerRunView[] => [run("claude", "claude", "claude-opus-5-5", claude), run("codex", "codex", "gpt-5-codex", codex)];
+  // A fake 40-character sha per PR: the panel shortens it.
+  const sha = (number: number): string => number.toString(16).padStart(8, "0").repeat(5);
+  const row = (number: number, title: string, author: string, state: ReviewerPullRow["state"], updatedMinutes: number, over: Partial<ReviewerPullRow> = {}): ReviewerPullRow => ({
+    number,
+    title,
+    author,
+    head: sha(number),
+    state,
+    skipped: null,
+    attempts: state === "seen" ? 0 : 1,
+    updatedAt: ago(updatedMinutes * MINUTE),
+    mode: state === "seen" ? null : rules.mode,
+    posted: null,
+    runs: null,
+    ...over,
+  });
+  const posted = (number: number, minutes: number, reviewId: number | null, inline: number, outside: number) => ({ at: ago(minutes * MINUTE), head: sha(number), reviewId, inline, outside });
+  const pulls: ReviewerPullRow[] = [
+    row(7121, "Retry the export when the worker is killed", "ada", "seen", 1),
+    row(7120, "Paginate the audit log", "bo", "reviewing", 4),
+    row(7119, "Drop the legacy CSV importer", "cleo", "drafted", 9, { runs: panel(2, 1) }),
+    row(7118, "Cache the workspace lookup per request", "ada", "posted", 35, { mode: "comment", posted: posted(7118, 35, 880_412, 3, 1), runs: panel(3, 2) }),
+    // Recorded in observe mode, before the reviewer was switched to comment.
+    row(7117, "Validate webhook signatures before parsing", "bo", "observed", 80, { mode: "observe", posted: posted(7117, 80, null, 2, 0), runs: panel(1, 1) }),
+    row(7116, "Fix typos in the onboarding guide", "dex", "skipped", 130, { skipped: "docs-only diff" }),
+    row(7115, "Move the billing job to the queue", "cleo", "failed", 210, {
+      attempts: 3,
+      runs: [run("claude", "claude", "claude-opus-5-5", 2), run("codex", "codex", "gpt-5-codex", 0, { ok: false, why: "runner timed out after 900s" })],
+    }),
+    row(7114, "Bump the lockfile", "deps-bot", "skipped", 400, { skipped: "lockfile-only diff" }),
+  ];
+  return { rules, pulls: { version: 1, pulls, today: { day: new Date(nowMs).toISOString().slice(0, 10), reviews: 6 } } }; // time-format: utc-day key — the reviewer store's day
 }
 
 /* ------------------------------------------------------------- learnings */

@@ -1140,6 +1140,8 @@ describe("the adapter's command surface is read-only", () => {
     // The sentinel's issue store, read for its panel: `--json` is the CLI's
     // only flag, and the store's writer (`withStore`) is no CLI at all.
     expect(AGENT_SURFACE.sentinel).toEqual({ script: join("sentinel", "issues.ts"), json: "--json" });
+    // The reviewer's pull store, read the same way (#293): `--json` is the only flag there too.
+    expect(AGENT_SURFACE.reviewer).toEqual({ script: join("reviewer", "pulls.ts"), json: "--json" });
     // Two more read-only JSON projections, for a new agent's readiness: which
     // lineup it would resolve, and whether Jav routes it. Neither flag writes
     // anything — `models.ts --save`/`--validate` and `jav.ts --save` are the
@@ -1167,6 +1169,7 @@ describe("the adapter's command surface is read-only", () => {
       "models",
       "nodeModules",
       "preflight",
+      "reviewer",
       "sentinel",
       "supervisors",
       "workspaces",
