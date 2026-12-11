@@ -506,6 +506,19 @@ project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `se
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
+No role's gate imports another role's gate (#314; `loop/gate-imports.test.ts`
+fails if one does). Two exceptions stand for now: any gate may import the
+coder's gate (`frontier/frontier-gate.ts`) for the wait helpers, and the
+triager's gate wraps the coder's. What gates and other modules share lives in
+a module that is not a gate: `frontier/pull-requests.ts` (the provenance
+pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
+(where the plan lives; its fences are parsed in `frontier/next-tasks.ts`),
+`tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
+the reviewer's gates run), `ci-doctor/gh.ts` (the doctor's `gh` runner),
+`ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
+`ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
+way as the doctor's).
+
 #### The outcome file
 
 A gate on the runner also reports its outcome as fields (#316). Before each
