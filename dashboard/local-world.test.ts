@@ -15,7 +15,7 @@ import { hostSettingsGroup } from "./host-settings-group";
 import { intakeGroup } from "./intake-group";
 import { javGroup } from "./jav-group";
 import { learningsFileGroup } from "./learnings-file-group";
-import { lifecycleGroup } from "./lifecycle-group";
+import { lifecycleGroup, type LifecycleGroupDeps } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
 import { projectSleepGroup } from "./project-sleep-group";
@@ -38,6 +38,14 @@ const CHAT_ROWS: readonly RouteId[] = [
   "POST /api/chat/<id>/handback",
 ];
 const CONTROL_ROWS: readonly RouteId[] = ["POST /api/control"];
+/** The lifecycle rows, on the chain without a lifecycle factory; Stop now also needs an interrupt factory. */
+const LIFECYCLE_ROWS: readonly RouteId[] = [
+  "POST /api/start",
+  "POST /api/restart",
+  "POST /api/stop-now",
+  "POST /api/resume-work",
+  "GET /api/loops/<loop>/checkout",
+];
 
 const pulls: PullDetailAdapter = {
   view: async () => ({}) as PullDetailView,
@@ -57,7 +65,21 @@ const control: ControlGroupDeps = {
   },
 };
 
-/** Every static group; the PR, chat and control rows' groups are functions of their deps. */
+// No handler is called here either: the fakes only make the lifecycle rows handlers.
+const lifecycle: LifecycleGroupDeps = {
+  lifecycle: () => {
+    throw new Error("no lifecycle adapter in this test");
+  },
+  interrupt: () => {
+    throw new Error("no interrupt adapter in this test");
+  },
+  dashboard: async () => {
+    throw new Error("no runtime read in this test");
+  },
+};
+const { interrupt: _interrupt, ...lifecycleWithoutInterrupt } = lifecycle;
+
+/** Every static group; the PR, chat, control and lifecycle rows' groups are functions of their deps. */
 const GROUPS: Record<string, object> = {
   javGroup,
   intakeGroup,
@@ -69,7 +91,6 @@ const GROUPS: Record<string, object> = {
   evalsGroup,
   onboardingGroup,
   agentsGroup,
-  lifecycleGroup,
   doctorGroup,
   recordsGroup,
   lineupGroup,
@@ -111,8 +132,25 @@ describe("the local world", () => {
       if (CONTROL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe(CHAT_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
-    const all = localWorld({ pullDetail: pulls, chat, control });
-    for (const id of [...PULL_ROWS, ...CHAT_ROWS, ...CONTROL_ROWS]) expect(typeof all[id], id).toBe("function");
+    const all = localWorld({ pullDetail: pulls, chat, control, lifecycle });
+    for (const id of [...PULL_ROWS, ...CHAT_ROWS, ...CONTROL_ROWS, ...LIFECYCLE_ROWS]) expect(typeof all[id], id).toBe("function");
+  });
+
+  it("makes the lifecycle rows handlers once a lifecycle factory is given, and nothing else", () => {
+    const served = localWorld({ lifecycle });
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (LIFECYCLE_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(CHAT_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
+    }
+  });
+
+  it("leaves Stop now on the chain without an interrupt factory, and the other lifecycle rows handlers", () => {
+    const served = localWorld({ lifecycle: lifecycleWithoutInterrupt });
+    for (const id of LIFECYCLE_ROWS) {
+      if (id === "POST /api/stop-now") expect(served[id], id).toBe(FALL_THROUGH);
+      else expect(typeof served[id], id).toBe("function");
+    }
   });
 
   it("makes every chat row a handler once the chat is given, and leaves none on the chain", () => {
@@ -142,6 +180,7 @@ describe("the local world", () => {
       ...Object.keys(pullDetailGroup(pulls)),
       ...Object.keys(chatGroup(chat)),
       ...Object.keys(controlGroup(control)),
+      ...Object.keys(lifecycleGroup(lifecycle)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());

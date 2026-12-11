@@ -9,7 +9,7 @@
  *
  *   - `POST /api/control` in `control-group.ts`, a registry handler over dispatch;
  *   - `POST /api/start`, `POST /api/restart`, `POST /api/resume-work` and
- *     `POST /api/stop-now` in `lifecycle-routes.ts`, a thin adapter over
+ *     `POST /api/stop-now` in `lifecycle-group.ts`, registry handlers over
  *     lifecycle dispatch and Stop now (`interrupt.ts`);
  *   - `POST /api/doctor` in `doctor-routes.ts`, which runs the harness's plugin
  *     doctor for a loop's checkout;
@@ -112,14 +112,7 @@ import { handleIntakeRoute } from "./intake-routes";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { handleTicketDetailRoute } from "./ticket-detail-routes";
-import {
-  handleLifecycleRoute,
-  RESTART_PATH,
-  RESUME_WORK_PATH,
-  START_PATH,
-  type InterruptFactory,
-  type LifecycleFactory,
-} from "./lifecycle-routes";
+import type { InterruptFactory, LifecycleFactory, LifecycleGroupDeps } from "./lifecycle-group";
 import type { Onboarding } from "./onboarding";
 import { handleHostSettingsRoute } from "./host-settings-routes";
 import { explainUnlessReady, handleProjectsRoute, handleSetupRoute, refuseUnlessReady } from "./onboarding-routes";
@@ -623,6 +616,21 @@ function createProjectHandler({
   // falls through is still served by the chain below.
   // Fix runs under this project's id, as the lifecycle routes start a loop.
   const fix = lifecycle === undefined ? undefined : projectId === undefined ? lifecycle : (target: Parameters<typeof lifecycle>[0]) => lifecycle({ ...target, project: projectId });
+  const lifecycleDeps: LifecycleGroupDeps | undefined =
+    lifecycle === undefined
+      ? undefined
+      : {
+          // A new agent may not start until the base branch's roster names it.
+          ...(agents === undefined
+            ? {}
+            : { gatedStart: (target, deps) => gatedStart(agents(), deps, { name: target.loop, worktree: target.worktree }) }),
+          // A start runs under this project's id, whatever the checkout's
+          // directory is called, so the loop reads the keys its pages edit.
+          lifecycle: projectId === undefined ? lifecycle : (target) => lifecycle({ ...target, project: projectId }),
+          ...(interrupt === undefined ? {} : { interrupt }),
+          dashboard,
+          now: () => new Date(now().nowMs),
+        };
   const world = localWorld({
     pullDetail: pulls,
     ...(chats === undefined
@@ -638,6 +646,7 @@ function createProjectHandler({
           },
         }),
     ...(controls === undefined ? {} : { control: { controls, dashboard, now: () => new Date(now().nowMs) } }),
+    ...(lifecycleDeps === undefined ? {} : { lifecycle: lifecycleDeps }),
   });
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
   const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
@@ -682,12 +691,16 @@ function createProjectHandler({
     const { pathname, searchParams: search } = new URL(request.url);
     if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
     try {
-      // Unblock & resume ends in a start, so it is gated as one; its handler
-      // is the registry's, which answers before the chain, so the gate runs
-      // here, ahead of the registry, rather than beside the chain's starts.
-      if (onboarding !== undefined && project !== undefined && request.method === "POST" && HANDBACK_PATH.test(pathname)) {
-        const refused = await refuseUnlessReady(project, onboarding);
-        if (refused !== null) return refused;
+      // The readiness gate runs ahead of the registry: the lifecycle rows answer
+      // there now (#357), and a start on a project that is not ready is refused
+      // before any of them is reached. Unblock & resume ends in a start, so it
+      // is gated as one.
+      if (onboarding !== undefined && project !== undefined) {
+        const starts = ["/api/start", "/api/restart", "/api/resume-work", START_AGENT_PATH].includes(pathname) || HANDBACK_PATH.test(pathname);
+        if (request.method === "POST" && starts) {
+          const refused = await refuseUnlessReady(project, onboarding);
+          if (refused !== null) return refused;
+        }
       }
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
@@ -726,11 +739,6 @@ function createProjectHandler({
       if (onboarding !== undefined && project !== undefined) {
         const routed = await handleSetupRoute(request, pathname, project, onboarding);
         if (routed !== null) return routed;
-        const starts = [START_PATH, RESTART_PATH, RESUME_WORK_PATH, START_AGENT_PATH].includes(pathname);
-        if (request.method === "POST" && starts) {
-          const refused = await refuseUnlessReady(project, onboarding);
-          if (refused !== null) return refused;
-        }
       }
       if (agents !== undefined) {
         const routed = await handleAgentRoute(request, pathname, {
@@ -740,21 +748,6 @@ function createProjectHandler({
           ...(project === undefined ? {} : { registered: { id: project.id, path: project.path, addedAt: project.addedAt } }),
           ...(gates === undefined ? {} : { gates }),
           ...(registry === undefined ? {} : { registry }),
-          now: () => new Date(now().nowMs),
-        });
-        if (routed !== null) return routed;
-      }
-      if (lifecycle !== undefined) {
-        const routed = await handleLifecycleRoute(request, pathname, {
-          // A new agent may not start until the base branch's roster names it.
-          ...(agents === undefined
-            ? {}
-            : { gatedStart: (target, deps) => gatedStart(agents(), deps, { name: target.loop, worktree: target.worktree }) }),
-          // A start runs under this project's id, whatever the checkout's
-          // directory is called, so the loop reads the keys its pages edit.
-          lifecycle: projectId === undefined ? lifecycle : (target) => lifecycle({ ...target, project: projectId }),
-          ...(interrupt === undefined ? {} : { interrupt }),
-          dashboard,
           now: () => new Date(now().nowMs),
         });
         if (routed !== null) return routed;

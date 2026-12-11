@@ -16,7 +16,7 @@ import { hostSettingsGroup } from "./host-settings-group";
 import { intakeGroup } from "./intake-group";
 import { javGroup } from "./jav-group";
 import { learningsFileGroup } from "./learnings-file-group";
-import { lifecycleGroup } from "./lifecycle-group";
+import { lifecycleGroup, type LifecycleGroupDeps } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
 import { onboardingGroup } from "./onboarding-group";
 import { projectSleepGroup } from "./project-sleep-group";
@@ -33,6 +33,7 @@ export interface LocalWorldDeps {
   pullDetail?: PullDetailAdapter;
   chat?: ChatGroupDeps;
   control?: ControlGroupDeps;
+  lifecycle?: LifecycleGroupDeps;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -52,7 +53,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...controlGroup(deps.control),
     ...onboardingGroup,
     ...agentsGroup,
-    ...lifecycleGroup,
+    ...lifecycleGroup(deps.lifecycle),
     ...doctorGroup,
     ...chatGroup(deps.chat),
     ...recordsGroup,

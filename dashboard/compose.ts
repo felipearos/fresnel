@@ -36,7 +36,7 @@ import { createInterruptAdapter } from "./interrupt-adapter";
 import { createRedactor, followIterationOutput, type Emit, type Follower } from "./iteration-output";
 import { createJavAdapter } from "./jav-adapter";
 import { createRalphLifecycleAdapter, readBootTimeMs } from "./lifecycle-adapter";
-import type { InterruptFactory, LifecycleFactory } from "./lifecycle-routes";
+import type { InterruptFactory, LifecycleFactory } from "./lifecycle-group";
 import { createOnboarding } from "./onboarding";
 import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
