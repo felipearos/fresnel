@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { HeldVerdict } from "../claims/gate-verdict-store";
 import { exitStatus, outcomeLine, runGate, type GateOutcome, type GateWorld } from "../loop/gate-runner";
-import { coderGate, type ClaimContext, type CoderPollDeps, type PlanFences, type Probes, type Verdict } from "./frontier-gate";
+import { coderGate, type ClaimContext, type CoderPollDeps, type Probes, type Verdict } from "./frontier-gate";
+import type { PlanFences } from "./next-tasks";
 
 // In process: a fake clock that moves only when the runner naps, and a
 // scripted probe, claim and hold record — the coder's whole wait without a

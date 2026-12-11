@@ -51,7 +51,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { writeProjectConfig } from "../dashboard/fixtures";
-import { provenance, shepherdable } from "../frontier/frontier-gate";
+import { provenance, shepherdable } from "../frontier/pull-requests";
 import { buildTickets, classify, roleUnits, type RawIssue } from "../frontier/next-tasks";
 import { requiredLabelsFor } from "../loop/preflight";
 import { parseProjectConfig, rosterEntries, validateProjectConfig } from "../loop/project-config";

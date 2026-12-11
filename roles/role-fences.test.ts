@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { cleanupFixtures, scratchProject } from '../dashboard/fixtures';
-import { provenance } from '../frontier/frontier-gate';
+import { provenance } from '../frontier/pull-requests';
 import {
   buildTickets,
   claimObstruction,

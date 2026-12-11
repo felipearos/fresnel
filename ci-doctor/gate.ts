@@ -91,11 +91,11 @@ import { retryOnce, type RetryDeps, type RetryResult } from "./retry";
 import { GitFacts, NO_ACTIONS_CHECKS, defaultScanOptions, gitIn, scan } from "./scan";
 import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 /**
- * Deliberately `frontier/frontier-gate.ts`'s `shepherdable` rather than a second
+ * Deliberately `frontier/pull-requests.ts`'s `shepherdable` rather than a second
  * implementation: a doctor that read pull-request ownership differently from
  * the coders' gate would shepherd a coder's PR, or abandon its own.
  */
-import { shepherdable } from "../frontier/frontier-gate";
+import { shepherdable } from "../frontier/pull-requests";
 import { blockReasonOf, latestBlockReason, type BlockKind, type BlockReason, type IssueComment } from "../claims/block-reason";
 
 /** The doctor's own pull requests and claims, on a cadence of their own. */
@@ -519,8 +519,6 @@ export const parkedFrom = (
   const parkedOn = record === undefined ? block.kind : parkedOnOf(block.kind, record.body);
   return { ticket: { number, loop, testId, parkedOn }, block };
 };
-
-export { shepherdable };
 
 /* --------------------------------------------------------------------------
  * The reads, each on its cadence and every one charged to the budget.

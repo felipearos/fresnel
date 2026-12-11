@@ -33,7 +33,6 @@ import { join, dirname } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
-  adoptedBy,
   CLAIM_HELD_NOTE,
   claimVerdict,
   closableParent,
@@ -50,20 +49,19 @@ import {
   controlSliceSeconds,
   parseInterval,
   parsePick,
-  parsePlanFences,
   parseRecovery,
   recoverableClaims,
   secretRereadDue,
   secretRereadPoll,
   secretRereadLine,
-  shepherdable,
   sleepInSlices,
   supervisorGone,
   supervisorPidFrom,
   waitingLine,
-  type PullRequest,
   type TakeOnePick,
 } from './frontier-gate';
+import { parsePlanFences } from "./next-tasks";
+import { adoptedBy, shepherdable, type PullRequest } from "./pull-requests";
 import { cleanupFixtures, scratchProject } from '../dashboard/fixtures';
 import { subprocessSuite } from '../test-support/test-timeouts';
 import { scratchDir } from '../test-support/test-scratch';
