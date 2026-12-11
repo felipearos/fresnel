@@ -2424,9 +2424,31 @@ the rules from the base branch on each poll, so no restart is needed:
 Every key above is a rule the dashboard edits (`project-config
 --set-reviewer`), from the header's Agents menu → Reviewer (local dashboard
 only), committed to the base branch or opened as a PR as the sentinel's rules
-are. A save writes the whole block, so a key it leaves out falls back to its
-default; a `docsPattern` that does not compile is refused. The panel stays
-hand-edited.
+are. The sheet edits the two skip lists one entry per line and the docs
+pattern as a regular expression, starting from the project's own values; a save
+writes the whole block, so a key it leaves out falls back to its default, and a
+`docsPattern` that does not compile is refused with the harness's message.
+
+**Where each part is edited.**
+
+| What | Where |
+| --- | --- |
+| The rules above | Agents menu → Reviewer (`project-config --set-reviewer`) |
+| The panel (`reviewers`) | the lineup page's Reviewers section, for the loop's own block and the `default` it shows; saved through `models.ts --validate` like any lineup edit. The `@reviewer` block stays hand-edited |
+| What it has done | read-only: the Reviewer panel on the agents page |
+
+**The Reviewer panel.** The agents page shows one row per pull request in the
+store: its number and title, the head's short sha, the state (`seen`,
+`reviewing`, `drafted`, `posted`, `observed`, `skipped`, `failed`), the skip
+reason, attempts, the inline and outside-the-diff counts (with the review id
+once one was posted), and each reviewer of the draft with its runner and model
+and why one did not answer; and the reviews handed out today against
+`maxPerDay`. In observe mode it is the place to read what `comment` would have
+posted. It reads the store through a read-only CLI (`GET /api/reviewer`):
+
+```bash
+bun ~/ralph/reviewer/pulls.ts --json   # the pull store and today's count; empty when there is no store, exit 1 when it is unreadable
+```
 
 Every comment is an ordinary review thread, so a merge rule that waits for
 resolved threads (Mergify's, on loggd) waits for these too.

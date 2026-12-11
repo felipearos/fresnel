@@ -1107,9 +1107,13 @@ them, and refuses the writes.
   its defaults, so the sheet shows the form, never a Connect. The Reviewer
   sheet (the header's Agents menu, listed only when a reviewer is rostered) reads it.
 - `POST /api/agents/reviewer` `{ rules }` — save new reviewer rules, as the
-  sentinel's POST does: `project-config --set-reviewer` replaces only
-  `enabled`, `mode`, `settleMinutes` and `maxPerDay`, keeping `skipAuthors`,
-  `skipBranchPrefixes` and `docsPattern`. Not relayed by the remote dashboard.
+  sentinel's POST does: `project-config --set-reviewer` replaces the whole
+  block's rules, `enabled`, `mode`, `settleMinutes`, `maxPerDay`, `skipAuthors`,
+  `skipBranchPrefixes` and `docsPattern` (#293). The sheet edits the two lists
+  one entry per line and the pattern as a regular expression, starts from the
+  project's own values so a save that changes only the mode keeps them, and
+  refuses a pattern that does not compile in the harness's words
+  (`reviewer-form-parity.test.ts`). Not relayed by the remote dashboard.
 - `GET /api/sentinel` — the Sentinel panel: `{ rostered, rules, issues,
   problem }`, the checkout's sentinel rules with their defaults filled in and
   `sentinel/issues.ts --json`'s view of the issue store (each issue's state,
@@ -1118,6 +1122,16 @@ them, and refuses the writes.
   no loop is a sentinel; a store it cannot read is `problem`, never an error
   response. A snapshot, so the remote dashboard serves it too: the view carries
   no draft body and no reporter evidence.
+- `GET /api/reviewer` — the Reviewer panel (#293): `{ rostered, rules, pulls,
+  problem }`, the checkout's reviewer rules with their defaults filled in (its
+  `maxPerDay` is the cap today's count is read against) and
+  `reviewer/pulls.ts --json`'s view of the pull store: one row per pull
+  request with its title, head, state, skip reason, attempts, the posted
+  review's inline and outside-the-diff counts and id, and the draft's reviewer
+  runs (runner, model, answered or why not), plus today's handed-out count.
+  The CLI is not run when no loop is a reviewer; a store it cannot read is
+  `problem`, never an empty list. A snapshot, relayed like the Sentinel's: no
+  finding's text is in it.
 
 - `GET /` — the shell. It fetches the JSON below and renders one card per
   loop, refreshing every 5 seconds — or, while the project's change stream
@@ -1154,7 +1168,10 @@ them, and refuses the writes.
   `POST /api/lineup/save`, `GET /api/roots` — the lineup editor's routes,
   documented in [`../lineup/README.md`](../lineup/README.md). Each project's
   handler is pinned to that project's keys in `models.json`: it serves the
-  project's view and a save writes back those keys and no others.
+  project's view and a save writes back those keys and no others. The page's
+  Reviewers section (`ui/lineup-reviewers.tsx`, `ui/lineup-reviewers-model.ts`,
+  #293) edits the `reviewers` panel of the loop's block and of the `default`
+  it shows; a panel's `models.ts --validate` problems are listed beside it.
 - `GET /api/jav`, `POST /api/jav/save` — Jav difficulty routing for the
   project (`../jav.ts`, reached by CLI through `jav-adapter.ts`, run with the
   project's `RALPH_PROJECT` and `RALPH_PROJECT_ID`). The read is a loud CLI
