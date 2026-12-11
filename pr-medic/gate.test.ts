@@ -22,8 +22,8 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Ran } from "../ci-doctor/gate";
-import { retryHead, retryPath, type RetryDeps } from "../ci-doctor/retry";
+import { throttleWaitSeconds, type Ran } from "../ci-doctor/gate";
+import { retryHead, retryPath, type HeadRetryResult, type RetryDeps } from "../ci-doctor/retry";
 import { GH_CALLS_PER_HOUR, readStore, withStore } from "../ci-doctor/store";
 import {
   claimLease,
@@ -34,8 +34,8 @@ import {
   writeLeaseStore,
   type LeaseStore,
 } from "../claims/claim-lease";
-import { supervisorGone, supervisorPidFrom } from "../frontier/frontier-gate";
 import { withClaimLock } from "../frontier/next-tasks";
+import { finishGate, outcomeFileText, runGate, type GateWorld } from "../loop/gate-runner";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { adoptionMarker, type Unattended } from "./adoption";
 import type { KnownVerdict } from "./known-red";
@@ -49,12 +49,16 @@ import {
   PR_FIELDS,
   PR_LIST_LIMIT,
   poll,
+  prMedicGate,
   reasonOf,
+  throttledWhy,
   verdictLine,
   type Cached,
+  type Polled,
   type OperatorPr,
   type PollDeps,
   type Rules,
+  type Verdict,
 } from "./gate";
 
 const T0 = Date.parse("2026-10-07T12:00:00.000Z");
@@ -1029,19 +1033,180 @@ describe("the open pull request list", () => {
   });
 });
 
-describe("the supervisor liveness check", () => {
-  // The medic's gate is started by the same `run_intake_gate` pipeline as the
-  // coder's, so its parent is an intermediate bash that outlives a killed
-  // supervisor. Imported from `../frontier-gate` so all three gates keep one
-  // definition of liveness.
-  it("asks the supervisor's pid, not its own parent, whether the supervisor is gone", () => {
-    expect(supervisorPidFrom({ RALPH_SUPERVISOR_PID: "4321" }, 99)).toBe(4321);
-    expect(supervisorGone(process.pid)).toBe(false);
-    // As in `ci-doctor/gate.test.ts`: the helpers alone would stay green with
-    // this gate reverted to `process.ppid`, which is the bug itself.
-    const source = readFileSync(join(__dirname, "gate.ts"), "utf8");
-    expect(source).toContain("const supervisorPid = supervisorPidFrom(process.env, process.ppid);");
-    expect(source).toContain("if (supervisorGone(supervisorPid)) return \"orphaned\" as const;");
-    expect(source).not.toContain("const supervisorPid = process.ppid;");
+/* --------------------------------------------------------------------------
+ * The gate on the runner (#321), in process: a fake clock that moves only when
+ * the runner naps, and a scripted poll in place of GitHub.
+ * ----------------------------------------------------------------------- */
+
+describe("the gate on the runner (#321)", () => {
+  const START = new Date("2026-12-08T12:00:00Z");
+  const UNREAD = { RALPH_SECRET_REREAD: "1", RALPH_ROLE_SECRETS_GATE: "GH_TOKEN", RALPH_ROLE_SECRETS_UNREAD: "GH_TOKEN" };
+
+  function fakeWorld(env: NodeJS.ProcessEnv = {}): { world: GateWorld; out: string[]; err: string[]; naps: number[] } {
+    let clock = START.getTime();
+    const out: string[] = [];
+    const err: string[] = [];
+    const naps: number[] = [];
+    const world: GateWorld = {
+      now: () => new Date(clock),
+      nap: async (seconds) => {
+        naps.push(seconds);
+        clock += seconds * 1000;
+      },
+      controlPending: () => false,
+      supervisorGone: () => false,
+      env,
+      ppid: 1,
+      out: (line) => out.push(line),
+      err: (line) => err.push(line),
+    };
+    return { world, out, err, naps };
+  }
+
+  const retried = (outcome: HeadRetryResult["outcome"], why: string): HeadRetryResult => ({ outcome, why, retried: null, ghCalls: 0 });
+
+  const IDLE_WHY = "no red operator PR to take — #2197 green";
+
+  function idlePoll(over: Partial<Verdict> = {}, retries: HeadRetryResult[] = []): Omit<Polled, "cached"> {
+    return { verdict: { work: false, why: IDLE_WHY, pr: null, reason: null, ...over }, calls: 0, retried: retries };
+  }
+
+  const REASON = "conflicting; red: buildkite/loggd, CI — e2e: unit";
+  const WORK: Verdict = { work: true, why: caseText(pr(), REASON), pr: 2197, reason: REASON };
+  const workPoll = (verdict: Verdict = WORK, retries: HeadRetryResult[] = []): Omit<Polled, "cached"> => ({ verdict, calls: 0, retried: retries });
+
+  /**
+   * A poll that answers from a script, stamping each answer with a cache of
+   * its own so a test can see which cache the next poll was handed. A script
+   * that runs out throws.
+   */
+  function scripted(script: Omit<Polled, "cached">[]): { poll: (cached: Cached) => Promise<Polled>; received: Cached[] } {
+    const received: Cached[] = [];
+    return {
+      received,
+      poll: async (cached) => {
+        received.push(cached);
+        const step = script[received.length - 1];
+        if (step === undefined) throw new Error("script exhausted");
+        return { ...step, cached: { prs: null, known: { [`${received.length}@abc`]: { kind: "unknown", why: "branch" } } } };
+      },
+    };
+  }
+
+  const gate = (s: { poll: (cached: Cached) => Promise<Polled> }, random: () => number = () => 0.5) =>
+    prMedicGate({ poll: s.poll, loop: "medi", random });
+
+  it("hands each poll the read cache the previous poll returned", async () => {
+    const f = fakeWorld();
+    const s = scripted([idlePoll(), idlePoll(), workPoll()]);
+    await runGate(gate(s), ["60"], f.world);
+    expect(s.received).toEqual([
+      noCache(),
+      { prs: null, known: { "1@abc": { kind: "unknown", why: "branch" } } },
+      { prs: null, known: { "2@abc": { kind: "unknown", why: "branch" } } },
+    ]);
+  });
+
+  it("prints retry lines in a wait only when they change", async () => {
+    const f = fakeWorld();
+    const busy = [retried("busy", "another doctor holds the retry")];
+    const capped = [retried("capped", "no retries left today")];
+    const s = scripted([idlePoll({}, busy), idlePoll({}, busy), idlePoll(), idlePoll({}, busy), idlePoll({}, capped), workPoll()]);
+    finishGate("pr-medic-gate", await runGate(gate(s), ["60"], f.world), f.world);
+    expect(f.out.map((line) => (line.startsWith(`pr-medic-gate: ${IDLE_WHY} at `) ? "waiting" : line))).toEqual([
+      "pr-medic-gate: retry busy — another doctor holds the retry",
+      "waiting",
+      // Repeated: not printed.
+      "waiting",
+      // No retry ran: nothing printed, and the memory is kept.
+      "waiting",
+      // The same set as the last one printed: still not news.
+      "waiting",
+      "pr-medic-gate: retry capped — no retries left today",
+      "waiting",
+      `pr-medic-gate: work available — ${WORK.why}`,
+    ]);
+  });
+
+  it("prints every retry line on a single ask, before the verdict", async () => {
+    const f = fakeWorld();
+    const busy = retried("busy", "another doctor holds the retry");
+    const s = scripted([idlePoll({}, [busy, busy])]);
+    expect(finishGate("pr-medic-gate", await runGate(gate(s), ["--once"], f.world), f.world)).toBe(1);
+    expect(f.out).toEqual([
+      "pr-medic-gate: retry busy — another doctor holds the retry",
+      "pr-medic-gate: retry busy — another doctor holds the retry",
+      `pr-medic-gate: nothing to do — ${IDLE_WHY}`,
+    ]);
+    expect(f.naps).toEqual([]);
+  });
+
+  it("prints the resumed line after the retry lines and before the work line, which is last", async () => {
+    for (const argv of [["--once"], ["60"]]) {
+      const f = fakeWorld();
+      const s = scripted([workPoll({ ...WORK, resumed: true }, [retried("none", "nothing to retry")])]);
+      expect(finishGate("pr-medic-gate", await runGate(gate(s), argv, f.world), f.world)).toBe(0);
+      expect(f.out).toEqual([
+        "pr-medic-gate: retry none — nothing to retry",
+        "pr-medic-gate: PR #2197 already carries medi-wip — resuming this loop's claim",
+        `pr-medic-gate: work available — ${WORK.why}`,
+      ]);
+    }
+  });
+
+  it("hands the work over as fields: the watched PR and the intake, whole", async () => {
+    const outcome = await runGate(gate(scripted([workPoll()])), [], fakeWorld().world);
+    expect(outcome).toEqual({
+      kind: "work",
+      case: WORK.why,
+      fields: { watchPr: 2197, intake: { pr: "2197", reason: REASON } },
+    });
+    const text = outcomeFileText("pr-medic-gate", outcome) ?? "";
+    const lines = text.split("\n");
+    expect(lines).toContain("fields=yes");
+    expect(lines).toContain("watch_pr=2197");
+    expect(lines).toContain("intake.pr=2197");
+    expect(lines).toContain(`intake.reason=${REASON}`);
+    expect(text).not.toContain("held");
+    expect(text).not.toContain("claimed");
+  });
+
+  it("answers a work verdict missing its PR without fields, so the case text stands", async () => {
+    const outcome = await runGate(gate(scripted([workPoll({ ...WORK, pr: null })])), [], fakeWorld().world);
+    expect(outcome).toEqual({ kind: "work", case: WORK.why });
+    expect(outcomeFileText("pr-medic-gate", outcome)).toContain("fields=no");
+  });
+
+  it("waits out a throttled poll by what GitHub asked for", async () => {
+    const f = fakeWorld(UNREAD);
+    const s = scripted([idlePoll({ why: throttledWhy(90), rateLimited: true, retryAfterSeconds: 90 })]);
+    expect(finishGate("pr-medic-gate", await runGate(gate(s, () => 0), ["300"], f.world), f.world)).toBe(0);
+    expect(throttleWaitSeconds(90)).toBe(90);
+    expect(f.out).toEqual([
+      `pr-medic-gate: ${throttledWhy(90)} at 2026-12-08T12:00:00Z — waiting ${throttleWaitSeconds(90)}s (poll 1, idle 0s)`,
+      `pr-medic-gate: secret re-read due — handing back to the supervisor — poll again in ${throttleWaitSeconds(90)}s — after poll 1`,
+    ]);
+  });
+
+  it("jitters an idle poll's wait", async () => {
+    const f = fakeWorld(UNREAD);
+    finishGate("pr-medic-gate", await runGate(gate(scripted([idlePoll()]), () => 0), ["300"], f.world), f.world);
+    expect(f.out).toEqual([
+      `pr-medic-gate: ${IDLE_WHY} at 2026-12-08T12:00:00Z — waiting 240s (poll 1, idle 0s)`,
+      "pr-medic-gate: secret re-read due — handing back to the supervisor — poll again in 240s — after poll 1",
+    ]);
+  });
+
+  it("waits out a throwing poll on a jittered interval, and reports it broken on a single ask", async () => {
+    const f = fakeWorld(UNREAD);
+    finishGate("pr-medic-gate", await runGate(gate(scripted([]), () => 1), ["100"], f.world), f.world);
+    expect(f.out).toEqual([
+      "pr-medic-gate: the poll failed: script exhausted at 2026-12-08T12:00:00Z — waiting 120s (poll 1, idle 0s)",
+      "pr-medic-gate: secret re-read due — handing back to the supervisor — poll again in 120s — after poll 1",
+    ]);
+    const once = fakeWorld();
+    expect(finishGate("pr-medic-gate", await runGate(gate(scripted([])), ["--once"], once.world), once.world)).toBe(2);
+    expect(once.err).toEqual(["script exhausted"]);
+    expect(once.out).toEqual([]);
   });
 });

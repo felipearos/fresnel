@@ -33,11 +33,14 @@
  * share no lock, and the post-write read is what keeps them from both working
  * one branch. A PR this loop already holds is resumed without a second claim.
  *
- * The hand-over is the verdict line, `operator PR #<n> on <branch> — <reason>`,
- * which `ralph.sh` exports as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON`
- * (`red: <checks>`, `conflicting`, or both). A PR red only on a confirmed flake
- * or an open infra incident (`pr-medic/known-red.ts`) is not handed over at
- * all: it gets the doctor's capped re-run once per head commit
+ * The hand-over is the case line, `operator PR #<n> on <branch> — <reason>`,
+ * and the same work as fields in the outcome file: `watch_pr`, `intake.pr` and
+ * `intake.reason` (`red: <checks>`, `conflicting`, or both), which `ralph.sh`
+ * exports as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON` without parsing a
+ * reason whose check names may carry dashes and colons of their own. A PR red
+ * only on a confirmed flake or an open infra incident
+ * (`pr-medic/known-red.ts`) is not handed over at all: it gets the doctor's
+ * capped re-run once per head commit
  * (`ci-doctor/retry.ts`'s `retryHead`, on the doctor's own daily cap), and
  * then the gate waits — that red is the doctor's.
  *
@@ -45,6 +48,11 @@
  * the ci-health store (`ci-doctor/gh-budget.ts`, twelve an hour), the PR list
  * is one cached read on a ten-minute cadence, and a throttled or unreadable
  * read starts no iteration.
+ *
+ * The wait is the gate runner's (`loop/gate-runner.ts`, #315/#321): it owns
+ * the waiting line, the control and supervisor checks, the secret re-read
+ * hand-back and the outcome file. This file keeps only its poll: the read
+ * cache, the retry lines and the jittered or throttled wait it names.
  *
  * Usage:
  *   pr-medic/gate.ts <poll-seconds>     wait until a PR is claimed, then exit 0
@@ -57,17 +65,7 @@ import { dirname, join } from "node:path";
 import { matchesGlob } from "../executor-guard/diff-guard";
 import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { withClaimLock } from "../frontier/next-tasks";
-import {
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
-} from "../frontier/frontier-gate";
-import { hasPendingControl } from "../loop/control-inbox";
+import { gateMain, realWorld, type GateDefinition, type PollAnswer, type PollContext, type WorkFields } from "../loop/gate-runner";
 import { projectRoot } from "../loop/paths";
 import { PR_MEDIC_DEFAULTS, loadProjectConfig, type ProjectConfig } from "../loop/project-config";
 import { parseCheck, relevantChecks, type Check } from "../ci/pr-wait";
@@ -899,29 +897,10 @@ const PREFIX = "pr-medic-gate";
 export const verdictLine = (verdict: Verdict): string =>
   `${PREFIX}: ${verdict.work ? "work available" : "nothing to do"} — ${verdict.why}`;
 
-export const workLine = (verdict: Verdict): string => `${PREFIX}: work available — ${verdict.why}`;
-
 export const retryLine = (result: HeadRetryResult): string => `${PREFIX}: retry ${result.outcome} — ${result.why}`;
-
-/** Matched by `ralph.sh`, which goes back to its control checkpoint instead of spawning. */
-export const CONTROL_PENDING_LINE = `${PREFIX}: control command waiting — handing back to the supervisor`;
-
-export function waitingLine(
-  verdict: Verdict,
-  state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number },
-): string {
-  const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
-  const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
-  return `${PREFIX}: ${verdict.why} at ${at} — waiting ${state.waitSeconds}s (poll ${state.poll}, idle ${formatDuration(idle)})`;
-}
 
 /** From the role descriptor, as the doctor's is: `roles/roles.ts` says how long a role's gate waits. */
 export const DEFAULT_POLL_SECONDS = roleDescriptor("pr-medic").pollSeconds;
-
-export function pollSeconds(argv: string | undefined): number {
-  if (argv !== undefined && /^\d+$/.test(argv) && Number(argv) >= 1) return Number(argv);
-  return DEFAULT_POLL_SECONDS;
-}
 
 function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolean): PollDeps {
   // Loaded strictly: the config validator is what refuses a medic with no
@@ -953,6 +932,70 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
 const resumedLine = (verdict: Verdict, loop: string): string =>
   `${PREFIX}: PR #${verdict.pr} already carries ${loop}-wip — resuming this loop's claim`;
 
+export interface PrMedicGateOptions {
+  /** One read-and-decide; the real one is `poll(deps, cached)`. */
+  poll: (cached: Cached) => Promise<Polled>;
+  /** This loop's name, for the resumed line. */
+  loop: string;
+  /** The jitter's source; injectable so a test can pin the wait. */
+  random?: () => number;
+}
+
+/**
+ * The medic's gate on the runner (#321). Its poll keeps what the runner
+ * knows nothing about: the read cache one poll hands the next, and the last
+ * set of retry lines printed.
+ */
+export function prMedicGate(options: PrMedicGateOptions): GateDefinition {
+  const random = options.random ?? Math.random;
+  let cached = noCache();
+  let lastRetry: string | null = null;
+  return {
+    name: PREFIX,
+    defaultPollSeconds: DEFAULT_POLL_SECONDS,
+    poll: async (context: PollContext): Promise<PollAnswer> => {
+      let polled: Polled;
+      try {
+        polled = await options.poll(cached);
+      } catch (error) {
+        // A single ask reports it broken (exit 2), as it always has.
+        if (context.once) throw error;
+        // In a wait the runner would log this too, but wait its bare interval:
+        // the jitter is what keeps medics off each other's beat.
+        const message = error instanceof Error ? error.message : String(error);
+        const first = message.split("\n").find((text) => text.trim() !== "")?.trim() ?? "";
+        return { kind: "idle", reason: `the poll failed: ${first}`, waitSeconds: jittered(context.intervalSeconds, random) };
+      }
+      cached = polled.cached;
+      const retries = polled.retried.map(retryLine);
+      const lines: string[] = [];
+      if (context.once) {
+        lines.push(...retries);
+      } else {
+        // Only when the answer changes, for the doctor's reason: a busy host
+        // says `busy` every poll, and repeating it buries the lines that matter.
+        const joined = retries.join("\n");
+        if (joined !== "" && joined !== lastRetry) lines.push(...retries);
+        lastRetry = joined === "" ? lastRetry : joined;
+      }
+      const { verdict } = polled;
+      if (verdict.work) {
+        if (verdict.resumed === true) lines.push(resumedLine(verdict, options.loop));
+        // A work verdict always names its PR and reason; were one missing, no
+        // fields at all sends the supervisor back to reading the case text.
+        if (verdict.pr === null || verdict.reason === null) return { kind: "work", case: verdict.why, lines };
+        const fields: WorkFields = { watchPr: verdict.pr, intake: { pr: String(verdict.pr), reason: verdict.reason } };
+        return { kind: "work", case: verdict.why, fields, lines };
+      }
+      const waitSeconds =
+        verdict.rateLimited === true
+          ? throttleWaitSeconds(verdict.retryAfterSeconds ?? null)
+          : jittered(context.intervalSeconds, random);
+      return { kind: "idle", reason: verdict.why, waitSeconds, lines };
+    },
+  };
+}
+
 async function main(): Promise<void> {
   // Anchored like the other gates: unanchored, every `gh` call answers for
   // whatever directory this was invoked from.
@@ -960,61 +1003,9 @@ async function main(): Promise<void> {
   const root = process.cwd();
   const argv = process.argv.slice(2);
   const loop = process.env.RALPH_LOOP_NAME?.trim() || "medi";
-  const once = argv.includes("--once");
-  const deps = wire(root, loop, process.env, once && argv.includes("--dry-run"));
-
-  if (once) {
-    const { verdict, retried } = await poll(deps, noCache());
-    for (const result of retried) console.log(retryLine(result));
-    if (verdict.resumed === true) console.log(resumedLine(verdict, loop));
-    console.log(verdictLine(verdict));
-    process.exitCode = verdict.work ? 0 : 1;
-    return;
-  }
-
-  const interval = pollSeconds(argv.find((arg) => !arg.startsWith("--")));
-  const { waitingSince, firstPoll } = gateResume(process.env, new Date());
-  const supervisorPid = supervisorPidFrom(process.env, process.ppid);
-  const slice = controlSliceSeconds(process.env.RALPH_CONTROL_POLL_SECONDS);
-  let cached = noCache();
-  let lastRetry: string | null = null;
-
-  for (let count = firstPoll; ; count++) {
-    const polled = await poll(deps, cached);
-    cached = polled.cached;
-    // Only when the answer changes, for the doctor's reason: a busy host says
-    // `busy` every poll, and repeating it buries the lines that matter.
-    const lines = polled.retried.map(retryLine).join("\n");
-    if (lines !== "" && lines !== lastRetry) console.log(lines);
-    lastRetry = lines === "" ? lastRetry : lines;
-    if (polled.verdict.work) {
-      if (polled.verdict.resumed === true) console.log(resumedLine(polled.verdict, loop));
-      console.log(workLine(polled.verdict));
-      return;
-    }
-    const wait =
-      polled.verdict.rateLimited === true
-        ? throttleWaitSeconds(polled.verdict.retryAfterSeconds ?? null)
-        : jittered(interval);
-    console.log(waitingLine(polled.verdict, { poll: count, waitingSince, now: new Date(), waitSeconds: wait }));
-    // No sleep here: the supervisor re-reads its unread secrets (#759), then runs the gate again.
-    if (secretRereadDue(process.env, count)) {
-      console.log(secretRereadLine(PREFIX, wait, count));
-      return;
-    }
-    const woke = await sleepInSlices(wait, slice, () => {
-      if (supervisorGone(supervisorPid)) return "orphaned" as const;
-      return hasPendingControl(root) ? ("control" as const) : null;
-    });
-    if (woke === "orphaned") {
-      console.log(`${PREFIX}: supervisor ${supervisorPid} is gone — stopping.`);
-      return;
-    }
-    if (woke === "control") {
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-  }
+  // A dry run is the gate's wiring, not the runner's: no claim, no retry.
+  const deps = wire(root, loop, process.env, argv.includes("--once") && argv.includes("--dry-run"));
+  await gateMain(prMedicGate({ poll: (cached) => poll(deps, cached), loop }), argv, realWorld(root));
 }
 
 if (import.meta.main) {
