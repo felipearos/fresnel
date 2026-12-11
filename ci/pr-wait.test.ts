@@ -635,6 +635,19 @@ describe("the merge method", () => {
     expect(named.calls[0]?.slice(4)).toEqual(["-F", "owner=o", "-F", "name=r", "-F", "number=7"]);
   });
 
+  it("github-queue: a CI wait does not count a pending auto-merge request as queued; the merge wait does", () => {
+    // The request survives a push, so in a CI wait it says nothing about the pushed commit (#423).
+    const autoMerge = JSON.stringify({
+      data: { repository: { pullRequest: { isInMergeQueue: false, autoMergeRequest: { enabledAt: "2026-12-11T00:00:00Z" } } } },
+    });
+    const { gh } = fakeGh([
+      ["api graphql", autoMerge],
+      ["pr view", view()],
+    ]);
+    expect(readSnapshot("7", null, gh, "github-queue", "ci")).toMatchObject({ ok: true, snapshot: { inQueue: false } });
+    expect(readSnapshot("7", null, gh, "github-queue", "merge")).toMatchObject({ ok: true, snapshot: { inQueue: true } });
+  });
+
   it("github-queue: a PR merged between the queue read and the state read is merged, not dequeued", async () => {
     // The queue still had it when asked; by the state read the queue had merged it.
     const { gh } = fakeGh([
