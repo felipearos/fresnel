@@ -300,3 +300,73 @@ describe('the intake fields of a described case', () => {
     expect(run.argv.some((line) => line.includes('backoff.ts fingerprint 12'))).toBe(true);
   });
 });
+
+// The ci-doctor's gate describes every work case in fields (#320): its own PR
+// as `watch_pr` + `held`, its own unfinished claim as `held`, a regression,
+// flake or parked ticket as `fields=yes` alone. Each case runs twice, once
+// described and once with the same text left to `ralph.sh`'s patterns, and
+// the supervisor must do the same on both.
+describe("the ci-doctor's cases, described and undescribed", () => {
+  const FAST = { RALPH_CONTROL_POLL_SECONDS: '1', RALPH_USAGE_STOP_RECHECK_SECONDS: '1' };
+  const DRAIN = 'drain\\t900\\tseven_day:1794841200\\tseven_day 81% ≥ 80% — no new work until Tue 17 11:02; parks at 95%';
+  const doctor = (lines: string[]): string =>
+    ['version=1', 'gate=ci-doctor-gate', ...lines, 'end', ''].join('\\n');
+  const fingerprints = (run: Run): string[] => run.argv.filter((line) => line.includes('backoff.ts fingerprint'));
+
+  const doctorCases: { what: string; text: string; fields: string[]; watched: string | null; held: boolean }[] = [
+    {
+      what: 'its own PR',
+      text: 'Rafa PR #12 to shepherd',
+      fields: ['watch_pr=12', 'held=yes'],
+      watched: '12',
+      held: true,
+    },
+    {
+      what: 'its own unfinished claim',
+      text: "issue #901 carries this loop's unfinished claim — an iteration resumes it under §0's recovery",
+      fields: ['held=yes'],
+      watched: null,
+      held: true,
+    },
+    {
+      what: 'a regression',
+      text: 'regression on main — unit › a test has no open ci-health issue',
+      fields: [],
+      watched: null,
+      held: false,
+    },
+  ];
+
+  for (const { what, text, fields, watched, held } of doctorCases) {
+    // One supervisor run per test, so each stays well inside its timeout on a
+    // loaded host; both runs pin the same expected result.
+    const files = [
+      ['described', doctor(['outcome=work', `case=${text}`, 'fields=yes', ...fields])],
+      ['undescribed', doctor(['outcome=work', `case=${text}`, 'fields=no'])],
+    ] as const;
+    for (const [mode, file] of files) {
+      it(`watches ${watched === null ? 'no PR' : `PR #${watched}`} on ${what}, ${mode}`, () => {
+        const run = runSupervisor(scratchWorktree(), ['1'], { ...GATED, FAKE_GATE_OUTCOME_SEQUENCE: file });
+        expect(run.status).toBe(0);
+        expect(cases(run)).toEqual([text]);
+        const calls = fingerprints(run);
+        if (watched === null) expect(calls).toEqual([]);
+        else expect(calls.some((line) => line.includes(`backoff.ts fingerprint ${watched}`))).toBe(true);
+      });
+
+      it(`${held ? 'spawns' : 'parks'} under a usage drain on ${what}, ${mode}`, () => {
+        const run = runSupervisor(scratchWorktree(), ['1'], { ...FAST, FAKE_USAGE_STOP: DRAIN, FAKE_GATE_OUTCOME_SEQUENCE: file });
+        expect(run.status).toBe(0);
+        expect(events(run)).toContain('usage-drain');
+        if (held) {
+          expect(events(run)).not.toContain('usage-stop');
+          expect(cases(run)).toEqual([text]);
+        } else {
+          expect(events(run)).toContain('usage-stop');
+          // The one session is the one after the window reset, on the line's work.
+          expect(cases(run)).toEqual(['frontier ticket #1']);
+        }
+      });
+    }
+  }
+});
