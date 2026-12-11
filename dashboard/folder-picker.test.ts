@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import type { ExecResult, Invocation } from "./control-adapter";
 import { createOnboarding } from "./onboarding";
 import { createOnboardingAdapter } from "./onboarding-adapter";
-import { handleProjectsRoute, PICK_FOLDER_PATH } from "./onboarding-routes";
 import type { ProjectRegistry } from "./projects";
+import { createHandler } from "./server";
 
 const REGISTRY = { file: "/dev/null", readOnly: false, list: () => [], add: () => ({}), remove: () => false } as unknown as ProjectRegistry;
 
@@ -24,9 +24,10 @@ function host(platform: NodeJS.Platform, result: ExecResult | Error) {
   };
   const adapter = createOnboardingAdapter({ cliDir: "/harness", home: "/home/op", bunPath: "/usr/bin/bun", env: {}, platform, exec });
   const onboarding = createOnboarding({ adapter, registry: REGISTRY });
+  const handler = createHandler({ projects: () => [], shell: "<html></html>", onboarding });
   const pick = async (method = "POST") => {
-    const response = await handleProjectsRoute(new Request(`http://127.0.0.1${PICK_FOLDER_PATH}`, { method }), PICK_FOLDER_PATH, onboarding);
-    return { status: response!.status, body: (await response!.json().catch(() => null)) as Record<string, unknown> | null };
+    const response = await handler(new Request("http://127.0.0.1/api/projects/pick-folder", { method }));
+    return { status: response.status, body: (await response.json().catch(() => null)) as Record<string, unknown> | null };
   };
   return { calls, pick };
 }

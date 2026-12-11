@@ -15,8 +15,8 @@ import type { ExecResult, Invocation } from "./control-adapter";
 import type { ProjectView } from "./contracts";
 import { createOnboarding } from "./onboarding";
 import { createOnboardingAdapter } from "./onboarding-adapter";
-import { handleSetupRoute } from "./onboarding-routes";
 import type { ProjectRegistry } from "./projects";
+import { createHandler, type ProjectScope } from "./server";
 
 const TOKEN = "lin_api_SECRET_do_not_echo";
 const PROJECT: ProjectView = { id: "acme-backoffice", path: "/work/acme-backoffice", addedAt: "2026-10-20T00:00:00Z", source: "local" };
@@ -40,16 +40,18 @@ function connector(answers: { test?: object | string; save?: object | string; re
   };
   const adapter = createOnboardingAdapter({ cliDir: "/harness", bunPath: "/usr/bin/bun", env: {}, exec });
   const onboarding = createOnboarding({ adapter, registry: REGISTRY });
-  const post = async (path: string, body: unknown) => {
-    const response = await handleSetupRoute(
-      new Request(`http://127.0.0.1/api/p/${project.id}${path}`, { method: "POST", body: JSON.stringify(body) }),
-      path,
-      project,
-      onboarding,
+  // The project's runtime reads are never asked here: only its setup rows are sent.
+  const scope: ProjectScope = { project, adapter: { read: async () => Promise.reject(new Error("not read in this test")) } };
+  const handler = createHandler({ projects: () => [scope], shell: "<html></html>", onboarding });
+  // `path` is the row's own (`/api/setup/…`); scoped, it sits under `/api/p/:project` in place of `/api`.
+  const send = async (method: string, path: string, body?: unknown) => {
+    const response = await handler(
+      new Request(`http://127.0.0.1/api/p/${project.id}${path.replace(/^\/api/, "")}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
     );
-    return { status: response!.status, text: await response!.text() };
+    return { status: response.status, allow: response.headers.get("allow"), text: await response.text() };
   };
-  return { calls, post };
+  const post = (path: string, body: unknown) => send("POST", path, body);
+  return { calls, post, send };
 }
 
 describe("the Tracker connector", () => {
@@ -194,20 +196,18 @@ describe("the Tracker connector", () => {
   });
 
   it("answers the remove only on POST", async () => {
-    const { calls } = connector();
-    const adapter = createOnboardingAdapter({ cliDir: "/harness", bunPath: "/usr/bin/bun", env: {}, exec: async () => ({ status: 0, stdout: "", stderr: "" }) });
-    const onboarding = createOnboarding({ adapter, registry: REGISTRY });
-    const response = await handleSetupRoute(new Request("http://127.0.0.1/x", { method: "GET" }), "/api/setup/tracker/remove", PROJECT, onboarding);
-    expect(response!.status).toBe(405);
+    const { calls, send } = connector();
+    const response = await send("GET", "/api/setup/tracker/remove");
+    expect(response.status).toBe(405);
+    expect(response.allow).toBe("POST");
     expect(calls).toEqual([]);
   });
 
   it("answers only POST", async () => {
-    const { calls } = connector();
-    const adapter = createOnboardingAdapter({ cliDir: "/harness", bunPath: "/usr/bin/bun", env: {}, exec: async () => ({ status: 0, stdout: "", stderr: "" }) });
-    const onboarding = createOnboarding({ adapter, registry: REGISTRY });
-    const response = await handleSetupRoute(new Request("http://127.0.0.1/x", { method: "GET" }), "/api/setup/tracker/test", PROJECT, onboarding);
-    expect(response!.status).toBe(405);
+    const { calls, send } = connector();
+    const response = await send("GET", "/api/setup/tracker/test");
+    expect(response.status).toBe(405);
+    expect(response.allow).toBe("POST");
     expect(calls).toEqual([]);
   });
 });

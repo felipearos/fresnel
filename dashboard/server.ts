@@ -24,7 +24,7 @@
  *   - filing one learning as a ticket at `/api/learnings/file` in
  *     `learnings-file-group.ts`, through the harness's `findings.ts file`;
  *   - adding a project (`POST /api/projects`, `GET /api/github/repos`) and
- *     setting one up (`/api/p/:project/setup*`) in `onboarding-routes.ts`,
+ *     setting one up (`/api/p/:project/setup*`) in `onboarding-group.ts`,
  *     which also refuses Start, Restart and Resume work on a project that is
  *     not ready, and answers a failed read on one with `ProjectNotReady`;
  *   - agents under `/api/agents*` in `agents-roster-group.ts`: Add agent (a
@@ -94,7 +94,6 @@ import type { Emit, Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
-import { handleAutomationsRoute } from "./automations-routes";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
@@ -104,7 +103,7 @@ import type { PullDetailAdapter } from "./pull-detail-adapter";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import type { InterruptFactory, LifecycleFactory, LifecycleGroupDeps } from "./lifecycle-group";
 import type { Onboarding } from "./onboarding";
-import { explainUnlessReady, handleProjectsRoute, handleSetupRoute, refuseUnlessReady } from "./onboarding-routes";
+import { explainUnlessReady, refuseUnlessReady } from "./onboarding-group";
 import type { RecordsFactory } from "./records-group";
 import {
   DEFAULT_RETRY_SCHEDULE_MINUTES,
@@ -116,7 +115,7 @@ import {
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
 import { localWorld, type LocalContext } from "./local-world";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
-import { dispatchRoute, FALL_THROUGH, matchRoute, NOT_SERVED, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
+import { dispatchRoute, matchRoute, NOT_SERVED, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -753,6 +752,7 @@ function createProjectHandler({
     ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
     ...(intake === undefined ? {} : { intake }),
     ...(lineup === undefined ? {} : { lineup }),
+    ...(onboarding === undefined || project === undefined ? {} : { onboarding: { onboarding, project } }),
   });
   const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
@@ -858,10 +858,6 @@ function createProjectHandler({
       if (lineup !== undefined && isLineupPath(pathname) && !lineupRowFor(request.method, pathname)) return lineup(request);
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
-      if (onboarding !== undefined && project !== undefined) {
-        const routed = await handleSetupRoute(request, pathname, project, onboarding);
-        if (routed !== null) return routed;
-      }
       if (request.method !== "GET") {
         return getOnly();
       }
@@ -926,6 +922,9 @@ const notFoundPage = (why: string): Response =>
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 
+/** The top-level rows answered before the project registry is read (#352). */
+const HOST_WORLD_ROWS: ReadonlySet<RouteId> = new Set<RouteId>(["GET /api/host-settings", "POST /api/host-settings"]);
+
 export function createHandler({
   projects,
   adapter,
@@ -939,14 +938,17 @@ export function createHandler({
   hostSettingsEnv,
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
-  // The registry's top-level rows, built from the server's own dependencies
-  // alone: no project list reaches this world. The projects' two reads stay
-  // on the chain, for the projects group below (#355), which needs the list:
-  // left NOT_SERVED, this world would answer them 404.
-  const hostWorld: RouteWorld<LocalContext> = {
-    ...localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv }),
-    "GET /api/projects": FALL_THROUGH,
-    "GET /api/projects/health": FALL_THROUGH,
+  // The host's settings need no project, so their world is asked before the
+  // project registry is read. It holds the server's own environment and no
+  // project list, and is asked for those rows alone: every other top-level
+  // row is the world's built below, once the list is read.
+  const hostWorld = localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv });
+  const isHostPath = (pathname: string): boolean => matchRoute(pathname, "global", (entry) => HOST_WORLD_ROWS.has(routeIdOf(entry))) !== null;
+  // The top-level rows' dependencies that are the server's, not any one
+  // project's (#306): adding and listing projects, and the automations.
+  const globalDeps = {
+    ...(shared.onboarding ? { onboarding: { onboarding: shared.onboarding } } : {}),
+    ...(shared.automations ? { automations: { automations: shared.automations } } : {}),
   };
   const scopes =
     projects ??
@@ -1124,18 +1126,18 @@ export function createHandler({
     }
     const url = new URL(request.url);
     const { pathname } = url;
-    // The top-level rows the registry answers here are dispatched before the
-    // project registry is read. That is deliberate, and a property of this
-    // world rather than of statement order: `hostWorld` is built from the
-    // server's own dependencies alone, with no project list, so an unreadable
-    // or malformed projects.json takes down the project-scoped rows only,
-    // never the host settings. A top-level handler that needs the project
-    // list does not belong in this world.
-    try {
-      const routed = await answerFromRegistry(hostWorld, "global", request, pathname, url.searchParams);
-      if (routed !== null) return routed;
-    } catch (error) {
-      return failure(error);
+    // The host's settings are dispatched before the project registry is read.
+    // That is deliberate: `hostWorld` is built from the server's own
+    // dependencies alone, so an unreadable or malformed projects.json takes
+    // down the project-scoped rows only, never the host settings. A top-level
+    // handler that needs the project list does not belong in this world.
+    if (isHostPath(pathname)) {
+      try {
+        const routed = await answerFromRegistry(hostWorld, "global", request, pathname, url.searchParams);
+        if (routed !== null) return routed;
+      } catch (error) {
+        return failure(error);
+      }
     }
     let registered: readonly ProjectScope[];
     try {
@@ -1148,69 +1150,31 @@ export function createHandler({
     for (const [scope, hub] of hubs) if (!registered.includes(scope)) hub.close();
     const find = (id: string) => registered.find((scope) => scope.project.id === id);
 
-    if (agents !== undefined && registry !== undefined) {
-      // The top-level rows the registry decides (#359): today only project removal.
-      // The projects' two reads stay on the chain here, for the projects group
-      // below (#355): left NOT_SERVED, this world would answer them 404.
-      const world: RouteWorld<LocalContext> = {
-        ...localWorld({
-          projectRemoval: {
-            projects: async () => registered.map((scope) => scope.project.id),
-            registry,
-            agents: (id) => agents(find(id)!.project),
-          },
-        }),
-        "GET /api/projects": FALL_THROUGH,
-        "GET /api/projects/health": FALL_THROUGH,
-      };
-      const routed = await answerFromRegistry(world, "global", request, pathname, url.searchParams);
-      if (routed !== null) return routed;
-    }
-    if (shared.onboarding !== undefined) {
-      try {
-        const routed = await handleProjectsRoute(request, pathname, shared.onboarding);
-        if (routed !== null) return routed;
-      } catch (error) {
-        return failure(error);
-      }
-    }
-    if (shared.automations !== undefined) {
-      try {
-        const routed = await handleAutomationsRoute(request, pathname, shared.automations);
-        if (routed !== null) return routed;
-      } catch (error) {
-        return failure(error);
-      }
-    }
-    // The two top-level reads of the registered projects, decided by the
-    // projects group with the global scope (#355): only a row it answers is
-    // matched, so the other global rows (removal, onboarding's add,
-    // automations, the host's settings) stay with the chain above and below.
-    const global = localWorld({
+    // The registry's top-level rows: the projects' two reads (#355), project
+    // removal (#359), adding projects and the automations (#306). One world,
+    // so a path's rows are judged together. A failure in one of their
+    // handlers is the server's.
+    const world = localWorld({
+      ...globalDeps,
       projects: {
         projects: () => registered.map((scope) => scope.project),
         health: () => registered.map((scope) => ({ id: scope.project.id, health: scope.health })),
       },
+      ...(agents === undefined || registry === undefined
+        ? {}
+        : {
+            projectRemoval: {
+              projects: async () => registered.map((scope) => scope.project.id),
+              registry,
+              agents: (id: string) => agents(find(id)!.project),
+            },
+          }),
     });
-    const globalMatch = matchRoute(pathname, "global", (entry) => typeof global[routeIdOf(entry)] === "function");
-    if (globalMatch !== null) {
-      // Both reads are GET-only, as their inline branches were. Answered here,
-      // not by the dispatcher, whose plain-text 405 the JSON writer below
-      // would otherwise quote as a string.
-      if (!globalMatch.rows.some((entry) => entry.method === request.method)) return getOnly();
-      const dispatched = await dispatchRoute(global, {
-        method: request.method,
-        unscopedPath: pathname,
-        scope: "global",
-        search: url.searchParams,
-        context: { request },
-      });
-      if (dispatched.kind === "raw") return dispatched.response;
-      if (dispatched.kind === "answer") {
-        const answered = json(dispatched.body, dispatched.status);
-        for (const [name, value] of Object.entries(dispatched.headers)) answered.headers.set(name, value);
-        return answered;
-      }
+    try {
+      const routed = await answerFromRegistry(world, "global", request, pathname, url.searchParams);
+      if (routed !== null) return routed;
+    } catch (error) {
+      return failure(error);
     }
 
     const api = SCOPED_API_PATH.exec(pathname);

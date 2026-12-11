@@ -7,7 +7,7 @@ import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
 import type { AgentsDeps } from "./agents";
 import { agentsRosterGroup } from "./agents-roster-group";
-import { automationsGroup } from "./automations-group";
+import { automationsGroup, type AutomationsGroupDeps } from "./automations-group";
 import { chatGroup, type ChatGroupDeps } from "./chat-group";
 import { claudeAccountsGroup } from "./claude-accounts-group";
 import { connectorsGroup } from "./connectors-group";
@@ -23,7 +23,7 @@ import { javGroup } from "./jav-group";
 import { learningsFileGroup } from "./learnings-file-group";
 import { lifecycleGroup, type LifecycleGroupDeps } from "./lifecycle-group";
 import { lineupGroup } from "./lineup-group";
-import { onboardingGroup } from "./onboarding-group";
+import { onboardingGroup, type OnboardingGroupDeps } from "./onboarding-group";
 import { outputGroup, type OutputGroupDeps } from "./output-group";
 import { projectSleepGroup } from "./project-sleep-group";
 import { projectsGroup, type ProjectsGroupDeps } from "./projects-group";
@@ -129,10 +129,46 @@ const LINEUP_ROWS: readonly RouteId[] = [
   "POST /api/lineup/save",
   "POST /api/lineup/updates/answer",
 ];
-/** What a world with none of their dependencies decides NOT_SERVED. */
-const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS, ...RECORDS_ROWS, ...PROJECTS_ROWS, ...HOST_ROWS];
-/** A bare world's decision for a row: not served for a group missing its dependency, else on the chain. */
-const bareDecision = (id: RouteId) => (UNSERVED_BARE.includes(id) ? NOT_SERVED : FALL_THROUGH);
+/** A project's setup rows: the onboarding group answers them once it has the onboarding and the project. */
+const SETUP_ROWS: readonly RouteId[] = [
+  "GET /api/setup",
+  "POST /api/setup",
+  "GET /api/setup/defaults",
+  "POST /api/setup/validate",
+  "POST /api/setup/tracker/test",
+  "POST /api/setup/tracker/save",
+  "POST /api/setup/tracker/remove",
+  "POST /api/setup/secrets/test",
+];
+/** The top-level onboarding rows the group answers with the onboarding alone; the project list is the projects group's. */
+const ADD_PROJECT_ROWS: readonly RouteId[] = [
+  "POST /api/projects",
+  "POST /api/projects/pick-folder",
+  "GET /api/github/repos",
+  "GET /api/projects/sources",
+];
+const AUTOMATIONS_ROWS: readonly RouteId[] = [
+  "GET /api/automations",
+  "POST /api/automations",
+  "POST /api/automations/remove",
+  "POST /api/automations/enabled",
+  "POST /api/automations/run",
+];
+/** The rows a group leaves unserved while its dependency is not configured. */
+const UNCONFIGURED_ROWS: readonly RouteId[] = [
+  ...CHAT_ROWS,
+  ...SMALL_ROWS,
+  ...READ_ROWS,
+  ...EVALS_ROWS,
+  ...RECORDS_ROWS,
+  ...PROJECTS_ROWS,
+  ...HOST_ROWS,
+  ...SETUP_ROWS,
+  ...ADD_PROJECT_ROWS,
+  ...AUTOMATIONS_ROWS,
+];
+/** How a world with none of the groups' dependencies decides a row. */
+const bareDecision = (id: RouteId) => (UNCONFIGURED_ROWS.includes(id) ? NOT_SERVED : FALL_THROUGH);
 /** The lifecycle rows, on the chain without a lifecycle factory; Stop now also needs an interrupt factory. */
 const LIFECYCLE_ROWS: readonly RouteId[] = [
   "POST /api/start",
@@ -149,6 +185,10 @@ const pulls: PullDetailAdapter = {
 
 // Never called: the test only asks how each row is decided.
 const chat = {} as ChatGroupDeps;
+
+// Never called: the onboarding and automations rows' handlers are only looked at.
+const onboarding = { onboarding: {}, project: { id: "acme-shop", path: "/work/acme-shop", addedAt: "x", source: "local" } } as OnboardingGroupDeps;
+const automations = { automations: {} } as AutomationsGroupDeps;
 
 // No handler is called here: the fakes only make the control row a handler.
 const control: ControlGroupDeps = {
@@ -234,8 +274,6 @@ const host: Required<Pick<LocalWorldDeps, "hostSettings" | "intake" | "lineup">>
 
 /** The groups that need no dependency; the groups that hold handlers are functions of their deps. */
 const GROUPS: Record<string, object> = {
-  onboardingGroup,
-  automationsGroup,
   remoteOnlyGroup,
 };
 
@@ -247,7 +285,7 @@ describe("the local world", () => {
     }
   });
 
-  it("bare, the chat's, the seven small features', the reads', the host settings' and the intake rows are not served, and every other row falls through", () => {
+  it("bare, the chat's, the seven small features', the reads', the host settings', the intake, onboarding's and the automations' rows are not served, and every other row falls through", () => {
     const bare = localWorld({});
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
@@ -269,6 +307,33 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (HOST_ROWS.includes(id) || LINEUP_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(bareDecision(id));
+    }
+  });
+
+  it("makes the onboarding rows handlers once the onboarding is given, the setup rows only with a project, and leaves the project list to the projects group", () => {
+    const top = localWorld({ onboarding: { onboarding: onboarding.onboarding } });
+    const scoped = localWorld({ onboarding });
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (ADD_PROJECT_ROWS.includes(id)) {
+        expect(typeof top[id], id).toBe("function");
+        expect(typeof scoped[id], id).toBe("function");
+      } else if (SETUP_ROWS.includes(id)) {
+        expect(top[id], id).toBe(NOT_SERVED);
+        expect(typeof scoped[id], id).toBe("function");
+      } else {
+        expect(top[id], id).toBe(bareDecision(id));
+        expect(scoped[id], id).toBe(bareDecision(id));
+      }
+    }
+  });
+
+  it("makes the automations rows handlers once the adapter is given, and nothing else", () => {
+    const served = localWorld({ automations });
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (AUTOMATIONS_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe(bareDecision(id));
     }
   });
@@ -348,18 +413,18 @@ describe("the local world", () => {
     }
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads', the evals', the records', the projects', the host settings' and the intake rows)", () => {
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads', the evals', the records', the projects', the host settings', the intake, onboarding's and the automations')", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
-        if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || UNSERVED_BARE.includes(id), id).toBe(true);
+        if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || UNCONFIGURED_ROWS.includes(id), id).toBe(true);
       }
     }
     // With every dependency given, only remote-only rows are not served. The
     // intake metrics and session rows are remote-only by kind yet handlers
     // here (the bridge collects the metrics from the local server), so the
     // check runs one way: every NOT_SERVED row is remote-only.
-    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals, records, projects, ...host }))) {
+    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals, records, projects, onboarding, automations, ...host }))) {
       if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
     }
   });
@@ -391,6 +456,8 @@ describe("the local world", () => {
       ...Object.keys(hostSettingsGroup(host.hostSettings)),
       ...Object.keys(intakeGroup(host.intake)),
       ...Object.keys(lineupGroup(host.lineup)),
+      ...Object.keys(onboardingGroup(onboarding)),
+      ...Object.keys(automationsGroup(automations)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());
