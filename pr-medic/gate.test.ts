@@ -754,6 +754,68 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
     expect(readStore(dryDeps.storePath).medicAdoptions).toBeUndefined();
   });
 
+  describe("a restarted medic resuming its adoption (#289)", () => {
+    const held = (): OperatorPr => loopPr({ labels: [{ name: "medi-wip" }] });
+
+    /** The lease on #12 as `loop`'s run `run` left it, expiring `expiresInMs` from T0. */
+    function leaseOn12(path: string, run: string, loop: string, expiresInMs: number): void {
+      const store: LeaseStore = { version: 1, leases: {} };
+      claimLease(store, { issue: 12, run, loop, pid: 7, host: "elsewhere", worktree: `/tmp/${loop}`, branch: "rafa/12-x", nowMs: T0 - 600_000 });
+      store.leases["12"]!.expiresAt = new Date(T0 + expiresInMs).toISOString();
+      writeLeaseStore(path, store);
+    }
+
+    it("holds the adopted ticket's lease again when a restarted medic resumes its adoption", async () => {
+      const github = hub([held()]);
+      const { deps, leasePath, leases } = adopting(github.gh);
+      leaseOn12(leasePath, "run-medi-before", "medi", -60_000);
+      expect((await poll(deps, noCache())).verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
+      expect(leases().leases["12"]).toMatchObject({ run: "run-medi", loop: "medi", pid: SUPERVISOR, branch: "rafa/12-x" });
+      expect(github.labels(3001)).toEqual(["medi-wip"]);
+    });
+
+    it("takes over its previous run's lease that has not lapsed yet, as a restart within the lease term leaves it", async () => {
+      const github = hub([held()]);
+      const { deps, leasePath, leases } = adopting(github.gh);
+      deps.adoption = { ...deps.adoption!, pidAlive: () => false };
+      leaseOn12(leasePath, "run-medi-before", "medi", 60_000);
+      expect((await poll(deps, noCache())).verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
+      expect(leases().leases["12"]).toMatchObject({ run: "run-medi", loop: "medi", pid: SUPERVISOR });
+    });
+
+    it("does not resume while another loop's live lease holds the ticket, and leaves that lease alone", async () => {
+      const github = hub([held()]);
+      const { deps, leasePath, leases } = adopting(github.gh);
+      deps.adoption = { ...deps.adoption!, pidAlive: () => true };
+      leaseOn12(leasePath, "run-rafa", "rafa", 60_000);
+      const before = leases().leases["12"];
+      const { verdict } = await poll(deps, noCache());
+      expect(verdict.work).toBe(false);
+      expect(verdict.why).toContain("#12 is held by rafa");
+      expect(verdict.why).toContain("not resumed");
+      expect(leases().leases["12"]).toEqual(before);
+    });
+
+    it("resumes as before when the lease store's lock is busy", async () => {
+      const github = hub([held()]);
+      const { deps, leasePath, leases } = adopting(github.gh);
+      leaseOn12(leasePath, "run-medi-before", "medi", -60_000);
+      const lock = join(dirname(leasePath), "next-tasks-claim.lock");
+      writeFileSync(lock, "");
+      expect((await poll(deps, noCache())).verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
+      expect(leases().leases["12"]).toMatchObject({ run: "run-medi-before" });
+      rmSync(lock);
+    });
+
+    it("dry-run resumes and takes no lease", async () => {
+      const github = hub([held()]);
+      const { deps, leasePath, leases } = adopting(github.gh, { dryRun: true });
+      leaseOn12(leasePath, "run-medi-before", "medi", -60_000);
+      expect((await poll(deps, noCache())).verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
+      expect(leases().leases["12"]).toMatchObject({ run: "run-medi-before" });
+    });
+  });
+
   it("resumes the adopted PR on the next poll at the same head, with no second comment", async () => {
     const leases = scratch();
     const store = scratch();

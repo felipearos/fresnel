@@ -19,6 +19,7 @@ import {
   readLeaseStore,
   releaseLease,
   withLeaseStoreLock,
+  withLeaseStoreLockWaiting,
   writeLeaseStore,
 } from "../claims/claim-lease";
 import { formatDuration } from "../frontier/frontier-gate";
@@ -105,7 +106,12 @@ export interface AdoptIdentity {
   pid: number;
 }
 
-export type AdoptResult = { ok: true } | { ok: false; why: string };
+/**
+ * `heldBy` names the loop whose live lease on the ticket refused the take: a
+ * resumed adoption yields to another loop's. Every other refusal is the
+ * store's, and a resume carries on without the lease (#289).
+ */
+export type AdoptResult = { ok: true } | { ok: false; why: string; heldBy?: string };
 
 export interface AdoptInput {
   issue: number;
@@ -114,6 +120,13 @@ export interface AdoptInput {
   branch: string | null;
   nowMs: number;
   pidAlive?: (pid: number) => boolean;
+  /**
+   * A resume after a restart (#289): a lease this loop's previous run left on
+   * the ticket is the medic's own, so it is taken over whether or not it has
+   * lapsed — the same succession `frontier/next-tasks.ts` gives a restarted
+   * supervisor (#275).
+   */
+  resume?: boolean;
 }
 
 /**
@@ -121,29 +134,43 @@ export interface AdoptInput {
  * back, and every other loop see it held. Never throws.
  */
 export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
-  const { issue, identity, worktree, branch, nowMs, pidAlive } = input;
+  const { issue, identity, worktree, branch, nowMs, pidAlive, resume } = input;
   try {
-    const result = withLeaseStoreLock(path, (): AdoptResult => {
+    // A resume has no later try before its iteration starts, and every loop's
+    // claim and heartbeat share this lock: one busy try would run the whole
+    // iteration with no lease. Bounded (~2s), so a stale lock costs a wait.
+    const critical = (): AdoptResult => {
       const store = readLeaseStore(path);
-      // The supervisor's heartbeat renews only the run's newest lease, so a
-      // second adoption would let the first one expire under the medic.
-      const current = currentLeaseOf(store, identity);
-      if (current !== null && current.issue !== issue) {
-        return { ok: false, why: `${identity.loop} already holds the adopted lease on #${current.issue}` };
+      // A restart comes back within seconds, inside the old run's lease term:
+      // left in place, that lease would refuse the take and lapse mid-iteration
+      // with no lease of this run's to replace it. Marking it lapsed in the copy
+      // we write lets `claimLease` replace it and keep its history.
+      const previous = store.leases[String(issue)];
+      if (resume === true && previous !== undefined && previous.loop === identity.loop && previous.run !== identity.run) {
+        store.leases[String(issue)] = { ...previous, pid: null, expiresAt: new Date(0).toISOString() };
       }
       const existing = store.leases[String(issue)];
       const own = existing !== undefined && existing.run === identity.run && existing.loop === identity.loop;
       const clock = { nowMs, ...(pidAlive ? { pidAlive } : {}) };
       if (existing && !own && leaseBlocksClaim(existing, clock)) {
-        return { ok: false, why: `#${issue} is held by ${existing.loop} (${leaseStatus(existing, clock)})` };
+        return { ok: false, why: `#${issue} is held by ${existing.loop} (${leaseStatus(existing, clock)})`, heldBy: existing.loop };
+      }
+      // The supervisor's heartbeat renews only the run's newest lease, so a
+      // second adoption would let the first one expire under the medic. Asked
+      // after the ticket's own lease, so another loop's is always named
+      // (`heldBy`) and a resume yields to it.
+      const current = currentLeaseOf(store, identity);
+      if (current !== null && current.issue !== issue) {
+        return { ok: false, why: `${identity.loop} already holds the adopted lease on #${current.issue}` };
       }
       const claimed = claimLease(store, { issue, run: identity.run, loop: identity.loop, pid: identity.pid, worktree, branch, nowMs });
       if (claimed.outcome === "held") {
-        return { ok: false, why: `#${issue} is held by ${claimed.lease.loop} (${claimed.status})` };
+        return { ok: false, why: `#${issue} is held by ${claimed.lease.loop} (${claimed.status})`, heldBy: claimed.lease.loop };
       }
       writeLeaseStore(path, store);
       return { ok: true };
-    });
+    };
+    const result = resume === true ? withLeaseStoreLockWaiting(path, critical, { attempts: 10, waitMs: 200 }) : withLeaseStoreLock(path, critical);
     return result ?? { ok: false, why: "the lease store is locked" };
   } catch (error) {
     return { ok: false, why: `the lease store could not be used: ${(error as Error).message}` };
