@@ -111,7 +111,7 @@ const ALLOWED: Record<string, string[]> = {
   "output-group.ts": ["./contracts", "./iteration-output", "./local-world", "./route-table"],
   "stream-group.ts": ["./local-world", "./route-table"],
   "usage-group.ts": ["./contracts", "./local-world", "./route-table"],
-  "evals-group.ts": ["./command-requests", "./evals-adapter", "./route-table"],
+  "evals-group.ts": ["./command-requests", "./evals-adapter", "./local-world", "./route-table"],
   "host-settings-group.ts": ["./route-table"],
   "intake-group.ts": ["./route-table"],
   "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],
@@ -199,7 +199,6 @@ const ALLOWED: Record<string, string[]> = {
     "./control-group",
     "./doctor-group",
     "./evals-adapter",
-    "./evals-routes",
     "./gate-run",
     "./health",
     "./host-settings-routes",
@@ -381,7 +380,6 @@ const ALLOWED: Record<string, string[]> = {
   // which publishes through the journal lock; its group validates a slug.
   "learnings-file-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "evals-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "evals-routes.ts": ["./command-requests", "./contracts", "./evals-adapter"],
   // Stop now: the sequence over an injected adapter, and the one module that
   // may signal a process. Neither reaches a ralph module by import.
   "interrupt.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter", "./interrupt-adapter"],

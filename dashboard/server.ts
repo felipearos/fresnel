@@ -96,7 +96,6 @@ import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import type { ConnectorsAdapter } from "./connectors-adapter";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
 import type { EvalsAdapter } from "./evals-adapter";
-import { handleEvalsRoute } from "./evals-routes";
 import type { IntakeAdapter } from "./intake-adapter";
 import { handleIntakeRoute } from "./intake-routes";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
@@ -839,10 +838,6 @@ function createProjectHandler({
       if (registered !== null) return registered;
       if (intake !== undefined) {
         const routed = await handleIntakeRoute(request, pathname, intake);
-        if (routed !== null) return routed;
-      }
-      if (evals !== undefined) {
-        const routed = await handleEvalsRoute(request, pathname, evals);
         if (routed !== null) return routed;
       }
       if (onboarding !== undefined && project !== undefined) {
