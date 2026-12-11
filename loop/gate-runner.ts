@@ -12,9 +12,9 @@
  * the lines `ralph.sh` matches, character for character, and, given
  * `RALPH_GATE_OUTCOME_FILE`, writes the same outcome as fields (#316).
  *
- * The wait's helpers live here too. Gates not yet moved onto the runner still
- * reach them through `frontier/frontier-gate.ts`, which re-exports them under
- * their old names. This file must not import from `frontier/`: that would be
+ * The wait's helpers live here too. The coder's gate (`frontier/frontier-gate.ts`)
+ * runs on the runner and still re-exports them under their old names, which
+ * is how the gates not yet moved reach them. This file must not import from `frontier/`: that would be
  * a cycle.
  */
 
@@ -315,8 +315,9 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const firstLine = (text: string): string => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
 
 /**
- * The waiting line a blocking wait prints after each idle poll. Exported so a
- * gate not yet on the runner (the coder's) prints the same characters.
+ * The waiting line a blocking wait prints after each idle poll. Exported so
+ * the coder's gate's `waitingLine`, which its suite pins, spells it through
+ * the runner rather than a copy of its own.
  */
 export function runnerWaitingLine(name: string, reason: string, state: { poll: number; waitingSince: Date; now: Date; waitSeconds: number }): string {
   const idle = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
