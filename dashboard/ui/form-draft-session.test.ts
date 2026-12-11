@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EMPTY_ANSWER, type CommandError, type Result } from "./command-model";
-import { createFormDraftSession, settleAnswer, type FormFields } from "./form-draft-session";
+import { createFormDraftSession, settleAnswer, settleCommand, type FormFields } from "./form-draft-session";
 import type { SaveNotice } from "./rules-save-model";
 
 interface Form {
@@ -715,5 +715,30 @@ describe("what save() resolves to", () => {
     expect(await busy.session.save()).toBe(false);
     busy.answer(COMMITTED);
     expect(await first).toBe(true);
+  });
+});
+
+describe("settleCommand", () => {
+  it("settles a cancelled send to nothing to show", () => {
+    const aborted: CommandError = { kind: "Aborted", message: "the request was cancelled", status: null };
+    expect(settleCommand<string>({ ok: false, error: aborted })).toEqual({ kind: "cancelled" });
+  });
+
+  it("keeps the error object of any other refusal", () => {
+    const error: CommandError = { kind: "Conflict", message: "already connected", status: 409 };
+    const settled = settleCommand<string>({ ok: false, error });
+    expect(settled).toEqual({ kind: "refused", error });
+    expect(settled.kind === "refused" && settled.error).toBe(error);
+  });
+
+  it("refuses a 2xx with no value as an empty answer", () => {
+    expect(settleCommand<string>({ ok: true, value: null })).toEqual({ kind: "refused", error: EMPTY_ANSWER });
+  });
+
+  it("passes an answer's value through", () => {
+    const value = { url: "https://example.org/pr/1" };
+    const settled = settleCommand({ ok: true, value });
+    expect(settled).toEqual({ kind: "answered", value });
+    expect(settled.kind === "answered" && settled.value).toBe(value);
   });
 });

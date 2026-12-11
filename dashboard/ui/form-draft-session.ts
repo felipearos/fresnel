@@ -106,7 +106,29 @@ export interface FormDraftSession<View, Form, Body, Answer> {
   dismiss(): void;
 }
 
-/** The one settle step, exported so it is tested directly. */
+/** What one command's answer settles to, before a form reads it. */
+export type Settled<T> =
+  | { kind: "cancelled" }
+  | { kind: "refused"; error: CommandError }
+  | { kind: "answered"; value: T };
+
+/**
+ * The settle every one-off command shares (#335), so each connector form reads
+ * a cancel, a refusal and an empty answer the same way instead of by hand. A
+ * cancelled send is the operator's own doing: nothing to show. A 2xx with no
+ * value is a failure, never read as a command that happened.
+ */
+export function settleCommand<T>(result: Result<T | null, CommandError>): Settled<T> {
+  if (!result.ok) return result.error.kind === "Aborted" ? { kind: "cancelled" } : { kind: "refused", error: result.error };
+  if (result.value === null) return { kind: "refused", error: EMPTY_ANSWER };
+  return { kind: "answered", value: result.value };
+}
+
+/**
+ * The one settle step of a form's send, exported so it is tested directly.
+ * Built on `settleCommand`, so a form's save and a one-off command agree on
+ * what a cancel, a refusal and an empty answer are.
+ */
 export function settleAnswer<Answer>(
   result: Result<unknown, CommandError>,
   verb: string,
@@ -114,13 +136,11 @@ export function settleAnswer<Answer>(
   settle: (a: Answer) => { landed: boolean; notice: SaveNotice },
   at: number,
 ): { outcome: Outcome | null; landed: boolean } {
-  if (!result.ok) {
-    // A cancelled send is the operator's own doing: nothing to show.
-    if (result.error.kind === "Aborted") return { outcome: null, landed: false };
-    return { outcome: { kind: "refused", verb, error: result.error, at }, landed: false };
-  }
+  const command = settleCommand(result);
+  if (command.kind === "cancelled") return { outcome: null, landed: false };
+  if (command.kind === "refused") return { outcome: { kind: "refused", verb, error: command.error, at }, landed: false };
   // A 2xx the form cannot read is a failure, never read as a save that happened.
-  const read = result.value === null ? null : answer(result.value);
+  const read = answer(command.value);
   if (read === null) return { outcome: { kind: "refused", verb, error: EMPTY_ANSWER, at }, landed: false };
   // A settle that cannot read the answer (a field its notice needs is missing) is the same failure, never a throw that leaves the form busy.
   let settled: { landed: boolean; notice: SaveNotice };

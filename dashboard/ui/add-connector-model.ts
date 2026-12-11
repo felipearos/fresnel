@@ -382,6 +382,14 @@ export function setupNotice(result: RulesSaveResult, name: ReporterName = "Sentr
   }
 }
 
+/**
+ * A setup PR that was not opened after an earlier step: `stored` says whether
+ * the token already went onto this host, so the operator knows what is left.
+ */
+export function setupNotOpened(why: string, stored: boolean): SaveNotice {
+  return { tone: "bad", text: stored ? `Token stored on this host, but the setup PR was not opened: ${why}` : `The setup PR was not opened: ${why}` };
+}
+
 /** A switch-off that went through: the PR opened, or the commit made. */
 export type SwitchedOff = Extract<RulesSaveResult, { outcome: "proposed" | "committed" }>;
 
