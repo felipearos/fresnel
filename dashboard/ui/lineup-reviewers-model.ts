@@ -168,3 +168,32 @@ export function updateReviewer(entries: readonly ReviewerEntry[], index: number,
     return ordered(next);
   });
 }
+
+/**
+ * Whether a resolver problem is about a `reviewers` panel rather than a stage
+ * row: `models.ts --validate` names the key (`'reviewers'`, `'reviewers'[1].name`)
+ * in every problem it finds in one, so the editor shows it beside the panel.
+ */
+export const isReviewersProblem = (problem: string): boolean => problem.includes("'reviewers");
+
+/**
+ * How many blocks' panels the draft changed from the file: one per block,
+ * whatever the edit, so the save bar counts a panel edit as one change the
+ * way it counts a stage cell. A block that is not an object reads as no panel.
+ */
+export function changedPanels(draft: JsonObject, base: JsonObject): number {
+  const panel = (config: JsonObject, key: string): string => {
+    const block = config[key];
+    return JSON.stringify(isObject(block) ? reviewersOf(block) : null);
+  };
+  const keys = new Set([...Object.keys(draft), ...Object.keys(base)]);
+  return [...keys].filter((key) => panel(draft, key) !== panel(base, key)).length;
+}
+
+/**
+ * A fallback list as typed: comma- or line-separated ids, trimmed, empties
+ * dropped. Not cut to `MAX_REVIEWER_FALLBACK`: a longer list is the
+ * validator's to refuse, in words, rather than this parser's to lose.
+ */
+export const parseFallback = (text: string): string[] =>
+  text.split(/[,\n]/).map((id) => id.trim()).filter((id) => id !== "");

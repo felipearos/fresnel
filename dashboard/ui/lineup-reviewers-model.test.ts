@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { JsonObject } from "../../lineup/contracts";
 import {
   addReviewer,
+  changedPanels,
+  isReviewersProblem,
   moveReviewer,
+  parseFallback,
   removeReviewer,
   reviewersOf,
   updateReviewer,
@@ -151,5 +154,38 @@ describe("editing the list", () => {
       runner: "codex",
       fallback: ["a", "b"],
     });
+  });
+});
+
+describe("isReviewersProblem", () => {
+  it("tells a panel's problems from a stage's", () => {
+    expect(isReviewersProblem("models.json 'acme.night' 'reviewers'[1].name repeats 'claude'; each reviewer signs its comments with its own name.")).toBe(true);
+    expect(isReviewersProblem("models.json 'default' 'reviewers' must be a non-empty array of { name, runner, model } entries.")).toBe(true);
+    expect(isReviewersProblem("models.json 'acme.night' 'executor'.model must be a non-empty string.")).toBe(false);
+  });
+});
+
+describe("changedPanels", () => {
+  it("counts one change per block whose panel differs, and none for a stage edit", () => {
+    const base = draft();
+    expect(changedPanels(draft(), base)).toBe(0);
+    const stageOnly = { ...draft(), default: { ...stages(), executor: { runner: "claude", model: "opus" }, reviewers: [claude, go] } };
+    expect(changedPanels(stageOnly, base)).toBe(0);
+    expect(changedPanels(withReviewers(draft(), "default", [claude]), base)).toBe(1);
+    expect(changedPanels(withReviewers(draft(), "default", null), base)).toBe(1);
+    const both = withReviewers(withReviewers(draft(), "default", [go]), "night", [claude], ["orchestrator"]);
+    expect(changedPanels(both, base)).toBe(2);
+  });
+
+  it("does not count a loop block that copies the default with no panel of its own", () => {
+    const base = draft();
+    expect(changedPanels({ ...draft(), night: stages() }, base)).toBe(0);
+  });
+});
+
+describe("parseFallback", () => {
+  it("reads comma- or line-separated ids, trimmed, empties dropped, none cut", () => {
+    expect(parseFallback(" a, b\nc ,, ")).toEqual(["a", "b", "c"]);
+    expect(parseFallback("")).toEqual([]);
   });
 });

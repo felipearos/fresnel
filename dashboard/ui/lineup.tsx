@@ -56,6 +56,8 @@ import { noticeText, type CommandError } from "./command-model";
 import { useLineup, useLineupCatalog, useTimeFormat } from "./use-reads";
 import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
 import { LineupLoading } from "./split-loading";
+import { ReviewersSection } from "./lineup-reviewers";
+import { changedPanels, isReviewersProblem, withReviewers, type ReviewerEntry } from "./lineup-reviewers-model";
 
 /* ------------------------------------------------------------ config edits */
 
@@ -490,9 +492,12 @@ export function LineupEditor({
     }, 0);
   }, [read, draft, preview, loop]);
 
+  // A reviewers panel edited is one change per block, alongside the cells.
+  const changedReviewers = useMemo(() => (read && draft ? changedPanels(draft, read.config) : 0), [read, draft]);
+
   // A dirty draft with no changed cell is one that only dropped this loop's
   // own block ("Go back to shared"); it is still one change to save.
-  const changeCount = Math.max(1, changedCells);
+  const changeCount = Math.max(1, changedCells + changedReviewers);
 
   // The orchestrator reads the lineup only when the loop starts, so a change
   // to it is the one a save cannot apply on its own.
@@ -527,11 +532,21 @@ export function LineupEditor({
     // Putting every cell back leaves the block the first edit copied in; drop
     // it, so a fully reverted lineup is the file again and there is nothing to save.
     const live = (preview?.resolved ?? read.resolved).stages;
-    const unchanged = read.schema.stages.every((name) => {
+    // A reviewers panel edited alongside is a change too, and must survive.
+    const unchanged = changedPanels(next, read.config) === 0 && read.schema.stages.every((name) => {
       const saved = stageValues(read.config, loop, name, read.resolved.stages[name], read.schema);
       return changedCount(stageChanges(next, saved, loop, name, live[name], read.schema)) === 0;
     });
     setDraft(unchanged ? clone(read.config) : next);
+  };
+
+  /** Set or remove (`null`) one block's `reviewers` panel. */
+  const changeReviewers = (blockKey: string, entries: ReviewerEntry[] | null) => {
+    if (!read || !draft) return;
+    setSave({ kind: "idle" });
+    setDiscardArmed(false);
+    const next = withReviewers(draft, blockKey, entries, read.schema.stages);
+    setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
   };
 
   /** Drop this loop's own block, so it runs the project's shared lineup again once saved. */
@@ -596,16 +611,19 @@ export function LineupEditor({
   const issues: LineupIssue[] = dirty ? (preview?.issues ?? []) : [];
   const valid = preview ? preview.valid : true;
   const placed = issues.filter((issue) => issue.stage !== null && schema.stages.includes(issue.stage));
-  const unplaced = issues.filter((issue) => !placed.includes(issue));
+  // A panel's problems are shown in the Reviewers section, not under the table.
+  const reviewerIssues = issues.filter((issue) => !placed.includes(issue) && isReviewersProblem(issue.problem));
+  const unplaced = issues.filter((issue) => !placed.includes(issue) && !reviewerIssues.includes(issue));
   const firstProblemStage = placed[0]?.stage ?? null;
   const originals = Object.fromEntries(
     schema.stages.map((stage) => [stage, stageValues(read.config, loop, stage, read.resolved.stages[stage], schema)]),
   );
   const groups = stageGroups(schema.stages);
   const problemCount = issues.length;
-  const changesLabel = changedCells === 0
+  const changedTotal = changedCells + changedReviewers;
+  const changesLabel = changedTotal === 0
     ? isObject(read.config[loop]) && !ownBlock ? "Unsaved: back to the shared lineup" : "Unsaved changes"
-    : changedCells === 1 ? "1 unsaved change" : `${changedCells} unsaved changes`;
+    : changedTotal === 1 ? "1 unsaved change" : `${changedTotal} unsaved changes`;
   const hasOrchestrator = schema.stages.includes("orchestrator");
   const scrollToStage = (stage: string) => {
     const row = document.getElementById(rowId(stage));
@@ -718,6 +736,22 @@ export function LineupEditor({
             </div>
           ))}
         </div>
+
+        <ReviewersSection
+          blocks={[
+            ...(loop === "default" ? [] : [{ key: loop, title: "This loop", inherits: "it inherits the default's panel" }]),
+            { key: "default", title: "Default", inherits: "the built-in panel runs" },
+          ]}
+          draft={draft}
+          schema={schema}
+          efforts={(runner) => {
+            if (!takesEffort(schema, "review.correctness", runner)) return [];
+            const known = catalog?.runners[runner]?.efforts;
+            return known && known.length > 0 ? known : FALLBACK_EFFORTS;
+          }}
+          problems={reviewerIssues.map((issue) => issue.message)}
+          onChange={changeReviewers}
+        />
 
         {unplaced.length > 0 && (
           <BadPanel title="This lineup can't be saved yet">
