@@ -344,6 +344,33 @@ describe("decide's errors", () => {
     expect(ran.code).toBe(0);
     expect(ran.stdout).toContain(`PR #${PR} +1h → pending`);
   });
+
+  it("exits 4 on an invalid acceptance file, for the session to fix and run again", async () => {
+    const path = await watchStore();
+    await hand(path, 1);
+    const file = join(tempDir("ralph-verifier-acceptance-"), "acceptance.json");
+    writeFileSync(file, JSON.stringify([{ criterion: "logs in", result: "maybe" }]));
+    const ran = await decide(path, 1, ["--acceptance", file]);
+    expect(ran.code).toBe(4);
+    expect(ran.stderr).toContain("'result'");
+    expect(watchOf(path).checkIns[0]!.result!.decision).toBeNull();
+  });
+
+  it("files a failed criterion as a ticket, observed only", async () => {
+    const path = await watchStore();
+    await hand(path, 1);
+    const file = join(tempDir("ralph-verifier-acceptance-"), "acceptance.json");
+    writeFileSync(file, JSON.stringify([{ criterion: "logs in", result: "failed", detail: "500 on submit", evidence: "HTTP 500" }]));
+    const ran = await decide(path, 1, ["--acceptance", file]);
+    expect(ran.code).toBe(0);
+    expect(watchOf(path).verdict).toMatchObject({ verdict: "ticket", act: false });
+  });
+
+  it("exits 2 with no verifier rules", async () => {
+    const path = await watchStore();
+    await hand(path, 1);
+    expect((await decide(path, 1, [], { rules: null })).code).toBe(2);
+  });
 });
 
 describe("where the case comes from (#318)", () => {
@@ -413,33 +440,6 @@ describe("where the case comes from (#318)", () => {
     expect(targetOf(null, intake("12x", "6"))).toEqual({ text: "" });
     expect(targetOf("fix it", intake(String(PR), "6"))).toEqual({ text: "fix it" });
     expect(targetOf(null, { RALPH_INTAKE_CASE: " nope " })).toEqual({ text: "nope" });
-  });
-
-  it("exits 4 on an invalid acceptance file, for the session to fix and run again", async () => {
-    const path = await watchStore();
-    await hand(path, 1);
-    const file = join(tempDir("ralph-verifier-acceptance-"), "acceptance.json");
-    writeFileSync(file, JSON.stringify([{ criterion: "logs in", result: "maybe" }]));
-    const ran = await decide(path, 1, ["--acceptance", file]);
-    expect(ran.code).toBe(4);
-    expect(ran.stderr).toContain("'result'");
-    expect(watchOf(path).checkIns[0]!.result!.decision).toBeNull();
-  });
-
-  it("files a failed criterion as a ticket, observed only", async () => {
-    const path = await watchStore();
-    await hand(path, 1);
-    const file = join(tempDir("ralph-verifier-acceptance-"), "acceptance.json");
-    writeFileSync(file, JSON.stringify([{ criterion: "logs in", result: "failed", detail: "500 on submit", evidence: "HTTP 500" }]));
-    const ran = await decide(path, 1, ["--acceptance", file]);
-    expect(ran.code).toBe(0);
-    expect(watchOf(path).verdict).toMatchObject({ verdict: "ticket", act: false });
-  });
-
-  it("exits 2 with no verifier rules", async () => {
-    const path = await watchStore();
-    await hand(path, 1);
-    expect((await decide(path, 1, [], { rules: null })).code).toBe(2);
   });
 });
 
