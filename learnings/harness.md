@@ -5,12 +5,6 @@ how learnings are split.
 
 ## Open: fix these
 
-### The Qodo merge gate can't be met: Qodo is paused and its tool is missing (2026-12-11)
-<!-- learning: qodo-gate-unmeetable -->
-- **Seen:** On PR #408 (2026-12-11) and PR #406, Qodo's only comment was the trial-ended/billing notice, and `bun $RALPH_HOME/review/qodo-review.ts` failed with "Module not found".
-- **Workaround:** When Qodo's comment is the billing notice, merge on green required checks + the three-axis local review + `review-threads.ts` exit 0. Say in the merge comment and the journal that the Qodo gate was not met because Qodo is paused.
-- **Fix:** https://github.com/felipearos/fresnel/issues/428
-
 ### A loop keeps waiting on an old required check until it restarts (2026-12-11)
 <!-- learning: stale-required-checks-until-restart -->
 - **Seen:** rita, PR #361, 2026-12-11. RALPH_REQUIRED_CHECKS was `test`, but the base's .ralph/config.json requires `buildkite/software-factory`. The CI wait timed out and then reported missing-check.
@@ -98,6 +92,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -131,6 +127,7 @@ how learnings are split.
 | delegate.sh exits 4 for every slice: Codex usage limit | #141 |
 | A CI wait times out on a check that will never report | #149 |
 | A host lease times out while CI never drains the shared host | #221 |
+| The Qodo merge gate can't be met: Qodo is paused and its tool is missing | #343 |
 
 ## Operator notes
 
