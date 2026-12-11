@@ -643,6 +643,7 @@ function createProjectHandler({
         };
   const world = localWorld({
     pullDetail: pulls,
+    evals,
     ...(chats === undefined
       ? {}
       : {

@@ -192,6 +192,26 @@ describe("dispatchRoute", () => {
     expect(bare).toEqual({ kind: "answer", status: 400, headers: {}, body: { error: "invalid" } });
     expect(Object.keys((bare as { body: object }).body)).toEqual(["error"]);
   });
+
+  it("answers a refusal with a message as `{ error, message }`, and one without as `{ error }` only", async () => {
+    const world: RouteWorld<{ who: string }> = {
+      ...worldOf(NOT_SERVED),
+      "GET /api/evals/patch": () => ({ status: 404, error: "NoPatch", message: "no such trial" }),
+      "GET /api/evals/set/case": () => ({ status: 400, error: "ControlRequestError" }),
+    };
+    expect(await dispatchRoute(world, request("GET", "/api/evals/patch"))).toEqual({
+      kind: "answer",
+      status: 404,
+      headers: {},
+      body: { error: "NoPatch", message: "no such trial" },
+    });
+    expect(await dispatchRoute(world, request("GET", "/api/evals/set/case"))).toEqual({
+      kind: "answer",
+      status: 400,
+      headers: {},
+      body: { error: "ControlRequestError" },
+    });
+  });
 });
 
 describe("RouteWorld at compile time", () => {

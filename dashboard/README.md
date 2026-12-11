@@ -3504,15 +3504,19 @@ dashboard's contracts, parser leaf and overview projection it may reach.
 The local server is one world of that registry (#350). `local-world.ts`
 builds its `RouteWorld` from feature groups, one module per feature beside
 that feature's adapter or route module (`pull-detail-group.ts`,
-`jav-group.ts`, `server-group.ts` for the one row `server.ts` still answers
+`evals-group.ts`, `jav-group.ts`, `server-group.ts` for the one row `server.ts` still answers
 itself, `remote-only-group.ts`, …), so each later migration edits its own file. A
 group gives each of its rows one decision: a handler, `NOT_SERVED` (on rows
 the hosted function alone serves, and on a group's rows whose own dependency
 is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
-Every row is still on the chain except the PR tab's two reads, the control
-command (`control-group.ts`, #356), the lifecycle rows (`lifecycle-group.ts`,
-#357), seven small per-project features (#351),
-the project's reads (#354) and the chat's eight rows. The seven are each a
+Every row is still on the chain except the PR tab's two reads, the Evals
+tab's eight reads, the control command (`control-group.ts`, #356), the
+lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
+the project's reads (#354) and the chat's eight rows. The evals feature group, `evals-group.ts` (#368),
+answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
+`/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
+`/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, while
+`evals-routes.ts` answers the tab's writes. The seven are each a
 function of their one adapter: `ticket-detail-group.ts` (the ticket tab's
 read), `jav-group.ts` (the routing's read and save), `project-sleep-group.ts`
 (the project's sleep, read and set), `claude-accounts-group.ts` (the host's
@@ -3555,11 +3559,12 @@ missing decides one of two ways: the chat group (no `chats` given to
 `createHandler`) and the seven small features' groups (no adapter for the
 project) decide `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
-group (no `pulls` for the project) and the control group (no controls) fall
-through, as the chain skipped that route. `local-world.test.ts` pins that
-every row is decided by exactly one group, and its `@ts-expect-error` shows
-the real mapping fails to compile with a row missing;
-`pull-detail-group.test.ts` asks the composed `createHandler` for both PR
+group (no `pulls` for the project), the evals group (no `evals`) and the
+control group (no controls) fall through, as the chain skipped that route.
+`local-world.test.ts` pins that every row is decided by exactly one group,
+and its `@ts-expect-error` shows the real mapping fails to compile with a
+row missing; `pull-detail-group.test.ts` asks the composed `createHandler`
+for both PR reads, `evals.test.ts` for the eval
 reads, and `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
 chat through it.
 
