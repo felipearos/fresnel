@@ -113,7 +113,9 @@ const ALLOWED: Record<string, string[]> = {
   "intake-group.ts": ["./route-table"],
   "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],
   "learnings-file-group.ts": ["./command-requests", "./learnings-file-adapter", "./local-world", "./route-table"],
-  "lifecycle-group.ts": ["./route-table"],
+  // The lifecycle rows (#357): a registry handler over lifecycle dispatch and
+  // Stop now, nothing more; `./local-world` for its context type alone.
+  "lifecycle-group.ts": ["./command-requests", "./contracts", "./control-group", "./interrupt", "./lifecycle", "./local-world", "./route-table"],
   "lineup-group.ts": ["./route-table"],
   "onboarding-group.ts": ["./route-table"],
   "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
@@ -203,7 +205,7 @@ const ALLOWED: Record<string, string[]> = {
     "./iteration-output",
     "./jav-adapter",
     "./learnings-file-adapter",
-    "./lifecycle-routes",
+    "./lifecycle-group",
     "./local-world",
     "./onboarding",
     "./onboarding-routes",
@@ -252,7 +254,7 @@ const ALLOWED: Record<string, string[]> = {
     "./jav-adapter",
     "./learnings-file-adapter",
     "./lifecycle-adapter",
-    "./lifecycle-routes",
+    "./lifecycle-group",
     "./onboarding",
     "./onboarding-adapter",
     "./project-sleep-adapter",
@@ -377,8 +379,6 @@ const ALLOWED: Record<string, string[]> = {
   "learnings-file-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "evals-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "evals-routes.ts": ["./command-requests", "./contracts", "./evals-adapter"],
-  // The start/restart routes: request validation over lifecycle dispatch.
-  "lifecycle-routes.ts": ["./command-requests", "./contracts", "./control-group", "./interrupt", "./lifecycle"],
   // Stop now: the sequence over an injected adapter, and the one module that
   // may signal a process. Neither reaches a ralph module by import.
   "interrupt.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter", "./interrupt-adapter"],
@@ -438,7 +438,7 @@ const ALLOWED: Record<string, string[]> = {
     "./command-requests",
     "./contracts",
     "./agents",
-    "./lifecycle-routes",
+    "./lifecycle-group",
     "./settings",
     "./settings-prompts",
     "./settings-suggestions",
@@ -1839,7 +1839,7 @@ describe("the control surface is the documented one", () => {
   });
 
   it("never signals a process", () => {
-    for (const file of ["control-adapter.ts", "executor.ts", "dispatch.ts", "control-group.ts", "lifecycle-routes.ts", "doctor-adapter.ts", "doctor-group.ts", "server.ts"]) {
+    for (const file of ["control-adapter.ts", "executor.ts", "dispatch.ts", "control-group.ts", "lifecycle-group.ts", "doctor-adapter.ts", "doctor-group.ts", "server.ts"]) {
       const text = source(file);
       for (const dangerous of ["process.kill", "SIGTERM", "SIGKILL", "SIGINT", "worker-stop", "pkill"]) {
         expect(text, file).not.toContain(dangerous);
@@ -1990,7 +1990,7 @@ describe("the control route stays thin", () => {
   });
 
   it("keeps the lifecycle routes as thin: no CLI, flag or environment variable, only lifecycle dispatch", () => {
-    const text = source("lifecycle-routes.ts");
+    const text = source("lifecycle-group.ts");
     for (const literal of ["start.sh", "loop-state", "loop/controls.ts", "orchestration", "git", "RALPH_", "process.env"]) {
       expect(text).not.toContain(literal);
     }
@@ -2288,7 +2288,7 @@ describe("only adapters call an Executor (#640)", () => {
       "chat-fix.ts",
       "onboarding.ts",
       "control-group.ts",
-      "lifecycle-routes.ts",
+      "lifecycle-group.ts",
       "chat-group.ts",
       "doctor-group.ts",
       "agents-routes.ts",

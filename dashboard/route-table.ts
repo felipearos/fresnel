@@ -298,6 +298,12 @@ export type RouteRow = RouteAction & {
    * key; a non-snapshot row collects only where it says so.
    */
   collects: SnapshotKey | null;
+  /**
+   * A row that ends in a loop start: the local server refuses it while the
+   * project is not set up (`refuseUnlessReady`), before its handler or the
+   * chain runs.
+   */
+  needsReadyProject: boolean;
 };
 
 /* ---------------------------------------------------------------- registry */
@@ -336,7 +342,7 @@ type Base<M extends RouteMethod, P extends string> = { method: M; path: P; scope
 const row = <const M extends RouteMethod, const P extends string, A extends RouteAction>(
   base: Base<M, P>,
   action: A,
-  extra: Partial<Pick<RouteRow, "intake" | "loopFrom" | "collects">> = {},
+  extra: Partial<Pick<RouteRow, "intake" | "loopFrom" | "collects" | "needsReadyProject">> = {},
 ): Draft<`${M} ${P}`, never, A["kind"]> => ({
   ...base,
   ...action,
@@ -345,6 +351,7 @@ const row = <const M extends RouteMethod, const P extends string, A extends Rout
   localOnly: action.kind === "local-only",
   loopFrom: extra.loopFrom ?? (base.scope === "loop" ? "path" : null),
   collects: action.kind === "snapshot" ? action.key : (extra.collects ?? null),
+  needsReadyProject: extra.needsReadyProject ?? false,
 });
 
 const snapshot = <const P extends string>(
@@ -368,16 +375,18 @@ const derived = <const P extends string, N extends ProjectionName>(
 const command = <const P extends string>(
   path: P,
   kind: RelayedCommandKind,
+  extra: Partial<Pick<RouteRow, "needsReadyProject">> = {},
 ): Draft<`POST ${P}`, never, "command"> =>
-  row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] });
+  row({ method: "POST", path, scope: "project" }, { kind: "command", command: kind, parse: COMMAND_PARSERS[kind] }, extra);
 
 /** The label is what the 403 names: the method and the unscoped path. */
 const localOnly = <const M extends RouteMethod, const P extends string>(
   scope: RouteScope,
   method: M,
   path: P,
+  extra: Partial<Pick<RouteRow, "needsReadyProject">> = {},
 ): Draft<`${M} ${P}`, never, "local-only"> =>
-  row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` });
+  row({ method, path, scope }, { kind: "local-only", label: `${method} ${path}` }, extra);
 
 const remoteOnly = <const M extends RouteMethod, const P extends string>(
   method: M,
@@ -403,11 +412,11 @@ const answers =
 const ROWS = [
   // The relayed commands.
   answers<ControlResult>()(command("/api/control", "control")),
-  answers<StartResult>()(command("/api/start", "start")),
-  answers<RestartResult>()(command("/api/restart", "restart")),
+  answers<StartResult>()(command("/api/start", "start", { needsReadyProject: true })),
+  answers<RestartResult>()(command("/api/restart", "restart", { needsReadyProject: true })),
   answers<StopNowResult>()(command("/api/stop-now", "stop-now")),
-  answers<ResumeWorkResult>()(command("/api/resume-work", "resume-work")),
-  answers<StartResult>()(command("/api/agents/start", "agent-start")),
+  answers<ResumeWorkResult>()(command("/api/resume-work", "resume-work", { needsReadyProject: true })),
+  answers<StartResult>()(command("/api/agents/start", "agent-start", { needsReadyProject: true })),
   answers<MarkReadResult>()(command("/api/notifications/read", "mark-read")),
   // An eval run (#801): started and stopped from either page, since a run
   // only ever replays work on this host and publishes nothing.
@@ -659,7 +668,7 @@ const ROWS = [
   answers<ChatEventsPage>()(localOnly("project", "GET", "/api/chat/<id>/events")),
   answers<ChatView>()(localOnly("project", "POST", "/api/chat/<id>/mode")),
   answers<StopAndFixAnswer>()(localOnly("project", "POST", "/api/chat/<id>/stop-and-fix")),
-  answers<{ draft: string } | HandbackResult>()(localOnly("project", "POST", "/api/chat/<id>/handback")),
+  answers<{ draft: string } | HandbackResult>()(localOnly("project", "POST", "/api/chat/<id>/handback", { needsReadyProject: true })),
 
   answers<RelayedCommandView>()(remoteOnly("GET", "/api/commands/<id>", "command-view")),
 
