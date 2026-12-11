@@ -332,6 +332,35 @@ describe('parseRecovery', () => {
   });
 });
 
+describe('decide fields (#324)', () => {
+  const fieldsOf = (verdict: ReturnType<typeof decide>) => (verdict.work ? verdict.fields : undefined);
+
+  it('names the frontier ticket, unclaimed and not held', () => {
+    expect(fieldsOf(decide({ prs: [], pick: pick({ ticket: 601, title: 'Do the thing' }) }))).toEqual({ ticket: 601 });
+  });
+
+  it('names the pull request to shepherd, held', () => {
+    expect(fieldsOf(decide({ prs: [pr({ number: 9, body: STAMPED })], pick: pick() }, 'ralph'))).toEqual({
+      watchPr: 9,
+      held: true,
+    });
+  });
+
+  it('marks this loop\'s unfinished claim and its local recovery work held', () => {
+    expect(fieldsOf(decide({ prs: [], pick: pick(), claims: [{ number: 628 }] }))).toEqual({ held: true });
+    const recovery = decide(
+      { prs: [], claims: [], localRecovery: { branch: 'rafa/658-x', ahead: 2, dirty: true }, pick: pick() },
+      'rafa',
+    );
+    expect(fieldsOf(recovery)).toEqual({ held: true });
+  });
+
+  it('names nothing for a spec to close, offered or from the census', () => {
+    expect(fieldsOf(decide({ prs: [], pick: pick({ ticket: 50, title: 'Spec', closure: true }) }))).toEqual({});
+    expect(fieldsOf(decide({ prs: [], pick: pick(), closableParent: 528 }))).toEqual({});
+  });
+});
+
 describe('decide', () => {
   it('spawns for a frontier ticket', () => {
     const verdict = decide({ prs: [], pick: pick({ ticket: 601, title: 'Do the thing' }) });
@@ -555,7 +584,11 @@ describe('claimVerdict', () => {
       { pick: pick({ ticket: 602, title: 'Next', claimed: true, obstructed: [{ number: 601, reason: 'raced' }] }), rateLimit: null },
       context,
     );
-    expect(verdict).toEqual({ work: true, why: `frontier ticket #602 — Next${CLAIM_HELD_NOTE}` });
+    expect(verdict).toEqual({
+      work: true,
+      why: `frontier ticket #602 — Next${CLAIM_HELD_NOTE}`,
+      fields: { ticket: 602, claimed: true },
+    });
     expect(verdict.why).toMatch(/^frontier ticket #([0-9]+)/);
     expect(CLAIM_HELD_NOTE).toContain('claim held by this loop');
   });
@@ -568,6 +601,7 @@ describe('claimVerdict', () => {
     expect(verdict).toEqual({
       work: true,
       why: `spec #50 has no open children left — closing it is the task${CLAIM_HELD_NOTE}`,
+      fields: { claimed: true },
     });
     expect(verdict.why).not.toMatch(/^frontier ticket #/);
   });
@@ -610,8 +644,20 @@ describe('claimVerdict', () => {
       context,
     );
     expect(held).toEqual({ work: false, why: 'claim race lost for #601 — every frontier candidate is held (#601)' });
+    expect(held).not.toHaveProperty('fields');
     const empty = claimVerdict({ pick: pick({ claimed: false }), rateLimit: null }, context);
     expect(empty).toEqual({ work: false, why: 'claim race lost for #601 — the frontier is empty' });
+  });
+
+  it('drops the fields of a work verdict decide gives on a lost race (#324)', () => {
+    // Lost the ticket, but decide still finds this loop's own PR: the race
+    // verdict is no work, and must not carry the shepherd's fields with it.
+    const verdict = claimVerdict(
+      { pick: pick({ claimed: false }), rateLimit: null },
+      { ...context, probes: { ...context.probes, prs: [pr({ number: 9, body: STAMPED_RAFA })] } },
+    );
+    expect(verdict.work).toBe(false);
+    expect(verdict).not.toHaveProperty('fields');
   });
 
   it('never reports an unclaimed ticket as work', () => {
@@ -996,7 +1042,7 @@ describe('holdDecision (#771)', () => {
     reholds: 0,
     ...over,
   });
-  const work = (why: string) => ({ work: true as const, why });
+  const work = (why: string) => ({ work: true as const, why, fields: {} });
   const EMPTY = { work: false as const, why: 'the frontier is empty' };
   const ALL_HELD = { work: false as const, why: 'every frontier candidate is held (#7 #8)' };
   const UNREAD = { work: false as const, undetermined: true as const, why: 'the frontier could not be read' };

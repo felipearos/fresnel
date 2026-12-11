@@ -500,8 +500,7 @@ export function outcomeFileText(name: string, outcome: GateOutcome): string | nu
       // Rounded as `secretRereadLine` rounds it, so file and line agree.
       lines.push("outcome=secret-reread", `wait=${Math.max(0, Math.round(outcome.waitSeconds))}`, `poll=${outcome.poll}`);
       break;
-    // `ralph.sh` does not take these values yet and falls back to the last
-    // line, which words them as the coder's gate always has.
+    // The supervisor reads `reason` and `poll` from these (#324).
     case "hold-budget":
       lines.push("outcome=hold-budget", `reason=${oneLine(outcome.held)}`, `poll=${outcome.poll}`);
       break;
