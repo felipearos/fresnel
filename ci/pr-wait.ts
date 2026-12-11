@@ -18,7 +18,9 @@
  *          that stay pending by design, and waiting on those would wait out
  *          the deadline every time. With no list configured, every check
  *          counts. A PR that enters the queue meanwhile (a queue rule that
- *          enqueues settled PRs by itself) switches to merge mode.
+ *          enqueues settled PRs by itself) switches to merge mode, but only
+ *          once the read's head is the pushed commit: a stale read of the
+ *          previous, queued head never does.
  *   merge  the queue, exactly as `ci/merge-wait.ts` judges it — this reuses its
  *          `judge`, so the two cannot disagree about what `dequeued` means.
  *
@@ -650,7 +652,10 @@ export async function wait(
       if (snapshot.state === "MERGED") return result("merged", `merged ${snapshot.mergedAt ?? ""}`.trim());
       if (snapshot.state === "CLOSED") return result("closed", `#${options.pr} was closed without merging`);
 
-      if (mode === "ci" && isQueued(snapshot, options.labels)) {
+      // Only the pushed commit's place in the queue counts: a stale read of the
+      // previous, queued head would skip judging the new commit's CI (#291).
+      const ownHead = options.head === null || snapshot.head === options.head;
+      if (mode === "ci" && ownHead && isQueued(snapshot, options.labels)) {
         mode = "merge";
         conflictPolls = 0;
         missingPolls = 0;
