@@ -25,8 +25,11 @@ export interface FormFields<View, Form, Body, Answer> {
   /** The answer the form can read, or null when it lacks the field it needs. */
   answer(value: unknown): Answer | null;
   settle(answer: Answer): { landed: boolean; notice: SaveNotice };
-  /** The always-follow field (the kill switch): a new read's value wins even over an edited draft. */
-  follows: keyof Form;
+  /**
+   * The always-follow field (the kill switch): a new read's value wins even over an edited draft.
+   * Omitted = an edited draft keeps every field through a new read.
+   */
+  follows?: keyof Form;
 }
 
 export type Outcome =
@@ -160,7 +163,7 @@ export function createFormDraftSession<View, Form, Body, Answer>(
         (base !== null && fields.changedCount(draft, base) === 0) ||
         (followDraft !== null && fields.changedCount(draft, followDraft) === 0);
       if (follow || draft === null) draft = next;
-      else {
+      else if (fields.follows !== undefined) {
         const kept: Form = { ...draft };
         kept[fields.follows] = next[fields.follows];
         draft = kept;

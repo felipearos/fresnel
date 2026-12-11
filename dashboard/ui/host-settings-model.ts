@@ -7,6 +7,9 @@
  * and null is Automatic: each viewer's own browser zone.
  */
 
+import type { HostSettingsRequest, HostSettingsView } from "../contracts";
+import type { FormFields } from "./form-draft-session";
+
 /** The zone every fallback lands on when the browser names none. */
 export const FALLBACK_TIME_ZONE = "UTC";
 
@@ -149,3 +152,54 @@ export function zoneClock(zone: string, now: Date): { time: string; offset: stri
   }).format(now);
   return { time, offset: formatOffset(zoneOffsetMinutes(zone, now)) };
 }
+
+/** The time zone form's two shapes: Automatic, or a zone the operator names. */
+export type TimeZoneMode = "automatic" | "named";
+
+/** The time zone form: the mode, and the text typed for a named zone. */
+export interface TimeZoneForm {
+  mode: TimeZoneMode;
+  typed: string;
+}
+
+/** The form a read seeds: Automatic when the stored zone is null, else that zone named. */
+export function timeZoneFormFromView(view: HostSettingsView): TimeZoneForm {
+  return view.timeZone === null ? { mode: "automatic", typed: "" } : { mode: "named", typed: view.timeZone };
+}
+
+/** The setting the form asks for: null is Automatic, whatever text is left in the field. */
+export function wantedZone(form: TimeZoneForm): string | null {
+  return form.mode === "automatic" ? null : form.typed.trim();
+}
+
+/**
+ * 0 when both forms ask for one zone, else 1. Compared by identity, not
+ * spelling: an alias or another case of the stored zone is not an edit, so the
+ * form does not offer to save what the server already holds.
+ */
+export function timeZoneChangedCount(a: TimeZoneForm, b: TimeZoneForm): number {
+  return sameZone(wantedZone(a), wantedZone(b)) ? 0 : 1;
+}
+
+/** Why the form cannot be saved: a named zone this browser's `Intl` does not know. */
+export function timeZoneProblems(form: TimeZoneForm): string[] {
+  const zone = wantedZone(form);
+  if (zone !== null && !isKnownTimeZone(zone)) return ["Not a time zone this browser knows: pick one from the list."];
+  return [];
+}
+
+/** The time zone form's fields for the form draft session (#331). It has no always-follow field. */
+export const hostTimeZoneFields: FormFields<HostSettingsView, TimeZoneForm, HostSettingsRequest, HostSettingsView> = {
+  fromView: timeZoneFormFromView,
+  changedCount: timeZoneChangedCount,
+  problems: timeZoneProblems,
+  body: (form) => (timeZoneProblems(form).length > 0 ? null : { timeZone: wantedZone(form) }),
+  notSaved: (form) => ({ tone: "bad", text: `Not saved: ${timeZoneProblems(form).join("; ")}` }),
+  // An answer without a readable `timeZone` is a refusal, never a save that happened.
+  answer: (value) => {
+    if (typeof value !== "object" || value === null) return null;
+    const zone = (value as { timeZone?: unknown }).timeZone;
+    return typeof zone === "string" || zone === null ? (value as HostSettingsView) : null;
+  },
+  settle: () => ({ landed: true, notice: { tone: "neutral", text: "Saved" } }),
+};

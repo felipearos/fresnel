@@ -123,6 +123,22 @@ describe("seeding and rebasing", () => {
     expect(snap.dirty).toBe(2);
   });
 
+  it("keeps every field of an edited draft over a new read when the form has no always-follow field", () => {
+    const fields: FormFields<View, Form, Body, Answer> = { ...FIELDS };
+    delete fields.follows;
+    const session = createFormDraftSession(fields, {
+      send: () => Promise.resolve(COMMITTED),
+      refresh: () => {},
+      now: () => 0,
+    });
+    session.read(VIEW);
+    session.edit({ on: true, a: "mine", b: "two" });
+    session.read({ on: false, a: "one", b: "theirs" });
+    const snap = session.snapshot();
+    expect(snap.draft).toEqual({ on: true, a: "mine", b: "two" });
+    expect(snap.base).toEqual({ on: false, a: "one", b: "theirs" });
+  });
+
   it("takes the read after a landed save when the draft equals what was sent", async () => {
     const h = harness();
     h.session.read(VIEW);
