@@ -8,6 +8,7 @@ import { applySteps, issueNumberOf, restoreBodies, type ApplyContext, type GhRes
 import { parseStaffingGroup } from "../frontier/next-tasks";
 import { readLedger } from "./ledger";
 import { orderOps } from "./order";
+import { splitParentOf } from "./split-specs";
 import type { TriageOp, TriagePlan } from "./plan";
 
 const scratchRoots: string[] = [];
@@ -347,6 +348,41 @@ describe("applySteps — writes", () => {
     const body = create[create.indexOf("--body") + 1]!;
     expect(body.startsWith("<!-- ralph:triage-op id=n1 -->")).toBe(true);
     expect(parseStaffingGroup(body)).toBe("cli");
+  });
+
+  it("stamps a split child with the spec it was split from, under the marker", async () => {
+    // The unit differs from the demoted issue: the spec is the add-label's target.
+    const state = stateOf();
+    const { context, calls } = harness(
+      {
+        ...plan([
+          { op: "add-label", opId: "s1", issue: 100, label: "spec" },
+          { op: "create-issue", opId: "store", ref: "child", title: "Store", body: "## Parent\n\n#50\n" },
+        ]),
+        unit: 120,
+        outcome: "split",
+      },
+      state,
+      (args) => (args[1] === "list" ? ok("[]") : ok("https://github.com/o/r/issues/412\n")),
+    );
+    await applySteps(context);
+    const create = calls.find((call) => call[1] === "create")!;
+    const body = create[create.indexOf("--body") + 1]!;
+    expect(body).toBe("<!-- ralph:triage-op id=store -->\n\nSplit from #100.\n\n## Parent\n\n#50\n");
+    // `## Parent` names #50; the closer must still find the spec.
+    expect(splitParentOf(body)).toBe(100);
+    expect(state.get(412)?.body).toBe(body);
+  });
+
+  it("does not stamp a Split from line when the plan is not a split", async () => {
+    const { context, calls } = harness(
+      plan([{ op: "create-issue", opId: "n1", ref: "child", title: "First slice", body: "## Parent\n\n#100\n" }]),
+      stateOf(),
+      (args) => (args[1] === "list" ? ok("[]") : ok("https://github.com/o/r/issues/412\n")),
+    );
+    await applySteps(context);
+    const create = calls.find((call) => call[1] === "create")!;
+    expect(create[create.indexOf("--body") + 1]).not.toMatch(/split from/i);
   });
 
   it("marks a comment with its op id so a rerun can find it", async () => {
