@@ -2849,9 +2849,21 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   form runs on it too (#332), handing in its per-key rebase and after-save
   rules (`settingsFields` in `ui/settings-form-model.ts`); a refused or
   cancelled proposal now re-reads the settings too.
+  Writes with no draft settle through the same step (#336): `settleResult`
+  turns a command result into nothing (a cancelled request), a refusal (the
+  command error, or `EMPTY_ANSWER` for an empty or unreadable answer) or the
+  answer, and `settleWrite` re-reads what the write makes stale first,
+  whatever the answer; `settleAnswer` sits on `settleResult`. The project
+  sleep toggle and dialog, the Claude accounts rows, the loop controls (a
+  cancelled send is a `cancelled` event that keeps the last answer), the
+  Agents page's actions (`saidOf` in `ui/agents.tsx`), the doctor, the feed's
+  mark-read, filing a learning, and the settings page's gate run and stop,
+  worktrees folder, worktree cleanup and restarts all use it, and keep their
+  own checks on a real answer. A cancelled request shows nothing on any of
+  them.
   `settleCommand` is the settle step for a one-off command outside a draft
   (#335): cancelled, refused (an empty answer as `EMPTY_ANSWER`) or answered,
-  and `settleAnswer` is built on it. The Add connector modal, the
+  built on `settleResult` but keeping a cancel's error. The Add connector modal, the
   per-connector forms (`ui/connector-forms.tsx`) and the connect panel settle
   every test, save, setup PR and disconnect through it and keep their own
   field state; a setup PR that fails after the token was stored still says so

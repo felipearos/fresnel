@@ -1074,7 +1074,7 @@ function Overview({
         />
       );
     case "learnings":
-      return <FullDashboardOverview project={project} loading={<LearningsLoading />} draw={(full) => <LearningsPanel data={full} />} />;
+      return <FullDashboardOverview project={project} loading={<LearningsLoading />} draw={(full, refresh) => <LearningsPanel data={full} refresh={refresh} />} />;
     case "evals":
       return <EvalsPage />;
     case "ownership":
@@ -1131,12 +1131,13 @@ function FullDashboardOverview({
 }: {
   project: string;
   loading: React.ReactNode;
-  draw: (full: Dashboard) => React.ReactNode;
+  draw: (full: Dashboard, refresh: () => void) => React.ReactNode;
 }) {
-  const view = fullListView(useFullDashboard(project).read);
+  const { read, refresh } = useFullDashboard(project);
+  const view = fullListView(read);
   if (view.kind === "loading") return loading;
   if (view.kind === "error") return <FullListError title="The dashboard could not be read" message={view.message} />;
-  return draw(view.data);
+  return draw(view.data, refresh);
 }
 
 /* ---------------------------------------------------------------- detail */

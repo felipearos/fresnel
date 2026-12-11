@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EMPTY_ANSWER, type CommandError, type Result } from "./command-model";
-import { createFormDraftSession, settleAnswer, settleCommand, type FormFields } from "./form-draft-session";
+import { createFormDraftSession, readAnswer, settleAnswer, settleCommand, settleResult, settleWrite, type FormFields, type Settled } from "./form-draft-session";
 import type { SaveNotice } from "./rules-save-model";
 
 interface Form {
@@ -715,6 +715,51 @@ describe("what save() resolves to", () => {
     expect(await busy.session.save()).toBe(false);
     busy.answer(COMMITTED);
     expect(await first).toBe(true);
+  });
+});
+
+describe("the settle step of a write with no draft", () => {
+  const throwingReader = (): Answer | null => {
+    throw new TypeError("no outcome");
+  };
+  const cases: { name: string; result: Result<unknown, CommandError>; reader?: (value: unknown) => Answer | null; settled: Settled<Answer> }[] = [
+    { name: "cancelled", result: { ok: false, error: ABORTED }, settled: null },
+    { name: "refused", result: { ok: false, error: DOWN }, settled: { ok: false, error: DOWN } },
+    { name: "an empty answer", result: { ok: true, value: null }, settled: { ok: false, error: EMPTY_ANSWER } },
+    { name: "an answer the reader cannot read", result: { ok: true, value: { nope: 1 } }, settled: { ok: false, error: EMPTY_ANSWER } },
+    { name: "a reader that throws", result: COMMITTED, reader: throwingReader, settled: { ok: false, error: EMPTY_ANSWER } },
+    { name: "a good answer", result: COMMITTED, settled: { ok: true, answer: { outcome: "committed" } } },
+  ];
+
+  for (const c of cases) {
+    it(`settleResult: ${c.name}`, () => {
+      expect(settleResult(c.result, c.reader ?? FIELDS.answer)).toEqual(c.settled);
+    });
+
+    it(`settleWrite: ${c.name}, refreshed once`, () => {
+      let refreshed = 0;
+      expect(settleWrite(c.result, c.reader ?? FIELDS.answer, () => refreshed++)).toEqual(c.settled);
+      expect(refreshed).toBe(1);
+    });
+
+    it(`settleWrite: ${c.name}, still settled when the refresh throws`, () => {
+      const refresh = () => {
+        throw new Error("read failed to start");
+      };
+      expect(settleWrite(c.result, c.reader ?? FIELDS.answer, refresh)).toEqual(c.settled);
+    });
+  }
+});
+
+describe("readAnswer (#336)", () => {
+  it("reads any object as the answer and anything else as unreadable", () => {
+    expect(readAnswer<{ run: null }>({ run: null })).toEqual({ run: null });
+    expect(readAnswer<unknown[]>([])).toEqual([]);
+    for (const value of [null, undefined, "ok", 0, true]) expect(readAnswer(value)).toBeNull();
+  });
+
+  it("turns a 2xx that is not an object into the empty-answer failure", () => {
+    expect(settleResult({ ok: true, value: "ok" }, readAnswer)).toEqual({ ok: false, error: EMPTY_ANSWER });
   });
 });
 

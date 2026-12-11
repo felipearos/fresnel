@@ -121,7 +121,7 @@ import {
 } from "./add-connector-model";
 import { LocalOnlyNote, useCommand } from "./command";
 import { noticeText } from "./command-model";
-import { settleCommand, type Settled } from "./form-draft-session";
+import { settleCommand, type CommandSettled } from "./form-draft-session";
 import { ConnectorTile, DopplerConnect, OnePasswordConnect, TrackerConnect, type DopplerScope, type OnePasswordScope } from "./connector-forms";
 import { ConnectorMark } from "./connector-marks";
 import { EMPTY_TRACKER, trackerHold, type TrackerDraft } from "./onboarding-model";
@@ -139,7 +139,7 @@ const TRACKER_REMOVE_ROUTE = "/api/setup/tracker/remove";
  * or the failure text. A cancelled second step is a failure too, so the notice
  * still says what the first step did.
  */
-function stepParts<T>(settled: Settled<T>): [T | null, string | null] {
+function stepParts<T>(settled: CommandSettled<T>): [T | null, string | null] {
   return settled.kind === "answered" ? [settled.value, null] : [null, noticeText(settled.error)];
 }
 
