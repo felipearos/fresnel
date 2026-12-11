@@ -16,6 +16,7 @@ import { controlGroup, type ControlGroupDeps } from "./control-group";
 import { controlViewGroup, type ControlViewGroupDeps } from "./control-view-group";
 import { dashboardGroup, type DashboardGroupDeps } from "./dashboard-group";
 import { doctorGroup, type DoctorGroupDeps } from "./doctor-group";
+import type { EvalsAdapter } from "./evals-adapter";
 import { evalsGroup } from "./evals-group";
 import { hostSettingsGroup } from "./host-settings-group";
 import { intakeGroup } from "./intake-group";
@@ -58,6 +59,7 @@ export interface LocalWorldDeps {
   stream?: StreamGroupDeps;
   output?: OutputGroupDeps;
   lifecycle?: LifecycleGroupDeps;
+  evals?: EvalsAdapter;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -78,7 +80,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...claudeAccountsGroup(deps.claudeAccounts),
     ...connectorsGroup(deps.connectors),
     ...learningsFileGroup(deps.learningsFile),
-    ...evalsGroup,
+    ...evalsGroup(deps.evals),
     ...controlGroup(deps.control),
     ...onboardingGroup,
     ...agentsGroup,

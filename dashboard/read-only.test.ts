@@ -91,7 +91,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354) holds the one
   // adapter or read it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   "agents-group.ts": ["./route-table"],
   "automations-group.ts": ["./route-table"],
   "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
@@ -108,7 +108,7 @@ const ALLOWED: Record<string, string[]> = {
   "output-group.ts": ["./contracts", "./iteration-output", "./local-world", "./route-table"],
   "stream-group.ts": ["./local-world", "./route-table"],
   "usage-group.ts": ["./contracts", "./local-world", "./route-table"],
-  "evals-group.ts": ["./route-table"],
+  "evals-group.ts": ["./command-requests", "./evals-adapter", "./route-table"],
   "host-settings-group.ts": ["./route-table"],
   "intake-group.ts": ["./route-table"],
   "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],

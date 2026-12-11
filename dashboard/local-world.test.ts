@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { PullDetailView, PullDiffView } from "./contracts";
+import type { EvalPatchesView, EvalSetCaseDetail, EvalsView, PullDetailView, PullDiffView } from "./contracts";
+import { ControlRouteError } from "./command-requests";
+import type { EvalsAdapter } from "./evals-adapter";
 import { localWorld, type LocalWorldDeps } from "./local-world";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import { pullDetailGroup } from "./pull-detail-group";
@@ -28,7 +30,7 @@ import { serverGroup } from "./server-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import { ticketDetailGroup } from "./ticket-detail-group";
 import { usageGroup, type UsageGroupDeps } from "./usage-group";
-import { FALL_THROUGH, NOT_SERVED, ROUTE_TABLE, routeIdOf, type RouteId, type RouteWorld } from "./route-table";
+import { FALL_THROUGH, NOT_SERVED, ROUTE_TABLE, dispatchRoute, routeIdOf, type RouteId, type RouteWorld } from "./route-table";
 
 const PULL_ROWS: readonly RouteId[] = ["GET /api/pull", "GET /api/pull/diff"];
 /** The chat's rows its group answers once the chat is configured. */
@@ -84,6 +86,16 @@ const LIFECYCLE_ROWS: readonly RouteId[] = [
   "POST /api/resume-work",
   "GET /api/loops/<loop>/checkout",
 ];
+const EVALS_READ_ROWS: readonly RouteId[] = [
+  "GET /api/evals",
+  "GET /api/evals/patches",
+  "GET /api/evals/patch",
+  "GET /api/evals/set",
+  "GET /api/evals/set/case",
+  "GET /api/evals/suggestions",
+  "GET /api/evals/inbox",
+  "GET /api/evals/proposals",
+];
 
 const pulls: PullDetailAdapter = {
   view: async () => ({}) as PullDetailView,
@@ -137,10 +149,27 @@ const lifecycle: LifecycleGroupDeps = {
 };
 const { interrupt: _interrupt, ...lifecycleWithoutInterrupt } = lifecycle;
 
-/** Every static group; the PR, chat, control and lifecycle rows' groups are functions of their deps. */
+
+const RUNS = { runs: [] } as unknown as EvalsView;
+const CASE = { id: "fix-login" } as unknown as EvalSetCaseDetail;
+
+/** The reads the evals group calls; a write here would mean a POST row stopped falling through. */
+const evals = {
+  runs: async () => RUNS,
+  patches: async (): Promise<EvalPatchesView> => {
+    throw new ControlRouteError(409, "EvalsBusy", "the harness is busy");
+  },
+  patch: async (run: string, ticket: string, arm: string) =>
+    run === "r1" ? { ok: true as const, text: `diff ${ticket} ${arm}` } : { ok: false as const, why: `no run ${run}` },
+  setCase: async (id: string) => (id === "fix-login" ? { ok: true as const, case: CASE } : { ok: false as const, why: `no case ${id}` }),
+  set: async () => {
+    throw new Error("disk on fire");
+  },
+} as unknown as EvalsAdapter;
+
+/** The groups that need no dependency; the PR, chat, control, lifecycle, eval-read, small features' and the reads' groups are functions of their deps. */
 const GROUPS: Record<string, object> = {
   intakeGroup,
-  evalsGroup,
   onboardingGroup,
   agentsGroup,
   recordsGroup,
@@ -153,7 +182,7 @@ const GROUPS: Record<string, object> = {
 
 describe("the local world", () => {
   it("decides every row of the table", () => {
-    for (const world of [localWorld({}), localWorld({ pullDetail: pulls }), localWorld({ chat }), localWorld({ pullDetail: pulls, chat })]) {
+    for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) expect(world[routeIdOf(entry)], routeIdOf(entry)).toBeDefined();
       expect(Object.keys(world).sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());
     }
@@ -176,11 +205,11 @@ describe("the local world", () => {
     }
   });
 
-  it("makes the PR rows handlers once an adapter is given, and nothing else", () => {
-    const served = localWorld({ pullDetail: pulls });
+  it("makes the PR rows and the eval reads handlers once their adapters are given, and nothing else", () => {
+    const served = localWorld({ pullDetail: pulls, evals });
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
-      if (PULL_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      if (PULL_ROWS.includes(id) || EVALS_READ_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe(bareDecision(id));
     }
   });
@@ -220,8 +249,8 @@ describe("the local world", () => {
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
       else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
     }
-    const both = localWorld({ pullDetail: pulls, chat });
-    for (const id of [...PULL_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
+    const both = localWorld({ pullDetail: pulls, evals, chat });
+    for (const id of [...PULL_ROWS, ...EVALS_READ_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
   });
 
   it("makes every read row a handler once its read is given, and nothing else", () => {
@@ -234,14 +263,14 @@ describe("the local world", () => {
   });
 
   it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features' and the reads' rows)", () => {
-    for (const world of [localWorld({}), localWorld({ pullDetail: pulls }), localWorld({ chat }), localWorld({ pullDetail: pulls, chat })]) {
+    for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
         if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || UNSERVED_BARE.includes(id), id).toBe(true);
       }
     }
     // With every dependency given, only the remote-only rows are not served.
-    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads }))) {
+    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals }))) {
       if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
     }
   });
@@ -265,9 +294,83 @@ describe("the local world", () => {
       ...Object.keys(streamGroup(reads.stream)),
       ...Object.keys(outputGroup(reads.output)),
       ...Object.keys(lifecycleGroup(lifecycle)),
+      ...Object.keys(evalsGroup(evals)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());
+  });
+});
+
+describe("the evals group's reads", () => {
+  const world = localWorld({ evals });
+  const get = (path: string, search = "") =>
+    dispatchRoute(world, { method: "GET", unscopedPath: path, scope: "project", search: new URLSearchParams(search), context: { request: new Request("http://127.0.0.1/") } });
+
+  it("answers the adapter's view as the row's body", async () => {
+    expect(await get("/api/evals")).toEqual({ kind: "answer", status: 200, headers: {}, body: RUNS });
+    expect(await get("/api/evals/set/case", "id=fix-login")).toEqual({ kind: "answer", status: 200, headers: {}, body: CASE });
+  });
+
+  it("answers a trial's patch as a diff, and a patch the host lacks as a 404 NoPatch", async () => {
+    expect(await get("/api/evals/patch", "run=r1&case=c-1&arm=a.b")).toEqual({
+      kind: "answer",
+      status: 200,
+      headers: { "content-type": "text/x-diff; charset=utf-8", "cache-control": "no-store" },
+      body: "diff c-1 a.b",
+    });
+    expect(await get("/api/evals/patch", "run=r2&case=c&arm=a")).toEqual({
+      kind: "answer",
+      status: 404,
+      headers: {},
+      body: { error: "NoPatch", message: "no run r2" },
+    });
+  });
+
+  it("refuses a patch query value that is not one path segment", async () => {
+    for (const [search, name] of [["case=c&arm=a", "run"], ["run=r1&case=..&arm=a", "case"], ["run=r1&case=c&arm=a/b", "arm"]]) {
+      expect(await get("/api/evals/patch", search), search).toEqual({
+        kind: "answer",
+        status: 400,
+        headers: {},
+        body: { error: "ControlRequestError", message: `'${name}' is required: one path segment` },
+      });
+    }
+  });
+
+  it("refuses a case id out of shape, and answers a case the set lacks as a 404 NoCase", async () => {
+    expect(await get("/api/evals/set/case", "id=Not_Kebab")).toEqual({
+      kind: "answer",
+      status: 400,
+      headers: {},
+      body: { error: "ControlRequestError", message: "'id' is required: a case id in lowercase kebab-case" },
+    });
+    expect(await get("/api/evals/set/case", "id=gone")).toEqual({
+      kind: "answer",
+      status: 404,
+      headers: {},
+      body: { error: "NoCase", message: "no case gone" },
+    });
+  });
+
+  it("answers a ControlRouteError an adapter read throws as its refusal, and lets any other error through", async () => {
+    expect(await get("/api/evals/patches")).toEqual({
+      kind: "answer",
+      status: 409,
+      headers: {},
+      body: { error: "EvalsBusy", message: "the harness is busy" },
+    });
+    await expect(get("/api/evals/set")).rejects.toThrow("disk on fire");
+  });
+
+  it("leaves every write on the chain", async () => {
+    const dispatched = await dispatchRoute(world, {
+      method: "POST",
+      unscopedPath: "/api/evals/start",
+      scope: "project",
+      search: new URLSearchParams(),
+      context: { request: new Request("http://127.0.0.1/", { method: "POST" }) },
+    });
+    expect(dispatched.kind).toBe("fall-through");
   });
 });
 
