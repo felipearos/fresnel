@@ -5296,6 +5296,54 @@ describe('takeOne over units', () => {
     }
   });
 
+  it('a routing batch keeps a lease behind every label it wrote', async () => {
+    // A temp store of its own: `leasePathFromGit()` is the one the live loops
+    // on this host share, and a lease written there would fence them off.
+    const dir = mkdtempSync(join(tmpdir(), 'ralph-unit-lease-'));
+    const path = join(dir, 'ralph-claim-leases.json');
+    // One run claims the whole batch, which is what made each claim end the
+    // others before the unit was passed (#282).
+    const identity = { run: 'rafa-run-20261211T030000-1', loop: 'rafa' };
+    const leasingIo = (hub: ReturnType<typeof fakeHub>) => ({
+      ...hub.io,
+      claim: async (n: number, unit: number): Promise<void> => {
+        const store = readLeaseStore(path);
+        claimLease(store, {
+          issue: n,
+          ...identity,
+          pid: process.pid,
+          worktree: dir,
+          branch: null,
+          claim: 'rafa-wip',
+          nowMs: Date.now(),
+          unit,
+        });
+        writeLeaseStore(path, store);
+        await hub.io.claim(n);
+      },
+    });
+    try {
+      const hub = fakeHub();
+      const outcome = await takeOne(batch(1, 2, 3), leasingIo(hub));
+      expect(outcome.ticket?.number).toBe(1);
+      const leases = readLeaseStore(path).leases;
+      expect(Object.keys(leases).sort()).toEqual(['1', '2', '3']);
+      for (const n of [1, 2, 3]) expect(leases[String(n)]?.unit).toBe(outcome.ticket?.number);
+
+      // The first candidate obstructed: the unit is named by the first ticket
+      // actually taken, the one the caller sees, not one nobody holds.
+      rmSync(path, { force: true });
+      const held = fakeHub({ 1: { labels: ['ralph-wip'] } });
+      const rest = await takeOne(batch(1, 2, 3), leasingIo(held));
+      expect(rest.ticket?.number).toBe(2);
+      const after = readLeaseStore(path).leases;
+      expect(Object.keys(after).sort()).toEqual(['2', '3']);
+      for (const n of [2, 3]) expect(after[String(n)]?.unit).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("leaves a coder's JSON exactly as it was", () => {
     const line = renderTakeOne(
       { ticket: { number: 1, title: 'ticket 1', tree: 1 }, tickets: [{ number: 1, title: 'ticket 1', tree: 1 }], bucket: 'ready', claimed: true, obstructed: [] },
