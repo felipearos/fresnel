@@ -46,13 +46,13 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function harness() {
+function harness(extra: Partial<FormFields<View, Form, Body, Answer>> = {}) {
   const sent: Body[] = [];
   const pending: ReturnType<typeof deferred<Result<unknown, CommandError>>>[] = [];
   let refreshed = 0;
   let clock = 1000;
   let notified = 0;
-  const session = createFormDraftSession(FIELDS, {
+  const session = createFormDraftSession({ ...FIELDS, ...extra }, {
     send: (body) => {
       sent.push(body);
       const next = deferred<Result<unknown, CommandError>>();
@@ -636,5 +636,84 @@ describe("a form's own rules", () => {
     expect(h.session.snapshot().outcome).not.toBeNull();
     h.session.dismiss();
     expect(h.session.snapshot().outcome).toBeNull();
+  });
+});
+
+describe("a kept draft (#333)", () => {
+  const MINE: Form = { on: true, a: "mine", b: "two" };
+
+  it("seeds the draft with a kept draft edited over the same read, counting its edits against the read", () => {
+    const h = harness({ kept: () => ({ draft: MINE, from: { ...VIEW } }) });
+    h.session.read(VIEW);
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual(MINE);
+    expect(snap.base).toEqual(VIEW);
+    expect(snap.dirty).toBeGreaterThan(0);
+  });
+
+  it("drops a kept draft edited over another read and seeds from the read", () => {
+    const h = harness({ kept: () => ({ draft: MINE, from: { on: true, a: "one", b: "older" } }) });
+    h.session.read(VIEW);
+    const snap = h.session.snapshot();
+    expect(snap.draft).toEqual(VIEW);
+    expect(snap.dirty).toBe(0);
+  });
+
+  it("is asked only by the seeding read, never by a later one", () => {
+    let asked = 0;
+    const h = harness({
+      kept: () => {
+        asked += 1;
+        return { draft: MINE, from: { ...VIEW } };
+      },
+    });
+    h.session.read(VIEW);
+    h.session.read({ on: true, a: "one", b: "new" });
+    h.session.read(VIEW);
+    expect(asked).toBe(1);
+  });
+
+  it("seeds from the read when the form keeps no draft", () => {
+    const h = harness({ kept: () => null });
+    h.session.read(VIEW);
+    expect(h.session.snapshot().draft).toEqual(VIEW);
+    expect(h.session.snapshot().dirty).toBe(0);
+  });
+});
+
+describe("what save() resolves to", () => {
+  const edited = () => {
+    const h = harness();
+    h.session.read(VIEW);
+    h.session.edit({ on: true, a: "mine", b: "two" });
+    return h;
+  };
+  const saveResolves = async (h: ReturnType<typeof harness>, result: Result<unknown, CommandError>) => {
+    const saving = h.session.save();
+    h.answer(result);
+    return saving;
+  };
+
+  it("is true on a landed save", async () => {
+    expect(await saveResolves(edited(), COMMITTED)).toBe(true);
+  });
+
+  it("is false on a save the form refused, an unreachable server or a cancelled send", async () => {
+    expect(await saveResolves(edited(), { ok: true, value: { outcome: "refused" } })).toBe(false);
+    expect(await saveResolves(edited(), { ok: false, error: DOWN })).toBe(false);
+    expect(await saveResolves(edited(), { ok: false, error: ABORTED })).toBe(false);
+  });
+
+  it("is false when nothing is sent: before a read, refused before sending, or while busy", async () => {
+    expect(await harness().session.save()).toBe(false);
+    const refused = harness();
+    refused.session.read(VIEW);
+    refused.session.edit({ on: true, a: "", b: "two" });
+    expect(await refused.session.save()).toBe(false);
+    const busy = edited();
+    const first = busy.session.save();
+    expect(await busy.session.save()).toBe(false);
+    busy.answer(COMMITTED);
+    expect(await first).toBe(true);
   });
 });
