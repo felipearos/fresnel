@@ -8,12 +8,13 @@ import {
   followUpTicket,
   markerFor,
   markerOf,
-  markersOf,
   mergeFindings,
   normalizePath,
   parseReport,
   readDraft,
+  SUMMARY_MAX_CHARS,
   summaryBody,
+  summaryEntries,
   ticketToken,
   type RawFinding,
 } from "./findings";
@@ -149,7 +150,7 @@ describe("the summary review", () => {
     expect(body).toContain("\n`src/b.ts`\n");
     expect(body.indexOf(finding.title)).toBeLessThan(body.indexOf(p3.title));
     expect(body.split("\n")).toContain(markerFor(findingKey(finding)));
-    expect(markersOf(body)).toEqual([findingKey(finding), findingKey(p3)]);
+    expect(summaryEntries(body).map((entry) => markerOf(entry.body))).toEqual([findingKey(finding), findingKey(p3)]);
   });
 
   it("says why the P1s were not filed, when they were not", () => {
@@ -165,11 +166,49 @@ describe("the summary review", () => {
     expect(alreadyPosted(finding, [ours], new Set())).toBe(true);
     expect(alreadyPosted(finding, [], new Set([findingKey(finding)]))).toBe(true);
     const summary = summaryBody({ head: "a".repeat(40), runs, findings: [p3, finding], panel });
-    expect(alreadyPosted(finding, [], new Set(), [summary])).toBe(true);
-    expect(alreadyPosted(finding, [], new Set(), [summaryBody({ head: "a".repeat(40), runs, findings: [p3], panel })])).toBe(false);
+    expect(alreadyPosted(finding, summaryEntries(summary), new Set())).toBe(true);
+    expect(alreadyPosted(finding, summaryEntries(summaryBody({ head: "a".repeat(40), runs, findings: [p3], panel })), new Set())).toBe(false);
     // A person's comment saying the same thing is not ours: it does not stop a post.
     expect(alreadyPosted(finding, [{ ...ours, body: `**P1** ${finding.title}` }], new Set())).toBe(false);
     expect(alreadyPosted(finding, [{ ...ours, line: 200 }], new Set())).toBe(false);
+  });
+
+  it("reads each entry of a summary back with its place, title and marker, a follow-up ticket after the place included", () => {
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding, p3], panel, tickets: new Map([[findingKey(finding), "#12"]]) });
+    expect(summaryEntries(body)).toEqual([
+      { path: "src/sync/queue.ts", line: 42, body: `${badgeOf("P1")} **${finding.title}**\n${markerFor(findingKey(finding))}` },
+      { path: "src/b.ts", line: null, body: `${badgeOf("P3")} **${p3.title}**\n${markerFor(findingKey(p3))}` },
+    ]);
+    // A body that is not ours lists nothing.
+    expect(summaryEntries("LGTM\n\n`src/a.ts:3`")).toEqual([]);
+  });
+
+  it("knows a reworded finding near its old line in a summary review of ours", () => {
+    const posted: Finding = { ...finding, path: "src/q.ts", line: 42, title: "Retry drops the idempotency key" };
+    const reworded: Finding = { ...posted, line: 43, title: "Idempotency key dropped on retry" };
+    expect(findingKey(reworded)).not.toBe(findingKey(posted));
+    const summary = summaryBody({ head: "a".repeat(40), runs, findings: [posted], panel, tickets: new Map([[findingKey(posted), "#12"]]) });
+    expect(alreadyPosted(reworded, summaryEntries(summary), new Set())).toBe(true);
+    expect(alreadyPosted({ ...reworded, line: 90 }, summaryEntries(summary), new Set())).toBe(false);
+  });
+
+  it("stays under GitHub's body limit with many long findings, shrinking each scenario and keeping every marker", () => {
+    const many: Finding[] = Array.from({ length: 80 }, (_, index) => ({
+      ...finding,
+      line: index + 1,
+      title: `Finding number ${index} about subject${index}`,
+      body: "x".repeat(4000),
+    }));
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: many, panel });
+    expect(body.length).toBeLessThan(65_536);
+    expect(body.length).toBeLessThanOrEqual(SUMMARY_MAX_CHARS);
+    for (const entry of many) {
+      expect(body).toContain(markerFor(findingKey(entry)));
+      expect(body).toContain(`**${entry.title}**`);
+    }
+    expect(body).toContain("x…");
+    // A summary that fits is left whole.
+    expect(summaryBody({ head: "a".repeat(40), runs, findings: many.slice(0, 2), panel })).toContain("x".repeat(4000));
   });
 });
 
@@ -177,7 +216,8 @@ describe("a P1's follow-up ticket", () => {
   it("names the pull request, the head, the finding and who found it, and ends with its one-word token", () => {
     const finding: Finding = { ...raw(), severity: "P1", reviewers: ["claude"] };
     const ticket = followUpTicket(finding, { repo: "example-org/acme-app", pr: 7, head: "a".repeat(40), panel: [{ name: "claude", model: "claude-opus-5-5" }] });
-    expect(ticket.token).toBe(ticketToken(7, findingKey(finding)));
+    expect(ticket.token).toBe(ticketToken("example-org/acme-app", 7, findingKey(finding)));
+    expect(ticket.token).toBe(`ralphreviewerexampleorgacmeapppr7k${findingKey(finding)}end`);
     expect(ticket.token).toMatch(/^[a-z0-9]+$/);
     expect(ticket.title).toBe(`reviewer P1 on PR #7: ${finding.title}`);
     expect(ticket.body).toContain("https://github.com/example-org/acme-app/pull/7");

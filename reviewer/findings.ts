@@ -210,34 +210,63 @@ export function markerOf(body: string): string | null {
   return MARKER.exec(body)?.[1] ?? null;
 }
 
-/** Every finding key a body carries: a summary review lists many findings, each with its marker. */
-export function markersOf(body: string): string[] {
-  return [...body.matchAll(new RegExp(MARKER.source, "g"))].map((match) => match[1]!);
-}
-
-/** A legacy inline review comment already on the pull request, as GitHub returns it. */
+/**
+ * A finding already on the pull request: a legacy inline review comment as
+ * GitHub returns it, or one entry of our summary review read back by
+ * {@link summaryEntries}.
+ */
 export interface ExistingComment {
   path: string;
   line: number | null;
   body: string;
 }
 
+const BADGE_LINE = /^!\[P[1-3] Badge\]\([^)]*\) \*\*/;
+
+/** A summary entry's place line: `` `path:line` `` or `` `path` ``, maybe followed by ` · follow-up ticket #12`. */
+const PLACE_LINE = /^`(.+?)(?::(\d+))?`(?: · .*)?$/;
+
 /**
- * Was this finding already posted? Its key in the record, or in one of our
- * summary review bodies (`reviewBodies`), or on one of the inline comments an
- * older reviewer posted — or one of those comments on the same file, near the
- * same line, saying the same thing: a reviewer rewording its title on the
- * next head must not post it twice.
+ * Every finding a summary review of ours lists, read back as an existing
+ * comment: its place, and a body whose first line is the badge and bold title
+ * and which carries the entry's marker. So the near-line, same-subject rule
+ * that catches a reworded finding on a legacy inline comment catches it in a
+ * summary too, and a reworded P1 is neither posted nor filed twice. A body
+ * that is not ours reads as no entries.
  */
-export function alreadyPosted(
-  finding: Finding,
-  existing: readonly ExistingComment[],
-  postedKeys: ReadonlySet<string>,
-  reviewBodies: readonly string[] = [],
-): boolean {
+export function summaryEntries(body: string): ExistingComment[] {
+  const entries: ExistingComment[] = [];
+  let current: { title: string; path: string | null; line: number | null } | null = null;
+  for (const line of body.split("\n")) {
+    if (BADGE_LINE.test(line)) {
+      current = { title: line, path: null, line: null };
+      continue;
+    }
+    if (current === null) continue;
+    const place = current.path === null ? PLACE_LINE.exec(line.trim()) : null;
+    if (place !== null) {
+      current.path = place[1]!;
+      current.line = place[2] === undefined ? null : Number(place[2]);
+      continue;
+    }
+    if (markerOf(line) !== null) {
+      if (current.path !== null) entries.push({ path: current.path, line: current.line, body: `${current.title}\n${line.trim()}` });
+      current = null;
+    }
+  }
+  return entries;
+}
+
+/**
+ * Was this finding already posted? Its key in the record, or on one of our
+ * existing comments (legacy inline ones, and the entries of our summary
+ * reviews) — or one of those on the same file, near the same line, saying the
+ * same thing: a reviewer rewording its title on the next head must not post
+ * it twice.
+ */
+export function alreadyPosted(finding: Finding, existing: readonly ExistingComment[], postedKeys: ReadonlySet<string>): boolean {
   const own = findingKey(finding);
   if (postedKeys.has(own)) return true;
-  if (reviewBodies.some((body) => markersOf(body).includes(own))) return true;
   const title = words(finding.title);
   return existing.some((comment) => {
     const key = markerOf(comment.body);
@@ -279,6 +308,9 @@ export const badgeOf = (severity: Finding["severity"]): string =>
 const placeOf = (finding: Pick<Finding, "path" | "line">): string =>
   finding.line === null ? `\`${finding.path}\`` : `\`${finding.path}:${finding.line}\``;
 
+/** Longest summary review body: under GitHub's 65,536-character limit, with room to spare. */
+export const SUMMARY_MAX_CHARS = 60_000;
+
 /** How one reviewer's run reads in a review summary. */
 export interface RunLine {
   name: string;
@@ -318,33 +350,50 @@ export function summaryBody(options: {
     lines.push("", `Did not finish: ${failed.map((run) => `${run.name} (\`${run.model}\`): ${run.why ?? "failed"}`).join("; ")}.`);
   }
   if (options.ticketsNote) lines.push("", options.ticketsNote);
-  for (const finding of options.findings) {
-    const key = findingKey(finding);
-    const ticket = options.tickets?.get(key);
-    const agreed = finding.reviewers.length > 1 ? " — reviewers agree" : "";
-    lines.push(
-      "",
-      "---",
-      "",
-      `${badgeOf(finding.severity)} **${finding.title.replace(/\*/g, "")}**`,
-      "",
-      `${placeOf(finding)}${ticket === undefined ? "" : ` · follow-up ticket ${ticket}`}`,
-      "",
-      finding.body,
-      "",
-      `<sub>Found by ${signature(finding, options.panel)}${agreed}.</sub>`,
-      markerFor(key),
-    );
-  }
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+  const render = (scenario: (finding: Finding) => string): string => {
+    const out = [...lines];
+    for (const finding of options.findings) {
+      const key = findingKey(finding);
+      const ticket = options.tickets?.get(key);
+      const agreed = finding.reviewers.length > 1 ? " — reviewers agree" : "";
+      out.push(
+        "",
+        "---",
+        "",
+        `${badgeOf(finding.severity)} **${finding.title.replace(/\*/g, "")}**`,
+        "",
+        `${placeOf(finding)}${ticket === undefined ? "" : ` · follow-up ticket ${ticket}`}`,
+        "",
+        scenario(finding),
+        "",
+        `<sub>Found by ${signature(finding, options.panel)}${agreed}.</sub>`,
+        markerFor(key),
+      );
+    }
+    return out.join("\n").replace(/\n{3,}/g, "\n\n");
+  };
+  const full = render((finding) => finding.body);
+  if (full.length <= SUMMARY_MAX_CHARS) return full;
+  // GitHub refuses a review body past 65,536 characters, and a refused post
+  // is retried every poll. Shrink every scenario evenly rather than drop a
+  // finding: each keeps its badge, title, place and marker, which are what
+  // the next poll reads back.
+  // Measured with a one-character scenario: an empty one would collapse its
+  // blank lines and undercount what every entry costs around it.
+  const fixed = render(() => "x").length - options.findings.length;
+  const each = Math.min(BODY_MAX_CHARS, Math.floor(Math.max(0, SUMMARY_MAX_CHARS - fixed) / Math.max(1, options.findings.length)));
+  return render((finding) => (finding.body.length <= each ? finding.body : each < 2 ? "" : cut(finding.body, each)));
 }
 
 /**
  * The search token a P1's follow-up ticket carries: one word of letters and
  * digits, as `Tracker.findByBodyMarker` asks, so a retry after a failed post
- * adopts the ticket it already filed instead of filing a second.
+ * adopts the ticket it already filed instead of filing a second. The repo is
+ * in it, as in `verifier/report.ts`'s `fixMarker`: two repositories filing
+ * into one tracker each have a pull request #7.
  */
-export const ticketToken = (pr: number, key: string): string => `ralphreviewerpr${pr}k${key}end`;
+export const ticketToken = (repo: string, pr: number, key: string): string =>
+  `ralphreviewer${repo.toLowerCase().replace(/[^a-z0-9]/g, "")}pr${pr}k${key}end`;
 
 /** Longest follow-up ticket title. */
 const TICKET_TITLE_CHARS = 120;
@@ -354,7 +403,7 @@ export function followUpTicket(
   finding: Finding,
   options: { repo: string; pr: number; head: string; panel: readonly Signer[] },
 ): { title: string; body: string; token: string } {
-  const token = ticketToken(options.pr, findingKey(finding));
+  const token = ticketToken(options.repo, options.pr, findingKey(finding));
   const title = cut(oneLine(`reviewer P1 on PR #${options.pr}: ${finding.title}`), TICKET_TITLE_CHARS);
   const body = [
     `The ralph reviewer found a P1 on https://github.com/${options.repo}/pull/${options.pr} at head \`${options.head}\`.`,

@@ -309,7 +309,7 @@ describe("publishing", () => {
     expect(ticket!.title).toBe("reviewer P1 on PR #7: Charges the card twice");
     expect(ticket!.body).toContain("https://github.com/example-org/acme-app/pull/7");
     expect(ticket!.body).toContain(SHA);
-    expect(ticket!.body).toContain(`ralphreviewerpr7k${findingKey(three()[0]!)}end`);
+    expect(ticket!.body).toContain(`ralphreviewerexampleorgacmeapppr7k${findingKey(three()[0]!)}end`);
     expect(review.body).toContain(`follow-up ticket ${h.tracker!.ref(ticket!.number)}`);
 
     expect(h.record()).toMatchObject({ state: "posted", posted: { reviewId: 991, inline: 0, outside: 3 } });
@@ -328,6 +328,33 @@ describe("publishing", () => {
     expect(posts(h)).toHaveLength(1);
     expect(h.tracker!.issues.size).toBe(1);
     expect(h.lines.at(-1)).toMatch(/nothing new to post \(3 findings, 3 already posted\)/);
+  });
+
+  it("files no second ticket and posts nothing when the next head rewords a posted P1 near its old line", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding({ severity: "P1", path: "src/q.ts", line: 42, title: "Retry drops the idempotency key" })], "comment");
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.issues.size).toBe(1);
+    // Forget the record's keys: only the summary on the pull request remembers it.
+    await withStore(h.storePath, (store) => { store.pulls["7"]!.postedKeys = []; });
+    await redrafted(h, [finding({ severity: "P1", path: "src/q.ts", line: 43, title: "Idempotency key dropped on retry" })]);
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.lines.at(-1)).toMatch(/nothing new to post \(1 finding, 1 already posted\)/);
+  });
+
+  it("files one ticket for two P1s of one key in one draft", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [
+      finding({ severity: "P1", line: 12, title: "Charges the card twice" }),
+      finding({ severity: "P1", line: 300, title: "Charges the card twice" }),
+    ], "comment");
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.writes.filter((write) => write.startsWith("create"))).toHaveLength(1);
+    expect(h.record()!.state).toBe("posted");
   });
 
   it("adopts the ticket a failed post already filed, rather than filing it twice", async () => {

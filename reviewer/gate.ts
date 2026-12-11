@@ -56,6 +56,7 @@ import {
   findingKey,
   followUpTicket,
   summaryBody,
+  summaryEntries,
   type ExistingComment,
   type Signer,
 } from "./findings";
@@ -364,9 +365,11 @@ async function publishOne(
     line: comment.line ?? comment.original_line ?? null,
     body: comment.body ?? "",
   }));
-  const reviewBodies = reviews.map((review) => review.body ?? "");
+  // Our summary reviews, read back entry by entry, so a reworded finding is
+  // caught near its old line as on a legacy comment.
+  for (const review of reviews) existing.push(...summaryEntries(review.body ?? ""));
   const postedKeys = new Set(record.postedKeys);
-  const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys, reviewBodies));
+  const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys));
   const p1s = fresh.filter((finding) => finding.severity === "P1");
   const panel: Signer[] = draft.runs.map((run) => ({ name: run.name, model: run.model }));
   const keys = fresh.map((finding) => findingKey(finding));
@@ -405,6 +408,9 @@ async function publishOne(
       ticketsLine = `; ${plural(p1s.length, "P1 ticket")} not filed: ${filing.why}`;
     } else {
       for (const finding of p1s) {
+        // Two P1s of one key (same file and title words, lines apart) are one
+        // ticket: its token is the key, so a second filing would only adopt it.
+        if (tickets.has(findingKey(finding))) continue;
         const ticket = followUpTicket(finding, { repo: deps.repo, pr: record.number, head: record.head, panel });
         const outcome = await fileFollowUp(filing.tracker, ticket);
         if (outcome.created) filed += 1;
@@ -504,8 +510,25 @@ async function main(): Promise<void> {
     initial: { config: start.config, rules: deps.rules, source: start.source },
     minFetchIntervalMs: interval * 1000,
   });
-  const fresh = (): Promise<PollDeps> =>
-    withLiveRules(live, deps, (config) => wire(root, process.env, config), (line) => console.log(`${PREFIX}: ${line}`));
+  // The config the deps were last wired from: the tracker is rebuilt from it
+  // when it was unavailable, since the live rules rewire only on a change.
+  let wiredConfig = start.config;
+  const fresh = async (): Promise<PollDeps> => {
+    const next = await withLiveRules(
+      live,
+      deps,
+      (config) => {
+        wiredConfig = config;
+        return wire(root, process.env, config);
+      },
+      (line) => console.log(`${PREFIX}: ${line}`),
+    );
+    // A tracker that could not be built at start (a credential not yet on
+    // the host, a flaky first call) is tried again every poll, rather than
+    // leaving P1s unfiled until the rules happen to change.
+    if (next.filing?.tracker === null) return { ...next, filing: filingOf(root, process.env, wiredConfig) };
+    return next;
+  };
 
   // The wait, the control hand-back and every line `ralph.sh` matches are the
   // runner's (#315); the gate only answers one poll, on freshly read rules.
