@@ -34,12 +34,14 @@ const BUN = spawnSync("bash", ["-c", "command -v bun"], { encoding: "utf8" }).st
 
 /**
  * Only a safety net: a gate that ignores its supervisor or its inbox would
- * sleep its whole 300s interval, and this fails it instead of hanging the run.
+ * sleep its whole 300s interval. Kept below `subprocessSuite`'s 30s test
+ * timeout so it fires first: the test fails on a "timeout" result and the
+ * child is killed, rather than left polling beside the vitest worker.
  */
-const KILL_AFTER_MS = 60_000;
+const KILL_AFTER_MS = 20_000;
 
 interface Run {
-  code: number | null | "timeout";
+  code: number | null | "timeout" | "spawn-error";
   out: string;
   err: string;
 }
@@ -68,12 +70,17 @@ export function gateContract(setup: GateContractSetup): void {
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const code = await new Promise<number | null | "timeout">((resolve) => {
+    const code = await new Promise<number | null | "timeout" | "spawn-error">((resolve) => {
       timer = setTimeout(() => {
         child.kill("SIGKILL");
         resolve("timeout");
       }, KILL_AFTER_MS);
       child.on("exit", (exitCode) => resolve(exitCode));
+      // A spawn that fails emits "error" and may never emit "exit".
+      child.on("error", (error) => {
+        err += String(error);
+        resolve("spawn-error");
+      });
     });
     clearTimeout(timer);
     return { code, out, err };

@@ -173,12 +173,11 @@ export function controlSliceSeconds(raw: string | undefined): number {
   return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : 15;
 }
 
-
 /* --------------------------------------------------------------------------
  * The runner.
  * ----------------------------------------------------------------------- */
 
-/** What one poll answers. Later tickets add answers; do not add any now. */
+/** What one poll answers: only what a gate on the runner needs today, so the runner stays as small as its callers. */
 export type PollAnswer =
   | { kind: "work"; case: string }
   // `waitSeconds`: this poll names its own wait (a throttled read, say).
