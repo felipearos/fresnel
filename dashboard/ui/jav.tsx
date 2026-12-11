@@ -5,12 +5,13 @@
  * A form over `GET /api/jav` and `POST /api/jav/save`. Edits are made to a
  * client-side copy through `jav-model.ts`; the save goes through the command
  * module and is judged by `models/jav.ts`, whose problem list is shown in full when
- * it refuses.
+ * it refuses. The draft's life (seed, rebase on a new read, dirty count, save
+ * and its settle) is the form draft session's (#330), over `javFields`.
  */
 import { useEffect, useState } from "react";
 import { CircleAlert, Info, Plus, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
 
-import type { JavConfigView, JavSaveResult, JavView } from "../contracts";
+import type { JavConfigView } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,11 +23,10 @@ import {
   DEFAULT_ROUTE,
   addLabel,
   idleLoops,
-  javChangedCount,
+  javFields,
   labelHint,
   needsTriager,
   removeLabel,
-  sameConfig,
   setEnabled,
   starterConfig,
   starterLabels,
@@ -35,17 +35,10 @@ import {
 } from "./jav-model";
 import { CommandNotice, LocalOnlyNote, useCommand } from "./command";
 import { DirtyNote, SaveBanner } from "./rules-ui";
-import type { CommandError } from "./command-model";
+import { useFormDraft } from "./form-draft";
 import { Loading } from "./loading";
 import { useJav, useTimeFormat } from "./use-reads";
 import { DisabledTip } from "./tip";
-
-type SaveState =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "saved"; at: Date }
-  | { kind: "failed"; problems: string[] }
-  | { kind: "refused"; error: CommandError };
 
 /** What "Who takes what" says above its table, the same before the routing is read as after. */
 function RoutesIntro() {
@@ -167,25 +160,13 @@ export function JavSettings({
   const read = jav.read.state === "loading" ? null : jav.read.data;
   // Only a read that never landed replaces the form: a failed re-read after a save keeps it.
   const loadError = jav.read.state === "error" && jav.read.data === null ? jav.read.message : null;
-  const [draft, setDraft] = useState<JavConfigView | null>(null);
   const [newLabel, setNewLabel] = useState("");
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  // The snapshot a save just replaced on the server: until the re-read lands,
-  // it is not judged against the draft, so the page does not flash "Unsaved
-  // changes" or the old routing's problems over a save that went through.
-  const [superseded, setSuperseded] = useState<JavView | null>(null);
   const saving = useCommand("/api/jav/save");
-
-  // Seeded per snapshot, not per render, so edits survive until a new read lands.
-  useEffect(() => {
-    if (read) setDraft(read.config);
-  }, [read]);
-
-  // At least 1 whenever the configs differ at all (a reorder counts no label or tick), so the note never says "no unsaved" over an enabled Save.
-  // Judged exactly as `dirty` below (a failed re-read ends the wait too), so the note and the close guard never disagree with Save.
-  const waiting = read !== null && read === superseded && jav.read.state !== "error";
-  const changes = read && draft && !waiting && !sameConfig(draft, read.config) ? Math.max(1, javChangedCount(draft, read.config)) : 0;
-  useEffect(() => onDirtyChange?.(changes), [changes, onDirtyChange]);
+  // The draft's life (seed, rebase, dirty count, save, settle) is the session's.
+  const { state, session } = useFormDraft(javFields, jav.read, saving, () => jav.reload());
+  const { draft, outcome } = state;
+  const busy = state.busy !== null;
+  useEffect(() => onDirtyChange?.(state.dirty), [state.dirty, onDirtyChange]);
 
   if (loadError) {
     return (
@@ -201,14 +182,8 @@ export function JavSettings({
 
   if (!read || !draft) return <JavLoading />;
 
-  // A failed re-read keeps the superseded data as its last, so it must end the wait too, or Save would stay held.
-  const pending = waiting;
-  const dirty = !pending && !sameConfig(draft, read.config);
   const starter = starterLabels(draft, read.reserved);
-  const edit = (next: JavConfigView) => {
-    setDraft(next);
-    if (save.kind !== "saving") setSave({ kind: "idle" });
-  };
+  const edit = (next: JavConfigView) => session.edit(next);
   const hint = labelHint(draft, read.reserved, newLabel);
   const stranded = draft.enabled ? strandedLabels(draft, read.loops) : [];
   const idle = draft.enabled ? idleLoops(draft, read.loops) : [];
@@ -220,30 +195,18 @@ export function JavSettings({
     setNewLabel("");
   };
 
-  const commit = async () => {
-    setSave({ kind: "saving" });
-    const result = await saving.send<Partial<JavSaveResult>>({ config: draft });
-    if (!result.ok) {
-      setSave(result.error.kind === "Aborted" ? { kind: "idle" } : { kind: "refused", error: result.error });
-      return;
-    }
-    // The route refuses an invalid routing with a 400 (above); a 2xx reading `valid: false` is held to the same list.
-    const body = result.value ?? {};
-    if (!body.valid) {
-      setSave({ kind: "failed", problems: body.problems ?? ["the save answered nothing"] });
-      return;
-    }
-    setSuperseded(read);
-    setSave({ kind: "saved", at: new Date() });
-    jav.reload();
-  };
+  // The session's outcome, split into what the sheet shows: the saved banner, a refused save's problems, or a refused send.
+  const notice = outcome?.kind === "notice" ? outcome.notice : null;
+  const savedAt = outcome?.kind === "notice" && outcome.notice.tone === "good" ? outcome.at : null;
+  const refused = outcome?.kind === "refused" ? outcome.error : null;
 
   return (
     <div className="space-y-6">
-      {save.kind === "saved" && !dirty && (
-        <SaveBanner notice={{ tone: "good", text: `Saved at ${tf.timeSeconds(save.at)}. Loops use it from their next ticket.` }} />
+      {/* Not over edits made while the save was in flight: loops will not use those. */}
+      {savedAt !== null && state.dirty === 0 && (
+        <SaveBanner notice={{ tone: "good", text: `Saved at ${tf.timeSeconds(new Date(savedAt))}. Loops use it from their next ticket.` }} />
       )}
-      {read.problems.length > 0 && !dirty && !pending && (
+      {read.problems.length > 0 && state.dirty === 0 && !state.awaitingRead && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
           <AlertTitle>This project's routing has problems, so every loop's pick is failing</AlertTitle>
@@ -405,13 +368,13 @@ export function JavSettings({
         )}
       </section>
 
-      {save.kind === "failed" && (
+      {notice?.tone === "bad" && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
           <AlertTitle>Not saved</AlertTitle>
           <AlertDescription>
             <ul className="list-disc space-y-1 pl-4">
-              {save.problems.map((problem) => (
+              {(notice.items ?? []).map((problem) => (
                 <li key={problem}>{problem}</li>
               ))}
             </ul>
@@ -419,13 +382,13 @@ export function JavSettings({
         </Alert>
       )}
 
-      {save.kind === "refused" && (
+      {refused !== null && (
         <Alert variant="destructive" className="bg-transparent">
           <CircleAlert />
           <AlertTitle>Not saved</AlertTitle>
           <AlertDescription>
             <div>
-              <CommandNotice error={save.error} />
+              <CommandNotice error={refused} />
             </div>
           </AlertDescription>
         </Alert>
@@ -442,29 +405,26 @@ export function JavSettings({
       </div>
 
       <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t bg-background px-4 py-3">
-        <DisabledTip why={saving.why} disabled={!dirty || save.kind === "saving" || saving.disabled}>
+        <DisabledTip why={saving.why} disabled={state.dirty === 0 || busy || saving.disabled}>
           <Button
             size="sm"
-            disabled={!dirty || save.kind === "saving" || saving.disabled}
-            onClick={commit}
+            disabled={state.dirty === 0 || busy || saving.disabled}
+            onClick={() => void session.save()}
           >
-            {save.kind === "saving" ? "Saving…" : "Save routing"}
+            {state.busy === "save" ? "Saving…" : "Save routing"}
           </Button>
         </DisabledTip>
         <LocalOnlyNote route="/api/jav/save" />
         <Button
           size="sm"
           variant="ghost"
-          disabled={!dirty || save.kind === "saving"}
-          onClick={() => {
-            setDraft(read.config);
-            setSave({ kind: "idle" });
-          }}
+          disabled={state.dirty === 0 || busy}
+          onClick={() => session.reset()}
         >
           <RotateCcw />
           Discard
         </Button>
-        <DirtyNote dirty={dirty ? changes : 0} />
+        <DirtyNote dirty={state.dirty} />
       </div>
     </div>
   );

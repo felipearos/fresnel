@@ -4,7 +4,8 @@
  * consistent: removing a label also drops it from every route, so the page
  * cannot build a route to a label that no longer exists.
  */
-import type { JavConfigView } from "../contracts";
+import type { JavConfigView, JavSaveResult, JavView } from "../contracts";
+import type { FormFields } from "./form-draft-session";
 
 /** What the starter (and a first switch-on) offers, so the operator starts from the usual three. */
 export const SUGGESTED_LABELS = ["difficulty:easy", "difficulty:medium", "difficulty:hard"];
@@ -129,3 +130,35 @@ export function javChangedCount(a: JavConfigView, b: JavConfigView): number {
   }
   return (a.enabled === b.enabled ? 0 : 1) + labelDiff + ticks;
 }
+
+/**
+ * The routing form's fields for the form draft session (#328). It has no
+ * always-follow field: the switch is part of the draft, saved with the rest.
+ */
+export const javFields: FormFields<JavView, JavConfigView, { config: JavConfigView }, JavSaveResult> = {
+  fromView: (view) => view.config,
+  // A reorder changes no label and no tick but is still a change: at least one whenever the configs differ.
+  changedCount: (a, b) => (sameConfig(a, b) ? 0 : Math.max(1, javChangedCount(a, b))),
+  // The routing's checks are `models/jav.ts`'s, judged on save; the sheet
+  // already shows the stranded-label and idle-loop warnings itself.
+  problems: () => [],
+  body: (form) => ({ config: form }),
+  // Never reached (body is never null), but the session needs one.
+  notSaved: () => ({ tone: "bad", text: "Not saved" }),
+  // An answer without a boolean `valid`, or a refusal naming no problem, is not
+  // one the sheet can read: the session refuses it as empty rather than drawing
+  // "Not saved" over an empty list.
+  answer(value) {
+    if (typeof value !== "object" || value === null) return null;
+    const { valid, problems } = value as { valid?: unknown; problems?: unknown };
+    if (typeof valid !== "boolean") return null;
+    const listed = Array.isArray(problems) ? problems.filter((p): p is string => typeof p === "string") : [];
+    if (!valid && listed.length === 0) return null;
+    return { valid, problems: listed };
+  },
+  // A 2xx answering `valid: false` is a failed save, and lists its problems.
+  settle: (answer) =>
+    answer.valid
+      ? { landed: true, notice: { tone: "good", text: "Saved. Loops use it from their next ticket." } }
+      : { landed: false, notice: { tone: "bad", text: "Not saved", items: answer.problems } },
+};

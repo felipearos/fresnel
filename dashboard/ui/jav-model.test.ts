@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { JavConfigView } from "../contracts";
+import type { JavConfigView, JavView } from "../contracts";
 import {
   addLabel,
   idleLoops,
+  javFields,
   javChangedCount,
   labelHint,
   needsTriager,
@@ -139,5 +140,65 @@ describe("setEnabled with reserved labels", () => {
   it("never starts from a label the loop already uses", () => {
     expect(setEnabled(off, true, ["difficulty:easy"]).labels).toEqual(["difficulty:medium", "difficulty:hard"]);
     expect(starterLabels(off, ["difficulty:easy"])).toEqual(["difficulty:medium", "difficulty:hard"]);
+  });
+});
+
+describe("javFields", () => {
+  const view: JavView = { path: "/x/jav.json", exists: true, project: "acme-app", own: true, config: routed, problems: [], loops: ["ralph", "remo"], reserved: [] };
+
+  it("builds the form from the view's config", () => {
+    expect(javFields.fromView(view)).toEqual(routed);
+  });
+
+  it("counts 0 for equal configs, the label and tick edits otherwise, and at least 1 for a reorder", () => {
+    expect(javFields.changedCount(routed, { ...routed })).toBe(0);
+    expect(javFields.changedCount(addLabel(routed, "difficulty:medium"), routed)).toBe(1);
+    expect(javFields.changedCount(toggleRoute(toggleRoute(routed, "ralph", "difficulty:easy"), "remo", "difficulty:hard"), routed)).toBe(2);
+    const reordered = { ...routed, labels: [...routed.labels].reverse() };
+    expect(javChangedCount(reordered, routed)).toBe(0);
+    expect(javFields.changedCount(reordered, routed)).toBe(1);
+  });
+
+  it("finds no problems: the routing is judged on save", () => {
+    expect(javFields.problems(routed)).toEqual([]);
+    expect(javFields.problems(off)).toEqual([]);
+  });
+
+  it("sends the form as the config", () => {
+    expect(javFields.body(routed)).toEqual({ config: routed });
+  });
+
+  it("has a bad-tone not-saved notice", () => {
+    expect(javFields.notSaved(routed)).toEqual({ tone: "bad", text: "Not saved" });
+  });
+
+  it("reads an answer only when `valid` is a boolean", () => {
+    expect(javFields.answer({ valid: true, problems: [] })).toEqual({ valid: true, problems: [] });
+    expect(javFields.answer({ valid: false, problems: ["bad label", 3, null] })).toEqual({ valid: false, problems: ["bad label"] });
+    expect(javFields.answer({ valid: false, problems: "bad label" })).toBeNull();
+    expect(javFields.answer({ valid: false })).toBeNull();
+    expect(javFields.answer({ valid: false, problems: [3] })).toBeNull();
+    expect(javFields.answer({ valid: true })).toEqual({ valid: true, problems: [] });
+    expect(javFields.answer({ problems: [] })).toBeNull();
+    expect(javFields.answer({ valid: "true", problems: [] })).toBeNull();
+    expect(javFields.answer(null)).toBeNull();
+    expect(javFields.answer(undefined)).toBeNull();
+    expect(javFields.answer("saved")).toBeNull();
+    expect(javFields.answer(1)).toBeNull();
+  });
+
+  it("settles a valid answer as landed and an invalid one as a failed save listing its problems", () => {
+    expect(javFields.settle({ valid: true, problems: [] })).toEqual({
+      landed: true,
+      notice: { tone: "good", text: "Saved. Loops use it from their next ticket." },
+    });
+    expect(javFields.settle({ valid: false, problems: ["a", "b"] })).toEqual({
+      landed: false,
+      notice: { tone: "bad", text: "Not saved", items: ["a", "b"] },
+    });
+  });
+
+  it("has no always-follow field", () => {
+    expect(javFields.follows).toBeUndefined();
   });
 });
