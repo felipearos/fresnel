@@ -19,7 +19,7 @@
  *          the deadline every time. With no list configured, every check
  *          counts. A PR that enters the queue meanwhile (a queue rule that
  *          enqueues settled PRs by itself) switches to merge mode, but only
- *          once the read's head is the pushed commit: a stale read of the
+ *          once a read has shown the pushed commit: a stale read of the
  *          previous, queued head never does.
  *   merge  the queue, exactly as `ci/merge-wait.ts` judges it — this reuses its
  *          `judge`, so the two cannot disagree about what `dequeued` means.
@@ -607,6 +607,7 @@ export async function wait(
   const queue: Progress = { polls: 0, sawQueued: false };
   let ciPolls = 0;
   let mismatchPolls = 0;
+  let sawOwnHead = false;
   let conflictPolls = 0;
   let missingPolls = 0;
   const missingLimit = options.missingPolls ?? DEFAULT_MISSING_POLLS;
@@ -654,8 +655,12 @@ export async function wait(
 
       // Only the pushed commit's place in the queue counts: a stale read of the
       // previous, queued head would skip judging the new commit's CI (#291).
+      // A stale read can only come before the pushed head was first seen; a
+      // queued head that differs after that is the queue's own update of the
+      // branch, which still means the PR is in the queue.
       const ownHead = options.head === null || snapshot.head === options.head;
-      if (mode === "ci" && ownHead && isQueued(snapshot, options.labels)) {
+      if (ownHead) sawOwnHead = true;
+      if (mode === "ci" && (ownHead || sawOwnHead) && isQueued(snapshot, options.labels)) {
         mode = "merge";
         conflictPolls = 0;
         missingPolls = 0;

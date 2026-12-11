@@ -60,6 +60,19 @@ describe("changing mode on a queued read", () => {
     expect(result.mode).toBe("ci");
   });
 
+  it("follows the queue when it updates the branch after the pushed commit was seen", async () => {
+    const result = await wait(
+      options({ head: "new" }),
+      sequence([
+        snapshot({ head: "new", checks: [{ name: "Vercel", state: "pending", url: null }] }),
+        snapshot({ head: "queue-update", labels: ["queued"] }),
+        snapshot({ head: "queue-update", state: "MERGED", mergedAt: "2026-12-11T00:00:00Z" }),
+      ]),
+    );
+    expect(result.outcome).toBe("merged");
+    expect(result.mode).toBe("merge");
+  });
+
   it("still waits for the merge once the pushed commit itself is queued", async () => {
     const result = await wait(
       options({ head: "new" }),
