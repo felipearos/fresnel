@@ -639,8 +639,15 @@ verifier's, the sentinel's, the ci-doctor's, the pr-medic's, the clerk's, the co
 runner") ends the way every other gate on it
 does: `--once` exits 0 on work (printing `work available — …`),
 1 on nothing to do (`nothing to do — …`), and 2 with the reason on stderr when
-the gate is broken. A new role's gate is built on the runner: it supplies its name, its
-default poll interval and one poll, and its test file runs the shared gate
+the gate is broken. A new role's gate is built on the runner, and writing it
+is writing a poll and its wiring: it supplies its name, its default poll
+interval and one poll, and hands them to the runner's `gateMain`. It carries
+no wait of its own: the sleep, the control hand-back, the waiting line, the
+interval reader and the supervisor checks are the runner's, and a helper it
+needs (`formatDuration`, `supervisorPidFrom`, …) is imported from
+`loop/gate-runner.ts`, never from another role's gate
+(`loop/gate-imports.test.ts` reads the new role's `intakeGate` from
+`roles/roles.ts` and fails otherwise, #326). Its test file runs the shared gate
 contract suite (`loop/gate-contract.ts`) against it. It reports its outcome
 through the runner: given `RALPH_GATE_OUTCOME_FILE`, the runner writes the
 outcome as fields, and a poll's work answer describes its work in them (the

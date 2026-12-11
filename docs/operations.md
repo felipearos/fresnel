@@ -510,11 +510,22 @@ project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `se
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
-No role's gate imports another role's gate (#314; `loop/gate-imports.test.ts`
-fails if one does). Two exceptions stand for now: any gate may import the
-coder's gate (`frontier/frontier-gate.ts`) for the wait helpers, and the
-triager's gate wraps the coder's. What gates and other modules share lives in
-a module that is not a gate: `frontier/pull-requests.ts` (the provenance
+The gate runner is the one home of a gate's wait: the supervisor pid and
+gone-supervisor checks, the secret re-read, the wait resume, sleeping in
+slices, the control slice, the interval reader and the duration format all
+live in `loop/gate-runner.ts`, and every module that needs one imports it from
+there; the coder's gate no longer passes them through (#326). Writing a new
+gate is writing its poll and its wiring (the name, the default interval, the
+`gateMain` call), never a wait.
+
+No role's gate imports another role's gate (#314), with one exception: the
+triager's gate wraps the coder's poll. No other module imports the coder's
+gate (`frontier/frontier-gate.ts`), and every intake gate a role declares in
+`roles/roles.ts` runs through the gate runner with no wait of its own.
+`loop/gate-imports.test.ts` pins all three, reading the roles from their
+descriptors so a role added later is covered. What gates and other modules
+share lives in a module that is not a gate: `loop/gate-runner.ts` (the wait),
+`frontier/pull-requests.ts` (the provenance
 pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
 (where the plan lives; its fences are parsed in `frontier/next-tasks.ts`),
 `tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
