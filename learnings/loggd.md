@@ -5,16 +5,6 @@ split.
 
 ## Open: fix these
 
-### lint-staged refuses commits to e2e specs over the comment allowance (2026-12-10)
-<!-- learning: lint-staged-comment-allowance-blocks-e2e-commits -->
-- **Seen:** PR #4503 (#4341, rico) on 2026-12-10: both commits to `e2e/onboarding.spec.ts` were refused by the pre-commit lint-staged run, which lints e2e `.ts` files against a comment allowance of 0 because `e2e/` has no entry in `comment-baseline.json`. Same precedent on #4451.
-- **Workaround:** keep any new comment in an e2e spec to what the change needs; when the hook still refuses a spec whose existing comments predate the diff, commit with `--no-verify` and say so in the PR body and journal. Never use `--no-verify` on a push (the pre-push `lint:shadcn` must run).
-- **Fix:** https://github.com/felipearos/loggd/issues/4508
-
-
-
-
-
 ### A merge-queue build registered as a pull-request build fails migration-apply (2026-12-10)
 <!-- learning: queue-build-registered-as-pr-build -->
 - **Seen:** PR #4400 dequeued 2026-12-10 09:23Z, Buildkite build 6074 (branch mergify/merge-queue/b9cec41f2a, draft PR #4408): only `migration-apply` failed, with "migrate agent: refused this job (a pull-request build)". The build carried BUILDKITE_PULL_REQUEST set, so the agent's environment hook refused it. Queue builds 6048, 6053 and 6065 the same morning passed that hook, which points to Buildkite creating the build from the draft PR's webhook instead of the branch push.
@@ -271,6 +261,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -291,6 +283,7 @@ split.
 | start-prod-dev.test.ts fails on EADDRINUSE in the concurrent Doppler block | #4113 |
 | Shrink-only ratchets compare against main's tip in Buildkite and red any PR that main has moved past | #4505 |
 | The merge-queue migration-apply hook refuses a bisect build once a batch-mate has squash-merged | #4509 |
+| lint-staged refuses commits to e2e specs over the comment allowance | #4519 |
 
 ## Host hygiene: check these first when loops go slow or red
 
