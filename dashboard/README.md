@@ -2849,6 +2849,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   form runs on it too (#332), handing in its per-key rebase and after-save
   rules (`settingsFields` in `ui/settings-form-model.ts`); a refused or
   cancelled proposal now re-reads the settings too.
+  `settleCommand` is the settle step for a one-off command outside a draft
+  (#335): cancelled, refused (an empty answer as `EMPTY_ANSWER`) or answered,
+  and `settleAnswer` is built on it. The Add connector modal, the
+  per-connector forms (`ui/connector-forms.tsx`) and the connect panel settle
+  every test, save, setup PR and disconnect through it and keep their own
+  field state; a setup PR that fails after the token was stored still says so
+  (`setupNotOpened` in `ui/add-connector-model.ts`).
 - `ui/shell-parts.tsx` — the small display helpers both the shell and the
   controls draw with (tones, the status and role badges, the observer's
   reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`
