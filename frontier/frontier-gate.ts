@@ -10,9 +10,12 @@
  * empty and it would spin down instantly, every time, until the backlog widens.
  *
  * So the supervisor asks first, and waits rather than spawning. This file is
- * that question. Its polls are READ-ONLY: the frontier is consulted through
- * `--take-one --dry-run`, which keeps every live re-read and skips only the
- * claim, and the pull requests through `gh pr list`. An idle loop polls for
+ * that question: one poll (`coderPoll`), which the gate runner
+ * (`loop/gate-runner.ts`, #315) asks once or waits on, printing the waiting
+ * line and every hand-back `ralph.sh` matches. Its polls are READ-ONLY: the
+ * frontier is consulted through `--take-one --dry-run`, which keeps every live
+ * re-read and skips only the claim, and the pull requests through
+ * `gh pr list`. An idle loop polls for
  * hours, and a claim taken on a poll it then did not act on (a held verdict,
  * a pending control) would fence a ticket off from every sibling for nothing.
  *
@@ -81,18 +84,18 @@ import { join } from "node:path";
 // itself; re-exported so every importer of the gate keeps compiling.
 export { closableParent, parsePlanFences, type OpenIssue, type PlanFences } from "./next-tasks";
 
-import { hasPendingControl } from "../loop/control-inbox";
-// The blocking wait's helpers moved to the gate runner (#315); re-exported
-// under their old names so the gates not yet moved keep compiling unchanged.
+// The blocking wait is the gate runner's (#315): this gate answers one poll
+// (`coderPoll`) and the runner waits, prints and hands back. Its helpers are
+// re-exported under their old names so the gates not yet moved keep compiling
+// unchanged.
 import {
-  controlSliceSeconds,
-  formatDuration,
-  gateResume,
-  secretRereadDue,
-  secretRereadLine,
-  sleepInSlices,
-  supervisorGone,
-  supervisorPidFrom,
+  gateMain,
+  outcomeLine,
+  realWorld,
+  runnerWaitingLine,
+  type GateDefinition,
+  type PollAnswer,
+  type PollContext,
 } from "../loop/gate-runner";
 export {
   SECRET_REREAD_PHRASE,
@@ -121,7 +124,7 @@ import {
 } from "../claims/gate-verdict-store";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
-import { DEFAULT_ROLE, readOnlyCheckout, shepherds, type Role } from "../roles/roles";
+import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import { roleOf } from "../models/roster";
 
 /**
@@ -152,6 +155,9 @@ const PR_LIMIT = 100;
 const ISSUE_LIMIT = 500;
 
 const dim = (s: string): string => `\x1b[2m${s}\x1b[0m`;
+
+/** The line prefix `ralph.sh` matches this gate's lines on. */
+const GATE_NAME = "frontier-gate";
 
 /** One reason the gate would spawn, or the reason it would not. */
 export type Verdict =
@@ -659,12 +665,9 @@ export function waitingLine(
   verdict: Verdict,
   state: { poll: number; waitingSince: Date; now: Date; intervalSeconds: number },
 ): string {
-  const idleSeconds = Math.max(0, Math.round((state.now.getTime() - state.waitingSince.getTime()) / 1000));
-  const at = state.now.toISOString().replace(/\.\d+Z$/, "Z");
-  return (
-    `frontier-gate: ${verdict.why} at ${at} — ` +
-    `waiting ${state.intervalSeconds}s (poll ${state.poll}, idle ${formatDuration(idleSeconds)})`
-  );
+  // The runner's own line (#315), so this export and the live wait cannot drift.
+  const { intervalSeconds, ...rest } = state;
+  return runnerWaitingLine(GATE_NAME, verdict.why, { ...rest, waitSeconds: intervalSeconds });
 }
 
 /**
@@ -701,17 +704,24 @@ export function holdDecision(
   return held === null ? "wait" : "release";
 }
 
+/**
+ * What the budget hand-back names between its dashes: the held subject, since
+ * when, and for how long. The runner prints it as `hold budget spent — … —
+ * after poll N`.
+ */
+function heldText(held: HeldVerdict, now: Date): string {
+  return `${describeSubject(held)} held since ${held.first} (${compactDuration(holdAge(held, now))})`;
+}
+
 /** The hand-back once a hold's budget is spent; `ralph.sh` reads `after poll N` from it. */
 export function holdBudgetLine(held: HeldVerdict, now: Date, poll: number): string {
-  return (
-    `frontier-gate: hold budget spent — ${describeSubject(held)} held since ${held.first} ` +
-    `(${compactDuration(holdAge(held, now))}) — after poll ${poll}`
-  );
+  return outcomeLine(GATE_NAME, { kind: "hold-budget", held: heldText(held, now), poll });
 }
 
 /** The hand-back when a held verdict turned into a definite "no work". */
 export function holdReleasedLine(verdict: Verdict): string {
-  return `frontier-gate: hold released — ${verdict.why}`;
+  // `poll` is not part of this line; the outcome type carries it for the file.
+  return outcomeLine(GATE_NAME, { kind: "hold-released", reason: verdict.why, poll: 0 });
 }
 
 /** The verdict a holding poll reports in its waiting line, so the log says why work is not taken. */
@@ -1375,7 +1385,7 @@ async function probeForClaim(
  * matches it and goes back to its control checkpoint instead of starting an
  * iteration — the checkpoint is the only place a command is applied.
  */
-export const CONTROL_PENDING_LINE = "frontier-gate: control command waiting — handing back to the supervisor";
+export const CONTROL_PENDING_LINE = outcomeLine(GATE_NAME, { kind: "control" });
 
 /**
  * The wait after a poll GitHub throttled. Four loops on one account were
@@ -1405,17 +1415,140 @@ export interface FrontierGateHooks {
   beforePoll?: () => Promise<void>;
 }
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Everything one coder poll reads or does outside itself, injectable so its suite runs in process. */
+export interface CoderPollDeps {
+  /** `--claim` was passed: only the supervisor's gate claims. */
+  claiming: boolean;
+  /** The read-only dry run (`probeForClaim`). */
+  probe: () => Promise<{ verdict: Verdict; claim: ClaimContext | null }>;
+  /** The real `--take-one` (`claimFrontier`). */
+  claim: (context: ClaimContext) => Promise<Verdict>;
+  /** The #771 hold record (`readHeld`). */
+  readHeld: () => HeldVerdict | null;
+  /** The park sweep (`parkSweep`), a no-op unless the supervisor asked for it. */
+  parkSweep: () => void;
+  /** The wrapping gate's step (the triager's hand-off pass). */
+  beforePoll?: () => Promise<void>;
+  holdBudgetHours: number;
+  throttleCapSeconds: number;
+  now: () => Date;
+  /** `rateLimitWaitSeconds`' jitter. */
+  random?: () => number;
+  log: (line: string) => void;
+}
+
 /**
- * One step a role's gate adds before a probe. Best-effort by contract: the
- * gate is the only thing keeping an idle loop alive, so a step that throws is
- * one log line and the probe runs as usual.
+ * One poll of the coder's gate: what the gate's own loop did between two
+ * waits, now answered to the runner (#323), which waits, prints the waiting
+ * line and every hand-back `ralph.sh` matches. Keeps the throttled streak in
+ * its closure, so one poll function serves one run.
  */
-async function beforePoll(hooks: FrontierGateHooks): Promise<void> {
-  try {
-    await hooks.beforePoll?.();
-  } catch (error) {
-    console.log(`frontier-gate: before-poll step failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
+export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promise<PollAnswer> {
+  let throttledStreak = 0;
+
+  /**
+   * One step a role's gate adds before a probe. Best-effort by contract: the
+   * gate is the only thing keeping an idle loop alive, so a step that throws
+   * is one log line and the probe runs as usual.
+   */
+  const beforePoll = async (): Promise<void> => {
+    try {
+      await deps.beforePoll?.();
+    } catch (error) {
+      deps.log(`${GATE_NAME}: before-poll step failed: ${messageOf(error)}`);
+    }
+  };
+
+  const once = async (): Promise<PollAnswer> => {
+    await beforePoll();
+    const probed = await deps.probe();
+    let verdict = deps.claiming && probed.claim !== null ? await deps.claim(probed.claim) : probed.verdict;
+    // A claim run that could not answer (the claim lock busy, a throttle, bad
+    // output) is not "nothing to do": `--once`'s exit 1 stops an ungated run as
+    // completed. Fall back to the dry run's verdict and let the session claim,
+    // as it did before #5. Only a lost race is a definite no.
+    if (!verdict.work && "undetermined" in verdict && verdict.undetermined) verdict = probed.verdict;
+    // No fields: the case text stays the only description of the work.
+    return verdict.work ? { kind: "work", case: verdict.why } : { kind: "idle", reason: verdict.why };
+  };
+
+  const blocking = async (context: PollContext): Promise<PollAnswer> => {
+    // Best-effort like the before-poll step: `parkSweep` logs its own
+    // failures, and anything that escapes it must not cost the poll.
+    try {
+      deps.parkSweep();
+    } catch (error) {
+      deps.log(`${GATE_NAME}: park sweep failed: ${messageOf(error)}`);
+    }
+    await beforePoll();
+    // Re-read every poll: the supervisor releases, clears or replaces the record
+    // between gates. Read before the probe so the hold decision is made before
+    // any claim: a held subject must not be claimed, which is why the claim
+    // waits for a "report" rather than riding on every poll.
+    const held = deps.readHeld();
+    const { verdict: probed, claim } = await deps.probe();
+    const now = deps.now();
+    let decision = holdDecision(probed, held, now, deps.holdBudgetHours);
+    let polled = probed;
+    // A hold names a kind as well as a number. When the dry run offers another
+    // kind of work on the held number (a held closure whose parent is now an
+    // ordinary ticket), a number-fenced claim would exclude the very work on
+    // offer and wait on it for ever. Skip the claim: report the dry run's
+    // verdict unmarked and let the session claim, as it did before #5.
+    const sameNumberAsHeld =
+      held !== null && !held.released && verdictSubject(probed.why)?.ticket === held.ticket;
+    if (decision === "report" && deps.claiming && claim !== null && !sameNumberAsHeld) {
+      // The claim also fences off the subject an active hold keeps this loop
+      // off: the dry run's ticket is not the held one ("report" says so), but
+      // the real take-one may lose it to a sibling and walk onto the next,
+      // which can be. Only the claim run is fenced; the dry run must still see
+      // the held subject, or the hold would read as released.
+      const fenced = held !== null && !held.released ? { ...claim, exclude: [held.ticket] } : claim;
+      polled = await deps.claim(fenced);
+      if (!polled.work) {
+        // A claim run that could not answer (non-zero exit, unreadable output,
+        // the claim lock busy) is not a lost race. Waiting on it would wait
+        // forever if it kept failing while the dry run kept offering work — a
+        // stuck loop. Report the dry run's verdict instead, unmarked, so the
+        // session claims as it did before #5 and `ralph.sh`'s
+        // `lost_claim_race` covers it, as `--once` does. A throttled claim
+        // run and a definite lost race are no-work polls: wait the usual
+        // interval (or the throttle backoff) and ask again. Never a release,
+        // though — neither says whether a held subject went away.
+        const undetermined = "undetermined" in polled && polled.undetermined;
+        const throttled = "rateLimited" in polled && polled.rateLimited === true;
+        if (undetermined && !throttled) polled = probed;
+        else decision = "wait";
+      }
+    }
+    if (decision === "report") return { kind: "work", case: polled.why };
+    if (decision === "budget" && held !== null) return { kind: "hold-budget", held: heldText(held, now) };
+    if (decision === "release") return { kind: "hold-released", reason: probed.why };
+    // A hold is a no-work poll in every other respect: same wait, same wakes.
+    const verdict = decision === "hold" && held !== null ? holdingVerdict(probed, held) : polled;
+    const throttled = "rateLimited" in verdict && verdict.rateLimited === true;
+    throttledStreak = throttled ? throttledStreak + 1 : 0;
+    if (!throttled) return { kind: "idle", reason: verdict.why };
+    const waitSeconds = rateLimitWaitSeconds(
+      {
+        streak: throttledStreak,
+        intervalSeconds: context.intervalSeconds,
+        retryAfterSeconds: verdict.retryAfterSeconds ?? null,
+        maxSeconds: deps.throttleCapSeconds,
+      },
+      deps.random,
+    );
+    return { kind: "idle", reason: verdict.why, waitSeconds };
+  };
+
+  return (context) => (context.once ? once() : blocking(context));
+}
+
+/** The coder's gate on the runner: `frontier-gate`, polled by `coderPoll`. */
+export function coderGate(deps: CoderPollDeps, defaultPollSeconds: number): GateDefinition {
+  return { name: GATE_NAME, defaultPollSeconds, poll: coderPoll(deps) };
 }
 
 /** How long one park sweep may run before the gate gives up on it and polls. */
@@ -1478,120 +1611,28 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   const recovering = claiming || argv.includes("--recover-own");
   const probeOptions = recovering ? { recover: recoverClaim } : {};
 
-  if (argv.includes("--once")) {
-    await beforePoll(hooks);
-    const probed = await probeForClaim(intakeRole(currentLoopName()), probeOptions);
-    let verdict = claiming && probed.claim !== null ? await claimFrontier(probed.claim) : probed.verdict;
-    // A claim run that could not answer (the claim lock busy, a throttle, bad
-    // output) is not "nothing to do": `--once`'s exit 1 stops an ungated run as
-    // completed. Fall back to the dry run's verdict and let the session claim,
-    // as it did before #5. Only a lost race is a definite no.
-    if (!verdict.work && "undetermined" in verdict && verdict.undetermined) verdict = probed.verdict;
-    console.log(`frontier-gate: ${verdict.work ? "work available" : "nothing to do"} — ${verdict.why}`);
-    process.exitCode = verdict.work ? 0 : 1;
-    return;
-  }
-
-  const intervalSeconds = parseInterval(argv[0]);
-  const { waitingSince, firstPoll } = gateResume(process.env, new Date());
-  const supervisorPid = supervisorPidFrom(process.env, process.ppid);
-  const slice = controlSliceSeconds(process.env.RALPH_CONTROL_POLL_SECONDS);
+  const once = argv.includes("--once");
+  // Validated here, before the runner: its own reading falls back to the
+  // default on a bad value, and a gate polling on an interval nobody asked for
+  // must fail loudly instead (`main` prints it, exit 2).
+  const interval = once ? roleDescriptor(DEFAULT_ROLE).pollSeconds : parseInterval(argv[0]);
   const root = process.cwd();
-  const throttleCap = rateLimitMaxSeconds(process.env.RALPH_GATE_RATE_LIMIT_MAX_SECONDS);
-  let throttledStreak = 0;
-  // A malformed budget falls back to the default rather than stopping the gate.
-  const holdBudget = holdBudgetHours(process.env.RALPH_GATE_HOLD_BUDGET_HOURS) ?? DEFAULT_HOLD_BUDGET_HOURS;
-  // Once, outside the loop: see `intakeRole`.
+  // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());
-
-  for (let poll = firstPoll; ; poll++) {
-    parkSweep(process.env, root);
-    await beforePoll(hooks);
-    // Re-read every poll: the supervisor releases, clears or replaces the record
-    // between gates. Read before the probe so the hold decision is made before
-    // any claim: a held subject must not be claimed, which is why the claim
-    // waits for a "report" rather than riding on every poll.
-    const held = readHeld(gateVerdictPath(process.env, root));
-    const { verdict: probed, claim } = await probeForClaim(role, probeOptions);
-    const now = new Date();
-    let decision = holdDecision(probed, held, now, holdBudget);
-    let polled = probed;
-    // A hold names a kind as well as a number. When the dry run offers another
-    // kind of work on the held number (a held closure whose parent is now an
-    // ordinary ticket), a number-fenced claim would exclude the very work on
-    // offer and wait on it for ever. Skip the claim: report the dry run's
-    // verdict unmarked and let the session claim, as it did before #5.
-    const sameNumberAsHeld =
-      held !== null && !held.released && verdictSubject(probed.why)?.ticket === held.ticket;
-    if (decision === "report" && claiming && claim !== null && !sameNumberAsHeld) {
-      // The claim also fences off the subject an active hold keeps this loop
-      // off: the dry run's ticket is not the held one ("report" says so), but
-      // the real take-one may lose it to a sibling and walk onto the next,
-      // which can be. Only the claim run is fenced; the dry run must still see
-      // the held subject, or the hold would read as released.
-      const fenced = held !== null && !held.released ? { ...claim, exclude: [held.ticket] } : claim;
-      polled = await claimFrontier(fenced);
-      if (!polled.work) {
-        // A claim run that could not answer (non-zero exit, unreadable output,
-        // the claim lock busy) is not a lost race. Waiting on it would wait
-        // forever if it kept failing while the dry run kept offering work — a
-        // stuck loop. Report the dry run's verdict instead, unmarked, so the
-        // session claims as it did before #5 and `ralph.sh`'s
-        // `lost_claim_race` covers it, as `--once` does. A throttled claim
-        // run and a definite lost race are no-work polls: wait the usual
-        // interval (or the throttle backoff) and ask again. Never a release,
-        // though — neither says whether a held subject went away.
-        const undetermined = "undetermined" in polled && polled.undetermined;
-        const throttled = "rateLimited" in polled && polled.rateLimited === true;
-        if (undetermined && !throttled) polled = probed;
-        else decision = "wait";
-      }
-    }
-    if (decision === "report") {
-      console.log(`frontier-gate: work available — ${polled.why}`);
-      return;
-    }
-    if (decision === "budget" && held !== null) {
-      console.log(holdBudgetLine(held, now, poll));
-      return;
-    }
-    if (decision === "release") {
-      console.log(holdReleasedLine(probed));
-      return;
-    }
-    // A hold is a no-work poll in every other respect: same wait, same wakes.
-    const verdict = decision === "hold" && held !== null ? holdingVerdict(probed, held) : polled;
-    const throttled = "rateLimited" in verdict && verdict.rateLimited === true;
-    throttledStreak = throttled ? throttledStreak + 1 : 0;
-    const wait = throttled
-      ? rateLimitWaitSeconds({
-          streak: throttledStreak,
-          intervalSeconds,
-          retryAfterSeconds: verdict.retryAfterSeconds ?? null,
-          maxSeconds: throttleCap,
-        })
-      : intervalSeconds;
-    // Unbuffered and immediate: this line is the only evidence that an idle
-    // supervisor is alive, so it must not sit in a pipe waiting for the next.
-    console.log(waitingLine(verdict, { poll, waitingSince, now: new Date(), intervalSeconds: wait }));
-    // No sleep here: the supervisor re-reads its unread secrets, then runs the gate again.
-    if (secretRereadDue(process.env, poll)) {
-      console.log(secretRereadLine("frontier-gate", wait, poll));
-      return;
-    }
-    const woke = await sleepInSlices(wait, slice, () => {
-      if (supervisorGone(supervisorPid)) return "orphaned" as const;
-      return hasPendingControl(root) ? ("control" as const) : null;
-    });
-    if (woke === "orphaned") {
-      console.log(`frontier-gate: supervisor ${supervisorPid} is gone — stopping.`);
-      return;
-    }
-    if (woke === "control") {
-      console.log(CONTROL_PENDING_LINE);
-      return;
-    }
-  }
+  const deps: CoderPollDeps = {
+    claiming,
+    probe: () => probeForClaim(role, probeOptions),
+    claim: claimFrontier,
+    readHeld: () => readHeld(gateVerdictPath(process.env, root)),
+    parkSweep: () => parkSweep(process.env, root),
+    beforePoll: hooks.beforePoll,
+    // A malformed budget falls back to the default rather than stopping the gate.
+    holdBudgetHours: holdBudgetHours(process.env.RALPH_GATE_HOLD_BUDGET_HOURS) ?? DEFAULT_HOLD_BUDGET_HOURS,
+    throttleCapSeconds: rateLimitMaxSeconds(process.env.RALPH_GATE_RATE_LIMIT_MAX_SECONDS),
+    now: () => new Date(),
+    log: (line) => console.log(line),
+  };
+  await gateMain(coderGate(deps, interval), argv, realWorld(root));
 }
 
 async function main(): Promise<void> {
