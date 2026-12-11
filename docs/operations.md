@@ -2537,6 +2537,19 @@ whole number, or the supervisor refuses to start). Past it the supervisor
 pushes one `gate-hold-exhausted` alert, and the loop reads `blocked` (needs
 you) until the hold is released. It still spawns nothing.
 
+Holds are bounded in sessions as well as in time. The record keeps one verdict
+per loop, and the gate naming another ticket clears it, so two refuted tickets
+taking turns at the head of the frontier would each hold afresh. The supervisor
+therefore counts the holds taken since work last flowed (an iteration that
+ended anything but `ALL_BLOCKED`, `COMPLETE` or `RETRY_LATER`): the first two
+are free, and from the third on a hold still takes but its refutation counts
+as a disagreement, logged as `<k> refuted verdicts in a row with no work
+between`. Two counted disagreements stop the loop with `gate-disagreement`, so
+alternating verdicts cost four sessions and then stop for a human (#290). The
+same verdict offered again while held, or returning a second time after a
+release, counts at once. The count lives in the supervisor and starts again at
+a restart.
+
 The record survives a supervisor restart, unlike `backoff.json`. To unstick a
 held loop by hand:
 
@@ -2545,8 +2558,8 @@ cd <worktree> && bun ~/ralph/claims/gate-verdict-store.ts clear   # also: read, 
 ```
 
 A coder or triager loop no longer stops with `gate-disagreement` after two empty
-iterations in a row, so the three pushes that halt raised are gone for those two
-roles, on purpose. Every other role (ci-doctor, pr-medic, clerk, verifier,
+iterations in a row, unless the bound above is reached, so the three pushes that
+halt raised are rarer for those two roles, on purpose. Every other role (ci-doctor, pr-medic, clerk, verifier,
 sentinel) keeps that halt.
 It also remains the fallback for a coder or triager when the record cannot be
 written, or when the gate offers the held verdict again (the hold did not
