@@ -305,4 +305,19 @@ describe("the setup form's fields for the form draft session", () => {
     expect(outcome?.kind).toBe("refused");
     expect(submitLanded(outcome)).toBe(false);
   });
+
+  it("keeps what a landed submit sent through a later defaults read", async () => {
+    const session = createFormDraftSession(setupFields, {
+      send: async () => ({ ok: true, value: { project: "widget", branch: "ralph-setup", files: [], pr: { url: "https://github.com/acme/widget/pull/1" } } }),
+      refresh: () => {},
+      now: () => 5,
+    });
+    session.read(view());
+    session.edit({ ...session.snapshot().draft!, owner: "hubot" });
+    await session.save();
+    expect(submitLanded(session.snapshot().outcome)).toBe(true);
+    // The defaults are the checkout's detection, never the config the PR carries: the form keeps the submitted values.
+    session.read(view());
+    expect(session.snapshot().draft?.owner).toBe("hubot");
+  });
 });

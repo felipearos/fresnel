@@ -3,7 +3,11 @@
  * which repository values were detected, the loop and check pickers, where a
  * validation problem belongs, and the pending card's steps.
  *
- * Pure, like `onboarding-model.ts` beside it: the form holds the state, the
+ * It also holds the form's fields for the form draft session (#334): the
+ * draft, the request body, how a submit's answer is read and settled, and the
+ * config check's answer read through the session's settle step.
+ *
+ * Pure, like `onboarding-model.ts` beside it: the session holds the state, the
  * server judges the config, and this only says how to show both.
  */
 import type { SetupDefaultsView, SetupPrView, SetupRecap, SetupSubmitResult, SetupValidation } from "../contracts";
@@ -327,6 +331,10 @@ export const setupFields: FormFields<SetupDefaultsView, SetupDraft, SetupBody, S
     return value as SetupSubmitResult;
   },
   settle: (answer) => ({ landed: true, notice: { tone: "good", text: "Setup PR opened", url: answer.pr.url } }),
+  // A landed submit keeps what the operator sent: the defaults read is the
+  // checkout's detection and never reflects the config the PR carries, so
+  // following the next read would put the detected values back in the form.
+  afterSave: (current) => current,
 };
 
 /** A validate answer the form can read: a boolean `valid` and a list of problems, each a string. */

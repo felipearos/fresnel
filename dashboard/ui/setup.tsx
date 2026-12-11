@@ -79,6 +79,9 @@ import {
 } from "./setup-form-model";
 import { useSetupDefaults } from "./use-reads";
 
+/** The session's refresh for the setup form: a submit makes no read of this form's stale. */
+const keepDefaults = (): void => {};
+
 /** How long after the last edit the config is checked again. */
 const VALIDATE_AFTER_MS = 600;
 
@@ -476,11 +479,13 @@ function LoopsSection({
 function SetupFormCard({ project, baseBranch, onSubmitted }: { project: string; baseBranch: string; onSubmitted: () => void }) {
   // The defaults are read from the checkout, and the PR opened from it: the
   // remote page offers neither, and the hook reads nothing there.
-  const { read: defaultsRead, reload } = useSetupDefaults();
+  const { read: defaultsRead } = useSetupDefaults();
   // Opening the PR needs the machine's checkout, so the remote page is not offered it.
   const setup = useCommand("/api/setup");
+  // No outcome of a submit changes what the checkout's defaults detect, so a
+  // submit re-reads nothing here: the page's status read follows onSubmitted.
   // The session seeds the draft from the defaults and sends the submit; the form only edits it.
-  const { state, session } = useFormDraft(setupFields, defaultsRead, setup, reload);
+  const { state, session } = useFormDraft(setupFields, defaultsRead, setup, keepDefaults);
   const form = state.draft;
   // The newest read's defaults; a failed read keeps the data it had.
   const view = defaultsRead.state === "loading" ? null : defaultsRead.data;

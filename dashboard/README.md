@@ -2836,12 +2836,13 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   touch, and whose preview reads its answer through the session's
   `settleAnswer` only; the other forms follow under #327. The setup form's
   config check is not a save: it uses only the session's settle step
-  (`settleCheck`). The sentinel and
-  verifier sheets show the connect panel instead of the form when the project
-  has no rules block, and report no unsaved changes while they do. A form with
-  no always-follow field (the time zone, and the routing, whose switch is
-  saved with the draft) omits `follows`, so an edited draft keeps every field
-  through a read.
+  (`settleCheck`); a landed submit keeps the draft it sent (`afterSave`),
+  since the defaults read never reflects the config the PR carries. The
+  sentinel and verifier sheets show the connect panel instead of the form when
+  the project has no rules block, and report no unsaved changes while they do.
+  A form with no always-follow field (the time zone, and the routing, whose
+  switch is saved with the draft) omits `follows`, so an edited draft keeps
+  every field through a read.
   Moving a form onto it changes two things on purpose: an empty or unreadable
   answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
   reads refresh after every sent save, landed or not. The project settings
