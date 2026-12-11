@@ -119,6 +119,13 @@ export interface AdoptInput {
   branch: string | null;
   nowMs: number;
   pidAlive?: (pid: number) => boolean;
+  /**
+   * A resume after a restart (#289): a lease this loop's previous run left on
+   * the ticket is the medic's own, so it is taken over whether or not it has
+   * lapsed — the same succession `frontier/next-tasks.ts` gives a restarted
+   * supervisor (#275).
+   */
+  resume?: boolean;
 }
 
 /**
@@ -126,7 +133,7 @@ export interface AdoptInput {
  * back, and every other loop see it held. Never throws.
  */
 export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
-  const { issue, identity, worktree, branch, nowMs, pidAlive } = input;
+  const { issue, identity, worktree, branch, nowMs, pidAlive, resume } = input;
   try {
     const result = withLeaseStoreLock(path, (): AdoptResult => {
       const store = readLeaseStore(path);
@@ -135,6 +142,14 @@ export function takeAdoptedLease(path: string, input: AdoptInput): AdoptResult {
       const current = currentLeaseOf(store, identity);
       if (current !== null && current.issue !== issue) {
         return { ok: false, why: `${identity.loop} already holds the adopted lease on #${current.issue}` };
+      }
+      // A restart comes back within seconds, inside the old run's lease term:
+      // left in place, that lease would refuse the take and lapse mid-iteration
+      // with no lease of this run's to replace it. Marking it lapsed in the copy
+      // we write lets `claimLease` replace it and keep its history.
+      const previous = store.leases[String(issue)];
+      if (resume === true && previous !== undefined && previous.loop === identity.loop && previous.run !== identity.run) {
+        store.leases[String(issue)] = { ...previous, pid: null, expiresAt: new Date(0).toISOString() };
       }
       const existing = store.leases[String(issue)];
       const own = existing !== undefined && existing.run === identity.run && existing.loop === identity.loop;

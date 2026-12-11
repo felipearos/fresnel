@@ -805,11 +805,12 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
             branch: pr.headRefName,
             nowMs: now,
             ...(pidAlive ? { pidAlive } : {}),
+            resume: true,
           });
           // Another loop's live lease: that loop is on the ticket, so the
-          // medic must not work it too. This loop's previous run, still live
-          // until its lease lapses, is this loop, and any other refusal is the
-          // store's: neither stops a resume (house rule 1).
+          // medic must not work it too. This loop's previous run's lease is
+          // taken over by the resume, and any other refusal is the store's,
+          // which does not stop a resume (house rule 1).
           if (!taken.ok && taken.heldBy !== undefined && taken.heldBy !== identity.loop) {
             notes.push(`#${pr.number} ${taken.why} — not resumed`);
             continue;

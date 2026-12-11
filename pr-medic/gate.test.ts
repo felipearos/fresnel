@@ -774,6 +774,15 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
       expect(github.labels(3001)).toEqual(["medi-wip"]);
     });
 
+    it("takes over its previous run's lease that has not lapsed yet, as a restart within the lease term leaves it", async () => {
+      const github = hub([held()]);
+      const { deps, leasePath, leases } = adopting(github.gh);
+      deps.adoption = { ...deps.adoption!, pidAlive: () => false };
+      leaseOn12(leasePath, "run-medi-before", "medi", 60_000);
+      expect((await poll(deps, noCache())).verdict).toMatchObject({ work: true, pr: 3001, resumed: true });
+      expect(leases().leases["12"]).toMatchObject({ run: "run-medi", loop: "medi", pid: SUPERVISOR });
+    });
+
     it("does not resume while another loop's live lease holds the ticket, and leaves that lease alone", async () => {
       const github = hub([held()]);
       const { deps, leasePath, leases } = adopting(github.gh);
