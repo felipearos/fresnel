@@ -42,7 +42,7 @@ import { fixGate, stopForFix, type FixFactory, type StopForFixOutcome } from "./
 import { handBack, type HandbackResult } from "./chat-handback";
 import type { HandbackAdapter } from "./chat-handback-adapter";
 import type { ChatEvidence } from "./chat-seed";
-import { targetFor } from "./control-routes";
+import { targetFor } from "./control-group";
 import { CONNECTOR_SLOTS, connectorAppName, isConnectorSlot, type ConnectorSlot } from "./chat-connector-seed";
 
 export const CHAT_PATH = "/api/chat";

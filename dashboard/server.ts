@@ -7,7 +7,7 @@
  * loopback only. The observation routes are `GET`; the write surfaces are
  * mounted handlers, each reached only when its factory is supplied:
  *
- *   - `POST /api/control` in `control-routes.ts`, a thin adapter over dispatch;
+ *   - `POST /api/control` in `control-group.ts`, a registry handler over dispatch;
  *   - `POST /api/start`, `POST /api/restart`, `POST /api/resume-work` and
  *     `POST /api/stop-now` in `lifecycle-routes.ts`, a thin adapter over
  *     lifecycle dispatch and Stop now (`interrupt.ts`);
@@ -87,7 +87,7 @@ import { createProcessExecutor, type ControlStatusRead } from "./control-adapter
 import type { ChatSessions } from "./chat";
 import { composeServer, processFactories } from "./compose";
 import { HANDBACK_PATH, handleChatRoute, type HandbackFactory } from "./chat-routes";
-import { handleControlRoute, type ControlsFactory } from "./control-routes";
+import type { ControlsFactory } from "./control-group";
 import { composeControlView, composeControlViews } from "./control-view";
 import { handleDoctorRoute, type DoctorFactory } from "./doctor-routes";
 import { createGateRunner, type GateRunner } from "./gate-run";
@@ -636,6 +636,7 @@ function createProjectHandler({
             now: () => new Date(now().nowMs),
           },
         }),
+    ...(controls === undefined ? {} : { control: { controls, dashboard, now: () => new Date(now().nowMs) } }),
   });
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
   const unserved = (entry: RouteRow): boolean => world[routeIdOf(entry)] === NOT_SERVED;
@@ -708,14 +709,6 @@ function createProjectHandler({
       }
       if (evals !== undefined) {
         const routed = await handleEvalsRoute(request, pathname, evals);
-        if (routed !== null) return routed;
-      }
-      if (controls !== undefined) {
-        const routed = await handleControlRoute(request, pathname, {
-          controls,
-          dashboard,
-          now: () => new Date(now().nowMs),
-        });
         if (routed !== null) return routed;
       }
       if (onboarding !== undefined && project !== undefined) {

@@ -24,7 +24,7 @@ import type { DashboardConfig } from "./config";
 import type { ProjectSleepView } from "./contracts";
 import { createRalphControlAdapter, type ControlStatusRead } from "./control-adapter";
 import type { Executor } from "./executor";
-import type { ControlsFactory } from "./control-routes";
+import type { ControlsFactory } from "./control-group";
 import { readControlStatus } from "./control-view";
 import { createDoctorAdapter } from "./doctor-adapter";
 import type { DoctorFactory } from "./doctor-routes";
