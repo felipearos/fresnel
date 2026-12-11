@@ -321,13 +321,13 @@ describe("jira tracker", () => {
   it("when the stuck-label write fails, blocked keeps the ticket fenced", async () => {
     // Writes are not retried, so the stuck label goes on before the claim comes off (#279).
     const { tracker, labels } = fenced({ failAddLabels: ["ralph-blocked"] });
-    await expect(tracker.blocked(410, "ralph-blocked", "ralph-wip")).rejects.toThrow();
+    await expect(tracker.blocked(410, "ralph-blocked", "ralph-wip")).rejects.toThrow(/ralph-blocked/);
     expect(labels()).toEqual(["ralph-wip"]);
   });
 
   it("when removing the claim fails, blocked leaves the stuck label on", async () => {
     const { tracker, labels } = fenced({ failRemoveLabels: ["ralph-wip"] });
-    await expect(tracker.blocked(410, "ralph-blocked", "ralph-wip")).rejects.toThrow();
+    await expect(tracker.blocked(410, "ralph-blocked", "ralph-wip")).rejects.toThrow(/ralph-wip/);
     expect(labels()).toEqual(["ralph-wip", "ralph-blocked"]);
   });
 
