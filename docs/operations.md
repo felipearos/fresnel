@@ -464,7 +464,7 @@ since <time> (<age>) — after poll <k>`, `<k>` the resumed poll count) and
 *hold released* (`<gate>: hold released — <reason>`). Both end the wait at
 once with exit 0, with no waiting line and no sleep.
 
-The reviewer's gate, the verifier's (#318), the sentinel's (#319), the ci-doctor's (#320) and the coder's gate run on it
+The reviewer's gate, the verifier's (#318), the sentinel's (#319), the ci-doctor's (#320), the pr-medic's (#321) and the coder's gate run on it
 (#323), and the triager's gate reaches it through the coder's poll: it adds only its hand-off pass
 before each poll, and its wait lines keep the `frontier-gate` prefix. The
 coder's poll (`coderPoll` in `frontier/frontier-gate.ts`) carries what the
@@ -482,11 +482,18 @@ jittered wait (a single ask still exits 2). Its interval is the project's `ciDoc
 set, which wins over the argv interval `ralph.sh` passes, else that argv
 interval, else the role descriptor's; an unreadable config falls back and the
 gate goes on.
+The pr-medic's poll (#321) closes over the same two things, its read cache and
+the last retry lines printed (only when they change, always on a single ask),
+and names its wait the same way, from its argv or role-descriptor interval. It
+adds the resumed line (`pr-medic-gate: PR #<n> already carries <loop>-wip —
+resuming this loop's claim`) after the retry lines and before the work line. A
+single ask under `--dry-run` claims nothing and retries nothing: that is the
+gate's wiring, not the runner's.
 The other gates still carry their own copy of the wait and reach the moved
 helpers through `frontier/frontier-gate.ts` under their old names, until each
 moves. Every gate on the runner passes the shared gate contract suite
 (`loop/gate-contract.ts`), run against the real gate as a process in a scratch
-project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`, `ci-doctor/gate-contract.test.ts`,
+project (`reviewer/gate-contract.test.ts`, `verifier/gate-contract.test.ts`, `sentinel/gate-contract.test.ts`, `ci-doctor/gate-contract.test.ts`, `pr-medic/gate-contract.test.ts` (a fake `gh` that lists no PR),
 `frontier/gate-contract.test.ts`, `triage/gate-contract.test.ts`; the last two with fake `gh`, `bun` and `git`
 from `test-support/fake-gate-bin.ts`).
 
@@ -547,7 +554,10 @@ unset before the next ask, so it never reaches the next gate or session; an
 intake field holding a PR number never makes the backoff watch it: the
 verifier's gate describes its check-in as `intake.pr` and `intake.offset_hours`
 (`RALPH_INTAKE_PR`, `RALPH_INTAKE_OFFSET_HOURS`) and names no `watch_pr`, so
-the backoff watches nothing for that role. Work with
+the backoff watches nothing for that role. The pr-medic's gate describes its
+pull request as `intake.pr` and `intake.reason` (`RALPH_INTAKE_PR`,
+`RALPH_INTAKE_REASON`) and names the same PR in `watch_pr`, so the backoff
+watches it as before; it does not set `held`. Work with
 `fields=no` is read from its case text with the patterns the line always
 used. `RALPH_INTAKE_CASE` carries the case either way.
 
@@ -1093,9 +1103,12 @@ It claims by adding `<loop>-wip` under a machine-wide lock
 (`<git-common-dir>/ralph/pr-medic-claim.lock`), after re-reading the PR's labels
 and head, and reads the labels back afterwards: a claim that finds another
 medic's `-wip` beside its own takes its own back. The case line is
-`operator PR #<n> on <branch> — <reason>`, which `ralph.sh` exports as
-`RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON` (`red: <checks>`, `conflicting`, or
-both) and hands to the backoff as the PR the iteration must move. A PR this loop
+`operator PR #<n> on <branch> — <reason>`, and the gate (on the gate runner,
+#321) also describes the work as fields: `intake.pr` and `intake.reason`, which
+`ralph.sh` exports as `RALPH_INTAKE_PR` and `RALPH_INTAKE_REASON` (`red:
+<checks>`, `conflicting`, or both), and `watch_pr`, the PR the backoff watches
+as the one the iteration must move. A supervisor given no outcome file still
+cuts both out of the case line. A PR this loop
 already labelled is resumed without a second claim — including a green one, so
 the iteration can release it.
 

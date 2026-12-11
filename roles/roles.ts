@@ -715,7 +715,9 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     stages: [...CODER_STAGES],
     // Shipped with felipearos/ralph#246: it claims a red operator PR with this
     // loop's `-wip` label and hands it over as `RALPH_INTAKE_PR` and
-    // `RALPH_INTAKE_REASON`, which `ralph.sh` reads off its verdict line.
+    // `RALPH_INTAKE_REASON`: since #321 its gate, on the gate runner, names
+    // them as the intake fields `pr` and `reason` (and the PR as `watch_pr`),
+    // and `ralph.sh` reads them off its verdict line only without that file.
     intakeGate: "pr-medic/gate.ts",
     // Its case is a pull request, not an issue, so there is no bucket of the
     // backlog for it to be handed: the gate asks GitHub for red operator PRs
