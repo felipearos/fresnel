@@ -449,9 +449,11 @@ printing is the poll's call, not the runner's); a holding role's poll
 may also answer one of the two hold hand-backs (below). Each poll is told
 whether it is a single ask, its (resumed) poll number and the run's interval.
 The runner owns the
-rest: the single ask (`--once`: exit 0 with `<gate>: work available — …`,
-exit 1 with `<gate>: nothing to do — …`, exit 2 with the reason on stderr when
-broken), the blocking loop and its waiting line
+rest: the single ask (`--once`: work is exit 0 with an outcome file saying
+work, the operator seeing `<gate>: work available — …`; nothing is exit 1,
+seen as `<gate>: nothing to do — …`; broken is exit 2 with the reason on
+stderr; the supervisor judges by the exit status and the outcome file, never
+the printed line, #325), the blocking loop and its waiting line
 (`<gate>: <reason> at <time> — waiting <n>s (poll <k>, idle <d>)`), resuming a
 wait across hand-backs (`RALPH_GATE_WAITING_SINCE`, `RALPH_GATE_POLLS`),
 sleeping in `RALPH_CONTROL_POLL_SECONDS` slices, the control hand-back

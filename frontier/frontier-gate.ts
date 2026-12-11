@@ -12,7 +12,8 @@
  * So the supervisor asks first, and waits rather than spawning. This file is
  * that question: one poll (`coderPoll`), which the gate runner
  * (`loop/gate-runner.ts`, #315) asks once or waits on, printing the waiting
- * line and every hand-back `ralph.sh` matches. Its polls are READ-ONLY: the
+ * line and every hand-back line for the operator and writing the outcome file
+ * `ralph.sh` reads (#325). Its polls are READ-ONLY: the
  * frontier is consulted through `--take-one --dry-run`, which keeps every live
  * re-read and skips only the claim, and the pull requests through
  * `gh pr list`. An idle loop polls for
@@ -143,7 +144,7 @@ const ISSUE_LIMIT = 500;
 
 const dim = (s: string): string => `\x1b[2m${s}\x1b[0m`;
 
-/** The line prefix `ralph.sh` matches this gate's lines on. */
+/** The prefix of this gate's printed lines and the outcome file's `gate=`. */
 const GATE_NAME = "frontier-gate";
 
 /**
@@ -506,9 +507,9 @@ export function decide(probes: Probes, loop: LoopName = "ralph", role: Role = DE
     }
     const title = pick.title ?? "";
     let named = `frontier ticket #${pick.ticket} — ${title}`.trimEnd();
-    // `ralph.sh` without a usable outcome file, a supervisor started before
-    // #324, and the gate verdict record still read a work line ending in
-    // `CLAIM_HELD_NOTE` as already claimed. This
+    // A supervisor started before #324 and the gate verdict record still read
+    // a work line ending in `CLAIM_HELD_NOTE` as already claimed (`ralph.sh`
+    // reads `claimed=` from the outcome file only, #325). This
     // pick is NOT claimed, so a title that happens to end in those words is
     // quoted to break the suffix; every other title is left exactly as it was.
     if ((named + notes).endsWith(CLAIM_HELD_NOTE)) named = `frontier ticket #${pick.ticket} — "${title}"`;
@@ -634,7 +635,7 @@ function heldText(held: HeldVerdict, now: Date): string {
   return `${describeSubject(held)} held since ${held.first} (${compactDuration(holdAge(held, now))})`;
 }
 
-/** The hand-back once a hold's budget is spent; `ralph.sh` reads `after poll N` from it. */
+/** The hand-back line once a hold's budget is spent; `ralph.sh` reads the poll from the outcome file's `poll=`. */
 export function holdBudgetLine(held: HeldVerdict, now: Date, poll: number): string {
   return outcomeLine(GATE_NAME, { kind: "hold-budget", held: heldText(held, now), poll });
 }
@@ -797,10 +798,9 @@ async function probeFrontier(
 /**
  * The marker a won claim adds to the "frontier ticket #N — title" verdict, so
  * the supervisor can tell a ticket this gate already holds from one the
- * session still has to claim. The supervisor now acts on the verdict's
- * fields (`claimed`, `ticket`; #324); this exact suffix is still read by
- * `ralph.sh` when the outcome file is not usable (`GATE_CLAIMED`), by
- * supervisors started before #324, and by the gate verdict record
+ * session still has to claim. The supervisor acts only on the verdict's
+ * fields (`claimed`, `ticket`; #324, #325); this exact suffix is still read by
+ * supervisors started before #324 and by the gate verdict record
  * (`claims/gate-verdict-store.ts`): change them together. Appended
  * after the title, so the verdict still matches `^frontier ticket #([0-9]+)`
  * — except on a claimed closure parent, worded `spec #N has no open children
@@ -853,7 +853,8 @@ export function claimVerdict(
     // `CLAIM_HELD_NOTE` describes: `claims/gate-verdict-store.ts`'s `verdictSubject`
     // reads this wording as a `closable-spec` subject, which the #771 hold
     // record keys on, and §1 treats it as maintenance. It still ends with the
-    // marker, which a supervisor reading the line reads as claimed.
+    // marker, which a supervisor from before #324 reading the line reads as
+    // claimed (today's reads `claimed=yes` from the outcome file).
     // The plan-violation note rides along as `decide` carries it, ahead of the
     // marker so the line still ends with it.
     const violation = violationNote(context.probes.localRecovery, DEFAULT_ROLE);
@@ -1294,9 +1295,11 @@ async function probeForClaim(
 }
 
 /**
- * The line the gate ends on when an operator command is waiting. `ralph.sh`
- * matches it and goes back to its control checkpoint instead of starting an
- * iteration — the checkpoint is the only place a command is applied.
+ * The line the gate ends on when an operator command is waiting, printed for
+ * the operator (and for supervisors from before #325, which matched it). The
+ * outcome file's `outcome=control` sends `ralph.sh` back to its control
+ * checkpoint instead of starting an iteration — the checkpoint is the only
+ * place a command is applied.
  */
 export const CONTROL_PENDING_LINE = outcomeLine(GATE_NAME, { kind: "control" });
 
@@ -1355,7 +1358,8 @@ export interface CoderPollDeps {
 /**
  * One poll of the coder's gate: what the gate's own loop did between two
  * waits, now answered to the runner (#323), which waits, prints the waiting
- * line and every hand-back `ralph.sh` matches. Keeps the throttled streak in
+ * line and every hand-back line, and writes the outcome file `ralph.sh`
+ * reads. Keeps the throttled streak in
  * its closure, so one poll function serves one run.
  */
 export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promise<PollAnswer> {

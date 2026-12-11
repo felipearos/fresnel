@@ -6,7 +6,8 @@
  * Same contract as `sentinel/gate.ts` and `frontier/frontier-gate.ts`, for
  * their reason: a model turn spent learning that nothing changed is a turn
  * the gate could have answered with one `gh pr list`. So the gate asks, and
- * the supervisor spawns an iteration only on its `work available — …` line.
+ * the supervisor spawns an iteration only on a work outcome in its outcome
+ * file (the `work available — …` line is the operator's view of it).
  * It honours the control inbox, stops when its supervisor is gone, and an
  * unreachable GitHub is "nothing to do this poll", never a spawn and never a
  * throw out of the poll.
@@ -531,7 +532,8 @@ async function main(): Promise<void> {
     return next;
   };
 
-  // The wait, the control hand-back and every line `ralph.sh` matches are the
+  // The wait, the control hand-back, every printed line and the outcome file
+  // `ralph.sh` reads are the
   // runner's (#315); the gate only answers one poll, on freshly read rules.
   await gateMain(
     {

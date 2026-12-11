@@ -72,7 +72,11 @@ export const GIT_TIMEOUT_MS = 180_000;
 
 const DAY_MS = 86_400_000;
 
-/** What the supervisor matches on the gate's verdict line to know the iteration is a code-context one. */
+/**
+ * The code-context case line's shape, read back by the clerk's gate tests to
+ * find the ticket key. The supervisor no longer matches it (#325): it learns
+ * a code-context iteration from the outcome file's `intake.kind=code-context`.
+ */
 export const CASE_PATTERN = /^code context ([A-Z][A-Z0-9]*-[0-9]+) \(/;
 
 export const caseWhy = (key: string, apps: readonly CodeContextApp[]): string => `code context ${key} (${apps.join(", ")})`;
