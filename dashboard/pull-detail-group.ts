@@ -1,8 +1,9 @@
 /**
- * The side panel's PR tab as registry decisions (#350): what
- * `handlePullDetailRoute` does after its path and method checks, which the
- * dispatcher now makes (the 405 is `dispatchRoute`'s). Without an adapter
- * both rows fall through, as the chain skipped the route then.
+ * The side panel's PR tab as registry decisions (#350). Each handler reads
+ * `number` from the query (a 400 refusal unless it is a PR number), then
+ * answers the adapter's PR or patch; a PR gh could not read is a 502 refusal
+ * carrying its problem. The dispatcher owns the path and the 405. Without an
+ * adapter both rows fall through to the chain, which then answers neither.
  */
 import type { PullDetailView } from "./contracts";
 import type { PullDetailAdapter } from "./pull-detail-adapter";

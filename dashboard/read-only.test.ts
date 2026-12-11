@@ -361,7 +361,7 @@ const ALLOWED: Record<string, string[]> = {
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
   "intake-routes.ts": ["./contracts", "./intake-adapter"],
   // The side panel's PR tab: four read-only `gh` argv shapes through the
-  // executor, and a GET-only route over them.
+  // executor; its GET-only handlers live in `pull-detail-group.ts`.
   "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
   // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
   "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
