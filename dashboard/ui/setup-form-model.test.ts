@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 
+import type { SetupDefaultsView } from "../contracts";
+import type { CommandError, Result } from "./command-model";
+import { createFormDraftSession, type Outcome } from "./form-draft-session";
 import { EMPTY_TRACKER, formFromConfig, type SetupForm, type TrackerDraft } from "./onboarding-model";
 import {
   ALL_DETECTED,
+  settleCheck,
+  setupBody,
+  setupFields,
+  submitLanded,
+  submitProblems,
+  type SetupDraft,
   addCheck,
   addLoop,
   checkRows,
@@ -186,5 +195,114 @@ describe("the pending card", () => {
     expect(recapLine({ ...recap, secrets: { runner: "1password", vault: "Ops", item: "widget env" } })).toBe(
       "Linear WID · 1 loop · waits for build, test · 1Password Ops/widget env",
     );
+  });
+});
+
+describe("the setup form's fields for the form draft session", () => {
+  const view = (config: Record<string, unknown> = defaults, over: Partial<SetupDefaultsView> = {}): SetupDefaultsView => ({
+    project: "widget",
+    config,
+    ...over,
+  });
+  const draft = (over: Partial<SetupDraft> = {}): SetupDraft => ({ ...form(), tracker: EMPTY_TRACKER, ...over });
+  const linear: TrackerDraft = { ...EMPTY_TRACKER, kind: "linear", apiKey: "k", key: "WID", claimed: "In Progress", done: "Done", workspace: "acme" };
+  const result = { project: "widget", branch: "ralph-setup", files: [".ralph/config.json"], pr: { url: "https://github.com/acme/widget/pull/7" } };
+
+  it("seeds from the defaults, with GitHub as the tracker", () => {
+    expect(setupFields.fromView(view())).toEqual({ ...formFromConfig(defaults), tracker: EMPTY_TRACKER });
+    // An unread check list means wait for CI, as the form always took it.
+    expect(setupFields.fromView(view({ ...defaults, requiredChecks: [] }, { checksRead: false })).mergeMode).toBe("ci");
+  });
+
+  it("counts the fields that differ, the tracker as one", () => {
+    expect(setupFields.changedCount(draft(), draft())).toBe(0);
+    expect(setupFields.changedCount(draft(), draft({ owner: "hubot" }))).toBe(1);
+    expect(setupFields.changedCount(draft(), draft({ owner: "hubot", requiredChecks: ["test"] }))).toBe(2);
+    expect(setupFields.changedCount(draft(), draft({ tracker: linear }))).toBe(1);
+  });
+
+  it("lists the form's own holds, and none for a complete form", () => {
+    expect(setupFields.problems(draft())).toEqual([]);
+    expect(setupFields.problems(draft({ repo: " " }))).toEqual(["fill in repository"]);
+    expect(setupFields.problems(draft({ loops: "" }))).toEqual(["name a loop"]);
+    expect(setupFields.problems(draft({ requiredChecks: [] }))).toEqual(["tick a check, or merge when the gates pass"]);
+    expect(setupFields.problems(draft({ secretsRunner: "dotenv", secretsFile: "" }))).toEqual(["name the dotenv file"]);
+    // The tracker's hold needs `trackerSaved`, which the view still checks.
+    expect(setupFields.problems(draft({ tracker: linear }))).toEqual([]);
+    expect(setupFields.notSaved(draft({ loops: "" }))).toEqual({ tone: "bad", text: "Setup PR not opened", items: ["name a loop"] });
+  });
+
+  it("builds the submit body, acknowledging no checks only when merging on gates", () => {
+    const body = setupFields.body(draft(), view());
+    expect(body).toEqual({ config: expect.objectContaining({ repo: "acme/widget", requiredChecks: ["test", "build"] }) });
+    expect(body!.config).not.toHaveProperty("tracker");
+    expect(setupFields.body(draft({ mergeMode: "gates" }), view())).toEqual({
+      config: expect.objectContaining({ requiredChecks: [] }),
+      acknowledgeNoRequiredChecks: true,
+    });
+    expect(setupFields.body(draft(), undefined)).toBeNull();
+  });
+
+  it("carries the tracker block, but not on a candidate while it is still being connected", () => {
+    const block = { kind: "linear", team: "WID", workspace: "acme", states: { claimed: "In Progress", done: "Done" } };
+    expect(setupFields.body(draft({ tracker: linear }), view())!.config.tracker).toEqual(block);
+    expect(setupBody(draft({ tracker: linear }), view(), { forValidation: true, trackerSaved: false }).config).not.toHaveProperty("tracker");
+    expect(setupBody(draft({ tracker: linear }), view(), { forValidation: true, trackerSaved: true }).config.tracker).toEqual(block);
+  });
+
+  it("reads only an answer naming the PR it opened, and settles it as landed", () => {
+    expect(setupFields.answer(null)).toBeNull();
+    expect(setupFields.answer({})).toBeNull();
+    expect(setupFields.answer({ branch: "ralph-setup", pr: {} })).toBeNull();
+    expect(setupFields.answer({ branch: "ralph-setup", pr: { url: "" } })).toBeNull();
+    expect(setupFields.answer(result)).toEqual(result);
+    expect(setupFields.settle(result)).toEqual({ landed: true, notice: { tone: "good", text: "Setup PR opened", url: result.pr.url } });
+  });
+
+  it("settles a validation check: problems when read, failed otherwise", () => {
+    const ok = (value: unknown): Result<unknown, CommandError> => ({ ok: true, value });
+    const err = (kind: string): Result<unknown, CommandError> => ({ ok: false, error: { kind, message: "", status: null } });
+    expect(settleCheck(ok({ valid: false, problems: ["'loops' must name at least one loop"] }), 1)).toEqual({
+      failed: false,
+      problems: ["'loops' must name at least one loop"],
+    });
+    expect(settleCheck(ok({ valid: true, problems: [] }), 1)).toEqual({ failed: false, problems: [] });
+    expect(settleCheck(ok(null), 1)).toEqual({ failed: true, problems: null });
+    expect(settleCheck(ok({}), 1)).toEqual({ failed: true, problems: null });
+    expect(settleCheck(ok({ valid: false, problems: [3] }), 1)).toEqual({ failed: true, problems: null });
+    expect(settleCheck(err("Network"), 1)).toEqual({ failed: true, problems: null });
+    // A cancelled check must not leave the form "checking" forever.
+    expect(settleCheck(err("Aborted"), 1)).toEqual({ failed: true, problems: null });
+  });
+
+  it("tells a landed submit and a refusal's problems from each other outcome", () => {
+    const landed: Outcome = { kind: "notice", verb: "saved", notice: { tone: "good", text: "Setup PR opened" }, at: 1 };
+    const notSaved: Outcome = { kind: "notice", verb: "saved", notice: { tone: "bad", text: "Setup PR not opened", items: [] }, at: 1 };
+    const rejected: Outcome = { kind: "refused", verb: "saved", error: { kind: "Invalid", message: "", status: 400, problems: ["x"] }, at: 1 };
+    const failed: Outcome = { kind: "refused", verb: "saved", error: { kind: "Network", message: "down", status: null }, at: 1 };
+    expect([landed, notSaved, rejected, failed, null].map(submitLanded)).toEqual([true, false, false, false, false]);
+    expect([landed, notSaved, rejected, failed, null].map(submitProblems)).toEqual([null, null, ["x"], null, null]);
+  });
+
+  it("keeps an edit through a new defaults read, and refuses an empty answer", async () => {
+    const answers: Result<unknown, CommandError>[] = [{ ok: true, value: null }];
+    const sent: unknown[] = [];
+    const session = createFormDraftSession(setupFields, {
+      send: async (body) => {
+        sent.push(body);
+        return answers.shift()!;
+      },
+      refresh: () => {},
+      now: () => 5,
+    });
+    session.read(view());
+    session.edit({ ...session.snapshot().draft!, owner: "hubot", tracker: linear });
+    session.read(view({ ...defaults, displayName: "Widget" }));
+    expect(session.snapshot().draft).toMatchObject({ owner: "hubot", tracker: linear });
+    await session.save();
+    expect(sent).toHaveLength(1);
+    const outcome = session.snapshot().outcome;
+    expect(outcome?.kind).toBe("refused");
+    expect(submitLanded(outcome)).toBe(false);
   });
 });
