@@ -675,6 +675,9 @@ describe("setting a second loop up from the README alone", () => {
     const named = new Set(prose.match(/\b(?:RALPH|ORCA)_[A-Z0-9_]+\b/g) ?? []);
     // `RALPH_LOOP_NAME`'s own documentation of the shape, not a variable.
     named.delete("RALPH_LOOP_NAME_FILE");
+    // `RALPH_INTAKE_<NAME>` is the shape of the intake variables a gate's
+    // outcome file names (#316), exported by a computed name, not a variable.
+    named.delete("RALPH_INTAKE_");
     const unread = [...named].filter((name) => !isRead(name));
     expect(unread, "docs/operations.md names variables nothing reads").toEqual([]);
   });
