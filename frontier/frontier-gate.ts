@@ -82,6 +82,30 @@ import { join } from "node:path";
 export { closableParent, parsePlanFences, type OpenIssue, type PlanFences } from "./next-tasks";
 
 import { hasPendingControl } from "../loop/control-inbox";
+// The blocking wait's helpers moved to the gate runner (#315); re-exported
+// under their old names so the gates not yet moved keep compiling unchanged.
+import {
+  controlSliceSeconds,
+  formatDuration,
+  gateResume,
+  secretRereadDue,
+  secretRereadLine,
+  sleepInSlices,
+  supervisorGone,
+  supervisorPidFrom,
+} from "../loop/gate-runner";
+export {
+  SECRET_REREAD_PHRASE,
+  controlSliceSeconds,
+  formatDuration,
+  gateResume,
+  secretRereadDue,
+  secretRereadLine,
+  secretRereadPoll,
+  sleepInSlices,
+  supervisorGone,
+  supervisorPidFrom,
+} from "../loop/gate-runner";
 import {
   DEFAULT_HOLD_BUDGET_HOURS,
   budgetSpent,
@@ -625,14 +649,6 @@ export function holdingVerdict(verdict: Verdict, held: HeldVerdict): Verdict {
     work: false,
     why: `holding on an unchanged verdict (${describeSubject(held)}, held since ${held.first}): ${verdict.why}`,
   };
-}
-
-/** `4500` → `1h15m`. Short enough to sit at the end of a status line. */
-export function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 /**
@@ -1262,153 +1278,11 @@ async function probeForClaim(role: Role): Promise<{ verdict: Verdict; claim: Cla
 }
 
 /**
- * The supervisor this gate serves. `ralph.sh` exports its own pid as
- * `RALPH_SUPERVISOR_PID` before it starts a gate; a gate run by hand has no
- * such variable and serves the shell that started it.
- */
-export function supervisorPidFrom(env: Record<string, string | undefined>, ppid: number): number {
-  // Trimmed because `ci-doctor/case-lease.ts`'s `supervisorPid` delegates here
-  // and has always tolerated a padded value; the two must not disagree about
-  // which pid a doctor leases a case to and which one its gate watches.
-  const raw = env.RALPH_SUPERVISOR_PID?.trim();
-  return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : ppid;
-}
-
-/**
- * The supervisor is gone. The gate blocks for hours by design, so a `kill` of
- * a backgrounded `ralph.sh` would otherwise leave it polling the GitHub API
- * forever with nobody to serve. Checked rather than trapped because no trap
- * survives `kill -9` of the parent.
- *
- * Asked of the pid, not of the gate's parent: `ralph.sh` runs the gate as a
- * function inside a pipeline whose body is a `( … exec bun … )` subshell, so
- * the gate's parent is an intermediate bash that outlives the supervisor and
- * `process.ppid` never changes. Signal 0 delivers nothing and answers whether
- * the pid exists; `EPERM` is alive under another user, which is still alive.
- */
-export function supervisorGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "EPERM";
-  }
-}
-
-const sleep = (seconds: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-
-/**
  * The line the gate ends on when an operator command is waiting. `ralph.sh`
  * matches it and goes back to its control checkpoint instead of starting an
  * iteration — the checkpoint is the only place a command is applied.
  */
 export const CONTROL_PENDING_LINE = "frontier-gate: control command waiting — handing back to the supervisor";
-
-/**
- * What a gate prints when it hands back so the supervisor can re-read the
- * secrets it could not read at startup (#759). `ralph.sh` matches the line
- * anchored as `^[A-Za-z0-9_.-]+: secret re-read due`.
- */
-export const SECRET_REREAD_PHRASE = "secret re-read due — handing back to the supervisor";
-
-/**
- * The hand-back line. It carries the wait this poll chose (a jittered interval,
- * or a longer one when GitHub throttled the read) as `poll again in <n>s`, so
- * the supervisor sleeps what is left of THAT wait rather than its own default
- * interval, and a throttled gate is not asked again early.
- */
-export const secretRereadLine = (prefix: string, waitSeconds?: number, poll?: number): string =>
-  `${prefix}: ${SECRET_REREAD_PHRASE}`
-  + (waitSeconds === undefined ? "" : ` — poll again in ${Math.max(0, Math.round(waitSeconds))}s`)
-  // The poll it handed back after: one gate run can make several polls
-  // between hand-backs (see `secretRereadPoll`), so the supervisor resumes the
-  // count from this rather than counting hand-backs.
-  + (poll === undefined ? "" : ` — after poll ${poll}`);
-
-/**
- * Whether a no-work poll should hand back for a secret re-read (#759). A gate
- * blocks for hours, and the supervisor reads secrets only between gate runs:
- * boots where the keyring was still locked left loops polling all night
- * without a token. `RALPH_SECRET_REREAD=1` is required as well as an unread
- * secret because a gate runs fresh from `$RALPH_HOME` on every ask while
- * `ralph.sh` is parsed once: after a deploy without a restart, an old
- * supervisor already exports the unread names but would read this
- * hand-back's exit 0 as work and spawn an empty iteration.
- *
- * Only a secret the GATE uses counts (`RALPH_ROLE_SECRETS_GATE`, exported by
- * role-behaviour.ts): an iteration-only one, like the coder's Buildkite read
- * token, is re-read by the supervisor before each iteration, so its gate need
- * not restart for it.
- *
- * And not every poll: each hand-back restarts the gate and drops what it
- * caches in process — ci-doctor's three GitHub reads go cold against a
- * 12/hour budget, pr-medic re-lists its PRs, the clerk forgets its transient
- * backoff — so a long outage must not cost that on every poll; the spec asks
- * the re-read to back off. `poll` is the resumed count (`gateResume`), so the
- * schedule runs across hand-backs: polls 1, 2, 4, 8, then every 12th.
- */
-export function secretRereadDue(env: NodeJS.ProcessEnv, poll: number): boolean {
-  if (env.RALPH_SECRET_REREAD !== "1") return false;
-  const gate = new Set((env.RALPH_ROLE_SECRETS_GATE ?? "").split(/\s+/).filter((name) => name !== ""));
-  const unread = (env.RALPH_ROLE_SECRETS_UNREAD ?? "").split(/\s+/).filter((name) => name !== "");
-  if (!unread.some((name) => gate.has(name))) return false;
-  return secretRereadPoll(poll);
-}
-
-/**
- * The back-off schedule of `secretRereadDue`: polls 1, 2, 4, 8, then every
- * 12th from 24 (24, 36, …) — the doubling's next step, held at a fixed gap
- * so an outage that ends at 3am is still seen within twelve polls.
- */
-export function secretRereadPoll(poll: number): boolean {
-  if (!Number.isInteger(poll) || poll < 1) return false;
-  if (poll <= 8) return (poll & (poll - 1)) === 0;
-  return poll >= 24 && poll % 12 === 0;
-}
-
-/**
- * Where a gate's wait resumes: each secret re-read hand-back restarts the
- * gate, so without this every waiting line would read `poll 1, idle 0s` all
- * night and the operator would lose the "tokenless for hours" signal. The
- * supervisor passes `RALPH_GATE_WAITING_SINCE` (epoch seconds) and
- * `RALPH_GATE_POLLS` (polls already made); missing or malformed is a fresh wait.
- */
-export function gateResume(env: NodeJS.ProcessEnv, now: Date): { waitingSince: Date; firstPoll: number } {
-  const since = env.RALPH_GATE_WAITING_SINCE;
-  const polls = env.RALPH_GATE_POLLS;
-  if (since === undefined || polls === undefined || !/^\d+$/.test(since) || !/^\d+$/.test(polls)) {
-    return { waitingSince: now, firstPoll: 1 };
-  }
-  const sinceMs = Number(since) * 1000;
-  // A clock that stepped back must not show a negative idle.
-  const waitingSince = sinceMs > now.getTime() ? now : new Date(sinceMs);
-  return { waitingSince, firstPoll: Number(polls) + 1 };
-}
-
-/**
- * Sleep out one poll interval in slices, stopping early when `interrupt` says
- * so. The gate blocks for as long as the frontier stays empty, and it used to
- * sleep through whole intervals without looking at the control inbox: a stop
- * sent to an idle loop waited for work that never came. Returns why it woke
- * early, or null once the interval has elapsed.
- */
-export async function sleepInSlices<T>(
-  seconds: number,
-  sliceSeconds: number,
-  interrupt: () => T | null,
-  nap: (seconds: number) => Promise<void> = sleep,
-): Promise<T | null> {
-  let slept = 0;
-  while (slept < seconds) {
-    const step = Math.min(sliceSeconds, seconds - slept);
-    await nap(step);
-    slept += step;
-    const why = interrupt();
-    if (why !== null) return why;
-  }
-  return null;
-}
 
 /**
  * The wait after a poll GitHub throttled. Four loops on one account were
@@ -1430,11 +1304,6 @@ export function rateLimitWaitSeconds(
 /** `RALPH_GATE_RATE_LIMIT_MAX_SECONDS` (1800): the longest throttled-poll wait. */
 export function rateLimitMaxSeconds(raw: string | undefined): number {
   return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : 1800;
-}
-
-/** The supervisor's control poll interval, which is how often a wait looks at the inbox. */
-export function controlSliceSeconds(raw: string | undefined): number {
-  return raw !== undefined && /^[1-9]\d*$/.test(raw) ? Number(raw) : 15;
 }
 
 /** What a role's own gate runs around the frontier gate's polls (`triage/gate.ts`). */
