@@ -15,7 +15,7 @@
  *     doctor for a loop's checkout;
  *   - the lineup editor under `/api/lineup*`, which writes only the project's
  *     keys in `models.json`;
- *   - the notification feed and audit history in `records-routes.ts`, which
+ *   - the notification feed and audit history in `records-group.ts`, which
  *     read a loop's records and write only the feed's read mark;
  *   - Jav under `/api/jav*`, which writes only the project's block in the
  *     harness's `jav.json`;
@@ -104,7 +104,7 @@ import type { InterruptFactory, LifecycleFactory, LifecycleGroupDeps } from "./l
 import type { Onboarding } from "./onboarding";
 import { handleHostSettingsRoute } from "./host-settings-routes";
 import { explainUnlessReady, handleProjectsRoute, handleSetupRoute, refuseUnlessReady } from "./onboarding-routes";
-import { handleRecordsRoute, type RecordsFactory } from "./records-routes";
+import type { RecordsFactory } from "./records-group";
 import {
   DEFAULT_RETRY_SCHEDULE_MINUTES,
   reconcileConfigFromEnv,
@@ -428,6 +428,9 @@ const READABLE_READS: ReadonlySet<RouteId> = new Set<RouteId>([
   "GET /api/usage",
   "GET /api/stream",
   "GET /api/loops/<loop>/output",
+  "GET /api/notifications",
+  "GET /api/loops/<loop>/notifications",
+  "GET /api/loops/<loop>/history",
 ]);
 
 /**
@@ -739,6 +742,7 @@ function createProjectHandler({
             now: () => new Date(now().nowMs),
           },
         }),
+    ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
   });
   const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
@@ -851,14 +855,6 @@ function createProjectHandler({
           ...(project === undefined ? {} : { registered: { id: project.id, path: project.path, addedAt: project.addedAt } }),
           ...(gates === undefined ? {} : { gates }),
           ...(registry === undefined ? {} : { registry }),
-        });
-        if (routed !== null) return routed;
-      }
-      if (records !== undefined) {
-        const routed = await handleRecordsRoute(request, pathname, {
-          records,
-          dashboard,
-          now: () => new Date(now().nowMs),
         });
         if (routed !== null) return routed;
       }

@@ -3199,15 +3199,16 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   view with a `problem`, not a 500. The plugin doctor holds each plugin's own
   verb allowlist; nothing on the page's side names one.
 
-- `records-adapter.ts`, `records.ts` and `records-routes.ts` — the
+- `records-adapter.ts`, `records.ts` and `records-group.ts` — the
   notification feed and the audit history. The adapter reads the feed, the
   command inbox and its settled files, the Stop now audit and the doctor's
   record, bounded to their newest part, and writes one file, the read mark,
   into the control directory; it runs no process. `records.ts` is a pure
-  projection of what it read (`records.test.ts`), and the routes resolve a
-  loop to its checkout and serialize. `records-routes.test.ts` drives them
-  over records written by the real `loop/push-notification.ts`, `loop/control-inbox.ts`
-  and Stop now adapter.
+  projection of what it read (`records.test.ts`), and the group's registry
+  handlers resolve a loop to its checkout and serialize (#355).
+  `records-routes.test.ts` drives them through the server's handler over
+  records written by the real `loop/push-notification.ts`,
+  `loop/control-inbox.ts` and Stop now adapter.
 
 #### The loop reconciler: restarting a loop whose supervisor died
 
@@ -3523,8 +3524,8 @@ is not configured), or the temporary `FALL_THROUGH`, "still on the chain".
 Every row is still on the chain except the PR tab's two reads, the Evals
 tab's reads and writes, the control command (`control-group.ts`, #356), the
 lifecycle rows (`lifecycle-group.ts`, #357), seven small per-project features (#351),
-the project's reads (#354), the chat's eight rows and the agents roster's
-rows. The evals feature group, `evals-group.ts` (#368),
+the project's reads (#354), the records (#355), the chat's eight rows and the
+agents roster's rows. The evals feature group, `evals-group.ts` (#368),
 answers `GET /api/evals`, `/api/evals/patches`, `/api/evals/patch`,
 `/api/evals/set`, `/api/evals/set/case`, `/api/evals/suggestions`,
 `/api/evals/inbox` and `/api/evals/proposals` over `evals-adapter.ts`, and
@@ -3544,7 +3545,12 @@ by five groups: `dashboard-group.ts` (`/api/dashboard` and the overview,
 ownership, frontier and loop panel projected from it), `control-view-group.ts`
 (`/api/controls` and `/api/loops/<loop>/control`), `usage-group.ts`
 (`/api/usage`), `stream-group.ts` (`/api/stream`) and `output-group.ts`
-(`/api/loops/<loop>/output`). `server-group.ts` keeps only
+(`/api/loops/<loop>/output`). `records-group.ts` (#355), given the records
+factory and the dashboard read, answers the notification feeds
+(`/api/notifications`, `/api/loops/<loop>/notifications`), a loop's audit
+history (`/api/loops/<loop>/history`) and the read mark (`POST
+/api/notifications/read`); without the records configured its rows are not
+served, so they answer the generic 404. `server-group.ts` keeps only
 `/api/projects/health` on the chain. A read group with no dependency (no
 `usage`, `stream` or `output` given) does not serve its rows, so they answer
 the generic 404; a non-GET on a read's path is still the 405. The kept
