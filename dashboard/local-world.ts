@@ -18,7 +18,9 @@ import { dashboardGroup, type DashboardGroupDeps } from "./dashboard-group";
 import { doctorGroup, type DoctorGroupDeps } from "./doctor-group";
 import type { EvalsAdapter } from "./evals-adapter";
 import { evalsGroup } from "./evals-group";
+import type { Env } from "./contracts";
 import { hostSettingsGroup } from "./host-settings-group";
+import type { IntakeAdapter } from "./intake-adapter";
 import { intakeGroup } from "./intake-group";
 import type { JavAdapter } from "./jav-adapter";
 import { javGroup } from "./jav-group";
@@ -66,6 +68,9 @@ export interface LocalWorldDeps {
   records?: RecordsGroupDeps;
   projects?: ProjectsGroupDeps;
   settings?: SettingsGroupDeps;
+  hostSettings?: Env;
+  intake?: IntakeAdapter;
+  lineup?: (request: Request) => Promise<Response>;
 }
 
 /** What every local handler is called with: the HTTP request, for its body (a write row reads it) and its abort signal. */
@@ -80,7 +85,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...streamGroup(deps.stream),
     ...outputGroup(deps.output),
     ...javGroup(deps.jav),
-    ...intakeGroup,
+    ...intakeGroup(deps.intake),
     ...ticketDetailGroup(deps.ticketDetail),
     ...projectSleepGroup(deps.projectSleep),
     ...claudeAccountsGroup(deps.claudeAccounts),
@@ -94,8 +99,8 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...doctorGroup(deps.doctor),
     ...chatGroup(deps.chat),
     ...recordsGroup(deps.records),
-    ...lineupGroup,
-    ...hostSettingsGroup,
+    ...lineupGroup(deps.lineup),
+    ...hostSettingsGroup(deps.hostSettings),
     ...automationsGroup,
     ...pullDetailGroup(deps.pullDetail),
     ...agentsRosterGroup(deps.agentsRoster, deps.projectRemoval),

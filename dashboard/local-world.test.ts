@@ -110,8 +110,24 @@ const RECORDS_ROWS: readonly RouteId[] = [
 ];
 /** The registered projects' two top-level reads (#355), handlers once the registry's reads are given. */
 const PROJECTS_ROWS: readonly RouteId[] = ["GET /api/projects", "GET /api/projects/health"];
+/** The host settings', intake and lineup rows (#352): handlers once their dependency is given, not served without it. */
+const HOST_ROWS: readonly RouteId[] = [
+  "GET /api/host-settings",
+  "POST /api/host-settings",
+  "GET /api/intake",
+  "GET /api/intake/metrics",
+  "GET /api/intake/session",
+  "GET /api/lineup",
+  "GET /api/roots",
+  "GET /api/lineup/catalog",
+  "GET /api/lineup/updates",
+  "POST /api/lineup/preview",
+  "POST /api/lineup/edit",
+  "POST /api/lineup/save",
+  "POST /api/lineup/updates/answer",
+];
 /** What a world with none of their dependencies decides NOT_SERVED. */
-const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS, ...RECORDS_ROWS, ...PROJECTS_ROWS];
+const UNSERVED_BARE: readonly RouteId[] = [...CHAT_ROWS, ...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS, ...RECORDS_ROWS, ...PROJECTS_ROWS, ...HOST_ROWS];
 /** A bare world's decision for a row: not served for a group missing its dependency, else on the chain. */
 const bareDecision = (id: RouteId) => (UNSERVED_BARE.includes(id) ? NOT_SERVED : FALL_THROUGH);
 /** The lifecycle rows, on the chain without a lifecycle factory; Stop now also needs an interrupt factory. */
@@ -175,7 +191,6 @@ const lifecycle: LifecycleGroupDeps = {
 };
 const { interrupt: _interrupt, ...lifecycleWithoutInterrupt } = lifecycle;
 
-
 const RUNS = { runs: [] } as unknown as EvalsView;
 const CASE = { id: "fix-login" } as unknown as EvalSetCaseDetail;
 
@@ -200,12 +215,23 @@ const records = {} as RecordsGroupDeps;
 // Never called: the fake only makes the projects' rows handlers.
 const projects = {} as ProjectsGroupDeps;
 
-/** The groups that need no dependency; the PR, chat, control, lifecycle, eval-read, records, projects, small features' and the reads' groups are functions of their deps. */
+// Never called: the host fakes only make the host rows handlers.
+const host: Required<Pick<LocalWorldDeps, "hostSettings" | "intake" | "lineup">> = {
+  hostSettings: {},
+  intake: {
+    tickets: async () => {
+      throw new Error("no intake read in this test");
+    },
+    metrics: async () => {
+      throw new Error("no intake read in this test");
+    },
+  },
+  lineup: async () => new Response(null),
+};
+
+/** The groups that need no dependency; the groups that hold handlers are functions of their deps. */
 const GROUPS: Record<string, object> = {
-  intakeGroup,
   onboardingGroup,
-  lineupGroup,
-  hostSettingsGroup,
   automationsGroup,
   remoteOnlyGroup,
 };
@@ -218,7 +244,7 @@ describe("the local world", () => {
     }
   });
 
-  it("bare, the chat's and the seven small features' rows are not served, and every other row falls through", () => {
+  it("bare, the chat's, the seven small features', the reads' and the host settings, intake and lineup rows are not served, and every other row falls through", () => {
     const bare = localWorld({});
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
@@ -235,7 +261,16 @@ describe("the local world", () => {
     }
   });
 
-  it("makes the PR rows and the eval rows handlers once their adapters are given, and nothing else", () => {
+  it("makes the host settings, intake and lineup rows handlers once their dependencies are given, and nothing else", () => {
+    const served = localWorld(host);
+    for (const entry of ROUTE_TABLE) {
+      const id = routeIdOf(entry);
+      if (HOST_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
+      else expect(served[id], id).toBe(bareDecision(id));
+    }
+  });
+
+    it("makes the PR rows and the eval rows handlers once their adapters are given, and nothing else", () => {
     const served = localWorld({ pullDetail: pulls, evals });
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
@@ -277,7 +312,7 @@ describe("the local world", () => {
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
       if (CHAT_ROWS.includes(id)) expect(typeof served[id], id).toBe("function");
-      else expect(served[id], id).toBe([...SMALL_ROWS, ...READ_ROWS, ...EVALS_ROWS, ...RECORDS_ROWS, ...PROJECTS_ROWS].includes(id) ? NOT_SERVED : FALL_THROUGH);
+      else expect(served[id], id).toBe(bareDecision(id));
     }
     const both = localWorld({ pullDetail: pulls, evals, chat });
     for (const id of [...PULL_ROWS, ...EVALS_ROWS, ...CHAT_ROWS]) expect(typeof both[id], id).toBe("function");
@@ -310,15 +345,18 @@ describe("the local world", () => {
     }
   });
 
-  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads' and the evals' rows)", () => {
+  it("leaves NOT_SERVED to remote-only rows and to a group's rows whose dependency is not configured (the chat's, the seven small features', the reads', the evals', the records', the projects', host settings, intake and lineup rows)", () => {
     for (const world of [localWorld({}), localWorld({ pullDetail: pulls, evals }), localWorld({ chat }), localWorld({ pullDetail: pulls, evals, chat })]) {
       for (const entry of ROUTE_TABLE) {
         const id = routeIdOf(entry);
         if (world[id] === NOT_SERVED) expect(entry.kind === "remote-only" || UNSERVED_BARE.includes(id), id).toBe(true);
       }
     }
-    // With every dependency given, only the remote-only rows are not served.
-    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals, records, projects }))) {
+    // With every dependency given, only remote-only rows are not served. The
+    // intake metrics and session rows are remote-only by kind yet handlers
+    // here (the bridge collects the metrics from the local server), so the
+    // check runs one way: every NOT_SERVED row is remote-only.
+    for (const [id, decision] of Object.entries(localWorld({ chat, ...small, ...reads, evals, records, projects, ...host }))) {
       if (decision === NOT_SERVED) expect(ROUTE_TABLE.find((entry) => routeIdOf(entry) === id)?.kind, id).toBe("remote-only");
     }
   });
@@ -347,6 +385,9 @@ describe("the local world", () => {
       ...Object.keys(recordsGroup(records)),
       ...Object.keys(projectsGroup(projects)),
       ...Object.keys(settingsGroup(undefined)),
+      ...Object.keys(hostSettingsGroup(host.hostSettings)),
+      ...Object.keys(intakeGroup(host.intake)),
+      ...Object.keys(lineupGroup(host.lineup)),
     ];
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys.sort()).toEqual(ROUTE_TABLE.map(routeIdOf).sort());
