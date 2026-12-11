@@ -799,8 +799,9 @@ describe("abandoning and releasing a claim", () => {
   });
 
   it("gives up on a lock that is never coming back, and says so on the Run", () => {
-    // `claims/claim-lease.ts` never breaks a lock, so a writer killed with SIGKILL
-    // leaves one behind. Waiting on it for ever would leave a command pending
+    // `claims/claim-lease.ts` never breaks a lock for an operator command (only
+    // the heartbeat breaks an abandoned one, #283), so a writer killed with
+    // SIGKILL leaves one behind. Waiting on it for ever would leave a command pending
     // on the board for ever; and the mailbox is acknowledged as soon as the
     // command is in the inbox, so nothing issued after it is held up.
     const f = fixture("abandon-stuck");

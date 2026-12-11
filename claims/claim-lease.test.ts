@@ -542,6 +542,7 @@ describe("a lease-store lock whose owner is dead (#283)", () => {
         RALPH_LOOP_NAME: "ralph",
         RALPH_SUPERVISOR_PID: String(process.pid),
         RALPH_RESUME_WORK: "",
+        RALPH_LOOP_ROLE: "",
       },
     });
     expect(beat.status, beat.stderr).toBe(0);
