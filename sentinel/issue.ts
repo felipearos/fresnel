@@ -11,7 +11,10 @@
  *   bun sentinel/issue.ts show  [<case>] [--json]
  *   bun sentinel/issue.ts draft [<case>] --title <title> --body-file <file> [--json]
  *
- * `<case>` defaults to `$RALPH_INTAKE_CASE`, the line the gate answered with.
+ * `<case>` defaults to the intake variables the supervisor exports from the
+ * gate's answer (`$RALPH_INTAKE_REPORTER`, `$RALPH_INTAKE_ISSUE_ID`, #319),
+ * then to `$RALPH_INTAKE_CASE`, the line the gate answered with: a supervisor
+ * started before the fields existed hands only the case text.
  *
  * It writes ONLY the issue store: the draft, and the issue's lease dropped in
  * the same critical section, since the supervisor's heartbeat would otherwise
@@ -32,7 +35,7 @@ import { projectRoot } from "../loop/paths";
 import { freshestConfig } from "../loop/live-rules";
 import { sentinelRules, type SentinelRules } from "../loop/project-config";
 import { parseCase } from "./gate";
-import { readStore, recordDraft, storePathFromGit, TITLE_MAX_CHARS, withStore, type IssueRecord } from "./store";
+import { issueKey, readStore, recordDraft, storePathFromGit, TITLE_MAX_CHARS, withStore, type IssueRecord } from "./store";
 
 const PREFIX = "sentinel-issue";
 
@@ -52,7 +55,7 @@ export { TITLE_MAX_CHARS } from "./store";
 const USAGE = [
   "usage: bun sentinel/issue.ts show  [<case>] [--json]",
   "       bun sentinel/issue.ts draft [<case>] --title <title> --body-file <file> [--json]",
-  "  <case> (default $RALPH_INTAKE_CASE): \"sentinel issue <reporter>:<id> — <title>\"",
+  "  <case> (default $RALPH_INTAKE_REPORTER and $RALPH_INTAKE_ISSUE_ID, then $RALPH_INTAKE_CASE): \"sentinel issue <reporter>:<id> — <title>\"",
 ].join("\n");
 
 export interface IssueDeps {
@@ -151,14 +154,43 @@ function draftLine(key: string, record: IssueRecord): string {
     : `${PREFIX}: drafted ${key} (file mode: recorded; the gate files it on the tracker on its next poll, labelled ready-for-human)`;
 }
 
+// The shapes the gate's case line accepts (`CASE` in gate.ts), so either source names the same issue key.
+const INTAKE_REPORTER = /^[a-z]+$/;
+const INTAKE_ISSUE_ID = /^\S+$/;
+
+/**
+ * The issue key this run is about, or the text that named none ("" when
+ * nothing named one). A case on the command line always wins; else the
+ * intake variables, when both are present and well formed; else
+ * `$RALPH_INTAKE_CASE`, which an older supervisor hands alone. A malformed or
+ * half-present pair falls back to the case text rather than failing: the case
+ * text names the same issue.
+ */
+export function targetOf(caseText: string | null, env: NodeJS.ProcessEnv): string | { text: string } {
+  if (caseText === null) {
+    const reporter = env.RALPH_INTAKE_REPORTER?.trim() ?? "";
+    const id = env.RALPH_INTAKE_ISSUE_ID?.trim() ?? "";
+    if (INTAKE_REPORTER.test(reporter) && INTAKE_ISSUE_ID.test(id)) return issueKey(reporter, id);
+  }
+  const text = caseText ?? env.RALPH_INTAKE_CASE?.trim() ?? "";
+  return (text === "" ? null : parseCase(text)) ?? { text };
+}
+
 export async function run(argv: readonly string[], deps: IssueDeps): Promise<Ran> {
   const args = parseArgs(argv);
   if (args === null) return fail(USAGE_EXIT, USAGE);
-  const text = args.caseText ?? deps.env.RALPH_INTAKE_CASE?.trim() ?? "";
-  const key = text === "" ? null : parseCase(text);
-  if (key === null) {
-    return fail(USAGE_EXIT, `${PREFIX}: ${text === "" ? "no case given and RALPH_INTAKE_CASE is not set" : `not a sentinel case: ${JSON.stringify(text)}`}\n${USAGE}`);
+  const target = targetOf(args.caseText, deps.env);
+  if (typeof target !== "string") {
+    const { text } = target;
+    // Set but unusable intake variables are named, so a hand run is not sent
+    // looking at RALPH_INTAKE_CASE alone; with none set the message is as it was.
+    const intakeSet = [deps.env.RALPH_INTAKE_REPORTER, deps.env.RALPH_INTAKE_ISSUE_ID].some((value) => (value?.trim() ?? "") !== "");
+    const none = intakeSet
+      ? "no case given: RALPH_INTAKE_REPORTER and RALPH_INTAKE_ISSUE_ID name no issue and RALPH_INTAKE_CASE is not set"
+      : "no case given and RALPH_INTAKE_CASE is not set";
+    return fail(USAGE_EXIT, `${PREFIX}: ${text === "" ? none : `not a sentinel case: ${JSON.stringify(text)}`}\n${USAGE}`);
   }
+  const key = target;
   const rules = deps.rules;
   if (rules === null) return fail(USAGE_EXIT, `${PREFIX}: the project's .ralph/config.json has no 'sentinel' block`);
 
