@@ -768,7 +768,13 @@ export function createRemoteHandler({
         const project = decodeURIComponent(scoped[1]!);
         return responseOf(await dispatch(request, `/api${scoped[2] ?? ""}`, "project", searchParams, async () => project));
       }
-      if (pathname.startsWith("/api/")) return responseOf(await dispatch(request, pathname, "project", searchParams, firstProject));
+      if (pathname.startsWith("/api/")) {
+        const dispatched = await dispatch(request, pathname, "project", searchParams, firstProject);
+        // The project is checked before the method, as it always was: with none
+        // registered, a wrong method on a path a row serves is the unknown project too.
+        if (dispatched.kind === "answer" && (await firstProject()) === null) return failure(404, "UnknownProject", "no project is registered");
+        return responseOf(dispatched);
+      }
       return notFound();
     } catch (error) {
       return failure(500, "error", error instanceof Error ? error.message : String(error));
@@ -871,12 +877,8 @@ export function createUnconfiguredHandler(schema = SNAPSHOT_SCHEMA): (request: R
     const { pathname, searchParams } = new URL(request.url);
     const scoped = SCOPED_API_PATH.exec(pathname);
     const rest = scoped === null ? pathname : `/api${scoped[2] ?? ""}`;
-    try {
-      const dispatched = await dispatchRoute(world, { method: request.method, unscopedPath: rest, scope: "project", search: searchParams, context: undefined });
-      if (dispatched.kind === "raw") return dispatched.response;
-    } catch {
-      // No served row has a segment to decode; a throw still answers the 503 below.
-    }
+    const dispatched = await dispatchRoute(world, { method: request.method, unscopedPath: rest, scope: "project", search: searchParams, context: undefined });
+    if (dispatched.kind === "raw") return dispatched.response;
     // A missing route, and a wrong method on the bridge read, say why the deployment is empty.
     return failure(503, "StoreNotConfigured", "this deployment has no store configured (RALPH_WEB_DATABASE_URL)");
   };
