@@ -115,7 +115,7 @@ import {
 import { createProjectRegistry, ProjectRegistryError, projectsFile, type RegisteredProject } from "./projects";
 import { localWorld, type LocalContext } from "./local-world";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
-import { dispatchRoute, matchRoute, NOT_SERVED, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
+import { dispatchRoute, FALL_THROUGH, matchRoute, NOT_SERVED, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
 import {
   createSnapshotHub,
   snapshotWatchDirs,
@@ -1134,13 +1134,19 @@ export function createHandler({
 
     if (agents !== undefined && registry !== undefined) {
       // The top-level rows the registry decides (#359): today only project removal.
-      const world = localWorld({
-        projectRemoval: {
-          projects: async () => registered.map((scope) => scope.project.id),
-          registry,
-          agents: (id) => agents(find(id)!.project),
-        },
-      });
+      // The projects' two reads stay on the chain here, for the projects group
+      // below (#355): left NOT_SERVED, this world would answer them 404.
+      const world: RouteWorld<LocalContext> = {
+        ...localWorld({
+          projectRemoval: {
+            projects: async () => registered.map((scope) => scope.project.id),
+            registry,
+            agents: (id) => agents(find(id)!.project),
+          },
+        }),
+        "GET /api/projects": FALL_THROUGH,
+        "GET /api/projects/health": FALL_THROUGH,
+      };
       const routed = await answerFromRegistry(world, "global", request, pathname, url.searchParams);
       if (routed !== null) return routed;
     }
