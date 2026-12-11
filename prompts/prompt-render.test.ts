@@ -2313,6 +2313,13 @@ describe("the reviewer's prompt", () => {
     expect(draft).toBeGreaterThan(run);
   });
 
+  it("names the pull request's intake variables, with the case as the fallback (#317)", () => {
+    const out = render(null, project, ['--role', 'reviewer']).stdout;
+    expect(out).toContain('**`$RALPH_INTAKE_PR`');
+    expect(out).toContain('`$RALPH_INTAKE_HEAD` name it**');
+    expect(out).toContain('If those variables and `$RALPH_INTAKE_CASE` name no reviewer pull request');
+  });
+
   it("keeps the REVIEWER section out of the coder's render", () => {
     const run = render('prompts/prompt.md', project, []);
     expect(run.stderr).toBe('');
