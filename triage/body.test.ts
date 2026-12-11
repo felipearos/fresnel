@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseStaffingGroup } from "../frontier/next-tasks";
-import { applySection, carriesOpMarker, issueBodyWithOpMarker, opMarker, withOpMarker } from "./body";
+import { applySection, carriesOpMarker, issueBodyWithOpMarker, opMarker, splitFromLine, withOpMarker } from "./body";
 
 /** What `## <heading>` says, for assertions. The module has no reader of its own. */
 const readSection = (body: string, heading: string): string | null => {
@@ -125,6 +125,12 @@ describe("issueBodyWithOpMarker", () => {
     // should hold only what its author wrote. Asserted against the real parser.
     expect(parseStaffingGroup(marked)).toBe("cli");
     expect(parseStaffingGroup(withOpMarker(body, "n1"))).toBe("cli");
+  });
+
+  it("puts a split child's Split from line under the marker and above the first heading", () => {
+    const marked = issueBodyWithOpMarker("## Parent\n\n#100\n\n## Staffing group\n\ncli\n", "create-7-a", 7);
+    expect(marked.startsWith(`${opMarker("create-7-a")}\n\n${splitFromLine(7)}\n\n## Parent\n`)).toBe(true);
+    expect(parseStaffingGroup(marked)).toBe("cli");
   });
 });
 

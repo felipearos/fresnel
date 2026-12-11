@@ -3393,6 +3393,27 @@ An apply adds `loop=`, `unit=`, `op=` and `labels=` to the same marker. They are
 extra fields the reader ignores, deliberately: a second marker format would not
 parse here, and the issue would then sit in the intake bucket forever.
 
+The triager's gate also closes a split spec once every child it was split into
+is closed ([triage/split-specs.ts](../triage/split-specs.ts), #348), so the
+tickets the spec blocks are freed. A child is an issue the triager created (its
+body carries a triage-op marker) that names the spec in the `Split from #N.`
+line the apply stamps under that marker, or, for children created before the
+stamp, in its `create-<spec>-` op id — never by `## Parent`, which can name the
+grandparent. The spec closes as completed, with a comment listing the children
+and the `spec-drained` label. A spec carrying `hold` (a label only this pass
+reads), a `-wip` or `-blocked` label or an assignee, one with an open child, one
+an open issue names under `## Parent`, and one with no recorded children (a
+hand-written spec) are never closed; spec and children are re-read right before
+the write. A `spec-drained` spec one of whose children reopens is reopened and
+loses the label (its comment goes first, so a reopen cut short is finished on
+the next pass); one a person reopens with the label still on is left open. The
+pass runs before a poll, on every tracker, at most every 10 minutes (the last
+run is `ralph-split-specs-last-run` in git's common directory; delete it to run
+the pass on the next poll) and under a lock (`ralph-split-specs.lock`), and on
+GitHub reads the frontier's delta-cached closed census
+([tracker/closed-census.ts](../tracker/closed-census.ts)), so it adds no full
+closed read.
+
 ### Applying a triage decision
 
 A triager never runs `gh issue edit`, `create` or `close`. It writes the

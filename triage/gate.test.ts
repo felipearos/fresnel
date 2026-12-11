@@ -10,7 +10,17 @@ import type { TriageJira } from "../loop/project-config";
 import { createFakeTracker, type FakeIssue, type FakeTracker } from "../tracker/fake";
 import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import { opMarker } from "./body";
-import { HANDOFF_LOCK_STALE_MS, acquireHandoffLock, handoffPass, type HandoffPassDeps } from "./gate";
+import {
+  HANDOFF_LOCK_STALE_MS,
+  SPLIT_SPECS_INTERVAL_MS,
+  acquireHandoffLock,
+  handoffPass,
+  markSplitSpecsRun,
+  splitSpecGatePass,
+  splitSpecsDue,
+  type HandoffPassDeps,
+  type SplitSpecGateDeps,
+} from "./gate";
 
 const SCOPE = "acme-backoffice";
 const PERMALINK = "https://example.slack.com/archives/C1/p1700000000000100";
@@ -218,5 +228,107 @@ describe("the handoff file lock", () => {
     const release = acquireHandoffLock(path);
     expect(release).not.toBeNull();
     release!();
+  });
+});
+
+describe("splitSpecGatePass", () => {
+  const gate = (overrides: Partial<SplitSpecGateDeps> = {}): { deps: SplitSpecGateDeps; runs: number[]; marks: number[]; lines: string[]; released: number[] } => {
+    const runs: number[] = [];
+    const marks: number[] = [];
+    const lines: string[] = [];
+    const released: number[] = [];
+    return {
+      runs,
+      marks,
+      lines,
+      released,
+      deps: {
+        due: () => true,
+        markRun: () => void marks.push(1),
+        lock: () => () => void released.push(1),
+        run: async () => void runs.push(1),
+        log: (line) => void lines.push(line),
+        ...overrides,
+      },
+    };
+  };
+
+  it("does not run when the pass is not due", async () => {
+    const { deps, runs, marks } = gate({ due: () => false });
+    await splitSpecGatePass(deps);
+    expect(runs).toEqual([]);
+    expect(marks).toEqual([]);
+  });
+
+  it("runs and marks the run when due, then releases the lock", async () => {
+    const { deps, runs, marks, released } = gate();
+    await splitSpecGatePass(deps);
+    expect(runs).toHaveLength(1);
+    expect(marks).toHaveLength(1);
+    expect(released).toHaveLength(1);
+  });
+
+  it("skips with a log line while another triager holds the lock", async () => {
+    const { deps, runs, lines } = gate({ lock: () => null });
+    await splitSpecGatePass(deps);
+    expect(runs).toEqual([]);
+    expect(lines.some((line) => line.includes("another triager"))).toBe(true);
+  });
+
+  it("logs a throwing run and resolves, releasing the lock", async () => {
+    const { deps, lines, released } = gate({
+      run: async () => {
+        throw new Error("census exploded");
+      },
+    });
+    await expect(splitSpecGatePass(deps)).resolves.toBeUndefined();
+    expect(lines.some((line) => line.includes("census exploded"))).toBe(true);
+    expect(released).toHaveLength(1);
+  });
+
+  it("logs a throwing lock and resolves", async () => {
+    const { deps, lines, runs } = gate({
+      lock: () => {
+        throw new Error("EACCES");
+      },
+    });
+    await expect(splitSpecGatePass(deps)).resolves.toBeUndefined();
+    expect(runs).toEqual([]);
+    expect(lines.some((line) => line.includes("EACCES"))).toBe(true);
+  });
+});
+
+describe("splitSpecsDue", () => {
+  let dir: string | null = null;
+  afterEach(() => {
+    if (dir !== null) rmSync(dir, { recursive: true, force: true });
+    dir = null;
+  });
+  const lastRun = (): string => {
+    dir = mkdtempSync(join(tmpdir(), "triage-split-"));
+    return join(dir, "ralph-split-specs-last-run");
+  };
+
+  it("is due with no file and with a malformed one", () => {
+    const path = lastRun();
+    expect(splitSpecsDue(path)).toBe(true);
+    writeFileSync(path, "not a date");
+    expect(splitSpecsDue(path)).toBe(true);
+  });
+
+  it("is not due inside the interval and due again past it", () => {
+    const path = lastRun();
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    markSplitSpecsRun(path, () => start);
+    expect(splitSpecsDue(path, () => start + 60_000)).toBe(false);
+    expect(splitSpecsDue(path, () => start + SPLIT_SPECS_INTERVAL_MS)).toBe(true);
+    expect(splitSpecsDue(path, () => start + 60_000, 30_000)).toBe(true);
+  });
+
+  it("is due when the mark lies in the future", () => {
+    const path = lastRun();
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    markSplitSpecsRun(path, () => start + 3_600_000);
+    expect(splitSpecsDue(path, () => start)).toBe(true);
   });
 });
