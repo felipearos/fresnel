@@ -498,9 +498,11 @@ if [ "${RALPH_LOOP_ROLE:-}" = ci-doctor ] && [ "$RALPH_RUNNER_ORCHESTRATOR" = cl
     "")
       # Only the ENQUEUE section counts: prose elsewhere may well say "never
       # run `gh pr merge`". An unreadable fragment names no command, so the
-      # deny applies.
+      # deny applies. The slash sits inside the quotes on purpose: a bare
+      # slash-star reads as a block comment to the end-to-end suite's scan of
+      # this file, which then hides every variable read below it.
       if ! awk 'FNR == 1 { on = 0 } /^<!--[[:space:]]*ralph:section[[:space:]]+[A-Z0-9_]+[[:space:]]*-->[[:space:]]*$/ { on = ($0 ~ /ralph:section[[:space:]]+ENQUEUE[[:space:]]/); next } on' \
-           "$(dirname "${RALPH_PROMPT_FRAGMENT:-/nonexistent/x}")"/*.md 2>/dev/null | grep -q -- 'gh pr merge'; then
+           "$(dirname "${RALPH_PROMPT_FRAGMENT:-/nonexistent/x}")/"*.md 2>/dev/null | grep -q -- 'gh pr merge'; then
         ci_doctor_denies_merge=1
       fi
       ;;
