@@ -117,7 +117,7 @@ import { readStore as readVerifierStore } from "./verifier/watches";
 import { NOW, hoursAgo, seedBreadcrumb, seedEvents, seedFrame, seedIssue, seedOf } from "./reporter/contract";
 import { createSentryReporter } from "./reporter/sentry";
 import { sentryEmulator } from "./reporter/sentry-emulator";
-import { poll as sentinelPoll, type PollDeps as SentinelPollDeps } from "./sentinel/gate";
+import { answerOf as sentinelAnswerOf, poll as sentinelPoll, type PollDeps as SentinelPollDeps } from "./sentinel/gate";
 import { run as runSentinelIssue } from "./sentinel/issue";
 import { readStore as readSentinelStore } from "./sentinel/store";
 
@@ -2755,8 +2755,14 @@ describe("a sentinel issue, from the reporter to a drafted ticket", () => {
     expect(handed).toEqual({ work: true, why: `sentinel issue ${key} — TypeError: cart is undefined` });
     expect(readSentinelStore(storePath).leases[key]).toMatchObject({ run: "run-1", loop: "senti" });
 
-    // The session: what ralph.sh hands it in RALPH_INTAKE_CASE is the gate's work line.
-    const session = (argv: string[]) => runSentinelIssue(argv, { storePath, rules, env: { RALPH_INTAKE_CASE: handed.why }, now });
+    // The session: the issue the gate answered with, as ralph.sh hands it
+    // over: each intake field as RALPH_INTAKE_<FIELD> (#319). The case text it
+    // also exports is left out here, so the issue can only come from the
+    // variables, and the test fails if the gate stopped describing its work.
+    const answer = sentinelAnswerOf(handed);
+    const intake = answer.kind === "work" ? answer.fields?.intake ?? {} : {};
+    const intakeEnv = { RALPH_INTAKE_REPORTER: intake.reporter, RALPH_INTAKE_ISSUE_ID: intake.issue_id };
+    const session = (argv: string[]) => runSentinelIssue(argv, { storePath, rules, env: intakeEnv, now });
     const shown = await session(["show"]);
     expect(shown.code, shown.stderr).toBe(0);
     expect(shown.stdout).toContain(inApp.file);
