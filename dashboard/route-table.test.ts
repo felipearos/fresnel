@@ -568,7 +568,7 @@ describe("the projections", () => {
 });
 
 describe("the browser-safe import graph", () => {
-  it("reaches only the contracts, the parser leaf and the overview projection, and no package", () => {
+  it("reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, and no package", () => {
     const repo = resolve(import.meta.dirname, "..");
     const seen = new Set<string>();
     const packages = new Set<string>();
@@ -587,6 +587,7 @@ describe("the browser-safe import graph", () => {
       "dashboard/contracts.ts",
       "dashboard/overview.ts",
       "dashboard/route-table.ts",
+      "lineup/contracts.ts",
     ]);
     expect([...packages]).toEqual([]);
   });

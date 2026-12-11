@@ -7,53 +7,6 @@
  * page), so nothing here touches `window` or `document`.
  */
 import { alertQueryString, type AlertPageQuery } from "../alert-filter";
-import type {
-  AgentsView,
-  BridgeStatusView,
-  ControlsView,
-  ControlView,
-  Dashboard,
-  DashboardLoop,
-  DashboardOverview,
-  FrontierRead,
-  TicketDetailView,
-  GithubReposView,
-  ProjectSourcesView,
-  GuideView,
-  HistoryView,
-  HostSettingsView,
-  IntakeMetricsView,
-  IntakeSessionView,
-  IntakeView,
-  JavView,
-  LabelsView,
-  ConnectorsView,
-  NotificationFeed,
-  NotificationsView,
-  ProjectPromptsView,
-  ProjectSettingsView,
-  SettingsSuggestionsView,
-  ProjectSetupView,
-  ProjectSleepView,
-  AutomationsView,
-  ClaudeAccountsView,
-  ProjectsHealthView,
-  ProjectsView,
-  ProjectUsageReport,
-  SentinelPanelView,
-  ReviewerPanelView,
-  SentinelView,
-  ReviewerView,
-  VerifierView,
-  SetupDefaultsView,
-  EvalsView,
-  EvalSetCaseDetail,
-  EvalSetView,
-  EvalSuggestionsView,
-  EvalInboxView,
-  EvalProposalsView,
-} from "../contracts";
-import type { HarnessCatalogView, LineupRead, ModelUpdatesView } from "../../lineup/contracts";
 import type { RouteResponse } from "../route-table";
 import { apiPath } from "./project-model";
 
@@ -100,7 +53,7 @@ function scoped(project: string | null, path: string): string {
   return project === null ? path : apiPath(project, path);
 }
 
-export function dashboardRead(project: string): ReadTarget<DashboardOverview> {
+export function dashboardRead(project: string): ReadTarget<RouteResponse<"GET /api/loops">> {
   return polled(apiPath(project, "/api/loops"));
 }
 
@@ -108,12 +61,12 @@ export function dashboardRead(project: string): ReadTarget<DashboardOverview> {
  * One loop's full panel (#67): the overview caps its recent activity, and the
  * loop page's feed draws every row. Polled while the loop page is on screen.
  */
-export function loopPanelRead(project: string, loop: string): ReadTarget<DashboardLoop> {
+export function loopPanelRead(project: string, loop: string): ReadTarget<RouteResponse<"GET /api/loops/<loop>">> {
   return polled(apiPath(project, `/api/loops/${encodeURIComponent(loop)}`));
 }
 
 /** The project's full frontier (#67), with the tree and the PRs the overview leaves out: the backlog page's read. */
-export function frontierRead(project: string): ReadTarget<FrontierRead | null> {
+export function frontierRead(project: string): ReadTarget<RouteResponse<"GET /api/frontier">> {
   return polled(apiPath(project, "/api/frontier"));
 }
 
@@ -129,7 +82,7 @@ export function pullRead(project: string, number: number): ReadTarget<RouteRespo
 export const TICKET_POLL_MS = 30_000;
 
 /** One ticket in full, open or closed, for the side panel's ticket tab, while that tab is shown. Local only. */
-export function ticketRead(project: string, number: number): ReadTarget<TicketDetailView> {
+export function ticketRead(project: string, number: number): ReadTarget<RouteResponse<"GET /api/ticket">> {
   return { url: apiPath(project, `/api/ticket?number=${number}`), intervalMs: TICKET_POLL_MS };
 }
 
@@ -139,12 +92,12 @@ export function pullDiffRead(project: string, number: number): ReadTarget<RouteR
 }
 
 /** The floor's read of a project's full frontier (#67), at the floor's pace like `floorRead`. */
-export function floorFrontierRead(project: string): ReadTarget<FrontierRead | null> {
+export function floorFrontierRead(project: string): ReadTarget<RouteResponse<"GET /api/frontier">> {
   return { url: frontierRead(project).url, intervalMs: FLOOR_POLL_MS };
 }
 
 /** The full dashboard (#67), with the learnings and the CI health the overview leaves out: the CI and Learnings pages' read. */
-export function fullDashboardRead(project: string): ReadTarget<Dashboard> {
+export function fullDashboardRead(project: string): ReadTarget<RouteResponse<"GET /api/dashboard">> {
   return polled(apiPath(project, "/api/dashboard"));
 }
 
@@ -161,7 +114,7 @@ export function versionsUrl(project: string): string {
   return apiPath(project, "/api/versions");
 }
 
-export function projectsRead(): ReadTarget<ProjectsView> {
+export function projectsRead(): ReadTarget<RouteResponse<"GET /api/projects">> {
   return polled("/api/projects");
 }
 
@@ -171,20 +124,20 @@ export function projectsRead(): ReadTarget<ProjectsView> {
  * rarely, and the Settings page calls the hook's `refresh` right after its
  * POST so the new zone shows at once.
  */
-export function hostSettingsRead(): ReadTarget<HostSettingsView> {
+export function hostSettingsRead(): ReadTarget<RouteResponse<"GET /api/host-settings">> {
   return slow("/api/host-settings");
 }
 
-export function projectsHealthRead(selected: string): ReadTarget<ProjectsHealthView> {
+export function projectsHealthRead(selected: string): ReadTarget<RouteResponse<"GET /api/projects/health">> {
   return polled(`/api/projects/health?selected=${encodeURIComponent(selected)}`);
 }
 
-export function projectSetupRead(project: string): ReadTarget<ProjectSetupView> {
+export function projectSetupRead(project: string): ReadTarget<RouteResponse<"GET /api/setup">> {
   return polled(apiPath(project, "/api/setup"));
 }
 
 /** Only the remote page has a bridge to ask about; locally there is nothing to read. */
-export function bridgeStatusRead(project: string, remote: boolean): ReadTarget<BridgeStatusView> | null {
+export function bridgeStatusRead(project: string, remote: boolean): ReadTarget<RouteResponse<"GET /api/bridge">> | null {
   return remote ? polled(apiPath(project, "/api/bridge")) : null;
 }
 
@@ -193,12 +146,12 @@ export function bridgeStatusRead(project: string, remote: boolean): ReadTarget<B
  * nothing and offers no toggle. Slow: it changes when an operator flips it,
  * and the toggle refreshes it right after.
  */
-export function projectSleepRead(project: string, remote: boolean): ReadTarget<ProjectSleepView> | null {
+export function projectSleepRead(project: string, remote: boolean): ReadTarget<RouteResponse<"GET /api/sleep">> | null {
   return remote ? null : slow(apiPath(project, "/api/sleep"));
 }
 
 /** The host's Claude accounts and the project's choice of them; local only, like its route. */
-export function claudeAccountsRead(project: string, remote: boolean): ReadTarget<ClaudeAccountsView> | null {
+export function claudeAccountsRead(project: string, remote: boolean): ReadTarget<RouteResponse<"GET /api/claude-accounts">> | null {
   return remote ? null : slow(apiPath(project, "/api/claude-accounts"));
 }
 
@@ -206,11 +159,11 @@ export function claudeAccountsRead(project: string, remote: boolean): ReadTarget
  * The machine's automations and their recent runs; local only, like the
  * route, and at the top level, since one automation may reach every project.
  */
-export function automationsRead(remote: boolean): ReadTarget<AutomationsView> | null {
+export function automationsRead(remote: boolean): ReadTarget<RouteResponse<"GET /api/automations">> | null {
   return remote ? null : polled("/api/automations");
 }
 
-export function usageRead(project: string | null): ReadTarget<ProjectUsageReport> {
+export function usageRead(project: string | null): ReadTarget<RouteResponse<"GET /api/usage">> {
   return polled(scoped(project, "/api/usage"));
 }
 
@@ -218,11 +171,11 @@ export function usageRead(project: string | null): ReadTarget<ProjectUsageReport
  * Every loop's control view in one read (#615): N loop cards share this one
  * URL in the store instead of polling N per-loop routes each tick.
  */
-export function controlsRead(project: string | null): ReadTarget<ControlsView> {
+export function controlsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/controls">> {
   return polled(scoped(project, "/api/controls"));
 }
 
-export function loopControlRead(project: string | null, loop: string): ReadTarget<ControlView> {
+export function loopControlRead(project: string | null, loop: string): ReadTarget<RouteResponse<"GET /api/loops/<loop>/control">> {
   return polled(scoped(project, `/api/loops/${encodeURIComponent(loop)}/control`));
 }
 
@@ -231,70 +184,70 @@ export function loopControlRead(project: string | null, loop: string): ReadTarge
  * loop's alerts (`page` in its answer); a server that does not page ignores
  * the query and answers the newest alerts, which the page then filters itself.
  */
-export function notificationsRead(project: string | null, query: AlertPageQuery | null = null): ReadTarget<NotificationsView> {
+export function notificationsRead(project: string | null, query: AlertPageQuery | null = null): ReadTarget<RouteResponse<"GET /api/notifications">> {
   const path = scoped(project, "/api/notifications");
   return polled(query === null ? path : `${path}?${alertQueryString(query)}`);
 }
 
-export function loopNotificationsRead(project: string | null, loop: string): ReadTarget<NotificationFeed> {
+export function loopNotificationsRead(project: string | null, loop: string): ReadTarget<RouteResponse<"GET /api/loops/<loop>/notifications">> {
   return polled(scoped(project, `/api/loops/${encodeURIComponent(loop)}/notifications`));
 }
 
-export function loopHistoryRead(project: string | null, loop: string): ReadTarget<HistoryView> {
+export function loopHistoryRead(project: string | null, loop: string): ReadTarget<RouteResponse<"GET /api/loops/<loop>/history">> {
   return polled(scoped(project, `/api/loops/${encodeURIComponent(loop)}/history`));
 }
 
-export function agentsRead(project: string | null): ReadTarget<AgentsView> {
+export function agentsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/agents">> {
   return polled(scoped(project, "/api/agents"));
 }
 
-export function labelsRead(project: string | null): ReadTarget<LabelsView> {
+export function labelsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/labels">> {
   return slow(scoped(project, "/api/labels"));
 }
 
-export function connectorsRead(project: string | null): ReadTarget<ConnectorsView> {
+export function connectorsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/connectors">> {
   return slow(scoped(project, "/api/connectors"));
 }
 
-export function intakeRead(project: string): ReadTarget<IntakeView> {
+export function intakeRead(project: string): ReadTarget<RouteResponse<"GET /api/intake">> {
   return slow(apiPath(project, "/api/intake"));
 }
 
-export function intakeSessionRead(project: string): ReadTarget<IntakeSessionView> {
+export function intakeSessionRead(project: string): ReadTarget<RouteResponse<"GET /api/intake/session">> {
   return slow(apiPath(project, "/api/intake/session"));
 }
 
 /** The operator's numbers, only once the session is open: a closed one fetches nothing. */
-export function intakeMetricsRead(project: string, open: boolean): ReadTarget<IntakeMetricsView> | null {
+export function intakeMetricsRead(project: string, open: boolean): ReadTarget<RouteResponse<"GET /api/intake/metrics">> | null {
   return open ? slow(apiPath(project, "/api/intake/metrics")) : null;
 }
 
 /** The same URL as `dashboardRead`, so the floor and the shell share one store entry for the current project. */
-export function floorRead(project: string): ReadTarget<DashboardOverview> {
+export function floorRead(project: string): ReadTarget<RouteResponse<"GET /api/loops">> {
   return { url: apiPath(project, "/api/loops"), intervalMs: FLOOR_POLL_MS };
 }
 
 /** `refresh` asks the harnesses again instead of the server's cached answer. */
-export function lineupCatalogRead(project: string | null, refresh: boolean): ReadTarget<HarnessCatalogView> {
+export function lineupCatalogRead(project: string | null, refresh: boolean): ReadTarget<RouteResponse<"GET /api/lineup/catalog">> {
   return oneShot(scoped(project, `/api/lineup/catalog${refresh ? "?refresh=1" : ""}`));
 }
 
 /** Which agents run an older Claude model than their family's latest (#851). */
-export function modelUpdatesRead(project: string | null): ReadTarget<ModelUpdatesView> {
+export function modelUpdatesRead(project: string | null): ReadTarget<RouteResponse<"GET /api/lineup/updates">> {
   return oneShot(scoped(project, "/api/lineup/updates"));
 }
 
-export function lineupRead(project: string | null, loop: string, role?: string): ReadTarget<LineupRead> {
+export function lineupRead(project: string | null, loop: string, role?: string): ReadTarget<RouteResponse<"GET /api/lineup">> {
   const query = `loop=${encodeURIComponent(loop)}${role === undefined ? "" : `&role=${encodeURIComponent(role)}`}`;
   return oneShot(scoped(project, `/api/lineup?${query}`));
 }
 
-export function verifierRead(project: string | null): ReadTarget<VerifierView> {
+export function verifierRead(project: string | null): ReadTarget<RouteResponse<"GET /api/agents/verifier">> {
   return oneShot(scoped(project, "/api/agents/verifier"));
 }
 
 /** The sentinel rules form's read (#685), local only like the verifier's: the proposal route is not relayed. */
-export function sentinelRulesRead(project: string | null): ReadTarget<SentinelView> {
+export function sentinelRulesRead(project: string | null): ReadTarget<RouteResponse<"GET /api/agents/sentinel">> {
   return oneShot(scoped(project, "/api/agents/sentinel"));
 }
 
@@ -304,23 +257,29 @@ export function sentinelRulesRead(project: string | null): ReadTarget<SentinelVi
  * Its own URL, so the sheets' full read never answers from it.
  */
 /** The reviewer's rules (loggd#3618), read as the sentinel's are. */
-export function reviewerRulesRead(project: string | null): ReadTarget<ReviewerView> {
+export function reviewerRulesRead(project: string | null): ReadTarget<RouteResponse<"GET /api/agents/reviewer">> {
   return oneShot(scoped(project, "/api/agents/reviewer"));
 }
 
 export function rulesOnlyRead<K extends "sentinel" | "verifier" | "reviewer">(
   project: string | null,
   kind: K,
-): ReadTarget<K extends "sentinel" ? SentinelView : K extends "reviewer" ? ReviewerView : VerifierView> {
+): ReadTarget<
+  K extends "sentinel"
+    ? RouteResponse<"GET /api/agents/sentinel">
+    : K extends "reviewer"
+      ? RouteResponse<"GET /api/agents/reviewer">
+      : RouteResponse<"GET /api/agents/verifier">
+> {
   return oneShot(scoped(project, `/api/agents/${kind}?pending=skip`));
 }
 
-export function javRead(project: string | null): ReadTarget<JavView> {
+export function javRead(project: string | null): ReadTarget<RouteResponse<"GET /api/jav">> {
   return oneShot(scoped(project, "/api/jav"));
 }
 
 /** The Settings page's overview (#689); a snapshot row, so the remote page reads it too. */
-export function settingsRead(project: string | null): ReadTarget<ProjectSettingsView> {
+export function settingsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/settings">> {
   return oneShot(scoped(project, "/api/settings"));
 }
 
@@ -328,7 +287,7 @@ export function settingsRead(project: string | null): ReadTarget<ProjectSettings
  * The Settings page's Prompts section (#695); a relayed snapshot, so the
  * remote page reads it too. Read once: prompts change by a merged PR, rarely.
  */
-export function promptsRead(project: string | null): ReadTarget<ProjectPromptsView> {
+export function promptsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/settings/prompts">> {
   return oneShot(scoped(project, "/api/settings/prompts"));
 }
 
@@ -337,7 +296,7 @@ export function promptsRead(project: string | null): ReadTarget<ProjectPromptsVi
  * reads it too. Polled slowly: the store changes as the sentinel observes,
  * drafts and files, which is minutes, not seconds.
  */
-export function sentinelRead(project: string | null): ReadTarget<SentinelPanelView> {
+export function sentinelRead(project: string | null): ReadTarget<RouteResponse<"GET /api/sentinel">> {
   // Slow: it is asked on every project's overview and runs a CLI or two on
   // the loops' host each time, while the store changes at the gate's pace.
   return slow(scoped(project, "/api/sentinel"));
@@ -348,7 +307,7 @@ export function sentinelRead(project: string | null): ReadTarget<SentinelPanelVi
  * relayed snapshot, polled slowly since the pull store changes at the
  * reviewer gate's pace.
  */
-export function reviewerRead(project: string | null): ReadTarget<ReviewerPanelView> {
+export function reviewerRead(project: string | null): ReadTarget<RouteResponse<"GET /api/reviewer">> {
   return slow(scoped(project, "/api/reviewer"));
 }
 
@@ -356,32 +315,32 @@ export function reviewerRead(project: string | null): ReadTarget<ReviewerPanelVi
  * The Evals tab's runs (#801): a relayed snapshot, so the remote page reads
  * it too. Polled slowly: a run moves trial by trial, which is many minutes.
  */
-export function evalsRead(project: string | null): ReadTarget<EvalsView> {
+export function evalsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/evals">> {
   return slow(scoped(project, "/api/evals"));
 }
 
 /** The Evals tab's Test set screen (#856): a relayed snapshot, like the runs. */
-export function evalSetRead(project: string | null): ReadTarget<EvalSetView> {
+export function evalSetRead(project: string | null): ReadTarget<RouteResponse<"GET /api/evals/set">> {
   return slow(scoped(project, "/api/evals/set"));
 }
 
 /** The Evals tab's Suggestions screen (#858): merged PRs ranked as case candidates, a relayed snapshot like the set. */
-export function evalSuggestionsRead(project: string | null): ReadTarget<EvalSuggestionsView> {
+export function evalSuggestionsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/evals/suggestions">> {
   return slow(scoped(project, "/api/evals/suggestions"));
 }
 
 /** The Evals tab's Inbox screen (#872): recommended runs waiting for the operator, a relayed snapshot like the set. */
-export function evalInboxRead(project: string | null): ReadTarget<EvalInboxView> {
+export function evalInboxRead(project: string | null): ReadTarget<RouteResponse<"GET /api/evals/inbox">> {
   return slow(scoped(project, "/api/evals/inbox"));
 }
 
 /** The Evals tab's Proposals screen (#874): the improver's proposals and where each stands, a relayed snapshot like the inbox. */
-export function evalProposalsRead(project: string | null): ReadTarget<EvalProposalsView> {
+export function evalProposalsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/evals/proposals">> {
   return slow(scoped(project, "/api/evals/proposals"));
 }
 
 /** One case's tags, reason and notes for the edit form; served by the local page only, read once when the form opens. */
-export function evalSetCaseRead(project: string | null, id: string): ReadTarget<EvalSetCaseDetail> {
+export function evalSetCaseRead(project: string | null, id: string): ReadTarget<RouteResponse<"GET /api/evals/set/case">> {
   return oneShot(scoped(project, `/api/evals/set/case?id=${encodeURIComponent(id)}`));
 }
 
@@ -403,7 +362,7 @@ export function gateRunUrl(project: string | null): string {
  * presets, check names). Served by the local page only, and read once: the
  * check names cost the host a dozen gh calls, which the server caches.
  */
-export function settingsSuggestionsRead(project: string | null): ReadTarget<SettingsSuggestionsView> {
+export function settingsSuggestionsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/settings/suggestions">> {
   return oneShot(scoped(project, "/api/settings/suggestions"));
 }
 
@@ -412,20 +371,20 @@ export function worktreesCheckUrl(project: string | null, folder: string): strin
   return scoped(project, `/api/settings/worktrees/check?folder=${encodeURIComponent(folder)}`);
 }
 
-export function agentGuideRead(project: string | null): ReadTarget<GuideView> {
+export function agentGuideRead(project: string | null): ReadTarget<RouteResponse<"GET /api/agents/guide">> {
   return oneShot(scoped(project, "/api/agents/guide"));
 }
 
-export function setupDefaultsRead(project: string | null): ReadTarget<SetupDefaultsView> {
+export function setupDefaultsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/setup/defaults">> {
   return oneShot(scoped(project, "/api/setup/defaults"));
 }
 
 /** Unscoped: the host's checkouts and its default clone folder, read each time the add dialog opens. */
-export function projectSourcesRead(): ReadTarget<ProjectSourcesView> {
+export function projectSourcesRead(): ReadTarget<RouteResponse<"GET /api/projects/sources">> {
   return oneShot("/api/projects/sources");
 }
 
 /** Unscoped: the repos are the operator's on GitHub, not a project's, and add-project reads the bare path. */
-export function githubReposRead(): ReadTarget<GithubReposView> {
+export function githubReposRead(): ReadTarget<RouteResponse<"GET /api/github/repos">> {
   return oneShot("/api/github/repos");
 }
