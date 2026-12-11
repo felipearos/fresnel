@@ -3614,8 +3614,9 @@ except the overview (`/api/loops`), the page's most frequent read, which
 stays compact (#67); every other read is compact. `server.ts` names the
 indented reads in `READABLE_READS`. A group whose own dependency is
 missing decides one of two ways: the chat group (no `chats` given to
-`createHandler`) and the seven small features' groups (no adapter for the
-project) decide `NOT_SERVED`, and a path whose every row is not
+`createHandler`), the seven small features' groups (no adapter for the
+project), the host settings' group (no `hostSettingsEnv`) and the intake
+group (no intake adapter) decide `NOT_SERVED`, and a path whose every row is not
 served answers the server's generic 404 `{ "error": "not found" }`; the PR
 group (no `pulls` for the project), the evals group (no `evals`), the
 control group (no controls), the roster group and the Settings group (no
@@ -3626,7 +3627,8 @@ and its `@ts-expect-error` shows the real mapping fails to compile with a
 row missing; `pull-detail-group.test.ts` asks the composed `createHandler`
 for both PR reads, `evals.test.ts` for the eval
 reads, `chat-group.test.ts` and `chat-create-routes.test.ts` drive the
-chat through it, and `agents-roster-group.test.ts` the roster.
+chat through it, `agents-roster-group.test.ts` the roster and
+`lineup-group.test.ts` the lineup's hand-off.
 
 The remote dashboard's hosted function (`remote/handler.ts`) is a registry
 adapter too (#300). Its world decides every row from the row's policy: a
