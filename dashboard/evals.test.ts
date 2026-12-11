@@ -4,8 +4,10 @@ import {
   createEvalsAdapter, EVALS_SET_CHECK_LOCK_WAIT_SECONDS, EVALS_SET_CHECK_RUN_SECONDS, EVALS_SET_WRITE_TIMEOUT_MS, EVALS_SUGGEST_FRESH_MS, EVALS_SUGGEST_TIMEOUT_MS,
   EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS, EVALS_SUGGEST_WAIT_MS, EVALS_SURFACE, parseEvalImproveOutput, parseEvalInboxOutput, parseEvalInboxWrite, parseEvalOpenPrOutput, parseEvalPatchesOutput, parseEvalProposalsOutput, parseEvalSetOutput, parseEvalsOutput, parseEvalSuggestionsOutput,
 } from "./evals-adapter";
+import type { EvalsAdapter } from "./evals-adapter";
 import { handleEvalsRoute } from "./evals-routes";
 import type { Invocation } from "./executor";
+import { createHandler, type ProjectScope } from "./server";
 
 const view = { version: 1, runs: [{ id: "eval-1", cases: [], dir: "eval-1" }], lineups: ["sonnet-coder"], clerks: ["clara", 7, "beta-intake"], clerkRepos: ["acme/app", null, "acme/web"], defaults: { panel: [{ name: "opus", runner: "claude", model: "o" }, { name: "oc", runner: "opencode", model: "openai/gpt-5.5" }, { name: "x", runner: "", model: "g" }, { name: "y", runner: 3, model: "g" }], trialMinutes: 60, repeats: 1, noiseFloorArms: 4, judgeRunners: ["claude", "opencode", 7, "", "codex"] }, history: { trialSeconds: 900, trialTokens: null, trials: 4 } };
 
@@ -30,6 +32,41 @@ function setAdapter(answers: Partial<Record<string, { status: number | null; std
     },
   });
   return { evals, calls };
+}
+
+const PROJECT = "alpha";
+
+/**
+ * The composed local server with one project whose only reader is this evals
+ * adapter: since #368 the eight reads are answered there, through the route
+ * registry's evals group, not by `handleEvalsRoute`. One handler per adapter;
+ * each call asks `/api/x` as the project's `/api/p/<project>/x`, as the page does.
+ */
+function served(evals: EvalsAdapter) {
+  const scope: ProjectScope = {
+    project: { id: PROJECT, path: "/nonexistent/evals/alpha", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+    adapter: {
+      read: async () => {
+        throw new Error("not in this test");
+      },
+    },
+    evals,
+  };
+  const local = createHandler({ projects: () => [scope], shell: "<html>shell</html>" });
+  return (method: string, path: string): Promise<Response> =>
+    local(
+      new Request(`http://127.0.0.1/api/p/${PROJECT}${path.slice("/api".length)}`, {
+        method,
+        headers: { "sec-fetch-site": "same-origin", ...(method === "GET" ? {} : { "content-type": "application/json" }) },
+        ...(method === "GET" ? {} : { body: "{}" }),
+      }),
+    );
+}
+
+/** A 405 the registry's dispatcher answers for a read asked with another method. */
+async function expectGetOnly(response: Response, label?: string) {
+  expect(response.status, label).toBe(405);
+  expect(response.headers.get("allow"), label).toBe("GET");
 }
 
 function adapter(answers: Partial<Record<string, { status: number | null; stdout: string; stderr: string }>>) {
@@ -175,17 +212,26 @@ describe("createEvalsAdapter", () => {
   });
 });
 
-describe("handleEvalsRoute", () => {
+describe("the evals routes: reads through createHandler, writes through handleEvalsRoute", () => {
   const request = (method: string, path: string, body?: unknown) =>
     new Request(`http://127.0.0.1${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) });
 
   it("serves the runs view, and leaves every other path to the next route", async () => {
     const { evals } = adapter({ runs: { status: 0, stdout: JSON.stringify(view), stderr: "" } });
-    const response = await handleEvalsRoute(request("GET", "/api/evals"), "/api/evals", evals);
-    expect(response!.status).toBe(200);
-    expect(((await response!.json()) as { runs: unknown[] }).runs).toHaveLength(1);
+    const send = served(evals);
+    const response = await send("GET", "/api/evals");
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { runs: unknown[] }).runs).toHaveLength(1);
     expect(await handleEvalsRoute(request("GET", "/api/sleep"), "/api/sleep", evals)).toBeNull();
-    expect((await handleEvalsRoute(request("POST", "/api/evals"), "/api/evals", evals))!.status).toBe(405);
+    await expectGetOnly(await send("POST", "/api/evals"));
+  });
+
+  it("leaves the eight reads to the route registry's evals group (#368)", async () => {
+    const { evals, calls } = adapter({ runs: { status: 0, stdout: JSON.stringify(view), stderr: "" } });
+    for (const path of ["/api/evals", "/api/evals/patches", "/api/evals/patch", "/api/evals/set", "/api/evals/set/case", "/api/evals/suggestions", "/api/evals/inbox", "/api/evals/proposals"]) {
+      expect(await handleEvalsRoute(request("GET", path), path, evals), path).toBeNull();
+    }
+    expect(calls).toEqual([]);
   });
 
   it("starts a PR plan or a clerk plan and refuses any other shape, and stops a run by its id", async () => {
@@ -222,24 +268,44 @@ describe("handleEvalsRoute", () => {
     expect((await handleEvalsRoute(request("POST", "/api/evals/stop", { run: "../x" }), "/api/evals/stop", evals))!.status).toBe(400);
   });
 
+  it("answers the generic not found for every read when the project has no evals adapter (#368)", async () => {
+    const scope: ProjectScope = {
+      project: { id: PROJECT, path: "/nonexistent/evals/alpha", addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
+      adapter: {
+        read: async () => {
+          throw new Error("not in this test");
+        },
+      },
+    };
+    const local = createHandler({ projects: () => [scope], shell: "<html>shell</html>" });
+    for (const path of ["/evals", "/evals/patches", "/evals/patch?run=a&case=b&arm=c", "/evals/set", "/evals/set/case?id=acme-app-1", "/evals/suggestions", "/evals/inbox", "/evals/proposals"]) {
+      const response = await local(new Request(`http://127.0.0.1/api/p/${PROJECT}${path}`, { headers: { "sec-fetch-site": "same-origin" } }));
+      expect(response.status, path).toBe(404);
+      expect(await response.json(), path).toEqual({ error: "not found" });
+    }
+  });
+
   it("serves a trial's patch as a diff, refusing anything but path segments", async () => {
     const { evals, calls } = adapter({ patch: { status: 0, stdout: "diff --git a/x b/x\n", stderr: "" } });
-    const patch = await handleEvalsRoute(request("GET", "/api/evals/patch?run=eval-9&case=GH-34&arm=opus"), "/api/evals/patch", evals);
-    expect(patch!.headers.get("content-type")).toBe("text/x-diff; charset=utf-8");
-    expect(await patch!.text()).toBe("diff --git a/x b/x\n");
+    const send = served(evals);
+    const patch = await send("GET", "/api/evals/patch?run=eval-9&case=GH-34&arm=opus");
+    expect(patch.headers.get("content-type")).toBe("text/x-diff; charset=utf-8");
+    expect(patch.headers.get("cache-control")).toBe("no-store");
+    expect(await patch.text()).toBe("diff --git a/x b/x\n");
     expect(calls[0]!.args).toEqual(["/harness/evals/experiments.ts", "patch", "eval-9", "GH-34", "opus"]);
-    expect((await handleEvalsRoute(request("GET", "/api/evals/patch?run=..&case=GH-34&arm=opus"), "/api/evals/patch", evals))!.status).toBe(400);
+    expect((await send("GET", "/api/evals/patch?run=..&case=GH-34&arm=opus")).status).toBe(400);
   });
 
   it("serves the relayable patches, parsed, and a failing CLI as an empty disabled view", async () => {
     const stdout = JSON.stringify({ version: 1, enabled: true, patches: [{ run: "eval-9", case: "GH-34", arm: "opus", text: "diff\n", truncated: true }], omitted: 0 });
     const { evals, calls } = adapter({ patches: { status: 0, stdout, stderr: "" } });
-    const response = await handleEvalsRoute(request("GET", "/api/evals/patches"), "/api/evals/patches", evals);
-    expect(await response!.json()).toEqual({ enabled: true, patches: [{ run: "eval-9", case: "GH-34", arm: "opus", text: "diff\n", truncated: true }], omitted: 0, problem: null });
+    const send = served(evals);
+    const response = await send("GET", "/api/evals/patches");
+    expect(await response.json()).toEqual({ enabled: true, patches: [{ run: "eval-9", case: "GH-34", arm: "opus", text: "diff\n", truncated: true }], omitted: 0, problem: null });
     expect(calls[0]!.args).toEqual(["/harness/evals/experiments.ts", "patches", "--json"]);
-    expect((await handleEvalsRoute(request("POST", "/api/evals/patches"), "/api/evals/patches", evals))!.status).toBe(405);
+    await expectGetOnly(await send("POST", "/api/evals/patches"));
     const failing = adapter({});
-    const closed = (await (await handleEvalsRoute(request("GET", "/api/evals/patches"), "/api/evals/patches", failing.evals))!.json()) as { enabled: boolean; patches: object; problem: string | null };
+    const closed = (await (await served(failing.evals)("GET", "/api/evals/patches")).json()) as { enabled: boolean; patches: object; problem: string | null };
     expect(closed).toMatchObject({ enabled: false, patches: [], problem: "not in this test" });
   });
 });
@@ -460,21 +526,22 @@ describe("the test set (#856)", () => {
   it("serves the set, a case's curation, and 404s an unknown case", async () => {
     const show = JSON.stringify({ version: "abc", case: { ...row, tags: ["auth"], heldOut: ["x"], ticket: { body: "b" } } });
     const { evals, calls } = setAdapter({ view: { status: 0, stdout: setPrint(true), stderr: "" }, show: { status: 0, stdout: show, stderr: "" } });
-    const set = await route(evals, "GET", "/api/evals/set");
-    expect(set!.status).toBe(200);
-    expect(((await set!.json()) as { cases: unknown[] }).cases).toHaveLength(1);
-    const found = await route(evals, "GET", "/api/evals/set/case?id=acme-app-12");
-    expect(await found!.json()).toEqual({ id: "acme-app-12", tags: ["auth"], reason: "a hard one", notes: "the answer is X" });
+    const send = served(evals);
+    const set = await send("GET", "/api/evals/set");
+    expect(set.status).toBe(200);
+    expect(((await set.json()) as { cases: unknown[] }).cases).toHaveLength(1);
+    const found = await send("GET", "/api/evals/set/case?id=acme-app-12");
+    expect(await found.json()).toEqual({ id: "acme-app-12", tags: ["auth"], reason: "a hard one", notes: "the answer is X" });
     expect(calls.at(-1)!.args).toEqual(["/harness/evals/evals-set.ts", "show", "acme-app-12"]);
     const missing = setAdapter({ show: { status: 1, stdout: "", stderr: "evals-set: no case acme-app-9 in acme\n" } });
-    const absent = await route(missing.evals, "GET", "/api/evals/set/case?id=acme-app-9");
-    expect(absent!.status).toBe(404);
-    expect(await absent!.json()).toEqual({ error: "NoCase", message: "no case acme-app-9 in acme" });
+    const absent = await served(missing.evals)("GET", "/api/evals/set/case?id=acme-app-9");
+    expect(absent.status).toBe(404);
+    expect(await absent.json()).toEqual({ error: "NoCase", message: "no case acme-app-9 in acme" });
     for (const path of ["/api/evals/set/case", "/api/evals/set/case?id=..%2Fx", "/api/evals/set/case?id=--project"]) {
-      expect((await route(evals, "GET", path))!.status, path).toBe(400);
+      expect((await send("GET", path)).status, path).toBe(400);
     }
-    expect((await route(evals, "POST", "/api/evals/set"))!.status).toBe(405);
-    expect((await route(evals, "POST", "/api/evals/set/case?id=a"))!.status).toBe(405);
+    await expectGetOnly(await send("POST", "/api/evals/set"));
+    await expectGetOnly(await send("POST", "/api/evals/set/case?id=a"));
   });
 
   it("writes through add, edit, retire and keep, 200 on a refusal too, and 400s a bad body without calling the CLI", async () => {
@@ -599,9 +666,10 @@ describe("the test set's suggestions (#858)", () => {
 
   it("runs evals-set.ts suggest in the project under its long timeout, and serves it on GET only", async () => {
     const { evals, calls } = setAdapter({ suggest: { status: 0, stdout: print, stderr: "" } });
-    const served = await handleEvalsRoute(new Request("http://127.0.0.1/api/evals/suggestions"), "/api/evals/suggestions", evals);
-    expect(served!.status).toBe(200);
-    const body = (await served!.json()) as { suggestions: { pr: number }[] };
+    const send = served(evals);
+    const answered = await send("GET", "/api/evals/suggestions");
+    expect(answered.status).toBe(200);
+    const body = (await answered.json()) as { suggestions: { pr: number }[] };
     expect(body.suggestions.map((row) => row.pr)).toEqual([12]);
     expect(JSON.stringify(body)).not.toMatch(/diff --git|ticket body/);
     expect(calls).toHaveLength(1);
@@ -609,8 +677,7 @@ describe("the test set's suggestions (#858)", () => {
     expect(calls[0]!.env.RALPH_PROJECT).toBe("/srv/app");
     // It reads gh and the tracker, yet still fits inside server.ts's 255 s idleTimeout.
     expect(EVALS_SUGGEST_TIMEOUT_MS).toBeLessThan(255_000);
-    const posted = await handleEvalsRoute(new Request("http://127.0.0.1/api/evals/suggestions", { method: "POST" }), "/api/evals/suggestions", evals);
-    expect(posted!.status).toBe(405);
+    await expectGetOnly(await send("POST", "/api/evals/suggestions"));
   });
 
   // A clock and an exec the test drives: each suggest run waits until the test answers it.
@@ -786,7 +853,8 @@ describe("the recommended-runs inbox (#872)", () => {
       start: { status: 1, stdout: "", stderr: "evals-inbox: no lineup opus\n" },
       dismiss: ok({ version: 1, removed: "rec-1a2b3c4d" }),
     });
-    expect(await (await route(evals, "GET", "/api/evals/inbox"))!.json()).toEqual({ entries: [narrowed], problem: null });
+    const send = served(evals);
+    expect(await (await send("GET", "/api/evals/inbox")).json()).toEqual({ entries: [narrowed], problem: null });
     for (const [path, body] of [
       ["/api/evals/inbox/add", {}],
       ["/api/evals/inbox/add", { plan: { source: { kind: "branch" } } }],
@@ -804,7 +872,7 @@ describe("the recommended-runs inbox (#872)", () => {
     for (const path of ["/api/evals/inbox/add", "/api/evals/inbox/start", "/api/evals/inbox/dismiss"]) {
       expect((await route(evals, "GET", path))!.status, path).toBe(405);
     }
-    expect((await route(evals, "POST", "/api/evals/inbox"))!.status).toBe(405);
+    await expectGetOnly(await send("POST", "/api/evals/inbox"));
   });
 });
 
@@ -980,12 +1048,12 @@ describe("the improver's proposals (#874)", () => {
 
   it("serves GET /api/evals/proposals through evals-proposals.ts list for the project, and 405s a POST", async () => {
     const { evals, calls } = proposalsAdapter(ok({ version: 1, details: true, proposals: [proposalRow], problems: [] }));
-    const response = await handleEvalsRoute(new Request("http://127.0.0.1/api/evals/proposals"), "/api/evals/proposals", evals);
-    expect(response!.status).toBe(200);
-    expect(await response!.json()).toEqual({ details: true, proposals: [narrowed], problems: [], problem: null });
+    const send = served(evals);
+    const response = await send("GET", "/api/evals/proposals");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ details: true, proposals: [narrowed], problems: [], problem: null });
     expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/evals-proposals.ts", "list", "--project", "/srv/app"], cwd: "/srv/app", env: { RALPH_PROJECT: "/srv/app" } });
-    const posted = await handleEvalsRoute(new Request("http://127.0.0.1/api/evals/proposals", { method: "POST", body: "{}" }), "/api/evals/proposals", evals);
-    expect(posted!.status).toBe(405);
+    await expectGetOnly(await send("POST", "/api/evals/proposals"));
     expect(calls).toHaveLength(1);
   });
 });

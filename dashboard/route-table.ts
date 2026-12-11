@@ -501,8 +501,9 @@ const ROWS = [
   // `relayEvalPatches`, and the collector's scrubber runs on every byte either way.
   answers<EvalPatchesView>()(snapshot("project", "/api/evals/patches", "evals-patches")),
   // A trial's patch is the project's code: it reaches the remote page only
-  // from the relayed snapshot of a project that opted in. The local server
-  // serves this path itself (evals-routes.ts), before the table.
+  // from the relayed snapshot of a project that opted in. On the local server
+  // the evals feature group's handler (evals-group.ts) answers it: it reads
+  // the patch off the host and answers a diff.
   answers<NotJson>()(derived("project", "/api/evals/patch", "evals-patches", "eval-patch")),
   // The Test set screen (#856): a summary of the committed cases. As #801's
   // remote rule, `evals-set.ts view` drops each case's reason and notes unless
