@@ -91,7 +91,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354) holds the one
   // adapter or read it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
   "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./lifecycle-group", "./route-table"],
@@ -111,14 +111,14 @@ const ALLOWED: Record<string, string[]> = {
   "stream-group.ts": ["./local-world", "./route-table"],
   "usage-group.ts": ["./contracts", "./local-world", "./route-table"],
   "evals-group.ts": ["./command-requests", "./evals-adapter", "./local-world", "./route-table"],
-  "host-settings-group.ts": ["./route-table"],
-  "intake-group.ts": ["./route-table"],
+  "host-settings-group.ts": ["./command-requests", "./contracts", "./host-settings", "./local-world", "./route-table"],
+  "intake-group.ts": ["./contracts", "./intake-adapter", "./local-world", "./route-table"],
   "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],
   "learnings-file-group.ts": ["./command-requests", "./learnings-file-adapter", "./local-world", "./route-table"],
   // The lifecycle rows (#357): a registry handler over lifecycle dispatch and
   // Stop now, nothing more; `./local-world` for its context type alone.
   "lifecycle-group.ts": ["./command-requests", "./contracts", "./control-group", "./interrupt", "./lifecycle", "./local-world", "./route-table"],
-  "lineup-group.ts": ["./route-table"],
+  "lineup-group.ts": ["./local-world", "./route-table"],
   "onboarding-group.ts": ["./route-table"],
   "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
   "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
@@ -199,9 +199,7 @@ const ALLOWED: Record<string, string[]> = {
     "./evals-adapter",
     "./gate-run",
     "./health",
-    "./host-settings-routes",
     "./intake-adapter",
-    "./intake-routes",
     "./iteration-output",
     "./jav-adapter",
     "./learnings-file-adapter",
@@ -282,8 +280,6 @@ const ALLOWED: Record<string, string[]> = {
   // The host's settings: the one module that writes `ralph/host-settings.json`
   // under the config home, and nothing else; no subprocess, no loop state.
   "host-settings.ts": ["node:fs", "node:path", "./contracts"],
-  // Its route: the shared body parsers and the module above, nothing more.
-  "host-settings-routes.ts": ["./command-requests", "./contracts", "./host-settings"],
   // The shell build. `writeShell` writes the bundle into the directory it is
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.
@@ -351,7 +347,6 @@ const ALLOWED: Record<string, string[]> = {
   // The intake page (#459): reaches `clerk/clerk-intake.ts` by CLI only, two
   // read-only argv shapes, and its route is GET over that and nothing else.
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
-  "intake-routes.ts": ["./contracts", "./intake-adapter"],
   // The side panel's PR tab: four read-only `gh` argv shapes through the
   // executor; its GET-only handlers live in `pull-detail-group.ts`.
   "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
@@ -703,7 +698,7 @@ describe("the intake page's surface (#459)", () => {
     // Whether it can spawn is the import check in "spawns nothing itself"
     // below; this pins that it writes no file of its own.
     expect(source("intake-adapter.ts")).not.toMatch(/writeFile|appendFile/);
-    expect(source("intake-routes.ts")).not.toMatch(/["'](POST|PUT|PATCH|DELETE)["']/);
+    expect(source("intake-group.ts")).not.toMatch(/["'](POST|PUT|PATCH|DELETE)["']/);
   });
 });
 
@@ -1210,7 +1205,7 @@ describe("the adapter's command surface is read-only", () => {
     expect(text).toContain("writeFileSync(temp,");
     expect(text).toContain("renameSync(temp, file)");
     expect(text).toContain("unlinkSync(temp)");
-    expect(source("host-settings-routes.ts")).not.toMatch(/node:fs|child_process|spawn/);
+    expect(source("host-settings-group.ts")).not.toMatch(/node:fs|child_process|spawn/);
   });
 
   it("lets the usage reader open logs for reading and nothing more", () => {

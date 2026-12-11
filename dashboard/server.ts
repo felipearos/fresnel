@@ -100,12 +100,10 @@ import type { ConnectorsAdapter } from "./connectors-adapter";
 import { createLearningsFileAdapter, type LearningsFileAdapter } from "./learnings-file-adapter";
 import type { EvalsAdapter } from "./evals-adapter";
 import type { IntakeAdapter } from "./intake-adapter";
-import { handleIntakeRoute } from "./intake-routes";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import type { InterruptFactory, LifecycleFactory, LifecycleGroupDeps } from "./lifecycle-group";
 import type { Onboarding } from "./onboarding";
-import { handleHostSettingsRoute } from "./host-settings-routes";
 import { explainUnlessReady, handleProjectsRoute, handleSetupRoute, refuseUnlessReady } from "./onboarding-routes";
 import type { RecordsFactory } from "./records-group";
 import {
@@ -753,6 +751,8 @@ function createProjectHandler({
           },
         }),
     ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
+    ...(intake === undefined ? {} : { intake }),
+    ...(lineup === undefined ? {} : { lineup }),
   });
   const isRead = (entry: RouteRow): boolean => PROJECT_READS.has(routeIdOf(entry));
   const handled = (entry: RouteRow): boolean => typeof world[routeIdOf(entry)] === "function";
@@ -825,6 +825,10 @@ function createProjectHandler({
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
     });
   };
+  // Whether the table has a row for this method on a lineup path; a lineup
+  // path has no placeholder, so matching it decodes nothing and cannot throw.
+  const lineupRowFor = (method: string, pathname: string): boolean =>
+    matchRoute(pathname, "project")?.rows.some((entry) => entry.method === method) ?? false;
 
   // Whether the row this request reaches ends in a loop start. A malformed
   // segment is not gated: the chain answers it as it always has.
@@ -838,7 +842,6 @@ function createProjectHandler({
 
   const handle = async (request: Request): Promise<Response> => {
     const { pathname, searchParams: search } = new URL(request.url);
-    if (lineup !== undefined && isLineupPath(pathname)) return lineup(request);
     try {
       // The readiness gate runs ahead of the registry and the chain: a row
       // marked `needsReadyProject` ends in a loop start (Unblock & resume
@@ -848,12 +851,13 @@ function createProjectHandler({
         const refused = await refuseUnlessReady(project, onboarding);
         if (refused !== null) return refused;
       }
+      // The whole `/api/lineup*` prefix is the editor's. A request the
+      // registry has no row for (an off-table sub-path, or a method its path
+      // does not serve) goes to the editor before the registry, so it answers
+      // its own 404 or 405 rather than the dispatcher's.
+      if (lineup !== undefined && isLineupPath(pathname) && !lineupRowFor(request.method, pathname)) return lineup(request);
       const registered = await fromRegistry(request, pathname, search);
       if (registered !== null) return registered;
-      if (intake !== undefined) {
-        const routed = await handleIntakeRoute(request, pathname, intake);
-        if (routed !== null) return routed;
-      }
       if (onboarding !== undefined && project !== undefined) {
         const routed = await handleSetupRoute(request, pathname, project, onboarding);
         if (routed !== null) return routed;
@@ -935,6 +939,15 @@ export function createHandler({
   hostSettingsEnv,
   ...shared
 }: HandlerOptions): (request: Request) => Promise<Response> {
+  // The registry's top-level rows, built from the server's own dependencies
+  // alone: no project list reaches this world. The projects' two reads stay
+  // on the chain, for the projects group below (#355), which needs the list:
+  // left NOT_SERVED, this world would answer them 404.
+  const hostWorld: RouteWorld<LocalContext> = {
+    ...localWorld(hostSettingsEnv === undefined ? {} : { hostSettings: hostSettingsEnv }),
+    "GET /api/projects": FALL_THROUGH,
+    "GET /api/projects/health": FALL_THROUGH,
+  };
   const scopes =
     projects ??
     (() => {
@@ -1111,15 +1124,18 @@ export function createHandler({
     }
     const url = new URL(request.url);
     const { pathname } = url;
-    // The host's settings need no project: answered before the registry is
-    // read, so a malformed projects.json does not take them down with it.
-    if (hostSettingsEnv !== undefined) {
-      try {
-        const routed = await handleHostSettingsRoute(request, pathname, { env: hostSettingsEnv });
-        if (routed !== null) return routed;
-      } catch (error) {
-        return failure(error);
-      }
+    // The top-level rows the registry answers here are dispatched before the
+    // project registry is read. That is deliberate, and a property of this
+    // world rather than of statement order: `hostWorld` is built from the
+    // server's own dependencies alone, with no project list, so an unreadable
+    // or malformed projects.json takes down the project-scoped rows only,
+    // never the host settings. A top-level handler that needs the project
+    // list does not belong in this world.
+    try {
+      const routed = await answerFromRegistry(hostWorld, "global", request, pathname, url.searchParams);
+      if (routed !== null) return routed;
+    } catch (error) {
+      return failure(error);
     }
     let registered: readonly ProjectScope[];
     try {
