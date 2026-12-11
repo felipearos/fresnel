@@ -482,6 +482,36 @@ if [ "${RALPH_MERGE:-loop}" = human ]; then
   fi
 fi
 
+# The ci-doctor enqueues its own pull request with the project's queue command
+# and never runs `gh pr merge` (#277). Its rails file cannot say that by
+# itself: under `mergeMethod: "github-queue"` the queue command IS `gh pr
+# merge`, and under `direct` the merge is the loop's. So the deny is added here,
+# where the method is known: always under `mergify`, and with no method only
+# when no prompt fragment of the project names `gh pr merge` — an absent method
+# takes its queue command from the fragment's ENQUEUE section, which may be it.
+# The pr-medic's own file denies it outright.
+if [ "${RALPH_LOOP_ROLE:-}" = ci-doctor ] && [ "$RALPH_RUNNER_ORCHESTRATOR" = claude ] \
+   && [ "${RALPH_MERGE:-loop}" != human ]; then
+  ci_doctor_denies_merge=0
+  case "${RALPH_MERGE_METHOD:-}" in
+    mergify) ci_doctor_denies_merge=1 ;;
+    "")
+      # Only the ENQUEUE section counts: prose elsewhere may well say "never
+      # run `gh pr merge`". An unreadable fragment names no command, so the
+      # deny applies. The slash sits inside the quotes on purpose: a bare
+      # slash-star reads as a block comment to the end-to-end suite's scan of
+      # this file, which then hides every variable read below it.
+      if ! awk 'FNR == 1 { on = 0 } /^<!--[[:space:]]*ralph:section[[:space:]]+[A-Z0-9_]+[[:space:]]*-->[[:space:]]*$/ { on = ($0 ~ /ralph:section[[:space:]]+ENQUEUE[[:space:]]/); next } on' \
+           "$(dirname "${RALPH_PROMPT_FRAGMENT:-/nonexistent/x}")/"*.md 2>/dev/null | grep -q -- 'gh pr merge'; then
+        ci_doctor_denies_merge=1
+      fi
+      ;;
+  esac
+  if [ "$ci_doctor_denies_merge" -eq 1 ]; then
+    RALPH_CLAUDE_MODEL_ARGS+=(--disallowedTools "Bash(gh pr merge:*)" "Bash(gh pr merge *)")
+  fi
+fi
+
 # The role's own session arguments, kept: an iteration of another kind swaps
 # `RALPH_CLAUDE_MODEL_ARGS` for its own and the next iteration starts from these.
 RALPH_CLAUDE_ROLE_ARGS=("${RALPH_CLAUDE_MODEL_ARGS[@]}")

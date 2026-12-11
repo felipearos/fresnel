@@ -180,10 +180,11 @@ describe("the behaviour a role hands the supervisor", () => {
     }
   });
 
-  it("exports the orchestrator's rails for the pr-medic, and an empty value for every other role", () => {
+  it("exports the orchestrator's rails for the pr-medic and the ci-doctor, and an empty value for the coder and the triager", () => {
     // Empty rather than absent, so an operator's environment cannot supply one.
     expect(evalled("pr-medic", "RALPH_ROLE_ORCHESTRATOR_SETTINGS")).toBe("pr-medic/orchestrator-settings.json");
-    for (const role of ["coder", "triager", "ci-doctor"] as const) {
+    expect(evalled("ci-doctor", "RALPH_ROLE_ORCHESTRATOR_SETTINGS")).toBe("ci-doctor/orchestrator-settings.json");
+    for (const role of ["coder", "triager"] as const) {
       expect(exportLines(role)).toContain("export RALPH_ROLE_ORCHESTRATOR_SETTINGS=''");
       expect(roleBehaviour(role).orchestratorSettings).toBe("");
     }

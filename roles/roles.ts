@@ -695,7 +695,10 @@ export const ROLE_DESCRIPTORS: Readonly<Record<Role, RoleDescriptor>> = {
     invariant: null,
     hostLease: true,
     gateHolds: false,
-    orchestratorSettings: null,
+    // Its own rails (#277): denied approving, closing and merging around the
+    // queue, which its prompt forbids; `ralph.sh` adds `gh pr merge` itself
+    // when the project's queue command is not `gh pr merge`.
+    orchestratorSettings: "ci-doctor/orchestrator-settings.json",
     // The coder's, and for the opposite reason: its case is a red build on the
     // base branch, which is at its most expensive the minute after it lands.
     pollSeconds: 300,

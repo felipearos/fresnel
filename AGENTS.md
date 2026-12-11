@@ -219,7 +219,8 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 - Match the surrounding style: double quotes, two-space indent, comments that
   say WHY. A supervisor wait degrades on error; it does not throw.
 - Permission rails (`runners/claude-executor-settings.json`,
-  `pr-medic/orchestrator-settings.json`) are probed, not read: after editing
+  `pr-medic/orchestrator-settings.json`,
+  `ci-doctor/orchestrator-settings.json`) are probed, not read: after editing
   one, run `runners/claude-executor-rails-probe.sh`.
 - Commit subjects are `<area>: <what changed> (#issue)`, with a body that says
   why. PRs are squash-merged with `gh pr merge --squash`.

@@ -553,6 +553,26 @@ flake through the coder's five phases, filing anything out of scope, and
 unparking a coder ticket that was parked on a flake. The prompt calls the diff
 guard and `unpark.ts`, so neither is hand-run any more.
 
+Its session runs under rails of its own, `ci-doctor/orchestrator-settings.json`
+(`roles.ts`'s `orchestratorSettings`, #277): the harness file's secrets rules
+plus a deny on approving a pull request (`gh pr review --approve` / `-a`),
+closing one (`gh pr close`), merging around the queue (`gh pr merge --admin`)
+and the `gh api` spellings of a merge and an approving review. The doctor
+enqueues its own fix with the project's queue command, so the queue comment
+stays open; `gh pr merge` itself is denied by `ralph.sh` with
+`--disallowedTools` under `mergeMethod: "mergify"`, and with no `mergeMethod`
+unless the prompt fragment's `ENQUEUE` section is itself `gh pr merge`. It is
+left open under `github-queue` and `direct`, where it is the queue or merge
+command — and since a rail filters commands, not pull requests, there the
+prompt alone keeps the doctor off another loop's PR. A doctor whose lineup
+names the codex orchestrator refuses to start, as the medic does. The
+executors it delegates to are denied `gh` by every runner's rails (claude's
+`runners/claude-executor-settings.json`, opencode's
+`runners/opencode-executor.jsonc`, codex's `runners/codex-executor.sh`) and run
+in `delegate.sh`'s cleared environment, with no `GH_TOKEN`. Like every rail
+these are tripwires (a `--body-file` or a path to `gh` goes round them);
+`runners/claude-executor-rails-probe.sh` probes them.
+
 The dashboard reads the doctor too (felipearos/ralph#160). A **CI health**
 page in the project's sidebar (`/ci`) shows the base branch's colour and since when, any
 open infra incident, the flake and regression table with what each has cost in
@@ -1043,7 +1063,15 @@ validated as strictly as it is:
 branch; `<sha>` is the head it fetched. Its session is denied a raw `git push`
 (`pr-medic/orchestrator-settings.json`, which `ralph.sh` adds with `--settings`
 for this role alone; a medic whose lineup names the codex orchestrator refuses
-to start, because that runner cannot carry the rail). The fence checks, in
+to start, because that runner cannot carry the rail). The same file denies it
+every route to landing or ending a pull request (#277): `gh pr merge`
+(auto-merge included), `gh pr close`, an approving `gh pr review`, the
+`@mergifyio queue` / `requeue` comment, and the `gh api` spellings of a merge,
+an auto-merge, an enqueue and an approving review. The executors it delegates
+to cannot merge either: every runner's rails deny them `gh` (claude's
+`runners/claude-executor-settings.json`, opencode's
+`runners/opencode-executor.jsonc`, codex's `runners/codex-executor.sh`), and
+`runners/delegate.sh` starts them with no `GH_TOKEN` in their environment. The fence checks, in
 order, and exits with a code the iteration can tell apart:
 
 | Exit | Refused because |
