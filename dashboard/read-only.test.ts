@@ -88,6 +88,30 @@ const ALLOWED: Record<string, string[]> = {
   "command-requests.ts": ["./contracts"],
   // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf and the overview projection.
   "route-table.ts": ["./command-requests", "./contracts", "./overview"],
+  // The local route world (#350) and its feature groups: decisions over the
+  // route table only; the PR tab's group holds the one adapter it calls.
+  "local-world.ts": ["./agents-group", "./automations-group", "./chat-group", "./claude-accounts-group", "./connectors-group", "./control-group", "./doctor-group", "./evals-group", "./host-settings-group", "./intake-group", "./jav-group", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./project-sleep-group", "./pull-detail-adapter", "./pull-detail-group", "./records-group", "./remote-only-group", "./server-group", "./ticket-detail-group", "./route-table"],
+  "agents-group.ts": ["./route-table"],
+  "automations-group.ts": ["./route-table"],
+  "chat-group.ts": ["./route-table"],
+  "claude-accounts-group.ts": ["./route-table"],
+  "connectors-group.ts": ["./route-table"],
+  "control-group.ts": ["./route-table"],
+  "doctor-group.ts": ["./route-table"],
+  "evals-group.ts": ["./route-table"],
+  "host-settings-group.ts": ["./route-table"],
+  "intake-group.ts": ["./route-table"],
+  "jav-group.ts": ["./route-table"],
+  "learnings-file-group.ts": ["./route-table"],
+  "lifecycle-group.ts": ["./route-table"],
+  "lineup-group.ts": ["./route-table"],
+  "onboarding-group.ts": ["./route-table"],
+  "project-sleep-group.ts": ["./route-table"],
+  "records-group.ts": ["./route-table"],
+  "remote-only-group.ts": ["./route-table"],
+  "server-group.ts": ["./route-table"],
+  "ticket-detail-group.ts": ["./route-table"],
+  "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
   // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
   "overview.ts": ["./contracts"],
   "aggregate.ts": ["./contracts"],
@@ -173,6 +197,7 @@ const ALLOWED: Record<string, string[]> = {
     "./learnings-file-adapter",
     "./learnings-file-routes",
     "./lifecycle-routes",
+    "./local-world",
     "./onboarding",
     "./onboarding-routes",
     "./project-sleep-adapter",
@@ -183,7 +208,6 @@ const ALLOWED: Record<string, string[]> = {
     "./connectors-routes",
     "./projects",
     "./pull-detail-adapter",
-    "./pull-detail-routes",
     "./ticket-detail-adapter",
     "./ticket-detail-routes",
     "./records-routes",
@@ -337,9 +361,8 @@ const ALLOWED: Record<string, string[]> = {
   "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
   "intake-routes.ts": ["./contracts", "./intake-adapter"],
   // The side panel's PR tab: four read-only `gh` argv shapes through the
-  // executor, and a GET-only route over them.
+  // executor; its GET-only handlers live in `pull-detail-group.ts`.
   "pull-detail-adapter.ts": ["./adapter", "./contracts", "./executor"],
-  "pull-detail-routes.ts": ["./pull-detail-adapter"],
   // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
   "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
   "ticket-detail-routes.ts": ["./ticket-detail-adapter"],

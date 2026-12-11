@@ -495,7 +495,7 @@ const ROWS = [
   // neither in the snapshot nor relayed.
   localOnly("project", "GET", "/api/labels"),
   // One PR in full and its patch, for the side panel's PR tab
-  // (pull-detail-routes.ts): read with this machine's gh, on demand, and the
+  // (pull-detail-group.ts): read with this machine's gh, on demand, and the
   // patch is the project's code, so neither is collected nor relayed.
   answers<PullDetailView>()(localOnly("project", "GET", "/api/pull")),
   answers<PullDiffView>()(localOnly("project", "GET", "/api/pull/diff")),
@@ -709,6 +709,16 @@ export interface RouteAnswer<Body> {
   body: Body;
 }
 
+/**
+ * A handler's refusal: an error status whose body is `{ error }`, whatever
+ * the row's own body type (a malformed query's 400, an upstream read's 502).
+ */
+export interface RouteRefusal {
+  status: number;
+  headers?: Record<string, string>;
+  error: string;
+}
+
 /** What a handler is called with: the row, its decoded segments, its loop and query, and the world's context. */
 export interface RouteRequest<C> {
   row: RouteRow;
@@ -723,7 +733,7 @@ type BodyOf<Id extends RouteId> = [RouteResponse<Id>] extends [NotYetNamed] ? un
 
 export type RouteHandler<Id extends RouteId, C> = (
   request: RouteRequest<C>,
-) => RouteAnswer<BodyOf<Id>> | Promise<RouteAnswer<BodyOf<Id>>>;
+) => RouteAnswer<BodyOf<Id>> | RouteRefusal | Promise<RouteAnswer<BodyOf<Id>> | RouteRefusal>;
 
 export type RouteDecision<Id extends RouteId, C> = RouteHandler<Id, C> | typeof NOT_SERVED | typeof FALL_THROUGH;
 
@@ -777,5 +787,6 @@ export async function dispatchRoute<C>(world: RouteWorld<C>, request: RouteDispa
   if (decision === NOT_SERVED) return { kind: "not-found" };
   if (decision === FALL_THROUGH) return { kind: "fall-through", row: entry, params: match.params, loop };
   const answer = await decision({ row: entry, params: match.params, loop, search: request.search, context: request.context });
+  if ("error" in answer) return { kind: "answer", status: answer.status, headers: answer.headers ?? {}, body: { error: answer.error } };
   return { kind: "answer", status: answer.status ?? 200, headers: answer.headers ?? {}, body: answer.body };
 }
