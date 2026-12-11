@@ -590,8 +590,8 @@ export function LineupEditor({
 
   /** Set or remove (`null`) one block's `reviewers` panel. */
   const changeReviewers = (blockKey: string, entries: ReviewerEntry[] | null) => {
+    const draft = session.snapshot().draft;
     if (!read || !draft) return;
-    setSave({ kind: "idle" });
     setDiscardArmed(false);
     let next = withReviewers(draft, blockKey, entries, read.schema.stages);
     // Removing the panel of a loop whose block only the panel's add created
@@ -608,7 +608,7 @@ export function LineupEditor({
         delete next[loop];
       }
     }
-    setDraft(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
+    session.edit(JSON.stringify(next) === JSON.stringify(read.config) ? clone(read.config) : next);
   };
 
   /** Drop this loop's own block, so it runs the project's shared lineup again once saved. */
